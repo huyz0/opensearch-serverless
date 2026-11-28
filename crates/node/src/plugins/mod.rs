@@ -11,8 +11,10 @@ mod jobs_tests;
 mod policy;
 mod registry;
 mod routes;
+#[cfg(all(feature = "reader", feature = "writer"))]
 mod search;
 #[cfg(test)]
+#[cfg(all(feature = "reader", feature = "writer"))]
 mod search_tests;
 mod state;
 #[cfg(test)]
@@ -32,6 +34,7 @@ pub use jobs::PluginJobs;
 pub use policy::{Entry, Policy, PolicyError, PolicyTier};
 pub use registry::{Plugin, Registry, State, Taken};
 pub use routes::mount;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub use search::NodeSearch;
 pub use state::StateBackend;
 #[cfg(feature = "extensions")]
