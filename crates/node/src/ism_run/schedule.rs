@@ -184,7 +184,6 @@ impl Scheduler {
         };
         if fresh["enabled"].as_bool() != Some(true)
             || fresh["policy_id"] != owned.record["policy_id"]
-            || !fresh["change_policy"].is_null()
         {
             return Ok(None);
         }

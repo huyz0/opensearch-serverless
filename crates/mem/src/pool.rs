@@ -23,6 +23,9 @@ pub enum Pool {
     /// Compiled extension modules and the calls running them; zero unless
     /// extensions are on.
     Extensions,
+    /// What training a k-NN model holds while it runs: the vector sample and
+    /// the trainer's working copies; carved from the page cache.
+    Training,
     /// Local machine-learning models loaded for inference; zero unless the
     /// operator gives it a share.
     Models,
@@ -30,7 +33,7 @@ pub enum Pool {
 
 impl Pool {
     /// Every pool, in a fixed order.
-    pub const ALL: [Pool; 8] = [
+    pub const ALL: [Pool; 9] = [
         Pool::RequestBodies,
         Pool::QueryExecution,
         Pool::WriteBuffers,
@@ -38,6 +41,7 @@ impl Pool {
         Pool::Transport,
         Pool::OpenIndexes,
         Pool::Extensions,
+        Pool::Training,
         Pool::Models,
     ];
 
@@ -51,7 +55,8 @@ impl Pool {
             Pool::Transport => 4,
             Pool::OpenIndexes => 5,
             Pool::Extensions => 6,
-            Pool::Models => 7,
+            Pool::Training => 7,
+            Pool::Models => 8,
         }
     }
 
@@ -65,6 +70,7 @@ impl Pool {
             Pool::Transport => "transport",
             Pool::OpenIndexes => "open_indexes",
             Pool::Extensions => "extensions",
+            Pool::Training => "training",
             Pool::Models => "models",
         }
     }

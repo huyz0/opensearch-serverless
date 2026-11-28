@@ -226,6 +226,7 @@ impl Parser {
                 order: Vec::new(),
                 limit: None,
                 offset: 0,
+                dedup: Vec::new(),
             });
         }
         self.expect_word("from")?;
@@ -255,6 +256,7 @@ impl Parser {
             order: Vec::new(),
             limit: None,
             offset: 0,
+            dedup: Vec::new(),
         };
         if self.eat_word("where") {
             sel.filter = Some(self.or(alias.as_deref())?);

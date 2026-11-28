@@ -24,6 +24,8 @@ mod manifest_wasm;
 pub mod native;
 pub mod pin;
 pub mod rest;
+pub mod search;
+pub mod state;
 mod status;
 mod version;
 

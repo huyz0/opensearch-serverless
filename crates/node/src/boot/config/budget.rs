@@ -4,25 +4,27 @@ use oss_mem::{BudgetConfig, ConfigError as BudgetError, Pool};
 
 use super::NodeConfig;
 
-/// The shares of the page cache's 20% that other pools take; 0 reserves none.
+/// What the `extensions` and `training` pools take from the page cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Percents {
-    /// `OSS_EXTENSIONS_PERCENT`: the `extensions` pool.
-    pub extensions: usize,
-    /// `OSS_ML_MODELS_PERCENT`: the `models` pool for local ML models.
-    pub models: usize,
+pub struct PoolSizes {
+    /// `OSS_EXTENSIONS_PERCENT`: the page cache's share the `extensions` pool takes; 0 reserves none.
+    pub extensions_percent: usize,
+    /// `OSS_KNN_TRAINING_MB`: the bytes the `training` pool may hold, at most a quarter of the page cache; 0 reserves none.
+    pub knn_training_bytes: usize,
+    /// `OSS_ML_MODELS_PERCENT`: the page cache's share the `models` pool takes for local ML models; 0 reserves none.
+    pub ml_models_percent: usize,
 }
 
-/// Reads each share in its range.
-pub(super) fn read_percents(
+/// Reads each size in its range.
+pub(super) fn read(
     bounded: &impl Fn(&str, &str, u64, u64) -> Result<u64, String>,
-) -> Result<Percents, String> {
-    let get = |name: &str| -> Result<usize, String> {
-        Ok(usize::try_from(bounded(name, "0", 0, 20)?).unwrap_or(0))
-    };
-    Ok(Percents {
-        extensions: get("OSS_EXTENSIONS_PERCENT")?,
-        models: get("OSS_ML_MODELS_PERCENT")?,
+) -> Result<PoolSizes, String> {
+    let to_usize = |v: u64| usize::try_from(v).unwrap_or(0);
+    Ok(PoolSizes {
+        extensions_percent: to_usize(bounded("OSS_EXTENSIONS_PERCENT", "0", 0, 20)?),
+        knn_training_bytes: to_usize(bounded("OSS_KNN_TRAINING_MB", "256", 0, 65_536)?)
+            .saturating_mul(1 << 20),
+        ml_models_percent: to_usize(bounded("OSS_ML_MODELS_PERCENT", "0", 0, 20)?),
     })
 }
 
@@ -35,22 +37,27 @@ impl NodeConfig {
     pub fn budget(&self) -> Result<BudgetConfig, BudgetError> {
         let share = |percent: usize| (self.memory_bytes / 100).saturating_mul(percent);
         let ext = if cfg!(feature = "extensions") {
-            self.pool_percents.extensions
+            self.pool_sizes.extensions_percent
         } else {
             0
         };
-        // Both borrow from the page cache's 20%, so together they take at most that.
-        let models = self.pool_percents.models.min(20_usize.saturating_sub(ext));
+        // The page cache, less what extensions take; training takes at most a quarter of that.
+        let cache = share(20_usize.saturating_sub(ext));
+        let models = share(self.pool_sizes.ml_models_percent).min(cache);
+        let cache = cache.saturating_sub(models);
+        let training = if self.knn {
+            self.pool_sizes.knn_training_bytes.min(cache / 4)
+        } else {
+            0
+        };
         BudgetConfig::new(self.memory_bytes)
             .with_pool(Pool::RequestBodies, share(20))?
             .with_pool(Pool::QueryExecution, share(15))?
             .with_pool(Pool::WriteBuffers, share(15))?
-            .with_pool(
-                Pool::PageCache,
-                share(20_usize.saturating_sub(ext).saturating_sub(models)),
-            )?
+            .with_pool(Pool::PageCache, cache.saturating_sub(training))?
+            .with_pool(Pool::Training, training)?
+            .with_pool(Pool::Models, models)?
             .with_pool(Pool::Extensions, share(ext))?
-            .with_pool(Pool::Models, share(models))?
             .with_pool(Pool::Transport, share(10))?
             .with_pool(Pool::OpenIndexes, share(20))
     }

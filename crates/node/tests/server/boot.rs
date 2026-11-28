@@ -359,9 +359,10 @@ fn a_booted_node_reaps_the_log_of_a_node_that_died() {
     let before = log_blobs(dir.path(), "n1");
     assert!(before > 0, "the first node wrote a log");
     // The second node's pass runs every 100 ms; once the first lease has
-    // lapsed it fences the log, which adds a blob to it. Nothing takes the
-    // shard over, so the log is still needed and is not deleted.
-    let second = start(&config_with(dir.path(), "n2", "3000", Some("100"))).expect("starts");
+    // lapsed it fences the log, which adds a blob to it. Takeover is off, so
+    // the log stays needed; with it on the log is collected and the count
+    // drops to none between two polls.
+    let second = start(&config_proactive(dir.path(), "n2", "3000", "100", false)).expect("starts");
     // A loaded runner can starve the pass for a long while; the wait is on the
     // log changing, and a failure says what the log and the cluster looked like.
     let started = Instant::now();
