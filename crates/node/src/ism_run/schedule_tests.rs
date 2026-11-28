@@ -218,3 +218,75 @@ fn a_changed_policy_is_applied_and_the_next_step_runs_under_the_new_policy() {
         "the wait is the new policy's"
     );
 }
+
+/// A document sink that remembers what it was given, or refuses it.
+#[derive(Default)]
+struct Written {
+    docs: std::sync::Mutex<Vec<(String, Value)>>,
+    refuse: bool,
+}
+
+impl oss_ext::doc_sink::DocSink for Written {
+    fn index(
+        &self,
+        index: &str,
+        docs: &[oss_ext::doc_sink::Doc],
+    ) -> Result<Vec<oss_ext::doc_sink::DocResult>, oss_ext::host::HostError> {
+        if self.refuse {
+            return Err(oss_ext::host::HostError::Budget);
+        }
+        let mut seen = self.docs.lock().unwrap();
+        for d in docs {
+            seen.push((index.to_owned(), serde_json::from_slice(&d.source).unwrap()));
+        }
+        Ok(docs
+            .iter()
+            .map(|_| oss_ext::doc_sink::DocResult {
+                id: "x".to_owned(),
+                status: 201,
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn a_step_that_changes_the_record_leaves_a_history_doc_and_an_idle_one_leaves_none() {
+    let s = store();
+    attach(&s, "logs", 1_000);
+    let sink = Arc::new(Written::default());
+    let n = node(&s, "a").with_history(sink.clone());
+    n.tick(1_000, &["a"]).unwrap();
+    n.tick(1_001, &["a"]).unwrap();
+    n.tick(1_002, &["a"]).unwrap();
+    let seen = sink.docs.lock().unwrap();
+    assert_eq!(
+        seen.len(),
+        2,
+        "the initialise and the first wait; the idle tick writes none"
+    );
+    let (index, doc) = &seen[0];
+    assert_eq!(index, ".opendistro-ism-managed-index-history");
+    let meta = &doc["managed_index_meta_data"];
+    assert_eq!(meta["index"], "logs");
+    assert_eq!(meta["policy_id"], "p");
+    assert_eq!(
+        meta["info"]["message"],
+        "Successfully initialized policy: p"
+    );
+}
+
+#[test]
+fn a_refused_history_write_never_fails_the_step() {
+    let s = store();
+    attach(&s, "logs", 1_000);
+    let sink = Arc::new(Written {
+        refuse: true,
+        ..Written::default()
+    });
+    let n = node(&s, "a").with_history(sink);
+    assert_eq!(n.tick(1_000, &["a"]).unwrap().evaluated, ["logs"]);
+    assert_eq!(
+        record(&s, "logs")["info"]["message"],
+        "Successfully initialized policy: p"
+    );
+}
