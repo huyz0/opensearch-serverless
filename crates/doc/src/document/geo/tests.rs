@@ -103,3 +103,22 @@ fn a_point_out_of_range_is_refused_or_normalized() {
     assert_eq!(e.reason, "illegal latitude value [91.0] for p");
     assert!(process("p", (f64::NAN, 0.0), true).is_err());
 }
+
+#[test]
+fn source_points_lists_every_point_of_a_value_unnormalized() {
+    let arr = Json::Arr(vec![num("-71.34"), num("41.12")]);
+    assert_eq!(source_points(&arr, true).expect("one"), [(41.12, -71.34)]);
+    let many = Json::Arr(vec![
+        Json::Str("41.12,-71.34".into()),
+        Json::Str("POINT (20.25 -10.5)".into()),
+    ]);
+    assert_eq!(
+        source_points(&many, true).expect("two"),
+        [(41.12, -71.34), (-10.5, 20.25)]
+    );
+    // Validated, and an out of range point is refused rather than normalized.
+    let far = Json::Arr(vec![num("0"), num("91")]);
+    let e = source_points(&far, true).expect_err("refused");
+    assert_eq!(e.reason, "illegal latitude value [91.0] for ");
+    assert!(source_points(&Json::Str("nope".into()), true).is_err());
+}
