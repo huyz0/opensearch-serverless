@@ -375,3 +375,6 @@ src/aggs/metric/geo_parse.rs	port	modules/geo/src/main/java/org/opensearch/geo/s
 src/aggs/metric/collect_needs.rs	new		which parts of the engine's metric state each metric reads
 src/knn/sample.rs	new		a bounded uniform sample of a field's vectors over a shard's segments, for training a k-NN model
 src/knn/sample_tests.rs	new		tests of the vector sample; compiled only under cfg(test)
+src/aggs/metric/resolve_geo_tests.rs	new		tests of the geo_point field's resolution for metric aggregations; compiled only under cfg(test)
+src/fetch/source_geo.rs	port	server/src/main/java/org/opensearch/index/mapper/GeoPointFieldMapper.java@3.10.0	the fields API's reading of a geo_point from _source, as GeoJSON or WKT
+src/fetch/source_values.rs	new		the values of a _source path for the fields API, shared by the field types

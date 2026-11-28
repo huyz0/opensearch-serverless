@@ -427,4 +427,7 @@ mod collect_kind_tests;
 mod extended_stats_tests;
 
 #[cfg(test)]
+mod resolve_geo_tests;
+
+#[cfg(test)]
 mod top_hits_tests;

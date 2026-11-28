@@ -361,6 +361,7 @@ impl Mapping {
                 "store" if text == "true" => fetch.stored = true,
                 "ignore_malformed" if text == "true" => fetch.unserved = Some("ignore_malformed"),
                 "coerce" if text == "false" => fetch.unserved = Some("coerce"),
+                "ignore_z_value" if text == "false" => fetch.unserved = Some("ignore_z_value"),
                 "index_prefixes" => {
                     fetch.unserved = Some("index_prefixes");
                     p.skip_children();

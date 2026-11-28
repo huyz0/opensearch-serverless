@@ -40,8 +40,10 @@ fn root() -> PathBuf {
 
 /// The node as OpenSearch's clients see it: its create-index answer also
 /// names the shard count, which stock OpenSearch's does not
-/// (docs/compatibility.md, "Differs"), so the replay compares the rest.
-struct Shell(HttpTarget, Option<String>);
+/// (docs/compatibility.md, "Differs"), so the replay compares the rest. With
+/// its last field set, the hits of an unsorted search that returns every
+/// match are listed by `_id` (see `geo::by_id`).
+struct Shell(HttpTarget, Option<String>, bool);
 
 impl Target for Shell {
     fn send(&mut self, request: &Request) -> Result<Response, TargetError> {
@@ -63,6 +65,9 @@ impl Target for Shell {
             && response.status == 200;
         if create && let Some(object) = response.body.as_mut().and_then(|b| b.as_object_mut()) {
             object.remove("shards");
+        }
+        if self.2 && request.path.ends_with("/_search") {
+            geo::by_id(request, &mut response);
         }
         Ok(response)
     }
@@ -216,6 +221,7 @@ fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bo
             addr: running.addr(),
         },
         security.then(|| format!("admin:{ADMIN_PASSWORD}")),
+        geo,
     );
     let report = run_suite(&mut target, &fixtures);
     let failed: Vec<String> = report

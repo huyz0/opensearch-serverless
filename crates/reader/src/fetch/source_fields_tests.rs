@@ -210,8 +210,21 @@ fn a_format_fails_as_the_mapper_fails() {
 }
 
 #[test]
+fn a_geo_point_reads_as_geojson_or_wkt() {
+    let source = r#"{"geo":{"lat":41.12,"lon":-71.34}}"#;
+    assert_eq!(
+        written(r#"["geo"]"#, source),
+        r#","fields":{"geo":[{"coordinates":[-71.34,41.12],"type":"Point"}]}"#
+    );
+    assert_eq!(
+        written(r#"[{"field":"geo","format":"wkt"}]"#, source),
+        r#","fields":{"geo":["POINT (-71.34 41.12)"]}"#
+    );
+}
+
+#[test]
 fn what_this_node_does_not_read_is_refused() {
-    for fields in [r#"["geo"]"#, r#"["nv"]"#, r#"["target"]"#, r#"["*"]"#] {
+    for fields in [r#"["nv"]"#, r#"["target"]"#, r#"["*"]"#] {
         assert!(
             refusal(fields).contains("is not supported by this node yet"),
             "{fields}"

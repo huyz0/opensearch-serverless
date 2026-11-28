@@ -240,7 +240,21 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                 ),
             )));
         }
-        other @ (FieldType::Unsupported(_) | FieldType::GeoPoint) => {
+        FieldType::GeoPoint if matches!(agg.metric, Metric::ValueCount | Metric::Cardinality) => {
+            Format::Raw
+        }
+        FieldType::GeoPoint => {
+            return Err(bad_request(Failure::plain(
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "Field [{}] of type [geo_point] is not supported for aggregation [{}]",
+                    agg.field,
+                    agg.metric.name()
+                ),
+            )));
+        }
+        other @ FieldType::Unsupported(_) => {
             let what = other.refusal_name();
             return Err(bad_request(Failure::plain(
                 "illegal_argument_exception",

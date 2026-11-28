@@ -218,7 +218,17 @@ pub(crate) fn field_type<'m>(
     let Some(f) = cx.mapping.get(field) else {
         return Ok(None);
     };
-    if let FieldType::Unsupported(_) | FieldType::GeoPoint = &f.ty {
+    if f.ty == FieldType::GeoPoint {
+        // ALLOC: error path; one message.
+        return Err(Failure::opensearch(
+            "query_shard_exception",
+            format!(
+                "Geometry fields do not support exact searching, use dedicated geometry \
+                 queries instead: [{field}]"
+            ),
+        ));
+    }
+    if let FieldType::Unsupported(_) = &f.ty {
         // ALLOC: error path; one message.
         return Err(unsupported(&format!(
             "searching {} [{field}]",
