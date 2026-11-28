@@ -11,6 +11,9 @@ mod jobs_tests;
 mod policy;
 mod registry;
 mod routes;
+mod search;
+#[cfg(test)]
+mod search_tests;
 mod state;
 #[cfg(test)]
 mod state_tests;
@@ -21,14 +24,15 @@ mod wasm;
 #[cfg(feature = "extensions")]
 mod wasm_load;
 
-pub use assemble::{InstallError, STATUS_PATH, install};
 #[cfg(feature = "writer")]
-pub(crate) use assemble::{configured_modules, install_configured};
+pub(crate) use assemble::{HostSinks, configured_modules, install_configured};
+pub use assemble::{InstallError, STATUS_PATH, install};
 pub use events::{Counts, Dispatcher, QUEUE};
 pub use jobs::PluginJobs;
 pub use policy::{Entry, Policy, PolicyError, PolicyTier};
 pub use registry::{Plugin, Registry, State, Taken};
 pub use routes::mount;
+pub use search::NodeSearch;
 pub use state::StateBackend;
 #[cfg(feature = "extensions")]
 pub use wasm::WasmPlugin;

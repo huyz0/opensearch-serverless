@@ -359,10 +359,13 @@ pub fn assemble(
         router,
         &config.plugin_policy,
         &bulk,
-        plugin_jobs,
+        crate::plugins::HostSinks {
+            jobs: plugin_jobs,
+            search: Arc::new(crate::plugins::NodeSearch::new(Arc::clone(&search) as _)),
+            behind: state,
+        },
         &bus,
         &modules,
-        state,
     )?;
 
     let timer = PublishTimer::spawn(Arc::clone(&role), config.publish_every);
