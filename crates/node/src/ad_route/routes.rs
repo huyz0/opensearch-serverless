@@ -21,6 +21,15 @@ const PARAMS: &[&str] = &[
     "timeout",
 ];
 
+/// What a results search takes: whether to read only the custom result index,
+/// and the timeouts.
+const RESULT_PARAMS: &[&str] = &[
+    "only_query_custom_result_index",
+    "master_timeout",
+    "cluster_manager_timeout",
+    "timeout",
+];
+
 /// What `_topAnomalies` takes besides the detector's own: whether to read a historical analysis.
 const TOP_PARAMS: &[&str] = &[
     "historical",
@@ -92,10 +101,15 @@ pub fn routes(router: Router, service: &Arc<AdService>) -> Result<Router, RouteE
             // ALLOC: the router keeps its patterns for the life of the process.
             let path: &'static str = Box::leak(format!("{root}{tail}").into_boxed_str());
             let service = Arc::clone(service);
+            let params = if tail.starts_with("/detectors/results/_search") {
+                RESULT_PARAMS
+            } else {
+                PARAMS
+            };
             router = router.route(
                 method,
                 path,
-                PARAMS,
+                params,
                 move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
             )?;
         }

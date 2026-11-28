@@ -33,6 +33,15 @@ impl AdService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
+        let only_custom = match req.param("only_query_custom_result_index").as_deref() {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(other) => {
+                return Err(bad(format!(
+                    "Failed to parse value [{other}] as only [true] or [false] are allowed."
+                )));
+            }
+        };
         let raw = read_body(
             req,
             MAX_QUERY_BYTES,
@@ -50,9 +59,18 @@ impl AdService {
                 "this node cannot search for results",
             )
         })?;
-        let index = req
-            .path_param("result_index")
-            .map_or_else(|| RESULT_INDEX.to_owned(), |i| i.to_string());
+        let index = match req.path_param("result_index") {
+            Some(i) => i.to_string(),
+            // The custom result index is the one named; none is set here.
+            None if only_custom => {
+                return Err(refuse(
+                    500,
+                    "illegal_state_exception",
+                    "No custom result index set.",
+                ));
+            }
+            None => RESULT_INDEX.to_owned(),
+        };
         // The answer is held until it is written.
         req.body().reserve(MAX_ANSWER_BYTES)?;
         let answer = match search.search(&[index], &body) {
