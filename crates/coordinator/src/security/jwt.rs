@@ -1,5 +1,5 @@
 //! The rules of a JSON Web Token the signature does not decide: its header,
-//! its claims, and who it vouches for (ADR 0090). Signatures are checked by
+//! its claims, and who it vouches for (ADR 0091). Signatures are checked by
 //! the node; this module sees only bytes that already verified, or that are
 //! about to be.
 

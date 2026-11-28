@@ -1,4 +1,4 @@
-# 0090: A token-authenticated request carries an identity, with backend roles from the token
+# 0091: A token-authenticated request carries an identity, with backend roles from the token
 
 **Status:** Accepted after independent review, 2026-11-28 (its findings are folded into the text below)
 

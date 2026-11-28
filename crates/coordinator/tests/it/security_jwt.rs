@@ -1,5 +1,5 @@
 //! The claim rules of a token and the roles of a token identity
-//! (docs/specs/security-complete/SPEC.md, slice 5; ADR 0090).
+//! (docs/specs/security-complete/SPEC.md, slice 5; ADR 0091).
 
 use oss_coordinator::security::{
     Config, Kind, Rules, Who, admissible, authinfo, claims, header_alg, securityconfig,

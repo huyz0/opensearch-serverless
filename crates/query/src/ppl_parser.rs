@@ -2,15 +2,14 @@
 //! [`Select`] the SQL parser gives, so one planner serves both languages.
 
 use crate::ast::{Agg, Dialect, Item, Order, Pred, Select};
+use crate::expr::Expr;
 use crate::lexer::{Kind, lex};
 use crate::parser::Parser;
 use crate::{Error, Limits};
 
 /// Commands the plugin has and this slice does not serve.
-const LATER: [&str; 16] = [
-    "eval",
+const LATER: [&str; 14] = [
     "parse",
-    "dedup",
     "join",
     "lookup",
     "trendline",
@@ -108,10 +107,12 @@ impl Parser {
             order: Vec::new(),
             limit: None,
             offset: 0,
+            dedup: Vec::new(),
         };
         let mut renames: Vec<(String, String)> = Vec::new();
+        let mut evals: Vec<(String, Expr, String)> = Vec::new();
         while self.eat_sym("|") {
-            self.ppl_command(&mut sel, &mut renames)?;
+            self.ppl_command(&mut sel, &mut renames, &mut evals)?;
         }
         if self.at < self.tokens.len() {
             return Err(self.ppl_error("Expecting a valid command, field or value"));
@@ -123,12 +124,18 @@ impl Parser {
         &mut self,
         sel: &mut Select,
         renames: &mut Vec<(String, String)>,
+        evals: &mut Vec<(String, Expr, String)>,
     ) -> Result<(), Error> {
         let Some(Kind::Word(w)) = self.peek().cloned() else {
             return Err(self.ppl_error("Expecting a command"));
         };
         let cmd = w.to_ascii_lowercase();
         match cmd.as_str() {
+            "where" if !sel.dedup.is_empty() => {
+                return Err(Error::unsupported(
+                    "a where after dedup is not supported yet",
+                ));
+            }
             "where" => {
                 self.bump();
                 let p = self.or(None)?;
@@ -152,8 +159,52 @@ impl Parser {
                 sel.items = if minus {
                     vec![Item::StarExcept(names)]
                 } else {
-                    names.into_iter().map(|n| renamed(&n, renames)).collect()
+                    names
+                        .into_iter()
+                        .map(|n| match evals.iter().find(|(e, ..)| *e == n) {
+                            Some((_, expr, text)) => {
+                                Item::Expr(expr.clone(), Some(n), text.clone())
+                            }
+                            None => renamed(&n, renames),
+                        })
+                        .collect()
                 };
+            }
+            "eval" => {
+                self.bump();
+                loop {
+                    let Some(Kind::Word(name) | Kind::Quoted(name)) = self.peek().cloned() else {
+                        return Err(self.ppl_error("Expecting a name"));
+                    };
+                    self.bump();
+                    self.expect_sym("=")?;
+                    let start = self.tokens.get(self.at).map_or(self.end, |t| t.pos);
+                    let expr = self.expr()?;
+                    let stop = self.tokens.get(self.at).map_or(self.end, |t| t.pos);
+                    let text = self.src.get(start..stop).unwrap_or("").trim().to_owned();
+                    sel.items
+                        .push(Item::Expr(expr.clone(), Some(name.clone()), text.clone()));
+                    evals.retain(|(e, ..)| *e != name);
+                    evals.push((name, expr, text));
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+            }
+            "dedup" => {
+                self.bump();
+                if matches!(self.peek(), Some(Kind::Int(_))) {
+                    return Err(Error::unsupported(
+                        "dedup of more than one row is not supported yet",
+                    ));
+                }
+                let names = self.ppl_names()?;
+                if names.len() != 1 || self.at < self.tokens.len() && !self.is_sym("|") {
+                    return Err(Error::unsupported(
+                        "dedup takes one field and no options yet",
+                    ));
+                }
+                sel.dedup = names;
             }
             "sort" => {
                 self.bump();

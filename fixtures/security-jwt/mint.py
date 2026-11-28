@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Mints the tokens `tokens.json` holds, with PyJWT and `cryptography`, tools
-that share no code with the verifier under test (ADR 0090). Keys are made
+that share no code with the verifier under test (ADR 0091). Keys are made
 fresh each run, so a rerun changes the file; the tests read whatever it
 holds. Every valid token expires in 2100, so none depends on the clock.
 

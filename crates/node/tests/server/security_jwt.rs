@@ -1,5 +1,5 @@
 //! JSON Web Token authentication (docs/specs/security-complete/SPEC.md,
-//! slice 5, ADR 0090). The tokens are minted by `fixtures/security-jwt/mint.py`
+//! slice 5, ADR 0091). The tokens are minted by `fixtures/security-jwt/mint.py`
 //! with PyJWT, not by the code under test; every valid one expires in 2100
 //! and the rig's wall clock is fixed in 2027.
 

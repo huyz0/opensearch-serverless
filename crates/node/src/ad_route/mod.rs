@@ -11,12 +11,15 @@ mod detector;
 mod job;
 mod preview;
 mod preview_route;
+mod profile_route;
+mod results_route;
 mod routes;
 mod run;
 mod schedule;
 mod search;
 mod slots;
 mod source;
+mod top_route;
 mod validate_route;
 pub mod windows;
 

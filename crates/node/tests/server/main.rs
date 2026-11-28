@@ -7,14 +7,20 @@
 mod support;
 
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod ad_entities;
 mod ad_job;
 mod ad_preview;
+mod ad_results;
 mod ad_routes;
 mod ad_run;
+mod ad_stock;
+mod ad_top;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod alias_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod assemble;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod async_search_relay;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod async_search_routes;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
@@ -71,6 +77,7 @@ mod index_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ingest_run;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod ism_delete_action;
 mod ism_managed;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ism_rig;
@@ -93,6 +100,7 @@ mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ml_connectors;
 mod ml_models;
+mod ml_predict;
 mod ml_routes;
 #[cfg(feature = "reader")]
 mod newest_ask;
@@ -169,6 +177,7 @@ mod snapshot_restore_search;
 mod snapshot_route;
 mod snapshot_take;
 mod snapshot_take_size;
+mod sql_names;
 mod sql_routes;
 mod stock_export;
 mod stock_export_budget;

@@ -21,6 +21,23 @@ const PARAMS: &[&str] = &[
     "timeout",
 ];
 
+/// What a results search takes: whether to read only the custom result index,
+/// and the timeouts.
+const RESULT_PARAMS: &[&str] = &[
+    "only_query_custom_result_index",
+    "master_timeout",
+    "cluster_manager_timeout",
+    "timeout",
+];
+
+/// What `_topAnomalies` takes besides the detector's own: whether to read a historical analysis.
+const TOP_PARAMS: &[&str] = &[
+    "historical",
+    "master_timeout",
+    "cluster_manager_timeout",
+    "timeout",
+];
+
 type Handler = fn(&AdService, &mut Request<'_>, &mut Response<'_>) -> Result<(), RestError>;
 
 /// The detector routes.
@@ -29,7 +46,7 @@ type Handler = fn(&AdService, &mut Request<'_>, &mut Response<'_>) -> Result<(),
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<AdService>) -> Result<Router, RouteError> {
-    let table: [(Method, &'static str, Handler); 14] = [
+    let table: [(Method, &'static str, Handler); 20] = [
         (Method::Post, "/detectors", AdService::create),
         (Method::Put, "/detectors/{id}", AdService::replace),
         (Method::Get, "/detectors/{id}", AdService::get),
@@ -48,6 +65,32 @@ pub fn routes(router: Router, service: &Arc<AdService>) -> Result<Router, RouteE
         (Method::Post, "/detectors/{id}/_preview", AdService::preview),
         (Method::Post, "/detectors/{id}/_start", AdService::start),
         (Method::Post, "/detectors/{id}/_stop", AdService::stop),
+        (Method::Get, "/detectors/{id}/_profile", AdService::profile),
+        (
+            Method::Get,
+            "/detectors/{id}/_profile/{type}",
+            AdService::profile,
+        ),
+        (
+            Method::Get,
+            "/detectors/results/_search",
+            AdService::results,
+        ),
+        (
+            Method::Post,
+            "/detectors/results/_search",
+            AdService::results,
+        ),
+        (
+            Method::Get,
+            "/detectors/results/_search/{result_index}",
+            AdService::results,
+        ),
+        (
+            Method::Post,
+            "/detectors/results/_search/{result_index}",
+            AdService::results,
+        ),
     ];
     let mut router = router;
     for root in [
@@ -58,11 +101,36 @@ pub fn routes(router: Router, service: &Arc<AdService>) -> Result<Router, RouteE
             // ALLOC: the router keeps its patterns for the life of the process.
             let path: &'static str = Box::leak(format!("{root}{tail}").into_boxed_str());
             let service = Arc::clone(service);
+            let params = if tail.starts_with("/detectors/results/_search") {
+                RESULT_PARAMS
+            } else {
+                PARAMS
+            };
             router = router.route(
                 method,
                 path,
-                PARAMS,
+                params,
                 move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
+            )?;
+        }
+    }
+    for root in [
+        "/_plugins/_anomaly_detection",
+        "/_opendistro/_anomaly_detection",
+    ] {
+        for method in [Method::Get, Method::Post] {
+            // ALLOC: the router keeps its patterns for the life of the process.
+            let path: &'static str = Box::leak(
+                format!("{root}/detectors/{{id}}/results/_topAnomalies").into_boxed_str(),
+            );
+            let service = Arc::clone(service);
+            router = router.route(
+                method,
+                path,
+                TOP_PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| {
+                    AdService::top_anomalies(&service, q, r)
+                },
             )?;
         }
     }

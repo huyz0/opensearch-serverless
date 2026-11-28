@@ -54,6 +54,11 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
     let mut aggs = Map::new();
     for item in &sel.items {
         match item {
+            Item::Expr(..) => {
+                return Err(Error::unsupported(
+                    "a function cannot be combined with aggregates or GROUP BY yet",
+                ));
+            }
             Item::Star | Item::StarExcept(_) => {
                 return Err(Error::unsupported(
                     "* cannot be combined with aggregates or GROUP BY",
@@ -233,6 +238,15 @@ pub(crate) fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Err
                     .cloned()
                     .unwrap_or(Value::Null),
                 Source::Agg(a) => typed(&c.ty, b.get(a).and_then(|x| x.get("value"))),
+                Source::Top(f) => b
+                    .get(crate::dedup::TOP)
+                    .and_then(|t| t.get("hits"))
+                    .and_then(|h| h.get("hits"))
+                    .and_then(|h| h.get(0))
+                    .and_then(|h| h.get("_source"))
+                    .and_then(|s| crate::result::dig(s, f))
+                    .cloned()
+                    .unwrap_or(Value::Null),
                 _ => Value::Null,
             })
             .collect();

@@ -15,6 +15,7 @@ mod descriptor;
 pub mod doc_sink;
 mod error;
 pub mod host;
+pub mod job;
 mod json;
 pub mod lifecycle;
 pub mod manifest;
@@ -23,6 +24,8 @@ mod manifest_wasm;
 pub mod native;
 pub mod pin;
 pub mod rest;
+pub mod search;
+pub mod state;
 mod status;
 mod version;
 
