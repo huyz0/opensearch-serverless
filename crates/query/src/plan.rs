@@ -19,6 +19,8 @@ pub(crate) enum Source {
     Group(String),
     /// An aggregate of a bucket or of the whole result.
     Agg(String),
+    /// A field of the first document of a bucket (`dedup`'s `top_hits`).
+    Top(String),
 }
 
 /// What a plan's answer looks like.
@@ -230,6 +232,9 @@ fn plan_const(sel: &Select) -> Result<Plan, Error> {
 fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, Error> {
     if sel.from.is_empty() {
         return plan_const(sel);
+    }
+    if !sel.dedup.is_empty() {
+        return crate::dedup::plan(sel, mapping, size_limit);
     }
     if sel.distinct || !sel.group.is_empty() || sel.items.iter().any(|i| matches!(i, Item::Agg(..)))
     {

@@ -8,6 +8,7 @@
 mod aggregate;
 mod ast;
 mod dates;
+mod dedup;
 mod error;
 mod expr;
 mod expr_script;

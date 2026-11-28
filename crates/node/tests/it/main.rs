@@ -60,6 +60,7 @@ mod search_url_params;
 mod shards;
 #[cfg(feature = "writer")]
 mod sql_budgets;
+mod sql_dedup;
 mod sql_where;
 mod uri_query;
 mod validate_query;

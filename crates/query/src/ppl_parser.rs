@@ -8,9 +8,8 @@ use crate::parser::Parser;
 use crate::{Error, Limits};
 
 /// Commands the plugin has and this slice does not serve.
-const LATER: [&str; 15] = [
+const LATER: [&str; 14] = [
     "parse",
-    "dedup",
     "join",
     "lookup",
     "trendline",
@@ -108,6 +107,7 @@ impl Parser {
             order: Vec::new(),
             limit: None,
             offset: 0,
+            dedup: Vec::new(),
         };
         let mut renames: Vec<(String, String)> = Vec::new();
         let mut evals: Vec<(String, Expr, String)> = Vec::new();
@@ -131,6 +131,11 @@ impl Parser {
         };
         let cmd = w.to_ascii_lowercase();
         match cmd.as_str() {
+            "where" if !sel.dedup.is_empty() => {
+                return Err(Error::unsupported(
+                    "a where after dedup is not supported yet",
+                ));
+            }
             "where" => {
                 self.bump();
                 let p = self.or(None)?;
@@ -185,6 +190,24 @@ impl Parser {
                         break;
                     }
                 }
+            }
+            "dedup" => {
+                self.bump();
+                if matches!(self.peek(), Some(Kind::Int(_))) {
+                    return Err(Error::unsupported(
+                        "dedup of more than one row is not supported yet",
+                    ));
+                }
+                let names = self.ppl_names()?;
+                if names.len() != 1
+                    || self.is_sym("=")
+                    || self.at < self.tokens.len() && !self.is_sym("|")
+                {
+                    return Err(Error::unsupported(
+                        "dedup takes one field and no options yet",
+                    ));
+                }
+                sel.dedup = names;
             }
             "sort" => {
                 self.bump();
