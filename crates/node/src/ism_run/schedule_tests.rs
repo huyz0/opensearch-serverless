@@ -182,3 +182,39 @@ fn a_deleted_index_leaves_the_managed_set() {
     n.tick(1_001, &["a"]).unwrap();
     assert_eq!(backend.0.lock().unwrap().len(), 1, "deleted once");
 }
+
+#[test]
+fn a_changed_policy_is_applied_and_the_next_step_runs_under_the_new_policy() {
+    let s = store();
+    attach(&s, "logs", 1_000);
+    let other = json!({"seq_no":1,"policy":{"policy_id":"q","default_state":"cold","states":[
+        {"name":"cold","actions":[],"transitions":[{"state_name":"gone","conditions":{"min_index_age":"2d"}}]},
+        {"name":"gone","actions":[],"transitions":[]}]}});
+    let mut marker = vec![0u8; BUF];
+    DocSet::new(dynstore(&s), "", DocKind::IsmPolicies)
+        .unwrap()
+        .put("q", other.to_string().as_bytes(), false, &mut marker)
+        .unwrap();
+    let n = node(&s, "a");
+    n.tick(1_000, &["a"]).unwrap();
+    let mut asked = record(&s, "logs");
+    asked["change_policy"] = json!({"policy_id":"q","state":"cold"});
+    DocSet::new(dynstore(&s), "", DocKind::IsmManaged)
+        .unwrap()
+        .put("logs", asked.to_string().as_bytes(), false, &mut marker)
+        .unwrap();
+    // an outside change is seen at the next refresh, then applied; the next
+    // refresh loads the new policy, under which the following step runs
+    n.tick(61_100, &["a"]).unwrap();
+    let changed = record(&s, "logs");
+    assert_eq!(changed["policy_id"], "q");
+    assert_eq!(changed["state"]["name"], "cold");
+    assert!(changed["change_policy"].is_null());
+    n.tick(121_200, &["a"]).unwrap();
+    n.tick(121_201, &["a"]).unwrap();
+    assert_eq!(
+        record(&s, "logs")["next_eval"],
+        1_000 + 2 * DAY,
+        "the wait is the new policy's"
+    );
+}

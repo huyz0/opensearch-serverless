@@ -357,3 +357,65 @@ fn a_rollover_age_without_a_rollover_waits_for_an_outside_change() {
     rolled["rolled_over_at"] = json!(7000);
     assert_eq!(ev(&rolled, &p, 9000).next_eval, Some(7000 + 3_600_000));
 }
+
+#[test]
+fn the_record_says_failed_only_when_the_retries_are_spent() {
+    let p = acting(json!([{"read_only":{},"retry":{"count":1,"delay":"1s"}}]));
+    let bad = Fake {
+        refuse: true,
+        ..Fake::default()
+    };
+    let one = evaluate(&started(), &p, 7000, &bad);
+    assert_eq!(one.record["failed"], false);
+    let spent = evaluate(&one.record, &p, 9000, &bad);
+    assert_eq!(spent.record["failed"], true);
+    let ok = evaluate(&spent.record, &p, 9001, &Fake::default());
+    assert_eq!(ok.record["failed"], false, "a step that works clears it");
+}
+
+#[test]
+fn a_requested_retry_clears_the_failure_and_runs_the_action_again() {
+    let p = acting(json!([{"read_only":{}}]));
+    let bad = Fake {
+        refuse: true,
+        ..Fake::default()
+    };
+    let mut failed = evaluate(&started(), &p, 7000, &bad).record;
+    assert_eq!(failed["failed"], true);
+    failed["retry_requested"] = json!(true);
+    let s = evaluate(&failed, &p, 8000, &Fake::default());
+    assert!(s.record["retry_requested"].is_null());
+    assert_eq!(s.record["failed"], false);
+    assert_eq!(s.record["retry_info"]["consumed_retries"], 0);
+    assert_eq!(s.next_eval, Some(8000));
+    let ran = evaluate(&s.record, &p, 8000, &Fake::default());
+    assert_eq!(ran.record["step"]["step_status"], "completed");
+    // A retry asked for a state starts that state.
+    failed["retry_state"] = json!("b");
+    let s = evaluate(&failed, &p, 8000, &Fake::default());
+    assert_eq!(s.record["state"]["name"], "b");
+    assert!(s.record["action_index"].is_null());
+    assert!(s.record["retry_state"].is_null());
+}
+
+#[test]
+fn a_changed_policy_is_taken_up_and_a_state_it_lacks_falls_to_its_default() {
+    let p = acting(json!([]));
+    let mut r = started();
+    r["change_policy"] = json!({"policy_id":"q","state":"b"});
+    let s = evaluate(&r, &p, 8000, &Fake::default());
+    assert_eq!(s.record["policy_id"], "q");
+    assert_eq!(s.record["state"]["name"], "b");
+    assert!(s.record["change_policy"].is_null());
+    assert_eq!(s.next_eval, Some(8000));
+    assert_eq!(
+        s.record["info"]["message"],
+        "Successfully changed policy to q"
+    );
+    // Without a state the current one stays; a policy without it starts at its default.
+    let mut r = started();
+    r["state"] = json!({"name":"gone","start_time":1});
+    let s = evaluate(&r, &p, 8000, &Fake::default());
+    assert_eq!(s.record["state"]["name"], "a", "the default state");
+    assert_eq!(s.next_eval, Some(8000));
+}
