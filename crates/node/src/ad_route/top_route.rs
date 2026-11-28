@@ -189,8 +189,22 @@ impl AdService {
         if raw.is_empty() {
             return Err(refuse(400, "parse_exception", "request body is required"));
         }
-        let body: Value = serde_json::from_slice(&raw)
-            .map_err(|e| refuse(400, "json_parse_exception", e.to_string()))?;
+        let body: Value = serde_json::from_slice(&raw).map_err(|e| {
+            if e.is_eof() {
+                let source = "[Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); byte offset";
+                refuse(
+                    400,
+                    "unexpected_end_of_input_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "Unexpected end-of-input: expected close marker for Object (start marker at {source}: #UNKNOWN])\n at {source}: #{}]",
+                        raw.len()
+                    ),
+                )
+            } else {
+                refuse(400, "json_parse_exception", e.to_string())
+            }
+        })?;
         let ask = parse(&body)?;
         let mut marker = self.marker(req)?;
         let mut doc = Self::doc_buffer(req)?;
