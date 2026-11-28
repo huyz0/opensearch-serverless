@@ -47,3 +47,26 @@ fn the_unsupported_shapes_are_refused() {
         assert!(planned(q).is_err(), "{q}");
     }
 }
+
+// AC-3: the parser itself refuses, so the planner never sees these.
+#[test]
+fn the_parser_refuses_a_second_field_and_trailing_text() {
+    for q in [
+        "source=t | dedup city, name",
+        "source=t | dedup city name",
+        "source=t | dedup city = 1",
+        "source=t | dedup city keepempty=true",
+    ] {
+        assert!(parse_ppl(q, &Limits::default()).is_err(), "{q}");
+    }
+}
+
+#[test]
+fn a_dedup_may_end_the_pipeline_or_be_followed_by_fields() {
+    for q in [
+        "source=t | dedup city",
+        "source=t | dedup city | fields city",
+    ] {
+        assert!(parse_ppl(q, &Limits::default()).is_ok(), "{q}");
+    }
+}

@@ -199,10 +199,7 @@ impl Parser {
                     ));
                 }
                 let names = self.ppl_names()?;
-                if names.len() != 1
-                    || self.is_sym("=")
-                    || self.at < self.tokens.len() && !self.is_sym("|")
-                {
+                if names.len() != 1 || self.at < self.tokens.len() && !self.is_sym("|") {
                     return Err(Error::unsupported(
                         "dedup takes one field and no options yet",
                     ));
