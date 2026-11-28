@@ -61,3 +61,17 @@ fn a_seq_no_sort_is_a_long_sort_with_missing_values_last() {
     let (desc, _) = field_sort("_seq_no", true, &shard, "so").expect("sorts");
     assert_eq!((desc.reverse, desc.missing), (true, i64::MIN));
 }
+
+#[test]
+fn a_plain_sort_on_a_geo_point_is_refused_as_stock_does() {
+    let mut shard = shard();
+    shard.meta.mapping = Arc::new(
+        crate::SharedMapping::from_json(r#"{"properties":{"loc":{"type":"geo_point"}}}"#)
+            .expect("mapping"),
+    );
+    let e = field_sort("loc", false, &shard, "so").expect_err("refused");
+    assert_eq!(
+        e.failure.reason,
+        "can't sort on geo_point field without using specific sorting feature, like geo_distance"
+    );
+}

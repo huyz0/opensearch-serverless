@@ -57,6 +57,19 @@ fn a_refused_text_carries_the_chain_stock_reports() {
 }
 
 #[test]
+fn a_geohash_decodes_to_the_corner_stock_recorded() {
+    // The recorded answers of `drm3btev3e86` and `drm3b` (point-values).
+    assert_eq!(
+        geohash("drm3btev3e86").expect("hash"),
+        (41.119_999_922_811_985, -71.340_000_294_148_92)
+    );
+    assert_eq!(
+        geohash("drm3b").expect("hash"),
+        (41.0888671875, -71.3671875)
+    );
+}
+
+#[test]
 fn a_geohash_decodes_to_its_lower_left_corner() {
     let (lat, lon) = geohash("u4pruydqqvj").expect("hash");
     assert!((lat - 57.64911).abs() < 1e-4 && (lon - 10.40744).abs() < 1e-4);
