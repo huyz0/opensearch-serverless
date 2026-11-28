@@ -85,3 +85,14 @@ fn unsupported_patterns_and_a_parsed_name_in_where_are_refused() {
         assert!(planned(&q).is_err(), "{q}");
     }
 }
+
+// AC-4: the bound is on bytes, and a pattern of exactly 1,024 is served.
+#[test]
+fn a_pattern_of_exactly_the_bound_is_served() {
+    let body = "a".repeat(1018);
+    let ok = format!("source=t | parse name '(?<a>{body})'");
+    assert_eq!(ok.matches("(?<a>").count(), 1);
+    assert!(planned(&ok).is_ok());
+    let over = format!("source=t | parse name '(?<a>{body}a)'");
+    assert!(planned(&over).is_err());
+}
