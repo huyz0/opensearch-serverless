@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_blob::BlobStore;
 use oss_cluster::placement::{ShardKey, owner};
+use oss_ext::doc_sink::{Doc, DocSink};
 use oss_format::{DocKind, REGISTRY_SHARDS};
 use oss_meta::{DocSet, MetaError, ScheduleRegistry};
 use serde_json::{Value, json};
@@ -26,6 +27,9 @@ use super::evaluate;
 
 /// The registry namespace of this plugin.
 pub const NAMESPACE: &str = "ism";
+
+/// The index the steps of managed indices are recorded in.
+pub const HISTORY_INDEX: &str = ".opendistro-ism-managed-index-history";
 
 /// The one tenant of a deployment, until tenants are placed.
 pub const TENANT: &str = "_default_";
@@ -65,6 +69,7 @@ pub struct Scheduler {
     managed: DocSet,
     policies: DocSet,
     backend: Arc<dyn Backend>,
+    history: Option<Arc<dyn DocSink>>,
     node: String,
     refresh_ms: i64,
     buffer_bytes: usize,
@@ -99,12 +104,21 @@ impl Scheduler {
             managed: DocSet::new(Arc::clone(store), base, DocKind::IsmManaged)?,
             policies: DocSet::new(Arc::clone(store), base, DocKind::IsmPolicies)?,
             backend,
+            history: None,
             // ALLOC: one copy of the node id, once.
             node: node.to_owned(),
             refresh_ms,
             buffer_bytes,
             state: Mutex::new(State::default()),
         })
+    }
+
+    /// Has each step that changes a record leave a document in the history
+    /// index through `sink`. A refused write never fails the step.
+    #[must_use]
+    pub fn with_history(mut self, sink: Arc<dyn DocSink>) -> Self {
+        self.history = Some(sink);
+        self
     }
 
     /// One pass at `now_ms` with `live` the nodes this node believes are
@@ -203,7 +217,32 @@ impl Scheduler {
         let bytes = next.to_string().into_bytes();
         self.managed
             .put_counted(&owned.index, &bytes, false, marker)?;
+        self.leave_history(&fresh, &next, now_ms);
         Ok(Some(next))
+    }
+
+    /// One history document when what a step did (state, action, step or
+    /// message) is not what the record said before.
+    fn leave_history(&self, before: &Value, after: &Value, now_ms: i64) {
+        let Some(sink) = &self.history else {
+            return;
+        };
+        let same = ["state", "action", "step", "info", "retry_info"]
+            .iter()
+            .all(|k| before[*k] == after[*k]);
+        if same {
+            return;
+        }
+        let doc = json!({"managed_index_meta_data": {
+            "index": after["index"], "index_uuid": after["index_uuid"],
+            "policy_id": after["policy_id"], "state": after["state"],
+            "action": after["action"], "step": after["step"],
+            "retry_info": after["retry_info"], "info": after["info"]},
+            "history_timestamp": now_ms});
+        // ALLOC: one document a changed step, a few hundred bytes.
+        let source = doc.to_string().into_bytes();
+        // Best effort: a history that cannot be written must not hold the step.
+        let _ = sink.index(HISTORY_INDEX, &[Doc { id: None, source }]);
     }
 
     fn refresh(&self, state: &mut State, now_ms: i64, live: &[&str]) -> Result<(), MetaError> {
