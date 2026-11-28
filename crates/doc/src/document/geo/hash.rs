@@ -48,9 +48,9 @@ pub fn geohash(text: &str) -> Result<(f64, f64), MappingError> {
             let b = (v >> bit) & 1;
             // Even bits (from the first) are longitude, odd are latitude.
             if count.is_multiple_of(2) {
-                lon_bits = (lon_bits << 1) + b;
+                lon_bits = (lon_bits << 1).saturating_add(b);
             } else {
-                lat_bits = (lat_bits << 1) + b;
+                lat_bits = (lat_bits << 1).saturating_add(b);
             }
             count = count.saturating_add(1);
         }
