@@ -72,7 +72,7 @@ fn serve(store: &Arc<oss_blob::PooledStore<Rounds<Emulator>>>) -> (Server, Serve
 }
 
 /// A fresh store holding the built index `nest`, with a server over a reader on it.
-fn fresh() -> (Arc<oss_blob::PooledStore<Rounds<Emulator>>>, Server, Server) {
+pub(crate) fn fresh() -> (Arc<oss_blob::PooledStore<Rounds<Emulator>>>, Server, Server) {
     let store = loaded(Rounds::new(Emulator::new(64 << 20, 1)));
     for (key, bytes) in index::blobs("", &index::Spec::new("nest", 40)) {
         store

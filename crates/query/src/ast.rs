@@ -147,6 +147,8 @@ pub struct Select {
     pub(crate) order: Vec<Order>,
     pub(crate) limit: Option<u64>,
     pub(crate) offset: u64,
+    /// The fields a PPL `dedup` keeps the first row of; empty when there is none.
+    pub(crate) dedup: Vec<String>,
 }
 
 impl Select {

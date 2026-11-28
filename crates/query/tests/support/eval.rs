@@ -280,7 +280,7 @@ fn numbers(docs: &[Value], field: &str) -> Vec<f64> {
 }
 
 /// The aggregations of a body over the matching documents: `value_count`, `sum`, `avg`,
-/// `min`, `max` and a `composite` of `terms` sources, as the search engine answers them.
+/// `min`, `max`, `top_hits` (whole documents) and a `composite` of `terms` sources, as the search engine answers them.
 pub fn aggregate(docs: &[Value], aggs: &Value) -> Value {
     let mut out = serde_json::Map::new();
     for (name, spec) in aggs.as_object().unwrap() {
@@ -303,6 +303,15 @@ pub fn aggregate(docs: &[Value], aggs: &Value) -> Value {
             "min" => json!({"value": numbers(docs, field).into_iter().reduce(f64::min)}),
             "max" => json!({"value": numbers(docs, field).into_iter().reduce(f64::max)}),
             "composite" => composite(docs, body, spec.get("aggregations")),
+            "top_hits" => {
+                let size = body["size"].as_u64().unwrap() as usize;
+                let hits: Vec<Value> = docs
+                    .iter()
+                    .take(size)
+                    .map(|d| json!({"_source": d}))
+                    .collect();
+                json!({"hits": {"hits": hits}})
+            }
             other => panic!("aggregation [{other}]"),
         };
         out.insert(name.clone(), value);
@@ -331,8 +340,16 @@ fn composite(docs: &[Value], body: &Value, subs: Option<&Value>) -> Value {
             .collect()
     };
     let mut groups: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
+    let missing = body["sources"][0]
+        .as_object()
+        .and_then(|o| o.values().next())
+        .and_then(|t| t["terms"]["missing_bucket"].as_bool())
+        .unwrap_or(false);
     for d in docs {
         let k = key_of(d);
+        if !missing && k.iter().any(Value::is_null) {
+            continue;
+        }
         match groups.iter_mut().find(|(g, _)| *g == k) {
             Some((_, m)) => m.push(d.clone()),
             None => groups.push((k, vec![d.clone()])),

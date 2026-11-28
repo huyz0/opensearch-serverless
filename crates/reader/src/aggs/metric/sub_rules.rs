@@ -72,3 +72,8 @@ pub(super) fn is_scalar(metric: Metric) -> bool {
             | Metric::ValueCount
     )
 }
+
+/// Whether `metric` may sit under a `composite`: a scalar metric or a `top_hits`.
+pub(super) fn composite_sub(metric: Metric) -> bool {
+    is_scalar(metric) || metric == Metric::TopHits
+}
