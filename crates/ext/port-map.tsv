@@ -24,3 +24,5 @@ src/manifest_wasm.rs	new		the manifest of a WASM module: its descriptor and a pl
 src/state.rs	new		the bytes of the state.get, state.put and state.delete host operations
 src/job.rs	new		the job.* seam: the JobSink trait, its bytes and the backend that serves it
 tests/job.rs	new		job.*: codec bounds and the backend routing
+src/search.rs	new		the search seam: the SearchSink trait and the backend that serves it
+tests/search.rs	new		search: routing, bounds and refusals
