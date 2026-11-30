@@ -7,10 +7,13 @@ use lucene_search::document::geo::DistanceMode;
 
 use crate::dsl::error::DslError;
 use crate::dsl::queries::geo_bounding_box::{Corner, corner_point, parse_failure_text};
-use crate::dsl::queries::geo_distance::{Validation, double_value, unit_meters, validation_method};
+use crate::dsl::queries::geo_distance::{
+    Validation, double_value, point_failure, unit_meters, validation_method,
+};
 use crate::dsl::sort::{SortKey, order};
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::bool_value;
+use crate::failure::Failure;
 use oss_doc::document::geo as point;
 
 /// A parsed `_geo_distance` sort key.
@@ -65,7 +68,9 @@ fn mode(text: &str) -> Result<DistanceMode, DslError> {
     match text.to_lowercase().as_str() {
         "min" => Ok(DistanceMode::Min),
         "max" => Ok(DistanceMode::Max),
-        "sum" => Ok(DistanceMode::Sum),
+        "sum" => Err(DslError::illegal(
+            "sort_mode [sum] isn't supported for sorting by geo distance",
+        )),
         "avg" => Ok(DistanceMode::Avg),
         "median" => Ok(DistanceMode::Median),
         _ => Err(DslError::illegal(
@@ -122,6 +127,8 @@ pub fn parse(p: &mut Parser<'_>) -> Result<SortKey, DslError> {
                     points.push(found);
                 }
             },
+            // A `null` is not a value to `Token.isValue`.
+            Some(Kind::Null) => {}
             Some(k) if k.is_value() => match current.as_str() {
                 "order" => ascending = order(p.text())?,
                 "unit" => unit = unit_meters(p.text())?,
@@ -145,11 +152,17 @@ pub fn parse(p: &mut Parser<'_>) -> Result<SortKey, DslError> {
                 "ignore_unmapped" => ignore_unmapped = bool_value(p)?,
                 _ if k == Kind::String => {
                     reset_field(p, &current, &field)?;
-                    let found = point::string_point(p.text(), false)
-                        .map_err(|e| parse_failure_text(e.reason))?;
+                    let found =
+                        point::string_point(p.text(), false).map_err(|e| point_failure(&e))?;
                     // ALLOC: one origin of the body's recording.
                     points.push(found);
                     field = Some(current.clone());
+                }
+                _ if field.is_none() => {
+                    return Err(DslError::Failure(Failure::plain(
+                        "null_pointer_exception",
+                        "Cannot invoke \"String.equals(Object)\" because \"fieldName\" is null",
+                    )));
                 }
                 name if field.as_deref() == Some(name) => {
                     return Err(DslError::parsing(

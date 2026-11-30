@@ -58,7 +58,7 @@ impl DslError {
             DslError::Failure(f) if f.kind == "aggregation_initialization_exception" => 500,
             DslError::Failure(f) if f.kind == "resource_not_found_exception" => 404,
             DslError::Failure(f) if f.kind == "circuit_breaking_exception" => 429,
-            DslError::Failure(f) if f.kind == "exception" => 500,
+            DslError::Failure(f) if matches!(f.kind, "exception" | "null_pointer_exception") => 500,
             _ => 400,
         }
     }

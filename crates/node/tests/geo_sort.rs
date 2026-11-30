@@ -277,8 +277,10 @@ fn geo_distance_sort_refuses_bad_input_and_honours_coerce_and_ignore_unmapped() 
     let (status, text) =
         run(r#"{"_geo_distance":{"ignore_unmapped":true,"nope":[{"lat":1,"lon":0}]}}"#);
     assert_eq!(status, 200, "{text}");
+    // Stock casts the field's data to geo point data and fails with a 500.
     let (status, text) = run(r#"{"_geo_distance":{"other":[{"lat":1,"lon":0}]}}"#);
-    assert_eq!(status, 400, "{text}");
+    assert_eq!(status, 500, "{text}");
+    assert!(text.contains("class_cast_exception"), "{text}");
     let (status, text) = run(r#"{"_geo_distance":{"loc":[{"lat":1,"lon":0}],"mode":"x"}}"#);
     assert_eq!(status, 400, "{text}");
     assert!(text.contains("Unknown SortMode [x]"), "{text}");

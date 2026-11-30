@@ -22,6 +22,7 @@ pub(crate) mod function_score_painless;
 pub mod function_score_random;
 pub mod function_score_script;
 pub mod geo_bounding_box;
+mod geo_bounding_wkt;
 pub mod geo_distance;
 pub mod geo_polygon;
 pub mod inner_hits;

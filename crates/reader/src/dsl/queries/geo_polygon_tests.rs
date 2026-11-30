@@ -77,3 +77,11 @@ fn bad_polygons_are_refused_with_the_javas_messages() {
     );
     assert!(reason(r#""loc":{"points":[5]}"#).contains("geo_point expected"));
 }
+
+#[test]
+fn a_null_field_is_an_unexpected_token() {
+    assert_eq!(
+        reason(r#""loc":null"#),
+        "[geo_polygon] unexpected token type [VALUE_NULL]"
+    );
+}
