@@ -171,3 +171,18 @@ fn a_file_that_is_not_a_library_does_not_load() {
     let e = LoadedLibrary::load(&copy, "echolib").expect_err("not a library");
     assert!(matches!(e, LoadError::Open(_)), "{e}");
 }
+
+#[test]
+fn what_a_library_keeps_is_counted_against_it() {
+    let lib = loaded("hold");
+    assert_eq!(lib.call("rest", b"hold:4096", 8).expect("ok"), b"ok");
+    assert_eq!(lib.allocated(), 4096);
+}
+
+#[test]
+fn a_loaded_library_debug_prints_its_points() {
+    let lib = loaded("debug");
+    let text = format!("{lib:?}");
+    assert!(text.starts_with("LoadedLibrary"), "{text}");
+    assert!(text.contains("points"), "{text}");
+}

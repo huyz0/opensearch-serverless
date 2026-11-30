@@ -240,3 +240,9 @@ fn the_allocator_refuses_what_it_cannot_describe_and_free_ignores_it() {
     host_free(ctx(s), q, 8, 8);
     assert_eq!(s.held(), 0);
 }
+
+#[test]
+fn the_ceilings_are_the_documented_sizes() {
+    assert_eq!(MAX_HOST_BYTES, 4 * 1024 * 1024);
+    assert_eq!(MAX_HOST_BYTES, 4_194_304);
+}
