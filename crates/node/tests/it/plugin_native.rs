@@ -1,0 +1,123 @@
+//! A native library named by the policy (docs/specs/plugin-system, slice 5):
+//! read once, judged by the hash the policy states, loaded privately, and
+//! shown in the status route as ready or as refused with the reason.
+
+#![cfg(feature = "plugins-native")]
+
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::{Arc, Once};
+
+use oss_mem::MemoryBudget;
+use oss_node::lifecycle_bus::Bus;
+use oss_node::plugins::{Policy, install, load_libraries};
+use oss_rest::{Router, Server};
+
+use crate::support;
+
+/// The fixture library, built once with the profile this test was built with.
+fn fixture() -> PathBuf {
+    static BUILD: Once = Once::new();
+    let exe = std::env::current_exe().expect("test exe");
+    let profile = exe
+        .ancestors()
+        .nth(2)
+        .expect("target/<profile>")
+        .to_path_buf();
+    let target = profile.parent().expect("target dir").to_path_buf();
+    BUILD.call_once(|| {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let status = std::process::Command::new(cargo)
+            .args(["build", "-p", "oss-plugin-echo", "--target-dir"])
+            .arg(&target)
+            .status()
+            .expect("cargo runs");
+        assert!(status.success(), "the fixture library builds");
+    });
+    profile.join("liboss_plugin_echo.so")
+}
+
+fn hash_of(path: &std::path::Path) -> String {
+    oss_ext_native::trust::hash_reader(std::fs::File::open(path).expect("open")).expect("hash")
+}
+
+fn scratch(tag: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("oss-node-native-{tag}-{}", std::process::id()))
+}
+
+/// The status route's answer after the node loads `policy_text`'s libraries into `dir`.
+fn status(policy_text: &str, dir: &std::path::Path) -> (serde_json::Value, Server) {
+    let policy = Policy::parse(policy_text).expect("policy");
+    let linked = load_libraries(&policy, dir);
+    let backend: Arc<dyn oss_ext::host::Backend> = Arc::new(oss_ext::host::NoBackend);
+    let router = install(
+        Router::new(),
+        policy_text,
+        &linked,
+        &backend,
+        || 0,
+        &Bus::default(),
+    )
+    .expect("installs");
+    let budget = MemoryBudget::new(&support::budget_config());
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let server =
+        Server::start(listener, support::server_config(), router, &budget).expect("starts");
+    let r = support::request(
+        server.local_addr(),
+        "GET",
+        "/_plugins/_serverless/plugins",
+        None,
+    );
+    (serde_json::from_str(&r.text()).expect("json"), server)
+}
+
+fn entry(id: &str, path: &std::path::Path, hash: &str) -> String {
+    format!(
+        r#"{{"plugins":[{{"id":"{id}","tier":"native","library":"{}","sha256":"{hash}"}}]}}"#,
+        path.display()
+    )
+}
+
+// docs/specs/plugin-system slice 5: the library the policy names by hash is loaded and answers calls.
+#[test]
+fn a_library_the_policy_names_by_hash_is_loaded_and_serves_calls() {
+    let path = fixture();
+    let hash = hash_of(&path);
+    let dir = scratch("ok");
+    let policy = Policy::parse(&entry("echolib", &path, &hash)).expect("policy");
+    let linked = load_libraries(&policy, &dir);
+    let plugin = linked.get("echolib").expect("registered");
+    assert_eq!(plugin.call("rest", b"echo:hi", 64).expect("call"), b"hi");
+    let (v, server) = status(&entry("echolib", &path, &hash), &dir);
+    assert_eq!(v["plugins"][0]["state"], "ready", "{v}");
+    assert_eq!(v["plugins"][0]["tier"], "native", "{v}");
+    server.shutdown();
+}
+
+// docs/specs/plugin-system slice 5: a library that does not match the policy is refused alone, saying why.
+#[test]
+fn a_library_that_cannot_be_trusted_or_loaded_refuses_its_plugin_and_says_why() {
+    let path = fixture();
+    let hash = hash_of(&path);
+    let reason = |text: String, tag: &str| {
+        let (v, server) = status(&text, &scratch(tag));
+        server.shutdown();
+        assert_eq!(v["plugins"][0]["state"], "refused", "{v}");
+        v["plugins"][0]["reason"]
+            .as_str()
+            .expect("reason")
+            .to_owned()
+    };
+    // Another hash than the file's.
+    let wrong = "ab".repeat(32);
+    assert!(
+        reason(entry("echolib", &path, &wrong), "hash")
+            .contains("does not hash to the policy's sha256")
+    );
+    // A file that is not there.
+    let missing = std::env::temp_dir().join("oss-node-native-no-such-library.so");
+    assert!(reason(entry("echolib", &missing, &hash), "missing").contains("could not be read"));
+    // A library whose manifest names another plugin.
+    assert!(reason(entry("other", &path, &hash), "id").contains("is not the policy's plugin"));
+}

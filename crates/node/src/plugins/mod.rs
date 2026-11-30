@@ -14,6 +14,8 @@ mod jobs;
 #[cfg(test)]
 #[path = "jobs_tests.rs"]
 mod jobs_tests;
+#[cfg(feature = "plugins-native")]
+mod native_load;
 mod policy;
 mod registry;
 mod routes;
@@ -39,6 +41,8 @@ pub use assemble::{InstallError, STATUS_PATH, install};
 pub use egress::NodeEgress;
 pub use events::{Counts, Dispatcher, QUEUE};
 pub use jobs::PluginJobs;
+#[cfg(feature = "plugins-native")]
+pub use native_load::load_libraries;
 pub use policy::{Entry, Policy, PolicyError, PolicyTier};
 pub use registry::{Plugin, Registry, State, Taken};
 pub use routes::mount;
