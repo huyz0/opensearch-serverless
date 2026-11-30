@@ -160,6 +160,7 @@ pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteE
             MlService::predict_algorithm,
         ),
     ];
+    service.me.set(Arc::downgrade(service)).ok();
     let mut router = router;
     for (method, path, handler) in table {
         let service = Arc::clone(service);
@@ -187,8 +188,12 @@ pub(crate) fn mount(
     let pattern = std::env::var("OSS_ML_TRUSTED_ENDPOINTS").unwrap_or_default();
     let trusted = oss_ml::connector::Trusted::parse(&pattern)
         .map_err(crate::assemble::AssembleError::Security)?;
+    let urls = std::env::var("OSS_ML_TRUSTED_URL_REGEX").unwrap_or_default();
+    let trusted_url = oss_ml::connector::Trusted::parse(&urls)
+        .map_err(crate::assemble::AssembleError::Security)?;
     let ml = MlService::new(store, &config.base, config.pit_buffer_bytes)
         .with_trusted(trusted)
+        .with_trusted_url(trusted_url)
         .with_node_id(&config.node_id)
         .with_local(super::Local::new(
             budget,
