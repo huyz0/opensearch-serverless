@@ -12,6 +12,7 @@ mod config;
 mod edge;
 mod error;
 mod follow;
+mod ism_loop;
 mod join;
 mod limits;
 mod node_impl;
@@ -62,6 +63,7 @@ use alerting_loop::run_monitors;
 pub use config::commits::Logged;
 pub use config::{MIN_MEMORY_BYTES, NodeConfig, StoreChoice};
 pub use error::BootError;
+use ism_loop::run_policies;
 use pack_collect::collect_packs;
 use renew::{Cadence, Renewal};
 pub use retire::{Retired, retire_within, within};
@@ -87,6 +89,7 @@ pub struct Node {
     pack_collect: Option<Renewal>,
     ad_loop: Option<Renewal>,
     alerting_loop: Option<Renewal>,
+    ism_loop: Option<Renewal>,
     following: Option<follow::Following>,
     membership: Arc<Membership>,
     node_id: String,
@@ -382,6 +385,12 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         (&store, &membership, &clock),
     );
     let alerting_loop = run_monitors(config, &assembled, (&store, &membership, &clock));
+    let ism_loop = run_policies(
+        config,
+        &node_config,
+        &assembled,
+        (&store, &membership, &clock),
+    );
     let running = assembled
         .start(listener, config.rest_config(), &budget)
         .map_err(BootError::Assemble)?;
@@ -459,6 +468,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         orphan_sweep,
         ad_loop,
         alerting_loop,
+        ism_loop,
         pack_collect: collect_packs(&node_config, config, &store, &membership, &clock, &budget),
         following,
         membership,

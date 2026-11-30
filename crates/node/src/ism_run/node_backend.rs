@@ -17,7 +17,7 @@ pub struct NodeBackend {
     settings: Arc<SettingsService>,
     deletes: Arc<DeleteService>,
     aliases: Arc<AliasService>,
-    notifier: Arc<Notifier>,
+    notifier: Option<Arc<Notifier>>,
     local: OnceLock<Local>,
 }
 
@@ -34,13 +34,13 @@ const JSON: &str = "application/json";
 impl NodeBackend {
     /// A backend whose block actions go through `settings`, whose delete
     /// goes through `deletes`, whose alias changes go through `aliases` and
-    /// whose notifications go through `notifier`.
+    /// whose notifications go through `notifier` (none when they are off).
     #[must_use]
     pub fn new(
         settings: Arc<SettingsService>,
         deletes: Arc<DeleteService>,
         aliases: Arc<AliasService>,
-        notifier: Arc<Notifier>,
+        notifier: Option<Arc<Notifier>>,
     ) -> Self {
         Self {
             settings,
@@ -141,7 +141,11 @@ impl Backend for NodeBackend {
     }
 
     fn notify(&self, channel: &str, text: &str) -> Result<(), String> {
-        delivered(channel, &self.notifier.send(channel, text))
+        let notifier = self
+            .notifier
+            .as_ref()
+            .ok_or_else(|| "notifications are off on this node".to_owned())?;
+        delivered(channel, &notifier.send(channel, text))
     }
 }
 

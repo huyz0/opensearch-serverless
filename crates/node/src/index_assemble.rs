@@ -235,7 +235,13 @@ pub(crate) fn settings_routes(
     config: &crate::assemble::Config,
     store: &Arc<dyn BlobStore>,
     role: &Arc<crate::writer::WriterRole>,
-) -> Result<oss_rest::Router, crate::assemble::AssembleError> {
+) -> Result<
+    (
+        oss_rest::Router,
+        Arc<crate::settings_route::SettingsService>,
+    ),
+    crate::assemble::AssembleError,
+> {
     let stripes = oss_meta::ChangeStripes::new(Arc::clone(store), &config.base)
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
@@ -250,7 +256,9 @@ pub(crate) fn settings_routes(
         .with_search_pipelines(config.search_pipelines)
         .with_role(Arc::clone(role)),
     );
-    crate::settings_route::routes(router, &service).map_err(crate::assemble::AssembleError::Route)
+    let router = crate::settings_route::routes(router, &service)
+        .map_err(crate::assemble::AssembleError::Route)?;
+    Ok((router, service))
 }
 
 /// Adds the settings update, data stream and rollover routes: backing indices are made by `indices` and
