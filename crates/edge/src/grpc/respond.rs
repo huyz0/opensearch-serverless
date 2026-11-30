@@ -2,7 +2,8 @@
 //!
 //! A key the response message has no field for fails the call with `INTERNAL` naming it, so a
 //! gap in the mapping shows as a failure and not as a silent drop. The one exception is
-//! `ErrorCause`, whose extra keys are carried in its `metadata` map, as upstream does.
+//! `ErrorCause`, whose extra keys are carried in its `metadata` map, as upstream does, and a
+//! created point in time's `index` and `keep_alive_millis`, which are left out.
 
 use prost_reflect::{DynamicMessage, FieldDescriptor, Kind, MapKey, MessageDescriptor, Value};
 use serde_json::Value as Json;
@@ -41,6 +42,11 @@ pub(crate) fn message(
         let Some(field) = desc.fields().find(|f| json_name(f) == *key) else {
             if desc.name() == "ErrorCause" {
                 extra.insert(key.clone(), value.clone());
+                continue;
+            }
+            if desc.name() == "CreatePITResponse"
+                && matches!(key.as_str(), "index" | "keep_alive_millis")
+            {
                 continue;
             }
             // ALLOC: a key path, a few bytes.
