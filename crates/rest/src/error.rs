@@ -55,6 +55,7 @@ pub struct Exception {
     reason: String,
     metadata: Vec<(Cow<'static, str>, Meta)>,
     cause: Option<Box<Exception>>,
+    own_root: bool,
     plain: bool,
 }
 
@@ -68,8 +69,18 @@ impl Exception {
             // ALLOC: error path; no metadata until `with_meta` adds one.
             metadata: Vec::new(),
             cause: None,
+            own_root: false,
             plain: false,
         }
+    }
+
+    /// Makes this exception its own `root_cause`, whatever its cause: the
+    /// shape of a plugin that wraps the Java exception it caught and reports
+    /// its own as the root.
+    #[must_use]
+    pub fn with_own_root(mut self) -> Self {
+        self.own_root = true;
+        self
     }
 
     /// Marks this as a JDK or library exception, not an `OpenSearchException`,
@@ -108,7 +119,7 @@ impl Exception {
     /// exception ends the chain, and the exception that wraps it is the root.
     pub fn root(&self) -> &Exception {
         let mut e = self;
-        while let Some(c) = &e.cause {
+        while let (false, Some(c)) = (e.own_root, &e.cause) {
             if c.plain || NOT_OPENSEARCH.contains(&&*c.kind) {
                 break;
             }

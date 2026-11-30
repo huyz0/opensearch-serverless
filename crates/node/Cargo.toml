@@ -88,6 +88,7 @@ oss-replication = { workspace = true, optional = true }
 oss-format = { workspace = true, optional = true }
 oss-blob = { workspace = true, optional = true }
 lucene-store = { workspace = true, optional = true }
+lucene-painless = { workspace = true }
 lucene-faiss = { workspace = true, optional = true }
 lucene-vector-quant = { workspace = true, optional = true }
 lucene-analysis = { workspace = true, optional = true }

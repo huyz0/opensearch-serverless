@@ -1956,6 +1956,7 @@ dependencies = [
  "lucene-codecs",
  "lucene-faiss",
  "lucene-index",
+ "lucene-painless",
  "lucene-search",
  "lucene-store",
  "lucene-vector-quant",
