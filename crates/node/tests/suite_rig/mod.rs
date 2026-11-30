@@ -285,6 +285,24 @@ impl Cluster {
         }
     }
 
+    /// Has the emulated store's front end keep the `n` most recent requests
+    /// for [`Cluster::trace`] (the default log keeps 256); call it before
+    /// the traffic to trace.
+    pub fn keep_trace(&self, n: usize) {
+        match &self._backing {
+            Backing::Emulated(server) => server.keep_requests(n),
+            Backing::RustFs(..) => panic!("RustFS has no trace"),
+        }
+    }
+
+    /// The requests the emulated store's front end kept, oldest first.
+    pub fn trace(&self) -> Vec<oss_blob::emulator::http::Seen> {
+        match &self._backing {
+            Backing::Emulated(server) => server.seen(),
+            Backing::RustFs(..) => panic!("RustFS has no trace"),
+        }
+    }
+
     /// The slot of the node the head of `index` shard `shard` names as its
     /// owner, read from the emulated store; `None` before any take, or when
     /// the owner is not one of this cluster's nodes.

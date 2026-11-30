@@ -29,6 +29,8 @@ enum Mode {
     Off,
     Staging,
     Logged,
+    /// Node packs with the collector on, commits as the defaults.
+    Packs,
 }
 
 fn counts(cluster: &Cluster) -> Vec<u64> {
@@ -58,6 +60,10 @@ fn show(label: &str, c: &[u64]) {
 }
 
 fn set_mode(cluster: &mut Cluster, mode: Mode) {
+    if matches!(mode, Mode::Packs) {
+        cluster.set("OSS_NODE_PACKS", "true");
+        cluster.set("OSS_NODE_PACK_COLLECT", "true");
+    }
     if matches!(mode, Mode::Staging | Mode::Logged) {
         cluster.set("OSS_COMMIT_STAGING", "true");
         cluster.set("OSS_COMMIT_CHECKPOINT_MS", CHECKPOINT_MS);
@@ -144,6 +150,36 @@ struct Measured {
     opening: Vec<u64>,
 }
 
+/// The PUTs of the takeover, one line a key class, when `COMMIT_COST_TRACE`
+/// is set: `cargo test ... --test commit_cost -- --nocapture`.
+fn trace_puts(label: &str, cluster: &Cluster, from: usize) {
+    let seen = cluster.trace();
+    let mut classes = std::collections::BTreeMap::<String, u64>::new();
+    for s in seen.iter().skip(from).filter(|s| s.method == "PUT") {
+        let key = s.target.split('?').next().unwrap_or("");
+        if std::env::var("COMMIT_COST_TRACE").as_deref() == Ok("raw")
+            && (key.contains("/segments/") || key.contains("/shards/") || key.contains("/nodelog/"))
+        {
+            println!("raw {label}: {key}");
+        }
+        // Segments, registers and blobs by what the key names, not its index.
+        let class: Vec<&str> = key
+            .split('/')
+            .map(|p| {
+                if p.chars().any(|c| c.is_ascii_digit()) {
+                    "#"
+                } else {
+                    p
+                }
+            })
+            .collect();
+        *classes.entry(class.join("/")).or_default() += 1;
+    }
+    for (class, n) in classes {
+        println!("trace {label}: {n:4} PUT {class}");
+    }
+}
+
 fn measure(mode: Mode) -> Measured {
     let mut cluster = Cluster::new(3_000, 50, false).expect("emulator");
     set_mode(&mut cluster, mode);
@@ -191,13 +227,27 @@ fn measure(mode: Mode) -> Measured {
     cluster.add("n2");
     wait_for("both nodes see two", 30, || cluster.nodes_seen(1) == 2);
     cluster.kill(0);
+    let tracing = std::env::var_os("COMMIT_COST_TRACE").is_some();
+    if tracing {
+        cluster.keep_trace(16_384);
+    }
+    let marker = cluster.trace().len();
     let before = counts(&cluster);
     let started = Instant::now();
     wait_for("the survivor sees one", 30, || cluster.nodes_seen(1) == 1);
     let before_opening = counts(&cluster);
     write_all(&cluster, 1, "after", false);
     let takeover_took = started.elapsed();
+    if let Some(ms) = std::env::var("COMMIT_COST_SETTLE_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
     let after = counts(&cluster);
+    if tracing {
+        trace_puts(&format!("{mode:?}"), &cluster, marker);
+    }
     let takeover = minus(&after, &before);
     let opening = minus(&after, &before_opening);
     keeps_documents(&cluster, 1);
@@ -287,4 +337,27 @@ fn the_commit_switches_cost_no_more_than_the_defaults() {
         staging.opening,
         logged.opening
     );
+}
+
+/// Evidence, not a gate: what node packs with the collector cost against the
+/// defaults on the same workload. Run with `--ignored --nocapture`.
+#[test]
+#[ignore = "evidence for the node-pack default: prints the two runs"]
+fn node_packs_cost_against_the_defaults() {
+    let (off, packs) = std::thread::scope(|s| {
+        let off = s.spawn(|| measure(Mode::Off));
+        let packs = measure(Mode::Packs);
+        (off.join().expect("off"), packs)
+    });
+    let p99 = |t: &[Duration]| t[(t.len() * 990 / 1000).min(t.len() - 1)];
+    for (label, m) in [("off  ", &off), ("packs", &packs)] {
+        show(&format!("{label} write+idle"), &m.steady);
+        show(&format!("{label} takeover  "), &m.takeover);
+        show(&format!("{label} opening   "), &m.opening);
+        println!(
+            "{label} write p50 {:?} p99 {:?}",
+            m.times[m.times.len() / 2],
+            p99(&m.times)
+        );
+    }
 }

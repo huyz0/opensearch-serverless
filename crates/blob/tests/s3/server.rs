@@ -466,3 +466,27 @@ fn conditional_writes_answer_as_s3_does() {
     assert_eq!(status(&exchange(&e, right.as_bytes())), "204");
     assert_eq!(f.server.store().object_count(), 0);
 }
+
+#[test]
+fn a_test_can_ask_the_request_log_to_keep_more_or_fewer() {
+    use oss_blob::emulator::http::MAX_LOG;
+    let f = fixture();
+    f.server.keep_requests(300);
+    for _ in 0..310 {
+        f.client.head("k").unwrap();
+    }
+    assert_eq!(f.server.seen().len(), 300);
+    f.server.keep_requests(5);
+    f.client.head("k").unwrap();
+    assert_eq!(f.server.seen().len(), 5);
+    // Zero keeps one; past the cap is the cap.
+    f.server.keep_requests(0);
+    f.client.head("k").unwrap();
+    assert_eq!(f.server.seen().len(), 1);
+    f.server.keep_requests(usize::MAX);
+    for _ in 0..3 {
+        f.client.head("k").unwrap();
+    }
+    assert_eq!(f.server.seen().len(), 4);
+    assert_eq!(MAX_LOG, 16_384);
+}
