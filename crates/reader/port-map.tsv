@@ -389,3 +389,6 @@ src/aggs/bucket/geo_cell_tests.rs	new		tests of the tile and hex cells against t
 src/aggs/metric/meta.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregation.java@3.10.0	the metadata map XContentParser.map() reads and doXContent writes first in the body
 src/aggs/metric/meta_tests.rs	new		tests of meta
 src/aggs/metric/parse_body.rs	port	server/src/main/java/org/opensearch/search/aggregations/support/ValuesSourceAggregationBuilder.java@3.10.0	declareFields for the plain metrics (split out of parse.rs)
+src/aggs/bucket/geo_distance.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/GeoDistanceAggregationBuilder.java@3.10.0	the ObjectParser (field, missing, origin and aliases, unit, distance_type, keyed, ranges) and its build checks
+src/aggs/bucket/geo_distance_values.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/GeoDistanceAggregationBuilder.java@3.10.0	DistanceSource: the distances the range counts, as the engine sort computes them
+src/aggs/bucket/geo_distance_tests.rs	new		tests of geo_distance

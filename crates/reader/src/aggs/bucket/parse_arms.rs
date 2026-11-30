@@ -6,6 +6,7 @@ use crate::aggs::bucket::auto_date_parse::parse_auto_date_body;
 use crate::aggs::bucket::composite_parse::parse_composite_body;
 use crate::aggs::bucket::date_histogram_parse::parse_date_histogram_body;
 use crate::aggs::bucket::filters_parse::{parse_filter_body, parse_filters_body};
+use crate::aggs::bucket::geo_distance::parse_geo_distance_body;
 use crate::aggs::bucket::histogram_parse::parse_histogram_body;
 use crate::aggs::bucket::missing::{parse_global_body, parse_missing_body};
 use crate::aggs::bucket::multi_parse::parse_multi_body;
@@ -52,6 +53,11 @@ pub fn parse_bucket(p: &mut Parser<'_>, agg: &mut MetricAgg) -> Result<bool, Dsl
         Metric::Range => {
             let (field, spec) = parse_range_body(p, &name)?;
             // ALLOC: one box a `range`, bounded by the body's recording.
+            (agg.field, agg.range) = (field, Some(Box::new(spec)));
+        }
+        Metric::GeoDistance => {
+            let (field, spec) = parse_geo_distance_body(p, &name)?;
+            // ALLOC: one box a `geo_distance`, bounded by the body's recording.
             (agg.field, agg.range) = (field, Some(Box::new(spec)));
         }
         Metric::DateRange => {

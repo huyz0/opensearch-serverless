@@ -271,6 +271,7 @@ pub(super) fn has_buckets(metric: Metric) -> bool {
             | Metric::DateHistogram
             | Metric::Range
             | Metric::DateRange
+            | Metric::GeoDistance
     )
 }
 
