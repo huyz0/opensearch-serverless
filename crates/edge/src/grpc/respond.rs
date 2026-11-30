@@ -256,5 +256,5 @@ fn object_value(json: &Json) -> Result<DynamicMessage, Status> {
 }
 
 #[cfg(test)]
-#[path = "respond_tests.rs"]
+#[path = "tests/respond.rs"]
 mod tests;

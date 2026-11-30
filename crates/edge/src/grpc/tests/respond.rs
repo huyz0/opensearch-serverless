@@ -34,6 +34,7 @@ fn keys_map_to_fields_with_the_underscore_prefix() {
     let Value::Message(del) = field(item, "delete") else {
         panic!("a message")
     };
+    // ALLOC: a test value, a few bytes.
     assert_eq!(field(&del, "x_index"), Value::String("a".to_owned()));
     assert_eq!(field(&del, "status"), Value::I32(404));
     assert_eq!(field(&del, "forced_refresh"), Value::Bool(true));
@@ -83,6 +84,7 @@ fn an_error_cause_keeps_its_extra_keys_as_metadata() {
                 "root_cause": [{"type": "x"}], "extra": {"k": [1, 2.5, "s", true, null, {"n": 1}]}}),
     )
     .expect("maps");
+    // ALLOC: a test value, a few bytes.
     assert_eq!(field(&m, "type"), Value::String("t".to_owned()));
     let Value::Message(meta) = field(&m, "metadata") else {
         panic!("a message")
@@ -109,6 +111,7 @@ fn a_search_answer_maps_its_wrapped_values() {
         ]}
     });
     let m = built("SearchResponse", &answer).expect("maps");
+    // ALLOC: a test value, a few bytes.
     assert_eq!(field(&m, "pit_id"), Value::String("p".to_owned()));
     let Value::Message(hits) = field(&m, "hits") else {
         panic!("a message")
@@ -133,6 +136,7 @@ fn a_search_answer_maps_its_wrapped_values() {
     };
     assert_eq!(
         field(first, "x_source"),
+        // ALLOC: a test value, a few bytes.
         Value::Bytes(br#"{"n":1}"#.to_vec().into())
     );
     let Value::Message(score) = field(first, "x_score") else {
@@ -219,6 +223,7 @@ fn object_values_cover_every_json_type() {
         panic!("a map")
     };
     let kind = |k: &str| {
+        // ALLOC: a test value, a few bytes.
         let Some(Value::Message(v)) = fields.get(&MapKey::String(k.to_owned())) else {
             panic!("{k}")
         };
@@ -227,6 +232,7 @@ fn object_values_cover_every_json_type() {
             .expect("one field set")
             .0
             .name()
+            // ALLOC: a test value, a few bytes.
             .to_owned()
     };
     assert_eq!(kind("n"), "null_value");
@@ -243,6 +249,7 @@ fn object_values_cover_every_json_type() {
 fn a_created_point_in_time_leaves_out_the_nodes_own_keys() {
     let answer = json!({"pit_id": "p", "index": "d", "keep_alive_millis": 6});
     let m = built("CreatePITResponse", &answer).expect("maps");
+    // ALLOC: a test value, a few bytes.
     assert_eq!(field(&m, "pit_id"), Value::String("p".to_owned()));
     // The two keys are left out of that message only, and any other key still fails.
     assert!(built("CreatePITResponse", &json!({"surprise": 1})).is_err());
