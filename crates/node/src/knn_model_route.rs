@@ -80,8 +80,8 @@ impl KnnModelService {
 
     /// The indices that still exist among those naming `id`, after the
     /// references to ones that do not are pruned; empty when nothing
-    /// names it. The model is marked as being deleted until [`Self::kept`]
-    /// or the delete ends.
+    /// names it. When the model is free it stays marked as being deleted, until
+    /// the delete ends.
     fn users(&self, id: &str) -> Result<Vec<String>, RestError> {
         let Some((refs, descriptors)) = &self.refs else {
             return Ok(Vec::new());
