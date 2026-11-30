@@ -185,3 +185,17 @@ fn a_document_naming_an_object_has_an_empty_blob_and_its_run_length_and_crc() {
     ));
     assert_eq!(object_run(&inline), None);
 }
+
+// docs/specs/knn-plugin-api AC-30
+#[test]
+fn base64_decodes_what_it_encodes_and_refuses_what_is_not_base64() {
+    for len in 0..12usize {
+        let bytes: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
+        let mut text = Vec::new();
+        base64(&bytes, &mut text);
+        assert_eq!(base64_decode(&text), Some(bytes), "{len}");
+    }
+    for bad in [&b"abc"[..], b"ab=c", b"a===", b"ab!d", b"YQ==YQ=="] {
+        assert_eq!(base64_decode(bad), None, "{bad:?}");
+    }
+}

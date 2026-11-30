@@ -218,21 +218,23 @@ fn write_scoped<S: BlobStore + 'static>(
     };
     write_hit_list(out, shard, index, node_id, &hits.view(), &mut fetch)?;
     out.write_all(b"]}")?;
-    write_aggregations_piped(
-        out,
-        aggregations,
-        &hits.pipelines,
-        hits.typed_keys,
-        &mut |out, _, top| {
-            out.write_all(b"\"hits\":{")?;
-            hits_total::write_exact(out, top.total)?;
-            out.write_all(b"\"max_score\":")?;
-            write_score(out, top.max_score)?;
-            out.write_all(b",\"hits\":[")?;
-            write_hit_list(out, shard, index, node_id, &top.view(), &mut fetch)?;
-            out.write_all(b"]}")
-        },
-    )?;
+    crate::aggs::metric::meta::scoped(&hits.metas, || {
+        write_aggregations_piped(
+            out,
+            aggregations,
+            &hits.pipelines,
+            hits.typed_keys,
+            &mut |out, _, top| {
+                out.write_all(b"\"hits\":{")?;
+                hits_total::write_exact(out, top.total)?;
+                out.write_all(b"\"max_score\":")?;
+                write_score(out, top.max_score)?;
+                out.write_all(b",\"hits\":[")?;
+                write_hit_list(out, shard, index, node_id, &top.view(), &mut fetch)?;
+                out.write_all(b"]}")
+            },
+        )
+    })?;
     out.write_all(b"}")
 }
 

@@ -295,6 +295,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             typed_keys: source.typed_keys,
             // ALLOC: one entry a pipeline aggregation, bounded by the request's.
             pipelines: source.pipelines.clone(),
+            // ALLOC: one entry a `meta`, bounded by the request's.
+            metas: source.metas.clone(),
             concurrency: shards.min(8),
             took_ms,
         };

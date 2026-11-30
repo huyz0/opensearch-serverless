@@ -386,3 +386,6 @@ src/knn/options_tests.rs	new		tests of knn method_parameters, rescore and expand
 src/aggs/bucket/geo_cell_tile.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/GeoTileUtils.java@3.10.0	GeoTileUtils.longEncode, getXTile, getYTile and stringEncode: the tile of a point, packed and as zoom/x/y
 src/aggs/bucket/geo_cell_hex.rs	new		the H3 cell of a point through the h3o crate, key as Long.toHexString; the Java H3 port is not in the pinned checkout, the recorded keys are the oracle
 src/aggs/bucket/geo_cell_tests.rs	new		tests of the tile and hex cells against the recorded stock grids
+src/aggs/metric/meta.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregation.java@3.10.0	the metadata map XContentParser.map() reads and doXContent writes first in the body
+src/aggs/metric/meta_tests.rs	new		tests of meta
+src/aggs/metric/parse_body.rs	port	server/src/main/java/org/opensearch/search/aggregations/support/ValuesSourceAggregationBuilder.java@3.10.0	declareFields for the plain metrics (split out of parse.rs)

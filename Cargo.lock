@@ -2035,6 +2035,7 @@ dependencies = [
  "lucene-codecs",
  "lucene-faiss",
  "lucene-index",
+ "lucene-ivf",
  "lucene-painless",
  "lucene-search",
  "lucene-store",

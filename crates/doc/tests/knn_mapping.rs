@@ -42,11 +42,30 @@ fn the_shapes_this_writer_does_not_index_are_unsupported_not_invalid() {
         r#","doc_values":true,"method":{"name":"hnsw","engine":"lucene"}"#,
         r#","mode":"on_disk","method":{"name":"hnsw","engine":"lucene"}"#,
         r#","compression_level":"16x","method":{"name":"hnsw","engine":"lucene"}"#,
-        r#","model_id":"m","method":{"name":"hnsw","engine":"lucene"}"#,
         r#","engine":"lucene","method":{"name":"hnsw","engine":"lucene"}"#,
     ] {
         assert!(unsupported(&field(extra)), "{extra}");
     }
+}
+
+// docs/specs/knn-plugin-api AC-31: the refusals recorded from the stock plugin.
+#[test]
+fn a_model_takes_neither_a_method_nor_a_dimension() {
+    let reason = |text: &str| Mapping::parse_with(text.as_bytes(), ON).unwrap_err().reason;
+    // The method is checked first: the recording names both.
+    assert_eq!(
+        reason(&field(
+            r#","model_id":"m","method":{"name":"hnsw","engine":"faiss"}"#
+        )),
+        "Failed to parse mapping [_doc]: Method and model can not be both specified in the mapping: v"
+    );
+    assert_eq!(
+        reason(&field(r#","model_id":"m""#)),
+        "Failed to parse mapping [_doc]: Cannot specify both a modelId and dimension in the mapping: v"
+    );
+    // A model alone is valid, and not indexed here yet.
+    let alone = r#"{"properties":{"v":{"type":"knn_vector","model_id":"m"}}}"#;
+    assert!(unsupported(alone));
 }
 
 #[test]

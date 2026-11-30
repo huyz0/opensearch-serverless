@@ -97,6 +97,7 @@ lucene-highlighter = { git = "https://github.com/huyz0/lucene-rust", rev = "51f8
 lucene-queryparser = { git = "https://github.com/huyz0/lucene-rust", rev = "51f8f7921fcda3afdeff0ee3d341c539727c04d7" }
 lucene-faiss = { git = "https://github.com/huyz0/lucene-rust", rev = "51f8f7921fcda3afdeff0ee3d341c539727c04d7" }
 lucene-vector-quant = { git = "https://github.com/huyz0/lucene-rust", rev = "51f8f7921fcda3afdeff0ee3d341c539727c04d7" }
+lucene-ivf = { git = "https://github.com/huyz0/lucene-rust", rev = "51f8f7921fcda3afdeff0ee3d341c539727c04d7" }
 lucene-painless = { git = "https://github.com/huyz0/lucene-rust", rev = "51f8f7921fcda3afdeff0ee3d341c539727c04d7" }
 # The function-score node only: the analysis modules (heavy dictionaries) stay off.
 lucene-engine = { git = "https://github.com/huyz0/lucene-rust", rev = "51f8f7921fcda3afdeff0ee3d341c539727c04d7", default-features = false }
