@@ -233,6 +233,7 @@ src/aggs/bucket/keyword_partition_tests.rs	new		tests of a partition-based inclu
 src/dsl/sort_geo.rs	port	server/src/main/java/org/opensearch/search/sort/GeoDistanceSortBuilder.java	the _geo_distance sort key: origins in every point form, unit, order, mode, distance_type, validation_method, ignore_unmapped (fromXContent)
 src/dsl/sort_geo_tests.rs	new		tests of sort_geo.rs
 src/dsl/sort_script_tests.rs	new		tests of the _script sort in sort.rs
+src/dsl/parse_gaps_tests.rs	new		tests of pit, range and source-key parser branches
 src/search_sort_geo.rs	port	server/src/main/java/org/opensearch/search/sort/GeoDistanceSortBuilder.java	the sort key as the engine's OpenSearchGeoDistanceSort comparator, with the origin validation (build, localPoints)
 src/dsl/queries/geo_bounding_box.rs	port	server/src/main/java/org/opensearch/index/query/GeoBoundingBoxQueryBuilder.java	the geo_bounding_box query: corner forms, WKT envelope, geohash cell corners, validation, and the rectangle query on a point field (GeoBoundingBox.parseBoundingBox is folded in)
 src/dsl/queries/geo_bounding_wkt.rs	port	server/src/main/java/org/opensearch/common/geo/parsers/GeoWKTParser.java	parseBoundingBox: the BBOX text a box may be given as, and the refusal of another geometry
