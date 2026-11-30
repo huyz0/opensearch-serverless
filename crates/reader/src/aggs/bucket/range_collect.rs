@@ -18,14 +18,17 @@ fn spec_of(agg: &MetricAgg) -> RangeSpec {
 
 /// The engine's node for a `range` of the number field `agg` reads, read as `values`.
 pub fn node(agg: &MetricAgg, values: ValueKind) -> AggNode {
+    let spec = spec_of(agg);
     AggNode::Range {
         // ALLOC: one field name an aggregation, bounded by the request's.
         field: agg.field.clone(),
         missing: None,
-        script: None,
+        script: spec
+            .geo
+            .map(|geo| crate::aggs::bucket::geo_distance_values::source(&agg.field, &geo)),
         kind: values,
         // ALLOC: one pair a range, which the shard bounds before it runs.
-        ranges: spec_of(agg).ranges.iter().map(|r| (r.from, r.to)).collect(),
+        ranges: spec.ranges.iter().map(|r| (r.from, r.to)).collect(),
         // ALLOC: empty; sub-aggregations are refused.
         subs: Vec::new(),
     }
@@ -38,6 +41,22 @@ pub fn check_limit(agg: &MetricAgg) -> Result<(), ShardError> {
         Some(spec) if spec.ranges.len() > BUCKET_LIMIT => {
             Err(too_many_buckets(spec.ranges.len(), BUCKET_LIMIT))
         }
+        _ => Ok(()),
+    }
+}
+
+/// A `geo_distance` with no ranges fails the shard, as `RangeAggregatorFactory`
+/// does when it builds the aggregator.
+pub fn check_geo_ranges(agg: &MetricAgg) -> Result<(), ShardError> {
+    match agg.range.as_deref() {
+        Some(spec) if spec.geo.is_some() && spec.ranges.is_empty() => Err(ShardError {
+            status: 400,
+            failure: crate::failure::Failure::plain(
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!("No [ranges] specified for the [{}] aggregation", agg.name),
+            ),
+        }),
         _ => Ok(()),
     }
 }
@@ -55,6 +74,7 @@ pub fn from_counts(spec: &RangeSpec, docs: &[u64]) -> RangeResult {
     RangeResult {
         keyed: spec.keyed,
         format: spec.format.clone(),
+        geo: spec.geo.is_some(),
         // ALLOC: one bucket a range, which the shard bounds before it runs.
         buckets: spec
             .ranges
