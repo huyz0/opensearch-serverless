@@ -1,34 +1,41 @@
-# Overview and goals
+# Overview
 
-A Rust serverless OpenSearch: stateless reader, writer and coordinator nodes over object storage, where S3 is the only durable tier and every S3 request is counted. It is built as a strangler beside the Java serverless shell (`huyz0/OpenSearch`, branch `feature/serverlessshell`) and shares the shell's blob formats, so the two run against the same bucket while roles move to Rust one at a time ([ADR 0001](../adr/0001-strangler-and-crate-layout.md)).
+A Rust serverless OpenSearch: stateless reader, writer and coordinator nodes over object storage, where the object store is the only durable tier and every request to it is counted. A node holds caches, never durable state, so adding or losing one moves no data.
 
 ## What it is for
 
 | Goal | What the repository says | Read |
 |---|---|---|
 | **Compatibility** | The same REST API, query DSL, mappings and responses as OpenSearch, scoped to the serverless capability. A difference is documented; an unknown parameter fails explicitly. | [OpenSearch compatibility](../compatibility.md), [Plugin status](site:generated/plugins.md) |
-| **S3 API cost** | Requests scale with nodes and bytes, never with documents, indices or elapsed time per index. A LIST is priced like a PUT. Every request goes through one metered store, and a test asserts the count for each operation. An idle index makes zero requests. | [Principles](../principles.md#cost-s3-requests-are-the-bill), [Request budgets](../request-budgets.md) |
-| **Latency and freshness** | A write is searchable before any segment exists: the writer pushes recent records to readers, which search them through a small in-memory overlay beside the commit. Reads are ranged GETs into immutable segment blobs through a page cache; there is no data-dependent chain of fetches on a search path. | [Architecture](../architecture.md), [ADR 0018](../adr/0018-tail-overlay-in-the-reader.md), [ADR 0035](../adr/0035-the-tail-overlay-is-on-by-default.md) |
-| **Scale** | The design point in the ADRs is about 10M tenants of about ten indices each, with about 100 distinct schemas across them. Nodes own no data, so adding or losing one moves no durable state. Memory is bounded: every component reserves before it allocates. | [ADR 0054](../adr/0054-parsed-mappings-are-shared-by-content.md), [ADR 0027](../adr/0027-hibernating-idle-writers.md), [ADR 0004](../adr/0004-bounded-memory-and-streaming.md) |
-| **Traceable port** | Each Rust module names the Java it ports, or says why it is new. | [Porting from the Java](../porting.md) |
+| **Object-store cost** | Requests scale with nodes and bytes, never with documents, indices or elapsed time per index. A LIST is priced like a PUT. Every request goes through one metered store, and a test asserts the count for each operation. An idle index makes zero requests. | [Cost and durability](design/cost-and-durability.md), [Request budgets](../request-budgets.md) |
+| **Latency and freshness** | A write is searchable before any segment exists: the writer pushes recent records to readers, which search them through a small in-memory overlay beside the commit. Reads are ranged GETs into immutable segment blobs through a page cache, announced up front and fetched as one batch. | [The read path](design/read-path.md) |
+| **Scale** | The design point is about 10 million tenants of about ten indices each, with about 100 distinct schemas across them. Nodes own no data. Memory is bounded: every component reserves before it allocates. | [Growth and failure](design/growth-and-failure.md) |
 
-lucene-rust is the search engine and the only sibling project used as code; hsearch and pstore are references ([ADR 0002](../adr/0002-runtime-dependencies.md)).
+lucene-rust is the search engine, and the only sibling project used as code.
+
+## How to read the design
+
+The five pages under *Design* go from requirement to decision to how the design meets it, in this order:
+
+1. [From requirements to design](design/requirements.md): the six requirements, the decision each one forces, and what the design gives up.
+2. [Cost and durability](design/cost-and-durability.md): one metered door to the store, blocking I/O, compare-and-swap as the only fence, immutable blobs and node packs.
+3. [The write path](design/write-path.md): one log per node, fencing, segments, commits and push.
+4. [The read path](design/read-path.md): opening a shard, round trips, the tail overlay, fairness and joining readers.
+5. [Growth and failure](design/growth-and-failure.md): leases and placement, takeover of a dead node's shards, idle indices, memory pools and tenant budgets.
+
+The [crate map](../architecture.md) shows how the code is layered.
 
 ## The rules that shape everything
 
-- **Specify before building.** A feature starts as `docs/specs/<feature>/SPEC.md` with checkable acceptance criteria, and ends with a `VERIFIED.md` that names the test or command for each one, or says `NOT-RUN` and why. [The spec process](../specs/README.md); [what each spec records](site:generated/specs.md).
+- **Specify before building.** A feature starts as `docs/specs/<feature>/SPEC.md` with checkable acceptance criteria, and ends with a `VERIFIED.md` that names the test or command for each one, or says `NOT-RUN` and why. [What each spec records](site:generated/specs.md).
 - **A new behaviour is a setting.** On by default only when measured with no downside. [Settings reference](site:generated/settings.md).
-- **Numbers from an emulator or RustFS are provisional.** The repository marks them so; this site does not restate a measurement without linking the record that holds it.
+- **Numbers from an emulator or a local object store are provisional.** The repository marks them so; this site does not restate a measurement without saying where it came from.
 
-## Where it stands
+## Where each part is described
 
-The roadmap carries the status: its parity-plan table counts tasks done, built and left against the specs' evidence, with the open items beside each row. Read it there, with its date, rather than from a summary: [Roadmap and status](../roadmap.md). Per plugin, the generated [Plugin status](site:generated/plugins.md) page lists what each spec records as verified and as not run.
-
-## Map of this site
-
-1. **Architecture**: the [crate map and flows](../architecture.md), and an [architecture map](architecture-map.md) pointing from each topic (the node write log, packs, buckets, takeover, the tail overlay) to its decision and specs.
-2. **Compatibility**: endpoint-level matches, differences and refusals, and the per-plugin status.
-3. **Decisions**: the [ADR process](../adr/README.md) and a generated [status index](site:generated/adrs.md).
-4. **Operations**: [roles and ingress](../deployment.md), the generated [settings](site:generated/settings.md) and [environment variables](site:generated/environment.md).
-5. **Contributing**: [orientation](../../AGENTS.md), [CI](../ci.md), the [mechanical gates](../mechanical-gates.md), the how-to guides and the skills.
-6. **Specs**: every spec and its evidence.
+| You want | Go to |
+|---|---|
+| What is built, per plugin, and what is verified | [Plugin status](site:generated/plugins.md) |
+| How the system is deployed and configured | [Deployment](../deployment.md), [Settings](site:generated/settings.md), [Environment variables](site:generated/environment.md) |
+| What a key path costs in requests and round trips | [Request budgets](../request-budgets.md) |
+| The rules a contributor follows and the gates that check them | [Orientation](../../AGENTS.md), [Principles](../principles.md), [Mechanical gates](../mechanical-gates.md), [CI](../ci.md) |
