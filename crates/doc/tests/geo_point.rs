@@ -23,6 +23,7 @@ const VERSION: LuceneVersion = LuceneVersion {
 
 const ON: ParseOptions = ParseOptions {
     knn: None,
+    knn_models: false,
     nested: false,
     geo: true,
 };

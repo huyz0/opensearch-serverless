@@ -292,7 +292,11 @@ pub fn search_with<S: BlobStore + 'static>(
     .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
     let window = source.from.saturating_add(source.size);
     search_options::check_window(window, meta.max_result_window())?;
-    if let Some(what) = source.explain.then(|| explain::refusal(&query)).flatten() {
+    let knn_explained = source.explain && crate::knn::explain::serves(source.query.as_ref(), &cx);
+    if let Some(what) = (source.explain && !knn_explained)
+        .then(|| explain::refusal(&query))
+        .flatten()
+    {
         return Err(ShardError::bad_request(Failure::plain(
             "illegal_argument_exception",
             // ALLOC: error path; one message.
@@ -453,8 +457,15 @@ pub fn search_with<S: BlobStore + 'static>(
     }
     if source.explain && !hits.hits.is_empty() {
         let searcher = IndexSearcher::new(&segments, &norms).map_err(ShardError::engine)?;
-        hits.explanations =
-            explain::explain_hits(&searcher, &query, &hits.hits).map_err(ShardError::engine)?;
+        hits.explanations = if knn_explained {
+            hits.hits
+                .iter()
+                .map(|h| crate::knn::explain::explain(h.score.unwrap_or(0.0)))
+                // ALLOC: one explanation a hit, at most the result window.
+                .collect()
+        } else {
+            explain::explain_hits(&searcher, &query, &hits.hits).map_err(ShardError::engine)?
+        };
     }
     if !hits.hits.is_empty() {
         let mut queries: Vec<&crate::dsl::Query> = source

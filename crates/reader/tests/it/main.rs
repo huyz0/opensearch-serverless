@@ -5,6 +5,7 @@
 // test, which fails it as it should.
 #![allow(clippy::arithmetic_side_effects, clippy::disallowed_methods)]
 
+mod collapse;
 mod commit_push;
 #[path = "../common/mod.rs"]
 mod common;
@@ -30,6 +31,7 @@ mod push;
 mod rescore;
 mod search_pipeline;
 mod sort_geo;
+mod sort_nested;
 mod vector_warm;
 
 use std::path::{Path, PathBuf};

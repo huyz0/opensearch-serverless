@@ -141,6 +141,7 @@ impl KnnTrainService {
         let text = record.mapping.as_deref().ok_or_else(missing)?;
         let options = ParseOptions {
             knn: Some(true),
+            knn_models: false,
             nested: true,
             geo: true,
         };

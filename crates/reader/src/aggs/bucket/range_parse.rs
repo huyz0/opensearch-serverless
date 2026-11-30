@@ -144,6 +144,18 @@ fn parse_body(p: &mut Parser<'_>, name: &str, agg: &str) -> Result<(String, Rang
     Ok((field, spec))
 }
 
+/// The ranges of a `ranges` value of the aggregation `agg`, which takes no text bound.
+pub(crate) fn parse_ranges_of(
+    p: &mut Parser<'_>,
+    kind: Kind,
+    out: &mut Vec<RangeDef>,
+    agg: &str,
+) -> Result<(), DslError> {
+    // ALLOC: empty; no text bound is read here.
+    let mut texts = Vec::new();
+    parse_ranges(p, kind, out, &mut texts, agg)
+}
+
 /// The ranges of a `ranges` value: an array of range objects, or one object.
 fn parse_ranges(
     p: &mut Parser<'_>,

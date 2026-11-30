@@ -35,6 +35,7 @@ pub(super) fn needs(metric: Metric) -> u8 {
         | Metric::AutoDateHistogram => NEED_COUNT,
         Metric::Range
         | Metric::DateRange
+        | Metric::GeoDistance
         | Metric::Filters
         | Metric::AdjacencyMatrix
         | Metric::Filter

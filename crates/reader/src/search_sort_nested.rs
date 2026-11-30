@@ -120,20 +120,12 @@ pub(crate) fn nested_field_sort<S: BlobStore + 'static>(
     };
     let parents = match mapping.nested_parent(&nested.path) {
         None => non_nested(),
-        Some(parent) => BooleanQuery {
-            // ALLOC: one clause.
-            filter: vec![type_filter(parent)],
-            ..BooleanQuery::default()
-        },
+        Some(parent) => filtered(type_filter(parent)),
     };
     // The children: the filter's matches as the Java's one-level sort has it,
     // else the documents of the path.
     let children = match &nested.filter {
-        None => BooleanQuery {
-            // ALLOC: one clause.
-            filter: vec![type_filter(&nested.path)],
-            ..BooleanQuery::default()
-        },
+        None => filtered(type_filter(&nested.path)),
         Some(filter) => {
             let Some(cx) = cx else {
                 return Err(ShardError::bad_request(Failure::plain(
@@ -143,11 +135,7 @@ pub(crate) fn nested_field_sort<S: BlobStore + 'static>(
             };
             let clause = build(filter, cx)
                 .map_err(|f| ShardError::of_query(shard_failure(f, index, &shard.meta.uuid)))?;
-            BooleanQuery {
-                // ALLOC: one clause.
-                filter: vec![unscored(clause)],
-                ..BooleanQuery::default()
-            }
+            filtered(unscored(clause))
         }
     };
     let sort = ToParentBlockJoinSortField::new(
@@ -169,6 +157,15 @@ pub(crate) fn nested_field_sort<S: BlobStore + 'static>(
     Ok((sort.sort_field(), kind))
 }
 
+/// A query that requires `clause` and nothing else.
+fn filtered(clause: Clause) -> BooleanQuery {
+    BooleanQuery {
+        // ALLOC: one clause.
+        filter: vec![clause],
+        ..BooleanQuery::default()
+    }
+}
+
 /// `clause` without the constant-score and boost wrappers a keyword term
 /// carries: the engine's bit set of a block-join sort does not run them, and
 /// a set of children has no use for a score.
@@ -176,20 +173,12 @@ fn unscored(clause: Clause) -> Clause {
     match clause {
         Clause::ConstantScore(c) => unscored(*c.inner),
         Clause::Boost(b) => unscored(*b.inner),
-        Clause::Boolean(b) => {
-            // ALLOC: rewrites the filter's own clauses; bounded by the body limit.
-            let b = *b;
-            Clause::Boolean(Box::new(BooleanQuery {
+        Clause::Boolean(mut b) => {
+            for list in [&mut b.must, &mut b.filter, &mut b.should, &mut b.must_not] {
                 // ALLOC: one clause per clause of the filter.
-                must: b.must.into_iter().map(unscored).collect(),
-                // ALLOC: one clause per clause of the filter.
-                filter: b.filter.into_iter().map(unscored).collect(),
-                // ALLOC: one clause per clause of the filter.
-                should: b.should.into_iter().map(unscored).collect(),
-                // ALLOC: one clause per clause of the filter.
-                must_not: b.must_not.into_iter().map(unscored).collect(),
-                ..b
-            }))
+                *list = std::mem::take(list).into_iter().map(unscored).collect();
+            }
+            Clause::Boolean(b)
         }
         other => other,
     }

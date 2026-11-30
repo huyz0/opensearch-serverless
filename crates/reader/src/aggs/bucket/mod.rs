@@ -22,6 +22,10 @@ pub mod filters_collect;
 pub mod filters_parse;
 pub mod filters_render;
 pub mod fixed_subs;
+pub mod geo_cell_hex;
+pub mod geo_cell_tile;
+pub mod geo_distance;
+pub mod geo_distance_values;
 pub mod histogram;
 pub mod histogram_collect;
 pub mod histogram_parse;
@@ -69,6 +73,7 @@ pub const BUCKET_LIMIT: usize = 65_535;
 /// limit, for the types whose count the request sets.
 pub fn check_limits(agg: &crate::aggs::metric::MetricAgg) -> Result<(), crate::search::ShardError> {
     range_collect::check_limit(agg)?;
+    range_collect::check_geo_ranges(agg)?;
     filters_collect::check_limit(agg)?;
     composite_collect::check_limit(agg)
 }
@@ -120,6 +125,8 @@ mod filters_tests;
 #[cfg(test)]
 mod fixed_subs_tests;
 #[cfg(test)]
+mod geo_cell_tests;
+#[cfg(test)]
 mod global_tests;
 #[cfg(test)]
 mod histogram_collect_tests;
@@ -142,6 +149,8 @@ mod keyword_subs_tests;
 #[cfg(test)]
 mod keyword_terms_tests;
 
+#[cfg(test)]
+mod geo_distance_tests;
 #[cfg(test)]
 mod missing_collect_tests;
 #[cfg(test)]
