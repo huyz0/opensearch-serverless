@@ -85,6 +85,19 @@ fn index_state_management_is_on_by_default_and_set_by_its_variable() {
     assert!(!off.expect("valid").plugins.ism);
 }
 
+// docs/specs/ism: the runner leaves history documents only when asked
+#[test]
+fn the_ism_history_is_off_by_default_and_set_by_its_variable() {
+    assert!(
+        !NodeConfig::from_lookup(lookup(FS))
+            .expect("valid")
+            .plugins
+            .ism_history
+    );
+    let on = NodeConfig::from_lookup(lookup(&with(&[("OSS_ISM_HISTORY", "true")])));
+    assert!(on.expect("valid").plugins.ism_history);
+}
+
 // docs/specs/observability: the object routes are on by default and set by their variable
 #[test]
 fn observability_is_on_by_default_and_set_by_its_variable() {

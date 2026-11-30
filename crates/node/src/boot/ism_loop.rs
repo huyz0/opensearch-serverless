@@ -30,6 +30,11 @@ pub(super) fn run_policies(
 ) -> Option<Renewal> {
     use std::time::Duration;
 
+    // `OSS_ISM=false` also stops the runner, so a switched-off node reads nothing.
+    if !boot.plugins.ism {
+        return None;
+    }
+
     // How often the thread asks the scheduler for work. A tick with nothing due
     // makes no request, so this bounds how late an evaluation starts and
     // nothing else.
@@ -37,7 +42,7 @@ pub(super) fn run_policies(
     // How long the scheduler trusts what it read of the registry and the
     // managed set, so a node pays for the refresh once a minute at most.
     const REFRESH_MS: i64 = 60_000;
-    let scheduler = crate::ism_run::schedule::Scheduler::new(
+    let mut scheduler = crate::ism_run::schedule::Scheduler::new(
         store,
         &boot.base,
         Arc::clone(&assembled.ism_backend) as _,
@@ -46,6 +51,9 @@ pub(super) fn run_policies(
         node_config.pit_buffer_bytes,
     )
     .ok()?;
+    if boot.plugins.ism_history {
+        scheduler = scheduler.with_history(Arc::clone(&assembled.bulk) as _);
+    }
     let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
     Renewal::spawn_named("ism-runner", EVERY, move || {
         let live: Vec<String> = members

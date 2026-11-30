@@ -14,5 +14,18 @@ pub const ISM_ENABLED: BoolSetting = BoolSetting::new(
      store.",
 );
 
+/// `serverless.ism.history.enabled`: the runner leaves one document in the
+/// history index for each step that changes a managed index's record. Off by
+/// default: each is a write through the node's log, and what they cost per
+/// step has not been measured on a booted node. `OSS_ISM_HISTORY=true` turns
+/// it on.
+pub const ISM_HISTORY: BoolSetting = BoolSetting::new(
+    "serverless.ism.history.enabled",
+    false,
+    Scope::Node,
+    "Leave a document in the index state management history index for each step that changes a \
+     managed index's record.",
+);
+
 /// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[ISM_ENABLED.setting()];
+pub static SETTINGS: &[&Setting] = &[ISM_ENABLED.setting(), ISM_HISTORY.setting()];
