@@ -1983,6 +1983,7 @@ dependencies = [
  "prost-reflect",
  "quinn",
  "rcgen",
+ "ring",
  "rustls",
  "self_cell",
  "serde_json",
@@ -1998,6 +1999,7 @@ dependencies = [
 name = "oss-query"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "serde_json",
 ]
 

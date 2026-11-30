@@ -295,6 +295,13 @@ fn call(name: &str, v: &[Value]) -> Value {
             Some(f) => date_format(one, f),
             None => Value::Null,
         },
+        crate::ppl_parse::CALL => match (
+            v.get(1).and_then(Value::as_str),
+            v.get(2).and_then(Value::as_str),
+        ) {
+            (Some(p), Some(g)) => crate::ppl_parse::extract(one, p, g),
+            _ => Value::Null,
+        },
         _ => Value::Null,
     }
 }

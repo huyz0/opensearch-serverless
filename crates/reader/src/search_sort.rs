@@ -218,7 +218,15 @@ pub(crate) fn field_sort<S: BlobStore + 'static>(
             return Ok((f, KeyKind::Float));
         }
         // ALLOC: error path; one message.
-        other @ (FieldType::Unsupported(_) | FieldType::GeoPoint) => {
+        FieldType::GeoPoint => {
+            return Err(ShardError::bad_request(Failure::plain(
+                "illegal_argument_exception",
+                "can't sort on geo_point field without using specific sorting feature, like \
+                 geo_distance",
+            )));
+        }
+        other @ FieldType::Unsupported(_) => {
+            // ALLOC: error path; one message.
             return Err(unsupported(&format!("{} [{name}]", other.refusal_name())));
         }
         FieldType::Text => return Err(unsupported("a text field")),

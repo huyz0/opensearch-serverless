@@ -99,6 +99,7 @@ mod ltr_routes;
 mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ml_connectors;
+mod ml_local;
 mod ml_models;
 mod ml_predict;
 mod ml_routes;
@@ -154,6 +155,7 @@ mod security_authz;
 mod security_builtin;
 mod security_config_api;
 mod security_hardening;
+mod security_jwt;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;
 mod security_patch;

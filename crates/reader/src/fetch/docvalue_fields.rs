@@ -142,6 +142,8 @@ pub enum ValueKind {
     Scaled(u64),
     /// Sorted numeric epoch milliseconds, written as dates.
     Date,
+    /// Sorted numeric packed points, written as `"lat, lon"` text.
+    GeoPoint,
     /// Sorted set terms, written as strings.
     Term,
     /// A script's number, written as a Java double.
@@ -203,14 +205,23 @@ pub fn resolve(fields: &[DocValueField], mapping: &Mapping) -> Result<Vec<HitFie
     // ALLOC: one entry a distinct mapped field, at most MAX_FIELDS.
     let mut out: Vec<HitField> = Vec::new();
     for entry in fields {
+        let name = entry.field.as_str();
         if entry
             .format
             .as_deref()
             .is_some_and(|f| f != "use_field_mapping")
         {
+            if mapping
+                .get(name)
+                .is_some_and(|f| f.ty == FieldType::GeoPoint)
+            {
+                // ALLOC: error path; one message.
+                return Err(bad_request(format!(
+                    "Field [{name}] of type [geo_point] does not support custom formats"
+                )));
+            }
             return Err(unsupported("a [docvalue_fields] format"));
         }
-        let name = entry.field.as_str();
         if name.starts_with(['_', '*']) && !is_sequence_field(name) {
             // ALLOC: error path; one message.
             return Err(unsupported(&format!(
@@ -281,7 +292,8 @@ fn kind_of(name: &str, mapping: &Mapping) -> Result<ValueKind, ShardError> {
             )));
         }
         // ALLOC: error path; one message.
-        other @ (FieldType::Unsupported(_) | FieldType::GeoPoint) => {
+        FieldType::GeoPoint => (ValueKind::GeoPoint, "geo_point"),
+        other @ FieldType::Unsupported(_) => {
             return Err(unsupported(&format!(
                 "[docvalue_fields] of the {} [{name}]",
                 other.refusal_name()
@@ -330,7 +342,9 @@ pub fn write_fields(
                 }
                 continue;
             }
-            ValueKind::Long | ValueKind::Date => numbers(segment, &field.name, doc)?,
+            ValueKind::Long | ValueKind::Date | ValueKind::GeoPoint => {
+                numbers(segment, &field.name, doc)?
+            }
             ValueKind::Double | ValueKind::Float | ValueKind::HalfFloat | ValueKind::Scaled(_) => {
                 decimals(segment, &field.name, doc, field.kind)?
             }
@@ -351,6 +365,7 @@ pub fn write_fields(
             }
             match (field.kind, value) {
                 (ValueKind::Long, Value::Long(n)) => write!(out, "{n}")?,
+                (ValueKind::GeoPoint, Value::Long(n)) => write_point(out, *n)?,
                 (_, Value::Double(d)) => {
                     out.write_all(crate::template::java_double(*d).as_bytes())?;
                 }
@@ -368,6 +383,22 @@ pub fn write_fields(
         out.write_all(b"}")?;
     }
     Ok(())
+}
+
+/// A packed point as `SortedNumericDocValues` of a `geo_point` holds it
+/// (latitude in the high 32 bits), written as the text `"lat, lon"`.
+fn write_point(out: &mut dyn Write, packed: i64) -> io::Result<()> {
+    use lucene_util::geo::GeoEncodingUtils;
+    // The high word is the latitude and the low word the longitude, each
+    // an `int`: `as` keeps the bits.
+    #[allow(clippy::cast_possible_truncation)]
+    let (lat, lon) = ((packed >> 32) as i32, packed as i32);
+    write!(
+        out,
+        "\"{}, {}\"",
+        crate::template::java_double(GeoEncodingUtils::decode_latitude(lat)),
+        crate::template::java_double(GeoEncodingUtils::decode_longitude(lon))
+    )
 }
 
 /// One doc value.

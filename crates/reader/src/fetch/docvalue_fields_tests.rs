@@ -206,7 +206,7 @@ fn a_field_without_doc_values_fails_as_opensearch_fails() {
                 .to_owned()
         )
     );
-    for unsupported in [&["spot"][..], &["_id"], &["_seq_no*"], &["*"], &["_*"]] {
+    for unsupported in [&["_id"][..], &["_seq_no*"], &["*"], &["_*"]] {
         let (status, why) = reason(resolved(unsupported));
         assert_eq!(status, 400);
         assert!(why.ends_with("is not supported by this node yet"), "{why}");

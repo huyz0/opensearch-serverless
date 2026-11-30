@@ -264,7 +264,9 @@ fn fields_the_reader_does_not_search_or_sort_yet_are_refused() {
     let (status, text) = search(r#"{"sort":"geo"}"#);
     assert_eq!(status, 400);
     assert!(
-        text.contains("sorting on a [geo_point] field [geo] is not supported by this node yet"),
+        text.contains(
+            "can't sort on geo_point field without using specific sorting feature, like geo_distance"
+        ),
         "{text}"
     );
     let (status, text) = search(r#"{"sort":"nd"}"#);
@@ -284,7 +286,10 @@ fn fields_the_reader_does_not_search_or_sort_yet_are_refused() {
     let (status, text) = search(r#"{"query":{"term":{"geo":"x"}}}"#);
     assert_eq!(status, 400);
     assert!(
-        text.contains("searching a [geo_point] field [geo] is not supported by this node yet"),
+        text.contains(
+            "Geometry fields do not support exact searching, use dedicated geometry queries \
+             instead: [geo]"
+        ),
         "{text}"
     );
 }
