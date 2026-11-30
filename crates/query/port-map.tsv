@@ -25,3 +25,4 @@ src/flatten.rs	port	ppl/ppl flatten command (Flatten)	object leaves lifted into 
 src/window.rs	port	ppl/ppl window commands (Trendline, StreamWindow, EventStats)	sliding and group aggregates over one page of rows
 src/ppl_window.rs	port	ppl/ppl window commands (parser)	trendline, streamstats and eventstats syntax
 src/ppl_grok.rs	port	ppl/ppl GrokExpression grok patterns	grok pieces rewritten to the named-group regex parse runs
+src/ppl_describe.rs	port	ppl/ppl DescribeIndexCommand	the index columns with PPL type names
