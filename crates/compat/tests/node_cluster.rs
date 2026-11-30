@@ -402,10 +402,8 @@ fn an_assembled_node_answers_the_faiss_search_options_as_the_stock_plugin_did() 
         .collect();
     assert_eq!(fixtures.len(), 1);
     let mut fixture = fixtures.remove(0);
-    // The plugin's stats, warmup, cache and model routes have their own tests,
-    // and the `knn_score` script_score (the last search step) is not served:
-    // this node refuses a `script_score` query.
-    fixture.steps.truncate(23);
+    // The plugin's stats, warmup, cache and model routes have their own tests.
+    fixture.steps.truncate(24);
     support::normalise_columns(&mut fixture);
     let failed = replay_with(fixture, true);
     assert!(
