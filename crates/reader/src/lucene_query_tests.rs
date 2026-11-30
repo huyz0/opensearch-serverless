@@ -341,3 +341,33 @@ fn an_exists_query_on_ignored_matches_any_term_of_the_field() {
         }
     }
 }
+
+#[test]
+fn a_zero_spec_requires_no_clause_and_equal_date_bounds_match_that_instant() {
+    let m = |n, s| calculate_min_should_match(n, s).ok();
+    assert_eq!(m(3, "0"), Some(0));
+    assert_eq!(m(3, "0%"), Some(0));
+    assert_eq!(m(3, "-0"), Some(0));
+    // a range whose bounds are one instant is that instant, and a reversed one matches nothing
+    let same = r#"{"query":{"range":{"published":{"gte":5,"lte":5,"format":"epoch_millis"}}}}"#;
+    assert_eq!(
+        built(same).expect("builds").must,
+        vec![longs("published", 5, 5)]
+    );
+    let reversed = r#"{"query":{"range":{"published":{"gte":"2020-01-02","lte":"2020-01-01"}}}}"#;
+    assert_eq!(built(reversed).expect("builds").must, vec![none()]);
+}
+
+#[test]
+fn a_range_format_belongs_to_a_date_field_alone() {
+    let date_ok = r#"{"query":{"range":{"published":{"gte":0,"format":"epoch_millis"}}}}"#;
+    assert!(built(date_ok).is_ok());
+    let on_number = r#"{"query":{"range":{"n":{"gte":0,"format":"epoch_millis"}}}}"#;
+    let refused = built(on_number).expect_err("not a date");
+    assert!(
+        format!("{refused:?}").contains("which is not a date"),
+        "{refused:?}"
+    );
+    let zone = r#"{"query":{"range":{"year":{"gte":0,"time_zone":"+01:00"}}}}"#;
+    assert!(built(zone).is_err());
+}
