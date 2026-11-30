@@ -18,7 +18,6 @@ const LATER: &[&str] = &[
     "ppl-describe",
     "ppl-eventstats",
     "ppl-expand",
-    "ppl-flatten",
     "ppl-grok",
     "ppl-join",
     "ppl-lookup",
