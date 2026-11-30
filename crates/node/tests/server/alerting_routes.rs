@@ -28,11 +28,36 @@ impl WindowSearch for Source {
                 Exception::new("parsing_exception", "unknown query [nope]"),
             ));
         }
-        Ok(json!({
+        let mut answer = json!({
             "took": 1, "timed_out": false,
             "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
             "hits": {"total": {"value": 4, "relation": "eq"}, "max_score": null, "hits": []},
-        }))
+        });
+        if let Some(composite) = body["aggregations"]["composite_agg"].get("composite") {
+            // The recorded answer of the stock search for a size-0 composite.
+            answer["terminated_early"] = json!(true);
+            answer["aggregations"] = json!({"composite_agg": pages(&composite["after"])});
+        }
+        Ok(answer)
+    }
+}
+
+/// The three cities of the source index, two buckets a page.
+fn pages(after: &Value) -> Value {
+    let all = [("x", 2), ("y", 1), ("z", 1)];
+    let from = all
+        .iter()
+        .position(|(c, _)| after["city"] == *c)
+        .map_or(0, |i| i.saturating_add(1));
+    let page: Vec<Value> = all
+        .iter()
+        .skip(from)
+        .take(2)
+        .map(|(c, n)| json!({"key": {"city": c}, "doc_count": n}))
+        .collect();
+    match page.last().map(|b| b["key"].clone()) {
+        Some(last) => json!({"buckets": page, "after_key": last}),
+        None => json!({"buckets": page}),
     }
 }
 

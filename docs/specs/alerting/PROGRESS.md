@@ -35,3 +35,7 @@ Not run: the spec's concurrent soak across nodes (slice 5); the registry's bytes
 ## Idle cost
 
 `ScheduleRegistry` writes an in-use marker (`<ns>/registry/in-use`) before the shard that names a tenant for the first time; a scheduler refresh asks `in_use()` first, so a deployment that never registered a monitor pays one read a refresh and not 256 (`alerting.idle_refresh.requests`, test `a_deployment_with_no_monitor_pays_one_read_a_refresh_and_never_the_shards`). Once any tenant registered, a refresh reads the shards as before. A new tenant's registration costs one more read (the marker), and the first ever one more write.
+
+## Slice 4a: bucket-level execute
+
+`execute_bucket.rs`: the input's composite aggregation is paged by `after_key` until a page is empty or 10,000 buckets are held; each `bucket_level_trigger`'s script runs per bucket with `params` from `buckets_path` (`_count`, `_key`, or a sub-aggregation's `value`); the answer carries `aggregations.<trigger>.bucket_indices` and `agg_result_buckets` keyed by the bucket key (a composite key's values joined by `#`). A failing script reports its error and no bucket. Replay: step 31 of the recording passes. Tests: `alerting_execute.rs::a_bucket_monitor_pages_its_composite_and_answers_the_buckets_that_hold`. Not done: alerts and actions for bucket triggers (a bucket-level run records none), the `gap_policy` for missing values, nested `buckets_path`, document-level monitors, cron.

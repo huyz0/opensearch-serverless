@@ -23,7 +23,7 @@ const ANSWER: &str = "alerting_result";
 /// `java.time.Instant.toString` of a millisecond time.
 // ARITH: civil-date arithmetic over a bounded day count; values stay far inside i64.
 #[allow(clippy::arithmetic_side_effects)]
-fn instant(millis: i64) -> String {
+pub(super) fn instant(millis: i64) -> String {
     let days = millis.div_euclid(86_400_000);
     let ms_of_day = millis.rem_euclid(86_400_000);
     // Howard Hinnant's civil-from-days.
@@ -49,7 +49,7 @@ fn instant(millis: i64) -> String {
 
 /// The length of a monitor's period in milliseconds: its interval, or a
 /// minute for a cron schedule, whose previous fire the node does not track.
-fn period_millis(monitor: &Value) -> i64 {
+pub(super) fn period_millis(monitor: &Value) -> i64 {
     let period = &monitor["schedule"]["period"];
     let interval = period["interval"].as_i64().unwrap_or(1);
     let unit = match period["unit"].as_str() {
@@ -62,7 +62,7 @@ fn period_millis(monitor: &Value) -> i64 {
 
 /// `value` with `{{period_start}}` and `{{period_end}}` in its strings
 /// replaced by the period's epoch milliseconds, as the plugin renders them.
-fn render(value: &mut Value, start: i64, end: i64) {
+pub(super) fn render(value: &mut Value, start: i64, end: i64) {
     match value {
         Value::String(text) => {
             for (name, ms) in [("period_start", start), ("period_end", end)] {
@@ -101,7 +101,7 @@ fn constant(value: &Value) -> Constant {
 }
 
 /// The error text the plugin gives a condition that failed.
-fn script_error(source: &str, reason: &str) -> String {
+pub(super) fn script_error(source: &str, reason: &str) -> String {
     serde_json::to_string_pretty(&json!({
         "type": "script_exception",
         "reason": "runtime error",
@@ -113,7 +113,7 @@ fn script_error(source: &str, reason: &str) -> String {
 }
 
 /// Whether `source` holds, over `ctx`, or why it could not be decided.
-fn condition(source: &str, ctx: &Constant) -> Result<bool, String> {
+pub(super) fn condition(source: &str, params: &Constant, ctx: &Constant) -> Result<bool, String> {
     if !oss_reader::painless_switch::native_compile() {
         return Err(script_error(
             source,
@@ -122,8 +122,8 @@ fn condition(source: &str, ctx: &Constant) -> Result<bool, String> {
     }
     let expression = source.trim().trim_end_matches(';').trim();
     let wrapped = format!("ctx.{ANSWER} = ({expression});");
-    let left = run_script(&wrapped, &Constant::Map(Vec::new()), ctx)
-        .map_err(|e| script_error(source, &e.to_string()))?;
+    let left =
+        run_script(&wrapped, params, ctx).map_err(|e| script_error(source, &e.to_string()))?;
     let Constant::Map(entries) = left else {
         return Err(script_error(source, "the script left no result"));
     };
@@ -156,8 +156,23 @@ impl AlertingService {
         start: i64,
         end: i64,
     ) -> Result<Vec<Value>, RestError> {
+        Ok(self
+            .input_search(monitor, start, end, None)?
+            .into_iter()
+            .collect())
+    }
+
+    /// The monitor's input search, with `after` (a composite aggregation's
+    /// name and `after_key`) set when paging; `None` when it has no search.
+    pub(super) fn input_search(
+        &self,
+        monitor: &Value,
+        start: i64,
+        end: i64,
+        after: Option<(&str, &Value)>,
+    ) -> Result<Option<Value>, RestError> {
         let Some(search) = monitor["inputs"].get(0).and_then(|i| i.get("search")) else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let Some(engine) = &self.search else {
             return Err(alerting(
@@ -176,12 +191,15 @@ impl AlertingService {
             .unwrap_or_default();
         let mut body = search["query"].clone();
         render(&mut body, start, end);
+        if let Some((name, key)) = after {
+            body["aggregations"][name]["composite"]["after"] = key.clone();
+        }
         let answer = engine.search(&indices, &body).map_err(|e| {
             let reason = failure_reason(&e);
             let cause = format!("org.opensearch.core.common.ParsingException: {reason}");
             alerting(500, reason, Some(cause))
         })?;
-        Ok(vec![answer])
+        Ok(Some(answer))
     }
 
     /// One run of `monitor` over the period ending at `end`.
@@ -192,6 +210,9 @@ impl AlertingService {
         dryrun: bool,
     ) -> Result<Value, RestError> {
         let kind = monitor["monitor_type"].as_str().unwrap_or_default();
+        if kind == "bucket_level_monitor" {
+            return self.run_bucket_monitor(monitor, end);
+        }
         if kind != "query_level_monitor" {
             return Err(alerting(
                 501,
@@ -220,7 +241,7 @@ impl AlertingService {
                 "error": null,
                 "dryrun": dryrun,
             }));
-            let (triggered, error) = match condition(source, &ctx) {
+            let (triggered, error) = match condition(source, &Constant::Map(Vec::new()), &ctx) {
                 Ok(b) => (b, Value::Null),
                 // A condition that fails raises an alert in the ERROR state.
                 Err(text) => (true, Value::String(text)),
