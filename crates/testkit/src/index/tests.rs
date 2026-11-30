@@ -230,3 +230,12 @@ fn a_geo_spec_maps_sources_registers_and_writes_its_point_field() {
         "each document's point is written"
     );
 }
+
+#[test]
+fn an_empty_keyword_is_mapped_and_no_document_holds_it() {
+    let spec = Spec::new("e", 4).with_empty_keyword();
+    assert!(spec.empty_keyword);
+    assert!(mapping(&spec).contains(r#""e":{"type":"keyword"}"#));
+    assert!(!mapping(&Spec::new("e", 4)).contains(r#""e""#));
+    assert!(!doc_source(&spec, 1).contains(r#""e""#));
+}
