@@ -154,6 +154,9 @@ pub fn sub_nodes<S: BlobStore + 'static>(
                 // ALLOC: one field name a sub-aggregation, bounded by the request's.
                 field: sub.field.clone(),
             }),
+            Resolved::Grid => {
+                return Err(engine_error("a geo aggregation under a bucket"));
+            }
         }
     }
     Ok(subs)
@@ -217,6 +220,9 @@ pub fn sub_values<S: BlobStore + 'static>(
             Resolved::Queries | Resolved::Hits => (Format::Raw, engine.next()),
             Resolved::Unmapped | Resolved::Composite(_) => (Format::Raw, None),
             Resolved::Geo => (Format::Raw, engine.next()),
+            Resolved::Grid => {
+                return Err(engine_error("a geo aggregation under a bucket"));
+            }
         };
         let made = if numeric_terms {
             nested_subs::numeric_terms(sub, shard, result, total)?

@@ -5,8 +5,7 @@
 //! Every aggregation type OpenSearch registers but this node does not serve
 //! is refused as not supported yet; a type it does not know fails as it
 //! fails there ("Unknown aggregation type [..]"). Of a metric's keys,
-//! `field` and each metric's own options are served
-//! ([`parse_percentiles_body`] for the two percentile metrics).
+//! `field` and each metric's own options are served.
 
 use crate::aggs::bucket::parse_arms::parse_bucket;
 pub(crate) use crate::aggs::metric::long_value::long_value;
@@ -382,6 +381,7 @@ fn parse_definition(
                     composite: None,
                     significant: None,
                     rare: None,
+                    geo_grid: None,
                     scripted: None,
                     script: None,
                     wrap_longitude: true,

@@ -274,3 +274,40 @@ fn an_assembled_node_answers_geo_distance_sorts_as_stock_opensearch_did() {
         failed.join("\n")
     );
 }
+
+/// The steps of the aggregation fixture that set the index up.
+const AGGS_SETUP: [&str; 2] = ["create compat-geo-aggs", "index the cities"];
+
+/// The geohash grid steps a node does not serve yet: a precision given as a
+/// distance, a `geo_bounds` under a bucket, a grid under a `terms`, and
+/// aggregation `meta`.
+const NOT_REPLAYED_GEOHASH: [&str; 4] = [
+    "geohash_grid precision as a distance",
+    "geohash_grid with a bounds sub-aggregation",
+    "geohash_grid under terms",
+    "geohash_grid with meta",
+];
+
+#[test]
+fn an_assembled_node_serves_the_geohash_grid_as_stock_opensearch_did() {
+    let mut fixture = load_dir(&root().join("compat/geo"))
+        .expect("fixtures load")
+        .into_iter()
+        .find(|(p, _)| p.file_name().is_some_and(|n| n == "aggs-geo.json"))
+        .map(|(_, f)| f)
+        .expect("the aggregation fixture");
+    fixture.steps.retain(|s| {
+        AGGS_SETUP.contains(&s.name.as_str())
+            || (s.name.starts_with("geohash_grid")
+                && !NOT_REPLAYED_GEOHASH.contains(&s.name.as_str()))
+    });
+    list_recorded_by_id(&mut fixture);
+    assert!(fixture.steps.len() > 40, "the setup and the geohash steps");
+    let failed = replay_geo(fixture, false, false, false, true);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}

@@ -29,6 +29,7 @@ fn agg(name: &str, metric: Metric, subs: Vec<MetricAgg>) -> MetricAgg {
         composite: None,
         significant: None,
         rare: None,
+        geo_grid: None,
         scripted: None,
         script: None,
         wrap_longitude: true,
