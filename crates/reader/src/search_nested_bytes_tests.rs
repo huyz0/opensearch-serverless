@@ -87,7 +87,8 @@ fn each_nested_query_node_adds_one_bit_set() {
 #[test]
 fn a_named_query_holds_the_joins_of_the_query_it_names() {
     let shard = shard();
-    let named = r#"{"bool":{"_name":"outer","must":[{"nested":{"path":"c","query":{"match_all":{}}}}]}}"#;
+    let named =
+        r#"{"bool":{"_name":"outer","must":[{"nested":{"path":"c","query":{"match_all":{}}}}]}}"#;
     assert_eq!(of(&shard, &query(named)), ONE);
     let named_join = r#"{"nested":{"path":"c","query":{"match_all":{}},"_name":"n"}}"#;
     assert_eq!(of(&shard, &query(named_join)), ONE);
