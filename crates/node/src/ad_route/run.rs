@@ -15,12 +15,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_anomaly::{Model, Workspace};
 use oss_blob::BlobStore;
-use oss_meta::{MetaError, ScheduleRegistry};
+use oss_meta::{MetaError, ScheduleRegistry, Written};
 use oss_rest::RestError;
 use serde_json::{Value, json};
 
+mod checkpointing;
 mod entity_run;
 
+use self::checkpointing::Checkpointing;
 use super::slots::{Timing, latest_due, window};
 use super::{WindowSearch, preview, windows};
 use oss_ext::doc_sink::{Doc, DocSink};
@@ -110,6 +112,9 @@ struct Held {
     generation: u64,
     /// The slot of that claim.
     slot: u64,
+    /// The checkpoint marker's generation this node loaded or wrote, and the
+    /// slot the last of its checkpoints was fed to.
+    checkpoint: (u64, u64),
 }
 
 /// Runs detectors on one node.
@@ -119,6 +124,9 @@ pub struct Runner {
     sink: Arc<dyn DocSink>,
     timing: Timing,
     held: Mutex<HashMap<String, Held>>,
+    /// Where models are written and read when a node takes a detector over;
+    /// none, and no model is kept across a change of owner.
+    checkpoints: Option<Checkpointing>,
     /// The models of the detectors with category fields.
     pub(super) entities: Mutex<HashMap<String, EntityHeld>>,
 }
@@ -142,8 +150,26 @@ impl Runner {
             sink,
             timing,
             held: Mutex::new(HashMap::new()),
+            checkpoints: None,
             entities: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Writes each model's checkpoint under `base` of `store` as node `node`
+    /// every `interval_ms`, and reads one when it takes a detector over.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError`] for a base the store refuses.
+    pub fn with_checkpoints(
+        mut self,
+        store: &Arc<dyn BlobStore>,
+        base: &str,
+        node: &str,
+        interval_ms: i64,
+    ) -> Result<Self, MetaError> {
+        self.checkpoints = Some(Checkpointing::new(store, base, node, interval_ms)?);
+        Ok(self)
     }
 
     /// Feeds a new model the windows before `slot`, so it scores from its
@@ -299,19 +325,38 @@ impl Runner {
                 .min_train_samples
                 .saturating_add(params.shingle_size)
                 .min(preview::MAX_PREVIEW_POINTS);
-            let mut model = Model::new(params).map_err(|e| RunError::Bad(e.to_string()))?;
-            self.warm(
-                &mut model,
-                &mut workspace,
-                (detector, &indices),
-                (slot, from),
-                history,
-            )?;
+            let loaded = self.checkpoints.as_ref().map(|c| c.load(id, &params));
+            let (restored, marker) = match loaded {
+                Some(l) => (l.model, l.generation),
+                None => (None, 0),
+            };
+            let mut checkpoint = (marker, 0);
+            let model = match restored {
+                // The checkpoint stands in for the history search; the gap to
+                // this slot is the model's to impute.
+                Some(model) => {
+                    checkpoint.1 = model.last_fed_slot().unwrap_or(0);
+                    model
+                }
+                None => {
+                    let mut model = Model::new(params).map_err(|e| RunError::Bad(e.to_string()))?;
+                    self.warm(
+                        &mut model,
+                        &mut workspace,
+                        (detector, &indices),
+                        (slot, from),
+                        history,
+                    )?;
+                    checkpoint.1 = model.last_fed_slot().unwrap_or(0);
+                    model
+                }
+            };
             held = Some(Held {
                 model,
                 workspace,
                 generation: claim.generation,
                 slot,
+                checkpoint,
             });
         }
         let Some(mut state) = held else {
@@ -323,7 +368,20 @@ impl Runner {
             .model
             .feed(&mut state.workspace, slot, values.as_deref())
             .map_err(|e| RunError::Bad(e.to_string()))?;
-        self.lock().insert(id.to_owned(), state);
+        let mut keep = true;
+        if let Some(c) = &self.checkpoints
+            && c.due(slot, state.checkpoint.1, period)
+        {
+            match c.save(id, &state.model, slot, state.checkpoint.0) {
+                Ok(Written::Applied(g)) => state.checkpoint = (g, slot),
+                // Another node wrote a newer one, or the store failed: this
+                // model is dropped, and a later run loads what is there.
+                Ok(Written::Lost) | Err(_) => keep = false,
+            }
+        }
+        if keep {
+            self.lock().insert(id.to_owned(), state);
+        }
         let Some(values) = values else {
             return Ok(Outcome::NoData { slot });
         };

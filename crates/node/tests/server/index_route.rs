@@ -115,6 +115,34 @@ fn a_create_writes_the_descriptor_and_acknowledges() {
 }
 
 #[test]
+fn a_create_keeps_the_mapping_as_the_parse_renders_it() {
+    let r = rig();
+    let given = r#"{ "properties" : { "n" : { "null_value" : 1, "type" : "long" } } }"#;
+    assert_eq!(call(&r, "PUT", "/canon", Some(given)).status, 200);
+    assert_eq!(
+        record(&r, "canon").expect("created").2.as_deref(),
+        Some(r#"{"properties":{"n":{"type":"long","null_value":1}}}"#)
+    );
+}
+
+#[test]
+fn a_refused_mapping_answers_with_the_chain_stock_reports() {
+    let r = rig();
+    let bad = r#"{"properties":{"p":{"type":"long","null_value":"x"}}}"#;
+    let reply = call(&r, "PUT", "/bad", Some(bad));
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    let text = reply.text();
+    // Wrapped once, and the cause kept.
+    assert_eq!(
+        text.matches("Failed to parse mapping [_doc]").count(),
+        2,
+        "{text}"
+    );
+    assert!(text.contains("caused_by"), "{text}");
+    assert!(record(&r, "bad").is_none());
+}
+
+#[test]
 fn a_second_create_of_a_name_is_refused_and_changes_nothing() {
     let r = rig();
     assert_eq!(call(&r, "PUT", "/logs", Some(MAPPING)).status, 200);
@@ -224,8 +252,13 @@ fn a_body_of_one_mebibyte_is_read_and_one_byte_more_is_refused() {
 #[test]
 fn a_descriptor_that_does_not_fit_its_buffer_is_refused_not_failed() {
     let r = rig();
-    let mut big = String::from(MAPPING);
-    big.push_str(&" ".repeat(BUF));
+    // Many long field names: the mapping is kept as the parse renders it, so
+    // padding with spaces no longer grows it.
+    let fields: Vec<String> = (0..400)
+        .map(|i| format!(r#""f{i:04}{}":{{"type":"keyword"}}"#, "x".repeat(200)))
+        .collect();
+    let big = format!(r#"{{"properties":{{{}}}}}"#, fields.join(","));
+    assert!(big.len() > BUF);
     let reply = call(&r, "PUT", "/big", Some(&big));
     assert_eq!(reply.status, 400, "{}", reply.text());
     assert!(record(&r, "big").is_none());

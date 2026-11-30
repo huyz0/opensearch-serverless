@@ -183,7 +183,8 @@ impl Spec {
             ),
             FieldType::Date => (Shape::Date, IndexOptions::None, index, false),
             FieldType::Knn => (Shape::Vector, IndexOptions::None, false, false),
-            FieldType::GeoPoint => (Shape::GeoPoint, IndexOptions::None, index, false),
+            // A geo_point's `index` parameter has no effect: it is always indexed.
+            FieldType::GeoPoint => (Shape::GeoPoint, IndexOptions::None, true, false),
             FieldType::Number(n) => {
                 let shape = match n {
                     NumType::Byte | NumType::Short | NumType::Integer => Shape::Int,

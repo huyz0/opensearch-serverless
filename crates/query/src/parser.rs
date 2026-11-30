@@ -229,6 +229,8 @@ impl Parser {
                 dedup: Vec::new(),
                 fills: Vec::new(),
                 flatten: Vec::new(),
+                windows: Vec::new(),
+                after: None,
             });
         }
         self.expect_word("from")?;
@@ -261,6 +263,8 @@ impl Parser {
             dedup: Vec::new(),
             fills: Vec::new(),
             flatten: Vec::new(),
+            windows: Vec::new(),
+            after: None,
         };
         if self.eat_word("where") {
             sel.filter = Some(self.or(alias.as_deref())?);

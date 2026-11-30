@@ -14,6 +14,7 @@ mod ad_results;
 mod ad_routes;
 mod ad_run;
 mod ad_stock;
+mod ad_takeover;
 mod ad_top;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod alerting_actions;
@@ -102,6 +103,7 @@ mod ism_template;
 mod knn_api;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod knn_models;
+mod knn_models_in_use;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ltr_cache;
 mod ltr_routes;
@@ -170,6 +172,7 @@ mod security_hardening;
 mod security_jwt;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;
+mod security_oidc;
 mod security_patch;
 mod security_route;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]

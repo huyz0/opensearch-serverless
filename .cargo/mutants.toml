@@ -3,6 +3,10 @@
 # Mutants listed here are equivalent: no test can tell them apart from the
 # original, so they would only ever be reported as missed. Each names why.
 exclude_re = [
+    # A write that fails with anything but "already there" is swallowed by
+    # the mutant, and the verification that follows reads the same missing
+    # file and fails with the same error.
+    "crates/ext-native/src/private.rs:.*replace match guard e.kind\\(\\) == io::ErrorKind::AlreadyExists with true in PrivateCopy::write",
     # With no routes registered, the node tests that call them wait for an
     # answer that never comes: the mutant is caught by hanging, which
     # cargo-mutants reports as a timeout.
@@ -236,4 +240,10 @@ exclude_re = [
     # below refuses with the same message, apart from `inf`, `infinity` and
     # `nan` in any case, which hold no digit and no character of the set.
     "crates/reader/src/numbers.rs:(26|29):9: replace && with \\|\\| in java_double",
+    # `buf.len > manifest_bytes.len()` only picks the error over a silent
+    # `truncate`; a library claiming a longer manifest than its buffer is not
+    # something the fixture can be made to do without a second library, and
+    # the answer a mutant gives (a boundary-length manifest refused or kept)
+    # needs one that fills the buffer exactly.
+    "crates/ext-native/src/library.rs:139:20: replace > with (==|>=) in LoadedLibrary::load",
 ]

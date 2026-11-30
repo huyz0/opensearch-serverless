@@ -327,6 +327,42 @@ async fn an_unvalidated_address_is_sent_a_retry_and_then_served() {
     server.shutdown();
 }
 
+// AC-11: a client that never answers the Retry holds no connection slot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_never_answers_the_retry_holds_no_connection_slot() {
+    let state = Arc::new(State::default());
+    let (server, budget, upstream) = start(&state);
+    let p = quic::pair("deaf");
+    let mut c = config(upstream, &p);
+    c.max_connections = 1;
+    let edge = Edge::start(c, &budget).expect("starts");
+    let deaf = quic::deaf_endpoint(&p, &[b"h3"]);
+    let attempt = deaf
+        .connect(edge.h3_addr().expect("bound"), "localhost")
+        .expect("connecting");
+    let start = std::time::Instant::now();
+    while edge.h3_retries() == 0 {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "no Retry was sent"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // The one slot is free: a client that answers its Retry connects and is served.
+    let (_e, _c, mut send) = client(&edge, &p).await;
+    assert_eq!(
+        quic::request(&mut send, "GET", "https://x/", None)
+            .await
+            .expect("served")
+            .status,
+        200
+    );
+    assert_eq!(edge.h3_retries(), 2, "a Retry for each of the two clients");
+    drop(attempt);
+    edge.shutdown();
+    server.shutdown();
+}
+
 // AC-14
 #[tokio::test(flavor = "multi_thread")]
 async fn a_large_response_streams_and_head_carries_no_body() {

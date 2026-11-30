@@ -1882,6 +1882,7 @@ dependencies = [
  "lucene-util",
  "oss-ext",
  "oss-rest",
+ "oss-testkit",
 ]
 
 [[package]]

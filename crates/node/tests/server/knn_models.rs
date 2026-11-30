@@ -13,14 +13,14 @@ use oss_node::knn_model_route::{KnnModelService, routes};
 use oss_rest::{Router, Server};
 use serde_json::{Value, json};
 
-const BUF: usize = 1 << 16;
+pub(crate) const BUF: usize = 1 << 16;
 
-struct Rig {
-    server: Server,
-    store: Arc<Emulator>,
+pub(crate) struct Rig {
+    pub(crate) server: Server,
+    pub(crate) store: Arc<Emulator>,
 }
 
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let service = Arc::new(KnnModelService::new(&blobs, "", BUF));
@@ -38,7 +38,7 @@ fn model(id: &str, state: &str) -> Value {
            "space_type": "l2", "dimension": 4, "engine": "faiss"})
 }
 
-fn put(r: &Rig, id: &str, state: &str) {
+pub(crate) fn put(r: &Rig, id: &str, state: &str) {
     let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
     let set = DocSet::new(blobs, "", DocKind::KnnModels).expect("set");
     let mut marker = vec![0u8; BUF];
@@ -51,7 +51,7 @@ fn put(r: &Rig, id: &str, state: &str) {
     .expect("put");
 }
 
-fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Reply {
+pub(crate) fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Reply {
     support::request(
         r.server.local_addr(),
         method,
@@ -60,7 +60,7 @@ fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Rep
     )
 }
 
-fn json_of(reply: &support::Reply) -> Value {
+pub(crate) fn json_of(reply: &support::Reply) -> Value {
     serde_json::from_str(&reply.text()).expect("json")
 }
 
@@ -128,7 +128,12 @@ fn a_search_pages_models_in_id_order_and_serves_match_all_and_ids_only() {
         .collect();
     assert_eq!(ids, ["a", "b", "c"]);
     assert_eq!(all["hits"]["hits"][0]["_index"], ".opensearch-knn-models");
-    assert_eq!(all["hits"]["hits"][0]["_source"], model("a", "created"));
+    let mut expected = model("a", "created");
+    expected.as_object_mut().unwrap().remove("model_blob");
+    assert_eq!(
+        all["hits"]["hits"][0]["_source"], expected,
+        "no model_blob in a hit"
+    );
     let page = json_of(&call(
         &r,
         "GET",
@@ -151,6 +156,65 @@ fn a_search_pages_models_in_id_order_and_serves_match_all_and_ids_only() {
         Some(r#"{"query":{"match":{"state":"created"}}}"#),
     );
     assert_eq!(refused.status, 400, "{}", refused.text());
+}
+
+// docs/specs/knn-plugin-api AC-26
+#[test]
+fn a_search_filters_by_state_sorts_by_id_and_leaves_out_what_it_is_told() {
+    let r = rig();
+    put(&r, "b", "created");
+    put(&r, "a", "failed");
+    put(&r, "c", "created");
+    put(&r, "d", "training");
+    let post = |body: &str, query: &str| {
+        json_of(&call(
+            &r,
+            "POST",
+            &format!("/_plugins/_knn/models/_search{query}"),
+            Some(body),
+        ))
+    };
+    let ids = |v: &Value| -> Vec<String> {
+        v["hits"]["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["_id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let created = post(
+        r#"{"query":{"term":{"state":"created"}},"sort":[{"model_id":"asc"}],"_source":{"excludes":["model_blob","description"]}}"#,
+        "",
+    );
+    assert_eq!(ids(&created), ["b", "c"]);
+    assert_eq!(created["hits"]["total"]["value"], 2);
+    assert_eq!(created["hits"]["max_score"], Value::Null);
+    let first = &created["hits"]["hits"][0];
+    assert_eq!(first["sort"], json!(["b"]));
+    assert_eq!(first["_score"], Value::Null);
+    assert!(first["_source"].get("description").is_none());
+    assert!(first["_source"].get("model_blob").is_none());
+    let desc = post(
+        r#"{"query":{"term":{"state":{"value":"created"}}},"sort":[{"model_id":{"order":"desc"}}],"size":1,"from":1}"#,
+        "",
+    );
+    assert_eq!(ids(&desc), ["b"], "the second of c, b");
+    assert_eq!(desc["hits"]["total"]["value"], 2);
+    let dropped = post("{}", "?_source_excludes=description,error");
+    let source = &dropped["hits"]["hits"][0]["_source"];
+    assert!(source.get("description").is_none() && source.get("error").is_none());
+    assert_eq!(source["state"], "failed");
+    let none = post(r#"{"query":{"term":{"state":"nope"}}}"#, "");
+    assert_eq!(none["hits"]["total"]["value"], 0);
+    let bad = call(
+        &r,
+        "POST",
+        "/_plugins/_knn/models/_search",
+        Some(r#"{"sort":[{"state":"asc"}]}"#),
+    );
+    assert_eq!(bad.status, 400);
+    let no_source = post(r#"{"_source":false}"#, "");
+    assert!(no_source["hits"]["hits"][0].get("_source").is_none());
 }
 
 // AC-13
@@ -400,4 +464,26 @@ mod train {
         let got = call(&r, "GET", "/_plugins/_knn/models/big", None);
         assert_eq!(got.status, 404);
     }
+}
+
+// docs/specs/knn-plugin-api AC-25
+#[test]
+fn a_model_training_past_the_timeout_reads_as_failed_and_deletes() {
+    let r = rig();
+    let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
+    let set = DocSet::new(blobs, "", DocKind::KnnModels).expect("set");
+    let mut stale = model("old", "training");
+    stale["timestamp"] = json!("2020-01-01T00:00:00.000Z");
+    set.put_counted(
+        "old",
+        stale.to_string().as_bytes(),
+        false,
+        &mut vec![0u8; BUF],
+    )
+    .expect("put");
+    let got = json_of(&call(&r, "GET", "/_plugins/_knn/models/old", None));
+    assert_eq!(got["state"], "failed", "{got}");
+    assert!(got["error"].as_str().unwrap().contains("did not finish"));
+    let gone = call(&r, "DELETE", "/_plugins/_knn/models/old", None);
+    assert_eq!(gone.status, 200, "{}", gone.text());
 }

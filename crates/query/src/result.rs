@@ -68,9 +68,17 @@ pub fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Error> {
         .and_then(|h| h.get("hits"))
         .and_then(Value::as_array)
         .ok_or_else(|| Error::unsupported("the search answer has no hits"))?;
+    let computed = match &plan.shape {
+        crate::plan::Shape::Window(spec) => Some(crate::window::run(spec, hits)?),
+        _ => None,
+    };
+    let order: Vec<usize> = computed
+        .as_ref()
+        .map_or_else(|| (0..hits.len()).collect(), |c| c.hits.clone());
     // ALLOC: one row a hit; the page is bounded by the size limit the plan carries.
-    let mut out = Vec::with_capacity(hits.len());
-    for hit in hits {
+    let mut out = Vec::with_capacity(order.len());
+    for (at, h) in order.iter().enumerate() {
+        let Some(hit) = hits.get(*h) else { continue };
         let src = hit.get("_source").unwrap_or(&Value::Null);
         let row = plan
             .columns()
@@ -89,6 +97,11 @@ pub fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Error> {
                 Source::Index => hit.get("_index").cloned().unwrap_or(Value::Null),
                 Source::Score => hit.get("_score").cloned().unwrap_or(Value::Null),
                 Source::Expr(e) => e.eval(src),
+                Source::Window(i) => computed
+                    .as_ref()
+                    .and_then(|c| c.values.get(*i)?.get(at))
+                    .cloned()
+                    .unwrap_or(Value::Null),
                 Source::Group(_) | Source::Agg(_) | Source::Top(_) => Value::Null,
             })
             .collect();

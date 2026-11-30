@@ -193,6 +193,8 @@ fn an_owned_shard_waits_for_the_drain() {
 fn a_missing_index_is_404_and_several_names_are_refused() {
     let r = rig();
     assert_eq!(delete(&r, "/nope").status, 404);
+    assert_eq!(delete(&r, "/nope?ignore_unavailable=false").status, 404);
+    assert_eq!(delete(&r, "/nope?ignore_unavailable=true").status, 200);
     assert_eq!(delete(&r, "/a,b").status, 400);
     assert_eq!(delete(&r, "/a*").status, 400);
 }

@@ -10,7 +10,7 @@ use oss_ext::host::{Host, HostError};
 use oss_ext::native::NativeInstance;
 use oss_ext_native::library::{LoadError, LoadedLibrary};
 use oss_ext_native::private::PrivateCopy;
-use oss_ext_native::trust::{hash_reader, read_library, verified_hash};
+use oss_ext_native::trust::{hash_reader, verified_hash};
 
 /// Where the fixture library is, built once by cargo with the profile this
 /// test was built with.
@@ -35,10 +35,19 @@ fn fixture() -> PathBuf {
     profile.join("liboss_plugin_echo.so")
 }
 
+/// The library's bytes, read to the length its file reports.
+fn library_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut bytes = vec![0u8; usize::try_from(file.metadata()?.len()).expect("fits")];
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
 fn loaded(tag: &str) -> LoadedLibrary {
     let path = fixture();
     let hash = hash_reader(std::fs::File::open(&path).expect("open")).expect("hash");
-    let bytes = read_library(&path).expect("read");
+    let bytes = library_bytes(&path).expect("read");
     verified_hash(&bytes, std::slice::from_ref(&hash)).expect("allowed");
     let dir =
         std::env::temp_dir().join(format!("oss-ext-native-load-{tag}-{}", std::process::id()));
@@ -144,7 +153,7 @@ fn the_hosts_allocator_grants_up_to_its_limit_and_is_returned() {
 #[test]
 fn a_library_that_is_not_the_one_the_policy_named_is_refused() {
     let path = fixture();
-    let bytes = read_library(&path).expect("read");
+    let bytes = library_bytes(&path).expect("read");
     let hash = hash_reader(bytes.as_slice()).expect("hash");
     let dir = std::env::temp_dir().join(format!("oss-ext-native-load-id-{}", std::process::id()));
     let copy = PrivateCopy::write(&dir, &hash, &bytes).expect("copy");
@@ -161,4 +170,19 @@ fn a_file_that_is_not_a_library_does_not_load() {
     let copy = PrivateCopy::write(&dir, &hash, &junk).expect("copy");
     let e = LoadedLibrary::load(&copy, "echolib").expect_err("not a library");
     assert!(matches!(e, LoadError::Open(_)), "{e}");
+}
+
+#[test]
+fn what_a_library_keeps_is_counted_against_it() {
+    let lib = loaded("hold");
+    assert_eq!(lib.call("rest", b"hold:4096", 8).expect("ok"), b"ok");
+    assert_eq!(lib.allocated(), 4096);
+}
+
+#[test]
+fn a_loaded_library_debug_prints_its_points() {
+    let lib = loaded("debug");
+    let text = format!("{lib:?}");
+    assert!(text.starts_with("LoadedLibrary"), "{text}");
+    assert!(text.contains("points"), "{text}");
 }

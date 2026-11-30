@@ -4,7 +4,8 @@
 //!
 //! Inputs: `echo:<bytes>` answers the bytes; `host:<op>` asks the host and
 //! answers what it said; `alloc:<n>` takes and returns `n` bytes of the
-//! host's allocator and answers `ok` or `null`; `fail` answers an invalid
+//! host's allocator and answers `ok` or `null`; `hold:<n>` takes `n` bytes
+//! and keeps them; `fail` answers an invalid
 //! argument with a detail; `big` claims an output past its buffer; `badcode`
 //! answers a status the ABI does not define.
 
@@ -128,6 +129,18 @@ pub extern "C" fn oss_plugin_call(
         }
         let _ = put(out, format!("host:{code}").as_bytes());
         return -6;
+    }
+    if let Some(n) = bytes.strip_prefix(b"hold:") {
+        let n: usize = std::str::from_utf8(n)
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(0);
+        let p = (table.alloc)(table.ctx as *mut c_void, n, 8);
+        return if put(out, if p.is_null() { b"null" } else { b"ok" }) {
+            0
+        } else {
+            -1
+        };
     }
     if let Some(n) = bytes.strip_prefix(b"alloc:") {
         let n: usize = std::str::from_utf8(n)

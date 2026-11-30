@@ -361,6 +361,11 @@ impl Mapping {
                     options = Some(key);
                 }
                 "ignore_above" => fetch.ignore_above = text.parse().ok(),
+                // A `geo_point`'s, as the writer keeps it: `{"lat":..,"lon":..}`. The
+                // `fields` API does not read it, so it is skipped.
+                "null_value" if p.current_token() == Some(Kind::StartObject) => {
+                    p.skip_children();
+                }
                 "null_value" => fetch.unserved = Some("null_value"),
                 "store" if text == "true" => fetch.stored = true,
                 "ignore_malformed" if text == "true" => fetch.ignore_malformed = true,

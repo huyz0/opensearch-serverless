@@ -2,7 +2,8 @@
 //! (docs/specs/security-complete/SPEC.md, slice 5; ADR 0091).
 
 use oss_coordinator::security::{
-    Config, Kind, Rules, Who, admissible, authinfo, claims, header_alg, securityconfig,
+    Config, Kind, Rules, Who, admissible, authinfo, claims, header_alg, header_parts,
+    securityconfig, securityconfig_openid,
 };
 use oss_doc::mapping::json::parse;
 use serde_json::{Value, json};
@@ -184,4 +185,54 @@ fn securityconfig_adds_the_domain_with_the_key_redacted() {
     assert_eq!(domain["config"]["signing_key"], "******");
     let none: Value = serde_json::from_str(&securityconfig(Some(&Rules::default()))).expect("json");
     assert!(none["config"]["dynamic"]["authc"]["jwt_auth_domain"]["http_authenticator"]["config"]["roles_key"].is_null());
+}
+
+// docs/specs/security-complete AC-26: the `kid` picks the key.
+#[test]
+fn a_header_gives_its_alg_and_its_kid() {
+    assert_eq!(
+        header_parts(br#"{"alg":"RS256","kid":"k1","typ":"JWT"}"#),
+        Some(("RS256".to_owned(), Some("k1".to_owned())))
+    );
+    assert_eq!(
+        header_parts(br#"{"alg":"ES256"}"#),
+        Some(("ES256".to_owned(), None))
+    );
+    assert_eq!(
+        header_alg(br#"{"alg":"ES256","kid":"k"}"#).as_deref(),
+        Some("ES256")
+    );
+    for bad in [
+        &br#"{"kid":"k"}"#[..],
+        br#"{"alg":"RS256","kid":5}"#,
+        br#"{"alg":"RS256","crit":["x"]}"#,
+        br#"["alg"]"#,
+        b"",
+    ] {
+        assert_eq!(header_parts(bad), None, "{}", String::from_utf8_lossy(bad));
+    }
+}
+
+// docs/specs/security-complete AC-31
+#[test]
+fn securityconfig_names_the_openid_domain_by_its_url() {
+    let url = "https://idp.example/.well-known/openid-configuration";
+    let v: Value = serde_json::from_str(&securityconfig_openid(&rules(), url)).expect("json");
+    let authc = &v["config"]["dynamic"]["authc"];
+    let domain = &authc["openid_auth_domain"];
+    assert_eq!(domain["http_authenticator"]["type"], "openid");
+    assert_eq!(
+        domain["http_authenticator"]["config"]["openid_connect_url"],
+        url
+    );
+    assert_eq!(domain["http_authenticator"]["config"]["roles_key"], "roles");
+    assert_eq!(domain["http_authenticator"]["config"]["subject_key"], "sub");
+    assert!(authc["basic_internal_auth_domain"].is_object());
+    assert!(authc.get("jwt_auth_domain").is_none());
+    let none = Rules::default();
+    let v: Value = serde_json::from_str(&securityconfig_openid(&none, "u\"x")).expect("json");
+    let config =
+        &v["config"]["dynamic"]["authc"]["openid_auth_domain"]["http_authenticator"]["config"];
+    assert_eq!(config["roles_key"], Value::Null);
+    assert_eq!(config["openid_connect_url"], "u\"x");
 }
