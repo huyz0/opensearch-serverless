@@ -175,3 +175,37 @@ fn a_join_after_a_command_that_shapes_the_rows_and_a_command_after_it_are_a_pars
         assert!(parse_ppl(&q, &Limits::default()).is_err(), "{q}");
     }
 }
+
+// AC-3
+#[test]
+fn an_explicit_inner_type_is_taken_and_an_unknown_alias_is_not_a_side() {
+    let inner = "source=t | join type=inner left=l right=r on l.name = r.name o | fields l.name";
+    assert!(parse_ppl(inner, &Limits::default()).is_ok());
+    let stray = "source=t | join left=l right=r on l.name = r.name o | fields l.name, z.n";
+    assert!(planned(stray, 10).is_err());
+}
+
+// AC-3
+#[test]
+fn exactly_four_keys_are_taken_and_five_are_not() {
+    let pairs = |n: usize| {
+        (0..n)
+            .map(|i| format!("l.k{i} = r.k{i}"))
+            .collect::<Vec<_>>()
+            .join(" and ")
+    };
+    let join = |n: usize| {
+        format!(
+            "source=t | join left=l right=r on {} o | fields l.name",
+            pairs(n)
+        )
+    };
+    assert!(parse_ppl(&join(4), &Limits::default()).is_ok());
+    assert!(parse_ppl(&join(5), &Limits::default()).is_err());
+    let lookup = |n: usize| {
+        let keys: Vec<String> = (0..n).map(|i| format!("k{i}")).collect();
+        format!("source=t | lookup o {} | fields name", keys.join(", "))
+    };
+    assert!(parse_ppl(&lookup(4), &Limits::default()).is_ok());
+    assert!(parse_ppl(&lookup(5), &Limits::default()).is_err());
+}
