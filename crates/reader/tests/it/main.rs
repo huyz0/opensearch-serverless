@@ -31,6 +31,7 @@ mod push;
 mod rescore;
 mod search_pipeline;
 mod sort_geo;
+mod sort_nested;
 mod vector_warm;
 
 use std::path::{Path, PathBuf};
