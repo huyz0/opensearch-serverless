@@ -13,6 +13,7 @@ mod error;
 mod expr;
 mod expr_script;
 mod fill;
+mod flatten;
 mod hashorder;
 mod lexer;
 mod mapping;

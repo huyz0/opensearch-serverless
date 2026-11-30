@@ -175,7 +175,6 @@ fn what_the_fields_api_reads_of_a_field_is_recorded() {
     assert_eq!(fetch("t.k").ignore_above, Some(8));
     for (name, option) in [
         ("n", "null_value"),
-        ("i", "ignore_malformed"),
         ("c", "coerce"),
         ("p", "index_prefixes"),
         ("q", "index_phrases"),
@@ -183,6 +182,8 @@ fn what_the_fields_api_reads_of_a_field_is_recorded() {
         assert_eq!(fetch(name).unserved, Some(option), "{name}");
     }
     assert_eq!(fetch("r").unserved, None);
+    assert!(fetch("i").ignore_malformed && fetch("i").unserved.is_none());
+    assert!(!fetch("n").ignore_malformed);
     for (name, target) in [
         ("x", true),
         ("y", true),
@@ -211,4 +212,19 @@ fn stored_fields_and_objects_are_recorded() {
     assert!(!m.get("v").expect("v").fetch.stored);
     assert!(m.is_object("o") && m.is_object("n"));
     assert!(!m.is_object("v") && !m.is_object("o.p"));
+}
+
+#[test]
+fn a_geo_point_that_refuses_a_z_value_is_recorded() {
+    let m = Mapping::from_json(
+        r#"{"properties":{"a":{"type":"geo_point","ignore_z_value":false},
+        "b":{"type":"geo_point","ignore_z_value":true},"c":{"type":"geo_point"}}}"#,
+    )
+    .expect("reads");
+    let strict = |name: &str| m.get(name).expect("a field").fetch.strict_z;
+    assert_eq!(
+        (strict("a"), strict("b"), strict("c")),
+        (true, false, false)
+    );
+    assert!(m.get("a").expect("a").fetch.unserved.is_none());
 }

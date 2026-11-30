@@ -12,6 +12,7 @@ use oss_doc::mapping::json::Json;
 
 use super::source_fields::{Found, Out};
 use super::source_map::Value;
+use crate::mapping::Field;
 use crate::template::java_double;
 
 /// A source value as the indexer's JSON.
@@ -45,10 +46,44 @@ fn found_json(found: &Found<'_>) -> Json {
     }
 }
 
+/// How a `geo_point` field's source values are read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GeoRead {
+    /// The `wkt` format, not GeoJSON.
+    pub wkt: bool,
+    /// `ignore_z_value`: a third coordinate is dropped, not refused.
+    pub ignore_z: bool,
+    /// `ignore_malformed`: a malformed value is left out, an out of range one normalized.
+    pub ignore_malformed: bool,
+}
+
+impl GeoRead {
+    /// How `field` reads, as `wkt` or GeoJSON.
+    pub fn of(field: &Field, wkt: bool) -> Self {
+        Self {
+            wkt,
+            ignore_z: !field.fetch.strict_z,
+            ignore_malformed: field.fetch.ignore_malformed,
+        }
+    }
+}
+
 /// The points of the source value `found`, written as `wkt` or GeoJSON.
-pub(super) fn values(found: &Found<'_>, wkt: bool, ignore_z: bool) -> io::Result<Vec<Out>> {
-    let points = oss_doc::document::geo::source_points(&found_json(found), ignore_z)
-        .map_err(|e| io::Error::other(e.reason))?;
+pub(super) fn values(found: &Found<'_>, read: GeoRead) -> io::Result<Vec<Out>> {
+    let GeoRead {
+        wkt,
+        ignore_z,
+        ignore_malformed,
+    } = read;
+    let points =
+        match oss_doc::document::geo::source_points(&found_json(found), ignore_z, ignore_malformed)
+        {
+            Ok(points) => points,
+            // The indexer left such a value out, so there is none to return.
+            // ALLOC: empty.
+            Err(_) if ignore_malformed => return Ok(Vec::new()),
+            Err(e) => return Err(io::Error::other(e.reason)),
+        };
     // ALLOC: one entry a point, bounded by the stored source.
     Ok(points
         .into_iter()

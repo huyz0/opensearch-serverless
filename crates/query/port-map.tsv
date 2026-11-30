@@ -21,3 +21,4 @@ src/expr_script.rs	port	sql/opensearch script pushdown (filter/script/Expression
 src/dedup.rs	port	ppl/ppl dedup pushdown (CompositeAggregationBuilder with TopHits)	dedup lowered to composite plus top_hits
 src/ppl_parse.rs	port	ppl/ppl parse command (ParseUtils, RegexParser)	named regex groups extracted over returned rows
 src/fill.rs	port	ppl/ppl fillnull command (FillNull)	constant in place of a missing value
+src/flatten.rs	port	ppl/ppl flatten command (Flatten)	object leaves lifted into columns

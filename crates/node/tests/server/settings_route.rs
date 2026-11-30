@@ -373,6 +373,23 @@ fn the_runner_sets_and_lifts_the_write_block_as_the_route_does() {
     assert!(missing.contains("no such index"), "{missing}");
 }
 
+// docs/specs/ism AC-15: the runner reads an index's stored setting
+#[test]
+fn the_runner_reads_a_stored_index_setting_flat_or_not_at_all() {
+    let r = rig();
+    let key = "index.plugins.index_state_management.rollover_alias";
+    assert_eq!(r.settings.index_setting("a", key), Ok(None));
+    let set = format!(r#"{{"{key}":"logs"}}"#);
+    let put = call(&r, "PUT", "/a/_settings", Some(&set));
+    assert_eq!(put.status, 200, "{}", put.text());
+    assert_eq!(
+        r.settings.index_setting("a", key),
+        Ok(Some("logs".to_owned()))
+    );
+    let missing = r.settings.index_setting("nope", key).expect_err("no index");
+    assert!(missing.contains("no such index"), "{missing}");
+}
+
 // docs/specs/ism AC-15: the runner's replica count is the route's update
 #[test]
 fn the_runner_sets_zero_replicas_and_is_refused_any_other_count_as_the_route_does() {

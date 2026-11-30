@@ -244,7 +244,7 @@ fn with_no_upstream_a_plugin_path_is_the_ordinary_400() {
         &budget,
     )
     .expect("starts");
-    let (status, _, body) = ask(&server, &get("/_plugins/_ism/policies"));
+    let (status, _, body) = ask(&server, &get("/_plugins/_alerting/monitors"));
     assert_eq!(status, 400);
     assert!(String::from_utf8_lossy(&body).contains("no handler found"));
     server.shutdown();
@@ -256,7 +256,7 @@ fn a_request_reaches_the_upstream_whole_and_its_answer_comes_back() {
     let server = start(vec![base.clone()], 1 << 20, LONG);
     let body = br#"{"policy":{"states":[]}}"#;
     let raw = post(
-        "/_plugins/_ism/policies/p1?if_seq_no=3&x=a%20b",
+        "/_plugins/_alerting/monitors/p1?if_seq_no=3&x=a%20b",
         body,
         "Authorization: Basic YWRtaW46YWRtaW4=\r\nX-Forwarded-For: 10.0.0.9\r\nX-Opaque-Id: o1\r\nKeep-Alive: timeout=1\r\n",
     );
@@ -268,7 +268,7 @@ fn a_request_reaches_the_upstream_whole_and_its_answer_comes_back() {
     let s = &seen[0];
     assert_eq!(
         s.line,
-        "POST /_plugins/_ism/policies/p1?if_seq_no=3&x=a%20b HTTP/1.1"
+        "POST /_plugins/_alerting/monitors/p1?if_seq_no=3&x=a%20b HTTP/1.1"
     );
     assert_eq!(s.body, body);
     assert_eq!(s.header("authorization"), Some("Basic YWRtaW46YWRtaW4="));
@@ -459,12 +459,12 @@ fn head_has_no_body_and_options_is_forwarded() {
     let server = start(vec![base], 1 << 20, LONG);
     let (status, _, body) = ask(
         &server,
-        b"HEAD /_plugins/_ism/policies HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n",
+        b"HEAD /_plugins/_alerting/monitors HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n",
     );
     assert_eq!((status, body.len()), (201, 0));
     let (status, ..) = ask(
         &server,
-        b"OPTIONS /_plugins/_ism/policies HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n",
+        b"OPTIONS /_plugins/_alerting/monitors HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n",
     );
     assert_eq!(status, 201);
     let lines: Vec<_> = seen

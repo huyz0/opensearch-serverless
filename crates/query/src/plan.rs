@@ -230,6 +230,13 @@ fn plan_const(sel: &Select) -> Result<Plan, Error> {
 }
 
 fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, Error> {
+    let expanded;
+    let sel = if sel.flatten.is_empty() {
+        sel
+    } else {
+        expanded = crate::flatten::expand(sel, mapping)?;
+        &expanded
+    };
     if sel.from.is_empty() {
         return plan_const(sel);
     }
@@ -300,6 +307,7 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
                 }
             }
             Item::Agg(..) => unreachable!("aggregates take the aggregate path"),
+            Item::Flatten(_) => unreachable!("flatten is expanded before planning"),
             Item::Expr(expr, alias, text) => {
                 let mut read = Vec::new();
                 expr.fields(&mut read);
@@ -325,6 +333,14 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
                         alias: alias.clone(),
                         ty: ty.to_owned(),
                         source,
+                    });
+                } else if sel.dialect == Dialect::Ppl && mapping.is_object(name) {
+                    includes.push(Value::String(name.clone()));
+                    columns.push(Column {
+                        name: name.clone(),
+                        alias: alias.clone(),
+                        ty: "object".to_owned(),
+                        source: Source::Field(name.clone()),
                     });
                 } else {
                     let f = lookup(mapping, name)?;

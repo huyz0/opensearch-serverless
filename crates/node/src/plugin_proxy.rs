@@ -16,9 +16,7 @@ use oss_rest::{Exception, Length, Request, Response, RestError, Router};
 use ureq::http;
 
 /// The prefixes of the plugins whose endpoints live only in the Java shell.
-pub const PLUGIN_PREFIXES: [&str; 7] = [
-    "/_plugins/_ism",
-    "/_opendistro/_ism",
+pub const PLUGIN_PREFIXES: [&str; 5] = [
     "/_plugins/_alerting",
     "/_opendistro/_alerting",
     "/_plugins/_anomaly_detection",

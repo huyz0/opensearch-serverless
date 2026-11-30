@@ -19,12 +19,14 @@
 //! leaves a stale entry (one empty read a TTL) and never a missing one.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use oss_blob::register::ABSENT_GENERATION;
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{
     ALERTING_NAMESPACE, MAX_REGISTRY_SHARD_BYTES, RegistryShard, check_tenant_id, decode_run_claim,
-    encode_run_claim, registry_shard_key_in, registry_shard_of, run_claim_key_in,
+    encode_run_claim, registry_in_use_key_in, registry_shard_key_in, registry_shard_of,
+    run_claim_key_in,
 };
 
 use crate::error::MetaError;
@@ -48,6 +50,8 @@ pub struct ScheduleRegistry {
     store: Arc<dyn BlobStore>,
     base: String,
     namespace: String,
+    /// Whether this process saw the in-use marker, so it asks no more.
+    marked: AtomicBool,
 }
 
 /// The alerting plugin's registry, the first of its kind.
@@ -82,7 +86,41 @@ impl ScheduleRegistry {
             // ALLOC: one copy of the base and of the namespace, once a registry.
             base: base.to_owned(),
             namespace: namespace.to_owned(),
+            marked: AtomicBool::new(false),
         })
+    }
+
+    /// Whether anything was ever registered here: one read of one small
+    /// register. A node that finds it absent has no shard to read, so an idle
+    /// deployment costs this one request a refresh and not 256.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError::Format`]; [`MetaError::Blob`].
+    pub fn in_use(&self) -> Result<bool, MetaError> {
+        if self.marked.load(Ordering::Relaxed) {
+            return Ok(true);
+        }
+        let key = registry_in_use_key_in(&self.base, &self.namespace)?;
+        let found = self.store.read_register(&key, &mut [0u8; 1])?.is_some();
+        if found {
+            self.marked.store(true, Ordering::Relaxed);
+        }
+        Ok(found)
+    }
+
+    /// Writes the in-use marker unless it is there: a read, then a
+    /// conditional create when it is absent; nothing once this process has
+    /// seen it.
+    fn mark_in_use(&self) -> Result<(), MetaError> {
+        if self.in_use()? {
+            return Ok(());
+        }
+        let key = registry_in_use_key_in(&self.base, &self.namespace)?;
+        // Applied, or someone else created it first: either way it exists.
+        self.store.create_register(&key, b"1")?;
+        self.marked.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     /// The tenants a shard names: one request.
@@ -121,6 +159,12 @@ impl ScheduleRegistry {
         let key = registry_shard_key_in(&self.base, &self.namespace, registry_shard_of(tenant))?;
         for _ in 0..ATTEMPTS {
             let (mut shard, generation) = self.read(&key)?;
+            if !shard.contains(tenant) {
+                // The marker lands before the shard that names a tenant, so a
+                // node that reads it absent never misses one. A tenant already
+                // named has had its marker.
+                self.mark_in_use()?;
+            }
             shard.insert(tenant)?;
             if self.swap(&key, generation, &shard)? {
                 return Ok(());

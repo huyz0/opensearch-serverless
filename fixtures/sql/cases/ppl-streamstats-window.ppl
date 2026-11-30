@@ -1,0 +1,1 @@
+source=compat-sql | streamstats window=2 avg(age) as a | fields name, age, a

@@ -1,4 +1,4 @@
-//! The rollover and snapshot actions.
+//! The rollover and snapshot actions, and the cron transition condition.
 
 use super::*;
 use backend::Unsupported;
@@ -92,4 +92,40 @@ fn a_snapshot_is_named_for_the_state_entry_time() {
     let bare = policy(json!({"snapshot":{"snapshot":"n"}}));
     let s = evaluate(&started(), &bare, 7000, &Unsupported);
     assert_eq!(s.record["step"]["step_status"], "failed");
+}
+
+fn cron_policy(cron: Value) -> Value {
+    json!({"policy_id":"p","default_state":"a","states":[
+        {"name":"a","actions":[],"transitions":[{"state_name":"b","conditions":{"cron":cron}}]},
+        {"name":"b","actions":[],"transitions":[]}]})
+}
+
+#[test]
+fn a_cron_transition_waits_for_the_next_match_after_the_state_began() {
+    // the state began at 2024-03-10 00:00 UTC; "30 6 * * *" next matches 06:30
+    let began = 1_710_028_800_000_i64;
+    let due = began + 390 * 60_000;
+    let mut r = started();
+    r["state"]["start_time"] = json!(began);
+    let p = cron_policy(json!({"expression":"30 6 * * *","timezone":"UTC"}));
+    let early = evaluate(&r, &p, due - 1, &Unsupported);
+    assert_eq!(early.record["step"]["step_status"], "condition_not_met");
+    assert_eq!(early.next_eval, Some(due));
+    let at = evaluate(&r, &p, due, &Unsupported);
+    assert_eq!(at.record["state"]["name"], "b");
+    // no zone is UTC; a zone the database lacks never fires
+    let utc = evaluate(
+        &r,
+        &cron_policy(json!({"expression":"30 6 * * *"})),
+        due,
+        &Unsupported,
+    );
+    assert_eq!(utc.record["state"]["name"], "b");
+    let bad = evaluate(
+        &r,
+        &cron_policy(json!({"expression":"30 6 * * *","timezone":"No/Where"})),
+        due,
+        &Unsupported,
+    );
+    assert_eq!(bad.next_eval, None);
 }

@@ -1,0 +1,1 @@
+source=compat-sql | flatten address as (a, b) | fields name, a, b
