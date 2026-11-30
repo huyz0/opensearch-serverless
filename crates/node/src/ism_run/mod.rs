@@ -93,7 +93,10 @@ fn run_action(record: &Value, action: &Value, at: usize, now: i64, backend: &dyn
                 .find(|k| !matches!(k.as_str(), "timeout" | "retry"))
         })
         .map_or("", String::as_str);
-    let (step, result) = actions::perform(name, action, index, backend);
+    if let Some(pending) = actions::waiting(name, action, record, now) {
+        return pending;
+    }
+    let (step, result) = actions::perform(name, action, index, record, backend);
     let failed = result.is_err();
     let (status, message) = match result {
         Ok(m) => ("completed", m),
@@ -253,6 +256,8 @@ pub fn evaluate(record: &Value, policy: &Value, now: i64, backend: &dyn Backend)
     }
 }
 
+#[cfg(test)]
+mod action_tests;
 #[cfg(test)]
 mod schedule_tests;
 #[cfg(test)]

@@ -39,6 +39,24 @@ pub trait Backend: Send + Sync {
         write: Option<bool>,
     ) -> Result<(), String>;
 
+    /// Rolls over the alias `index` is the write index of (its
+    /// `plugins.index_state_management.rollover_alias`), as
+    /// `POST /{alias}/_rollover` does.
+    ///
+    /// # Errors
+    ///
+    /// The reason the index was not rolled over.
+    fn rollover(&self, index: &str) -> Result<(), String>;
+
+    /// Takes snapshot `name` of `index` into `repository`, as
+    /// `PUT /_snapshot/{repository}/{name}` does; a snapshot that already
+    /// exists is a success.
+    ///
+    /// # Errors
+    ///
+    /// The reason the snapshot was not taken.
+    fn snapshot(&self, index: &str, repository: &str, name: &str) -> Result<(), String>;
+
     /// Sends `text` through the notification channel `channel`.
     ///
     /// # Errors
@@ -71,6 +89,14 @@ impl Backend for Unsupported {
         _write: Option<bool>,
     ) -> Result<(), String> {
         Err("the node cannot change an alias yet".to_owned())
+    }
+
+    fn rollover(&self, _index: &str) -> Result<(), String> {
+        Err("the node cannot roll an alias over yet".to_owned())
+    }
+
+    fn snapshot(&self, _index: &str, _repository: &str, _name: &str) -> Result<(), String> {
+        Err("the node cannot take a snapshot yet".to_owned())
     }
 
     fn notify(&self, _channel: &str, _text: &str) -> Result<(), String> {

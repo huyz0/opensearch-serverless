@@ -1,8 +1,9 @@
 //! What each action asks of the backend, and what it leaves in the record.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::backend::Backend;
+use super::{Step, millis};
 
 /// Runs `action` (named `name`) on `index` and returns the step it took and
 /// how it went: the success message, or the reason it failed.
@@ -10,6 +11,7 @@ pub(super) fn perform(
     name: &str,
     action: &Value,
     index: &str,
+    record: &Value,
     backend: &dyn Backend,
 ) -> (&'static str, Result<String, String>) {
     match name {
@@ -34,6 +36,16 @@ pub(super) fn perform(
         "replica_count" => (
             "attempt_set_replica_count",
             replicas(action, index, backend),
+        ),
+        "rollover" => (
+            "attempt_rollover_step",
+            backend
+                .rollover(index)
+                .map(|()| format!("Successfully rolled over index [index={index}]")),
+        ),
+        "snapshot" => (
+            "attempt_snapshot_step",
+            snapshot(action, index, record, backend),
         ),
         "alias" => ("attempt_alias", aliases(action, index, backend)),
         "notification" => ("attempt_notification", notification(action, index, backend)),
@@ -100,4 +112,50 @@ fn notification(action: &Value, index: &str, backend: &dyn Backend) -> Result<St
     backend
         .notify(channel, &text)
         .map(|()| format!("Successfully sent notification [index={index}]"))
+}
+
+/// When a rollover's `min_index_age` is not yet reached: the record says
+/// so and the next evaluation is the moment it is, with nothing asked of the
+/// backend until then.
+pub(super) fn waiting(name: &str, action: &Value, record: &Value, now: i64) -> Option<Step> {
+    if name != "rollover" {
+        return None;
+    }
+    let age = millis(&action["rollover"]["min_index_age"])?;
+    let due = record["index_creation_date"].as_i64()?.saturating_add(age);
+    if due <= now {
+        return None;
+    }
+    let index = record["index"].as_str().unwrap_or_default();
+    let mut out = record.clone();
+    let started = record["step"]["start_time"].as_i64().unwrap_or(now);
+    out["step"] = json!({"name": "attempt_rollover_step", "start_time": started,
+        "step_status": "condition_not_met"});
+    out["info"] = json!({"message": format!("Pending rollover of index [index={index}]")});
+    Some(Step {
+        record: out,
+        next_eval: Some(due),
+    })
+}
+
+/// The snapshot is named for the state's entry time, so a retry asks for
+/// the same name and finds it already taken.
+fn snapshot(
+    action: &Value,
+    index: &str,
+    record: &Value,
+    backend: &dyn Backend,
+) -> Result<String, String> {
+    let body = &action["snapshot"];
+    let repository = body["repository"]
+        .as_str()
+        .ok_or_else(|| "the action has no repository".to_owned())?;
+    let prefix = body["snapshot"]
+        .as_str()
+        .ok_or_else(|| "the action has no snapshot name".to_owned())?;
+    let entered = record["state"]["start_time"].as_i64().unwrap_or(0);
+    let name = format!("{prefix}-{entered}");
+    backend
+        .snapshot(index, repository, &name)
+        .map(|()| format!("Successfully started snapshot [index={index}, snapshot={name}]"))
 }
