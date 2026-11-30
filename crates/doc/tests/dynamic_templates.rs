@@ -85,3 +85,10 @@ fn a_template_is_chosen_by_the_kind_of_value_and_a_detected_string_falls_back_to
     assert!(json.contains(r#""when":{"type":"keyword"}"#), "{json}");
     assert!(json.contains(r#""w":{"type":"text""#), "{json}");
 }
+
+#[test]
+fn several_templates_read_back_in_order_as_a_list() {
+    let text = r#"{"dynamic_templates":[{"a":{"match":"a*","mapping":{"type":"keyword"}}},{"b":{"match":"b*","mapping":{"type":"long"}}}]}"#;
+    let mapping = Mapping::parse_with(text.as_bytes(), ON).expect("maps");
+    assert_eq!(mapping.to_json(), text);
+}

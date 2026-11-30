@@ -51,3 +51,15 @@ fn a_target_the_mapping_lacks_is_refused_as_unsupported() {
     let err = document::parse(&mapping, "1", br#"{"a":"x"}"#).expect_err("refused");
     assert!(err.is_unsupported(), "{err:?}");
 }
+
+#[test]
+fn a_vector_field_is_not_a_copy_target() {
+    let mapping = r#"{"properties":{"a":{"type":"keyword","copy_to":"v"},"v":{"type":"knn_vector","dimension":2,"method":{"name":"hnsw","engine":"lucene"}}}}"#;
+    let options = ParseOptions {
+        knn: Some(true),
+        ..ON
+    };
+    let mapping = Mapping::parse_with(mapping.as_bytes(), options).expect("maps");
+    let err = document::parse(&mapping, "1", br#"{"a":"x"}"#).expect_err("refused");
+    assert!(err.is_unsupported(), "{err:?}");
+}
