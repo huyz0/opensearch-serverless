@@ -8,9 +8,8 @@ use crate::parser::Parser;
 use crate::{Error, Limits};
 
 /// Commands the plugin has and this slice does not serve.
-const LATER: [&str; 10] = [
-    "join", "lookup", "fillnull", "expand", "flatten", "patterns", "ml", "kmeans", "describe",
-    "grok",
+const LATER: [&str; 8] = [
+    "fillnull", "expand", "flatten", "patterns", "ml", "kmeans", "describe", "grok",
 ];
 
 /// Parses one PPL statement.
@@ -100,6 +99,7 @@ impl Parser {
             flatten: Vec::new(),
             windows: Vec::new(),
             after: None,
+            join: None,
         };
         let mut renames: Vec<(String, String)> = Vec::new();
         let mut evals: Vec<(String, Expr, String)> = Vec::new();
@@ -122,6 +122,9 @@ impl Parser {
             return Err(self.ppl_error("Expecting a command"));
         };
         let cmd = w.to_ascii_lowercase();
+        if self.ppl_join_command(sel, &cmd)? {
+            return Ok(());
+        }
         if !sel.windows.is_empty() && !matches!(cmd.as_str(), "fields" | "head") {
             return Err(Error::unsupported(
                 "only fields and head may follow a window command",
@@ -434,7 +437,7 @@ impl Parser {
             .collect())
     }
 
-    fn ppl_names(&mut self) -> Result<Vec<String>, Error> {
+    pub(crate) fn ppl_names(&mut self) -> Result<Vec<String>, Error> {
         let mut out = vec![self.path()?];
         loop {
             let comma = self.eat_sym(",");
