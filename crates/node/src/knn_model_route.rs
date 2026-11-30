@@ -15,18 +15,24 @@ use oss_blob::BlobStore;
 use oss_format::DocKind;
 use oss_meta::{DescriptorStore, DocSet, MetaError};
 
+use crate::knn_model_query::{Order, Query, hit, sort_of, source_excludes};
 use crate::knn_model_refs::ModelRefs;
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use serde_json::{Value, json};
 
 use crate::route_util::{read_body, refuse};
 
-/// The plugin's model index, shown as every hit's `_index`.
-const INDEX: &str = ".opensearch-knn-models";
 /// The most hits a search page returns.
 const MAX_PAGE: usize = 100;
 /// The query parameters a model request accepts.
-const PARAMS: &[&str] = &["from", "size", "master_timeout", "timeout", "filter_path"];
+const PARAMS: &[&str] = &[
+    "from",
+    "size",
+    "master_timeout",
+    "timeout",
+    "filter_path",
+    "_source_excludes",
+];
 
 fn bad(reason: impl Into<String>) -> RestError {
     refuse(400, "illegal_argument_exception", reason)
@@ -236,8 +242,9 @@ impl KnnModelService {
     }
 
     /// `GET|POST /_plugins/_knn/models/_search`: a page of models in id
-    /// order, chosen by `match_all` or `ids` (a query on any other field
-    /// would read every model).
+    /// order (or reverse id order), chosen by `match_all`, `ids` or a `term`
+    /// on `state`. `model_blob` is left out of every hit; a `term` reads
+    /// every model of the set, at most the set's bound.
     fn search(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let raw = read_body(
             req,
@@ -262,54 +269,61 @@ impl KnnModelService {
             }
         };
         let (from, size) = (number("from", 0)?, number("size", 10)?.min(MAX_PAGE));
-        let wanted = wanted_ids(body.get("query"))?;
+        let query = Query::of(body.get("query"))?;
+        let sort = sort_of(body.get("sort"))?;
+        let excludes = source_excludes(
+            req.param("_source_excludes").as_deref(),
+            body.get("_source"),
+        );
         let mut marker = self.marker(req)?;
         let mut names = self.set()?.names(&mut marker).map_err(|e| failed(&e))?;
-        if let Some(ids) = &wanted {
+        if let Query::Ids(ids) = &query {
             names.retain(|n| ids.contains(n));
         }
+        if sort == Some(Order::Desc) {
+            names.reverse();
+        }
         let mut doc = Self::doc_buffer(req)?;
+        let mut total = names.len();
         // ALLOC: one entry per hit, at most the page size, 100.
         let mut hits = Vec::new();
-        for name in names.iter().skip(from).take(size) {
-            if let Some(model) = self.stored(name, &mut marker, &mut doc)? {
-                hits.push(json!({
-                    "_index": INDEX, "_id": name, "_score": 1.0, "_source": model,
-                }));
+        let mut matched = 0usize;
+        // Only a term reads models it does not show; the others read the page.
+        let skipped = if matches!(query, Query::State(_)) {
+            0
+        } else {
+            from
+        };
+        for name in names.iter().skip(skipped) {
+            let seen = matched.saturating_add(skipped);
+            let wanted_page = seen >= from && hits.len() < size;
+            if !wanted_page && !matches!(query, Query::State(_)) {
+                break;
             }
+            let Some(model) = self.stored(name, &mut marker, &mut doc)? else {
+                continue;
+            };
+            if let Query::State(state) = &query
+                && model["state"] != state.as_str()
+            {
+                continue;
+            }
+            matched = matched.saturating_add(1);
+            if wanted_page {
+                hits.push(hit(name, model, sort.is_some(), &excludes));
+            }
+        }
+        if matches!(query, Query::State(_)) {
+            total = matched;
         }
         let out = json!({
             "took": 0, "timed_out": false,
             "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
-            "hits": {"total": {"value": names.len(), "relation": "eq"}, "max_score": 1.0, "hits": hits},
+            "hits": {"total": {"value": total, "relation": "eq"},
+                     "max_score": if sort.is_some() { Value::Null } else { json!(1.0) },
+                     "hits": hits},
         });
         resp.send(200, JSON, out.to_string().as_bytes())
-    }
-}
-
-/// The ids a search names: `None` for `match_all` or no query.
-fn wanted_ids(query: Option<&Value>) -> Result<Option<Vec<String>>, RestError> {
-    let Some(query) = query else { return Ok(None) };
-    let one = query
-        .as_object()
-        .filter(|m| m.len() == 1)
-        .ok_or_else(|| bad("a query must be one object with one query type"))?;
-    match one.iter().next() {
-        Some((kind, _)) if kind == "match_all" => Ok(None),
-        Some((kind, body)) if kind == "ids" => Ok(Some(
-            body.get("values")
-                .and_then(Value::as_array)
-                .map(|v| {
-                    v.iter()
-                        .filter_map(|x| x.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default(),
-        )),
-        Some((kind, _)) => Err(bad(format!(
-            "query [{kind}] is not served: it would read every model, so only match_all and ids are"
-        ))),
-        None => Err(bad("empty query")),
     }
 }
 
