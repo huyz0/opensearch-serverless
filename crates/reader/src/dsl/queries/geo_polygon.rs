@@ -211,10 +211,10 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoPolygon) -> Result<Clause, Failure> {
     let lons: Vec<f64> = shell.iter().map(|v| v.1).collect();
     let polygon = Polygon::from_vecs(lats, lons, Vec::new())
         // ALLOC: error path; one message.
-        .map_err(|e| Failure::plain("illegal_argument_exception", e.to_string()))?;
+        .map_err(|e| super::geo_distance::engine_refusal(&e))?;
     let query = lat_lon_point::new_polygon_query(&q.field, &[polygon])
         // ALLOC: error path; one message.
-        .map_err(|e| Failure::plain("illegal_argument_exception", e.to_string()))?;
+        .map_err(|e| super::geo_distance::engine_refusal(&e))?;
     // ALLOC: one key a geo query, a vertex wide.
     let key = format!("geo_polygon({},{:?})", q.field, shell);
     Ok(Clause::Extended(Box::new(ExtendedQuery::Document(

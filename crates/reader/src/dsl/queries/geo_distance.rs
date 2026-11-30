@@ -127,7 +127,7 @@ pub(super) fn parse_array(p: &mut Parser<'_>) -> Result<(f64, f64), DslError> {
                     // ALLOC: one per request; bounded by the body's recording.
                     format!(
                         "Exception parsing coordinates: found Z value [{}] but [ignore_z_value] parameter is [false]",
-                        p.text()
+                        oss_doc::mapping::json::java_double(double_value(p)?)
                     ),
                 ));
             }
@@ -143,7 +143,7 @@ pub(super) fn parse_array(p: &mut Parser<'_>) -> Result<(f64, f64), DslError> {
 }
 
 pub(super) fn parse_failure(_p: &Parser<'_>, reason: impl Into<String>) -> DslError {
-    DslError::Failure(Failure::plain("opensearch_parse_exception", reason))
+    DslError::Failure(Failure::plain("parse_exception", reason))
 }
 
 /// `"geo_distance"`'s refusal of an unexpected field.
@@ -208,6 +208,8 @@ pub fn parse(p: &mut Parser<'_>) -> Result<GeoDistance, DslError> {
                     }
                 }
             }
+            // A `null` is not a value to `Token.isValue`: the query goes on without it.
+            Some(Kind::Null) => {}
             Some(k) if k.is_value() => match current {
                 "distance" => {
                     // ALLOC: one number or string a query.
@@ -244,8 +246,8 @@ pub fn parse(p: &mut Parser<'_>) -> Result<GeoDistance, DslError> {
                 "ignore_unmapped" => ignore_unmapped = bool_value(p)?,
                 "validation_method" => validation = validation_method(p.text())?,
                 name if field.is_none() => {
-                    (lat, lon) = point::string_point(p.text(), false)
-                        .map_err(|e| DslError::illegal(e.reason))?;
+                    (lat, lon) =
+                        point::string_point(p.text(), false).map_err(|e| point_failure(&e))?;
                     // ALLOC: one per request; bounded by the body's recording.
                     field = Some(name.to_owned());
                 }
@@ -283,7 +285,25 @@ pub fn parse(p: &mut Parser<'_>) -> Result<GeoDistance, DslError> {
 }
 
 fn geohash(p: &Parser<'_>) -> Result<(f64, f64), DslError> {
-    point::geohash(p.text()).map_err(|e| DslError::illegal(e.reason))
+    point::geohash(p.text()).map_err(|e| point_failure(&e))
+}
+
+/// A point's parse refusal as the exception chain `GeoUtils` throws.
+pub(super) fn point_failure(e: &oss_doc::mapping::MappingError) -> DslError {
+    DslError::Failure(chain(e))
+}
+
+fn chain(e: &oss_doc::mapping::MappingError) -> Failure {
+    // ALLOC: error path; one message a link of the chain.
+    let failure = if e.ty == "parse_exception" {
+        Failure::opensearch(e.ty, e.reason.clone())
+    } else {
+        Failure::plain(e.ty, e.reason.clone())
+    };
+    match &e.caused_by {
+        Some(cause) => failure.caused_by(chain(cause)),
+        None => failure,
+    }
 }
 
 /// `GeoValidationMethod.fromString`.
@@ -301,8 +321,19 @@ pub(crate) fn validation_method(text: &str) -> Result<Validation, DslError> {
     }
 }
 
+/// A `QueryShardException`, which the shard reports as it is.
 pub(super) fn shard_failure(reason: impl Into<String>) -> Failure {
-    Failure::plain("query_shard_exception", reason)
+    Failure::opensearch("query_shard_exception", reason)
+}
+
+/// The `IllegalArgumentException` the engine's document query makes of a
+/// refused input, without the engine's own prefix.
+pub(super) fn engine_refusal(e: &impl std::fmt::Display) -> Failure {
+    let text = e.to_string();
+    Failure::plain(
+        "illegal_argument_exception",
+        text.strip_prefix("document query: ").unwrap_or(&text),
+    )
 }
 
 /// The shard failure `QueryShardException(context, "couldn't validate
@@ -316,7 +347,7 @@ pub(super) fn validation_failure(errors: &[String]) -> Failure {
         // ALLOC: one string per request; bounded by the body's recording.
         .collect();
     shard_failure("couldn't validate latitude/ longitude values").caused_by(Failure::plain(
-        "validation_exception",
+        "query_validation_exception",
         // ALLOC: error path; one message.
         format!("Validation Failed: {numbered}"),
     ))
@@ -348,11 +379,15 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoDistance) -> Result<Clause, Failure> 
         let mut errors = Vec::new();
         if !(lat.is_finite() && (-90.0..=90.0).contains(&lat)) {
             // ALLOC: error path; one message.
-            errors.push(format!("center point latitude is invalid: {lat:?}"));
+            errors.push(format!(
+                "[geo_distance] center point latitude is invalid: {lat:?}"
+            ));
         }
         if !(lon.is_finite() && (-180.0..=180.0).contains(&lon)) {
             // ALLOC: error path; one message.
-            errors.push(format!("center point longitude is invalid: {lon:?}"));
+            errors.push(format!(
+                "[geo_distance] center point longitude is invalid: {lon:?}"
+            ));
         }
         if !errors.is_empty() {
             return Err(validation_failure(&errors));
@@ -363,7 +398,7 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoDistance) -> Result<Clause, Failure> 
     }
     let query = lat_lon_point::new_distance_query(&q.field, lat, lon, q.meters)
         // ALLOC: error path; one message.
-        .map_err(|e| Failure::plain("illegal_argument_exception", e.to_string()))?;
+        .map_err(|e| engine_refusal(&e))?;
     // ALLOC: one key and one box a geo query.
     let key = format!("geo_distance({},{lat:?},{lon:?},{:?})", q.field, q.meters);
     Ok(Clause::Extended(Box::new(ExtendedQuery::Document(

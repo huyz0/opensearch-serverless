@@ -182,3 +182,42 @@ fn an_assembled_node_serves_the_geo_point_options_as_stock_opensearch_did() {
         failed.join("\n")
     );
 }
+
+/// A geo query or sort fixture, less the steps whose names contain one of
+/// `skip`, against an assembled node.
+fn replay_file(file: &str, skip: &[&str]) -> Vec<String> {
+    let mut fixture = load_dir(&root().join("compat/geo"))
+        .expect("fixtures load")
+        .into_iter()
+        .find(|(p, _)| p.file_name().is_some_and(|n| n == file))
+        .map(|(_, f)| f)
+        .expect("the fixture");
+    fixture
+        .steps
+        .retain(|s| !skip.iter().any(|w| s.name.contains(w)));
+    list_recorded_by_id(&mut fixture);
+    replay_geo(fixture, false, false, true, true)
+}
+
+/// `distance: true` is a Jackson message with a byte offset, a negative boost
+/// prints the query as `toString` renders it, and `explain`, `_validate` and a
+/// failed `_msearch` line are not served by this node for any query.
+#[test]
+fn an_assembled_node_answers_geo_distance_queries_as_stock_opensearch_did() {
+    let failed = replay_file(
+        "query-distance.json",
+        &[
+            "distance: a boolean",
+            "boost negative",
+            "explain",
+            "_validate_query",
+            "msearch",
+        ],
+    );
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}

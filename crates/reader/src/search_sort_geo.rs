@@ -78,7 +78,7 @@ pub(crate) fn geo_sort<S: BlobStore + 'static>(
         for &(lat, lon) in &origins {
             if !(lat.is_finite() && (-90.0..=90.0).contains(&lat)) {
                 return Err(refused(
-                    "opensearch_parse_exception",
+                    "parse_exception",
                     // ALLOC: error path; one message.
                     format!(
                         "illegal latitude value [{}] for [GeoDistanceSort] for field [{}].",
@@ -89,7 +89,7 @@ pub(crate) fn geo_sort<S: BlobStore + 'static>(
             }
             if !(lon.is_finite() && (-180.0..=180.0).contains(&lon)) {
                 return Err(refused(
-                    "opensearch_parse_exception",
+                    "parse_exception",
                     // ALLOC: error path; one message.
                     format!(
                         "illegal longitude value [{}] for [GeoDistanceSort] for field [{}].",

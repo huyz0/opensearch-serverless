@@ -80,7 +80,7 @@ fn geohash_corner(text: &str, corner: Corner) -> Result<(f64, f64), DslError> {
 }
 
 pub(crate) fn parse_failure_text(reason: impl Into<String>) -> DslError {
-    DslError::Failure(Failure::plain("opensearch_parse_exception", reason))
+    DslError::Failure(Failure::plain("parse_exception", reason))
 }
 
 /// `GeoPoint.resetFromString` for a corner.
@@ -466,14 +466,14 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoBoundingBox) -> Result<Clause, Failur
     }
     let rectangle = Rectangle::new(bottom, top, left, right)
         // ALLOC: error path; one message.
-        .map_err(|e| Failure::plain("illegal_argument_exception", e.to_string()))?;
+        .map_err(|e| super::geo_distance::engine_refusal(&e))?;
     let query = lat_lon_point::new_geometry_query(
         &q.field,
         QueryRelation::Intersects,
         &[LatLonGeometry::Rectangle(rectangle)],
     )
     // ALLOC: error path; one message.
-    .map_err(|e| Failure::plain("illegal_argument_exception", e.to_string()))?;
+    .map_err(|e| super::geo_distance::engine_refusal(&e))?;
     // ALLOC: one key and one box a geo query.
     let key = format!(
         "geo_bounding_box({},{top:?},{left:?},{bottom:?},{right:?})",
