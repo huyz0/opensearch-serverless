@@ -25,6 +25,7 @@ mod intern;
 pub mod json;
 mod knn;
 mod knn_faiss;
+mod merge;
 mod nested;
 mod numbers;
 mod object;

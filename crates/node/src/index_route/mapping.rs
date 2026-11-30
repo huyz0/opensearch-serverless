@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use oss_coordinator::indices::admin::check_name;
-use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan};
+use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan_with};
 use oss_meta::{MetaError, Target};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
@@ -136,7 +136,12 @@ impl IndexService {
             let Target::Index(record) = target else {
                 return Err(not_found(index));
             };
-            let merged = match plan(record.mapping.as_deref(), Some(body)).map_err(refusal)? {
+            let options = ParseOptions {
+                geo: self.geo,
+                ..ParseOptions::default()
+            };
+            let planned = plan_with(record.mapping.as_deref(), Some(body), options);
+            let merged = match planned.map_err(refusal)? {
                 MappingPlan::Unchanged => return Ok(()),
                 MappingPlan::Replace(text) => text,
             };
