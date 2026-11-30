@@ -231,8 +231,7 @@ impl PackCollector {
             return Ok(true);
         }
         let sidecar = PackSidecarStore::new(Arc::clone(&self.store), &self.base, node)?;
-        let read = sidecar.read()?;
-        let mut listed: Option<oss_format::PackSidecar> = None;
+        let mut read = sidecar.read()?;
         if !alive
             && read.generation == oss_blob::register::ABSENT_GENERATION
             && let Some(r) = &mut self.retirement
@@ -252,15 +251,11 @@ impl PackCollector {
                 r.over_cap.insert(node.to_owned());
                 return Ok(true);
             }
-            listed = Some(record.sidecar().clone());
+            // The record is the sidecar the judge starts from; the register
+            // is still absent, so it is created from it.
+            read.sidecar = record.sidecar().clone();
         }
-        let state = sidecar.update(read, |current| {
-            let base = match &listed {
-                Some(l) if current.epochs().is_empty() => l,
-                _ => current,
-            };
-            sync::synced(&from.epochs, base, alive)
-        })?;
+        let state = sidecar.update(read, |current| sync::synced(&from.epochs, current, alive))?;
         if !self.judges.contains_key(node) {
             let judge =
                 PackJudge::new(Arc::clone(&self.store), &self.base, node, self.max_tracked)?;

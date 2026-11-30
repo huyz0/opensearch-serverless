@@ -91,7 +91,13 @@ fn two_retirements_record_one_listing() {
     let e = emulator();
     hidden(&e);
     let a = PackRetirer::new(dynstore(&e), "");
+    let reads = e.meter().count(S3Op::Get);
     let first = a.retire(NODE).expect("first");
+    assert_eq!(
+        e.meter().count(S3Op::Get).saturating_sub(reads),
+        1,
+        "one read of the absent record, and the create is not read back"
+    );
     let lists = e.meter().count(S3Op::List);
     let second = PackRetirer::new(dynstore(&e), "")
         .retire(NODE)
@@ -185,4 +191,58 @@ fn a_live_node_and_a_node_with_a_sidecar_are_not_retired() {
         "a node with a sidecar is not retired"
     );
     assert_eq!(e.meter().count(S3Op::List), 0);
+}
+
+/// `packs` packs of `NODE` spread over `epochs` epochs, a thousand to an epoch.
+fn many(e: &Arc<Emulator>, epochs: u64, extra: u64) {
+    for epoch in 1..=epochs {
+        for ordinal in 0..1000 {
+            pack(e, epoch, ordinal);
+        }
+    }
+    for ordinal in 0..extra {
+        pack(e, epochs.saturating_add(1), ordinal);
+    }
+}
+
+// AC-4: the key cap is exact.
+#[test]
+fn exactly_the_cap_is_listed_and_one_more_is_not() {
+    let e = emulator();
+    many(&e, 10, 0);
+    let at = PackRetirer::new(dynstore(&e), "").retire(NODE).expect("at");
+    assert!(!at.is_over_cap(), "10,000 packs are listed");
+    let e = emulator();
+    many(&e, 10, 1);
+    let over = PackRetirer::new(dynstore(&e), "")
+        .retire(NODE)
+        .expect("over");
+    assert!(over.is_over_cap(), "10,001 are not");
+}
+
+// AC-4: so is the epoch cap.
+#[test]
+fn exactly_the_epoch_cap_is_listed_and_one_more_is_not() {
+    let cap = u64::try_from(oss_format::MAX_SIDECAR_EPOCHS).expect("small");
+    let e = emulator();
+    for epoch in 1..=cap {
+        pack(&e, epoch, 0);
+    }
+    let at = PackRetirer::new(dynstore(&e), "").retire(NODE).expect("at");
+    assert!(!at.is_over_cap(), "1,800 epochs are listed");
+    pack(&e, cap.saturating_add(1), 0);
+    let e2 = emulator();
+    for epoch in 1..=cap.saturating_add(1) {
+        pack(&e2, epoch, 0);
+    }
+    let over = PackRetirer::new(dynstore(&e2), "")
+        .retire(NODE)
+        .expect("over");
+    assert!(over.is_over_cap(), "1,801 are not");
+}
+
+#[test]
+fn a_retirer_names_itself_when_debugged() {
+    let e = emulator();
+    assert!(format!("{:?}", PackRetirer::new(dynstore(&e), "b/")).contains("PackRetirer"));
 }

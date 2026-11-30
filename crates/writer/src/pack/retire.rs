@@ -92,9 +92,10 @@ impl PackRetirer {
             .map_or(first.as_str(), |(dir, _)| dir);
         // ALLOC: the epoch directories, at most MAX_SIDECAR_EPOCHS plus one.
         let mut epochs: Vec<String> = Vec::new();
-        // LIST: once a departed node, from the collector's pass only, never on
-        // a read or write path; its result is recorded so nobody lists again.
-        let listed = self.store.list_children(
+        // A page that stopped at its bound holds one more than the cap, so the
+        // length alone says there are too many.
+        // LIST: once a departed node, from the collector's pass only; recorded.
+        self.store.list_children(
             dir,
             None,
             MAX_SIDECAR_EPOCHS.saturating_add(1),
@@ -109,7 +110,7 @@ impl PackRetirer {
                 }
             },
         )?;
-        if listed.truncated || epochs.len() > MAX_SIDECAR_EPOCHS {
+        if epochs.len() > MAX_SIDECAR_EPOCHS {
             return Ok(PackRetired::over_cap());
         }
         // ALLOC: one pair a pack, at most MAX_RETIRED_KEYS.
