@@ -121,6 +121,37 @@ fn a_policy_that_is_not_exactly_that_is_refused() {
         .is_err(),
         "the hash is lowercase hex"
     );
+    let lib = Policy::parse(&format!(
+        r#"{{"plugins":[{{"id":"a","tier":"native","library":"/opt/a.so","sha256":"{hash}"}}]}}"#
+    ))
+    .expect("a native entry names its library and its hash");
+    assert_eq!(lib.entries()[0].library.as_deref(), Some("/opt/a.so"));
+    assert_eq!(lib.entries()[0].sha256.as_deref(), Some(hash.as_str()));
+    for bad in [
+        // A library is trusted by its hash alone, so one is required.
+        r#"{"plugins":[{"id":"a","tier":"native","library":"/opt/a.so"}]}"#.to_owned(),
+        // Only a native plugin is a library.
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"wasm","library":"/a.so","sha256":"{hash}"}}]}}"#
+        ),
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"grpc","library":"/a.so","sha256":"{hash}"}}]}}"#
+        ),
+        format!(r#"{{"plugins":[{{"id":"a","tier":"grpc","sha256":"{hash}"}}]}}"#),
+        format!(r#"{{"plugins":[{{"id":"a","tier":"native","library":"","sha256":"{hash}"}}]}}"#),
+        format!(r#"{{"plugins":[{{"id":"a","tier":"native","library":3,"sha256":"{hash}"}}]}}"#),
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"native","library":"{}","sha256":"{hash}"}}]}}"#,
+            "a".repeat(1025)
+        ),
+    ] {
+        assert!(Policy::parse(&bad).is_err(), "{bad}");
+    }
+    let longest = Policy::parse(&format!(
+        r#"{{"plugins":[{{"id":"a","tier":"native","library":"{}","sha256":"{hash}"}}]}}"#,
+        "a".repeat(1024)
+    ));
+    assert!(longest.is_ok(), "a path of exactly the limit is read");
     let many: Vec<String> = (0..65)
         .map(|i| format!(r#"{{"id":"p{i}","tier":"native"}}"#))
         .collect();
