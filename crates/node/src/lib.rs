@@ -113,6 +113,8 @@ pub mod jobs;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_model_blob;
 #[cfg(all(feature = "reader", feature = "writer"))]
+pub mod knn_model_cache;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub(crate) mod knn_model_doc;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub(crate) mod knn_model_query;

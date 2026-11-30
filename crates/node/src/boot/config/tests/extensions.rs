@@ -11,10 +11,14 @@ fn the_extensions_pool_is_taken_from_the_page_cache() {
     let on = NodeConfig::from_lookup(lookup(&with(&[
         ("OSS_EXTENSIONS_PERCENT", "5"),
         ("OSS_KNN_TRAINING_MB", "0"),
+        ("OSS_KNN_MODELS_MB", "0"),
     ])))
     .expect("valid");
-    let off =
-        NodeConfig::from_lookup(lookup(&with(&[("OSS_KNN_TRAINING_MB", "0")]))).expect("valid");
+    let off = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_KNN_TRAINING_MB", "0"),
+        ("OSS_KNN_MODELS_MB", "0"),
+    ])))
+    .expect("valid");
     let (b, o) = (on.budget().expect("fits"), off.budget().expect("fits"));
     assert_eq!(b.pool(Pool::Extensions), on.memory_bytes / 100 * 5);
     assert_eq!(b.pool(Pool::PageCache), on.memory_bytes / 100 * 15);
@@ -65,8 +69,41 @@ fn a_default_node_has_room_for_the_async_search_registry_in_the_query_pool() {
 // docs/specs/knn-plugin-api AC-20
 const MIB: usize = 1 << 20;
 
+// The training pool's tests pin its split without the `knn_models` pool, which has its own below.
 fn config(extra: &[(&str, &str)]) -> NodeConfig {
-    NodeConfig::from_lookup(lookup(&with(extra))).expect("valid")
+    let mut all = vec![("OSS_KNN_MODELS_MB", "0")];
+    all.extend_from_slice(extra);
+    NodeConfig::from_lookup(lookup(&with(&all))).expect("valid")
+}
+
+// docs/specs/knn-plugin-api AC-34
+#[test]
+fn the_knn_models_pool_takes_256_mib_from_what_training_leaves_of_the_page_cache() {
+    let c = NodeConfig::from_lookup(lookup(&with(&[("OSS_MEMORY_BYTES", "17179869184")])))
+        .expect("valid");
+    let b = c.budget().expect("fits");
+    let cache = c.memory_bytes / 100 * 20;
+    assert_eq!(b.pool(Pool::KnnModels), 256 * MIB);
+    assert_eq!(b.pool(Pool::Training), 256 * MIB);
+    assert_eq!(b.pool(Pool::PageCache), cache - 512 * MIB);
+}
+
+// docs/specs/knn-plugin-api AC-34
+#[test]
+fn a_small_node_gives_knn_models_a_quarter_of_the_rest_and_zero_or_knn_off_none() {
+    let c = NodeConfig::from_lookup(lookup(&with(&[]))).expect("valid");
+    let b = c.budget().expect("fits");
+    let cache = c.memory_bytes / 100 * 20;
+    let left = cache - cache / 4;
+    assert_eq!(b.pool(Pool::KnnModels), left / 4);
+    assert_eq!(b.pool(Pool::PageCache), left - left / 4);
+    let zero =
+        NodeConfig::from_lookup(lookup(&with(&[("OSS_KNN_MODELS_MB", "0")]))).expect("valid");
+    assert_eq!(zero.budget().expect("fits").pool(Pool::KnnModels), 0);
+    let off = NodeConfig::from_lookup(lookup(&with(&[("OSS_KNN", "false")]))).expect("valid");
+    assert_eq!(off.budget().expect("fits").pool(Pool::KnnModels), 0);
+    let past = NodeConfig::from_lookup(lookup(&with(&[("OSS_KNN_MODELS_MB", "65537")])));
+    assert!(past.is_err());
 }
 
 #[test]
