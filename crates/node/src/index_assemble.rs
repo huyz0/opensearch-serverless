@@ -50,6 +50,17 @@ pub(crate) fn index_service(
             .with_descriptors(managed);
         indices = indices.with_created(Arc::new(ism).on_create());
     }
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    if config.knn {
+        let refs = Arc::new(crate::knn_model_refs::ModelRefs::new(
+            store,
+            &config.base,
+            config.pit_buffer_bytes,
+        ));
+        indices = indices.with_model_refs(crate::index_route::ModelRefHooks {
+            add: Arc::new(move |model, index| refs.add(model, index)),
+        });
+    }
     Ok(Arc::new(
         indices
             .with_events(events.clone())

@@ -169,6 +169,14 @@ impl<'d> Shard<'d> {
         self
     }
 
+    /// Resolves the `model_id` of each model-mapped vector field through
+    /// `models`, the node's resident models.
+    #[must_use]
+    pub fn with_models(mut self, models: Arc<dyn oss_doc::lucene::ModelLookup>) -> Self {
+        self.indexer = std::mem::take(&mut self.indexer).with_models(models);
+        self
+    }
+
     /// Indexes the fields whose mapping names `name` as their analyzer with
     /// `module`, the module a pin loaded, never with the built-in analyzer.
     #[must_use]

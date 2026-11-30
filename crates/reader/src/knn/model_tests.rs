@@ -134,3 +134,51 @@ fn a_model_that_is_not_registered_fails_the_query_naming_it() {
         e.failure.reason
     );
 }
+
+struct Loader(std::sync::Mutex<Vec<String>>);
+
+impl super::models::ModelLoader for Loader {
+    fn load(&self, id: &str) -> Result<(), String> {
+        self.0.lock().unwrap().push(id.to_owned());
+        if id == "bad" {
+            Err(format!("model [{id}] does not exist"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+// docs/specs/knn-plugin-api AC-36
+#[test]
+fn the_models_a_mapping_names_are_loaded_before_its_segments_open() {
+    use super::models::{ensure, install};
+    let named = |ids: &[&str]| {
+        let fields: Vec<String> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, m)| format!(r#""f{i}":{{"type":"knn_vector","model_id":"{m}"}}"#))
+            .collect();
+        crate::mapping::Mapping::from_json(&format!(r#"{{"properties":{{{}}}}}"#, fields.join(",")))
+            .expect("mapping")
+    };
+    // With no loader installed a mapping naming a model is left to the engine.
+    assert!(ensure(&named(&["a"])).is_ok());
+    let loader = Arc::new(Loader(std::sync::Mutex::new(Vec::new())));
+    let as_loader: Arc<dyn super::models::ModelLoader> = loader.clone();
+    install(&as_loader);
+    let none = crate::mapping::Mapping::from_json(r#"{"properties":{"k":{"type":"keyword"}}}"#)
+        .expect("mapping");
+    assert!(ensure(&none).is_ok());
+    assert!(loader.0.lock().unwrap().is_empty());
+    assert!(ensure(&named(&["a"])).is_ok());
+    assert_eq!(*loader.0.lock().unwrap(), ["a"]);
+    let e = ensure(&named(&["bad"])).unwrap_err();
+    assert_eq!(e, "model [bad] does not exist");
+    // Another node's loader that holds the model serves it; a dropped one is forgotten.
+    let other: Arc<dyn super::models::ModelLoader> = Arc::new(Loader(Default::default()));
+    install(&other);
+    assert!(ensure(&named(&["bad"])).is_err(), "no loader holds it");
+    drop(as_loader);
+    drop(loader);
+    assert!(ensure(&named(&["a"])).is_ok());
+}

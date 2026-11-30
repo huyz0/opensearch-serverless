@@ -410,6 +410,25 @@ impl Mapping {
             .collect()
     }
 
+    /// The ids of the models the `knn_vector` fields name, sorted, each once.
+    pub fn model_ids(&self) -> Vec<String> {
+        // ALLOC: one id a model-mapped field, bounded by the mapping's field limit.
+        let mut ids: Vec<String> = self
+            .leaves()
+            .into_iter()
+            .filter(|(_, leaf)| leaf.ty() == FieldType::Knn)
+            .filter_map(|(_, leaf)| {
+                leaf.get("model_id")
+                    .and_then(Value::text)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+            })
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     /// Every leaf field, multi-fields included, by full name.
     pub fn leaves(&self) -> Vec<(String, &Leaf)> {
         // ALLOC: one entry a field, at most TOTAL_FIELDS_LIMIT.

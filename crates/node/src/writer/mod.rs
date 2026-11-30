@@ -155,6 +155,8 @@ pub struct WriterRole {
     /// How far a refresh is made visible before it returns; the code of a
     /// [`RefreshVisibility`].
     visibility: AtomicU8,
+    /// The node's resident k-NN models, when it serves model fields.
+    models: OnceLock<Arc<dyn oss_doc::lucene::ModelLookup>>,
     /// What opens a shard a write names and this node does not hold.
     opener: Option<Arc<dyn ShardOpener>>,
     /// What keeps a shard to one open while others open at once.
@@ -206,6 +208,7 @@ impl WriterRole {
             commits: OnceLock::new(),
             logged: OnceLock::new(),
             visibility: AtomicU8::new(0),
+            models: OnceLock::new(),
             opener: None,
             opening: opener::OpenLocks::default(),
             // ALLOC: one entry a shard another node holds that this node was asked to write.

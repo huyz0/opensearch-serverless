@@ -49,6 +49,7 @@ pub(crate) fn register(
     config: &Config,
     budget: &MemoryBudget,
     source: &Arc<crate::stored_script_source::ScriptSource>,
+    knn_models: Option<&Arc<crate::knn_model_cache::ModelCache>>,
 ) -> Result<(Router, Option<Arc<SecurityState>>), AssembleError> {
     let store_error = |e: oss_meta::MetaError| AssembleError::Store(e.to_string());
     let settings = ClusterService::new(Arc::clone(store), &config.base, config.publish_tick_millis)
@@ -140,7 +141,7 @@ pub(crate) fn register(
     } else {
         router
     };
-    let router = crate::knn_train_route::mount(router, store, config)?;
+    let router = crate::knn_train_route::mount(router, store, config, knn_models)?;
     let router = if config.ism {
         let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
             .map_err(store_error)?;
@@ -376,7 +377,7 @@ mod tests {
         budget: &MemoryBudget,
     ) -> Result<(Router, Option<Arc<SecurityState>>), AssembleError> {
         let source = script_source(store, config, budget)?;
-        super::register(router, store, config, budget, &source)
+        super::register(router, store, config, budget, &source, None)
     }
 
     use oss_blob::Emulator;
