@@ -233,6 +233,8 @@ pub mod security_jwks;
 #[cfg(feature = "writer")]
 pub mod security_jwt;
 #[cfg(feature = "writer")]
+pub mod security_ldap;
+#[cfg(feature = "writer")]
 pub mod security_oidc;
 #[cfg(feature = "writer")]
 pub mod security_route;

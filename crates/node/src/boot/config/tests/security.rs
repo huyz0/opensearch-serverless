@@ -253,3 +253,56 @@ fn an_oidc_address_configures_the_domain_and_excludes_a_static_key() {
     ];
     assert!(NodeConfig::from_lookup(lookup(&with(&local))).is_ok());
 }
+
+// docs/specs/security-complete AC-37: the directory's address turns the domain on.
+#[test]
+fn an_ldap_address_configures_the_domain_and_plain_ldap_is_loopback_only() {
+    let base = ("OSS_SECURITY_LDAP_USER_BASE", "ou=people,dc=example,dc=org");
+    let off = NodeConfig::from_lookup(lookup(FS)).expect("valid");
+    assert!(off.security_ldap.is_none());
+    let set = [
+        ("OSS_SECURITY_LDAP_URL", "ldaps://dir.example.org"),
+        base,
+        ("OSS_SECURITY_LDAP_BIND_DN", "cn=svc,dc=example,dc=org"),
+        ("OSS_SECURITY_LDAP_BIND_PASSWORD", "pw"),
+        ("OSS_SECURITY_LDAP_ROLE_BASE", "ou=groups,dc=example,dc=org"),
+    ];
+    let ldap = NodeConfig::from_lookup(lookup(&with(&set)))
+        .expect("valid")
+        .security_ldap
+        .expect("a domain");
+    assert_eq!((ldap.address.tls, ldap.address.port), (true, 636));
+    assert_eq!(ldap.user_search, "(uid={0})");
+    assert_eq!(ldap.role_search, "(member={0})");
+    assert_eq!(
+        (ldap.username_attribute.as_str(), ldap.role_name.as_str()),
+        ("uid", "cn")
+    );
+    assert_eq!(ldap.bind_password, "pw");
+    for bad in [
+        vec![("OSS_SECURITY_LDAP_URL", "ldap://dir.example.org"), base],
+        vec![("OSS_SECURITY_LDAP_URL", "ldaps://dir.example.org")],
+        vec![
+            ("OSS_SECURITY_LDAP_URL", "ldaps://d"),
+            base,
+            ("OSS_SECURITY_LDAP_BIND_PASSWORD", "pw"),
+        ],
+        vec![
+            ("OSS_SECURITY_LDAP_URL", "ldaps://d"),
+            base,
+            ("OSS_SECURITY_LDAP_USER_SEARCH", "(uid=x)"),
+        ],
+        vec![
+            ("OSS_SECURITY_LDAP_URL", "ldaps://d"),
+            base,
+            ("OSS_SECURITY_LDAP_ROLE_SEARCH", "(member={0}"),
+        ],
+    ] {
+        let config = NodeConfig::from_lookup(lookup(&with(&bad)));
+        // A filter that is not one is refused when the domain is assembled, not read.
+        let bad_filter = bad.iter().any(|(k, _)| k.ends_with("ROLE_SEARCH"));
+        assert!(config.is_err() != bad_filter, "{bad:?}");
+    }
+    let local = [("OSS_SECURITY_LDAP_URL", "ldap://127.0.0.1:3389"), base];
+    assert!(NodeConfig::from_lookup(lookup(&with(&local))).is_ok());
+}

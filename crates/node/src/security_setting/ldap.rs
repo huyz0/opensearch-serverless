@@ -1,0 +1,135 @@
+//! The LDAP domain's settings: the variables that configure it.
+
+use crate::security_ldap::{Address, LdapSettings};
+
+/// The most bytes of a CA file.
+const MAX_CA_FILE: usize = 1 << 20;
+
+/// `path` read in chunks, refused past [`MAX_CA_FILE`].
+fn read_bounded(path: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut buf = [0u8; 8192];
+    // ALLOC: one PEM file, once at start, at most MAX_CA_FILE.
+    let mut out = Vec::new();
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(out);
+        }
+        if out.len().saturating_add(n) > MAX_CA_FILE {
+            return Err(std::io::Error::other("larger than 1 MiB"));
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+}
+
+/// The LDAP domain from the variables `get` names, if `OSS_SECURITY_LDAP_URL` is set.
+///
+/// # Errors
+///
+/// A message naming the variable that is unusable.
+pub fn read_ldap(get: &impl Fn(&str) -> Option<String>) -> Result<Option<LdapSettings>, String> {
+    let set = |key: &str| get(key).filter(|v| !v.is_empty());
+    let Some(url) = set("OSS_SECURITY_LDAP_URL") else {
+        return Ok(None);
+    };
+    let address = Address::parse(&url)?;
+    let Some(user_base) = set("OSS_SECURITY_LDAP_USER_BASE") else {
+        return Err(
+            "OSS_SECURITY_LDAP_USER_BASE is required with OSS_SECURITY_LDAP_URL".to_owned(),
+        );
+    };
+    let bind_dn = set("OSS_SECURITY_LDAP_BIND_DN");
+    let bind_password = set("OSS_SECURITY_LDAP_BIND_PASSWORD");
+    // A bind with a DN and no password is an anonymous bind that says it succeeded.
+    if bind_dn.is_some() != bind_password.is_some() {
+        return Err(
+            "OSS_SECURITY_LDAP_BIND_DN and OSS_SECURITY_LDAP_BIND_PASSWORD go together".to_owned(),
+        );
+    }
+    let mut ca = Vec::new();
+    if let Some(path) = set("OSS_SECURITY_LDAP_CA_FILE") {
+        let pem =
+            read_bounded(&path).map_err(|e| format!("OSS_SECURITY_LDAP_CA_FILE {path}: {e}"))?;
+        for der in rustls::pki_types::pem::PemObject::pem_slice_iter(&pem) {
+            ca.push(der.map_err(|_| format!("OSS_SECURITY_LDAP_CA_FILE {path} is not PEM"))?);
+        }
+        if ca.is_empty() {
+            return Err(format!(
+                "OSS_SECURITY_LDAP_CA_FILE {path} holds no certificate"
+            ));
+        }
+    }
+    let user_search =
+        set("OSS_SECURITY_LDAP_USER_SEARCH").unwrap_or_else(|| "(uid={0})".to_owned());
+    let role_search =
+        set("OSS_SECURITY_LDAP_ROLE_SEARCH").unwrap_or_else(|| "(member={0})".to_owned());
+    if !user_search.contains("{0}") || !role_search.contains("{0}") {
+        return Err(
+            "OSS_SECURITY_LDAP_USER_SEARCH and _ROLE_SEARCH name the value as {0}".to_owned(),
+        );
+    }
+    Ok(Some(LdapSettings {
+        address,
+        bind_dn,
+        bind_password: bind_password.unwrap_or_default(),
+        user_base,
+        user_search,
+        username_attribute: set("OSS_SECURITY_LDAP_USERNAME_ATTRIBUTE")
+            .unwrap_or_else(|| "uid".to_owned()),
+        role_base: set("OSS_SECURITY_LDAP_ROLE_BASE"),
+        role_search,
+        role_name: set("OSS_SECURITY_LDAP_ROLE_NAME").unwrap_or_else(|| "cn".to_owned()),
+        ca,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_ldap;
+
+    fn read(extra: &[(&str, &str)]) -> Result<bool, String> {
+        let mut vars = vec![
+            ("OSS_SECURITY_LDAP_URL", "ldaps://dir.example.org"),
+            ("OSS_SECURITY_LDAP_USER_BASE", "dc=x"),
+        ];
+        vars.extend_from_slice(extra);
+        let get = |k: &str| {
+            vars.iter()
+                .rev()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| (*v).to_owned())
+        };
+        read_ldap(&get).map(|l| l.is_some_and(|l| !l.ca.is_empty()))
+    }
+
+    // docs/specs/security-complete AC-37
+    #[test]
+    fn a_ca_file_adds_the_operators_roots() {
+        let dir = std::env::temp_dir().join(format!("oss-ldap-ca-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let key =
+            rcgen::generate_simple_self_signed(vec!["dir.example.org".to_owned()]).expect("cert");
+        let good = dir.join("ca.pem");
+        std::fs::write(&good, key.cert.pem()).expect("write");
+        let none = dir.join("none.pem");
+        std::fs::write(&none, "no certificate here").expect("write");
+        let junk = dir.join("junk.pem");
+        std::fs::write(
+            &junk,
+            "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n",
+        )
+        .expect("write");
+        assert_eq!(read(&[]), Ok(false));
+        assert_eq!(
+            read(&[("OSS_SECURITY_LDAP_CA_FILE", good.to_str().expect("utf8"))]),
+            Ok(true)
+        );
+        for bad in [&none, &junk] {
+            let got = read(&[("OSS_SECURITY_LDAP_CA_FILE", bad.to_str().expect("utf8"))]);
+            assert!(got.is_err(), "{bad:?}: {got:?}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

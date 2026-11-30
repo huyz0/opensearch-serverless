@@ -313,6 +313,10 @@ fn security(
     )
     .map_err(|e| AssembleError::Store(e.to_string()))?
     .with_state(Arc::clone(&state));
+    let service = match &config.security_ldap {
+        Some(l) => service.with_ldap(l.clone()),
+        None => service,
+    };
     let service = Arc::new(match &config.security_jwt {
         Some(crate::security_setting::JwtSettings {
             keys: crate::security_setting::Keys::Discovered(d),
@@ -322,8 +326,13 @@ fn security(
     });
     let router = security_route::all(router, &service, &state).map_err(AssembleError::Route)?;
     let authorizer = RouteAuthorizer::new(Arc::clone(&state));
-    let authenticator =
+    let mut authenticator =
         Authenticator::new(Arc::clone(&state), clock).with_domain(config.security_jwt.as_ref());
+    if let Some(settings) = &config.security_ldap {
+        let directory =
+            crate::security_ldap::Ldap::new(settings.clone()).map_err(AssembleError::Security)?;
+        authenticator = authenticator.with_directory(directory);
+    }
     let guard = AuthGuard(Arc::new(authenticator));
     let router = router
         .with_guard(Arc::new(guard))

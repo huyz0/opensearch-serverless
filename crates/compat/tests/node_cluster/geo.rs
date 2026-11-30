@@ -182,3 +182,87 @@ fn an_assembled_node_serves_the_geo_point_options_as_stock_opensearch_did() {
         failed.join("\n")
     );
 }
+
+/// The steps of the geo query fixtures this node does not serve for any
+/// query: a negative boost prints the query as `toString` renders it, and
+/// `explain`, `_validate` and a failed `_msearch` line are not served.
+const NOT_SERVED_QUERIES: [&str; 4] = ["boost negative", "explain", "_validate_query", "msearch"];
+
+/// A geo query or sort fixture, less the steps whose names contain one of
+/// `skip`, against an assembled node.
+fn replay_file(file: &str, skip: &[&str]) -> Vec<String> {
+    let mut fixture = load_dir(&root().join("compat/geo"))
+        .expect("fixtures load")
+        .into_iter()
+        .find(|(p, _)| p.file_name().is_some_and(|n| n == file))
+        .map(|(_, f)| f)
+        .expect("the fixture");
+    fixture
+        .steps
+        .retain(|s| !skip.iter().any(|w| s.name.contains(w)));
+    list_recorded_by_id(&mut fixture);
+    replay_geo(fixture, false, false, true, true)
+}
+
+#[test]
+fn an_assembled_node_answers_geo_distance_queries_as_stock_opensearch_did() {
+    let failed = replay_file(
+        "query-distance.json",
+        &[NOT_SERVED_QUERIES.as_slice(), &["distance: a boolean"]].concat(),
+    );
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn an_assembled_node_answers_geo_bounding_box_queries_as_stock_opensearch_did() {
+    let failed = replay_file("query-bounding-box.json", &NOT_SERVED_QUERIES);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn an_assembled_node_answers_geo_polygon_queries_as_stock_opensearch_did() {
+    let failed = replay_file("query-polygon.json", &NOT_SERVED_QUERIES);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// The steps of the sort fixture a node does not serve: a nested sort, a plane
+/// distance (whose values differ from stock's by a few metres), a query on
+/// `_id`, `script_fields` and a script sort, a `function_score` decay, and the
+/// `max_score` of a sort that starts with `_score`.
+const NOT_SERVED_SORTS: [&str; 7] = [
+    "plane",
+    "missing documents",
+    "script",
+    "function_score",
+    "a nested path without a nested field",
+    "a nested filter without a path",
+    "_score then distance",
+];
+
+#[test]
+fn an_assembled_node_answers_geo_distance_sorts_as_stock_opensearch_did() {
+    let mut skip = NOT_SERVED_QUERIES.to_vec();
+    skip.extend(NOT_SERVED_SORTS);
+    let failed = replay_file("sort-geo-distance.json", &skip);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}

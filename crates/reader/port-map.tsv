@@ -234,6 +234,7 @@ src/dsl/sort_geo.rs	port	server/src/main/java/org/opensearch/search/sort/GeoDist
 src/dsl/sort_geo_tests.rs	new		tests of sort_geo.rs
 src/search_sort_geo.rs	port	server/src/main/java/org/opensearch/search/sort/GeoDistanceSortBuilder.java	the sort key as the engine's OpenSearchGeoDistanceSort comparator, with the origin validation (build, localPoints)
 src/dsl/queries/geo_bounding_box.rs	port	server/src/main/java/org/opensearch/index/query/GeoBoundingBoxQueryBuilder.java	the geo_bounding_box query: corner forms, WKT envelope, geohash cell corners, validation, and the rectangle query on a point field (GeoBoundingBox.parseBoundingBox is folded in)
+src/dsl/queries/geo_bounding_wkt.rs	port	server/src/main/java/org/opensearch/common/geo/parsers/GeoWKTParser.java	parseBoundingBox: the BBOX text a box may be given as, and the refusal of another geometry
 src/dsl/queries/geo_bounding_box_tests.rs	new		tests of geo_bounding_box.rs
 src/dsl/queries/geo_polygon.rs	port	server/src/main/java/org/opensearch/index/query/GeoPolygonQueryBuilder.java	the geo_polygon query: points in every form, the closed shell, validation, and the polygon query on a point field
 src/dsl/queries/geo_polygon_tests.rs	new		tests of geo_polygon.rs
@@ -379,3 +380,5 @@ src/aggs/metric/resolve_geo_tests.rs	new		tests of the geo_point field's resolut
 src/fetch/source_geo.rs	port	server/src/main/java/org/opensearch/index/mapper/GeoPointFieldMapper.java@3.10.0	the fields API's reading of a geo_point from _source, as GeoJSON or WKT
 src/fetch/source_values.rs	new		the values of a _source path for the fields API, shared by the field types
 src/response_tests.rs	new		tests of the response writer; compiled only under cfg(test)
+src/dsl/queries/knn/options.rs	new		the knn query's method_parameters and rescore, parsed to the answers the stock 3.10.0 node recorded (fixtures/compat/knn-options)
+src/knn/options_tests.rs	new		tests of knn method_parameters, rescore and expand_nested_docs over a real shard
