@@ -19,6 +19,7 @@ mod predict;
 mod routes;
 mod search;
 mod tasks;
+mod tools;
 mod url_register;
 
 use std::sync::Arc;
