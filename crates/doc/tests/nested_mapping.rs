@@ -85,6 +85,7 @@ fn a_vector_in_a_nested_object_is_accepted_and_listed_as_nested() {
         knn: Some(true),
         nested: true,
         geo: false,
+        ..ParseOptions::default()
     };
     let m = Mapping::parse_with(text.as_bytes(), both).expect("accepted");
     assert_eq!(m.nested_knn_fields(), vec!["c.v".to_owned()]);
