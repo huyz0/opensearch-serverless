@@ -436,3 +436,5 @@ src/knn_train_job.rs	new		a k-NN training run: its bound reserved from the train
 src/knn_train_job_tests.rs	new		tests of the training run; compiled only under cfg(test)
 src/search_sample.rs	new		draws a field's vectors from one shard of an index into a reservoir
 src/search_sample_tests.rs	new		tests of the shard sample; compiled only under cfg(test)
+src/knn_model_doc.rs	new		the stored document of a trained k-NN model: the plugin's fields and the blob as base64
+src/knn_model_doc_tests.rs	new		tests of the model document; compiled only under cfg(test)

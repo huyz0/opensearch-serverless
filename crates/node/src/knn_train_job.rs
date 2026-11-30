@@ -5,7 +5,7 @@
 //! [ADR 0087]: ../../../docs/adr/0087-knn-ivf-and-pq-search-from-a-shared-model.md
 
 use oss_format::ModelSpace;
-use oss_mem::{MemoryBudget, Pool};
+use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_reader::knn::sample::Reservoir;
 
 use crate::knn_train_request::TrainRequest;
@@ -77,12 +77,16 @@ fn plan(request: &TrainRequest, available: usize) -> Result<(usize, usize, usize
     }
 }
 
-/// Trains `request`'s model over `source` and returns its blob.
-pub(crate) fn run(
-    source: &dyn ShardVectors,
-    budget: &MemoryBudget,
-    request: &TrainRequest,
-) -> Result<Vec<u8>, JobError> {
+/// A run whose memory is reserved: nothing has been read yet.
+pub(crate) struct Reserved {
+    _held: Reservation,
+    sample: usize,
+    spec: TrainSpec,
+}
+
+/// Checks `request` is trainable here and reserves the memory its run
+/// holds from the `training` pool, before anything is read.
+pub(crate) fn reserve(budget: &MemoryBudget, request: &TrainRequest) -> Result<Reserved, JobError> {
     let space = match request.space.as_str() {
         "l2" => ModelSpace::L2,
         "innerproduct" => ModelSpace::InnerProduct,
@@ -103,7 +107,7 @@ pub(crate) fn run(
             ),
         }
     })?;
-    let _held = budget.try_reserve(Pool::Training, needed).map_err(|e| {
+    let held = budget.try_reserve(Pool::Training, needed).map_err(|e| {
         // ALLOC: error path; one message.
         JobError::Memory {
             needed,
@@ -113,22 +117,31 @@ pub(crate) fn run(
             ),
         }
     })?;
-    let d = request.dimension as usize;
-    let mut reservoir = Reservoir::new(d, sample, SEED);
-    for shard in 0..source.shards() {
-        source
-            .sample(shard, &mut reservoir)
-            .map_err(JobError::Failed)?;
+    Ok(Reserved {
+        _held: held,
+        sample,
+        spec: TrainSpec {
+            dimension: request.dimension as usize,
+            nlist: request.nlist as usize,
+            space,
+            pq_m: request.pq.map(|p| p.m as usize),
+            points_per_centroid: ppc,
+        },
+    })
+}
+
+impl Reserved {
+    /// Samples every shard of `source` and trains, returning the model blob;
+    /// the reservation is released when this returns.
+    pub(crate) fn execute(self, source: &dyn ShardVectors) -> Result<Vec<u8>, JobError> {
+        let mut reservoir = Reservoir::new(self.spec.dimension, self.sample, SEED);
+        for shard in 0..source.shards() {
+            source
+                .sample(shard, &mut reservoir)
+                .map_err(JobError::Failed)?;
+        }
+        train(&reservoir.into_sample(), &self.spec).map_err(|e| JobError::Failed(e.0))
     }
-    let data = reservoir.into_sample();
-    let spec = TrainSpec {
-        dimension: d,
-        nlist: request.nlist as usize,
-        space,
-        pq_m: request.pq.map(|p| p.m as usize),
-        points_per_centroid: ppc,
-    };
-    train(&data, &spec).map_err(|e| JobError::Failed(e.0))
 }
 
 #[cfg(test)]

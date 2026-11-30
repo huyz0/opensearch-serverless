@@ -105,6 +105,8 @@ pub mod ism_setting;
 #[cfg(feature = "reader")]
 pub mod jobs;
 #[cfg(all(feature = "reader", feature = "writer"))]
+pub(crate) mod knn_model_doc;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_model_route;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod knn_setting;
@@ -119,10 +121,6 @@ pub(crate) mod knn_train_request;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_train_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the train route calls the job in the next change")
-)]
 pub(crate) mod knn_trainer;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod lease_age;

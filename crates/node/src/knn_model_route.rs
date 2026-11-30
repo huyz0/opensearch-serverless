@@ -117,6 +117,23 @@ impl KnnModelService {
         Ok(names.iter().any(|n| n == id))
     }
 
+    /// Stores `doc` as model `id`; with `require_absent` an existing model
+    /// is refused.
+    pub(crate) fn put(&self, id: &str, doc: &[u8], require_absent: bool) -> Result<(), RestError> {
+        // ALLOC: one marker buffer a write, buffer_bytes.
+        let mut marker = vec![0u8; self.buffer_bytes];
+        match self.set()?.put(id, doc, require_absent, &mut marker) {
+            Ok(()) => Ok(()),
+            Err(MetaError::AlreadyExists) => Err(refuse(
+                400,
+                "action_request_validation_exception",
+                // ALLOC: error path; one message.
+                format!("Validation Failed: 1: Model with id=\"{id}\" already exists;"),
+            )),
+            Err(e) => Err(failed(&e)),
+        }
+    }
+
     /// `GET /_plugins/_knn/models/{id}`.
     fn get(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let id = Self::id_of(req)?;

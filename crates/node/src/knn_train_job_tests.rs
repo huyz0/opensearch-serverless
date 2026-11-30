@@ -7,6 +7,14 @@ use oss_mem::BudgetConfig;
 use super::*;
 use crate::knn_train_request::Pq;
 
+fn run(
+    source: &dyn ShardVectors,
+    budget: &MemoryBudget,
+    request: &TrainRequest,
+) -> Result<Vec<u8>, JobError> {
+    reserve(budget, request)?.execute(source)
+}
+
 struct Fake {
     shards: Vec<Vec<f32>>,
 }
