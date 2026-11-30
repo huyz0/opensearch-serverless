@@ -34,6 +34,7 @@ reader = [
     "dep:jiff",
     "dep:lucene-faiss",
     "dep:lucene-vector-quant",
+    "dep:lucene-ivf",
 ]
 writer = [
     "dep:oss-writer",
@@ -97,6 +98,7 @@ lucene-store = { workspace = true, optional = true }
 lucene-painless = { workspace = true }
 lucene-faiss = { workspace = true, optional = true }
 lucene-vector-quant = { workspace = true, optional = true }
+lucene-ivf = { workspace = true, optional = true }
 lucene-analysis = { workspace = true, optional = true }
 lucene-index = { workspace = true, optional = true }
 lucene-search = { workspace = true, optional = true }
