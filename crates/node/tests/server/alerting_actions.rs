@@ -213,3 +213,78 @@ fn a_cleared_alert_is_written_to_the_history_index_as_completed() {
     assert_eq!(doc["monitor_id"], w.id.as_str());
     oss_reader::painless_switch::set_native_compile(false);
 }
+
+struct Buckets;
+
+impl WindowSearch for Buckets {
+    fn search(&self, _: &[String], _: &Value) -> Result<Value, RestError> {
+        Ok(json!({
+            "took": 1, "timed_out": false,
+            "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+            "hits": {"total": {"value": 4, "relation": "eq"}, "max_score": null, "hits": []},
+            "aggregations": {"composite_agg": {"buckets": [
+                {"key": {"city": "x"}, "doc_count": 2},
+                {"key": {"city": "y"}, "doc_count": 1},
+            ]}},
+        }))
+    }
+}
+
+#[test]
+fn a_bucket_trigger_opens_an_alert_for_each_bucket_that_holds_and_completes_it_when_it_stops() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    let r = rig();
+    let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
+    let sent = Arc::new(Sent::default());
+    let history = Arc::new(History::default());
+    let service = AlertingService::new(&blobs, "")
+        .with_search(Arc::new(Buckets))
+        .with_sender(Arc::clone(&sent) as _)
+        .with_history(Arc::clone(&history) as _);
+    let mut body = monitor("bk", true);
+    body["monitor_type"] = json!("bucket_level_monitor");
+    body["inputs"][0]["search"]["query"] = json!({"size": 0, "aggregations": {"composite_agg":
+        {"composite": {"sources": [{"city": {"terms": {"field": "city"}}}]}}}});
+    body["triggers"] = json!([{"bucket_level_trigger": {"id": "t", "name": "many", "severity": "2",
+        "condition": {"buckets_path": {"_count": "_count"}, "parent_bucket_path": "composite_agg",
+            "script": {"source": "params._count > 0", "lang": "painless"}},
+        "actions": [{"name": "tell", "destination_id": "cfg-1",
+            "message_template": {"source": "city {{ctx.alert.agg_alert_content.bucket_keys.0}}"}}]}}]);
+    let (status, made) = call(&r, "POST", BASE, Some(&body));
+    assert_eq!(status, 201, "{made}");
+    let id = made["_id"].as_str().expect("id").to_owned();
+    let stored = made["monitor"].clone();
+    service
+        .run_scheduled("_default_", &id, 1, &stored, 1_000_000)
+        .expect("a run");
+    let (_, alerts) = call(&r, "GET", &format!("{BASE}/alerts?monitorId={id}"), None);
+    assert_eq!(alerts["totalAlerts"], 2, "{alerts}");
+    let mut texts: Vec<String> = sent
+        .messages
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|m| m.1.clone())
+        .collect();
+    texts.sort();
+    assert_eq!(texts, ["city x", "city y"]);
+    // A threshold only x passes completes y's alert and keeps x's.
+    let mut stricter = stored.clone();
+    stricter["triggers"][0]["bucket_level_trigger"]["condition"]["script"]["source"] =
+        json!("params._count > 1");
+    service
+        .run_scheduled("_default_", &id, 1, &stricter, 1_300_000)
+        .expect("a run");
+    let (_, alerts) = call(&r, "GET", &format!("{BASE}/alerts?monitorId={id}"), None);
+    assert_eq!(alerts["totalAlerts"], 1, "{alerts}");
+    assert_eq!(
+        alerts["alerts"][0]["agg_alert_content"]["bucket_keys"],
+        json!(["x"])
+    );
+    let done = history.0.lock().unwrap().clone();
+    assert_eq!(done.len(), 1);
+    let doc: Value = serde_json::from_slice(&done[0].1.source).expect("json");
+    assert_eq!(doc["agg_alert_content"]["bucket_keys"], json!(["y"]));
+    oss_reader::painless_switch::set_native_compile(false);
+}

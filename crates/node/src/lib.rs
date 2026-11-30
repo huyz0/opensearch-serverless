@@ -80,6 +80,8 @@ pub mod extension_store;
 pub mod forward;
 #[cfg(feature = "writer")]
 mod forward_call;
+#[cfg(all(feature = "writer", feature = "coordinator"))]
+pub mod geojson_upload;
 pub mod geospatial_setting;
 #[cfg(feature = "writer")]
 pub mod get_route;
@@ -110,6 +112,8 @@ pub mod ism_setting;
 pub mod jobs;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_model_blob;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod knn_model_cache;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub(crate) mod knn_model_doc;
 #[cfg(all(feature = "reader", feature = "writer"))]

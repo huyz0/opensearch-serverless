@@ -16,6 +16,11 @@ pub(super) struct Outcome<'a> {
     pub(super) severity: &'a str,
     pub(super) triggered: bool,
     pub(super) error: Option<&'a str>,
+    /// The bucket a bucket-level trigger's alert is for: its key name and
+    /// the `agg_alert_content` shown with the alert.
+    pub(super) bucket: Option<(&'a str, Value)>,
+    /// The run could not decide this trigger: its alerts stay as they are.
+    pub(super) keep: bool,
 }
 
 /// The monitor a run or an acknowledge is for.
@@ -43,7 +48,7 @@ pub(super) fn write(alerts: Vec<Value>) -> Vec<u8> {
 }
 
 fn opened(subject: &Subject<'_>, t: &Outcome<'_>, now: i64, execution: &str) -> Value {
-    json!({
+    let mut alert = json!({
         "id": new_id().unwrap_or_default(),
         "version": 1,
         "monitor_id": subject.id,
@@ -67,7 +72,20 @@ fn opened(subject: &Subject<'_>, t: &Outcome<'_>, now: i64, execution: &str) -> 
         "last_notification_time": now,
         "end_time": null,
         "acknowledged_time": null,
-    })
+    });
+    if let Some((_, content)) = &t.bucket {
+        alert["agg_alert_content"] = content.clone();
+    }
+    alert
+}
+
+/// Whether `alert` is the one `t` is about: its trigger, and its bucket when
+/// the trigger is a bucket-level one.
+fn is_for(alert: &Value, t: &Outcome<'_>) -> bool {
+    alert["trigger_id"] == t.id
+        && t.bucket
+            .as_ref()
+            .is_none_or(|(key, _)| alert["agg_alert_content"]["bucket_keys"][0] == *key)
 }
 
 /// The set after a run, or `None` when the run changes nothing.
@@ -80,8 +98,15 @@ pub(super) fn after_run(
 ) -> Option<Vec<Value>> {
     let mut next = Vec::new();
     let mut changed = false;
-    for t in outcomes {
-        let existing = current.iter().find(|a| a["trigger_id"] == t.id);
+    let mut carried = 0_usize;
+    for t in outcomes.iter().filter(|t| t.keep) {
+        for old in current.iter().filter(|a| a["trigger_id"] == t.id) {
+            next.push(old.clone());
+            carried = carried.saturating_add(1);
+        }
+    }
+    for t in outcomes.iter().filter(|t| !t.keep) {
+        let existing = current.iter().find(|a| is_for(a, t));
         match (existing, t.triggered) {
             (None, true) => {
                 next.push(opened(subject, t, now, execution));
@@ -99,6 +124,7 @@ pub(super) fn after_run(
                 } else {
                     (state, None)
                 };
+                carried = carried.saturating_add(1);
                 if want_state == state && want_error == error {
                     next.push(old.clone());
                 } else {
@@ -112,15 +138,16 @@ pub(super) fn after_run(
                 }
             }
             // A trigger that cleared completes its alert.
-            (Some(_), false) => changed = true,
+            (Some(_), false) => {
+                carried = carried.saturating_add(1);
+                changed = true;
+            }
             (None, false) => {}
         }
     }
-    // An alert of a trigger the monitor no longer has is gone with it.
-    if current
-        .iter()
-        .any(|a| !outcomes.iter().any(|t| a["trigger_id"] == t.id))
-    {
+    // An alert no outcome carries (a trigger the monitor no longer has, or a
+    // bucket that stopped matching) is completed.
+    if carried != current.len() {
         changed = true;
     }
     changed.then_some(next)

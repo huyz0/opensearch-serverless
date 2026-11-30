@@ -206,7 +206,7 @@ fn geojson_fields(p: &mut Parser<'_>) -> Result<(f64, f64), DslError> {
 
 /// `GeoBoundingBox.parseBoundingBox`: `(top, left, bottom, right)`, the
 /// parser on the object's start.
-fn parse_box(p: &mut Parser<'_>) -> Result<(f64, f64, f64, f64), DslError> {
+pub(crate) fn parse_box(p: &mut Parser<'_>) -> Result<(f64, f64, f64, f64), DslError> {
     let nan = f64::NAN;
     let (mut top, mut bottom, mut left, mut right) = (nan, nan, nan, nan);
     let mut envelope: Option<[f64; 4]> = None;

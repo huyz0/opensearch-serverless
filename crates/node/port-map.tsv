@@ -216,6 +216,7 @@ src/boot/config/store_debug.rs	new		`StoreChoice`'s Debug, split out of config.r
 src/search_shard_action/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/ForwardedWorkHandlers.java	the owner's side of handleSearch: refuses a shard it does not hold or a recreated index, answers from its own view while its lease is recent; the Java searches its shard directly
 src/search_shard_action/convert.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
 src/search_shard_action/convert_tests.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
+src/search_shard_action/convert_geo_tests.rs	new		a forwarded geo_distance as the reader's search source
 src/search_shard_action/local.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
 src/search_shard_action/tests.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
 src/lease_age.rs	new		when this node last renewed its own lease, for the handlers that must not answer from a stale one (ADR 0057)
@@ -487,3 +488,9 @@ src/knn_model_blob.rs	new		reads a created k-NN model's blob from its document o
 src/knn_model_blob_tests.rs	new		tests of knn_model_blob.rs
 src/plugins/native_load.rs	new		the native libraries a policy names: read once, judged by hash, loaded from a private copy
 src/ml_route/url_register.rs	new		a local model registered by url: a bounded download task streams the file into chunk blobs and checks its SHA-256
+src/geojson_upload.rs	new		the GeoJSON upload and stats routes of the geospatial plugin
+src/geojson_upload/plan.rs	new		reads an upload and turns its Point features into documents
+src/geojson_upload/plan_tests.rs	new		tests of geojson_upload/plan.rs
+src/index_route/ensure.rs	new		creates a geo_point index when none has the name
+src/knn_model_cache.rs	new		the node's resident k-NN models, charged to the knn_models pool (ADR 0087 decision 3)
+src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs

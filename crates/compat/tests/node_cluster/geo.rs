@@ -131,13 +131,12 @@ fn list_recorded_by_id(fixture: &mut Fixture) {
 }
 
 /// The steps of those indices the node does not serve yet: the grid
-/// aggregations, `stored_fields` on a stored `geo_point`, `copy_to`, a
+/// aggregations, `stored_fields` on a stored `geo_point`, a
 /// mapping read of several indices named together, and `inner_hits` `fields`
 /// and a `_geo_distance` sort under a nested object.
-const NOT_REPLAYED_OPTIONS: [&str; 7] = [
+const NOT_REPLAYED_OPTIONS: [&str; 6] = [
     "geohash_grid",
     "stored_fields",
-    "copy_to",
     "get the created mappings",
     "path: nested fields",
     "path: nested sort",
@@ -145,7 +144,7 @@ const NOT_REPLAYED_OPTIONS: [&str; 7] = [
 ];
 
 /// The indices of the geo point options fixture a node serves so far.
-const OPTION_INDICES: [&str; 19] = [
+const OPTION_INDICES: [&str; 20] = [
     "compat-geo-opt-malformed",
     "compat-geo-opt-z",
     "compat-geo-opt-nullval",
@@ -163,6 +162,7 @@ const OPTION_INDICES: [&str; 19] = [
     "compat-geo-opt-multi-nl",
     "compat-geo-opt-multi-meta",
     "compat-geo-opt-dyn",
+    "compat-geo-opt-dyn-tpl",
     "compat-geo-opt-path",
     "compat-geo-opt-put",
 ];
@@ -273,4 +273,82 @@ fn an_assembled_node_answers_geo_distance_sorts_as_stock_opensearch_did() {
         failed.len(),
         failed.join("\n")
     );
+}
+
+/// The steps of the aggregation fixture that set the index up.
+const AGGS_SETUP: [&str; 2] = ["create compat-geo-aggs", "index the cities"];
+
+/// The geohash grid steps a node does not serve yet: a precision given as a
+/// distance, a `geo_bounds` under a bucket, a grid under a `terms`, and
+/// aggregation `meta`.
+const NOT_REPLAYED_GEOHASH: [&str; 4] = [
+    "geohash_grid precision as a distance",
+    "geohash_grid with a bounds sub-aggregation",
+    "geohash_grid under terms",
+    "geohash_grid with meta",
+];
+
+#[test]
+fn an_assembled_node_serves_the_geohash_grid_as_stock_opensearch_did() {
+    let mut fixture = load_dir(&root().join("compat/geo"))
+        .expect("fixtures load")
+        .into_iter()
+        .find(|(p, _)| p.file_name().is_some_and(|n| n == "aggs-geo.json"))
+        .map(|(_, f)| f)
+        .expect("the aggregation fixture");
+    fixture.steps.retain(|s| {
+        AGGS_SETUP.contains(&s.name.as_str())
+            || (s.name.starts_with("geohash_grid")
+                && !NOT_REPLAYED_GEOHASH.contains(&s.name.as_str()))
+    });
+    list_recorded_by_id(&mut fixture);
+    assert!(fixture.steps.len() > 40, "the setup and the geohash steps");
+    let failed = replay_geo(fixture, false, false, false, true);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// The geotile and geohex grid steps a node does not serve yet: a `geo_bounds`
+/// under a bucket and a grid under a `terms`, as for the geohash grid.
+const NOT_REPLAYED_TILE_HEX: [&str; 4] = [
+    "geotile_grid with a bounds sub-aggregation",
+    "geotile_grid under terms",
+    "geohex_grid with a bounds sub-aggregation",
+    "geohex_grid under terms",
+];
+
+fn replay_grid_steps(prefix: &str) {
+    let mut fixture = load_dir(&root().join("compat/geo"))
+        .expect("fixtures load")
+        .into_iter()
+        .find(|(p, _)| p.file_name().is_some_and(|n| n == "aggs-geo.json"))
+        .map(|(_, f)| f)
+        .expect("the aggregation fixture");
+    fixture.steps.retain(|s| {
+        AGGS_SETUP.contains(&s.name.as_str())
+            || (s.name.starts_with(prefix) && !NOT_REPLAYED_TILE_HEX.contains(&s.name.as_str()))
+    });
+    list_recorded_by_id(&mut fixture);
+    assert!(fixture.steps.len() > 40, "the setup and the {prefix} steps");
+    let failed = replay_geo(fixture, false, false, false, true);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn an_assembled_node_serves_the_geotile_grid_as_stock_opensearch_did() {
+    replay_grid_steps("geotile_grid");
+}
+
+#[test]
+fn an_assembled_node_serves_the_geohex_grid_as_stock_opensearch_did() {
+    replay_grid_steps("geohex_grid");
 }

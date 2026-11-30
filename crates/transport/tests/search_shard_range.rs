@@ -46,6 +46,7 @@ fn request(
         terms: None,
         histogram: None,
         ranges: Some(RangesRequest { ranges, keyed }),
+        geo: None,
         rare: None,
         multi: None,
         wrap_longitude: true,
@@ -93,6 +94,7 @@ fn the_range_builders_are_the_bytes_java_wrote() {
         terms: None,
         histogram: None,
         ranges: None,
+        geo: None,
         rare: None,
         multi: None,
         wrap_longitude: true,
@@ -155,6 +157,7 @@ fn a_range_answer_is_the_bytes_java_wrote() {
     for (keyed, name) in [(false, "response.range"), (true, "response.range_keyed")] {
         let a = RangeAnswer {
             date_range: false,
+            geo_distance: false,
             keyed,
             buckets: vec![
                 bucket("low", NEG, 10.0, 3),
@@ -172,12 +175,14 @@ fn a_range_answer_is_the_bytes_java_wrote() {
     }];
     let a = RangeAnswer {
         date_range: false,
+        geo_distance: false,
         keyed: false,
         buckets: vec![with_subs],
     };
     assert_eq!(written("r", false, a), recorded("response.range_subs"));
     let none = RangeAnswer {
         date_range: false,
+        geo_distance: false,
         keyed: false,
         buckets: Vec::new(),
     };
@@ -194,6 +199,7 @@ fn a_date_range_answer_is_the_bytes_java_wrote() {
     ] {
         let a = RangeAnswer {
             date_range: true,
+            geo_distance: false,
             keyed,
             buckets: vec![
                 bucket("old", NEG, 1000.0, 3),

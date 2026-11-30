@@ -35,6 +35,7 @@ fn sub(name: &str, metric: Metric) -> MetricAgg {
         composite: None,
         significant: None,
         rare: None,
+        geo_grid: None,
         scripted: None,
         script: None,
         wrap_longitude: true,

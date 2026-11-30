@@ -44,3 +44,15 @@ pub fn key_text(index: i64) -> String {
     // ALLOC: one key of 15 bytes per bucket kept.
     format!("{:x}", index as u64)
 }
+
+/// Whether a `geohex_grid` is among the top-level aggregations (a grid under
+/// another bucket aggregation is refused as not served, so none is deeper). Stock does not
+/// answer a size 0 search from the shard's document count, nor say it
+/// `terminated_early`, when one is.
+pub fn in_tree(aggs: &[crate::aggs::metric::MetricAgg]) -> bool {
+    aggs.iter().any(|agg| {
+        agg.geo_grid
+            .as_deref()
+            .is_some_and(|g| g.kind == super::geo_cell::GridKind::Hex)
+    })
+}

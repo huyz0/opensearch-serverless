@@ -5,8 +5,7 @@
 //! Every aggregation type OpenSearch registers but this node does not serve
 //! is refused as not supported yet; a type it does not know fails as it
 //! fails there ("Unknown aggregation type [..]"). Of a metric's keys,
-//! `field` and each metric's own options are served
-//! ([`parse_percentiles_body`] for the two percentile metrics).
+//! `field` and each metric's own options are served.
 
 use crate::aggs::bucket::parse_arms::parse_bucket;
 pub(crate) use crate::aggs::metric::long_value::long_value;
@@ -45,6 +44,38 @@ pub fn parse_aggregations_with_pipelines(
 /// The `meta` of each top-level aggregation that gave one, as `(name, JSON text)`.
 pub type Metas = Vec<(String, String)>;
 
+/// The `meta` found while parsing, and every aggregation name with whether
+/// it gave one: the response looks a `meta` up by name, so a name used
+/// twice must agree.
+#[derive(Default)]
+struct MetaSink {
+    metas: Metas,
+    names: Vec<(String, Option<String>)>,
+}
+
+impl MetaSink {
+    /// Refuses a name that two aggregations give different `meta` (or one
+    /// gives and the other does not).
+    fn check(&self) -> Result<(), DslError> {
+        for (i, (name, meta)) in self.names.iter().enumerate() {
+            if meta.is_some()
+                && self
+                    .names
+                    .iter()
+                    .skip(i.saturating_add(1))
+                    .chain(self.names.iter().take(i))
+                    .any(|(n, m)| n == name && m != meta)
+            {
+                // ALLOC: error path; one message.
+                return Err(DslError::unsupported(&format!(
+                    "a [meta] on [{name}] when another aggregation of that name has a different one"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// [`parse_aggregations_with_pipelines`], and the `meta` the top-level
 /// aggregations gave.
 pub fn parse_aggregations_with_meta(
@@ -52,11 +83,11 @@ pub fn parse_aggregations_with_meta(
 ) -> Result<(Vec<MetricAgg>, Vec<PipelineAgg>, Metas), DslError> {
     // ALLOC: one entry a pipeline aggregation, bounded by the body's recording.
     let mut pipes = Vec::new();
-    // ALLOC: one entry a `meta`, bounded by the body's recording.
-    let mut metas = Vec::new();
-    let aggs = parse_level(p, 0, &mut pipes, &mut metas)?;
+    let mut sink = MetaSink::default();
+    let aggs = parse_level(p, 0, &mut pipes, &mut sink)?;
     pipeline_parse::validate(&aggs, &pipes)?;
-    Ok((aggs, pipes, metas))
+    sink.check()?;
+    Ok((aggs, pipes, sink.metas))
 }
 
 /// The deepest an aggregation holding sub-aggregations may sit (the top level
@@ -79,7 +110,7 @@ fn parse_level(
     p: &mut Parser<'_>,
     level: usize,
     pipes: &mut Vec<PipelineAgg>,
-    metas: &mut Metas,
+    metas: &mut MetaSink,
 ) -> Result<Vec<MetricAgg>, DslError> {
     // ALLOC: one entry an aggregation, bounded by the body's recording.
     let mut aggs: Vec<MetricAgg> = Vec::new();
@@ -124,15 +155,17 @@ fn parse_level(
             ));
         }
         let definition = parse_definition(p, name, level, pipes, metas)?;
-        if definition.meta.is_some() && definition.piped {
+        if definition.meta.is_some() && definition.piped && level > 0 {
             // ALLOC: error path; one message.
             return Err(DslError::unsupported(&format!(
                 "a [meta] on the pipeline aggregation [{name}]"
             )));
         }
+        // ALLOC: one entry an aggregation, bounded by the body's recording.
+        metas.names.push((name.to_owned(), definition.meta.clone()));
         if let Some(meta) = definition.meta.clone() {
             // ALLOC: one entry a `meta`, bounded by the body's recording.
-            metas.push((name.to_owned(), meta));
+            metas.metas.push((name.to_owned(), meta));
         }
         if definition.piped {
             continue;
@@ -240,7 +273,7 @@ fn parse_definition(
     name: &str,
     level: usize,
     pipes: &mut Vec<PipelineAgg>,
-    metas: &mut Metas,
+    metas: &mut MetaSink,
 ) -> Result<Definition, DslError> {
     let mut definition = Definition {
         agg: None,
@@ -282,12 +315,6 @@ fn parse_definition(
         }
         match key {
             "meta" => {
-                if level > 0 {
-                    // ALLOC: error path; one message.
-                    return Err(DslError::unsupported(&format!(
-                        "a [meta] on the sub-aggregation [{name}]"
-                    )));
-                }
                 definition.meta = Some(super::meta::parse_meta(p)?);
             }
             "aggregations" | "aggs" => {
@@ -382,6 +409,7 @@ fn parse_definition(
                     composite: None,
                     significant: None,
                     rare: None,
+                    geo_grid: None,
                     scripted: None,
                     script: None,
                     wrap_longitude: true,

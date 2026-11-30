@@ -13,14 +13,14 @@ use super::{FieldNumbers, Indexer, Meta};
 impl Indexer {
     /// One nested object as the Lucene document `nestedContext` makes: its
     /// fields, `_id` (indexed, not stored, so deleting the root's `_id`
-    /// deletes it) and `_nested_path`.
+    /// deletes it) and `_nested_path`, with its vectors.
     fn child(
         &mut self,
         numbers: &mut dyn FieldNumbers,
         mapping: &Mapping,
         nested: &NestedDocument,
         id: &[u8],
-    ) -> Result<ExplicitDocument, MappingError> {
+    ) -> Result<(ExplicitDocument, Vec<DocumentVector>), MappingError> {
         // ALLOC: one nested document's Lucene fields, bounded by the document's bytes (the HTTP body bound).
         let mut out = Builder::default();
         let n = self.meta(numbers, MetaField::Id)?;
@@ -28,7 +28,7 @@ impl Indexer {
         self.add_fields(numbers, &mut out, mapping, &nested.fields)?;
         let n = self.meta(numbers, MetaField::NestedPath)?;
         out.term(n, nested.path.as_bytes());
-        Ok(out.finish().0)
+        Ok(out.finish())
     }
 
     /// The Lucene documents of `doc` as a block: each nested object's
@@ -52,9 +52,9 @@ impl Indexer {
         // ALLOC: as above.
         let mut vectors = Vec::with_capacity(doc.nested.len().saturating_add(1));
         for nested in &doc.nested {
-            docs.push(self.child(numbers, mapping, nested, &id)?);
-            // ALLOC: an empty list, which holds nothing.
-            vectors.push(Vec::new());
+            let (child, child_vectors) = self.child(numbers, mapping, nested, &id)?;
+            docs.push(child);
+            vectors.push(child_vectors);
         }
         let (root, root_vectors) =
             self.document_with_vectors(numbers, mapping, doc, meta, routing)?;

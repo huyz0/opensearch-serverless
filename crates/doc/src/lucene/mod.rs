@@ -319,13 +319,18 @@ impl Indexer {
             .filter(|(_, v)| self.derived_source && matches!(v, FieldValue::Vector(_)))
             .map(|(name, _)| name.as_str())
             .collect();
+        let nested_fields = if self.derived_source {
+            derived::nested_vector_fields(doc)
+        } else {
+            Vec::new()
+        };
         out.stored(
             n,
-            Stored::Binary(if vector_fields.is_empty() {
+            Stored::Binary(if vector_fields.is_empty() && nested_fields.is_empty() {
                 // ALLOC: the document's source, kept as `_source`; bounded by the HTTP body bound.
                 meta.source.to_vec()
             } else {
-                derived::mask_vectors(meta.source, &vector_fields)?
+                derived::mask_nested_vectors(meta.source, &vector_fields, &nested_fields)?
             }),
         );
         let n = self.meta(numbers, MetaField::Version)?;

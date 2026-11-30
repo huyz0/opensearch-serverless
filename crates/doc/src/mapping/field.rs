@@ -25,6 +25,8 @@ pub struct Leaf {
     pub(super) values: Vec<Value>,
     /// Multi-fields by simple name, sorted.
     pub(super) fields: Vec<(String, Leaf)>,
+    /// The fields a value is copied into (`copy_to`), as full names.
+    pub(super) copy_to: Vec<String>,
 }
 
 impl Leaf {
@@ -45,7 +47,14 @@ impl Leaf {
             values,
             // ALLOC: none until a multi-field is added.
             fields: Vec::new(),
+            // ALLOC: none until a `copy_to` is set.
+            copy_to: Vec::new(),
         }
+    }
+
+    /// The fields a value is copied into, as full names.
+    pub fn copy_to(&self) -> &[String] {
+        &self.copy_to
     }
 
     /// The field's type.
@@ -121,10 +130,8 @@ impl Leaf {
                 continue;
             }
             if key == "copy_to" {
-                // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                return Err(MappingError::unsupported(&format!(
-                    "[copy_to] on field [{name}]"
-                )));
+                leaf.copy_to = super::copy_to::parse(name, value, multi)?;
+                continue;
             }
             let Some(i) = defs.iter().position(|d| d.name == key) else {
                 if DEPRECATED_PARAMS.contains(&key.as_str()) {
@@ -384,6 +391,7 @@ impl Leaf {
             }
             self.write_multi_fields(out);
         }
+        super::copy_to::write(&self.copy_to, out);
         out.push('}');
     }
 

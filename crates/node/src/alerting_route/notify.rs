@@ -108,7 +108,10 @@ pub(super) fn due(
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|t| t.get("query_level_trigger"))
+            .filter_map(|t| {
+                t.get("query_level_trigger")
+                    .or_else(|| t.get("bucket_level_trigger"))
+            })
             .find(|t| t["id"] == alert["trigger_id"]);
         let Some(trigger) = trigger else { continue };
         let mut local = ctx.clone();

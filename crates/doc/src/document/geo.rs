@@ -429,8 +429,7 @@ impl Parser<'_, '_> {
         read
     }
 
-    /// A `geo_point` field's value, read whole from `tok`
-    /// (`parsesArrayValue` is true, so an array is the field's value).
+    /// A `geo_point` field's value, read whole from `tok` (an array is the value).
     pub(super) fn geo_value(
         &mut self,
         leaf: &Leaf,
@@ -444,7 +443,18 @@ impl Parser<'_, '_> {
             )));
         }
         let json = self.reader.read_value(tok)?;
-        if json == Json::Null {
+        self.geo_json(leaf, full, &json)?;
+        self.copy_geo(leaf, full, &json)
+    }
+
+    /// The value, already read.
+    pub(super) fn geo_json(
+        &mut self,
+        leaf: &Leaf,
+        full: &str,
+        json: &Json,
+    ) -> Result<(), MappingError> {
+        if json == &Json::Null {
             if let Some(Value::Geo(lat, lon)) = leaf.get("null_value") {
                 // ALLOC: one value a point of the document.
                 self.out.fields.push((
@@ -459,12 +469,7 @@ impl Parser<'_, '_> {
         }
         let simple = full.rsplit('.').next().unwrap_or(full);
         let ignore_malformed = flag(leaf, "ignore_malformed");
-        match points(
-            simple,
-            &json,
-            flag(leaf, "ignore_z_value"),
-            ignore_malformed,
-        ) {
+        match points(simple, json, flag(leaf, "ignore_z_value"), ignore_malformed) {
             Ok(found) => {
                 for (lat, lon) in found {
                     // ALLOC: one value a point of the document.

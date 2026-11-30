@@ -111,20 +111,23 @@ fn total(c: &[u64]) -> u64 {
     c.iter().sum()
 }
 
+/// The most requests a search window may hold beyond the other cluster's that
+/// no search made: the node's own background work lands in a window by where
+/// its clock stands (the transport secrets re-read every lease TTL, a lease
+/// renewal, a log trim). One window held 3 more plain reads, 2 more writes and
+/// 1 more delete than the other (nightly 46429307512). A search that costs one
+/// more request each adds 24, three times this.
+const BACKGROUND: u64 = 8;
+
 /// A search reads no more blobs from a bucket than from a shard register.
 ///
-/// The ranged reads and the writes are exact: only a search makes them. A
-/// plain read is not: the node re-reads the transport secrets from the store
-/// once every lease TTL (3 s here) on whichever request finds them due, and
-/// the 24 searches take about 150 ms, so a window holds one such read or none
-/// by where its clock stands. The two clusters run side by side with clocks
-/// of their own, so one run saves a read (37 against 38 in CI, either way
-/// round) and the next does not. A search that read one more blob per search
-/// would add 24, so one is the noise and two is the failure.
+/// The ranged reads are exact: only a search makes them. Every other request
+/// may differ by the background allowance, in either direction, since the two
+/// clusters run side by side with clocks of their own.
 fn search_costs_no_more(off: &[u64], on: &[u64]) -> bool {
     let at = |c: &[u64], op: S3Op| c[S3Op::ALL.iter().position(|o| *o == op).expect("op")];
-    let others = |c: &[u64]| total(c) - at(c, S3Op::Get);
-    others(on) <= others(off) && at(on, S3Op::Get) <= at(off, S3Op::Get) + 1
+    let others = |c: &[u64]| total(c) - at(c, S3Op::GetRange);
+    at(on, S3Op::GetRange) <= at(off, S3Op::GetRange) && others(on) <= others(off) + BACKGROUND
 }
 
 #[test]
@@ -185,11 +188,15 @@ fn window(gets: u64, ranged: u64) -> Vec<u64> {
 }
 
 #[test]
-fn a_search_window_may_hold_one_more_secret_read_but_not_two_or_a_ranged_read() {
-    // CI saw 37 plain reads without buckets and 38 with.
+fn a_search_window_may_hold_background_requests_but_not_a_ranged_read_or_one_a_search() {
+    // CI saw 37 plain reads without buckets and 38 with, and once 3 more plain
+    // reads, 2 writes and a delete.
     assert!(search_costs_no_more(&window(37, 24), &window(38, 24)));
     assert!(search_costs_no_more(&window(38, 24), &window(37, 24)));
-    assert!(search_costs_no_more(&window(38, 24), &window(38, 24)));
-    assert!(!search_costs_no_more(&window(37, 24), &window(39, 24)));
+    assert!(search_costs_no_more(&window(38, 24), &window(41, 24)));
+    assert!(search_costs_no_more(&window(38, 24), &window(46, 24)));
+    assert!(!search_costs_no_more(&window(38, 24), &window(47, 24)));
+    // One more plain read for each of the 24 searches.
+    assert!(!search_costs_no_more(&window(38, 24), &window(62, 24)));
     assert!(!search_costs_no_more(&window(38, 24), &window(38, 25)));
 }

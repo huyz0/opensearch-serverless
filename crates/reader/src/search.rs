@@ -283,6 +283,7 @@ pub fn search_with<S: BlobStore + 'static>(
     let (knn, early) = crate::knn::prepare(shard, source.query.as_ref(), &cx)
         .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
         .unzip();
+    let early = early.flatten();
     cx.knn = knn.as_ref();
     let query = match &source.query {
         Some(q) => to_lucene(q, &cx),
@@ -302,8 +303,7 @@ pub fn search_with<S: BlobStore + 'static>(
             format!("explain of {what} is not supported by this node yet"),
         )));
     }
-    let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping, knn.is_some())
-        .map_err(ShardError::bad_request)?;
+    let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping);
     let sort = sort_fields(&source.sort, shard, index, Some(&cx))?;
     crate::search_sort_nested::refuse_after(source)?;
     search_options::check(
@@ -402,7 +402,8 @@ pub fn search_with<S: BlobStore + 'static>(
     // count and says it ended early (a pipeline aggregation alone counts), but only
     // when the query can be counted from the index: no query or a `term`, and no
     // nested mapping, which would wrap the query in a non-nested filter. A shard
-    // with no segment never starts collecting.
+    // with no segment never starts collecting, and one with a `geohex_grid` anywhere
+    // is not answered that way.
     let countable = match &source.query {
         None | Some(crate::dsl::Query::MatchAll { .. }) => !meta.mapping.has_nested(),
         Some(crate::dsl::Query::Term { .. }) => true,
@@ -413,6 +414,7 @@ pub fn search_with<S: BlobStore + 'static>(
         && source.post_filter.is_none()
         && source.min_score.is_none()
         && countable
+        && !crate::aggs::bucket::geo_cell_hex::in_tree(&source.aggs)
         && !segments.is_empty())
     .then_some(true);
     let mut hits = Hits {

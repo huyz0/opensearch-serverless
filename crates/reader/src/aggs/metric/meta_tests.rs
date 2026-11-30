@@ -68,10 +68,46 @@ fn keys_are_listed_in_hash_map_order_and_a_repeated_key_keeps_its_last_value() {
 }
 
 #[test]
-fn a_meta_on_a_sub_aggregation_or_a_pipeline_is_refused() {
+fn a_meta_on_a_sub_aggregation_is_kept_and_written_in_each_bucket() {
+    let s = source(
+        r#"{"aggs":{"a":{"terms":{"field":"k"},"aggs":{"s":{"sum":{"field":"n"},"meta":{"u":1}}}}}}"#,
+    )
+    .expect("parses");
+    assert_eq!(s.metas, [("s".to_owned(), r#"{"u":1}"#.to_owned())]);
+    let names = [("s".to_owned(), Format::Raw)];
+    let values = vec![Value::Sum(2.0)];
+    let mut out = Vec::new();
+    scoped(&s.metas, || {
+        crate::aggs::bucket::sub_values::write_subs(&mut out, &names, Some(&values))
+    })
+    .expect("writes");
+    assert_eq!(
+        String::from_utf8(out).expect("utf8"),
+        r#","s":{"meta":{"u":1},"value":2.0}"#
+    );
+}
+
+#[test]
+fn a_meta_on_a_sibling_pipeline_is_kept() {
+    let s = source(
+        r#"{"aggs":{"a":{"terms":{"field":"k"},"aggs":{"s":{"sum":{"field":"n"}}}},"p":{"max_bucket":{"buckets_path":"a>s"},"meta":{"m":true}}}}"#,
+    )
+    .expect("parses");
+    assert_eq!(s.metas, [("p".to_owned(), r#"{"m":true}"#.to_owned())]);
+}
+
+#[test]
+fn a_meta_on_a_parent_pipeline_is_refused() {
+    let body = r#"{"aggs":{"h":{"histogram":{"field":"n","interval":1},"aggs":{"s":{"sum":{"field":"n"}},"d":{"derivative":{"buckets_path":"s"},"meta":{}}}}}}"#;
+    let reason = source(body).expect_err("refused").into_failure().reason;
+    assert!(reason.contains("[meta]"), "{reason}");
+}
+
+#[test]
+fn a_name_whose_meta_differs_between_aggregations_is_refused() {
     for body in [
-        r#"{"aggs":{"a":{"terms":{"field":"k"},"aggs":{"s":{"sum":{"field":"n"},"meta":{}}}}}}"#,
-        r#"{"aggs":{"a":{"sum":{"field":"n"}},"p":{"max_bucket":{"buckets_path":"a"},"meta":{}}}}"#,
+        r#"{"aggs":{"s":{"sum":{"field":"n"},"meta":{"a":1}},"t":{"terms":{"field":"k"},"aggs":{"s":{"sum":{"field":"n"}}}}}}"#,
+        r#"{"aggs":{"t":{"terms":{"field":"k"},"aggs":{"s":{"sum":{"field":"n"},"meta":{"a":1}}}},"u":{"terms":{"field":"k"},"aggs":{"s":{"sum":{"field":"n"},"meta":{"a":2}}}}}}"#,
     ] {
         let reason = source(body).expect_err("refused").into_failure().reason;
         assert!(reason.contains("[meta]"), "{reason}");

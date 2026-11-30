@@ -223,6 +223,14 @@ exclude_re = [
     # Opening the points a search did not need only reads them (see
     # `Built::has_points` above); the same holds for the log's.
     "crates/reader/src/search_ltr_log.rs:.*replace Plan::has_points -> bool with true",
+    # Whether the `userfaultfd` pager supports a page size is a property of the host
+    # (kernel, permissions), not of the code under test: a test cannot make a
+    # host that has no pager support one, so the answer is not testable here.
+    "crates/reader/src/open_cost.rs:.*replace pager_supports -> bool with true",
+    # `string_chunk` sets the size of the pieces a long string is read in; the
+    # strings parsed are the same at any size, only the buffer a piece needs
+    # differs.
+    "crates/reader/src/dsl/source.rs:.*delete field string_chunk from struct Limits expression in tokenizer",
     # The same for a rescore plan's points.
     "crates/reader/src/search_rescore.rs:.*replace Plan::has_points -> bool with true",
     # A sort over numbers sorts from doc values; the points only decide whether a
