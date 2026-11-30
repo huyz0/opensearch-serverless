@@ -117,6 +117,11 @@ pub(crate) fn value_of(agg: &MetricAgg, state: &MetricState) -> Value {
         Metric::RareTerms => crate::aggs::bucket::rare_collect::unmapped(
             &crate::aggs::bucket::rare_collect::spec_of(agg),
         ),
+        Metric::GeohashGrid | Metric::GeotileGrid | Metric::GeohexGrid => {
+            crate::aggs::bucket::geo_grid_collect::unmapped(
+                &crate::aggs::bucket::geo_grid_collect::spec_of(agg),
+            )
+        }
         // Filled in by the search once the hits are collected.
         // ALLOC: one box a `top_hits`, bounded by the request's.
         Metric::TopHits => Value::TopHits(Box::new(TopHitsResult::empty())),
@@ -345,6 +350,11 @@ pub fn collect<S: BlobStore + 'static>(
             Resolved::Keyword => {
                 nodes.push(keyword_subs::node(agg, shard, &mut ords, &mut queries)?)
             }
+            Resolved::Grid => {
+                let mut made = crate::aggs::bucket::geo_grid_collect::node(agg);
+                with_subs::attach(&mut made, agg, shard, &mut ords, &mut queries)?;
+                nodes.push(made);
+            }
             Resolved::Geo => nodes.push(AggNode::GeoPoints {
                 // ALLOC: one field name an aggregation, bounded by the request's.
                 field: agg.field.clone(),
@@ -430,6 +440,10 @@ pub fn collect<S: BlobStore + 'static>(
             }
             Resolved::Numeric(format) => (format, value_from(agg, results.next())?),
             Resolved::Geo => (Format::Raw, value_from(agg, results.next())?),
+            Resolved::Grid => (
+                Format::Raw,
+                crate::aggs::bucket::geo_grid_collect::value(agg, shard, results.next())?,
+            ),
             Resolved::Queries => (Format::Raw, with_subs::value(agg, shard, results.next())?),
             Resolved::Keyword => (
                 Format::Raw,

@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oss_rest::json::{JsonError, Limits, Location, Token, TokenSink, Tokenizer};
+use oss_rest::json::{Limits, Location, Token, TokenSink, Tokenizer};
 
 use crate::dsl::tokens::{Kind, Parser, Recorder};
 
@@ -109,30 +109,11 @@ pub struct Mapping {
     copy_targets: BTreeSet<String>,
     /// The full paths of the object fields (those with sub-fields and no type), nested ones included.
     objects: BTreeSet<String>,
+    /// The model each `knn_vector` field names (`model_id`), by full field name.
+    models: BTreeMap<String, String>,
 }
 
-/// Why a mapping could not be read.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MappingError(pub String);
-
-impl std::fmt::Display for MappingError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "mapping: {}", self.0)
-    }
-}
-
-impl From<JsonError> for MappingError {
-    fn from(e: JsonError) -> Self {
-        // ALLOC: error path; one message.
-        MappingError(e.to_string())
-    }
-}
-
-impl From<crate::dsl::DslError> for MappingError {
-    fn from(e: crate::dsl::DslError) -> Self {
-        MappingError(e.into_failure().reason)
-    }
-}
+pub use crate::mapping_error::MappingError;
 
 /// Collects a JSON string's decoded pieces.
 struct Unescape {
@@ -211,6 +192,11 @@ impl Mapping {
     /// The field named `name`.
     pub fn get(&self, name: &str) -> Option<&Field> {
         self.fields.get(name)
+    }
+
+    /// The model the `knn_vector` field `name` names, when it names one.
+    pub fn model_of(&self, name: &str) -> Option<&str> {
+        self.models.get(name).map(String::as_str)
     }
 
     /// Whether `path` is an object field, `nested` or not.
@@ -333,6 +319,7 @@ impl Mapping {
         let mut scaling = None;
         let mut space = None;
         let mut engine = None;
+        let mut model = None;
         let (mut analyzer, mut search, mut quote) = (None, None, None);
         while let Some(Kind::FieldName) = p.next_token() {
             let key = p.text();
@@ -345,6 +332,7 @@ impl Mapping {
                 "dimension" => dimension = text.parse::<u32>().ok(),
                 "scaling_factor" => scaling = text.parse::<f64>().ok(),
                 "space_type" => space = Some(text),
+                "model_id" => model = Some(text),
                 "method" if p.current_token() == Some(Kind::StartObject) => {
                     while let Some(Kind::FieldName) = p.next_token() {
                         let inner = p.text();
@@ -467,6 +455,11 @@ impl Mapping {
             // ALLOC: error path; one message.
             return Err(MappingError(format!("more than [{MAX_FIELDS}] fields")));
         }
+        let model = model.filter(|_| is_knn);
+        if let Some(id) = model {
+            // ALLOC: one entry a model-mapped field, at most MAX_FIELDS.
+            self.models.insert(name.to_owned(), id.to_owned());
+        }
         self.fields.insert(
             // ALLOC: one name a field, at most MAX_FIELDS.
             name.to_owned(),
@@ -481,9 +474,13 @@ impl Mapping {
                     parent: multi_of.map(str::to_owned),
                     ..fetch
                 },
+                // A model-mapped field holds no dimension: the model does.
                 knn: dimension
+                    .or(model.map(|_| 0))
                     .filter(|_| is_knn)
-                    .map(|dimension| KnnField::named(dimension, space, engine)),
+                    .map(|dimension| {
+                        KnnField::named(dimension, space, model.map_or(engine, |_| Some("faiss")))
+                    }),
             },
         );
         Ok(())

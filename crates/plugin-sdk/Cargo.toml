@@ -1,0 +1,15 @@
+[package]
+name = "oss-plugin-sdk"
+description = "opensearch-serverless: what a native plugin library links to speak the C ABI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+oss-ext = { workspace = true }
+
+[lints]
+workspace = true

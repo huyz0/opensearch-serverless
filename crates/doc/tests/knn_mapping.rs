@@ -6,6 +6,7 @@ use oss_doc::mapping::{Mapping, MappingError, ParseOptions};
 
 const ON: ParseOptions = ParseOptions {
     knn: Some(true),
+    knn_models: false,
     nested: false,
     geo: false,
 };

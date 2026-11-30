@@ -9,6 +9,7 @@
 
 pub mod aggs;
 mod aggs_answer;
+pub mod aggs_geo;
 pub mod aggs_histogram;
 mod aggs_kind;
 pub mod aggs_multi;
@@ -22,6 +23,7 @@ mod response;
 mod write;
 
 pub use aggs::{AggAnswer, AggKind, AggRequest, AggValue};
+pub use aggs_geo::GeoDistanceRequest;
 pub use aggs_histogram::{DateHistogramAnswer, DateHistogramRequest, IntervalType, RoundingWire};
 pub use aggs_multi::{MultiAnswer, MultiRequest, MultiTerm};
 pub use aggs_percentiles::PercentilesRequest;

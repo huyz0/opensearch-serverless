@@ -1,0 +1,18 @@
+[package]
+name = "oss-plugin-sdk-echo"
+description = "opensearch-serverless: a native plugin library written with the SDK, for the loader's tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+oss-plugin-sdk = { workspace = true }
+
+[lints]
+workspace = true

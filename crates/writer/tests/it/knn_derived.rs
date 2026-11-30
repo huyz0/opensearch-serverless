@@ -233,3 +233,52 @@ fn a_shard_not_opened_as_derived_keeps_the_vector_in_the_source() {
     let got = shard.get("1", true).expect("get").expect("found");
     assert_eq!(got.source, br#"{"v":[1,2,3],"k":"a"}"#);
 }
+
+// docs/specs/knn-nested AC-2, AC-4: nested vectors are masked in the root's
+// `_source`, listed as nested derived fields, and read back from the children.
+#[test]
+fn a_nested_vector_is_masked_listed_and_read_back_from_its_child() {
+    let mapping = Mapping::parse_with(
+        br#"{"properties":{"v":{"type":"knn_vector","dimension":2,"method":{"name":"hnsw","engine":"lucene"}},"items":{"type":"nested","properties":{"n":{"type":"integer"},"w":{"type":"knn_vector","dimension":2,"method":{"name":"hnsw","engine":"lucene"}}}}}}"#,
+        ParseOptions {
+            knn: Some(true),
+            nested: true,
+            ..ParseOptions::default()
+        },
+    )
+    .expect("mapping");
+    let dir = ByteBuffersDirectory::new();
+    let (writer, derived) = open_writer(&dir, &mapping).expect("writer");
+    assert!(derived);
+    let mut shard = Shard::new(&dir, writer, mapping, 1, Box::new(|| 0))
+        .expect("shard")
+        .with_derived_source(derived);
+    let go = |s: &mut Shard<'_>, id: &str, body: &str| {
+        s.index(id, body.as_bytes(), false, &Expect::default())
+            .expect("index");
+    };
+    // Nested vectors only; a root vector only; both.
+    go(
+        &mut shard,
+        "a",
+        r#"{"items":[{"n":0,"w":[1,0]},{"n":1,"w":[0,1]}]}"#,
+    );
+    go(&mut shard, "b", r#"{"v":[5,6]}"#);
+    go(&mut shard, "c", r#"{"v":[7,8],"items":[{"w":[2,2]}]}"#);
+    shard.refresh().expect("refresh");
+    let reader = DirectoryReader::open(&dir).expect("open");
+    let segment = &reader.segment_readers()[0];
+    // Blocks: a = docs 0,1 + root 2; b = root 3; c = child 4 + root 5.
+    let (raw, read) = sources(segment, 2);
+    assert_eq!(raw, r#"{"items":[{"n":0,"w":1},{"n":1,"w":1}]}"#);
+    assert_eq!(
+        read,
+        r#"{"items":[{"n":0,"w":[1.0,0.0]},{"n":1,"w":[0.0,1.0]}]}"#
+    );
+    let (raw, read) = sources(segment, 3);
+    assert_eq!(raw, r#"{"v":1}"#);
+    assert_eq!(read, r#"{"v":[5.0,6.0]}"#);
+    let (raw, read) = sources(segment, 5);
+    assert_eq!(raw, r#"{"v":1,"items":[{"w":1}]}"#);
+    assert_eq!(read, r#"{"v":[7.0,8.0],"items":[{"w":[2.0,2.0]}]}"#);
+}

@@ -22,10 +22,15 @@ pub mod filters_collect;
 pub mod filters_parse;
 pub mod filters_render;
 pub mod fixed_subs;
+pub mod geo_cell;
+pub mod geo_cell_geohash;
 pub mod geo_cell_hex;
 pub mod geo_cell_tile;
 pub mod geo_distance;
 pub mod geo_distance_values;
+pub mod geo_grid;
+pub mod geo_grid_collect;
+pub mod geo_grid_parse;
 pub mod histogram;
 pub mod histogram_collect;
 pub mod histogram_parse;
@@ -151,6 +156,8 @@ mod keyword_terms_tests;
 
 #[cfg(test)]
 mod geo_distance_tests;
+#[cfg(test)]
+mod geo_grid_tests;
 #[cfg(test)]
 mod missing_collect_tests;
 #[cfg(test)]

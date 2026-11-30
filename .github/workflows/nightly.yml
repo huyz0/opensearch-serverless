@@ -92,13 +92,14 @@ jobs:
 
   # The workspace has about 35,000 mutants, far more than one night's lanes
   # can test. Each night eight lanes, four running at a time, each take one
-  # of 160 slices, rotating by day of the year, so every mutant is tested once
-  # every twenty nights. A slice is about 220 mutants, what one lane tests in
-  # its 2 h on average. Round-robin sharding deals the mutants out one by one,
-  # so every slice mixes cheap and costly crates; consecutive ranges made
-  # some lanes test 24 mutants and others 400. Seven nights would take about
-  # 22 lanes, three times the runner hours. A slice that runs out of time
-  # still fails on a missed mutant it already found.
+  # of 336 slices, rotating by day of the year, so every mutant is tested once
+  # every 42 nights. A slice is about 105 mutants: a lane tested 118 to 126 in
+  # its 2 h on the night of the 160-slice split (228 a slice, the first half
+  # tested and the second half never, every night). Round-robin sharding deals
+  # the mutants out one by one, so every slice mixes cheap and costly crates.
+  # A 7-night cycle would take about 40 lanes, five times the runner hours.
+  # A slice that runs out of time still fails on a missed mutant it already
+  # found.
   mutants:
     runs-on: ubuntu-24.04
     strategy:
@@ -129,10 +130,10 @@ jobs:
           # A mutant that allocates without stopping fails its own test.
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/scripts/memcap-runner.sh
         run: |
-          slice=$(( (10#$(date -u +%j) * 8 + LANE) % 160 ))
-          echo "mutants: slice $slice/160"
+          slice=$(( (10#$(date -u +%j) * 8 + LANE) % 336 ))
+          echo "mutants: slice $slice/336"
           set +e
-          MUTANTS_IN_PLACE=1 MUTANTS_BASELINE=run timeout 120m scripts/mutants.sh --all --sharding round-robin --shard "$slice/160" 2>&1 | tee "$RUNNER_TEMP/mutants.log"
+          MUTANTS_IN_PLACE=1 MUTANTS_BASELINE=run timeout 120m scripts/mutants.sh --all --sharding round-robin --shard "$slice/336" 2>&1 | tee "$RUNNER_TEMP/mutants.log"
           rc=${PIPESTATUS[0]}
           set -e
           if [ "$rc" -eq 124 ]; then

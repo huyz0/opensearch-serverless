@@ -186,4 +186,23 @@ fn filter_query_narrows_a_query_and_a_search_with_none() {
     };
     assert_eq!((b.must.len(), b.filter.len()), (0, 1));
     assert!(b.adjust_pure_negative);
+    assert_eq!(b.boost, 1.0, "the wrapper does not change a score's scale");
+}
+
+#[test]
+fn a_factor_of_one_is_allowed_and_a_string_factor_is_read_as_a_number() {
+    let one = compile(r#"{"request_processors":[{"oversample":{"sample_factor":1.0}}]}"#)
+        .expect("one is the smallest factor");
+    let mut s = source(r#"{"size":3}"#);
+    one.apply(&mut s).expect("runs");
+    assert_eq!(s.size, 3);
+    let text = compile(r#"{"request_processors":[{"oversample":{"sample_factor":"2"}}]}"#)
+        .expect("a string that holds a number");
+    let mut s = source(r#"{"size":3}"#);
+    text.apply(&mut s).expect("runs");
+    assert_eq!(s.size, 6);
+    assert!(
+        invalid(r#"{"request_processors":[{"oversample":{"sample_factor":"many"}}]}"#)
+            .contains("sample_factor")
+    );
 }

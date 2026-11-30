@@ -233,6 +233,7 @@ src/aggs/bucket/keyword_partition_tests.rs	new		tests of a partition-based inclu
 src/dsl/sort_geo.rs	port	server/src/main/java/org/opensearch/search/sort/GeoDistanceSortBuilder.java	the _geo_distance sort key: origins in every point form, unit, order, mode, distance_type, validation_method, ignore_unmapped (fromXContent)
 src/dsl/sort_geo_tests.rs	new		tests of sort_geo.rs
 src/dsl/sort_script_tests.rs	new		tests of the _script sort in sort.rs
+src/dsl/parse_gaps_tests.rs	new		tests of pit, range and source-key parser branches
 src/search_sort_geo.rs	port	server/src/main/java/org/opensearch/search/sort/GeoDistanceSortBuilder.java	the sort key as the engine's OpenSearchGeoDistanceSort comparator, with the origin validation (build, localPoints)
 src/dsl/queries/geo_bounding_box.rs	port	server/src/main/java/org/opensearch/index/query/GeoBoundingBoxQueryBuilder.java	the geo_bounding_box query: corner forms, WKT envelope, geohash cell corners, validation, and the rectangle query on a point field (GeoBoundingBox.parseBoundingBox is folded in)
 src/dsl/queries/geo_bounding_wkt.rs	port	server/src/main/java/org/opensearch/common/geo/parsers/GeoWKTParser.java	parseBoundingBox: the BBOX text a box may be given as, and the refusal of another geometry
@@ -383,6 +384,7 @@ src/fetch/source_values.rs	new		the values of a _source path for the fields API,
 src/response_tests.rs	new		tests of the response writer; compiled only under cfg(test)
 src/dsl/queries/knn/options.rs	new		the knn query's method_parameters and rescore, parsed to the answers the stock 3.10.0 node recorded (fixtures/compat/knn-options)
 src/knn/options_tests.rs	new		tests of knn method_parameters, rescore and expand_nested_docs over a real shard
+src/knn/nested.rs	new		a knn query over a nested field: the best child of each parent and the parent-level filter, as the stock 3.10.0 node recorded (fixtures/compat/knn-options/knn-lucene-nested.json)
 src/aggs/bucket/geo_cell_tile.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/GeoTileUtils.java@3.10.0	GeoTileUtils.longEncode, getXTile, getYTile and stringEncode: the tile of a point, packed and as zoom/x/y
 src/aggs/bucket/geo_cell_hex.rs	new		the H3 cell of a point through the h3o crate, key as Long.toHexString; the Java H3 port is not in the pinned checkout, the recorded keys are the oracle
 src/aggs/bucket/geo_cell_tests.rs	new		tests of the tile and hex cells against the recorded stock grids
@@ -394,3 +396,14 @@ src/aggs/metric/parse_body.rs	port	server/src/main/java/org/opensearch/search/ag
 src/aggs/bucket/geo_distance.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/GeoDistanceAggregationBuilder.java@3.10.0	the ObjectParser (field, missing, origin and aliases, unit, distance_type, keyed, ranges) and its build checks
 src/aggs/bucket/geo_distance_values.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/GeoDistanceAggregationBuilder.java@3.10.0	DistanceSource: the distances the range counts, as the engine sort computes them
 src/aggs/bucket/geo_distance_tests.rs	new		tests of geo_distance
+src/dsl/queries/script_score_query.rs	new		the script_score query and the k-NN plugin knn_score script, as the stock 3.10.0 node recorded it (fixtures/compat/knn-options)
+src/dsl/queries/script_score_query_tests.rs	new		tests of the script_score query parser
+src/aggs/bucket/geo_cell.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/geogrid/GeoGridAggregationBuilder.java	the grid kinds and the cell of a point
+src/aggs/bucket/geo_cell_geohash.rs	port	server/src/main/java/org/opensearch/common/geo/GeoUtils.java	the geohash cell of a point and its key text
+src/aggs/bucket/geo_grid.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/geogrid/InternalGeoGrid.java	grid spec, ordering, reduce and writing
+src/aggs/bucket/geo_grid_collect.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/geogrid/GeoGridAggregator.java	the engine node and the shard result of a grid
+src/aggs/bucket/geo_grid_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/geogrid/GeoGridAggregationBuilder.java	the grid body parser
+src/aggs/bucket/geo_grid_tests.rs	new		tests of the grid
+src/knn/model_tests.rs	new		tests of a knn query over a model-mapped field
+src/mapping_error.rs	new		the reader mapping's error, split out of mapping.rs
+src/knn/model.rs	new		a knn query over a field that names a trained model (ADR 0087)

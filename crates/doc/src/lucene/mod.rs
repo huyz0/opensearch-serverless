@@ -15,6 +15,8 @@ mod encode;
 pub(crate) mod fields;
 pub(crate) mod invert;
 mod metered;
+mod model;
+mod numbers;
 mod parts;
 
 use std::collections::HashMap;
@@ -23,11 +25,9 @@ use std::sync::atomic::AtomicU64;
 
 use lucene_analysis::Analyzer;
 use lucene_codecs::field_infos::FieldInfo;
-use lucene_codecs::per_field_knn_vectors::KnnVectorsFormat;
 use lucene_codecs::stored_fields::{FieldValue as Stored, StoredField};
-use lucene_index::index_writer::{
-    DocumentVector, Error as EngineError, ExplicitDocument, IndexWriter,
-};
+use lucene_index::index_writer::{DocumentVector, ExplicitDocument};
+use lucene_ivf::SharedModel;
 use oss_ext::analyzer::Analyze;
 
 use crate::document::{FieldValue, ParsedDocument, hash_order};
@@ -37,47 +37,10 @@ use builder::Builder;
 use encode::{encode_id, int_point, long_point};
 pub(crate) use fields::{MetaField, Shape, Spec};
 use metered::Metered;
+pub use model::ModelLookup;
+pub use numbers::FieldNumbers;
 use parts::leaf;
 pub use parts::{Meta, uid};
-
-/// Where a field's number comes from: the engine's field numbers, which
-/// hold for every segment of an index writer and refuse a field whose
-/// schema changes (`FieldInfos.FieldNumbers.addOrGet` and
-/// `verifySameSchema`).
-pub trait FieldNumbers {
-    /// The number of the field `info` describes, registering it on first
-    /// sight; `info.number` is ignored.
-    ///
-    /// # Errors
-    ///
-    /// The engine's message when the field's schema differs from the one
-    /// it was registered with.
-    fn number(&mut self, info: FieldInfo) -> Result<i32, String>;
-
-    /// Routes the vector field `name` to an HNSW graph of `m` connections a
-    /// node and `beam_width`, as `PerFieldKnnVectorsFormat` does.
-    fn vector_graph(&mut self, _name: &str, _m: i32, _beam_width: i32) {}
-}
-
-impl FieldNumbers for IndexWriter<'_> {
-    fn number(&mut self, info: FieldInfo) -> Result<i32, String> {
-        self.register_field(info).map_err(|e| match e {
-            EngineError::Explicit(message) => message,
-            // ALLOC: error path; one message.
-            other => other.to_string(),
-        })
-    }
-
-    fn vector_graph(&mut self, name: &str, m: i32, beam_width: i32) {
-        self.set_knn_vectors_format_for_field(
-            name,
-            KnnVectorsFormat::Hnsw {
-                max_conn: m,
-                beam_width,
-            },
-        );
-    }
-}
 
 /// A field the engine has numbered and the spec it was registered with.
 #[derive(Clone, Copy, Debug)]
@@ -97,6 +60,8 @@ pub struct Indexer {
     derived_source: bool,
     /// The pinned analyzers of this index by the name a mapping gives them.
     modules: HashMap<String, Arc<dyn Analyze>>,
+    /// Where a field's `model_id` becomes a model, when the node serves them.
+    pub(super) models: Option<Arc<dyn ModelLookup>>,
 }
 
 impl Default for Indexer {
@@ -116,7 +81,15 @@ impl Indexer {
             derived_source: false,
             // ALLOC: one entry a pin, at most four.
             modules: HashMap::new(),
+            models: None,
         }
+    }
+
+    /// Resolves each `model_id` a mapping names through `models`.
+    #[must_use]
+    pub fn with_models(mut self, models: Arc<dyn ModelLookup>) -> Self {
+        self.models = Some(models);
+        self
     }
 
     /// Analyzes a field whose mapping names `name` with `analyzer`, the
@@ -166,6 +139,18 @@ impl Indexer {
         spec: Option<Spec>,
         meta: Option<MetaField>,
     ) -> Result<i32, MappingError> {
+        self.slot_with(numbers, name, spec, meta, None)
+    }
+
+    /// As [`Indexer::slot`], with the shared model of a model-mapped field.
+    fn slot_with(
+        &mut self,
+        numbers: &mut dyn FieldNumbers,
+        name: &str,
+        spec: Option<Spec>,
+        meta: Option<MetaField>,
+        model: Option<&Arc<SharedModel>>,
+    ) -> Result<i32, MappingError> {
         if let Some(s) = self.slots.get(name)
             && s.spec == spec
         {
@@ -180,7 +165,17 @@ impl Indexer {
             .number(info)
             .map_err(|message| MappingError::illegal_argument(&message))?;
         if let Some(v) = spec.and_then(|s| s.vector) {
-            numbers.vector_graph(name, v.m, v.beam_width);
+            match (v.model, model) {
+                (Some(m), Some(shared)) => numbers
+                    .vector_model(name, shared, m.quantizer)
+                    .map_err(|message| MappingError::illegal_argument(&message))?,
+                (Some(_), None) => {
+                    return Err(MappingError::illegal_state(&format!(
+                        "no model for field [{name}]"
+                    )));
+                }
+                (None, _) => numbers.vector_graph(name, v.m, v.beam_width),
+            }
         }
         // ALLOC: one entry a new field, bounded as `slots`.
         self.slots.insert(name.to_owned(), Slot { number, spec });
@@ -324,13 +319,18 @@ impl Indexer {
             .filter(|(_, v)| self.derived_source && matches!(v, FieldValue::Vector(_)))
             .map(|(name, _)| name.as_str())
             .collect();
+        let nested_fields = if self.derived_source {
+            derived::nested_vector_fields(doc)
+        } else {
+            Vec::new()
+        };
         out.stored(
             n,
-            Stored::Binary(if vector_fields.is_empty() {
+            Stored::Binary(if vector_fields.is_empty() && nested_fields.is_empty() {
                 // ALLOC: the document's source, kept as `_source`; bounded by the HTTP body bound.
                 meta.source.to_vec()
             } else {
-                derived::mask_vectors(meta.source, &vector_fields)?
+                derived::mask_nested_vectors(meta.source, &vector_fields, &nested_fields)?
             }),
         );
         let n = self.meta(numbers, MetaField::Version)?;
@@ -371,11 +371,12 @@ impl Indexer {
                 // ALLOC: error path; one message.
                 MappingError::illegal_state(&format!("no mapper for field [{name}]"))
             })?;
-            let spec = Spec::of(leaf);
+            let mut spec = Spec::of(leaf);
+            let model = self.model_of(leaf, value, &mut spec)?;
             if !spec.adds_anything() {
                 continue;
             }
-            let number = self.slot(numbers, name, Some(spec), None)?;
+            let number = self.slot_with(numbers, name, Some(spec), None, model.as_ref())?;
             let module = leaf
                 .get("analyzer")
                 .and_then(Value::text)

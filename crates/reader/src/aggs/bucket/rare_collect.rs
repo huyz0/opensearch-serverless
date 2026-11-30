@@ -68,6 +68,7 @@ pub fn node<S: BlobStore + 'static>(
             missing_term: None,
             missing: None,
             text: None,
+            cells: None,
             // ALLOC: empty; sub-aggregations are refused.
             subs: Vec::new(),
         });
@@ -89,6 +90,7 @@ pub fn node<S: BlobStore + 'static>(
         missing_term: None,
         missing: None,
         text: None,
+        cells: None,
         // ALLOC: empty; sub-aggregations are refused.
         subs: Vec::new(),
     })

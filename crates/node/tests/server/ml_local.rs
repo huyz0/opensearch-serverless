@@ -177,11 +177,20 @@ fn fixture(name: &str) -> Vec<u8> {
 
 /// Registers the tiny BERT model file as three chunks.
 fn embedding_model(r: &Rig) -> (String, usize) {
-    let zip = fixture("tiny-bert.zip");
-    let body = json!({"name": "m", "function_name": "TEXT_EMBEDDING", "total_chunks": 3,
-                      "model_format": "ONNX", "version": "1",
-                      "model_config": {"model_type": "bert", "embedding_dimension": 32,
-                                       "pooling_mode": "MEAN", "normalize_result": true}});
+    registered(
+        r,
+        "TEXT_EMBEDDING",
+        "tiny-bert.zip",
+        json!({"model_type": "bert", "embedding_dimension": 32,
+               "pooling_mode": "MEAN", "normalize_result": true}),
+    )
+}
+
+/// Registers the model file `zip` as three chunks and returns its id and size.
+fn registered(r: &Rig, function: &str, zip: &str, config: Value) -> (String, usize) {
+    let zip = fixture(zip);
+    let body = json!({"name": "m", "function_name": function, "total_chunks": 3,
+                      "model_format": "ONNX", "version": "1", "model_config": config});
     let out = json_of(&send(r, "models/meta", body.to_string().as_bytes()));
     let id = out["model_id"].as_str().unwrap().to_owned();
     let third = zip.len() / 3;
@@ -302,4 +311,87 @@ fn deleting_a_model_deletes_its_chunks_without_a_list() {
     assert_eq!(del.status, 200, "{}", del.text());
     assert!(!head(&r));
     assert_eq!(r.store.meter().count(S3Op::List), 0);
+}
+
+fn closeness(g: &Value, w: &Value) {
+    let (g, w) = (g.as_f64().unwrap(), w.as_f64().unwrap());
+    assert!((g - w).abs() <= 2e-5 * w.abs().max(1.0), "{g} against {w}");
+}
+
+fn more() -> Value {
+    serde_json::from_slice(&fixture("expected-more.json")).unwrap()
+}
+
+#[test]
+fn a_deployed_sparse_model_answers_by_token_and_by_id_as_stock_does() {
+    let Some(lib) = runtime() else { return };
+    let r = with(4 << 20, 8, Some(lib));
+    let (id, _) = registered(&r, "SPARSE_ENCODING", "tiny-sparse.zip", json!({}));
+    json_of(&deploy(&r, &id));
+    let want = more();
+    for (format, key) in [("WORD", "WORD"), ("TOKEN_ID", "TOKEN_ID")] {
+        let body = json!({"text_docs": [want["texts"][0]],
+                          "parameters": {"sparse_embedding_format": key}});
+        let out = json_of(&send(
+            &r,
+            &format!("models/{id}/_predict"),
+            body.to_string().as_bytes(),
+        ));
+        let got = &out["inference_results"][0]["output"][0]["dataAsMap"]["response"][0];
+        let expected = &want["sparse"][format][0][0]["dataAsMap"]["response"][0];
+        assert_eq!(
+            got.as_object().unwrap().len(),
+            expected.as_object().unwrap().len()
+        );
+        for (k, v) in expected.as_object().unwrap() {
+            closeness(&got[k], v);
+        }
+    }
+    let bad = json!({"text_docs": ["x"], "parameters": {"sparse_embedding_format": "SIDEWAYS"}});
+    assert_eq!(
+        send(
+            &r,
+            &format!("models/{id}/_predict"),
+            bad.to_string().as_bytes()
+        )
+        .status,
+        400
+    );
+}
+
+#[test]
+fn a_deployed_cross_encoder_scores_each_document_against_the_query() {
+    let Some(lib) = runtime() else { return };
+    let r = with(4 << 20, 8, Some(lib));
+    let (id, _) = registered(&r, "TEXT_SIMILARITY", "tiny-cross-encoder.zip", json!({}));
+    json_of(&deploy(&r, &id));
+    let want = more();
+    let body = json!({"query_text": want["similarity"]["query"],
+                      "text_docs": [want["texts"][0], want["texts"][2]]});
+    let out = json_of(&send(
+        &r,
+        &format!("models/{id}/_predict"),
+        body.to_string().as_bytes(),
+    ));
+    let results = out["inference_results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    for (res, i) in results.iter().zip([0usize, 2]) {
+        let o = &res["output"][0];
+        assert_eq!(o["name"], "similarity");
+        assert_eq!(o["shape"], json!([1]));
+        closeness(
+            &o["data"][0],
+            &want["similarity"]["outputs"][i][0]["data"][0],
+        );
+    }
+    let no_query = json!({"text_docs": ["x"]});
+    assert_eq!(
+        send(
+            &r,
+            &format!("models/{id}/_predict"),
+            no_query.to_string().as_bytes()
+        )
+        .status,
+        400
+    );
 }

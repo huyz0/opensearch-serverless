@@ -11,7 +11,7 @@ use super::lookup::{contains_disabled, get_mapper};
 use super::preview::preview;
 use super::reader::{Reader, Tok};
 use super::values::{Taken, take};
-use super::{NestedDocument, ParsedDocument, dynamic_object, split_path};
+use super::{ParsedDocument, dynamic_object, split_path};
 
 /// `index.mapping.depth.limit`'s default, for objects and for arrays.
 const DEPTH_LIMIT: usize = 20;
@@ -29,9 +29,6 @@ const METADATA_FIELDS: [&str; 10] = [
     "_ignored",
     "_nested_path",
 ];
-
-/// `index.mapping.nested_objects.limit`'s default.
-const NESTED_OBJECTS_LIMIT: usize = 10_000;
 
 /// The metadata field a document may set: `DocCountFieldMapper`.
 const DOC_COUNT: &str = "_doc_count";
@@ -152,7 +149,7 @@ impl<'m, 'a> Parser<'m, 'a> {
     }
 
     /// `innerParseObject`, after its `{`.
-    fn inner_object(&mut self, scope: Scope<'m>) -> Result<(), MappingError> {
+    pub(super) fn inner_object(&mut self, scope: Scope<'m>) -> Result<(), MappingError> {
         self.depth = self.depth.saturating_add(1);
         if self.depth > DEPTH_LIMIT {
             // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
@@ -225,6 +222,11 @@ impl<'m, 'a> Parser<'m, 'a> {
         }
         let name = parts.last().copied().unwrap_or(key);
         let (added, parent) = self.dynamic_parent(scope, parts)?;
+        if let Some(leaf) = self.object_template(parent, name)? {
+            self.templated_value(name, &leaf, Tok::BeginObject)?;
+            self.pop(added);
+            return Ok(());
+        }
         match parent.dynamic {
             Dynamic::Strict | Dynamic::StrictAllowTemplates => {
                 return Err(MappingError::strict_dynamic_as(
@@ -251,17 +253,6 @@ impl<'m, 'a> Parser<'m, 'a> {
         }
         self.pop(added);
         Ok(())
-    }
-
-    /// The scope's full path with the `added` segments `dynamic_parent`
-    /// pushed taken off: `mapper.fullPath()` of the object being read.
-    fn full_before(&self, scope: Scope<'_>, added: usize) -> String {
-        if scope.root {
-            // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
-            return "_doc".to_owned();
-        }
-        let keep = self.path.len().saturating_sub(added);
-        self.path.get(..keep).unwrap_or_default().join(".")
     }
 
     /// `parseObjectOrField` for a mapper found in the mapping.
@@ -306,27 +297,23 @@ impl<'m, 'a> Parser<'m, 'a> {
         }
     }
 
-    /// A nested object after its `{`: its fields leave the document's and
-    /// become a document of their own (`nestedContext`, `addDoc`).
-    fn nested_object(&mut self, scope: Scope<'m>) -> Result<(), MappingError> {
-        let start = self.out.fields.len();
-        self.inner_object(scope)?;
-        if self.out.nested.len() >= NESTED_OBJECTS_LIMIT {
-            return Err(MappingError::mapper_parsing(&format!(
-                "The number of nested documents has exceeded the allowed limit of [{NESTED_OBJECTS_LIMIT}]. This limit can be set by changing the [index.mapping.nested_objects.limit] index level setting."
-            )));
-        }
-        // ALLOC: one entry a nested object, at most the nested objects limit; its fields are moved, not copied.
-        self.out.nested.push(NestedDocument {
-            path: self.path_text(),
-            fields: self.out.fields.split_off(start),
-        });
-        Ok(())
-    }
-
     /// `FieldMapper.parse`: the value, the Java's wrapping of a failure,
     /// `ignore_malformed`, and the multi-fields.
     pub(super) fn parse_field(
+        &mut self,
+        leaf: &Leaf,
+        full: &str,
+        tok: Tok,
+    ) -> Result<(), MappingError> {
+        if leaf.copy_to().is_empty() {
+            self.index_field(leaf, full, tok)
+        } else {
+            self.parse_copying(leaf, full, tok)
+        }
+    }
+
+    /// `parse_field` without the `copy_to`.
+    pub(super) fn index_field(
         &mut self,
         leaf: &Leaf,
         full: &str,
@@ -372,7 +359,7 @@ impl<'m, 'a> Parser<'m, 'a> {
         for (name, sub) in leaf.multi_fields() {
             // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
             let sub_full = format!("{full}.{name}");
-            self.parse_field(sub, &sub_full, tok.clone())?;
+            self.index_field(sub, &sub_full, tok.clone())?;
         }
         Ok(())
     }
@@ -408,6 +395,12 @@ impl<'m, 'a> Parser<'m, 'a> {
         } else {
             let name = parts.last().copied().unwrap_or(key);
             let (added, parent) = self.dynamic_parent(scope, parts)?;
+            if let Some(leaf) = self.object_template(parent, name)? {
+                self.templated_value(name, &leaf, Tok::BeginArray)?;
+                self.pop(added);
+                self.array_depth = self.array_depth.saturating_sub(1);
+                return Ok(());
+            }
             match parent.dynamic {
                 Dynamic::Strict | Dynamic::StrictAllowTemplates => {
                     return Err(MappingError::strict_dynamic_as(

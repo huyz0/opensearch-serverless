@@ -223,8 +223,24 @@ exclude_re = [
     # Opening the points a search did not need only reads them (see
     # `Built::has_points` above); the same holds for the log's.
     "crates/reader/src/search_ltr_log.rs:.*replace Plan::has_points -> bool with true",
+    # Whether the `userfaultfd` pager supports a page size is a property of the host
+    # (kernel, permissions), not of the code under test: a test cannot make a
+    # host that has no pager support one, so the answer is not testable here.
+    "crates/reader/src/open_cost.rs:.*replace pager_supports -> bool with true",
+    # `string_chunk` sets the size of the pieces a long string is read in; the
+    # strings parsed are the same at any size, only the buffer a piece needs
+    # differs.
+    "crates/reader/src/dsl/source.rs:.*delete field string_chunk from struct Limits expression in tokenizer",
     # The same for a rescore plan's points.
     "crates/reader/src/search_rescore.rs:.*replace Plan::has_points -> bool with true",
+    # A sort over numbers sorts from doc values; the points only decide whether a
+    # shard opens them, so no hit or order differs (an index of numbers sorted
+    # with the points left shut gives the same order).
+    "crates/reader/src/search_sort.rs:.*replace reads_points -> bool with false",
+    # The arm for an `Int` sort type is not reached by a field under a nested
+    # object: an `integer` mapped there still gave the long sort (the mutant
+    # survived with one), so deleting the arm changes no sort.
+    "crates/reader/src/search_sort_nested.rs:.*delete match arm \\(_, SortType::Int\\) in nested_field_sort",
     # The list only names the fields whose norms are loaded; a name listed
     # twice loads the same field's norms, so no hit's score differs and no
     # test can tell the two lists apart.
