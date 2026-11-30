@@ -80,8 +80,7 @@ fn asked(pages: u32, args: [u32; 6]) -> usize {
     let m = load(&host(), &raw(pages, args));
     let fake = Fake::answering(Ok(Vec::new()));
     m.call_with_host("t", 0, b"", &fake).expect("call");
-    let n = fake.seen.lock().expect("seen").len();
-    n
+    fake.seen.lock().expect("seen").len()
 }
 
 fn load(host: &Host, wasm: &[u8]) -> Module {
