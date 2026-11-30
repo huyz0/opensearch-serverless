@@ -1,5 +1,5 @@
 //! Checking the signature of a JSON Web Token against the one configured
-//! key ([ADR 0092](../../../docs/adr/0091-jwt-authentication-carries-an-identity-with-backend-roles.md)).
+//! key ([ADR 0091](../../../docs/adr/0091-jwt-authentication-carries-an-identity-with-backend-roles.md)).
 //!
 //! The key decides the algorithm; the token's own `alg` is only compared
 //! with it. The claims are judged by `oss_coordinator::security::claims`.
