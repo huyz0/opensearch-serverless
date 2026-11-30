@@ -74,9 +74,9 @@ fn an_execute_evaluates_each_trigger_and_stores_nothing() {
         (status, missing["error"]["reason"].as_str()),
         (404, Some("Can't find monitor with id: nope"))
     );
-    let mut bucket = monitor("b", false);
-    bucket["monitor_type"] = json!("bucket_level_monitor");
-    assert_eq!(run(format!("{BASE}/_execute"), Some(&bucket)).0, 501);
+    let mut doc = monitor("d", false);
+    doc["monitor_type"] = json!("doc_level_monitor");
+    assert_eq!(run(format!("{BASE}/_execute"), Some(&doc)).0, 501);
     oss_reader::painless_switch::set_native_compile(false);
     let (_, off) = run(format!("{BASE}/{id}/_execute"), None);
     let t = off["trigger_results"]
@@ -192,5 +192,39 @@ fn a_run_opens_keeps_and_completes_an_alert_and_an_acknowledge_moves_it() {
         (status, missing["error"]["reason"].as_str()),
         (500, Some("No monitor found with id [nope]"))
     );
+    oss_reader::painless_switch::set_native_compile(false);
+}
+
+#[test]
+fn a_bucket_monitor_pages_its_composite_and_answers_the_buckets_that_hold() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    let r = rig();
+    let mut body = monitor("b", false);
+    body["monitor_type"] = json!("bucket_level_monitor");
+    body["inputs"][0]["search"]["query"] = json!({"size": 0, "aggregations": {"composite_agg":
+        {"composite": {"sources": [{"city": {"terms": {"field": "city"}}}]}}}});
+    body["triggers"] = json!([{"bucket_level_trigger": {"id": "t", "name": "many", "severity": "2",
+        "condition": {"buckets_path": {"_count": "_count"}, "parent_bucket_path": "composite_agg",
+            "script": {"source": "params._count > 0", "lang": "painless"}},
+        "actions": []}}]);
+    let (status, ran) = call(&r, "POST", &format!("{BASE}/_execute"), Some(&body));
+    assert_eq!(status, 200, "{ran}");
+    let buckets = &ran["input_results"]["results"][0]["aggregations"];
+    assert_eq!(
+        buckets["composite_agg"]["buckets"].as_array().map(Vec::len),
+        Some(3)
+    );
+    assert_eq!(buckets["t"]["bucket_indices"], json!([0, 1, 2]));
+    let held = ran["trigger_results"]["t"]["agg_result_buckets"]
+        .as_object()
+        .expect("buckets");
+    assert_eq!(held.keys().collect::<Vec<_>>(), ["x", "y", "z"]);
+    // A script that fails reports the error and no bucket.
+    body["triggers"][0]["bucket_level_trigger"]["condition"]["script"]["source"] =
+        json!("params.nope.nope > 1");
+    let (_, bad) = call(&r, "POST", &format!("{BASE}/_execute"), Some(&body));
+    assert!(bad["trigger_results"]["t"]["error"].is_string(), "{bad}");
+    assert_eq!(bad["trigger_results"]["t"]["agg_result_buckets"], json!({}));
     oss_reader::painless_switch::set_native_compile(false);
 }
