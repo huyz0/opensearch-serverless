@@ -13,14 +13,14 @@ use oss_node::knn_model_route::{KnnModelService, routes};
 use oss_rest::{Router, Server};
 use serde_json::{Value, json};
 
-const BUF: usize = 1 << 16;
+pub(crate) const BUF: usize = 1 << 16;
 
-struct Rig {
-    server: Server,
-    store: Arc<Emulator>,
+pub(crate) struct Rig {
+    pub(crate) server: Server,
+    pub(crate) store: Arc<Emulator>,
 }
 
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let service = Arc::new(KnnModelService::new(&blobs, "", BUF));
@@ -38,7 +38,7 @@ fn model(id: &str, state: &str) -> Value {
            "space_type": "l2", "dimension": 4, "engine": "faiss"})
 }
 
-fn put(r: &Rig, id: &str, state: &str) {
+pub(crate) fn put(r: &Rig, id: &str, state: &str) {
     let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
     let set = DocSet::new(blobs, "", DocKind::KnnModels).expect("set");
     let mut marker = vec![0u8; BUF];
@@ -51,7 +51,7 @@ fn put(r: &Rig, id: &str, state: &str) {
     .expect("put");
 }
 
-fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Reply {
+pub(crate) fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Reply {
     support::request(
         r.server.local_addr(),
         method,
@@ -60,7 +60,7 @@ fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Rep
     )
 }
 
-fn json_of(reply: &support::Reply) -> Value {
+pub(crate) fn json_of(reply: &support::Reply) -> Value {
     serde_json::from_str(&reply.text()).expect("json")
 }
 
@@ -402,94 +402,24 @@ mod train {
     }
 }
 
-// AC-24: a model an index names is not deleted.
-mod in_use {
-    use super::*;
-    use oss_format::IndexRecord;
-    use oss_meta::{DeleteMode, DescriptorStore};
-    use oss_node::knn_model_refs::ModelRefs;
-
-    struct Refs {
-        rig: Rig,
-        refs: Arc<ModelRefs>,
-        descriptors: DescriptorStore,
-    }
-
-    fn rig_with_refs() -> Refs {
-        let store = Arc::new(Emulator::new(1 << 28, 5));
-        let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
-        let descriptors =
-            || DescriptorStore::new(Arc::clone(&blobs), "", DeleteMode::Conditional).expect("ds");
-        let refs = Arc::new(ModelRefs::new(&blobs, "", BUF));
-        let models = Arc::new(
-            KnnModelService::new(&blobs, "", BUF).with_refs(Arc::clone(&refs), descriptors()),
-        );
-        let router = routes(Router::new(), &models).expect("routes");
-        let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-        let budget = MemoryBudget::new(&support::budget_config());
-        let server =
-            Server::start(listener, support::server_config(), router, &budget).expect("starts");
-        Refs {
-            rig: Rig { server, store },
-            refs,
-            descriptors: descriptors(),
-        }
-    }
-
-    /// An index `name` whose mapping names `model`, and the reference to it.
-    fn name(r: &Refs, name: &str, model: &str) {
-        let mut record = IndexRecord::new(name, "u", 1);
-        record.mapping = Some(
-            json!({"properties": {"v": {"type": "knn_vector", "model_id": model}}})
-                .to_string()
-                .into(),
-        );
-        r.descriptors
-            .create(&record, 1, &mut vec![0u8; BUF])
-            .expect("create");
-        r.refs.add(model, name).expect("ref");
-    }
-
-    // docs/specs/knn-plugin-api AC-24
-    #[test]
-    fn a_model_named_by_an_index_is_409_and_an_unnamed_one_deletes() {
-        let r = rig_with_refs();
-        put(&r.rig, "m1", "created");
-        put(&r.rig, "free", "created");
-        name(&r, "ix", "m1");
-        name(&r, "iy", "m1");
-        let refused = call(&r.rig, "DELETE", "/_plugins/_knn/models/m1", None);
-        assert_eq!(refused.status, 409, "{}", refused.text());
-        assert_eq!(
-            json_of(&refused)["error"]["reason"],
-            "Cannot delete model [m1].  Model is in use by the following indices [ix, iy], which must be deleted first."
-        );
-        assert_eq!(json_of(&refused)["error"]["type"], "delete_model_exception");
-        // The refused delete left the model, and a free one goes.
-        assert_eq!(
-            call(&r.rig, "GET", "/_plugins/_knn/models/m1", None).status,
-            200
-        );
-        let gone = call(&r.rig, "DELETE", "/_plugins/_knn/models/free", None);
-        assert_eq!(gone.status, 200, "{}", gone.text());
-    }
-
-    // docs/specs/knn-plugin-api AC-24
-    #[test]
-    fn a_reference_to_an_index_that_is_gone_or_no_longer_maps_the_model_is_pruned() {
-        let r = rig_with_refs();
-        put(&r.rig, "m2", "created");
-        // Named, but no such index.
-        r.refs.add("m2", "gone").expect("ref");
-        // Named, and the index exists without the model.
-        let record = IndexRecord::new("plain", "u2", 1);
-        r.descriptors
-            .create(&record, 1, &mut vec![0u8; BUF])
-            .expect("create");
-        r.refs.add("m2", "plain").expect("ref");
-        let deleted = call(&r.rig, "DELETE", "/_plugins/_knn/models/m2", None);
-        assert_eq!(deleted.status, 200, "{}", deleted.text());
-        // The delete ended, so an index may name a model of that id again.
-        r.refs.add("m2", "later").expect("a new reference");
-    }
+// docs/specs/knn-plugin-api AC-25
+#[test]
+fn a_model_training_past_the_timeout_reads_as_failed_and_deletes() {
+    let r = rig();
+    let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
+    let set = DocSet::new(blobs, "", DocKind::KnnModels).expect("set");
+    let mut stale = model("old", "training");
+    stale["timestamp"] = json!("2020-01-01T00:00:00.000Z");
+    set.put_counted(
+        "old",
+        stale.to_string().as_bytes(),
+        false,
+        &mut vec![0u8; BUF],
+    )
+    .expect("put");
+    let got = json_of(&call(&r, "GET", "/_plugins/_knn/models/old", None));
+    assert_eq!(got["state"], "failed", "{got}");
+    assert!(got["error"].as_str().unwrap().contains("did not finish"));
+    let gone = call(&r, "DELETE", "/_plugins/_knn/models/old", None);
+    assert_eq!(gone.status, 200, "{}", gone.text());
 }

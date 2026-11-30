@@ -144,8 +144,14 @@ impl KnnModelService {
         doc: &mut [u8],
     ) -> Result<Option<Value>, RestError> {
         match self.set()?.get(id, marker, doc) {
-            Ok(Some(n)) => serde_json::from_slice(doc.get(..n).unwrap_or_default())
-                .map(Some)
+            Ok(Some(n)) => serde_json::from_slice::<Value>(doc.get(..n).unwrap_or_default())
+                .map(|mut model| {
+                    crate::knn_model_doc::read_stale_as_failed(
+                        &mut model,
+                        crate::clock::now_millis(),
+                    );
+                    Some(model)
+                })
                 .map_err(|_| {
                     refuse(
                         500,
