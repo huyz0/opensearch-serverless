@@ -1,0 +1,13 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "explain": {
+    "calcite": {
+      "logical": "LogicalSystemLimit(fetch=[10000], type=[QUERY_SIZE_LIMIT])\n  LogicalProject(name=[$8], t=[$19])\n    LogicalSort(fetch=[2])\n      LogicalProject(score=[$0], address=[$1], address.street=[$2], address.zip=[$3], balance=[$4], city=[$5], joined=[$6], ip=[$7], name=[$8], active=[$9], bio=[$10], age=[$11], tags=[$12], _id=[$13], _index=[$14], _score=[$15], _maxscore=[$16], _sort=[$17], _routing=[$18], t=[CHECKED_LONG_SUM($11) OVER ()])\n        CalciteLogicalIndexScan(table=[[OpenSearch, compat-sql]])\n",
+      "physical": "EnumerableLimit(fetch=[10000])\n  EnumerableCalc(expr#0..2=[{inputs}], name=[$t0], t=[$t2])\n    EnumerableLimit(fetch=[2])\n      EnumerableWindow(window#0=[window(aggs [CHECKED_LONG_SUM($1)])])\n        CalciteEnumerableIndexScan(table=[[OpenSearch, compat-sql]], PushDownContext=[[PROJECT->[name, age]], OpenSearchRequestBuilder(sourceBuilder={\"from\":0,\"timeout\":\"1m\",\"_source\":{\"includes\":[\"name\",\"age\"]}}, requestedTotalSize=2147483647, pageSize=null, startFrom=0)])\n"
+    }
+  }
+}

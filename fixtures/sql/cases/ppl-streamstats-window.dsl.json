@@ -1,0 +1,13 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "explain": {
+    "calcite": {
+      "logical": "LogicalSystemLimit(fetch=[10000], type=[QUERY_SIZE_LIMIT])\n  LogicalProject(name=[$8], age=[$11], a=[/(SUM($11) OVER (ROWS 1 PRECEDING), CAST(COUNT($11) OVER (ROWS 1 PRECEDING)):DOUBLE NOT NULL)])\n    CalciteLogicalIndexScan(table=[[OpenSearch, compat-sql]])\n",
+      "physical": "EnumerableLimit(fetch=[10000])\n  EnumerableCalc(expr#0..3=[{inputs}], expr#4=[CAST($t3):DOUBLE NOT NULL], expr#5=[/($t2, $t4)], proj#0..1=[{exprs}], a=[$t5])\n    EnumerableWindow(window#0=[window(rows between $2 PRECEDING and CURRENT ROW aggs [$SUM0($1), COUNT($1)])], constants=[[1]])\n      CalciteEnumerableIndexScan(table=[[OpenSearch, compat-sql]], PushDownContext=[[PROJECT->[name, age]], OpenSearchRequestBuilder(sourceBuilder={\"from\":0,\"timeout\":\"1m\",\"_source\":{\"includes\":[\"name\",\"age\"]}}, requestedTotalSize=2147483647, pageSize=null, startFrom=0)])\n"
+    }
+  }
+}

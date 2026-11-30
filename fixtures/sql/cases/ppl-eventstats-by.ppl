@@ -1,0 +1,1 @@
+source=compat-sql | eventstats count() as c, max(age) as m by city | fields name, city, c, m
