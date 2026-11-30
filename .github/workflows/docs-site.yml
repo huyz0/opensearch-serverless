@@ -56,7 +56,7 @@ jobs:
 
       - name: the site has its landing page and its generated pages
         run: |
-          for f in index.html site/overview.html generated/plugins.html generated/settings.html generated/adrs.html; do
+          for f in index.html site/overview.html generated/plugins.html generated/settings.html generated/environment.html design/crate-map.html site/design/write-path.html; do
             test -s "target/docs-site/book/$f" || { echo "missing $f"; exit 1; }
           done
           # every Mermaid block in the source is a diagram block in the built site
