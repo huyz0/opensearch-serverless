@@ -19,10 +19,9 @@ use crate::aggs::pipeline::parent_parse;
 use crate::aggs::pipeline::parse as pipeline_parse;
 use crate::aggs::pipeline::{PipelineAgg, PipelineKind};
 use crate::dsl::error::{DslError, parsing_failure};
-use crate::dsl::queries::function_score_script::ScriptScore;
 use crate::dsl::tokens::{Kind, Parser};
 
-use super::{geo_parse, script_values};
+use super::{geo_parse, parse_body};
 use crate::aggs::metric::scripted_metric;
 use crate::dsl::values::suggest;
 use crate::failure::Failure;
@@ -38,11 +37,24 @@ pub fn parse_aggregations(p: &mut Parser<'_>) -> Result<Vec<MetricAgg>, DslError
 pub fn parse_aggregations_with_pipelines(
     p: &mut Parser<'_>,
 ) -> Result<(Vec<MetricAgg>, Vec<PipelineAgg>), DslError> {
+    parse_aggregations_with_meta(p).map(|(aggs, pipes, _)| (aggs, pipes))
+}
+
+/// The `meta` of each top-level aggregation that gave one, as `(name, JSON text)`.
+pub type Metas = Vec<(String, String)>;
+
+/// [`parse_aggregations_with_pipelines`], and the `meta` the top-level
+/// aggregations gave.
+pub fn parse_aggregations_with_meta(
+    p: &mut Parser<'_>,
+) -> Result<(Vec<MetricAgg>, Vec<PipelineAgg>, Metas), DslError> {
     // ALLOC: one entry a pipeline aggregation, bounded by the body's recording.
     let mut pipes = Vec::new();
-    let aggs = parse_level(p, 0, &mut pipes)?;
+    // ALLOC: one entry a `meta`, bounded by the body's recording.
+    let mut metas = Vec::new();
+    let aggs = parse_level(p, 0, &mut pipes, &mut metas)?;
     pipeline_parse::validate(&aggs, &pipes)?;
-    Ok((aggs, pipes))
+    Ok((aggs, pipes, metas))
 }
 
 /// The deepest an aggregation holding sub-aggregations may sit (the top level
@@ -57,12 +69,15 @@ struct Definition {
     piped: bool,
     /// The parent pipeline aggregations among its `aggs`.
     parents: Vec<PipelineAgg>,
+    /// The rendered `meta` it gave.
+    meta: Option<String>,
 }
 
 fn parse_level(
     p: &mut Parser<'_>,
     level: usize,
     pipes: &mut Vec<PipelineAgg>,
+    metas: &mut Metas,
 ) -> Result<Vec<MetricAgg>, DslError> {
     // ALLOC: one entry an aggregation, bounded by the body's recording.
     let mut aggs: Vec<MetricAgg> = Vec::new();
@@ -106,7 +121,17 @@ fn parse_level(
                 ),
             ));
         }
-        let definition = parse_definition(p, name, level, pipes)?;
+        let definition = parse_definition(p, name, level, pipes, metas)?;
+        if definition.meta.is_some() && definition.piped {
+            // ALLOC: error path; one message.
+            return Err(DslError::unsupported(&format!(
+                "a [meta] on the pipeline aggregation [{name}]"
+            )));
+        }
+        if let Some(meta) = definition.meta.clone() {
+            // ALLOC: one entry a `meta`, bounded by the body's recording.
+            metas.push((name.to_owned(), meta));
+        }
         if definition.piped {
             continue;
         }
@@ -212,6 +237,7 @@ fn parse_definition(
     name: &str,
     level: usize,
     pipes: &mut Vec<PipelineAgg>,
+    metas: &mut Metas,
 ) -> Result<Definition, DslError> {
     let mut definition = Definition {
         agg: None,
@@ -220,6 +246,7 @@ fn parse_definition(
         piped: false,
         // ALLOC: empty; the definition's `aggs` fill it.
         parents: Vec::new(),
+        meta: None,
     };
     let mut subs_seen = false;
     loop {
@@ -251,7 +278,15 @@ fn parse_definition(
             ));
         }
         match key {
-            "meta" => return Err(DslError::unsupported("an aggregation's [meta]")),
+            "meta" => {
+                if level > 0 {
+                    // ALLOC: error path; one message.
+                    return Err(DslError::unsupported(&format!(
+                        "a [meta] on the sub-aggregation [{name}]"
+                    )));
+                }
+                definition.meta = Some(super::meta::parse_meta(p)?);
+            }
             "aggregations" | "aggs" => {
                 if subs_seen {
                     return Err(DslError::parsing(
@@ -262,7 +297,8 @@ fn parse_definition(
                 }
                 subs_seen = true;
                 // `parseAggregators` gives no factories for an empty object.
-                definition.subs = parse_level(p, level.saturating_add(1), &mut definition.parents)?;
+                definition.subs =
+                    parse_level(p, level.saturating_add(1), &mut definition.parents, metas)?;
             }
             ty => {
                 if let Some(agg) = &definition.agg {
@@ -368,7 +404,7 @@ fn parse_definition(
                         }
                         _ => {
                             let (field, options, script, sigma) =
-                                parse_metric_body(p, metric, name)?;
+                                parse_body::parse_metric_body(p, metric, name)?;
                             (agg.field, agg.cardinality, agg.script, agg.sigma) =
                                 (field, options, script, sigma);
                         }
@@ -379,122 +415,4 @@ fn parse_definition(
         }
     }
     Ok(definition)
-}
-
-/// A metric body's field, `cardinality` options, script and `sigma`.
-type MetricBody = (String, CardinalityOptions, Option<Box<ScriptScore>>, f64);
-
-/// The `ObjectParser` of `metric`'s builder over its object, the parser on
-/// its start: the field it names, and a `cardinality`'s options.
-fn parse_metric_body(
-    p: &mut Parser<'_>,
-    metric: Metric,
-    name: &str,
-) -> Result<MetricBody, DslError> {
-    let ty = metric.name();
-    let mut sigma = crate::aggs::metric::DEFAULT_SIGMA;
-    let keys = if metric == Metric::Cardinality {
-        super::body_keys::CARDINALITY_KEYS
-    } else if metric == Metric::ExtendedStats {
-        super::body_keys::KEYS
-    } else {
-        super::body_keys::VALUES_SOURCE_KEYS
-    };
-    let mut field: Option<String> = None;
-    let mut script: Option<Box<ScriptScore>> = None;
-    let mut options = CardinalityOptions::default();
-    let mut key = "";
-    let mut key_at = p.location();
-    loop {
-        let token = p.next_token();
-        let kind = match token {
-            Some(Kind::EndObject) | None => break,
-            Some(Kind::FieldName) => {
-                key = p.text();
-                key_at = p.location();
-                continue;
-            }
-            Some(kind) => kind,
-        };
-        if !keys.contains(&key) {
-            return Err(DslError::xcontent(
-                key_at,
-                // ALLOC: error path; one message.
-                &format!("[{ty}] unknown field [{key}]{}", suggest(key, keys)),
-                None,
-            ));
-        }
-        if key == "script" && script_values::takes_script(metric) {
-            // ALLOC: one box a script, bounded by the source's size.
-            script = Some(Box::new(script_values::parse(p, kind)?));
-            continue;
-        }
-        let accepted = match key {
-            "field" | "execution_hint" => kind == Kind::String,
-            "precision_threshold" | "rehash" | "sigma" => {
-                matches!(kind, Kind::Number | Kind::String)
-            }
-            _ => {
-                // ALLOC: error path; one message.
-                return Err(DslError::unsupported(&format!(
-                    "the [{ty}] aggregation's [{key}]"
-                )));
-            }
-        };
-        if !accepted {
-            return Err(DslError::xcontent(
-                p.location(),
-                // ALLOC: error path; one message.
-                &format!(
-                    "[{ty}] {key} doesn't support values of type: {}",
-                    kind.name()
-                ),
-                None,
-            ));
-        }
-        match key {
-            // ALLOC: one field name an aggregation, bounded by the body's recording.
-            "field" => field = Some(p.text().to_owned()),
-            // ALLOC: one hint an aggregation, bounded by the body's recording.
-            "execution_hint" => options.execution_hint = Some(p.text().to_owned()),
-            "sigma" => sigma = super::body_keys::sigma(p, kind, name)?,
-            _ => {
-                let failed = |cause: DslError| {
-                    DslError::xcontent(
-                        p.location(),
-                        // ALLOC: error path; one message.
-                        &format!("[{ty}] failed to parse field [{key}]"),
-                        Some(cause),
-                    )
-                };
-                let value = long_value(kind, p.text()).map_err(failed)?;
-                if key == "precision_threshold" {
-                    if value < 0 {
-                        return Err(failed(DslError::illegal(
-                            // ALLOC: error path; one message.
-                            format!(
-                                "[precisionThreshold] must be greater than or equal to 0. \
-                                 Found [{value}] in [{name}]"
-                            ),
-                        )));
-                    }
-                    options.precision_threshold = Some(value);
-                }
-            }
-        }
-    }
-    if script.is_some() {
-        if field.is_some() {
-            // ALLOC: error path; one message.
-            return Err(DslError::unsupported(&format!(
-                "the [{ty}] aggregation's [script] with a [field]"
-            )));
-        }
-        // ALLOC: empty; a scripted aggregation reads no field.
-        return Ok((String::new(), options, script, sigma));
-    }
-    let field = field.ok_or_else(|| {
-        DslError::illegal("Required one of fields [field, script], but none were specified. ")
-    })?;
-    Ok((field, options, None, sigma))
 }

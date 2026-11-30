@@ -95,17 +95,20 @@ fn write_parts(
         }
         write_key(out, &part.name, &part.value, part.format)?;
         out.write_all(b":{")?;
-        match &part.value {
-            Value::TopHits(top) => hits(out, &part.name, top)?,
-            value if !holds_parents(all, &part.name) => write_body(out, part.format, value)?,
-            _ => {
-                let piped = host_body(part, all, typed)?;
-                out.write_all(
-                    piped
-                        .get(1..piped.len().saturating_sub(1))
-                        .unwrap_or_default(),
-                )?;
+        match crate::aggs::metric::meta::current(&part.name) {
+            // The body is written first so the comma after `meta` is only
+            // written when there is something after it.
+            Some(meta) => {
+                // ALLOC: the rendered body of one aggregation with a `meta`.
+                let mut body = Vec::new();
+                write_part(&mut body, part, all, typed, hits)?;
+                crate::aggs::metric::meta::write_meta_field(out, &meta)?;
+                if !body.is_empty() {
+                    out.write_all(b",")?;
+                    out.write_all(&body)?;
+                }
             }
+            None => write_part(out, part, all, typed, hits)?,
         }
         out.write_all(b"}")?;
     }
@@ -122,6 +125,28 @@ fn write_parts(
         out.write_all(b"}")?;
     }
     out.write_all(b"}")
+}
+
+/// The body of one aggregation, without its braces.
+fn write_part(
+    out: &mut dyn Write,
+    part: &Partial,
+    all: &[PipelineAgg],
+    typed: bool,
+    hits: &mut HitsWriter<'_>,
+) -> io::Result<()> {
+    match &part.value {
+        Value::TopHits(top) => hits(out, &part.name, top),
+        value if !holds_parents(all, &part.name) => write_body(out, part.format, value),
+        _ => {
+            let piped = host_body(part, all, typed)?;
+            out.write_all(
+                piped
+                    .get(1..piped.len().saturating_sub(1))
+                    .unwrap_or_default(),
+            )
+        }
+    }
 }
 
 /// Whether a parent pipeline sits in the aggregation `name`.
