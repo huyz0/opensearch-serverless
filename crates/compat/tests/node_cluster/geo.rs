@@ -1,7 +1,10 @@
 //! The geo fixtures against an assembled node: `geo_bounds` and
 //! `geo_centroid` answers, and what indexing a `geo_point` accepts and refuses.
 
-use super::{Fixture, load_dir, replay_geo, root};
+use oss_compat::{Body, Fixture, Request, Response};
+use serde_json::Value;
+
+use super::{load_dir, replay_geo, root};
 
 /// The steps of the geo aggregation fixture a node serves: the setup, and
 /// every `geo_bounds` and `geo_centroid` step but those that use a feature
@@ -36,14 +39,26 @@ fn an_assembled_node_answers_the_geo_metric_aggregations_as_stock_opensearch_did
     );
 }
 
-/// The steps of the geo point values fixture a node serves: the index, its
-/// mapping, every document that indexes, and every one that is refused but
-/// the one whose refusal quotes a JSON parser's byte offset.
+/// The steps of the geo point values fixture a node does not serve yet or
+/// cannot replay: the refusal that quotes a JSON parser's byte offset, the
+/// searches that keep only the first hits of an order stock's merges decided,
+/// `fields` beside `docvalue_fields`, `_source_includes` on a get, `_mget`,
+/// and `_analyze` on a field.
+const NOT_REPLAYED: [&str; 10] = [
+    "refused: one element array",
+    "fields, a pattern",
+    "docvalue_fields, a pattern",
+    "docvalue_fields, an unmapped field",
+    "fields and docvalue_fields together",
+    "_source filter",
+    "_source excludes",
+    "get document 11 with fields filter",
+    "mget",
+    "analyze is no use on a geo field",
+];
+
 fn serves_geo_point_values(name: &str) -> bool {
-    name.starts_with("create ")
-        || name == "mapping"
-        || name.starts_with("index: ")
-        || (name.starts_with("refused: ") && name != "refused: one element array")
+    !NOT_REPLAYED.contains(&name)
 }
 
 #[test]
@@ -55,6 +70,7 @@ fn an_assembled_node_indexes_and_refuses_geo_points_as_stock_opensearch_did() {
         .map(|(_, f)| f)
         .expect("the point values fixture");
     fixture.steps.retain(|s| serves_geo_point_values(&s.name));
+    list_recorded_by_id(&mut fixture);
     assert!(fixture.steps.len() > 50, "the index and refusal steps");
     let failed = replay_geo(fixture, false, false, false, true);
     assert!(
@@ -63,4 +79,44 @@ fn an_assembled_node_indexes_and_refuses_geo_points_as_stock_opensearch_did() {
         failed.len(),
         failed.join("\n")
     );
+}
+
+/// Whether `request` is an unsorted search and `body` returns every match:
+/// the order of such a list is the order of the segments' documents, which
+/// stock's merges decide and a replay cannot repeat.
+fn merge_ordered(request: &Request, body: &Value) -> bool {
+    let sorted = matches!(&request.body, Body::Json(b) if b.get("sort").is_some());
+    let hits = body.pointer("/hits/hits").and_then(Value::as_array);
+    let total = body.pointer("/hits/total/value").and_then(Value::as_u64);
+    !sorted && hits.is_some_and(|h| h.len() > 1 && Some(h.len() as u64) == total)
+}
+
+/// Lists the hits of a merge-ordered answer by `_id`, so a replay compares
+/// what each hit holds and not the order stock's merges left.
+fn sort_hits(body: &mut Value) {
+    if let Some(hits) = body.pointer_mut("/hits/hits").and_then(Value::as_array_mut) {
+        hits.sort_by(|a, b| {
+            let id = |h: &Value| h["_id"].as_str().unwrap_or_default().parse::<u64>().ok();
+            id(a).cmp(&id(b))
+        });
+    }
+}
+
+/// The node's answer to an unsorted search that returns every match, listed
+/// by `_id`.
+pub(super) fn by_id(request: &Request, response: &mut Response) {
+    if let Some(body) = response.body.as_mut()
+        && merge_ordered(request, body)
+    {
+        sort_hits(body);
+    }
+}
+
+/// The recorded answers to such searches, listed by `_id` as the node's are.
+fn list_recorded_by_id(fixture: &mut Fixture) {
+    for step in &mut fixture.steps {
+        if let Some(response) = step.response.as_mut() {
+            by_id(&step.request, response);
+        }
+    }
 }

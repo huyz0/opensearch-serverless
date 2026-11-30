@@ -57,6 +57,19 @@ fn a_refused_text_carries_the_chain_stock_reports() {
 }
 
 #[test]
+fn a_geohash_decodes_to_the_corner_stock_recorded() {
+    // The recorded answers of `drm3btev3e86` and `drm3b` (point-values).
+    assert_eq!(
+        geohash("drm3btev3e86").expect("hash"),
+        (41.119_999_922_811_985, -71.340_000_294_148_92)
+    );
+    assert_eq!(
+        geohash("drm3b").expect("hash"),
+        (41.0888671875, -71.3671875)
+    );
+}
+
+#[test]
 fn a_geohash_decodes_to_its_lower_left_corner() {
     let (lat, lon) = geohash("u4pruydqqvj").expect("hash");
     assert!((lat - 57.64911).abs() < 1e-4 && (lon - 10.40744).abs() < 1e-4);
@@ -89,4 +102,23 @@ fn a_point_out_of_range_is_refused_or_normalized() {
     let e = process("p", (91.0, 0.0), false).expect_err("refused");
     assert_eq!(e.reason, "illegal latitude value [91.0] for p");
     assert!(process("p", (f64::NAN, 0.0), true).is_err());
+}
+
+#[test]
+fn source_points_lists_every_point_of_a_value_unnormalized() {
+    let arr = Json::Arr(vec![num("-71.34"), num("41.12")]);
+    assert_eq!(source_points(&arr, true).expect("one"), [(41.12, -71.34)]);
+    let many = Json::Arr(vec![
+        Json::Str("41.12,-71.34".into()),
+        Json::Str("POINT (20.25 -10.5)".into()),
+    ]);
+    assert_eq!(
+        source_points(&many, true).expect("two"),
+        [(41.12, -71.34), (-10.5, 20.25)]
+    );
+    // Validated, and an out of range point is refused rather than normalized.
+    let far = Json::Arr(vec![num("0"), num("91")]);
+    let e = source_points(&far, true).expect_err("refused");
+    assert_eq!(e.reason, "illegal latitude value [91.0] for ");
+    assert!(source_points(&Json::Str("nope".into()), true).is_err());
 }

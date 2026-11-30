@@ -234,7 +234,7 @@ fn failures_are_the_exceptions_java_throws() {
     );
     assert_eq!(
         reason(r#"{"query":{"term":{"geo":"x"}}}"#),
-        "searching a [geo_point] field [geo] is not supported by this node yet"
+        "Geometry fields do not support exact searching, use dedicated geometry queries instead: [geo]"
     );
     assert_eq!(
         reason(r#"{"query":{"term":{"hidden":"x"}}}"#),

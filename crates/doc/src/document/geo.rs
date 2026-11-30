@@ -15,7 +15,7 @@ const MAX_LON: f64 = 180.0;
 
 const INVALID_FIELDS: &str = "field must be either [lon|lat], [type|coordinates], or [geohash]";
 
-fn parse_error(reason: &str) -> MappingError {
+pub(super) fn parse_error(reason: &str) -> MappingError {
     MappingError::opensearch_parse(reason)
 }
 
@@ -32,67 +32,8 @@ fn assert_z(ignore_z: bool, z: f64) -> Result<(), MappingError> {
     }
 }
 
-/// `Geohash.mortonEncode`'s `IllegalArgumentException`, which `GeoPoint`
-/// wraps in an `OpenSearchParseException` of the same reason.
-fn geohash_error(reason: &str) -> MappingError {
-    parse_error(reason).caused_by(MappingError::illegal_argument(reason))
-}
-
-/// The geohash alphabet, in value order.
-const BASE_32: &[u8; 32] = b"0123456789bcdefghjkmnpqrstuvwxyz";
-
-/// `GeoPoint.resetFromGeoHash`: `(lat, lon)` of the cell's lower-left corner, at
-/// the 26 bits a dimension `Geohash.mortonEncode` keeps.
-///
-/// # Errors
-///
-/// The Java's parse exception, as [`MappingError`] data.
-pub fn geohash(text: &str) -> Result<(f64, f64), MappingError> {
-    if text.is_empty() {
-        return Err(geohash_error("empty geohash"));
-    }
-    let (mut lon_bits, mut lat_bits) = (0u64, 0u64);
-    let mut count = 0u32;
-    // Characters past the twelfth are ignored; missing ones read as zeros.
-    for c in text
-        .chars()
-        .take(12)
-        .map(Some)
-        .chain(std::iter::repeat(None))
-    {
-        if count >= 60 {
-            break;
-        }
-        let v = match c {
-            Some(c) => BASE_32
-                .iter()
-                .position(|b| char::from(*b) == c)
-                .ok_or_else(|| {
-                    // ALLOC: error path; one message.
-                    geohash_error(&format!("unsupported symbol [{c}] in geohash [{text}]"))
-                })?,
-            None => 0,
-        };
-        let v = u64::try_from(v).unwrap_or(0);
-        for bit in (0..5).rev() {
-            let b = (v >> bit) & 1;
-            // Even bits (from the first) are longitude, odd are latitude.
-            if count.is_multiple_of(2) {
-                lon_bits = (lon_bits << 1) | b;
-            } else {
-                lat_bits = (lat_bits << 1) | b;
-            }
-            count = count.saturating_add(1);
-        }
-    }
-    // Each dimension has 30 bits; Java's morton hash keeps the top 26.
-    let scale = f64::from(1u32 << 26);
-    #[allow(clippy::cast_precision_loss)]
-    let lon = (lon_bits >> 4) as f64 / (scale / 360.0) - 180.0;
-    #[allow(clippy::cast_precision_loss)]
-    let lat = (lat_bits >> 4) as f64 / (scale / 180.0) - 90.0;
-    Ok((lat, lon))
-}
+mod hash;
+pub use hash::geohash;
 
 /// `GeoPoint.resetFromWKT`: `POINT (lon lat)` or with a z.
 fn wkt(text: &str, ignore_z: bool) -> Result<(f64, f64), MappingError> {
@@ -392,6 +333,17 @@ fn process(
         // ALLOC: error path; one message.
         .map_err(|e| MappingError::illegal_argument(&e.to_string()))?;
     Ok((lat, lon))
+}
+
+/// The points a stored `_source` value holds, read as the field mapper's
+/// `parseSourceValue` reads them: every form the indexer accepts, validated
+/// and not normalized.
+///
+/// # Errors
+///
+/// The Java's refusal of a value that is no point.
+pub fn source_points(json: &Json, ignore_z: bool) -> Result<Vec<(f64, f64)>, MappingError> {
+    points("", json, ignore_z, false)
 }
 
 /// `PointParser.parse` of a whole value: every point it holds.

@@ -10,5 +10,7 @@ pub mod nested_source;
 pub mod script_fields;
 pub mod source_fields;
 pub mod source_filter;
+mod source_geo;
 mod source_map;
+mod source_values;
 pub mod stored_fields;
