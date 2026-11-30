@@ -12,6 +12,7 @@ mod artifacts;
 mod claims;
 mod connectors;
 mod local;
+mod local_predict;
 mod models;
 mod outbound;
 mod predict;
