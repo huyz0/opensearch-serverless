@@ -22,6 +22,8 @@ pub mod filters_collect;
 pub mod filters_parse;
 pub mod filters_render;
 pub mod fixed_subs;
+pub mod geo_cell_hex;
+pub mod geo_cell_tile;
 pub mod geo_distance;
 pub mod geo_distance_values;
 pub mod histogram;
@@ -122,6 +124,8 @@ mod filters_collect_tests;
 mod filters_tests;
 #[cfg(test)]
 mod fixed_subs_tests;
+#[cfg(test)]
+mod geo_cell_tests;
 #[cfg(test)]
 mod global_tests;
 #[cfg(test)]

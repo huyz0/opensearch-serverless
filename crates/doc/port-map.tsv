@@ -40,3 +40,5 @@ src/mapping/merge.rs	port	server/src/main/java/org/opensearch/index/mapper/Param
 src/mapping/geo.rs	new		the switch that refuses geo_point as unsupported on a node that does not index it, and the geometry parser's flag and unsupported-parameter messages
 src/document/geo/tests.rs	new		tests of the geo_point forms and their refusal chains
 src/document/geo/hash.rs	port	server/src/main/java/org/opensearch/common/geo/GeoPoint.java@3.10.0	GeoPoint.resetFromGeoHash and Geohash.mortonEncode: a geohash cell's lower-left corner
+src/lucene/model.rs	new		the shared model a model-mapped knn_vector field takes its dimension, space and format from; the plugin resolves a model_id at index time
+src/lucene/numbers.rs	new		field numbering and vector routing split out of lucene/mod.rs (no Java counterpart beyond FieldInfos.FieldNumbers)
