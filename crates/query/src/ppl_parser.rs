@@ -201,7 +201,9 @@ impl Parser {
                     }
                 }
             }
-            "parse" => {
+            "parse" | "grok" => {
+                let grok =
+                    matches!(&self.peek(), Some(Kind::Word(w)) if w.eq_ignore_ascii_case("grok"));
                 self.bump();
                 let Some(Kind::Word(field) | Kind::Quoted(field)) = self.peek().cloned() else {
                     return Err(self.ppl_error("Expecting a field"));
@@ -211,6 +213,11 @@ impl Parser {
                     return Err(self.ppl_error("Expecting a pattern in single quotes"));
                 };
                 self.bump();
+                let pattern = if grok {
+                    crate::ppl_grok::translate(&pattern)?
+                } else {
+                    pattern
+                };
                 for name in crate::ppl_parse::groups(&pattern)? {
                     let expr = Expr::Call(
                         crate::ppl_parse::CALL.to_owned(),
