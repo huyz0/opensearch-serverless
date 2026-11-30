@@ -205,6 +205,16 @@ fn bulk_over_grpc_answers_what_rest_bulk_answers() {
     let (_, via_grpc) = rest(&node, "GET", "/viag/_doc/1", None);
     assert_eq!(via_grpc["_source"], via_rest["_source"]);
     assert!(via_grpc["_source"].is_object(), "{via_grpc}");
+    // And a gRPC search finds both: later items on a document an earlier item addressed are refused.
+    let found = grpc(
+        &node,
+        SEARCH,
+        "SearchRequest",
+        "SearchResponse",
+        &json!({"index": ["viag"], "searchRequestBody": {"query": {"matchAll": {}}}}),
+    )
+    .expect("searches");
+    assert_eq!(ids_of_grpc(&found), ["1", "2"], "{found}");
 }
 
 /// Base64 for the request bytes, without a dependency for a test helper.
