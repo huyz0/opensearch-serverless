@@ -68,6 +68,10 @@ mod tests {
         let mut out = String::new();
         write(&two, &mut out);
         assert_eq!(out, r#","copy_to":["a","b.c"]"#);
+        assert_eq!(
+            parse("f", &Json::Null, false).expect("null"),
+            Vec::<String>::new()
+        );
         assert!(parse("f", &Json::Bool(true), false).is_err());
         assert!(parse("f", &Json::Str("a".into()), true).is_err());
     }

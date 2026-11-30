@@ -43,3 +43,45 @@ fn a_value_the_templates_field_refuses_fails_the_document() {
         "{err}"
     );
 }
+
+fn types_of(mapping: &str, source: &str) -> String {
+    let mapping = Mapping::parse_with(mapping.as_bytes(), ON).expect("maps");
+    let parsed = document::parse(&mapping, "1", source.as_bytes()).expect("indexed");
+    parsed.grown.expect("a field was added").to_json()
+}
+
+#[test]
+fn a_template_is_chosen_by_the_kind_of_value_and_a_detected_string_falls_back_to_string() {
+    let by_kind = r#"{"dynamic_templates":[
+        {"l":{"match_mapping_type":"long","mapping":{"type":"integer"}}},
+        {"d":{"match_mapping_type":"double","mapping":{"type":"half_float"}}},
+        {"b":{"match_mapping_type":"boolean","mapping":{"type":"keyword"}}},
+        {"s":{"match_mapping_type":"string","mapping":{"type":"keyword"}}}]}"#;
+    let json = types_of(by_kind, r#"{"n":1,"f":1.5,"t":true,"w":"word"}"#);
+    for want in [
+        r#""n":{"type":"integer"}"#,
+        r#""f":{"type":"half_float"}"#,
+        r#""t":{"type":"keyword"}"#,
+        r#""w":{"type":"keyword"}"#,
+    ] {
+        assert!(json.contains(want), "{json}");
+    }
+    // A string that numeric detection reads as a long takes the long template,
+    // and when only a string template exists it takes that one.
+    let detect = r#"{"numeric_detection":true,"dynamic_templates":[
+        {"s":{"match_mapping_type":"string","mapping":{"type":"keyword"}}}]}"#;
+    let json = types_of(detect, r#"{"n":"12"}"#);
+    assert!(json.contains(r#""n":{"type":"keyword"}"#), "{json}");
+    let both = r#"{"numeric_detection":true,"dynamic_templates":[
+        {"l":{"match_mapping_type":"long","mapping":{"type":"integer"}}},
+        {"s":{"match_mapping_type":"string","mapping":{"type":"keyword"}}}]}"#;
+    let json = types_of(both, r#"{"n":"12","w":"word"}"#);
+    assert!(json.contains(r#""n":{"type":"integer"}"#), "{json}");
+    assert!(json.contains(r#""w":{"type":"keyword"}"#), "{json}");
+    // A date string takes the date template, else the string one.
+    let date = r#"{"dynamic_templates":[
+        {"d":{"match_mapping_type":"date","mapping":{"type":"keyword"}}}]}"#;
+    let json = types_of(date, r#"{"when":"2024-01-02","w":"word"}"#);
+    assert!(json.contains(r#""when":{"type":"keyword"}"#), "{json}");
+    assert!(json.contains(r#""w":{"type":"text""#), "{json}");
+}

@@ -96,24 +96,20 @@ impl<'m> Parser<'m, '_> {
         if self.mapping.templates().is_empty() {
             return Ok(None);
         }
-        let first = match (tok, default.ty()) {
-            (Tok::Str(_), FieldType::Date) => DynType::Date,
-            (Tok::Str(_), FieldType::Number(NumType::Long))
-            | (Tok::Num(_), FieldType::Number(NumType::Long)) => DynType::Long,
-            (Tok::Str(_), FieldType::Number(_)) | (Tok::Num(_), _) => DynType::Double,
-            (Tok::Str(_), _) => DynType::String,
-            _ => DynType::Boolean,
+        let is_string = matches!(tok, Tok::Str(_));
+        let detected = match default.ty() {
+            FieldType::Date => DynType::Date,
+            FieldType::Number(NumType::Long) => DynType::Long,
+            FieldType::Number(_) => DynType::Double,
+            FieldType::Boolean => DynType::Boolean,
+            _ => DynType::String,
         };
-        for ty in [first, DynType::String] {
-            if ty == DynType::String && !matches!(tok, Tok::Str(_)) {
-                break;
-            }
-            if let Some(leaf) = self.template_for(name, ty)? {
-                return Ok(Some(leaf));
-            }
-            if first == DynType::String {
-                break;
-            }
+        if let Some(leaf) = self.template_for(name, detected)? {
+            return Ok(Some(leaf));
+        }
+        // A string a detection read as another kind still tries `string`.
+        if is_string && detected != DynType::String {
+            return self.template_for(name, DynType::String);
         }
         Ok(None)
     }
