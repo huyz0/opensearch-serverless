@@ -149,6 +149,8 @@ pub struct Select {
     pub(crate) offset: u64,
     /// The fields a PPL `dedup` keeps the first row of; empty when there is none.
     pub(crate) dedup: Vec<String>,
+    /// The constants a PPL `fillnull` puts in place of a missing value, by field.
+    pub(crate) fills: Vec<(String, Lit)>,
 }
 
 impl Select {

@@ -12,6 +12,7 @@ mod dedup;
 mod error;
 mod expr;
 mod expr_script;
+mod fill;
 mod hashorder;
 mod lexer;
 mod mapping;
