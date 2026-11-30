@@ -103,8 +103,8 @@ mod ism_template;
 mod knn_api;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod knn_models;
-mod ldap_fake;
 mod knn_models_in_use;
+mod ldap_fake;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ltr_cache;
 mod ltr_routes;
