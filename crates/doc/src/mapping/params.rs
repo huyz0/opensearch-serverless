@@ -34,6 +34,8 @@ pub enum Value {
     Meta(Vec<(String, String)>),
     /// A numeric field's `null_value`, already of the field's type.
     Number(numbers::Num),
+    /// A `geo_point` field's `null_value`: `(lat, lon)`.
+    Geo(f64, f64),
     /// A `knn_vector` field's `method`.
     Method(Box<super::knn::KnnMethod>),
 }
@@ -57,6 +59,12 @@ impl Value {
                 format!("{{{}}}", inner.join(", "))
             }
             Value::Number(n) => n.java_string(),
+            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
+            Value::Geo(lat, lon) => format!(
+                "{}, {}",
+                super::json::java_double(*lat),
+                super::json::java_double(*lon)
+            ),
             Value::Method(m) => m.name.clone(),
         }
     }
@@ -87,6 +95,14 @@ impl Value {
                 out.push('}');
             }
             Value::Number(n) => out.push_str(&n.java_string()),
+            Value::Geo(lat, lon) => {
+                let _ = write!(
+                    out,
+                    "{{\"lat\":{},\"lon\":{}}}",
+                    super::json::java_double(*lat),
+                    super::json::java_double(*lon)
+                );
+            }
             Value::Method(m) => m.write_json(out),
         }
     }
@@ -130,6 +146,8 @@ pub enum Kind {
     NullBool,
     /// A numeric `null_value`: a number of the field's type, or null.
     NullNumber,
+    /// A `geo_point` `null_value`: a point in any form, or null.
+    NullGeo,
     /// A `scaled_float` `scaling_factor`: a double, required.
     ScalingFactor,
     /// A `knn_vector` `dimension`.

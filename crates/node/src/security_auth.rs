@@ -108,16 +108,16 @@ impl Authenticator {
         self.jwt.is_some()
     }
 
-    /// Accepts the tokens of `settings`' domain, if there is one.
+    /// Accepts the tokens of `settings`' domain, if there is one. A provider's
+    /// keys are fetched by a task this starts.
     #[must_use]
     pub fn with_domain(self, settings: Option<&crate::security_setting::JwtSettings>) -> Self {
         match settings {
             None => self,
-            Some(s) => self.with_jwt(Jwt::new(
-                s.key.clone(),
-                s.rules.clone(),
-                Arc::new(crate::security_jwt::wall_secs),
-            )),
+            Some(s) => {
+                let now: crate::security_jwt::WallClock = Arc::new(crate::security_jwt::wall_secs);
+                self.with_jwt(domain(s, &crate::security_fetch::http_fetch(), &now, true))
+            }
         }
     }
 
@@ -314,6 +314,32 @@ impl Guard for AuthGuard {
                 body: "The security configuration is unavailable".to_owned(),
                 challenge: None,
             }),
+        }
+    }
+}
+
+/// The domain `settings` describe. With `start`, a provider's keys are
+/// fetched by a task that starts now.
+pub fn domain(
+    settings: &crate::security_setting::JwtSettings,
+    fetch: &crate::security_fetch::Fetch,
+    now: &crate::security_jwt::WallClock,
+    start: bool,
+) -> Jwt {
+    use crate::security_setting::Keys;
+    match &settings.keys {
+        Keys::Fixed(key) => Jwt::new(key.clone(), settings.rules.clone(), Arc::clone(now)),
+        Keys::Discovered(discovery) => {
+            let live = crate::security_oidc::Live::new(
+                discovery.clone(),
+                settings.rules.clone(),
+                Arc::clone(fetch),
+                Arc::clone(now),
+            );
+            if start {
+                live.spawn();
+            }
+            Jwt::live(live, Arc::clone(now))
         }
     }
 }

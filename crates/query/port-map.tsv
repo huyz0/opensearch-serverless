@@ -22,3 +22,5 @@ src/dedup.rs	port	ppl/ppl dedup pushdown (CompositeAggregationBuilder with TopHi
 src/ppl_parse.rs	port	ppl/ppl parse command (ParseUtils, RegexParser)	named regex groups extracted over returned rows
 src/fill.rs	port	ppl/ppl fillnull command (FillNull)	constant in place of a missing value
 src/flatten.rs	port	ppl/ppl flatten command (Flatten)	object leaves lifted into columns
+src/window.rs	port	ppl/ppl window commands (Trendline, StreamWindow, EventStats)	sliding and group aggregates over one page of rows
+src/ppl_window.rs	port	ppl/ppl window commands (parser)	trendline, streamstats and eventstats syntax

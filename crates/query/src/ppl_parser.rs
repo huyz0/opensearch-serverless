@@ -8,19 +8,8 @@ use crate::parser::Parser;
 use crate::{Error, Limits};
 
 /// Commands the plugin has and this slice does not serve.
-const LATER: [&str; 13] = [
-    "join",
-    "lookup",
-    "trendline",
-    "eventstats",
-    "streamstats",
-    "fillnull",
-    "expand",
-    "flatten",
-    "patterns",
-    "ml",
-    "kmeans",
-    "describe",
+const LATER: [&str; 10] = [
+    "join", "lookup", "fillnull", "expand", "flatten", "patterns", "ml", "kmeans", "describe",
     "grok",
 ];
 
@@ -54,7 +43,7 @@ pub fn parse_ppl(src: &str, limits: &Limits) -> Result<Select, Error> {
 
 impl Parser {
     /// The parse error at the token the cursor is on, or at the end.
-    fn ppl_error(&self, extra: &str) -> Error {
+    pub(crate) fn ppl_error(&self, extra: &str) -> Error {
         let (start, end) = match self.tokens.get(self.at) {
             Some(t) => {
                 let next = self
@@ -109,6 +98,8 @@ impl Parser {
             dedup: Vec::new(),
             fills: Vec::new(),
             flatten: Vec::new(),
+            windows: Vec::new(),
+            after: None,
         };
         let mut renames: Vec<(String, String)> = Vec::new();
         let mut evals: Vec<(String, Expr, String)> = Vec::new();
@@ -131,7 +122,15 @@ impl Parser {
             return Err(self.ppl_error("Expecting a command"));
         };
         let cmd = w.to_ascii_lowercase();
+        if !sel.windows.is_empty() && !matches!(cmd.as_str(), "fields" | "head") {
+            return Err(Error::unsupported(
+                "only fields and head may follow a window command",
+            ));
+        }
         match cmd.as_str() {
+            "trendline" => self.ppl_trendline(sel)?,
+            "streamstats" => self.ppl_stats_window(sel, false)?,
+            "eventstats" => self.ppl_stats_window(sel, true)?,
             "where" if !sel.dedup.is_empty() => {
                 return Err(Error::unsupported(
                     "a where after dedup is not supported yet",
@@ -170,6 +169,9 @@ impl Parser {
                     names
                         .into_iter()
                         .map(|n| match evals.iter().find(|(e, ..)| *e == n) {
+                            _ if sel.windows.iter().any(|w| w.alias == n) => Item::Window(
+                                sel.windows.iter().position(|w| w.alias == n).unwrap_or(0),
+                            ),
                             Some((_, expr, text)) => {
                                 Item::Expr(expr.clone(), Some(n), text.clone())
                             }
@@ -291,13 +293,23 @@ impl Parser {
             }
             "head" => {
                 self.bump();
-                sel.limit = Some(if matches!(self.peek(), Some(Kind::Int(_))) {
+                let n = if matches!(self.peek(), Some(Kind::Int(_))) {
                     self.uint()?
                 } else {
                     10
-                });
-                if self.eat_word("from") {
-                    sel.offset = self.uint()?;
+                };
+                let from = if self.eat_word("from") {
+                    Some(self.uint()?)
+                } else {
+                    None
+                };
+                if sel.windows.is_empty() {
+                    sel.limit = Some(n);
+                    if let Some(f) = from {
+                        sel.offset = f;
+                    }
+                } else {
+                    sel.after = Some((from.unwrap_or(0), n));
                 }
             }
             "rename" => {
@@ -435,7 +447,7 @@ impl Parser {
     }
 
     /// An aggregate call where `count()` is `count(*)`.
-    fn agg_call_ppl(&mut self) -> Result<Option<Agg>, Error> {
+    pub(crate) fn agg_call_ppl(&mut self) -> Result<Option<Agg>, Error> {
         let kinds: Vec<Option<Kind>> = (0..3)
             .map(|i| {
                 self.tokens

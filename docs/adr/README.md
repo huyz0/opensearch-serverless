@@ -99,3 +99,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0090](0090-single-document-errors-name-their-root-cause.md) | A refused single-document write names its root cause as stock does | Accepted |
 | [0091](0091-jwt-authentication-carries-an-identity-with-backend-roles.md) | A token-authenticated request carries an identity, with backend roles from the token | Accepted |
 | [0092](0092-background-work-calls-the-nodes-own-routes-in-process.md) | Background work calls the node's own routes in process | Proposed |
+| [0093](0093-oidc-keys-come-from-a-background-fetch-never-the-request-path.md) | OIDC signing keys come from a background fetch, never from the request path | Accepted |

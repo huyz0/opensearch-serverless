@@ -59,36 +59,6 @@ pub fn hash_reader(mut reader: impl std::io::Read) -> std::io::Result<String> {
         .collect())
 }
 
-/// Reads the library at `path` once, stopping past [`MAX_LIBRARY_BYTES`], so a file over the ceiling is seen as over it without being
-/// read whole (it returns once it holds more than the ceiling).
-///
-/// # Errors
-///
-/// What the disk fails with.
-pub fn read_library(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
-    read_library_within(path, MAX_LIBRARY_BYTES)
-}
-
-/// [`read_library`] with the ceiling chosen.
-///
-/// # Errors
-///
-/// What the disk fails with.
-pub fn read_library_within(path: &std::path::Path, max: usize) -> std::io::Result<Vec<u8>> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut bytes = Vec::new(); // ALLOC: at most MAX_LIBRARY_BYTES plus one chunk, one load.
-    let mut chunk = vec![0_u8; 64 * 1024]; // ALLOC: one chunk per load.
-    while bytes.len() <= max {
-        let n = file.read(&mut chunk)?;
-        if n == 0 {
-            break;
-        }
-        bytes.extend_from_slice(chunk.get(..n).unwrap_or_default());
-    }
-    Ok(bytes)
-}
-
 /// The hash of `bytes` when it is on `allowed` (lowercase hex digests).
 ///
 /// # Errors

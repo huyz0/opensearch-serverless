@@ -46,7 +46,6 @@ pub struct PrivateCopy {
     hash: String,
 }
 
-#[cfg(unix)]
 fn private_dir(dir: &Path) -> Result<(), CopyError> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     if dir.exists() {
@@ -63,13 +62,6 @@ fn private_dir(dir: &Path) -> Result<(), CopyError> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn private_dir(dir: &Path) -> Result<(), CopyError> {
-    fs::create_dir_all(dir)?;
-    Ok(())
-}
-
-#[cfg(unix)]
 fn create_read_only(path: &Path) -> io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     OpenOptions::new()
@@ -77,11 +69,6 @@ fn create_read_only(path: &Path) -> io::Result<fs::File> {
         .create_new(true)
         .mode(0o500)
         .open(path)
-}
-
-#[cfg(not(unix))]
-fn create_read_only(path: &Path) -> io::Result<fs::File> {
-    OpenOptions::new().write(true).create_new(true).open(path)
 }
 
 impl PrivateCopy {

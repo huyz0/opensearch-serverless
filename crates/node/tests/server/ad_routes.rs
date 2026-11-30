@@ -450,7 +450,9 @@ fn a_detector_costs_the_stored_scripts_shape_and_nothing_lists() {
     call(&r, "DELETE", &format!("{ROOT}/detectors/{id}"), None);
     assert_eq!(
         (total(&r, S3Op::Get) - gets, total(&r, S3Op::Put) - puts),
-        (1, 1),
+        // The marker swap, then the checkpoint marker's read and the create of
+        // its tombstone (no chunks to delete for a detector never run).
+        (2, 2),
         "a delete"
     );
     assert_eq!(total(&r, S3Op::List), 0);

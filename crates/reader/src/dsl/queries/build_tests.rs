@@ -488,3 +488,11 @@ fn boosting_builds_a_function_score_over_the_positive_query() {
     );
     assert!(matches!(clause, Clause::Extended(_)), "{clause:?}");
 }
+
+#[test]
+fn a_geo_query_on_an_unmapped_field_is_an_opensearch_shard_failure() {
+    let f = failure(r#"{"geo_distance":{"nope":{"lat":1,"lon":2},"distance":"1km"}}"#);
+    assert_eq!(f.kind, "query_shard_exception");
+    assert_eq!(f.reason, "failed to find geo field [nope]");
+    assert!(f.opensearch);
+}
