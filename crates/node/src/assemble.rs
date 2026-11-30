@@ -296,6 +296,7 @@ pub fn assemble(
         budget,
         Arc::clone(&search) as _,
     )?;
+    let router = crate::alerting_route::install(router, &store, config, Arc::clone(&search) as _)?;
     let (router, notifier) = crate::notifications_assemble::mount(router, config, &store, budget)?;
     let router = crate::sql_route::mount(router, config, &search, &store, _sec.as_ref())?;
     let (router, async_search) =

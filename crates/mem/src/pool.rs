@@ -26,11 +26,14 @@ pub enum Pool {
     /// What training a k-NN model holds while it runs: the vector sample and
     /// the trainer's working copies; carved from the page cache.
     Training,
+    /// Local machine-learning models loaded for inference; zero unless the
+    /// operator gives it a share.
+    Models,
 }
 
 impl Pool {
     /// Every pool, in a fixed order.
-    pub const ALL: [Pool; 8] = [
+    pub const ALL: [Pool; 9] = [
         Pool::RequestBodies,
         Pool::QueryExecution,
         Pool::WriteBuffers,
@@ -39,6 +42,7 @@ impl Pool {
         Pool::OpenIndexes,
         Pool::Extensions,
         Pool::Training,
+        Pool::Models,
     ];
 
     /// The pool's position in [`Pool::ALL`].
@@ -52,6 +56,7 @@ impl Pool {
             Pool::OpenIndexes => 5,
             Pool::Extensions => 6,
             Pool::Training => 7,
+            Pool::Models => 8,
         }
     }
 
@@ -66,6 +71,7 @@ impl Pool {
             Pool::OpenIndexes => "open_indexes",
             Pool::Extensions => "extensions",
             Pool::Training => "training",
+            Pool::Models => "models",
         }
     }
 }

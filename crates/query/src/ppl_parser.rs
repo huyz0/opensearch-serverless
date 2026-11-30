@@ -1,15 +1,14 @@
 //! The pipe language: `source=<names> | command | command ...`, parsed to the same
 //! [`Select`] the SQL parser gives, so one planner serves both languages.
 
-use crate::ast::{Agg, Dialect, Item, Order, Pred, Select};
+use crate::ast::{Agg, Dialect, Item, Lit, Order, Pred, Select};
 use crate::expr::Expr;
 use crate::lexer::{Kind, lex};
 use crate::parser::Parser;
 use crate::{Error, Limits};
 
 /// Commands the plugin has and this slice does not serve.
-const LATER: [&str; 14] = [
-    "parse",
+const LATER: [&str; 13] = [
     "join",
     "lookup",
     "trendline",
@@ -189,6 +188,32 @@ impl Parser {
                     if !self.eat_sym(",") {
                         break;
                     }
+                }
+            }
+            "parse" => {
+                self.bump();
+                let Some(Kind::Word(field) | Kind::Quoted(field)) = self.peek().cloned() else {
+                    return Err(self.ppl_error("Expecting a field"));
+                };
+                self.bump();
+                let Some(Kind::Str(pattern)) = self.peek().cloned() else {
+                    return Err(self.ppl_error("Expecting a pattern in single quotes"));
+                };
+                self.bump();
+                for name in crate::ppl_parse::groups(&pattern)? {
+                    let expr = Expr::Call(
+                        crate::ppl_parse::CALL.to_owned(),
+                        vec![
+                            Expr::Field(field.clone()),
+                            Expr::Lit(Lit::Str(pattern.clone())),
+                            Expr::Lit(Lit::Str(name.clone())),
+                        ],
+                    );
+                    let text = format!("parse {field}");
+                    sel.items
+                        .push(Item::Expr(expr.clone(), Some(name.clone()), text.clone()));
+                    evals.retain(|(e, ..)| *e != name);
+                    evals.push((name, expr, text));
                 }
             }
             "dedup" => {

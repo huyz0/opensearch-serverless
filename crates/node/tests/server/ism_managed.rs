@@ -355,3 +355,43 @@ fn an_add_names_the_tenant_in_the_ism_registry() {
     call(&r, "POST", "/_plugins/_ism/add/logs-1", Some(ADD));
     assert!(registry().is_registered("_default_").unwrap());
 }
+
+// AC-15: what the runner records is what explain shows.
+#[test]
+fn explain_shows_what_the_runner_recorded_and_never_its_scheduling() {
+    use oss_format::DocKind;
+    use oss_meta::DocSet;
+
+    let r = rig();
+    seed(&r, "logs-1", 1_700_000_000_000);
+    call(&r, "PUT", "/_plugins/_ism/policies/logs", Some(POLICY));
+    call(&r, "POST", "/_plugins/_ism/add/logs-1", Some(ADD));
+    let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
+    let docs = DocSet::new(blobs, "", DocKind::IsmManaged).expect("set");
+    let mut marker = vec![0u8; BUF];
+    let mut buf = vec![0u8; DocKind::IsmManaged.max_doc_bytes()];
+    let n = docs
+        .get("logs-1", &mut marker, &mut buf)
+        .expect("get")
+        .expect("record");
+    let mut record: serde_json::Value = serde_json::from_slice(&buf[..n]).expect("json");
+    record["state"] = serde_json::json!({"name":"hot","start_time":5});
+    record["action"] = serde_json::json!({"name":"read_only","start_time":6,"index":0,
+        "failed":true,"consumed_retries":3,"last_retry_time":7});
+    record["step"] =
+        serde_json::json!({"name":"set_read_only","start_time":6,"step_status":"failed"});
+    record["retry_info"] = serde_json::json!({"failed":true,"consumed_retries":3});
+    record["info"] = serde_json::json!({"message":"index [logs-1] is blocked"});
+    record["next_eval"] = serde_json::json!(99);
+    docs.put("logs-1", record.to_string().as_bytes(), false, &mut marker)
+        .expect("put");
+
+    let explained = json(&call(&r, "GET", "/_plugins/_ism/explain/logs-1", None));
+    let entry = &explained["logs-1"];
+    assert_eq!(entry["state"]["name"], "hot");
+    assert_eq!(entry["action"]["failed"], true);
+    assert_eq!(entry["step"]["step_status"], "failed");
+    assert_eq!(entry["retry_info"]["consumed_retries"], 3);
+    assert_eq!(entry["info"]["message"], "index [logs-1] is blocked");
+    assert!(entry["next_eval"].is_null(), "scheduling is not shown");
+}

@@ -97,3 +97,5 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0088](0088-observability-is-ported-natively.md) | Observability objects are ported natively over a document set | Accepted |
 | [0089](0089-report-definitions-are-ported-natively.md) | Report definitions are ported natively over a document set; rendering stays out of the node | Accepted |
 | [0090](0090-single-document-errors-name-their-root-cause.md) | A refused single-document write names its root cause as stock does | Accepted |
+| [0091](0091-jwt-authentication-carries-an-identity-with-backend-roles.md) | A token-authenticated request carries an identity, with backend roles from the token | Accepted |
+| [0092](0092-background-work-calls-the-nodes-own-routes-in-process.md) | Background work calls the node's own routes in process | Proposed |

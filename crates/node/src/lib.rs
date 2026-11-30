@@ -9,6 +9,10 @@ pub mod ad_route;
 pub mod ad_setting;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod admin_assemble;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod alerting_route;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod alerting_run;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod alias_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -186,6 +190,8 @@ pub mod read_forward;
 pub mod reader_ramp_setting;
 #[cfg(feature = "writer")]
 pub mod refresh_route;
+#[cfg(feature = "writer")]
+pub mod remote_roots;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod reports_route;
 pub mod reports_setting;
@@ -214,13 +220,17 @@ pub mod search_slots;
 #[cfg(feature = "writer")]
 pub mod security_auth;
 #[cfg(feature = "writer")]
-#[cfg(feature = "writer")]
 pub mod security_authz;
+pub(crate) mod security_authz_all_access;
+#[cfg(feature = "writer")]
+pub mod security_jwt;
 #[cfg(feature = "writer")]
 pub mod security_route;
 pub mod security_setting;
 #[cfg(feature = "writer")]
 pub mod security_state;
+#[cfg(feature = "writer")]
+pub mod security_who;
 pub mod settings;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod settings_route;

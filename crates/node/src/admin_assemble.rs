@@ -52,7 +52,8 @@ pub(crate) fn register(
 ) -> Result<(Router, Option<Arc<SecurityState>>), AssembleError> {
     let store_error = |e: oss_meta::MetaError| AssembleError::Store(e.to_string());
     let settings = ClusterService::new(Arc::clone(store), &config.base, config.publish_tick_millis)
-        .map_err(store_error)?;
+        .map_err(store_error)?
+        .with_remotes(crate::remote_roots::RemoteRoots::of(config));
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(store_error)?;
     let router = cluster_route::routes(router, Arc::new(settings)).map_err(AssembleError::Route)?;
@@ -149,7 +150,7 @@ pub(crate) fn register(
     } else {
         router
     };
-    let router = crate::ml_route::mount(router, store, config)?;
+    let router = crate::ml_route::mount(router, store, config, budget)?;
     let router = crate::observability_route::mount(router, store, config)?;
     let router = crate::reports_route::mount(router, store, config)?;
     let router = if config.search_pipelines {
@@ -312,15 +313,13 @@ fn security(
     )
     .map_err(|e| AssembleError::Store(e.to_string()))?
     .with_state(Arc::clone(&state));
-    let service = Arc::new(service);
-    let router = security_route::routes(router, &service).map_err(AssembleError::Route)?;
-    let router = security_route::authinfo_route(router, &state).map_err(AssembleError::Route)?;
-    let router =
-        security_route::config_routes(router, &service, &state).map_err(AssembleError::Route)?;
-    let router =
-        security_route::account_routes(router, &service, &state).map_err(AssembleError::Route)?;
+    let service =
+        Arc::new(service.with_jwt_rules(config.security_jwt.as_ref().map(|j| j.rules.clone())));
+    let router = security_route::all(router, &service, &state).map_err(AssembleError::Route)?;
     let authorizer = RouteAuthorizer::new(Arc::clone(&state));
-    let guard = AuthGuard(Arc::new(Authenticator::new(Arc::clone(&state), clock)));
+    let authenticator =
+        Authenticator::new(Arc::clone(&state), clock).with_domain(config.security_jwt.as_ref());
+    let guard = AuthGuard(Arc::new(authenticator));
     let router = router
         .with_guard(Arc::new(guard))
         .with_authorizer(Arc::new(authorizer));
