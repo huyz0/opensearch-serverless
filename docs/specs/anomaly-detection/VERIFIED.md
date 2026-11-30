@@ -20,3 +20,4 @@ Slice 1 (the model, `crates/anomaly`) is built; slices 2 to 6 are not. The code 
 - AC-16: NOT-RUN: the setting is added with slice 2.
 - AC-17: NOT-RUN: slice 4 is not built.
 - AC-18: NOT-RUN: slice 5 is not built.
+- AC-19: NOT-RUN: checkpoints are not built.

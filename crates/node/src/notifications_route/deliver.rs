@@ -179,7 +179,7 @@ impl Deliverer {
     /// egress guard, the slots, the time and no redirect. The answer is a
     /// status; nothing the target sent back is kept.
     #[must_use]
-    pub(super) fn post(&self, url: &str, headers: &[(String, String)], body: Vec<u8>) -> Delivery {
+    pub fn post(&self, url: &str, headers: &[(String, String)], body: Vec<u8>) -> Delivery {
         if body.len() > self.limits.max_body {
             return Delivery::failed(413, "too large");
         }

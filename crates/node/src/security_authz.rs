@@ -3,9 +3,10 @@
 
 use std::sync::Arc;
 
-use oss_coordinator::security::{Config, forbidden};
+use oss_coordinator::security::{Config, Who, forbidden};
 use oss_rest::{Authorization, Authorizer, Denial, Method};
 
+use crate::security_authz_all_access::ALL_ACCESS;
 use crate::security_route::admin_refusal;
 use crate::security_state::SecurityState;
 
@@ -219,83 +220,6 @@ pub const HANDLER: &[&str] = &[
     "/_plugins/_security/api/tenants/{name}",
 ];
 
-/// Routes that are `all_access` for every method, each named so that a
-/// route added without a row is seen. See the ADR for why each is here.
-const ALL_ACCESS: &[&str] = &[
-    "/_serverless/extensions/modules",
-    "/_plugins/_serverless/plugins",
-    "/_analyze",
-    "/_field_caps",
-    "/_msearch",
-    "/_msearch/template",
-    "/_search",
-    "/_rank_eval",
-    "/_render/template",
-    "/_render/template/{id}",
-    "/_search/template",
-    "/_validate/query",
-    "/{index}/_msearch",
-    "/{index}/_msearch/template",
-    "/{index}/_delete_by_query",
-    "/{index}/_update_by_query",
-    "/_reindex",
-    "/_tasks",
-    "/_tasks/{task_id}",
-    "/_tasks/{task_id}/_cancel",
-    "/_cat",
-    "/_cat/health",
-    "/_cat/indices",
-    "/_cat/indices/{index}",
-    "/_list/indices",
-    "/_list/indices/{index}",
-    "/_cluster/health/{index}",
-    "/_component_template",
-    "/_component_template/{name}",
-    "/_index_template",
-    "/_index_template/{name}",
-    "/_ingest/pipeline",
-    "/_ingest/pipeline/{id}",
-    "/_ingest/pipeline/_simulate",
-    "/_ingest/pipeline/{id}/_simulate",
-    "/_aliases",
-    "/_data_stream",
-    "/{index}/_rollover",
-    "/{index}/_rollover/{new_index}",
-    "/_data_stream/{name}",
-    "/_scripts/{id}",
-    "/_scripts/{id}/{context}",
-    "/_alias",
-    "/_alias/{name}",
-    "/{index}/_alias",
-    "/{index}/_alias/{name}",
-    "/{index}/_settings",
-    "/_settings",
-    "/_snapshot",
-    "/_snapshot/{repo}",
-    "/_snapshot/{repo}/_verify",
-    "/_snapshot/{repo}/{name}/_restore",
-    "/_snapshot/{repo}/{name}",
-    "/_search/point_in_time",
-    "/_search/point_in_time/_all",
-    "/_search/point_in_time/{id}",
-    "/_pit/{id}",
-    "/_serverless/usage",
-    "/_prometheus/metrics",
-    "/_plugins/_notifications/configs",
-    "/_plugins/_notifications/configs/{id}",
-    "/_plugins/_notifications/features",
-    "/_plugins/_notifications/channels",
-    "/_plugins/_notifications/feature/test/{id}",
-    "/_plugins/_asynchronous_search",
-    "/_plugins/_asynchronous_search/{id}",
-    "/_plugins/_asynchronous_search/stats",
-    "/{index}/_plugins/_asynchronous_search",
-    "/_opendistro/_asynchronous_search",
-    "/_opendistro/_asynchronous_search/{id}",
-    "/_opendistro/_asynchronous_search/stats",
-    "/{index}/_opendistro/_asynchronous_search",
-];
-
 /// The rule for a registered route, or none when the table has no row for
 /// it. A prefix route (`method` none) is [`Rule::AllAccess`].
 pub fn rule(method: Option<Method>, pattern: &str) -> Option<Rule> {
@@ -354,7 +278,7 @@ impl RouteAuthorizer {
     }
 }
 
-fn refuse(config: &Config, user: &str, action: &str) -> Denial {
+fn refuse(config: &Config, user: Who<'_>, action: &str) -> Denial {
     Denial {
         status: 403,
         content_type: JSON,
@@ -363,7 +287,12 @@ fn refuse(config: &Config, user: &str, action: &str) -> Denial {
     }
 }
 
-fn allowed(config: &Config, user: &str, rule: Rule, req: &Authorization<'_>) -> Result<(), String> {
+fn allowed(
+    config: &Config,
+    user: Who<'_>,
+    rule: Rule,
+    req: &Authorization<'_>,
+) -> Result<(), String> {
     match rule {
         Rule::Open | Rule::Handler | Rule::Body(_) => Ok(()),
         Rule::Cluster(action) => config
@@ -421,14 +350,15 @@ impl Authorizer for RouteAuthorizer {
                 challenge: None,
             });
         };
-        let Some(user) = req.principal() else {
+        let Some(identity) = req.identity() else {
             return Some(Denial {
                 status: 403,
                 content_type: JSON,
-                body: forbidden(&config, "", "rest:unauthenticated"),
+                body: forbidden(&config, Who::stored(""), "rest:unauthenticated"),
                 challenge: None,
             });
         };
+        let user = crate::security_who::who(identity);
         let rule = rule_of(req.is_prefix(), req.method(), req.pattern());
         if rule == Rule::Handler {
             // The management API answers the plugin's own refusal body; the

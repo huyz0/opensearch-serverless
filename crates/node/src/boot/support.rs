@@ -8,7 +8,6 @@ use std::time::Duration;
 use oss_blob::{BlobStore, Credentials, FsStore, S3Config, S3Store};
 use oss_cluster::lease::Membership;
 use oss_format::{NodeLease, NodeLogEpoch};
-
 use oss_writer::takeover::Predecessors;
 
 use super::{BootError, NodeConfig, StoreChoice};
@@ -214,12 +213,14 @@ pub(super) fn apply_janitor_and_hibernation(
     node.script_cache_ttl_secs = config.script_cache_ttl_secs;
     node.security = config.security;
     node.security_admin.clone_from(&config.security_admin);
+    node.security_jwt.clone_from(&config.security_jwt);
     node.security_refresh_millis = config.security_refresh_millis;
     node.evict_headroom_percent = config.evict_headroom_percent;
     node.pinned_indexes.clone_from(&config.pinned_indexes);
     node.janitor_every = Duration::from_millis(config.janitor_every_millis);
     node.sweep.dry_run = config.janitor_dry_run;
     super::config::snapshots::apply(config, node);
+    super::config::replication::apply(config, node);
     super::config::authoring::apply(config, node);
     super::config::plugin_policy::apply(config, node);
     node.plugin_upstreams.clone_from(&config.plugin_upstreams);
@@ -491,7 +492,6 @@ pub(super) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness 
 
 /// The bytes a takeover's replay buffers before it commits locally.
 pub(super) const REPLAY_BUFFER: usize = 16_777_216;
-
 /// The most request nonces the transport remembers.
 pub(super) const REPLAY_CAPACITY: usize = 65_536;
 

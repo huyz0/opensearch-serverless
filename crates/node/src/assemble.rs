@@ -289,6 +289,7 @@ pub fn assemble(
     let (router, _sec) =
         crate::admin_assemble::register(router, &store, config, budget, &script_source)?;
     let router = crate::admin_assemble::ad_routes(router, config, &store, &search)?;
+    let router = crate::alerting_route::install(router, &store, config, Arc::clone(&search) as _)?;
     let (router, notifier) = crate::notifications_assemble::mount(router, config, &store, budget)?;
     let router = crate::sql_route::mount(router, config, &search, &store, _sec.as_ref())?;
     let (router, async_search) =
@@ -362,6 +363,13 @@ pub fn assemble(
         crate::plugins::HostSinks {
             jobs: plugin_jobs,
             search: Arc::new(crate::plugins::NodeSearch::new(Arc::clone(&search) as _)),
+            egress: Arc::new(crate::plugins::NodeEgress::new(Arc::new(
+                crate::notifications_route::Deliverer::new(
+                    crate::notifications_route::system_lookup(),
+                    crate::notifications_route::EgressPolicy::from_env(),
+                    crate::notifications_route::Limits::default(),
+                ),
+            ))),
             behind: state,
         },
         &bus,

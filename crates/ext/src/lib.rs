@@ -13,6 +13,7 @@ mod capability;
 mod catalogue;
 mod descriptor;
 pub mod doc_sink;
+pub mod egress;
 mod error;
 pub mod host;
 pub mod job;
