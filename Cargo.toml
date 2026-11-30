@@ -45,6 +45,8 @@ repository = "https://github.com/huyz0/opensearch-serverless"
 jiff = { version = "=0.2.46", default-features = false, features = ["std", "tzdb-bundle-always"] }
 # The restore's rename pattern (docs/specs/snapshot-restore): already in the tree through lucene-rust.
 regex = { version = "=1.13.1", default-features = false, features = ["std", "unicode", "perf"] }
+# The H3 cell of a point (`geohex_grid`, docs/specs/geotile-geohex-grid): BSD-3-Clause, no unsafe, no default features.
+h3o = { version = "=0.11.1", default-features = false }
 oss-types = { path = "crates/types" }
 oss-ext = { path = "crates/ext" }
 oss-ext-wasm = { path = "crates/ext-wasm" }
