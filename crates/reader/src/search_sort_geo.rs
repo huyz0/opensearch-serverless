@@ -30,6 +30,17 @@ pub(crate) fn geo_sort<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
 ) -> Result<(SortField, KeyKind), ShardError> {
     match shard.meta.mapping.get(&sort.field) {
+        Some(f) if f.ty == FieldType::GeoPoint && !f.doc_values => {
+            return Err(refused(
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "Can't load fielddata on [{}] because fielddata is unsupported on fields of \
+                     type [geo_point]. Use doc values instead.",
+                    sort.field
+                ),
+            ));
+        }
         Some(f) if f.ty == FieldType::GeoPoint => {}
         Some(f) => {
             return Err(refused(

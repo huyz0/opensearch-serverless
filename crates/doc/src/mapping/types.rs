@@ -309,11 +309,10 @@ pub(crate) const DEPRECATED_PARAMS: &[&str] = &[
 ];
 
 /// `GeoPointFieldMapper`'s parameters, in `doXContentBody`'s order:
-/// `FieldMapper`'s `index`, `doc_values` and `store`, `meta`, then the
+/// `FieldMapper`'s `doc_values` and `store`, `meta`, then the
 /// geometry mapper's `ignore_malformed` and `ignore_z_value` (written only
 /// when the mapping set them), then `null_value`.
 pub(crate) const GEO_POINT: &[Def] = &[
-    p("index", Kind::Bool, Fixed, D::Bool(true)),
     p("doc_values", Kind::Bool, Fixed, D::Bool(true)),
     p("store", Kind::Bool, Fixed, D::Bool(false)),
     p("meta", Kind::Meta, Upd, D::Empty),
