@@ -18,7 +18,7 @@ type Handler = fn(&MlService, &mut Request<'_>, &mut Response<'_>) -> Result<(),
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteError> {
-    let table: [(Method, &'static str, Handler); 28] = [
+    let table: [(Method, &'static str, Handler); 30] = [
         (
             Method::Post,
             "/_plugins/_ml/model_groups/_register",
@@ -78,6 +78,12 @@ pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteE
             Method::Delete,
             "/_plugins/_ml/connectors/{connector_id}",
             MlService::delete_connector,
+        ),
+        (Method::Get, "/_plugins/_ml/tools", MlService::list_tools),
+        (
+            Method::Get,
+            "/_plugins/_ml/tools/{tool_name}",
+            MlService::get_tool,
         ),
         (
             Method::Post,
