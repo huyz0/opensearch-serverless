@@ -52,6 +52,9 @@ pub struct ScheduleRegistry {
     namespace: String,
     /// Whether this process saw the in-use marker, so it asks no more.
     marked: AtomicBool,
+    /// Whether a first registration writes the marker: a registry whose
+    /// readers ask `in_use` turns it on, any other pays nothing for it.
+    mark: bool,
 }
 
 /// The alerting plugin's registry, the first of its kind.
@@ -66,10 +69,13 @@ impl ScheduleRegistry {
     /// [`MetaError::Format`] for a base that is not empty and does not end
     /// in `/`.
     pub fn new(store: Arc<dyn BlobStore>, base: &str) -> Result<Self, MetaError> {
-        Self::in_namespace(store, base, ALERTING_NAMESPACE)
+        let mut registry = Self::in_namespace(store, base, ALERTING_NAMESPACE)?;
+        registry.mark = true;
+        Ok(registry)
     }
 
-    /// The registry of `namespace` (a plain path segment, `ad`) under `base`.
+    /// The registry of `namespace` (a plain path segment, `ad`) under `base`,
+    /// without the in-use marker: its readers read the shards.
     ///
     /// # Errors
     ///
@@ -87,10 +93,13 @@ impl ScheduleRegistry {
             base: base.to_owned(),
             namespace: namespace.to_owned(),
             marked: AtomicBool::new(false),
+            mark: false,
         })
     }
 
-    /// Whether anything was ever registered here: one read of one small
+    /// Whether anything was ever registered here (a registry made by
+    /// [`ScheduleRegistry::new`], the alerting one, keeps the marker; one made
+    /// by [`ScheduleRegistry::in_namespace`] does not, and reads absent): one read of one small
     /// register. A node that finds it absent has no shard to read, so an idle
     /// deployment costs this one request a refresh and not 256.
     ///
@@ -159,7 +168,7 @@ impl ScheduleRegistry {
         let key = registry_shard_key_in(&self.base, &self.namespace, registry_shard_of(tenant))?;
         for _ in 0..ATTEMPTS {
             let (mut shard, generation) = self.read(&key)?;
-            if !shard.contains(tenant) {
+            if self.mark && !shard.contains(tenant) {
                 // The marker lands before the shard that names a tenant, so a
                 // node that reads it absent never misses one. A tenant already
                 // named has had its marker.

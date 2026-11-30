@@ -9,7 +9,7 @@ use std::collections::HashMap;
 /// The steps replayed: the monitor's own routes, the legacy prefix and the
 /// deletes. The rest need a search, the runner or alerts.
 fn replayed(i: usize) -> bool {
-    i <= 30
+    i <= 31
         || (33..=37).contains(&i)
         || (38..=40).contains(&i)
         || (41..=50).contains(&i)
