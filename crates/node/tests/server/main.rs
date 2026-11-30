@@ -170,6 +170,7 @@ mod security_hardening;
 mod security_jwt;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;
+mod security_oidc;
 mod security_patch;
 mod security_route;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]

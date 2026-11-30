@@ -9,7 +9,7 @@ use oss_blob::S3Op;
 use oss_blob::{BlobStore, Emulator};
 use oss_coordinator::security::Rules;
 use oss_node::security_jwt::Key;
-use oss_node::security_setting::JwtSettings;
+use oss_node::security_setting::{JwtSettings, Keys};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -32,7 +32,7 @@ fn rig_for(key: Key) -> Rig {
     rig_with(
         Arc::new(Emulator::new(1 << 28, 5)),
         Some(JwtSettings {
-            key,
+            keys: Keys::Fixed(key),
             rules: rules(),
         }),
     )

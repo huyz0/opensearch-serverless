@@ -54,20 +54,33 @@ pub struct Claims {
     pub roles: Vec<String>,
 }
 
-/// The `alg` of a token header, or `None` when the header is not an object
-/// with a string `alg`, or names a critical extension (`crit`) this node
-/// does not understand.
-pub fn header_alg(header: &[u8]) -> Option<String> {
+/// The `alg` and the `kid` (if any) of a token header, or `None` when the
+/// header is not an object with a string `alg`, has a `kid` that is not a
+/// string, or names a critical extension (`crit`) this node does not
+/// understand.
+pub fn header_parts(header: &[u8]) -> Option<(String, Option<String>)> {
     let Ok(Json::Obj(members)) = parse(header) else {
         return None;
     };
     if members.iter().any(|(k, _)| k == "crit") {
         return None;
     }
-    members.into_iter().find_map(|(k, v)| match v {
-        Json::Str(alg) if k == "alg" => Some(alg),
-        _ => None,
-    })
+    let mut alg = None;
+    let mut kid = None;
+    for (k, v) in members {
+        match (k.as_str(), v) {
+            ("alg", Json::Str(a)) => alg = Some(a),
+            ("kid", Json::Str(i)) => kid = Some(i),
+            ("kid", _) => return None,
+            _ => {}
+        }
+    }
+    Some((alg?, kid))
+}
+
+/// The `alg` of a token header; see [`header_parts`].
+pub fn header_alg(header: &[u8]) -> Option<String> {
+    header_parts(header).map(|(alg, _)| alg)
 }
 
 fn number(doc: &Json, key: &str) -> Option<Option<u64>> {
