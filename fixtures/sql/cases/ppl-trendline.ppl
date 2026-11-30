@@ -1,0 +1,1 @@
+source=compat-sql | trendline sma(2, age) as age_sma | fields name, age_sma

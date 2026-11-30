@@ -120,3 +120,16 @@ ppl-syntax-error|ppl|source=compat-sql | where
 ppl-unknown-index|ppl|source=compat-sql-missing
 ppl-unknown-field|ppl|source=compat-sql | fields nope
 ppl-unknown-command|ppl|source=compat-sql | frobnicate
+ppl-fillnull-with|ppl|source=compat-sql | fillnull with 0 in age, score | fields name, age, score
+ppl-fillnull-using|ppl|source=compat-sql | fillnull using age = 0, score = 1 | fields name, age, score
+ppl-fillnull-value|ppl|source=compat-sql | fillnull value=0 age score | fields name, age, score
+ppl-expand|ppl|source=compat-sql | expand tags | fields name, tags
+ppl-flatten|ppl|source=compat-sql | flatten address | fields name, zip, street
+ppl-trendline|ppl|source=compat-sql | trendline sma(2, age) as age_sma | fields name, age_sma
+ppl-eventstats|ppl|source=compat-sql | eventstats avg(age) as avg_age | fields name, avg_age
+ppl-streamstats|ppl|source=compat-sql | streamstats count() as n | fields name, n
+ppl-describe|ppl|describe compat-sql
+ppl-grok|ppl|source=compat-sql | grok name '%{WORD:w}' | fields name, w
+ppl-patterns|ppl|source=compat-sql | patterns bio | fields name, patterns_field
+ppl-join|ppl|source=compat-sql | join left=l right=r on l.name = r.name compat-sql-b | fields l.name, r.n
+ppl-lookup|ppl|source=compat-sql | lookup compat-sql-b name | fields name

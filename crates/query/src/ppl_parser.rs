@@ -107,6 +107,7 @@ impl Parser {
             limit: None,
             offset: 0,
             dedup: Vec::new(),
+            fills: Vec::new(),
         };
         let mut renames: Vec<(String, String)> = Vec::new();
         let mut evals: Vec<(String, Expr, String)> = Vec::new();
@@ -215,6 +216,13 @@ impl Parser {
                     evals.retain(|(e, ..)| *e != name);
                     evals.push((name, expr, text));
                 }
+            }
+            "fillnull" => {
+                self.bump();
+                let fills = self.ppl_fills()?;
+                sel.fills
+                    .retain(|(f, _)| !fills.iter().any(|(n, _)| n == f));
+                sel.fills.extend(fills);
             }
             "dedup" => {
                 self.bump();
@@ -338,6 +346,47 @@ impl Parser {
     }
 
     /// `a, b` or `a b`: field names.
+    /// The three spellings of `fillnull`: `with V in f, g`, `using f = V, g = W` and
+    /// `value=V f g`. A form with no field list is refused.
+    fn ppl_fills(&mut self) -> Result<Vec<(String, Lit)>, Error> {
+        let word = |p: &Self, w: &str| matches!(p.peek(), Some(Kind::Word(x)) if x.eq_ignore_ascii_case(w));
+        let mut out = Vec::new();
+        if word(self, "using") {
+            self.bump();
+            loop {
+                let name = self.path()?;
+                self.expect_sym("=")?;
+                out.push((name, self.literal()?));
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            return Ok(out);
+        }
+        let value = if word(self, "with") {
+            self.bump();
+            let v = self.literal()?;
+            if !word(self, "in") {
+                return Err(Error::unsupported(
+                    "fillnull needs the fields to fill: with <value> in <fields>",
+                ));
+            }
+            self.bump();
+            v
+        } else if word(self, "value") {
+            self.bump();
+            self.expect_sym("=")?;
+            self.literal()?
+        } else {
+            return Err(self.ppl_error("Expecting with, using or value"));
+        };
+        Ok(self
+            .ppl_names()?
+            .into_iter()
+            .map(|n| (n, value.clone()))
+            .collect())
+    }
+
     fn ppl_names(&mut self) -> Result<Vec<String>, Error> {
         let mut out = vec![self.path()?];
         loop {

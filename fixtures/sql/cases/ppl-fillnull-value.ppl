@@ -1,0 +1,1 @@
+source=compat-sql | fillnull value=0 age score | fields name, age, score

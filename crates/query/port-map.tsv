@@ -20,3 +20,4 @@ src/parser_expr.rs	port	sql/sql OpenSearchSQLParser.g4 expression, functionCall,
 src/expr_script.rs	port	sql/opensearch script pushdown (filter/script/ExpressionScript, function DSL)	comparison with a function lowered to a Painless script query
 src/dedup.rs	port	ppl/ppl dedup pushdown (CompositeAggregationBuilder with TopHits)	dedup lowered to composite plus top_hits
 src/ppl_parse.rs	port	ppl/ppl parse command (ParseUtils, RegexParser)	named regex groups extracted over returned rows
+src/fill.rs	port	ppl/ppl fillnull command (FillNull)	constant in place of a missing value

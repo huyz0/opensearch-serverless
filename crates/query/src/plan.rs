@@ -233,6 +233,15 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
     if sel.from.is_empty() {
         return plan_const(sel);
     }
+    let aggregates = sel.distinct
+        || !sel.group.is_empty()
+        || !sel.dedup.is_empty()
+        || sel.items.iter().any(|i| matches!(i, Item::Agg(..)));
+    if aggregates && !sel.fills.is_empty() {
+        return Err(Error::unsupported(
+            "fillnull before stats or dedup is not supported yet",
+        ));
+    }
     if !sel.dedup.is_empty() {
         return crate::dedup::plan(sel, mapping, size_limit);
     }
@@ -333,6 +342,7 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
             }
         }
     }
+    crate::fill::apply(&sel.fills, &mut columns, mapping)?;
     let star_only = sel.items.iter().all(|i| matches!(i, Item::Star));
     let mut body = Map::new();
     let size = sel.limit.map_or(size_limit, |l| {

@@ -1,0 +1,1 @@
+source=compat-sql | join left=l right=r on l.name = r.name compat-sql-b | fields l.name, r.n

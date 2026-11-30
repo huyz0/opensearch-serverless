@@ -14,7 +14,18 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
 /// Statements this slice refuses, each served by a later slice or by the node.
-const LATER: &[&str] = &[];
+const LATER: &[&str] = &[
+    "ppl-describe",
+    "ppl-eventstats",
+    "ppl-expand",
+    "ppl-flatten",
+    "ppl-grok",
+    "ppl-join",
+    "ppl-lookup",
+    "ppl-patterns",
+    "ppl-streamstats",
+    "ppl-trendline",
+];
 
 /// Statements about index names: the node resolves the names, so they are checked there.
 const NODE: &[&str] = &["ppl-multi-source", "ppl-unknown-index"];

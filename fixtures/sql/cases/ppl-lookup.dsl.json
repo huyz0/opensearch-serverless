@@ -1,0 +1,13 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "explain": {
+    "calcite": {
+      "logical": "LogicalSystemLimit(fetch=[10000], type=[QUERY_SIZE_LIMIT])\n  LogicalProject(name=[$8])\n    LogicalJoin(condition=[=($8, $19)], joinType=[left])\n      CalciteLogicalIndexScan(table=[[OpenSearch, compat-sql]])\n      LogicalProject(name=[$0], n=[$1])\n        CalciteLogicalIndexScan(table=[[OpenSearch, compat-sql-b]])\n",
+      "physical": "EnumerableCalc(expr#0..1=[{inputs}], name=[$t0])\n  EnumerableLimit(fetch=[10000])\n    EnumerableMergeJoin(condition=[=($0, $1)], joinType=[left])\n      CalciteEnumerableIndexScan(table=[[OpenSearch, compat-sql]], PushDownContext=[[PROJECT->[name], LIMIT->10000, SORT->[{\n  \"name\" : {\n    \"order\" : \"asc\",\n    \"missing\" : \"_last\"\n  }\n}]], OpenSearchRequestBuilder(sourceBuilder={\"from\":0,\"size\":10000,\"timeout\":\"1m\",\"_source\":{\"includes\":[\"name\"]},\"sort\":[{\"name\":{\"order\":\"asc\",\"missing\":\"_last\"}}]}, requestedTotalSize=10000, pageSize=null, startFrom=0)])\n      CalciteEnumerableIndexScan(table=[[OpenSearch, compat-sql-b]], PushDownContext=[[PROJECT->[name], SORT->[{\n  \"name\" : {\n    \"order\" : \"asc\",\n    \"missing\" : \"_last\"\n  }\n}]], OpenSearchRequestBuilder(sourceBuilder={\"from\":0,\"timeout\":\"1m\",\"_source\":{\"includes\":[\"name\"]},\"sort\":[{\"name\":{\"order\":\"asc\",\"missing\":\"_last\"}}]}, requestedTotalSize=2147483647, pageSize=null, startFrom=0)])\n"
+    }
+  }
+}
