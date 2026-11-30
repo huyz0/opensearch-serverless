@@ -56,7 +56,7 @@ impl ChunkSource for BodySource<'_, '_> {
 
 impl MlService {
     /// The key of chunk `n` of model `id`.
-    fn chunk_key(&self, id: &str, n: u64) -> String {
+    pub(super) fn chunk_key(&self, id: &str, n: u64) -> String {
         // ALLOC: one key a chunk.
         format!("{}/ml/artifacts/{id}/{n:08}", self.base)
     }

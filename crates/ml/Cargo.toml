@@ -12,6 +12,9 @@ repository.workspace = true
 lucene-ml = { workspace = true }
 regex = { workspace = true }
 serde_json = "=1.0.145"
+# zip needs a deflate backend named; the pure-Rust one the workspace already links.
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 [lints]
 workspace = true

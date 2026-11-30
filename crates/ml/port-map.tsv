@@ -5,3 +5,5 @@ src/connector.rs	new		the stock connector checks (name, protocol, trusted URLs) 
 src/connector/tests.rs	new		unit tests of the connector checks
 src/predict.rs	new		the remote predict step: open a stored connector, prepare the call, read the answer
 src/predict/tests.rs	new		unit tests of the remote predict step
+src/local.rs	new		the ONNX Runtime and a text-embedding model loaded from a stock model zip (model.onnx and tokenizer.json) through lucene-ml
+src/local/tests.rs	new		unit tests of the embedding loader against the recorded stock vectors

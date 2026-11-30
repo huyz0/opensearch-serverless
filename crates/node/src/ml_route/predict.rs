@@ -102,7 +102,9 @@ impl MlService {
         let cid = model
             .get("connector_id")
             .and_then(Value::as_str)
-            .ok_or_else(|| bad("the model has no connector"))?;
+            .ok_or_else(|| {
+                bad("Model not ready yet: a local model is predicted on the node that deployed it; deploy it first")
+            })?;
         let connector = self
             .stored_in(DocKind::MlConnectors, cid, marker, doc)?
             .ok_or_else(|| super::models::connector_missing(cid))?;
@@ -119,6 +121,9 @@ impl MlService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let body = Self::body_or_empty(req)?;
+        if let Some(model) = self.loaded_embedding(id) {
+            return Self::predict_embedding(&model, &body, resp);
+        }
         let parameters: Vec<(String, Option<String>)> = match body.get("parameters") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Object(p)) => p.iter().map(|(k, v)| (k.clone(), param(v))).collect(),

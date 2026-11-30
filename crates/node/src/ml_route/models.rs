@@ -318,6 +318,10 @@ impl MlService {
                     return Err(bad("the model's file is not fully uploaded"));
                 }
                 self.charge_model(&id, &model)?;
+                if let Err(e) = self.load_model(&id, &model) {
+                    self.release_model(&id);
+                    return Err(e);
+                }
             }
             let t = now_millis();
             model.insert("model_state".into(), json!("DEPLOYED"));
