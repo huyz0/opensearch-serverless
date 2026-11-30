@@ -151,3 +151,37 @@ fn a_time_written_reads_back_to_the_same_millisecond() {
         assert_eq!(parse_iso(&iso(at)), Some(at));
     }
 }
+
+// docs/specs/knn-plugin-api AC-28
+#[test]
+fn a_document_naming_an_object_has_an_empty_blob_and_its_run_length_and_crc() {
+    let object = Object {
+        run: "r1",
+        bytes: 2_000_000,
+        crc: 7,
+    };
+    let doc = parsed(&document_with_object(
+        "m1",
+        &request(None),
+        "n1",
+        object,
+        1_764_331_200_123,
+    ));
+    assert_eq!(doc["state"], "created");
+    assert_eq!(doc["model_blob"], "");
+    assert_eq!(doc["blob_bytes"], 2_000_000);
+    assert_eq!(doc["blob_crc"], 7);
+    assert_eq!(doc["run"], "r1");
+    assert_eq!(object_run(&doc), Some("r1"));
+    // An inline model names no object.
+    let inline = parsed(&document(
+        "m1",
+        &request(None),
+        "n1",
+        State::Created,
+        b"abcd",
+        "",
+        1,
+    ));
+    assert_eq!(object_run(&inline), None);
+}

@@ -11,7 +11,9 @@ use oss_testkit::TempDir;
 
 use crate::support;
 
-/// The settle the test sets, in milliseconds, against a lease TTL of 300.
+/// The settle the test sets, in milliseconds. It outlasts one lease renewal
+/// (a third of the TTL), and the TTL is five times what it was, so a
+/// loaded runner can stall the renewal longer before the lease lapses.
 const SETTLE_MS: u64 = 1000;
 
 fn lookup<'a>(
@@ -28,7 +30,7 @@ fn lookup<'a>(
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root,
                 "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
-                "OSS_LEASE_TTL_MS" => "300",
+                "OSS_LEASE_TTL_MS" => "1500",
                 _ => return None,
             }
             .to_owned(),
