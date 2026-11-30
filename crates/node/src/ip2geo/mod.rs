@@ -1,0 +1,125 @@
+//! The ip2geo range table: address ranges with a fixed-width payload, laid
+//! out so one lookup reads one small span of one blob.
+//!
+//! Records are sorted by start address and never overlap. A small index maps
+//! the first 16 bits of an address to the records that can hold it, so a
+//! lookup reads the index once (at most 256 KiB, then held) and one ranged
+//! record span, and a node with the index in memory needs no request for an
+//! address in a span it has cached.
+
+mod builder;
+mod index;
+
+pub use builder::TableBuilder;
+pub use index::{Index, Span};
+
+/// The address family of a table; a datasource holds one table a family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    /// 32-bit addresses.
+    V4,
+    /// 128-bit addresses.
+    V6,
+}
+
+impl Family {
+    /// Bytes of one address in a record.
+    pub const fn addr_len(self) -> usize {
+        match self {
+            Self::V4 => 4,
+            Self::V6 => 16,
+        }
+    }
+
+    /// The largest address of the family.
+    pub const fn max(self) -> u128 {
+        match self {
+            Self::V4 => u32::MAX as u128,
+            Self::V6 => u128::MAX,
+        }
+    }
+
+    /// Shift that leaves the first 16 bits of an address.
+    const fn shift(self) -> u32 {
+        match self {
+            Self::V4 => 16,
+            Self::V6 => 112,
+        }
+    }
+
+    /// The index bucket of `addr`: its first 16 bits.
+    pub(crate) fn bucket(self, addr: u128) -> usize {
+        usize::try_from(addr >> self.shift()).unwrap_or(BUCKETS - 1)
+    }
+
+    const fn tag(self) -> u8 {
+        match self {
+            Self::V4 => 4,
+            Self::V6 => 6,
+        }
+    }
+
+    fn from_tag(tag: u8) -> Option<Self> {
+        match tag {
+            4 => Some(Self::V4),
+            6 => Some(Self::V6),
+            _ => None,
+        }
+    }
+}
+
+/// The shape of a table's records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    /// The address family.
+    pub family: Family,
+    /// Bytes of each record's payload.
+    pub payload: usize,
+}
+
+impl Layout {
+    /// Bytes of one record: start, end and payload.
+    pub fn record_len(&self) -> usize {
+        self.family
+            .addr_len()
+            .saturating_mul(2)
+            .saturating_add(self.payload)
+    }
+}
+
+/// The index has one entry per 16-bit prefix, and one more for the end.
+pub(crate) const BUCKETS: usize = 1 << 16;
+
+/// Why a table could not be built or read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TableError {
+    /// A range is out of order, overlaps the one before, ends before it
+    /// starts or is outside the family.
+    Range(String),
+    /// A payload is not the layout's width.
+    Payload {
+        /// The width the layout names.
+        expected: usize,
+        /// The width given.
+        got: usize,
+    },
+    /// More records than an index can count.
+    TooMany,
+    /// Bytes that are not a table's index or records.
+    Corrupt(String),
+}
+
+impl std::fmt::Display for TableError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Range(why) => write!(f, "bad range: {why}"),
+            Self::Payload { expected, got } => {
+                write!(f, "payload is {got} bytes, the layout holds {expected}")
+            }
+            Self::TooMany => f.write_str("a table holds at most 4294967295 ranges"),
+            Self::Corrupt(why) => write!(f, "corrupt table: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for TableError {}
