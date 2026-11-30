@@ -96,3 +96,12 @@ fn the_unsupported_shapes_are_refused() {
         assert!(planned(q).is_err(), "{q}");
     }
 }
+
+#[test]
+fn a_later_fill_of_a_field_wins_and_other_fields_keep_theirs() {
+    let v = answer(
+        "source=t | fillnull with 1 in age, balance | fillnull with 2 in age | fields age, balance",
+        &[json!({})],
+    );
+    assert_eq!(v["datarows"], json!([[2, 1]]));
+}

@@ -233,10 +233,7 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
     if sel.from.is_empty() {
         return plan_const(sel);
     }
-    let aggregates = sel.distinct
-        || !sel.group.is_empty()
-        || !sel.dedup.is_empty()
-        || sel.items.iter().any(|i| matches!(i, Item::Agg(..)));
+    let aggregates = !sel.dedup.is_empty() || sel.items.iter().any(|i| matches!(i, Item::Agg(..)));
     if aggregates && !sel.fills.is_empty() {
         return Err(Error::unsupported(
             "fillnull before stats or dedup is not supported yet",
