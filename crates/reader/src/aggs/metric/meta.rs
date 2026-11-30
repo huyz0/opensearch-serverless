@@ -175,6 +175,33 @@ pub fn write_meta_field(out: &mut dyn Write, json: &str) -> std::io::Result<()> 
     out.write_all(json.as_bytes())
 }
 
+/// Writes the body `write` produces for the aggregation `name`, `meta`
+/// first when the open scope holds one for it.
+///
+/// # Errors
+///
+/// The writer's, or `write`'s.
+pub fn write_with_meta(
+    out: &mut dyn Write,
+    name: &str,
+    write: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let Some(meta) = current(name) else {
+        return write(out);
+    };
+    // The body is written first so the comma after `meta` is only written
+    // when there is something after it.
+    // ALLOC: the rendered body of one aggregation with a `meta`.
+    let mut body = Vec::new();
+    write(&mut body)?;
+    write_meta_field(out, &meta)?;
+    if !body.is_empty() {
+        out.write_all(b",")?;
+        out.write_all(&body)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "meta_tests.rs"]
 mod tests;

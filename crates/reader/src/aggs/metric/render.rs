@@ -95,21 +95,9 @@ fn write_parts(
         }
         write_key(out, &part.name, &part.value, part.format)?;
         out.write_all(b":{")?;
-        match crate::aggs::metric::meta::current(&part.name) {
-            // The body is written first so the comma after `meta` is only
-            // written when there is something after it.
-            Some(meta) => {
-                // ALLOC: the rendered body of one aggregation with a `meta`.
-                let mut body = Vec::new();
-                write_part(&mut body, part, all, typed, hits)?;
-                crate::aggs::metric::meta::write_meta_field(out, &meta)?;
-                if !body.is_empty() {
-                    out.write_all(b",")?;
-                    out.write_all(&body)?;
-                }
-            }
-            None => write_part(out, part, all, typed, hits)?,
-        }
+        crate::aggs::metric::meta::write_with_meta(out, &part.name, |out| {
+            write_part(out, part, all, typed, hits)
+        })?;
         out.write_all(b"}")?;
     }
     for (i, pipeline) in all.iter().filter(|p| p.host.is_none()).enumerate() {
@@ -118,10 +106,13 @@ fn write_parts(
         }
         write_pipeline_key(out, pipeline)?;
         out.write_all(b":{")?;
-        if let Some(part) = parts.iter().find(|p| p.name == pipeline.agg) {
-            let target = scoped(false, || host_body(part, all, false))?;
-            compute::write_result(out, pipeline, &target)?;
-        }
+        crate::aggs::metric::meta::write_with_meta(out, &pipeline.name, |out| {
+            if let Some(part) = parts.iter().find(|p| p.name == pipeline.agg) {
+                let target = scoped(false, || host_body(part, all, false))?;
+                compute::write_result(out, pipeline, &target)?;
+            }
+            Ok(())
+        })?;
         out.write_all(b"}")?;
     }
     out.write_all(b"}")
