@@ -174,3 +174,11 @@ fn each_error_has_its_status() {
         assert_eq!(e.status(), s, "{e:?}");
     }
 }
+
+#[test]
+fn a_host_names_the_tenant_it_serves_and_a_bare_one_names_none() {
+    let backend = Echo(Mutex::new(Vec::new()));
+    let host = CallHost::new(who(&[]), budget(0, 0, 0), &backend);
+    assert_eq!(host.tenant(), "t");
+    assert_eq!(NoHost.tenant(), "");
+}

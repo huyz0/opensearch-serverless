@@ -288,3 +288,49 @@ fn a_module_that_cannot_be_loaded_refuses_its_plugin_and_says_why() {
     );
     server.shutdown();
 }
+
+/// A host that serves a tenant and nothing else.
+struct ForTenant(&'static str);
+
+impl oss_ext::host::Host for ForTenant {
+    fn call(&self, _: &str, _: &[u8], _: usize) -> Result<Vec<u8>, oss_ext::host::HostError> {
+        Err(oss_ext::host::HostError::Denied)
+    }
+
+    fn tenant(&self) -> &str {
+        self.0
+    }
+}
+
+// docs/specs/plugin-system AC-25: a module's own gate and meter see the tenant the call serves.
+#[test]
+fn a_wasm_call_is_metered_to_the_tenant_it_serves() {
+    use oss_node::extension_store::{hash_of, write_once};
+    let answer = RestResponse {
+        status: 200,
+        headers: vec![],
+        body: b"ok".to_vec(),
+    }
+    .encode();
+    let bytes = module("wasmtenant", &answer, None);
+    let store = oss_blob::Emulator::new(1 << 26, 1);
+    let hash = hash_of(&bytes);
+    write_once(&store, "", &hash, &bytes).expect("stored");
+    let policy =
+        format!(r#"{{"plugins":[{{"id":"wasmtenant","tier":"wasm","sha256":"{hash}"}}]}}"#);
+    let parsed = oss_node::plugins::Policy::parse(&policy).expect("policy");
+    let linked = oss_node::plugins::load_modules(&parsed, &store, "", &budget_with(128 << 20));
+    let plugin = linked.get("wasmtenant").expect("loaded");
+    let meter = oss_node::extension_host::host();
+    let usage = |t: &str| meter.meter().usage(t).calls;
+    assert_eq!((usage("tenant-a"), usage("tenant-b")), (0, 0));
+    for _ in 0..2 {
+        plugin
+            .call_host("rest", b"x", 4096, &ForTenant("tenant-a"))
+            .expect("serves");
+    }
+    plugin
+        .call_host("rest", b"x", 4096, &ForTenant("tenant-b"))
+        .expect("serves");
+    assert_eq!((usage("tenant-a"), usage("tenant-b")), (2, 1));
+}

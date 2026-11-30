@@ -54,6 +54,12 @@ pub trait Host {
     ///
     /// Why the host refused or failed the operation.
     fn call(&self, op: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, HostError>;
+
+    /// The tenant the call serves, empty when none: what a tier that meters
+    /// its own work (the WASM gate and meter) charges the call to.
+    fn tenant(&self) -> &str {
+        ""
+    }
 }
 
 /// A host with nothing to offer: every operation is refused.
@@ -216,6 +222,10 @@ impl<'a> CallHost<'a> {
 }
 
 impl Host for CallHost<'_> {
+    fn tenant(&self) -> &str {
+        self.who.tenant
+    }
+
     fn call(&self, op: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, HostError> {
         let (_, needs, spends) = OPS
             .iter()
