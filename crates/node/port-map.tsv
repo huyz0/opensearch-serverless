@@ -455,3 +455,4 @@ src/plugins/egress.rs	new		the egress host operation over the notifications deli
 src/plugins/egress_tests.rs	new		the egress operation against a local target: status only, blocked addresses, no redirect
 src/boot/config/replication.rs	new		replication is new: the stock plugin has no object-store remotes
 src/remote_roots.rs	new		the allow-list check of a replication remote, over oss_blob::SourceRoots
+src/ism_run/action_tests.rs	new		tests of the rollover and snapshot actions
