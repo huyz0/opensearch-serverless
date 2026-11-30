@@ -223,6 +223,44 @@ fn a_geo_point_reads_as_geojson_or_wkt() {
 }
 
 #[test]
+fn a_geo_point_reads_by_the_options_of_its_mapping() {
+    let m = Mapping::from_json(
+        r#"{"properties":{
+          "lenient":{"type":"geo_point","ignore_malformed":true},
+          "strict":{"type":"geo_point","ignore_z_value":false},
+          "plain":{"type":"geo_point"},
+          "n":{"type":"integer","ignore_malformed":true}}}"#,
+    )
+    .expect("mapping");
+    let hit = |fields: &str, source: &str| -> Result<String, String> {
+        let r = resolve(&asked(&format!(r#"{{"fields":{fields}}}"#)), &m)
+            .map_err(|e| e.failure.reason)?;
+        let mut out = Vec::new();
+        write_fields(&mut out, &r, source.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(String::from_utf8(out).expect("utf-8"))
+    };
+    // A point out of range is normalized, and a malformed value left out.
+    assert_eq!(
+        hit(r#"["lenient"]"#, r#"{"lenient":[0,91]}"#).as_deref(),
+        Ok(r#","fields":{"lenient":[{"coordinates":[180.0,89.0],"type":"Point"}]}"#)
+    );
+    assert_eq!(
+        hit(r#"["lenient"]"#, r#"{"lenient":"nope"}"#).as_deref(),
+        Ok("")
+    );
+    // Without the option the same values fail the search.
+    assert!(hit(r#"["plain"]"#, r#"{"plain":[0,91]}"#).is_err());
+    assert!(hit(r#"["plain"]"#, r#"{"plain":"nope"}"#).is_err());
+    assert!(hit(r#"["strict"]"#, r#"{"strict":[1,2]}"#).is_ok());
+    // Another type with the option stays unserved.
+    assert!(
+        hit(r#"["n"]"#, r#"{"n":1}"#)
+            .expect_err("refused")
+            .contains("[ignore_malformed]")
+    );
+}
+
+#[test]
 fn what_this_node_does_not_read_is_refused() {
     for fields in [r#"["nv"]"#, r#"["target"]"#, r#"["*"]"#] {
         assert!(
