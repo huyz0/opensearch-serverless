@@ -495,3 +495,4 @@ src/index_route/ensure.rs	new		creates a geo_point index when none has the name
 src/knn_model_cache.rs	new		the node's resident k-NN models, charged to the knn_models pool (ADR 0087 decision 3)
 src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs
 src/index_route/model_refs.rs	new		which k-NN models a created index names, recorded before its descriptor is written
+src/ml_route/stats.rs	new		this node's predict counters and latencies for profile, and the model and connector counts for stats
