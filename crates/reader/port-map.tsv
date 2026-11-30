@@ -316,6 +316,7 @@ src/dsl/queries/script_query.rs	port	server/src/main/java/org/opensearch/index/q
 src/dsl/queries/script_switch_tests.rs	new		tests of the Painless switch on script_score and the script query; Java has no such switch
 src/date_pattern.rs	port	server/src/main/java/org/opensearch/common/time/DateFormatter.java@3.10.0	the printing of the names and java.time letters a date_histogram format may carry, held against fixtures/date-format/java-3.10.0.txt
 src/aggs/bucket/date_histogram_format_tests.rs	new		tests of the date_histogram format option
+src/date_edges_tests.rs	new		tests of the epoch-millisecond number, the zone offset's bounds, leap days and format names
 src/date_pattern_tests.rs	new		tests of the date printer against the recorded Java prints
 src/aggs/bucket/rare.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/InternalRareTerms.java@3.10.0	the shard result of StringRareTermsAggregator (exact, in place of its cuckoo filter), InternalRareTerms.reduce and the body
 src/aggs/bucket/rare_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/RareTermsAggregationBuilder.java@3.10.0	the parser and the setters checks of max_doc_count and precision

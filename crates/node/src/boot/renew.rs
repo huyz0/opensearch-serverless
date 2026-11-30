@@ -70,7 +70,18 @@ impl Renewal {
     pub fn spawn_named(
         name: &str,
         every: Duration,
+        tick: impl FnMut() + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::spawn_closing(name, every, tick, || {})
+    }
+
+    /// Starts a thread called `name`: `tick` every `every`, and `last` once
+    /// on that thread when the renewal is dropped, before the drop returns.
+    pub fn spawn_closing(
+        name: &str,
+        every: Duration,
         mut tick: impl FnMut() + Send + 'static,
+        last: impl FnOnce() + Send + 'static,
     ) -> std::io::Result<Self> {
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let signal = Arc::clone(&stop);
@@ -84,6 +95,8 @@ impl Renewal {
                         .wait_timeout_while(stopped, every, |stopped| !*stopped)
                         .unwrap_or_else(PoisonError::into_inner);
                     if *stopped {
+                        drop(stopped);
+                        last();
                         return;
                     }
                     drop(stopped);
@@ -131,6 +144,26 @@ mod tests {
         let after = ticks.load(Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(40));
         assert_eq!(ticks.load(Ordering::SeqCst), after);
+    }
+
+    #[test]
+    fn the_last_call_runs_once_after_the_final_tick_before_the_drop_returns() {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let (ticks, last) = (Arc::clone(&order), Arc::clone(&order));
+        let renewal = Renewal::spawn_closing(
+            "t",
+            Duration::from_millis(5),
+            move || ticks.lock().unwrap().push("tick"),
+            move || last.lock().unwrap().push("last"),
+        )
+        .expect("spawns");
+        while order.lock().unwrap().len() < 2 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        drop(renewal);
+        let seen = order.lock().unwrap().clone();
+        assert_eq!(seen.iter().filter(|s| **s == "last").count(), 1);
+        assert_eq!(seen.last(), Some(&"last"));
     }
 
     fn ms(n: u64) -> Duration {

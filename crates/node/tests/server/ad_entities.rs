@@ -311,3 +311,36 @@ fn many_entities_span_chunks_and_all_come_back() {
         }
     );
 }
+
+#[test]
+fn a_flush_writes_the_entity_models_fed_since_the_last_checkpoint() {
+    let f = Fixture {
+        rig: rig_with(None),
+    };
+    let (id, stored, feature) = f.detector("by-host");
+    // an interval of 1,000 slots: only the first run writes
+    let store: Arc<dyn BlobStore> = Arc::clone(&f.rig.store) as Arc<dyn BlobStore>;
+    let owner = {
+        let (run, _, _) = f.runner(&feature, 2);
+        run.with_checkpoints(&store, "", "node-a", 1_000 * PERIOD)
+            .unwrap()
+    };
+    for slot in 0..SPIKE {
+        owner.run(&id, &stored, due(slot)).unwrap();
+    }
+    let flushed = owner.flush(std::time::Duration::from_secs(5));
+    assert_eq!(
+        (flushed.written, flushed.failed, flushed.dropped),
+        (1, 0, 0)
+    );
+    let (next, _, _) = f.runner_of(&feature, 2, Some("node-b"));
+    let got = next.run(&id, &stored, due(SPIKE)).unwrap();
+    assert_eq!(
+        got,
+        Outcome::Entities {
+            slot: SPIKE,
+            scored: 2,
+            skipped: 0
+        }
+    );
+}

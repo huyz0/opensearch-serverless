@@ -21,8 +21,10 @@ use serde_json::{Value, json};
 
 mod checkpointing;
 mod entity_run;
+mod flush;
 
 use self::checkpointing::Checkpointing;
+pub use self::flush::Flushed;
 use super::slots::{Timing, latest_due, window};
 use super::{WindowSearch, preview, windows};
 use oss_ext::doc_sink::{Doc, DocSink};
