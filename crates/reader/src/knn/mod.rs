@@ -163,6 +163,14 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
             knn.vector.len()
         )));
     }
+    if knn.script_space.is_some_and(|space| space != field.space) {
+        // ALLOC: error path; one message.
+        return Err(illegal(format!(
+            "[script_score] the [knn_score] script's [space_type] is not the space of [{}], which is [{}]",
+            knn.field,
+            field.space.name()
+        )));
+    }
     if let Some(method) = &knn.method_parameters {
         check_method(knn, method, field.engine)?;
     }

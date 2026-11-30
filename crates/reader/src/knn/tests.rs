@@ -16,7 +16,7 @@ use crate::{OpenShard, open_shard};
 
 const DOCS: usize = 40;
 
-fn shard(similarity: VectorSimilarityFunction) -> OpenShard<Emulator> {
+pub(super) fn shard(similarity: VectorSimilarityFunction) -> OpenShard<Emulator> {
     let config = BudgetConfig::new(4 << 20)
         .with_pool(Pool::Transport, 4 << 20)
         .expect("fits");
@@ -49,7 +49,7 @@ fn l2_score(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// The best `k` scores of the documents with a vector, best first.
-fn best(target: [f32; 3], k: usize, keep: impl Fn(usize) -> bool) -> Vec<f32> {
+pub(super) fn best(target: [f32; 3], k: usize, keep: impl Fn(usize) -> bool) -> Vec<f32> {
     let mut scores: Vec<f32> = (0..DOCS)
         .filter(|&i| keep(i))
         .filter_map(|i| doc_vector(i).map(|v| l2_score(v, target)))

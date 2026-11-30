@@ -66,7 +66,7 @@ impl Param {
         }
     }
 
-    fn of_number(text: &str) -> Option<Param> {
+    pub(crate) fn of_number(text: &str) -> Option<Param> {
         if !text.contains(['.', 'e', 'E']) {
             if let Ok(v) = text.parse::<i32>() {
                 return Some(Param::Int(v));
@@ -179,6 +179,18 @@ pub fn object_with(p: &mut Parser<'_>, painless: bool) -> Result<ScriptScore, Ds
             }
         }
     }
+    finish(source, lang, params, id, painless)
+}
+
+/// A script object's parts, once read: resolves a stored `id`, picks the
+/// language and checks the source and params.
+pub(crate) fn finish(
+    mut source: Option<String>,
+    mut lang: Option<String>,
+    params: Vec<(String, Param)>,
+    id: Option<String>,
+    painless: bool,
+) -> Result<ScriptScore, DslError> {
     if let Some(id) = id {
         let (resolved, stored_lang) = stored(&id, source.as_deref(), lang.as_deref())?;
         source = Some(resolved);
