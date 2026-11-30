@@ -329,10 +329,10 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoDistance) -> Result<Clause, Failure> 
             return Ok(match_none());
         }
         // ALLOC: error path; one message.
-        return Err(shard_failure(format!(
-            "failed to find geo field [{}]",
-            q.field
-        )));
+        return Err(Failure::opensearch(
+            "query_shard_exception",
+            format!("failed to find geo field [{}]", q.field),
+        ));
     };
     if field.ty != FieldType::GeoPoint {
         // ALLOC: error path; one message.

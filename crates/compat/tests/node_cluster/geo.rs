@@ -122,17 +122,20 @@ fn list_recorded_by_id(fixture: &mut Fixture) {
 }
 
 /// The steps of those indices the node does not serve yet: the grid
-/// aggregations, `stored_fields` on a stored `geo_point`, `copy_to`, and a
-/// mapping read of several indices named together.
-const NOT_REPLAYED_OPTIONS: [&str; 4] = [
+/// aggregations, `stored_fields` on a stored `geo_point`, `copy_to`, a
+/// mapping read of several indices named together, and `inner_hits` `fields`
+/// and a `_geo_distance` sort under a nested object.
+const NOT_REPLAYED_OPTIONS: [&str; 6] = [
     "geohash_grid",
     "stored_fields",
     "copy_to",
     "get the created mappings",
+    "path: nested fields",
+    "path: nested sort",
 ];
 
 /// The indices of the geo point options fixture a node serves so far.
-const OPTION_INDICES: [&str; 16] = [
+const OPTION_INDICES: [&str; 18] = [
     "compat-geo-opt-malformed",
     "compat-geo-opt-z",
     "compat-geo-opt-nullval",
@@ -149,6 +152,8 @@ const OPTION_INDICES: [&str; 16] = [
     "compat-geo-opt-multi-co",
     "compat-geo-opt-multi-nl",
     "compat-geo-opt-multi-meta",
+    "compat-geo-opt-dyn",
+    "compat-geo-opt-path",
 ];
 
 #[test]
@@ -166,7 +171,7 @@ fn an_assembled_node_serves_the_geo_point_options_as_stock_opensearch_did() {
     });
     list_recorded_by_id(&mut fixture);
     assert!(fixture.steps.len() > 20, "the served indices' steps");
-    let failed = replay_geo(fixture, false, false, false, true);
+    let failed = replay_geo(fixture, false, false, true, true);
     assert!(
         failed.is_empty(),
         "{} differ:\n{}",
