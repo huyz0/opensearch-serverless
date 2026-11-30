@@ -182,3 +182,23 @@ fn a_host_names_the_tenant_it_serves_and_a_bare_one_names_none() {
     assert_eq!(host.tenant(), "t");
     assert_eq!(NoHost.tenant(), "");
 }
+
+#[test]
+fn an_error_is_a_negative_word_and_back() {
+    let all = [
+        (HostError::Unknown, -1),
+        (HostError::Denied, -2),
+        (HostError::Budget, -3),
+        (HostError::TooLarge, -4),
+        (HostError::Invalid, -5),
+        (HostError::Unavailable, -6),
+        (HostError::Failed, -7),
+    ];
+    for (e, code) in all {
+        assert_eq!(e.code(), code);
+        assert_eq!(HostError::from_code(code), Some(e));
+    }
+    assert_eq!(HostError::from_code(-99), Some(HostError::Failed));
+    assert_eq!(HostError::from_code(0), None);
+    assert_eq!(HostError::from_code(12), None);
+}

@@ -56,6 +56,7 @@ impl NativeInstance for WasmPlugin {
             .iter()
             .position(|p| p.id() == point)
             .ok_or_else(|| CallError::from_status(oss_ext::Status::Unsupported, b""))?;
-        self.module.call(host.tenant(), index, input)
+        self.module
+            .call_with_host(host.tenant(), index, input, host)
     }
 }

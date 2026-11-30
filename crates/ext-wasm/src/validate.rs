@@ -31,7 +31,7 @@ pub(crate) fn refuse(bytes: &[u8]) -> Option<String> {
                     let known = i.module == "oss"
                         && matches!(
                             (i.name, i.ty),
-                            ("log", TypeRef::Func(_)) | ("cancelled", TypeRef::Func(_))
+                            ("log" | "cancelled" | "host_call", TypeRef::Func(_))
                         );
                     if !known {
                         return Some(format!("import `{}.{}` is not offered", i.module, i.name));

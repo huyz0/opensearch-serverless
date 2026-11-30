@@ -1,5 +1,6 @@
 //! A loaded module and one call into it.
 
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,7 +25,32 @@ const LOG_FUEL: u64 = 1_000;
 /// How much of the output region a failure's detail reads.
 const DETAIL_BYTES: u32 = 256;
 
+/// Longest operation name a module may pass to `host_call`.
+const MAX_OP_BYTES: u32 = 32;
+/// Most bytes a module may send to, or take from, one `host_call`.
+const MAX_HOST_BYTES: u32 = 4 * 1024 * 1024;
+/// Fuel one `host_call` costs, and one more per this many bytes moved.
+const HOST_FUEL: u64 = 10_000;
+const HOST_FUEL_BYTES: u64 = 16;
+
+/// One operation a module asked of the host.
+struct Request {
+    op: String,
+    input: Vec<u8>,
+    max_out: usize,
+}
+
+type Answer = Result<Vec<u8>, oss_ext::host::HostError>;
+
+/// The way a call's module reaches the thread that holds the host: a
+/// request goes out, the answer comes back, and the module waits between.
+struct Bridge {
+    ask: SyncSender<Request>,
+    answers: Receiver<Answer>,
+}
+
 struct State {
+    bridge: Option<Bridge>,
     limits: StoreLimits,
     name: Arc<str>,
     log: LogSink,
@@ -140,6 +166,71 @@ fn failed(e: &wasmtime::Error) -> CallError {
     }
 }
 
+/// `oss.host_call(op, op_len, in, in_len, out, out_cap)`: runs the operation
+/// through the host and writes its answer at `out`, returning the byte count,
+/// or a negative [`HostError`](oss_ext::host::HostError) code.
+fn host_call(c: &mut Caller<'_, State>, a: (i32, i32, i32, i32, i32, i32)) -> i32 {
+    use oss_ext::host::HostError;
+    let (op_ptr, op_len, in_ptr, in_len, out_ptr, out_cap) = (
+        word(a.0),
+        word(a.1),
+        word(a.2),
+        word(a.3),
+        word(a.4),
+        word(a.5),
+    );
+    let Some(Extern::Memory(m)) = c.get_export("memory") else {
+        return HostError::Failed.code();
+    };
+    let mem = m.data_size(&*c);
+    if op_len > MAX_OP_BYTES
+        || in_len > MAX_HOST_BYTES
+        || !within(op_ptr, op_len, mem)
+        || !within(in_ptr, in_len, mem)
+        || !within(out_ptr, out_cap.min(MAX_HOST_BYTES), mem)
+    {
+        return HostError::Invalid.code();
+    }
+    let cost = HOST_FUEL.saturating_add(u64::from(in_len) / HOST_FUEL_BYTES);
+    let left = c.get_fuel().unwrap_or(0);
+    let _ = c.set_fuel(left.saturating_sub(cost));
+    let mut op = vec![0_u8; op_len as usize]; // ALLOC: at most MAX_OP_BYTES.
+    let mut input = vec![0_u8; in_len as usize]; // ALLOC: at most MAX_HOST_BYTES, inside the module's memory.
+    if m.read(&*c, op_ptr as usize, &mut op).is_err()
+        || m.read(&*c, in_ptr as usize, &mut input).is_err()
+    {
+        return HostError::Invalid.code();
+    }
+    let Ok(op) = String::from_utf8(op) else {
+        return HostError::Invalid.code();
+    };
+    let max_out = out_cap.min(MAX_HOST_BYTES) as usize;
+    let Some(bridge) = c.data().bridge.as_ref() else {
+        return HostError::Denied.code();
+    };
+    let request = Request { op, input, max_out };
+    if bridge.ask.send(request).is_err() {
+        return HostError::Unavailable.code();
+    }
+    let answer = match bridge.answers.recv() {
+        Ok(a) => a,
+        Err(_) => return HostError::Unavailable.code(),
+    };
+    match answer {
+        Err(e) => e.code(),
+        Ok(bytes) if bytes.len() > max_out => HostError::TooLarge.code(),
+        Ok(bytes) => {
+            let moved = (bytes.len() as u64) / HOST_FUEL_BYTES;
+            let left = c.get_fuel().unwrap_or(0);
+            let _ = c.set_fuel(left.saturating_sub(moved));
+            match m.write(&mut *c, out_ptr as usize, &bytes) {
+                Ok(()) => i32::try_from(bytes.len()).unwrap_or(i32::MAX),
+                Err(_) => HostError::Invalid.code(),
+            }
+        }
+    }
+}
+
 fn linker(shared: &Shared) -> Result<Linker<State>, wasmtime::Error> {
     let mut l = Linker::new(&shared.engine);
     l.func_wrap(
@@ -176,6 +267,13 @@ fn linker(shared: &Shared) -> Result<Linker<State>, wasmtime::Error> {
                 let d = c.data();
                 (d.log)(&d.name, &printable(&buf, MAX_LOG_BYTES));
             }
+        },
+    )?;
+    l.func_wrap(
+        "oss",
+        "host_call",
+        |mut c: Caller<'_, State>, a: i32, b: i32, d: i32, e: i32, f: i32, g: i32| -> i32 {
+            host_call(&mut c, (a, b, d, e, f, g))
         },
     )?;
     l.func_wrap("oss", "cancelled", |c: Caller<'_, State>| -> i32 {
@@ -232,8 +330,8 @@ impl Module {
         })
     }
 
-    fn open(&self, eff: Effective) -> Result<Session, CallError> {
-        open(&self.shared, &self.pre, &self.rate, eff, &self.name)
+    fn open(&self, eff: Effective, bridge: Option<Bridge>) -> Result<Session, CallError> {
+        open(&self.shared, &self.pre, &self.rate, eff, &self.name, bridge)
     }
 
     /// How many imports the module declares.
@@ -296,6 +394,47 @@ impl Module {
         self.call_as(tenant, point, input, Run::Live)
     }
 
+    /// As [`Module::call`], with `host` answering what the module asks of
+    /// `oss.host_call`.
+    ///
+    /// The module runs on a scoped thread and this thread serves its requests,
+    /// so `host` is borrowed for the call and nothing outlives it. A module
+    /// that never calls the host costs one thread start.
+    ///
+    /// # Errors
+    ///
+    /// As [`Module::call`].
+    pub fn call_with_host(
+        &self,
+        tenant: &str,
+        point: usize,
+        input: &[u8],
+        host: &dyn oss_ext::host::Host,
+    ) -> Result<Vec<u8>, CallError> {
+        let (ask, requests) = sync_channel::<Request>(0);
+        let (reply, answers) = sync_channel::<Answer>(1);
+        std::thread::scope(|scope| {
+            let bridge = Bridge { ask, answers };
+            let run = scope.spawn(move || {
+                let mut spent = 0;
+                let out = self.run_call(tenant, point, input, Run::Live, Some(bridge), &mut spent);
+                if spent > 0 || out.is_ok() {
+                    let sent = out.as_ref().map_or(0, Vec::len);
+                    self.shared.meter.record(tenant, spent, input.len(), sent);
+                }
+                out
+            });
+            // The module's store drops its end when the call ends.
+            while let Ok(r) = requests.recv() {
+                if reply.send(host.call(&r.op, &r.input, r.max_out)).is_err() {
+                    break;
+                }
+            }
+            run.join()
+                .unwrap_or_else(|_| Err(CallError::trap("the call panicked")))
+        })
+    }
+
     /// As [`Module::call`], under the limits and admission `run` names.
     ///
     /// # Errors
@@ -310,7 +449,7 @@ impl Module {
         run: Run,
     ) -> Result<Vec<u8>, CallError> {
         let mut spent = 0;
-        let out = self.run_call(tenant, point, input, run, &mut spent);
+        let out = self.run_call(tenant, point, input, run, None, &mut spent);
         // A call refused before it ran (the gate, the pool, the input) costs nothing.
         if spent > 0 || out.is_ok() {
             let sent = out.as_ref().map_or(0, Vec::len);
@@ -325,6 +464,7 @@ impl Module {
         point: usize,
         input: &[u8],
         run: Run,
+        bridge: Option<Bridge>,
         spent: &mut u64,
     ) -> Result<Vec<u8>, CallError> {
         let io = self.descriptor.io_bytes();
@@ -351,7 +491,7 @@ impl Module {
                 (Some(permit), hold)
             }
         };
-        let mut s = self.open(eff)?;
+        let mut s = self.open(eff, bridge)?;
         s.memory
             .write(&mut s.store, self.in_ptr as usize, input)
             .map_err(|_| CallError::malformed_because("the input region is outside memory"))?;
@@ -409,9 +549,11 @@ fn open(
     rate: &LogRate,
     eff: Effective,
     name: &Arc<str>,
+    bridge: Option<Bridge>,
 ) -> Result<Session, CallError> {
     let deadline = Duration::from_millis(eff.deadline_ms);
     let state = State {
+        bridge,
         limits: StoreLimitsBuilder::new()
             .memory_size(usize::try_from(eff.memory).unwrap_or(usize::MAX))
             .table_elements(10_000)
@@ -464,7 +606,7 @@ fn describe(
         deadline_ms: shared.config.deadline_ms,
     };
     let name: Arc<str> = Arc::from("(describing)");
-    let mut s = open(shared, pre, rate, eff, &name)
+    let mut s = open(shared, pre, rate, eff, &name, None)
         .map_err(|e| LoadError::Broken(e.detail().to_owned()))?;
     abi_accepted(word_of(&mut s, "oss_abi_version")?).map_err(LoadError::Abi)?;
     let len = word_of(&mut s, "oss_describe")?;
