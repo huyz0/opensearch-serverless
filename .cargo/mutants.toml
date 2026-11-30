@@ -247,7 +247,7 @@ exclude_re = [
     # something the fixture can be made to do without a second library, and
     # the answer a mutant gives (a boundary-length manifest refused or kept)
     # needs one that fills the buffer exactly.
-    "crates/ext-native/src/library.rs:139:20: replace > with (==|>=) in LoadedLibrary::load",
+    "crates/ext-native/src/library.rs:[0-9]+:[0-9]+: replace > with (==|>=) in LoadedLibrary::load",
     # A point past a pole or the antimeridian is the same place as its wrapped
     # one, and the haversine distances of the two are equal to the last digit
     # (measured on a lat 91 origin), so wrapping a coerced origin changes no

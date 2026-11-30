@@ -12,7 +12,7 @@ struct SdkEcho {
 }
 
 impl Plugin for SdkEcho {
-    const MANIFEST: &'static str = r#"{"plugin":{"id":"sdkecho","version":"1.0.0","api":"1.0"},"points":[{"name":"rest","version":1}]}"#;
+    const MANIFEST: &'static str = r#"{"plugin":{"id":"sdkecho","version":"1.0.0","api":"1.0","threading":"concurrent"},"points":[{"name":"rest","version":1}]}"#;
 
     fn start(host: Host) -> Result<Self, Failure> {
         Ok(Self { host })

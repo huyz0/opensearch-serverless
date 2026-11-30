@@ -29,3 +29,4 @@ tests/search.rs	new		search: routing, bounds and refusals
 src/egress.rs	new		the egress seam: the EgressSink trait, its bytes and the backend that checks the host and serves it
 tests/egress.rs	new		egress: codec bounds, the host rule and the routing
 src/c_abi.rs	new		the C ABI of a native plugin library: slices, buffers, host table, symbol names
+src/manifest_native.rs	new		the manifest keys only a native library states: threading, panic and allocator
