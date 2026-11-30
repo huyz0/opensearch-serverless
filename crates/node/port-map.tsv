@@ -452,6 +452,12 @@ src/ad_route/run/entity_run.rs	new		one run of a detector with category fields: 
 src/plugins/search.rs	new		the search host operation over the nodes own search
 src/plugins/search_tests.rs	new		the search operation: the index expression, the body and the refusals
 src/ad_route/top_route.rs	new		GET|POST /detectors/{id}/results/_topAnomalies: results of a range grouped by entity in one bounded search; messages from the stock recording (ad-results.json)
+src/knn_train_job.rs	new		a k-NN training run: its bound reserved from the training pool, a sample of every shard, then the trainer
+src/knn_train_job_tests.rs	new		tests of the training run; compiled only under cfg(test)
+src/search_sample.rs	new		draws a field's vectors from one shard of an index into a reservoir
+src/search_sample_tests.rs	new		tests of the shard sample; compiled only under cfg(test)
+src/knn_model_doc.rs	new		the stored document of a trained k-NN model: the plugin's fields and the blob as base64
+src/knn_model_doc_tests.rs	new		tests of the model document; compiled only under cfg(test)
 src/plugins/egress.rs	new		the egress host operation over the notifications deliverer
 src/plugins/egress_tests.rs	new		the egress operation against a local target: status only, blocked addresses, no redirect
 src/boot/config/replication.rs	new		replication is new: the stock plugin has no object-store remotes
