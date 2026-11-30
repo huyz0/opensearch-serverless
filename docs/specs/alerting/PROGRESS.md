@@ -43,3 +43,7 @@ Not run: the spec's concurrent soak across nodes (slice 5); the registry's bytes
 ## Slice 4b: bucket-level alerts and actions
 
 A bucket-level run records one alert per bucket that held (`agg_alert_content` with the parent path, `bucket_keys` and the bucket), matched to its alert by trigger id and bucket key; a bucket that stops matching, or a trigger with no match, completes its alert into history; a trigger whose script failed leaves its alerts as they are. Actions of a bucket trigger run per ACTIVE alert through the same throttle and sender as query-level ones, with `ctx.alert.agg_alert_content` in the message context. Test: `alerting_actions.rs::a_bucket_trigger_opens_an_alert_for_each_bucket_that_holds_and_completes_it_when_it_stops`. Not done: `action_execution_policy` (per execution, actionable alerts), `gap_policy`, nested `buckets_path`, document-level monitors, cron.
+
+## Slice 4c: document-level monitors (in design)
+
+Decided by Huy on 2026-11-30: the run's documents are found by a `_seq_no` checkpoint (AC-6). `_seq_no` is per shard, so the checkpoint is per index and shard, kept in the alert register. Work left: the checkpoint in the register's JSON, a per-shard walk through `SearchService::query_shard`, matching each stored query (Lucene query string) to the new documents, findings through `DocSink` to `.opensearch-alerting-finding-history-write`, doc-level alerts and the `document_level_trigger` condition (`query[tag=""]`), then the `findings/_search` route over what was written.
