@@ -1,6 +1,6 @@
 //! A loaded module and one call into it.
 
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,10 @@ use wasmtime::{
 use crate::config::LogSink;
 use crate::gate::Gate;
 use crate::host::{LoadError, LogRate, Shared, TICK};
+use crate::hostcall::{Answer, Bridge, Request, host_call};
 use crate::reserve::{Reservation, Reserver};
+use crate::run::Effective;
+pub use crate::run::{Recovery, Replay, Run};
 
 const MAX_LOG_BYTES: usize = 512;
 const MAX_LOGS_PER_SECOND: u32 = 10;
@@ -25,32 +28,8 @@ const LOG_FUEL: u64 = 1_000;
 /// How much of the output region a failure's detail reads.
 const DETAIL_BYTES: u32 = 256;
 
-/// Longest operation name a module may pass to `host_call`.
-const MAX_OP_BYTES: u32 = 32;
-/// Most bytes a module may send to, or take from, one `host_call`.
-const MAX_HOST_BYTES: u32 = 4 * 1024 * 1024;
-/// Fuel one `host_call` costs, and one more per this many bytes moved.
-const HOST_FUEL: u64 = 10_000;
-const HOST_FUEL_BYTES: u64 = 16;
-
-/// One operation a module asked of the host.
-struct Request {
-    op: String,
-    input: Vec<u8>,
-    max_out: usize,
-}
-
-type Answer = Result<Vec<u8>, oss_ext::host::HostError>;
-
-/// The way a call's module reaches the thread that holds the host: a
-/// request goes out, the answer comes back, and the module waits between.
-struct Bridge {
-    ask: SyncSender<Request>,
-    answers: Receiver<Answer>,
-}
-
-struct State {
-    bridge: Option<Bridge>,
+pub(crate) struct State {
+    pub(crate) bridge: Option<Bridge>,
     limits: StoreLimits,
     name: Arc<str>,
     log: LogSink,
@@ -61,68 +40,6 @@ struct State {
 
 /// How long a replay sleeps between tries for its reservation.
 const RESERVE_POLL: Duration = Duration::from_millis(25);
-
-/// The limits one call runs under: the host's, lowered by the descriptor's.
-#[derive(Clone, Copy)]
-struct Effective {
-    fuel: u64,
-    memory: u64,
-    deadline_ms: u64,
-}
-
-/// A replay of a logged write: the limits its index recorded, stretched.
-#[derive(Clone, Copy, Debug)]
-pub struct Replay {
-    /// What the index recorded when its pin was made.
-    pub limits: oss_ext::pin::ResolvedLimits,
-    /// Fuel and memory are the record times this; the deadline is ten
-    /// times the record, a guard against a hang and not a correctness limit.
-    pub factor: u64,
-    /// How long a call waits for its reservation before it answers busy.
-    pub wait: Duration,
-}
-
-/// A recovery of state that is not a replay (a tail overlay build): the
-/// recorded limits exactly, never refused by the gate or the tenant's share,
-/// waiting for its reservation up to `wait`.
-#[derive(Clone, Copy, Debug)]
-pub struct Recovery {
-    /// What the index recorded when its pin was made.
-    pub limits: oss_ext::pin::ResolvedLimits,
-    /// How long a call waits for its reservation before it answers busy.
-    pub wait: Duration,
-}
-
-/// How a call is run.
-#[derive(Clone, Copy, Debug)]
-pub enum Run {
-    /// Under the module's own limits, behind the gate.
-    Live,
-    /// Under the limits an index recorded exactly, behind the gate.
-    Recorded(oss_ext::pin::ResolvedLimits),
-    /// A replay: never refused by the gate.
-    Replay(Replay),
-    /// A tail overlay build: the recorded limits, never refused by the gate.
-    Recovery(Recovery),
-}
-
-impl Run {
-    fn effective(self, own: Effective) -> Effective {
-        match self {
-            Run::Live => own,
-            Run::Recorded(l) | Run::Recovery(Recovery { limits: l, .. }) => Effective {
-                fuel: l.fuel,
-                memory: l.memory_bytes,
-                deadline_ms: l.deadline_ms,
-            },
-            Run::Replay(r) => Effective {
-                fuel: r.limits.fuel.saturating_mul(r.factor),
-                memory: r.limits.memory_bytes.saturating_mul(r.factor),
-                deadline_ms: r.limits.deadline_ms.saturating_mul(10),
-            },
-        }
-    }
-}
 
 /// A compiled module with its descriptor, ready to be called.
 pub struct Module {
@@ -146,11 +63,11 @@ struct Session {
     memory: Memory,
 }
 
-fn word(x: i32) -> u32 {
+pub(crate) fn word(x: i32) -> u32 {
     u32::from_ne_bytes(x.to_ne_bytes())
 }
 
-fn within(ptr: u32, len: u32, memory: usize) -> bool {
+pub(crate) fn within(ptr: u32, len: u32, memory: usize) -> bool {
     u64::from(ptr).saturating_add(u64::from(len)) <= memory as u64
 }
 
@@ -163,71 +80,6 @@ fn failed(e: &wasmtime::Error) -> CallError {
         Some(Trap::StackOverflow) => CallError::from_status(Status::Limit, b"stack exhausted"),
         Some(t) => CallError::trap(&t.to_string()),
         None => CallError::from_status(Status::Limit, e.to_string().as_bytes()),
-    }
-}
-
-/// `oss.host_call(op, op_len, in, in_len, out, out_cap)`: runs the operation
-/// through the host and writes its answer at `out`, returning the byte count,
-/// or a negative [`HostError`](oss_ext::host::HostError) code.
-fn host_call(c: &mut Caller<'_, State>, a: (i32, i32, i32, i32, i32, i32)) -> i32 {
-    use oss_ext::host::HostError;
-    let (op_ptr, op_len, in_ptr, in_len, out_ptr, out_cap) = (
-        word(a.0),
-        word(a.1),
-        word(a.2),
-        word(a.3),
-        word(a.4),
-        word(a.5),
-    );
-    let Some(Extern::Memory(m)) = c.get_export("memory") else {
-        return HostError::Failed.code();
-    };
-    let mem = m.data_size(&*c);
-    if op_len > MAX_OP_BYTES
-        || in_len > MAX_HOST_BYTES
-        || !within(op_ptr, op_len, mem)
-        || !within(in_ptr, in_len, mem)
-        || !within(out_ptr, out_cap.min(MAX_HOST_BYTES), mem)
-    {
-        return HostError::Invalid.code();
-    }
-    let cost = HOST_FUEL.saturating_add(u64::from(in_len) / HOST_FUEL_BYTES);
-    let left = c.get_fuel().unwrap_or(0);
-    let _ = c.set_fuel(left.saturating_sub(cost));
-    let mut op = vec![0_u8; op_len as usize]; // ALLOC: at most MAX_OP_BYTES.
-    let mut input = vec![0_u8; in_len as usize]; // ALLOC: at most MAX_HOST_BYTES, inside the module's memory.
-    if m.read(&*c, op_ptr as usize, &mut op).is_err()
-        || m.read(&*c, in_ptr as usize, &mut input).is_err()
-    {
-        return HostError::Invalid.code();
-    }
-    let Ok(op) = String::from_utf8(op) else {
-        return HostError::Invalid.code();
-    };
-    let max_out = out_cap.min(MAX_HOST_BYTES) as usize;
-    let Some(bridge) = c.data().bridge.as_ref() else {
-        return HostError::Denied.code();
-    };
-    let request = Request { op, input, max_out };
-    if bridge.ask.send(request).is_err() {
-        return HostError::Unavailable.code();
-    }
-    let answer = match bridge.answers.recv() {
-        Ok(a) => a,
-        Err(_) => return HostError::Unavailable.code(),
-    };
-    match answer {
-        Err(e) => e.code(),
-        Ok(bytes) if bytes.len() > max_out => HostError::TooLarge.code(),
-        Ok(bytes) => {
-            let moved = (bytes.len() as u64) / HOST_FUEL_BYTES;
-            let left = c.get_fuel().unwrap_or(0);
-            let _ = c.set_fuel(left.saturating_sub(moved));
-            match m.write(&mut *c, out_ptr as usize, &bytes) {
-                Ok(()) => i32::try_from(bytes.len()).unwrap_or(i32::MAX),
-                Err(_) => HostError::Invalid.code(),
-            }
-        }
     }
 }
 
