@@ -405,6 +405,15 @@ impl IsmService {
                         "policy_id": m["policy_id"],
                         "enabled": m["enabled"],
                     });
+                    // What the runner recorded, as the plugin's metadata shows it:
+                    // nothing until its first step has written a message.
+                    if !m["info"].is_null() {
+                        for key in ["state", "action", "step", "retry_info", "info"] {
+                            if !m[key].is_null() {
+                                entry[key] = m[key].clone();
+                            }
+                        }
+                    }
                     for key in ["change_policy", "retry_requested"] {
                         if !m[key].is_null() {
                             entry[key] = m[key].clone();
