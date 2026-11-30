@@ -325,6 +325,9 @@ pub fn handler<S: oss_blob::BlobStore + 'static>(
 }
 
 #[cfg(test)]
+#[path = "convert_geo_tests.rs"]
+mod convert_geo_tests;
+#[cfg(test)]
 mod convert_tests;
 #[cfg(test)]
 mod tests;

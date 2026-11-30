@@ -123,8 +123,8 @@ fn malformed_aggregations_fail_as_opensearch_fails_them() {
             "the [sampler] aggregation is not supported by this node yet",
         ),
         (
-            r#"{"aggs":{"a":{"terms":{"field":"k"},"aggs":{"b":{"max":{"field":"n"},"meta":{}}}}}}"#,
-            "a [meta] on the sub-aggregation [b] is not supported by this node yet",
+            r#"{"aggs":{"h":{"histogram":{"field":"n","interval":1},"aggs":{"s":{"sum":{"field":"n"}},"d":{"derivative":{"buckets_path":"s"},"meta":{}}}}}}"#,
+            "a [meta] on the pipeline aggregation [d] is not supported by this node yet",
         ),
         (
             r#"{"aggs":{"a":{"min":{"field":"n"},"aggs":{"b":{"max":{"field":"n"}}}}}}"#,

@@ -104,6 +104,8 @@ pub struct RangeBucketAnswer {
 pub struct RangeAnswer {
     /// Named `date_range` rather than `range`.
     pub date_range: bool,
+    /// Named `geo_distance` rather than `range`.
+    pub geo_distance: bool,
     /// `keyed`.
     pub keyed: bool,
     /// One bucket a range of the request.
@@ -113,7 +115,9 @@ pub struct RangeAnswer {
 impl RangeAnswer {
     /// The answer's writeable name.
     pub fn name(&self) -> &'static str {
-        if self.date_range {
+        if self.geo_distance {
+            "geo_distance"
+        } else if self.date_range {
             "date_range"
         } else {
             "range"

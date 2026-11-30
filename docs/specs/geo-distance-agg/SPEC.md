@@ -14,13 +14,14 @@ Differences from `range`, each as stock answers: an open lower bound is written 
 
 It also lets a `geo_centroid` or `geo_bounds` run as a sub-aggregation of a keyword `terms`, `range`, `date_range`, `geo_distance`, `filters`, `filter`, `missing` or `global` (the engine's geo node already keeps a state a bucket); the grid aggregations take the same path when they land. A geo metric under a `histogram`, `composite` or `nested` stays refused.
 
-Not in this change: `missing` on a `geo_centroid` or `geo_bounds` (needs an engine change), the forwarded-search wire (a Rust peer asked for a `geo_distance` answers that the kind is unknown), `value_type`, `format` and `script` (refused as not served).
+Not in this change: `missing` on a `geo_centroid` or `geo_bounds` (needs an engine change), `value_type`, `format` and `script` (refused as not served).
 
 ## Acceptance criteria
 
 - AC-1: every stock step `geo_distance agg*` of the recording replays equal through an assembled node: origin as object, string, array, geohash and WKT; `unit` `km` and `mi`; `keyed`; named ranges; `distance_type` `plane`; overlapping ranges; a range with no bounds; the poles and the date line; `missing`; a multi-valued document; no match; an unmapped field; every refusal in the recording (bad `unit`, `distance_type`, `origin`, no `field`, no `origin`, no `ranges`, a keyword field, an unknown parameter).
 - AC-2: sub-aggregations of a `geo_distance` run over each range's documents, a `sum` of a number field and a `geo_centroid` alike (the recording's `with sub-aggregations` step); a `geo_bounds` and a `geo_centroid` under a keyword `terms` and a `filter` replay equal (steps `geo_bounds under terms`, `geo_bounds under a filter`, `geo_centroid under terms`).
 - AC-3: `typed_keys` writes `geo_distance#name`.
+- AC-5: a forwarded search carries a `geo_distance` (origin, ranges, `keyed`, distance type, unit) as `GeoDistanceAggregationBuilder.innerWriteTo` writes it, and answers it as an `InternalGeoDistance` (the range layout under the name `geo_distance`) with generated keys such as `*-50.0`.
 - AC-4: shard results of several shards reduce to the one-shard answer.
 
 ## Test plan
