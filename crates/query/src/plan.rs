@@ -14,6 +14,8 @@ pub(crate) enum Source {
     Expr(crate::expr::Expr),
     Id,
     Index,
+    /// Window `i` of the plan's window spec.
+    Window(usize),
     Score,
     /// A `GROUP BY` key of a bucket.
     Group(String),
@@ -28,6 +30,8 @@ pub(crate) enum Source {
 pub(crate) enum Shape {
     /// One row a hit.
     Hits,
+    /// Rows a window command computes in memory over one page of hits.
+    Window(crate::window::Spec),
     /// One row of constants: a `SELECT` with no `FROM`, answered without a search.
     Const,
     /// Rows from aggregations: whether a composite pages them, and the `HAVING` to apply.
@@ -308,6 +312,18 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
             }
             Item::Agg(..) => unreachable!("aggregates take the aggregate path"),
             Item::Flatten(_) => unreachable!("flatten is expanded before planning"),
+            Item::Window(i) => {
+                let w = sel
+                    .windows
+                    .get(*i)
+                    .ok_or_else(|| Error::unsupported("a window"))?;
+                columns.push(Column {
+                    name: w.alias.clone(),
+                    alias: None,
+                    ty: crate::window::column_type(w, mapping)?,
+                    source: Source::Window(*i),
+                });
+            }
             Item::Expr(expr, alias, text) => {
                 let mut read = Vec::new();
                 expr.fields(&mut read);
@@ -356,11 +372,16 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
         }
     }
     crate::fill::apply(&sel.fills, &mut columns, mapping)?;
+    let windowed = crate::window::spec(sel, mapping, size_limit, &mut includes)?;
     let star_only = sel.items.iter().all(|i| matches!(i, Item::Star));
     let mut body = Map::new();
-    let size = sel.limit.map_or(size_limit, |l| {
+    let mut size = sel.limit.map_or(size_limit, |l| {
         usize::try_from(l).unwrap_or(usize::MAX).min(size_limit)
     });
+    if windowed.as_ref().is_some_and(|s| s.cap.is_some()) {
+        // One more than the cap tells a result that does not fit from one that does.
+        size = size_limit.saturating_add(1);
+    }
     body.insert("from".into(), json!(sel.offset));
     body.insert("size".into(), json!(size));
     if let Some(filter) = &sel.filter {
@@ -390,13 +411,17 @@ fn plan_sql(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, 
     if score {
         body.insert("track_scores".into(), Value::Bool(true));
     }
+    if sort.is_empty() && windowed.is_some() {
+        // The rows a window sees are in index order unless a sort says otherwise.
+        sort.push(json!({"_doc": {"order": "asc"}}));
+    }
     if !sort.is_empty() {
         body.insert("sort".into(), Value::Array(sort));
     }
     Ok(Plan {
         body: Value::Object(body),
         columns,
-        shape: Shape::Hits,
+        shape: windowed.map_or(Shape::Hits, Shape::Window),
         ppl: false,
     })
 }

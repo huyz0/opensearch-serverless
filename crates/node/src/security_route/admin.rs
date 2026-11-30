@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use oss_coordinator::security::{access_denied, cache_flushed, permissionsinfo, securityconfig};
+use oss_coordinator::security::{access_denied, cache_flushed, permissionsinfo};
 use oss_rest::{JSON, Method, Request, Response, RouteError, Router};
 
 use super::SecurityService;
@@ -52,7 +52,7 @@ pub fn config_routes(
             if let Some(refused) = read.admin_only(req)? {
                 return resp.send(refused.status, JSON, refused.body.as_bytes());
             }
-            resp.send(200, JSON, securityconfig(read.jwt_rules()).as_bytes())
+            resp.send(200, JSON, read.securityconfig().as_bytes())
         },
     )?;
     let (info, held) = (Arc::clone(service), Arc::clone(state));

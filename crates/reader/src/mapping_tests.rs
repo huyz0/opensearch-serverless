@@ -228,3 +228,15 @@ fn a_geo_point_that_refuses_a_z_value_is_recorded() {
     );
     assert!(m.get("a").expect("a").fetch.unserved.is_none());
 }
+
+#[test]
+fn a_geo_point_null_value_is_skipped_not_refused() {
+    let m = Mapping::from_json(
+        r#"{"properties":{"g":{"type":"geo_point","null_value":{"lat":1.0,"lon":2.0}},
+        "after":{"type":"keyword"}}}"#,
+    )
+    .expect("reads");
+    assert!(m.get("g").expect("g").fetch.unserved.is_none());
+    // The object's members were not read as fields.
+    assert!(m.get("lat").is_none() && m.get("after").is_some());
+}

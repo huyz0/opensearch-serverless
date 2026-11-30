@@ -14,6 +14,7 @@ src/grpc/status.rs	new		gRPC front; Java serves gRPC through its own Netty trans
 src/grpc/bulk.rs	new		gRPC front; Java serves gRPC through its own Netty transport
 src/grpc/fields.rs	new		gRPC front; Java serves gRPC through its own Netty transport
 src/grpc/respond.rs	new		gRPC front; Java serves gRPC through its own Netty transport
+src/grpc/tests/respond.rs	new		gRPC front; the tests of respond.rs
 src/grpc/rest.rs	new		gRPC front; Java serves gRPC through its own Netty transport
 src/grpc/schema.rs	new		gRPC front; Java serves gRPC through its own Netty transport
 src/grpc/pit.rs	new		gRPC front; Java serves gRPC through its own Netty transport

@@ -35,7 +35,12 @@ const ALIAS_TTL_MILLIS: i64 = 30_000;
 const BUFFERS: usize = 6;
 
 /// The query parameters a delete accepts and has nothing to do for.
-const PARAMS: &[&str] = &["timeout", "master_timeout", "cluster_manager_timeout"];
+const PARAMS: &[&str] = &[
+    "timeout",
+    "master_timeout",
+    "cluster_manager_timeout",
+    "ignore_unavailable",
+];
 
 fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestError {
     RestError::exception(status, Exception::new(kind, reason))
@@ -166,7 +171,13 @@ impl DeleteService {
         let single = single_name(&index)?;
         req.body()
             .reserve(self.buffer_bytes.saturating_mul(BUFFERS))?;
-        self.delete_named(single, req.principal().unwrap_or_default())?;
+        let ignore_unavailable = req.param("ignore_unavailable").is_some_and(|v| v == "true");
+        match self.delete_named(single, req.principal().unwrap_or_default()) {
+            Ok(()) => {}
+            // `IndicesOptions`: a name that is not there is skipped, not refused.
+            Err(e) if ignore_unavailable && e.status() == 404 => {}
+            Err(e) => return Err(e),
+        }
         resp.send(200, JSON, delete_ack(&index).as_bytes())
     }
 

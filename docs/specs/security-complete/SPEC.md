@@ -15,7 +15,7 @@ Each slice is one PR with its own acceptance criteria below (added when the slic
 | 3 | `securityconfig` (the effective configuration, read only), the routes stock keeps closed (`allowlist`, `ssl/certs`, changing `securityconfig`), `permissionsinfo`, the cache flush | this change |
 | 4 | The `account` API (`GET`/`PUT /_plugins/_security/api/account`); `whoami`, `health` and `nodesdn` have no handler on stock 3.10.0 and none here | this change |
 | 5 | JWT authentication with a static key (HS, RS and ES), subject and roles keys, the `Authorization` header; `jwks_uri` is slice 6's fetcher ([ADR 0091](../../adr/0091-jwt-authentication-carries-an-identity-with-backend-roles.md)) | this change |
-| 6 | OIDC (discovery document and JWKS fetched by the node, cached, bounded) | |
+| 6 | OIDC (discovery document and JWKS fetched by the node, cached, bounded) ([ADR 0093](../../adr/0093-oidc-keys-come-from-a-background-fetch-never-the-request-path.md)) | this change |
 | 7 | LDAP and client-certificate authentication (the LDAP client is the native-tier question) | |
 | 8 | Document-level and field-level security, field masking | |
 | 9 | Audit log (categories, sinks, bounded queue, no request on the request path) | |
@@ -56,6 +56,14 @@ Cost: no store request and no outbound call on the request path; a token over 8 
 
 The answers follow the recording of stock 3.10.0 in `fixtures/compat/security-api/security-api.json` (huyz0/opensearch-serverless#996): the update acknowledgements, `Unsupported patch operation: <op>. Supported are: add,remove,replace`, `Missing field "<name>"`, `Array index <n> is out of bounds`, `Wrong request body`, `Resource updated.` and `No updates required`. The recorded lists also hold the plugin's built-in documents, which slice 2 adds.
 
+## Slice 6: OIDC authentication
+
+Bearer tokens from an OpenID Connect provider authenticate as slice 5's do, but the keys come from the provider: `OSS_SECURITY_OIDC_URL` names its discovery document, which gives the issuer and `jwks_uri`; `OSS_SECURITY_OIDC_AUDIENCE` is required (or `OSS_SECURITY_OIDC_AUDIENCE_ANY=true`); a background task fetches both at start and every `OSS_SECURITY_OIDC_REFRESH_SECONDS` ([ADR 0093](../../adr/0093-oidc-keys-come-from-a-background-fetch-never-the-request-path.md)). Setting the URL turns the domain on. The browser redirect flow Dashboards drives is not here (as for SAML); this is the bearer-token half stock calls `openid` with `openid_connect_url`.
+
+`securityconfig` lists `openid_auth_domain` (`http_authenticator` type `openid`, `openid_connect_url`, `subject_key`, `roles_key`) in place of `jwt_auth_domain`. The request path makes no outbound call: an unknown `kid` is `401` and asks the task to fetch again, at most once a minute. Before the first fetch succeeds every token is `401` and basic works.
+
+Cost: no store request; per node, one discovery and one key-set GET each refresh (default 600 s), bounded to 256 KiB each.
+
 ## Acceptance criteria
 
 - AC-1: A list of an empty kind is `200 {}`; a list of stored documents has each document's by-name rendering under its name, in name order, and no hash. Tests: `a_list_holds_every_document_as_a_read_renders_it`, `an_empty_kind_lists_as_an_empty_object`.
@@ -83,6 +91,12 @@ The answers follow the recording of stock 3.10.0 in `fixtures/compat/security-ap
 - AC-23: A token subject that names a stored user or the administrator is refused; a token never reaches the password check. Tests: `a_token_cannot_claim_a_stored_users_name`, `a_token_does_not_run_bcrypt`.
 - AC-24: `authinfo` and `account` answer a token identity, `account` `PUT` is `403`, and `securityconfig` lists the JWT domain with its key redacted. Tests: `authinfo_and_account_answer_a_token_identity`, `securityconfig_lists_the_jwt_domain_without_its_key`.
 - AC-25: With no key set, a `Bearer` token is `401` as before and the router's guard is unchanged for basic. Tests: `without_a_key_a_token_is_401`, the existing authn suite.
+- AC-26: With a key set fetched from a discovery document, a token whose `kid` names an RS256 or ES256 key authenticates as its subject with its roles (`authinfo`), and so does a token with no `kid`; the issuer is the discovery document's, the audience the setting's. Tests: `a_token_signed_by_a_discovered_key_authenticates`, `a_token_without_a_kid_is_tried_against_the_keys`, `the_issuer_is_the_discovery_documents`.
+- AC-27: Before the first fetch succeeds every token is `401` and basic works; a failed refresh keeps the last good set; a set not refreshed for 24 hours is dropped. Tests: `before_the_first_fetch_tokens_are_401_and_basic_works`, `a_failed_refresh_keeps_the_last_good_keys`, `keys_older_than_a_day_without_a_refresh_are_dropped`.
+- AC-28: An unknown `kid` is `401`, makes no outbound call itself and asks for a refresh at most once a minute; after the refresh a rotated key's token authenticates. Tests: `an_unknown_kid_is_refused_and_asks_for_one_refresh_a_minute`, `a_rotated_key_works_after_the_refresh`.
+- AC-29: Only signing keys count: an `oct` key, a `use: enc` key and an RSA key under 2048 bits never verify a token; a token naming another key's `kid` is refused. Tests: `a_shared_secret_in_the_key_set_verifies_nothing`, `keys_that_cannot_sign_are_skipped`, `a_token_claiming_another_keys_kid_is_refused`.
+- AC-30: The fetch refuses plain `http` unless the host is loopback, a redirect, an answer over 256 KiB, a discovery document with no `jwks_uri`, and a key set of more than 32 keys keeps the first 32. Tests: `the_fetch_is_https_or_loopback_only`, `an_answer_over_the_bound_is_refused`, `a_discovery_document_without_a_jwks_uri_is_refused`, `a_key_set_is_cut_at_32_keys`.
+- AC-31: `securityconfig` lists `openid_auth_domain`; OIDC and the static JWT key together are a start error; with neither set nothing changes. Tests: `securityconfig_lists_the_openid_domain`, `oidc_and_a_static_key_are_exclusive`, the existing authn suite.
 
 ## Test plan
 

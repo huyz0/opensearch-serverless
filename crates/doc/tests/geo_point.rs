@@ -161,11 +161,121 @@ fn the_field_maps_only_where_the_node_indexes_it_and_round_trips() {
         r#"{"properties":{"loc":{"type":"geo_point","doc_values":false,"meta":{"a":"b"},"ignore_z_value":false}}}"#
     );
     for refused in [
-        r#"{"properties":{"p":{"type":"geo_point","null_value":"1,2"}}}"#,
         r#"{"properties":{"p":{"type":"geo_point","fields":{"k":{"type":"keyword"}}}}}"#,
         r#"{"properties":{"p":{"type":"geo_point","copy_to":"q"}}}"#,
     ] {
         let e = Mapping::from_descriptor(Some(refused)).expect_err(refused);
         assert!(e.is_unsupported(), "{refused}");
     }
+}
+
+/// `null_value` is read in any form a point has, and kept as a lat and lon.
+#[test]
+fn a_null_value_is_any_form_of_a_point_and_is_written_as_lat_and_lon() {
+    for (given, want) in [
+        (r#"{"lat":10,"lon":20}"#, r#"{"lat":10.0,"lon":20.0}"#),
+        (r#""30,40""#, r#"{"lat":30.0,"lon":40.0}"#),
+        ("[50,60]", r#"{"lat":60.0,"lon":50.0}"#),
+        ("\"POINT (7 8)\"", r#"{"lat":8.0,"lon":7.0}"#),
+    ] {
+        let json =
+            format!(r#"{{"properties":{{"p":{{"type":"geo_point","null_value":{given}}}}}}}"#);
+        let m = Mapping::parse_with(json.as_bytes(), ON).expect(given);
+        assert_eq!(
+            m.to_json(),
+            format!(r#"{{"properties":{{"p":{{"type":"geo_point","null_value":{want}}}}}}}"#),
+            "{given}"
+        );
+        // What it is stored as reads back.
+        let again = Mapping::from_descriptor(Some(&m.to_json())).expect("maps");
+        assert_eq!(again.to_json(), m.to_json());
+    }
+}
+
+/// The refusals, with the chain stock reports.
+#[test]
+fn a_bad_null_value_is_refused_as_stock_refuses_it() {
+    let chain = |given: &str| {
+        let json =
+            format!(r#"{{"properties":{{"p":{{"type":"geo_point","null_value":{given}}}}}}}"#);
+        let e = Mapping::parse_with(json.as_bytes(), ON).expect_err(given);
+        let mut out = vec![(e.ty, e.reason.clone())];
+        let mut at = &e;
+        while let Some(c) = &at.caused_by {
+            out.push((c.ty, c.reason.clone()));
+            at = c;
+        }
+        out
+    };
+    let failed = "Failed to parse mapping [_doc]: ";
+    assert_eq!(
+        chain(r#"{"lat":100,"lon":0}"#),
+        [
+            (
+                "mapper_parsing_exception",
+                format!("{failed}illegal latitude value [100.0]")
+            ),
+            (
+                "illegal_argument_exception",
+                "illegal latitude value [100.0]".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(
+        chain(r#"{"lat":0,"lon":200}"#)[1],
+        (
+            "illegal_argument_exception",
+            "illegal longitude value [200.0]".to_owned()
+        )
+    );
+    assert_eq!(
+        chain("5")[1],
+        ("parse_exception", "geo_point expected".to_owned())
+    );
+    assert_eq!(
+        chain("true")[1],
+        ("parse_exception", "geo_point expected".to_owned())
+    );
+    assert_eq!(
+        chain("{}")[1],
+        (
+            "parse_exception",
+            "token [END_OBJECT] not allowed".to_owned()
+        )
+    );
+    assert_eq!(
+        chain(r#""abc""#)[1],
+        (
+            "parse_exception",
+            "unsupported symbol [a] in geohash [abc]".to_owned()
+        )
+    );
+}
+
+/// A document's `null` takes the mapping's `null_value`; a missing field and
+/// an empty array take nothing.
+#[test]
+fn a_null_takes_the_null_value_and_nothing_else_does() {
+    let m = Mapping::parse_with(
+        br#"{"properties":{"p":{"type":"geo_point","null_value":{"lat":10,"lon":20}}}}"#,
+        ON,
+    )
+    .expect("mapping");
+    let points = |source: &str| -> Vec<(f64, f64)> {
+        document::parse(&m, "1", source.as_bytes())
+            .expect("parses")
+            .fields
+            .into_iter()
+            .filter_map(|(_, v)| match v {
+                document::FieldValue::GeoPoint { lat, lon } => Some((lat, lon)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(points(r#"{"p":null}"#), [(10.0, 20.0)]);
+    assert!(points("{}").is_empty());
+    assert!(points(r#"{"p":[]}"#).is_empty());
+    assert_eq!(points(r#"{"p":{"lat":1,"lon":2}}"#), [(1.0, 2.0)]);
+    // A null among the elements of an array is no point.
+    assert!(document::parse(&m, "1", br#"{"p":[null,{"lat":1,"lon":2}]}"#).is_err());
 }

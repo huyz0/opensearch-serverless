@@ -335,6 +335,31 @@ fn process(
     Ok((lat, lon))
 }
 
+/// `AbstractPointGeometryFieldMapper`'s `null_value`: a point in any form,
+/// validated.
+///
+/// # Errors
+///
+/// The Java's refusal of a value that is no point.
+pub fn null_point(json: &Json) -> Result<(f64, f64), MappingError> {
+    let (lat, lon) = parse_point(json, true)?;
+    if !(-MAX_LAT..=MAX_LAT).contains(&lat) && !lat.is_nan() {
+        // ALLOC: error path; one message.
+        return Err(MappingError::illegal_argument(&format!(
+            "illegal latitude value [{}]",
+            java_double(lat)
+        )));
+    }
+    if !(-MAX_LON..=MAX_LON).contains(&lon) && !lon.is_nan() {
+        // ALLOC: error path; one message.
+        return Err(MappingError::illegal_argument(&format!(
+            "illegal longitude value [{}]",
+            java_double(lon)
+        )));
+    }
+    Ok((lat, lon))
+}
+
 /// The points a stored `_source` value holds, read as the field mapper's
 /// `parseSourceValue` reads them: every form the indexer accepts, validated
 /// and, unless the field ignores malformed values, not normalized.
@@ -414,6 +439,16 @@ impl Parser<'_, '_> {
     ) -> Result<(), MappingError> {
         let json = self.reader.read_value(tok)?;
         if json == Json::Null {
+            if let Some(Value::Geo(lat, lon)) = leaf.get("null_value") {
+                // ALLOC: one value a point of the document.
+                self.out.fields.push((
+                    full.to_owned(),
+                    FieldValue::GeoPoint {
+                        lat: *lat,
+                        lon: *lon,
+                    },
+                ));
+            }
             return Ok(());
         }
         let simple = full.rsplit('.').next().unwrap_or(full);
