@@ -16,7 +16,7 @@ use crate::notifications_route::{EgressPolicy, GuardedResolver, Lookup};
 /// How long one model download may take.
 const DOWNLOAD_TOTAL: Duration = Duration::from_secs(1800);
 /// The most bytes of a downloaded model file.
-pub const MAX_DOWNLOAD: u64 = 4 << 30;
+const MAX_DOWNLOAD: u64 = 4 << 30;
 
 /// A file being downloaded: its length, known before the first byte is read.
 pub struct Download {
@@ -236,7 +236,7 @@ impl Outbound {
 
     /// Starts a download of `url` under the same rules as a connector call: the file's
     /// length comes from its `Content-Length`, which must be there and at most
-    /// [`MAX_DOWNLOAD`], so the caller never reads an unbounded stream.
+    /// 4 GiB, so the caller never reads an unbounded stream.
     ///
     /// # Errors
     /// As [`Outbound::send`], and a status other than 200, a missing or too large length.
