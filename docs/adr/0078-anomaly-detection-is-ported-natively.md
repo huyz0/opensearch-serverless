@@ -1,6 +1,6 @@
 # 0078: Anomaly detection is ported natively; it is no longer proxied
 
-**Status:** Proposed (independent review round 1: accept with changes, folded in; a second round decides)
+**Status:** Accepted (independent review round 1: accept with changes, folded in; round 2: accept with changes, folded in)
 
 ## Context
 
@@ -26,3 +26,8 @@ Anomaly detection is native in `oss-anomaly` (a new leaf crate: the model), `oss
 - Harder: a takeover loses up to one `checkpoint_interval` of model updates; high-cardinality detectors are capped by model memory; plugin-visible shapes are reproduced from documentation until a stock recording exists; a second port shares one scheduler, so the order of the two extraction PRs matters.
 - Rules out: Java nodes reading the Rust store; bit-equal scores with the stock plugin; the forecasting plugin and ML Commons' RCF functions (separate ports).
 - ADR 0046's proxy keeps ISM and ML Commons until their ports land; its anomaly-detection prefixes leave the list when the default turns on, not before, so the existing proxy tests and the new native tests both run in CI.
+
+
+## Review round 2 (changes folded in)
+
+An independent reviewer, given this record, the principles and the spec but not the author's reasoning, found no principle broken in kind (no LIST, no lock, lease or leader, models reserved before held) and asked for these changes, now in the spec's checkpoint rules and AC-19: the marker carries `last_fed_slot` and a pre-swap re-read so a paused owner cannot roll a newer lineage back; the first checkpoint is a create-if-absent; superseded and loser chunks are deleted in batches and crash orphans expire by lifecycle, with the DELETEs priced; a delete tombstones the checkpoint marker itself; a takeover needs three consecutive ticks as owner, or a claim more than three slots old, and its read is reserved first; and the fleet bill (1.44 billion claims a day at the default cap, an operator's choice) is written down. The spec's discovery description and default statement were reconciled with what is built.

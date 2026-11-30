@@ -492,7 +492,6 @@ pub(super) fn readiness_for(config: &NodeConfig) -> crate::lifecycle::Readiness 
 
 /// The bytes a takeover's replay buffers before it commits locally.
 pub(super) const REPLAY_BUFFER: usize = 16_777_216;
-
 /// The most request nonces the transport remembers.
 pub(super) const REPLAY_CAPACITY: usize = 65_536;
 

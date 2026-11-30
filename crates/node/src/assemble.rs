@@ -370,6 +370,13 @@ pub fn assemble(
         crate::plugins::HostSinks {
             jobs: plugin_jobs,
             search: Arc::new(crate::plugins::NodeSearch::new(Arc::clone(&search) as _)),
+            egress: Arc::new(crate::plugins::NodeEgress::new(Arc::new(
+                crate::notifications_route::Deliverer::new(
+                    crate::notifications_route::system_lookup(),
+                    crate::notifications_route::EgressPolicy::from_env(),
+                    crate::notifications_route::Limits::default(),
+                ),
+            ))),
             behind: state,
         },
         &bus,

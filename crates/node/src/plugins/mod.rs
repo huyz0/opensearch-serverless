@@ -3,6 +3,12 @@
 //! ([ADR 0080](../../../../docs/adr/0080-one-plugin-system-three-tiers.md)).
 
 mod assemble;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod egress;
+#[cfg(test)]
+#[cfg(all(feature = "reader", feature = "writer"))]
+#[path = "egress_tests.rs"]
+mod egress_tests;
 mod events;
 mod jobs;
 #[cfg(test)]
@@ -29,6 +35,8 @@ mod wasm_load;
 #[cfg(feature = "writer")]
 pub(crate) use assemble::{HostSinks, configured_modules, install_configured};
 pub use assemble::{InstallError, STATUS_PATH, install};
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use egress::NodeEgress;
 pub use events::{Counts, Dispatcher, QUEUE};
 pub use jobs::PluginJobs;
 pub use policy::{Entry, Policy, PolicyError, PolicyTier};

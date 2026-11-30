@@ -117,6 +117,8 @@ pub(crate) struct HostSinks {
     pub jobs: Arc<dyn oss_ext::job::JobSink>,
     /// The `search` operation.
     pub search: Arc<dyn oss_ext::search::SearchSink>,
+    /// The `egress` operation.
+    pub egress: Arc<dyn oss_ext::egress::EgressSink>,
     /// Every operation none of the above serves.
     pub behind: Arc<dyn Backend>,
 }
@@ -139,11 +141,13 @@ pub(crate) fn install_configured(
 ) -> Result<Router, crate::assemble_error::AssembleError> {
     use crate::assemble_error::AssembleError;
     use oss_ext::doc_sink::{DocSink, DocSinkBackend};
+    use oss_ext::egress::EgressBackend;
     use oss_ext::job::JobBackend;
     use oss_ext::search::SearchBackend;
     let HostSinks {
         jobs,
         search,
+        egress,
         behind,
     } = sinks;
     install(
@@ -154,9 +158,12 @@ pub(crate) fn install_configured(
             jobs,
             Arc::new(SearchBackend::new(
                 search,
-                Arc::new(DocSinkBackend::new(
-                    Arc::clone(bulk) as Arc<dyn DocSink>,
-                    behind,
+                Arc::new(EgressBackend::new(
+                    egress,
+                    Arc::new(DocSinkBackend::new(
+                        Arc::clone(bulk) as Arc<dyn DocSink>,
+                        behind,
+                    )),
                 )),
             )),
         )) as Arc<dyn Backend>),
