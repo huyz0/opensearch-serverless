@@ -3,10 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use oss_doc::mapping::json::Json;
+use oss_doc::mapping::json::{Json, parse};
 
 use super::Kind;
-use super::authz::Authz;
+use super::authz::{Authz, Filter};
 
 /// The built-in role a static administrator holds.
 pub const ALL_ACCESS: &str = "all_access";
@@ -247,6 +247,25 @@ impl Config {
             .indices_allow(&self.roles_of(who), who.name, action, indices)
     }
 
+    /// The filter a read of `indices` by `who` carries (document-level
+    /// security): none, a query to AND onto the request's, or a refusal.
+    pub fn index_filter<'a>(
+        &self,
+        who: impl Into<Who<'a>>,
+        action: &str,
+        indices: &[&str],
+    ) -> Filter {
+        let who = who.into();
+        let backend = self.backend_roles_of(who);
+        self.authz.index_filter(
+            &self.roles_of(who),
+            who.name,
+            action,
+            indices,
+            &|template| substitute(template, who.name, backend),
+        )
+    }
+
     /// The tenants `name` can use: its own private one, and for the
     /// administrator the global, admin and every stored tenant too.
     pub fn tenants_of<'a>(&self, who: impl Into<Who<'a>>) -> Vec<String> {
@@ -262,4 +281,50 @@ impl Config {
         tenants.dedup();
         tenants
     }
+}
+
+/// A JSON string's content: `text` with what a string cannot hold escaped.
+fn escaped(text: &str) -> String {
+    // ALLOC: one substituted value, at most twice its length.
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `template` with `${user.name}` and `${user.roles}` replaced, each value
+/// escaped so it cannot leave its string (`${user.roles}` is a comma-
+/// separated list of quoted strings). `None` for any other variable, an
+/// unclosed one, or a result that is not JSON.
+fn substitute(template: &str, name: &str, backend_roles: &[String]) -> Option<String> {
+    // ALLOC: one request's filter, bounded by the stored document.
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        let end = after.find('}')?;
+        match &after[..end] {
+            "user.name" => out.push_str(&escaped(name)),
+            "user.roles" => {
+                let quoted: Vec<String> = backend_roles
+                    .iter()
+                    .map(|r| format!("\"{}\"", escaped(r)))
+                    // ALLOC: one request's roles, at most the token's or the user's.
+                    .collect();
+                out.push_str(&quoted.join(","));
+            }
+            _ => return None,
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    parse(out.as_bytes()).ok()?;
+    Some(out)
 }
