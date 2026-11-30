@@ -3,7 +3,7 @@
 //! privately and loaded, and every path through the C ABI is driven.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, Once};
+use std::sync::{Barrier, Mutex};
 
 use oss_ext::FailureKind;
 use oss_ext::host::{Host, HostError};
@@ -15,7 +15,13 @@ use oss_ext_native::trust::{hash_reader, verified_hash};
 /// Where the fixture library is, built once by cargo with the profile this
 /// test was built with.
 fn fixture() -> PathBuf {
-    static BUILD: Once = Once::new();
+    built("concurrent", &[])
+}
+
+/// The fixture built with `features`, in its own target directory so two
+/// flavours never overwrite each other.
+fn built(flavour: &str, features: &[&str]) -> PathBuf {
+    static BUILD: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let exe = std::env::current_exe().expect("test exe");
     let profile = exe
         .ancestors()
@@ -23,19 +29,33 @@ fn fixture() -> PathBuf {
         .expect("target/<profile>")
         .to_path_buf();
     let target = profile.parent().expect("target dir").to_path_buf();
-    BUILD.call_once(|| {
+    let dir = if features.is_empty() {
+        target.clone()
+    } else {
+        target.join(format!("fixture-{flavour}"))
+    };
+    let mut done = BUILD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !done.iter().any(|f| f == flavour) {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let status = std::process::Command::new(cargo)
+        let mut command = std::process::Command::new(cargo);
+        command
             .args(["build", "-p", "oss-plugin-echo", "--target-dir"])
-            .arg(&target)
-            .status()
-            .expect("cargo runs");
-        assert!(status.success(), "the fixture library builds");
-    });
-    profile.join("liboss_plugin_echo.so")
+            .arg(&dir);
+        if !features.is_empty() {
+            command.arg("--features").arg(features.join(","));
+        }
+        assert!(
+            command.status().expect("cargo runs").success(),
+            "the fixture library builds"
+        );
+        done.push(flavour.to_owned());
+    }
+    dir.join(profile.file_name().expect("profile"))
+        .join("liboss_plugin_echo.so")
 }
 
-/// The library's bytes, read to the length its file reports.
 fn library_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
@@ -45,7 +65,11 @@ fn library_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
 }
 
 fn loaded(tag: &str) -> LoadedLibrary {
-    let path = fixture();
+    loaded_from(tag, &fixture())
+}
+
+fn loaded_from(tag: &str, path: &std::path::Path) -> LoadedLibrary {
+    let path = path.to_path_buf();
     let hash = hash_reader(std::fs::File::open(&path).expect("open")).expect("hash");
     let bytes = library_bytes(&path).expect("read");
     verified_hash(&bytes, std::slice::from_ref(&hash)).expect("allowed");
@@ -185,4 +209,46 @@ fn a_loaded_library_debug_prints_its_points() {
     let text = format!("{lib:?}");
     assert!(text.starts_with("LoadedLibrary"), "{text}");
     assert!(text.contains("points"), "{text}");
+}
+
+/// The most calls that were inside the library at once, when `threads`
+/// threads each call a 300 ms sleep at the same moment.
+fn most_at_once(lib: &LoadedLibrary, threads: usize) -> usize {
+    let start = Barrier::new(threads);
+    std::thread::scope(|s| {
+        let calls: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    start.wait();
+                    let answer = lib.call("rest", b"sleep:300", 16).expect("call");
+                    String::from_utf8(answer)
+                        .expect("text")
+                        .parse::<usize>()
+                        .expect("number")
+                })
+            })
+            .collect();
+        calls
+            .into_iter()
+            .map(|c| c.join().expect("joined"))
+            .max()
+            .expect("some")
+    })
+}
+
+#[test]
+fn a_concurrent_library_is_called_from_several_threads_at_once() {
+    let lib = loaded("concurrent");
+    assert_eq!(most_at_once(&lib, 3), 3);
+}
+
+#[test]
+fn a_serial_library_is_called_one_at_a_time() {
+    let path = built("serial", &["serial"]);
+    let lib = loaded_from("serial", &path);
+    assert_eq!(
+        lib.read_manifest().expect("parses").threading(),
+        Some(oss_ext::manifest::Threading::Serial)
+    );
+    assert_eq!(most_at_once(&lib, 3), 1);
 }

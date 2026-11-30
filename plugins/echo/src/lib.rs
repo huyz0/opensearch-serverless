@@ -4,18 +4,27 @@
 //!
 //! Inputs: `echo:<bytes>` answers the bytes; `host:<op>` asks the host and
 //! answers what it said; `alloc:<n>` takes and returns `n` bytes of the
-//! host's allocator and answers `ok` or `null`; `hold:<n>` takes `n` bytes
+//! host's allocator and answers `ok` or `null`; `sleep:<ms>` sleeps and
+//! answers the most calls that were inside it at once; `hold:<n>` takes `n` bytes
 //! and keeps them; `fail` answers an invalid
 //! argument with a detail; `big` claims an output past its buffer; `badcode`
 //! answers a status the ABI does not define.
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oss_ext::ABI_VERSION;
 use oss_ext::c_abi::{HostAllocFn, HostCallFn, HostFreeFn, OssBuf, OssHost, OssSlice};
 
-const MANIFEST: &[u8] = br#"{"plugin":{"id":"echolib","version":"1.0.0","api":"1.0"},"points":[{"name":"rest","version":1}]}"#;
+#[cfg(not(feature = "serial"))]
+const MANIFEST: &[u8] = br#"{"plugin":{"id":"echolib","version":"1.0.0","api":"1.0","threading":"concurrent"},"points":[{"name":"rest","version":1}]}"#;
+#[cfg(feature = "serial")]
+const MANIFEST: &[u8] = br#"{"plugin":{"id":"echolib","version":"1.0.0","api":"1.0","threading":"serial"},"points":[{"name":"rest","version":1}]}"#;
+
+/// Calls inside `sleep:` now, and the most there have been at once.
+static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+static MOST: AtomicUsize = AtomicUsize::new(0);
 
 struct Table {
     ctx: usize,
@@ -129,6 +138,18 @@ pub extern "C" fn oss_plugin_call(
         }
         let _ = put(out, format!("host:{code}").as_bytes());
         return -6;
+    }
+    if let Some(ms) = bytes.strip_prefix(b"sleep:") {
+        let ms: u64 = std::str::from_utf8(ms)
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(0);
+        let now = IN_FLIGHT.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+        MOST.fetch_max(now, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
+        let most = MOST.load(Ordering::SeqCst).to_string();
+        return if put(out, most.as_bytes()) { 0 } else { -1 };
     }
     if let Some(n) = bytes.strip_prefix(b"hold:") {
         let n: usize = std::str::from_utf8(n)
