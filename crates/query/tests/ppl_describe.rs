@@ -70,7 +70,10 @@ fn only_a_plain_describe_of_one_name_is_taken() {
     ] {
         assert_eq!(ppl_describe_target(q, &l), None, "{q}");
     }
-    let long = format!("describe {}", "a".repeat(l.max_statement_bytes));
+    let exact = format!("describe {}", "a".repeat(l.max_statement_bytes - 9));
+    assert_eq!(exact.len(), l.max_statement_bytes);
+    assert!(ppl_describe_target(&exact, &l).is_some());
+    let long = format!("{exact}a");
     assert_eq!(ppl_describe_target(&long, &l), None);
 }
 
