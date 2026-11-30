@@ -59,6 +59,31 @@ pub fn hash_reader(mut reader: impl std::io::Read) -> std::io::Result<String> {
         .collect())
 }
 
+/// The bytes of the library at `path`, at most one more than
+/// [`MAX_LIBRARY_BYTES`] so that [`verified_hash`] still sees it is too large
+/// without the file ever being read whole.
+///
+/// # Errors
+///
+/// The file could not be opened or read.
+pub fn read_library(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    read_library_within(path, MAX_LIBRARY_BYTES)
+}
+
+/// [`read_library`] with the ceiling chosen.
+///
+/// # Errors
+///
+/// The file could not be opened or read.
+pub fn read_library_within(path: &std::path::Path, max: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let len = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    let mut bytes = vec![0u8; len.min(max.saturating_add(1))]; // ALLOC: one library, at most the ceiling plus one byte.
+    file.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// The hash of `bytes` when it is on `allowed` (lowercase hex digests).
 ///
 /// # Errors

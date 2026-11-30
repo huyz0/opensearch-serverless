@@ -196,6 +196,42 @@ fn base64(bytes: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+/// The bytes of standard padded base64 `text`, or `None` when it is not.
+// ARITH: every shift is of a value under 2^24 by 6 bits at most, every index is under the text's length.
+#[allow(clippy::arithmetic_side_effects)]
+pub(crate) fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(4) {
+        return None;
+    }
+    let value = |c: u8| -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some(u32::from(c - b'A')),
+            b'a'..=b'z' => Some(u32::from(c - b'a') + 26),
+            b'0'..=b'9' => Some(u32::from(c - b'0') + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    // ALLOC: the decoded bytes, three for every four of the text.
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let last = text.len() / 4;
+    for (i, quad) in text.chunks_exact(4).enumerate() {
+        let pad = quad.iter().rev().take_while(|&&c| c == b'=').count();
+        if pad > 2 || (pad > 0 && i + 1 != last) {
+            return None;
+        }
+        let mut n = 0u32;
+        for &c in quad.iter().take(4 - pad) {
+            n = (n << 6) | value(c)?;
+        }
+        n <<= 6 * u32::try_from(pad).ok()?;
+        let bytes = n.to_be_bytes();
+        out.extend_from_slice(bytes.get(1..4 - pad)?);
+    }
+    Some(out)
+}
+
 /// `now` as `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 // ARITH: `days` is at most 2^64 / 86.4e6 and every step is bounded by the era's length.
 #[allow(clippy::arithmetic_side_effects)]

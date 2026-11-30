@@ -12,6 +12,7 @@ mod frozen;
 mod frozen_bucket;
 mod inner_hits;
 mod knn_requests;
+mod named;
 mod nested_requests;
 mod never_written;
 mod open;
