@@ -13,8 +13,20 @@ fn boot(root: &std::path::Path, usage: Option<&str>) -> Node {
 
 /// A node over `root`, with `extensions` percent of the page cache for modules when given.
 fn boot_with(root: &std::path::Path, usage: Option<&str>, extensions: Option<&str>) -> Node {
+    boot_as(root, usage, extensions, None)
+}
+
+/// As [`boot_with`], with security on and `admin` (a user and a bcrypt hash) when given.
+fn boot_as(
+    root: &std::path::Path,
+    usage: Option<&str>,
+    extensions: Option<&str>,
+    admin: Option<(&str, &str)>,
+) -> Node {
     let root = root.display().to_string();
     let lookup = |key: &str| match key {
+        "OSS_SECURITY_ADMIN_USER" => admin.map(|(user, _)| user.to_owned()),
+        "OSS_SECURITY_ADMIN_HASH" => admin.map(|(_, hash)| hash.to_owned()),
         "OSS_NODE_ID" => Some("n1".to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
@@ -84,6 +96,40 @@ fn a_node_with_no_store_usage_setting_serves_the_usage_route() {
         text.contains("oss_memory_pool_limit_bytes{pool=\"page_cache\"}"),
         "{text}"
     );
+}
+
+// docs/specs/prometheus-metrics AC-5: the usage and metrics routes are the administrator's.
+#[test]
+fn a_user_without_the_administrator_role_is_refused_the_usage_and_metrics_routes() {
+    let dir = TempDir::new("boot-usage-authz");
+    let hash = bcrypt::hash("Adm1n!Password", 4).expect("hash");
+    let node = boot_as(dir.path(), None, None, Some(("admin", &hash)));
+    let as_user = |who: &str, method: &str, target: &str, body: Option<&str>| {
+        support::request_as(
+            node.addr(),
+            method,
+            target,
+            body.map(str::as_bytes),
+            Some(who),
+        )
+    };
+    let admin = "admin:Adm1n!Password";
+    let made = as_user(
+        admin,
+        "PUT",
+        "/_plugins/_security/api/internalusers/u",
+        Some(r#"{"password":"Zz9!longEnough"}"#),
+    );
+    assert_eq!(made.status, 201, "{}", made.text());
+    for target in ["/_serverless/usage", "/_prometheus/metrics"] {
+        let allowed = as_user(admin, "GET", target, None);
+        assert_eq!(allowed.status, 200, "{target}: {}", allowed.text());
+        let refused = as_user("u:Zz9!longEnough", "GET", target, None);
+        assert_eq!(refused.status, 403, "{target}: {}", refused.text());
+        assert!(!refused.text().contains("cost_units"), "{}", refused.text());
+        let anonymous = support::request(node.addr(), "GET", target, None);
+        assert_eq!(anonymous.status, 401, "{target}: {}", anonymous.text());
+    }
 }
 
 // docs/specs/tenant-levels-wiring AC-8
