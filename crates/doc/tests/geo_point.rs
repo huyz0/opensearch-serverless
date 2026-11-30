@@ -329,3 +329,40 @@ fn a_value_for_a_geo_point_with_multi_fields_is_refused_as_not_served() {
         .expect_err("refused");
     assert!(e.is_unsupported(), "{e:?}");
 }
+
+#[test]
+fn an_update_merges_a_geo_point_as_the_geometry_mapper_does() {
+    let parse = |p: &str| {
+        let json = format!(r#"{{"properties":{{"p":{{"type":"geo_point"{p}}}}}}}"#);
+        Mapping::parse_with(json.as_bytes(), ON).expect("maps")
+    };
+    // What an update leaves unset stays: each update names one parameter.
+    let mut m = parse("");
+    for p in [
+        r#","ignore_malformed":true"#,
+        r#","ignore_z_value":false"#,
+        r#","null_value":{"lat":1,"lon":2}"#,
+        r#","meta":{"a":"b"}"#,
+    ] {
+        m = m.merge(&parse(p)).expect("merges");
+    }
+    assert_eq!(
+        m.to_json(),
+        r#"{"properties":{"p":{"type":"geo_point","meta":{"a":"b"},"ignore_malformed":true,"ignore_z_value":false,"null_value":{"lat":1.0,"lon":2.0}}}}"#
+    );
+    // A fixed parameter names itself, and `index` its index options too.
+    let e = |p: &str| parse("").merge(&parse(p)).expect_err(p).reason;
+    let head = "Mapper for [p] conflicts with existing mapping:\n[";
+    assert_eq!(
+        e(r#","doc_values":false"#),
+        format!("{head}mapper [p] has different [doc_values] values]")
+    );
+    assert_eq!(
+        e(r#","index":false"#),
+        format!(
+            "{head}mapper [p] has different [index] values, mapper [p] has different [index_options] values]"
+        )
+    );
+    // `index` is never written back.
+    assert!(!parse(r#","index":false"#).to_json().contains("index"));
+}

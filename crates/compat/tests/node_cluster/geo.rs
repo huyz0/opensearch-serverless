@@ -125,17 +125,19 @@ fn list_recorded_by_id(fixture: &mut Fixture) {
 /// aggregations, `stored_fields` on a stored `geo_point`, `copy_to`, a
 /// mapping read of several indices named together, and `inner_hits` `fields`
 /// and a `_geo_distance` sort under a nested object.
-const NOT_REPLAYED_OPTIONS: [&str; 6] = [
+const NOT_REPLAYED_OPTIONS: [&str; 8] = [
     "geohash_grid",
     "stored_fields",
     "copy_to",
     "get the created mappings",
     "path: nested fields",
     "path: nested sort",
+    "change the type to geo_shape",
+    "field mapping",
 ];
 
 /// The indices of the geo point options fixture a node serves so far.
-const OPTION_INDICES: [&str; 18] = [
+const OPTION_INDICES: [&str; 19] = [
     "compat-geo-opt-malformed",
     "compat-geo-opt-z",
     "compat-geo-opt-nullval",
@@ -154,6 +156,7 @@ const OPTION_INDICES: [&str; 18] = [
     "compat-geo-opt-multi-meta",
     "compat-geo-opt-dyn",
     "compat-geo-opt-path",
+    "compat-geo-opt-put",
 ];
 
 #[test]

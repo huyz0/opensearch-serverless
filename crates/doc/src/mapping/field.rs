@@ -8,12 +8,10 @@
 //! normalizer, term vectors) is refused as unsupported when it is set away
 //! from its default, so such an index stays with a Java writer.
 
-use std::fmt::Write as _;
-
 use super::error::MappingError;
 use super::json::{Json, java_cmp, write_str};
 use super::numbers::NumType;
-use super::params::{Default as D, Kind, Merge, Value};
+use super::params::{Default as D, Kind, Value};
 pub use super::types::FieldType;
 use super::types::{
     DEFAULT_DATE_FORMAT, DEPRECATED_PARAMS, OTHER_TYPES, POSITION_INCREMENT_GAP_USE_ANALYZER,
@@ -23,10 +21,10 @@ use super::types::{
 /// A leaf field: its type, every parameter's value and its multi-fields.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Leaf {
-    ty: FieldType,
-    values: Vec<Value>,
+    pub(super) ty: FieldType,
+    pub(super) values: Vec<Value>,
     /// Multi-fields by simple name, sorted.
-    fields: Vec<(String, Leaf)>,
+    pub(super) fields: Vec<(String, Leaf)>,
 }
 
 impl Leaf {
@@ -396,6 +394,8 @@ impl Leaf {
             (FieldType::Text, "search_analyzer") => {
                 self.configured(i) || Some(value) != self.get("search_quote_analyzer")
             }
+            // `index` has no effect on a geo_point and is not written back.
+            (FieldType::GeoPoint, "index") => false,
             _ => self.configured(i),
         };
         if !write {
@@ -405,67 +405,6 @@ impl Leaf {
         write_str(out, def.name);
         out.push(':');
         value.write_json(out);
-    }
-
-    /// Merges `incoming` into this field as `ParametrizedFieldMapper.merge`
-    /// does: same type, every parameter updateable or unchanged, multi-fields
-    /// added or merged by name. `full_name` names it in messages.
-    ///
-    /// # Errors
-    ///
-    /// `IllegalArgumentException` with the Java's message for a changed type
-    /// or a conflicting parameter.
-    pub fn merge(&self, incoming: &Leaf, full_name: &str) -> Result<Leaf, MappingError> {
-        if self.ty != incoming.ty {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            return Err(MappingError::illegal_argument(&format!(
-                "mapper [{full_name}] cannot be changed from type [{}] to [{}]",
-                self.ty.name(),
-                incoming.ty.name()
-            )));
-        }
-        let mut merged = self.clone();
-        // ALLOC: error path; one line a conflicting parameter.
-        let mut conflicts = String::new();
-        for (i, def) in self.ty.defs().iter().enumerate() {
-            let (Some(current), Some(next)) = (self.values.get(i), incoming.values.get(i)) else {
-                continue;
-            };
-            let ok = match def.merge {
-                Merge::Updateable => true,
-                Merge::Fixed => current == next,
-                // Norms can be turned off, never back on.
-                Merge::Norms => current.flag() || !next.flag(),
-            };
-            if ok {
-                merged.values[i] = next.clone();
-            } else {
-                let _ = write!(
-                    conflicts,
-                    "\n\tCannot update parameter [{}] from [{}] to [{}]",
-                    def.name,
-                    current.conflict_text(),
-                    next.conflict_text()
-                );
-            }
-        }
-        if !conflicts.is_empty() {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            return Err(MappingError::illegal_argument(&format!(
-                "Mapper for [{full_name}] conflicts with existing mapper:{conflicts}"
-            )));
-        }
-        for (name, sub) in &incoming.fields {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            let sub_full = format!("{full_name}.{name}");
-            match merged.fields.iter_mut().find(|(n, _)| n == name) {
-                Some((_, existing)) => *existing = existing.merge(sub, &sub_full)?,
-                // ALLOC: one name a new multi-field; mapping-update path.
-                None => merged.fields.push((name.clone(), sub.clone())),
-            }
-        }
-        merged.fields.sort_by(|a, b| java_cmp(&a.0, &b.0));
-        Ok(merged)
     }
 }
 

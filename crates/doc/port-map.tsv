@@ -36,6 +36,7 @@ src/lucene/block.rs	port	server/src/main/java/org/opensearch/index/mapper/Docume
 src/mapping/nested.rs	port	server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@429b4cbc	the nested object type: its paths and the refusal of what this node does not index in one
 src/lucene/metered.rs	new		the time one document's calls to a pinned analyzer may take; the Java has no module analyzers
 src/document/geo.rs	port	server/src/main/java/org/opensearch/common/geo/GeoUtils.java@429b4cbc	parseGeoPoint (object, string, array, GeoJSON), GeoPoint.resetFromString/Coordinates/WKT/GeoHash, normalizePoint; AbstractPointGeometryFieldMapper.PointParser and GeoPointFieldMapper (validate or normalize, failed to parse field wrapping, ignore_malformed); null_value; a value of a field with multi-fields refused as unsupported
+src/mapping/merge.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java@429b4cbc	merge, split out of field.rs; AbstractPointGeometryFieldMapper.doMerge and FieldMapper.checkIncompatibleMappings for a geo_point
 src/mapping/geo.rs	new		the switch that refuses geo_point as unsupported on a node that does not index it, and the geometry parser's flag and unsupported-parameter messages
 src/document/geo/tests.rs	new		tests of the geo_point forms and their refusal chains
 src/document/geo/hash.rs	port	server/src/main/java/org/opensearch/common/geo/GeoPoint.java@3.10.0	GeoPoint.resetFromGeoHash and Geohash.mortonEncode: a geohash cell's lower-left corner
