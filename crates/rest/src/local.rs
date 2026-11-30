@@ -17,6 +17,7 @@ use oss_mem::Pool;
 use crate::body::{BREAKER_LABEL, Body, Framing};
 use crate::checks::{check_params, content_type as check_content_type};
 use crate::error::{Exception, RestError};
+use crate::guard::Identity;
 use crate::head::Head;
 use crate::inbound::Source;
 use crate::method::Method;
@@ -81,7 +82,9 @@ impl Local {
     ) -> Result<Reply, RestError> {
         let c = &self.shared.config;
         let plain = |t: &str| t.bytes().all(|b| b.is_ascii_graphic());
-        if !plain(target) || content_type.is_some_and(|ct| !ct.bytes().all(|b| b == b' ' || b.is_ascii_graphic())) {
+        if !plain(target)
+            || content_type.is_some_and(|ct| !ct.bytes().all(|b| b == b' ' || b.is_ascii_graphic()))
+        {
             return Err(RestError::invalid_uri());
         }
         if u64::try_from(body.len()).unwrap_or(u64::MAX) > c.max_content_length {
@@ -170,7 +173,7 @@ impl Local {
             params: &params,
             path_params: &bound,
             head: &head,
-            principal: Some(Arc::from(INTERNAL)),
+            principal: Some(Identity::stored(Arc::from(INTERNAL))),
             head_buf: &head_buf,
             body: Body::new(
                 &mut source,

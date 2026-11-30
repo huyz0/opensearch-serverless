@@ -21,8 +21,8 @@ use oss_mem::{BufferPool, Exhausted, MemoryBudget, Pool, Reservation};
 use crate::body::BodyBuffers;
 use crate::config::{ConfigError, ServerConfig};
 use crate::conn::{Replay, Shared, Worker, serve};
-use crate::parked::{Entry, QueueStats, SearchQueue};
 use crate::method::Method;
+use crate::parked::{Entry, QueueStats, SearchQueue};
 use crate::router::Router;
 
 /// Why the server did not start.

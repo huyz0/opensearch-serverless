@@ -116,7 +116,10 @@ fn a_local_call_is_refused_as_a_request_is() {
         ("/x/a", "application/json\r\nx: y"),
     ] {
         assert_eq!(
-            local.call(Method::Post, t, Some(ct), b"{}").unwrap_err().status(),
+            local
+                .call(Method::Post, t, Some(ct), b"{}")
+                .unwrap_err()
+                .status(),
             400
         );
     }
@@ -195,6 +198,12 @@ fn a_route_off_the_allowlist_is_refused_before_its_handler_runs() {
         .call(Method::Post, "/x/a", Some("application/json"), b"{}")
         .unwrap_err();
     assert_eq!(err.status(), 403);
-    assert_eq!(local.call(Method::Get, "/refuse", None, b"").unwrap().status, 400);
+    assert_eq!(
+        local
+            .call(Method::Get, "/refuse", None, b"")
+            .unwrap()
+            .status,
+        400
+    );
     server.shutdown();
 }
