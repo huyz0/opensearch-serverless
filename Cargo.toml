@@ -29,7 +29,9 @@ members = [
     "crates/ext",
     "crates/ext-wasm",
     "crates/ext-native",
+    "crates/plugin-sdk",
     "plugins/echo",
+    "plugins/sdk-echo",
 ]
 
 [workspace.package]
@@ -49,6 +51,7 @@ oss-types = { path = "crates/types" }
 oss-ext = { path = "crates/ext" }
 oss-ext-wasm = { path = "crates/ext-wasm" }
 oss-ext-native = { path = "crates/ext-native" }
+oss-plugin-sdk = { path = "crates/plugin-sdk" }
 oss-anomaly = { path = "crates/anomaly" }
 oss-mem = { path = "crates/mem" }
 oss-ml = { path = "crates/ml" }

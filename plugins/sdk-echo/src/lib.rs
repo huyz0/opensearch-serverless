@@ -1,0 +1,41 @@
+//! A plugin library written with the SDK: it does what its input says, so a
+//! test can drive the SDK's exports through the loader.
+//!
+//! Inputs: `echo:<bytes>` answers the bytes; `host:<op>` asks the host and
+//! answers what it said or the error's name; `fail` answers an invalid
+//! argument with a detail; `panic` panics.
+
+use oss_plugin_sdk::{Failure, Host, Plugin, Status, export_plugin};
+
+struct SdkEcho {
+    host: Host,
+}
+
+impl Plugin for SdkEcho {
+    const MANIFEST: &'static str = r#"{"plugin":{"id":"sdkecho","version":"1.0.0","api":"1.0"},"points":[{"name":"rest","version":1}]}"#;
+
+    fn start(host: Host) -> Result<Self, Failure> {
+        Ok(Self { host })
+    }
+
+    fn call(&self, _point: u32, input: &[u8]) -> Result<Vec<u8>, Failure> {
+        if let Some(rest) = input.strip_prefix(b"echo:") {
+            return Ok(rest.to_vec());
+        }
+        if let Some(op) = input.strip_prefix(b"host:") {
+            let op =
+                std::str::from_utf8(op).map_err(|_| Failure::new(Status::InvalidArgument, "op"))?;
+            return match self.host.call(op, b"", 64) {
+                Ok(answer) => Ok(answer),
+                Err(e) => Ok(format!("{e:?}").into_bytes()),
+            };
+        }
+        match input {
+            b"fail" => Err(Failure::new(Status::InvalidArgument, "no good")),
+            b"panic" => panic!("the plugin panicked on purpose"),
+            _ => Err(Failure::new(Status::Unsupported, "")),
+        }
+    }
+}
+
+export_plugin!(SdkEcho);
