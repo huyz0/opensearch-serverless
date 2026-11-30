@@ -160,13 +160,9 @@ fn the_field_maps_only_where_the_node_indexes_it_and_round_trips() {
         m.to_json(),
         r#"{"properties":{"loc":{"type":"geo_point","doc_values":false,"meta":{"a":"b"},"ignore_z_value":false}}}"#
     );
-    for refused in [
-        r#"{"properties":{"p":{"type":"geo_point","fields":{"k":{"type":"keyword"}}}}}"#,
-        r#"{"properties":{"p":{"type":"geo_point","copy_to":"q"}}}"#,
-    ] {
-        let e = Mapping::from_descriptor(Some(refused)).expect_err(refused);
-        assert!(e.is_unsupported(), "{refused}");
-    }
+    let refused = r#"{"properties":{"p":{"type":"geo_point","copy_to":"q"}}}"#;
+    let e = Mapping::from_descriptor(Some(refused)).expect_err(refused);
+    assert!(e.is_unsupported(), "{refused}");
 }
 
 /// `null_value` is read in any form a point has, and kept as a lat and lon.
@@ -278,4 +274,58 @@ fn a_null_takes_the_null_value_and_nothing_else_does() {
     assert_eq!(points(r#"{"p":{"lat":1,"lon":2}}"#), [(1.0, 2.0)]);
     // A null among the elements of an array is no point.
     assert!(document::parse(&m, "1", br#"{"p":[null,{"lat":1,"lon":2}]}"#).is_err());
+}
+
+#[test]
+fn a_geo_point_parameter_is_read_as_the_geometry_mapper_reads_it() {
+    let chain = |params: &str| {
+        let json = format!(r#"{{"properties":{{"p":{{"type":"geo_point",{params}}}}}}}"#);
+        let e = Mapping::parse_with(json.as_bytes(), ON).expect_err(params);
+        let mut out = vec![(e.ty, e.reason.clone())];
+        let mut at = &e;
+        while let Some(c) = &at.caused_by {
+            out.push((c.ty, c.reason.clone()));
+            at = c;
+        }
+        out
+    };
+    let failed = "Failed to parse mapping [_doc]: ";
+    // Every parameter left over is named, in order.
+    let left =
+        "Mapping definition for [p] has unsupported parameters:  [precision : 5] [coerce : true]";
+    assert_eq!(
+        chain(r#""precision":5,"coerce":true"#),
+        [
+            ("mapper_parsing_exception", format!("{failed}{left}")),
+            ("mapper_parsing_exception", left.to_owned()),
+        ]
+    );
+    let got = chain(r#""ignore_malformed":"maybe""#);
+    assert_eq!(
+        got[0].1,
+        format!("{failed}Could not convert [p.ignore_malformed] to boolean")
+    );
+    assert_eq!(
+        got[2],
+        (
+            "illegal_argument_exception",
+            "Failed to parse value [maybe] as only [true] or [false] are allowed.".to_owned()
+        )
+    );
+    let got = chain(r#""ignore_z_value":null"#);
+    assert_eq!(got[1].0, "null_pointer_exception");
+    // A string `true` is a flag, and a keyword multi-field maps.
+    let ok = r#"{"properties":{"p":{"type":"geo_point","ignore_malformed":"true","fields":{"raw":{"type":"keyword"}}}}}"#;
+    let mapping = Mapping::parse_with(ok.as_bytes(), ON).expect("maps");
+    assert!(mapping.to_json().contains(r#""ignore_malformed":true"#));
+}
+
+#[test]
+fn a_value_for_a_geo_point_with_multi_fields_is_refused_as_not_served() {
+    let json = r#"{"properties":{"p":{"type":"geo_point","fields":{"raw":{"type":"keyword"}}}}}"#;
+    let mapping = Mapping::parse_with(json.as_bytes(), ON).expect("maps");
+    let e = document::parse(&mapping, "1", br#"{"p":{"lat":1,"lon":2}}"#)
+        .map(|_| ())
+        .expect_err("refused");
+    assert!(e.is_unsupported(), "{e:?}");
 }

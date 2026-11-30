@@ -113,6 +113,7 @@ impl Leaf {
         let defs = ty.defs();
         // Which parameters the mapping set: at most 17, one bit each.
         let mut set: u32 = 0;
+        let mut unknown: Vec<(String, Json)> = Vec::new();
         for (key, value) in node {
             if key == "type" {
                 continue;
@@ -131,6 +132,11 @@ impl Leaf {
                 if DEPRECATED_PARAMS.contains(&key.as_str()) {
                     continue;
                 }
+                if ty == FieldType::GeoPoint {
+                    // ALLOC: mapping parse path; bounded by the mapping text (MAX_MAPPING_BYTES).
+                    unknown.push((key.clone(), value.clone()));
+                    continue;
+                }
                 // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                 return Err(MappingError::mapper_parsing(&format!(
                     "unknown parameter [{key}] on mapper [{name}] of type [{}]",
@@ -138,7 +144,7 @@ impl Leaf {
                 )));
             };
             let Some(def) = defs.get(i) else { continue };
-            let parsed = super::read::parse_value(name, ty, def, value)?;
+            let parsed = super::geo::parameter(name, ty, def, key, value)?;
             if let Some(slot) = leaf.values.get_mut(i) {
                 *slot = parsed;
             }
@@ -147,11 +153,8 @@ impl Leaf {
                 .unwrap_or(0);
         }
         leaf.follow_unset(set);
-        if ty == FieldType::GeoPoint && !leaf.fields.is_empty() {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            return Err(MappingError::unsupported(&format!(
-                "multi-fields on the geo_point field [{name}]"
-            )));
+        if !unknown.is_empty() {
+            return Err(super::geo::unsupported_parameters(name, &unknown));
         }
         leaf.validate(name)?;
         if ty == FieldType::Knn {
