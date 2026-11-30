@@ -102,4 +102,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0093](0093-oidc-keys-come-from-a-background-fetch-never-the-request-path.md) | OIDC signing keys come from a background fetch, never from the request path | Accepted |
 | [0094](0094-ldap-authentication-is-a-bounded-native-bind-and-search.md) | LDAP authentication is a bounded native bind and search | Accepted |
 | [0095](0095-document-level-security-filters-at-the-route-fail-closed.md) | Document-level security filters at the route and fails closed | Accepted |
-| [0096](0096-torchscript-models-run-in-a-worker-process.md) | TorchScript models run in a worker process | Proposed |
+| [0096](0096-torchscript-models-run-in-a-worker-process.md) | TorchScript models run in a worker process | Accepted |
