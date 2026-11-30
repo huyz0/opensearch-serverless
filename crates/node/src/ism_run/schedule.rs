@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use oss_blob::BlobStore;
 use oss_cluster::placement::{ShardKey, owner};
 use oss_ext::doc_sink::{Doc, DocSink};
-use oss_format::{DocKind, REGISTRY_SHARDS};
+use oss_format::DocKind;
 use oss_meta::{DocSet, MetaError, ScheduleRegistry};
 use serde_json::{Value, json};
 
@@ -247,16 +247,12 @@ impl Scheduler {
 
     fn refresh(&self, state: &mut State, now_ms: i64, live: &[&str]) -> Result<(), MetaError> {
         state.refreshed_at = Some(now_ms);
-        let mut registered = false;
-        for shard in 0..REGISTRY_SHARDS {
-            registered |= self.registry.tenants(shard)?.iter().any(|t| t == TENANT);
-        }
+        // The managed set's own marker says whether anything was ever
+        // attached: one read, where the registry's shards would be 256.
         let mut marker = vec![0u8; self.buffer_bytes];
-        let version = if registered {
-            Some(self.managed.version(&mut marker)?)
-        } else {
-            None
-        };
+        let current = self.managed.version(&mut marker)?;
+        let registered = current > 0;
+        let version = registered.then_some(current);
         let same = state.registered == registered
             && state.version == version
             && state
