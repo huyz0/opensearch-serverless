@@ -457,3 +457,4 @@ src/plugins/egress_tests.rs	new		the egress operation against a local target: st
 src/boot/config/replication.rs	new		replication is new: the stock plugin has no object-store remotes
 src/remote_roots.rs	new		the allow-list check of a replication remote, over oss_blob::SourceRoots
 src/ism_run/action_tests.rs	new		tests of the rollover and snapshot actions
+src/boot/ism_loop.rs	new		the thread that evaluates the managed indices a node owns

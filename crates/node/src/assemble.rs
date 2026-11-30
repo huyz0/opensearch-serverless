@@ -69,6 +69,9 @@ pub struct Assembled {
     pub(crate) events: crate::lifecycle_bus::Bus,
     /// The sender alerting and ISM post through; none when notifications are off.
     pub notifier: Option<Arc<crate::notifications_route::Notifier>>,
+    /// What the index state management runner's actions run through.
+    #[cfg(feature = "coordinator")]
+    pub(crate) ism_backend: Arc<crate::ism_run::node_backend::NodeBackend>,
 }
 
 /// A node listening.
@@ -158,6 +161,10 @@ impl Assembled {
     ) -> Result<Running, AssembleError> {
         let server =
             Server::start(listener, config, self.router, budget).map_err(AssembleError::Server)?;
+        // The runner's route calls need the running server.
+        #[cfg(feature = "coordinator")]
+        self.ism_backend
+            .attach(server.local(crate::ism_run::node_backend::LOCAL_ROUTES));
         Ok(Running {
             server,
             search: self.search,
@@ -296,12 +303,13 @@ pub fn assemble(
         crate::async_search::mount(router, config, budget, Arc::clone(&search) as _)?;
     let bus = crate::lifecycle_bus::Bus::default();
     #[cfg(feature = "coordinator")]
-    let (router, drain, tasks) = {
+    let (router, drain, tasks, ism_backend) = {
         use crate::index_assemble::{index_service, pin_policy, restore_routes, stream_routes};
         let pins = pin_policy(config, &store, budget, _sec)?;
         let indices = index_service(config, &store, &clock, bucket_wiring.as_ref(), pins, &bus)?;
         let aliases = crate::index_assemble::alias_service(config, &store, &clock)?;
-        let router = crate::alias_route::routes(router, aliases).map_err(AssembleError::Route)?;
+        let router = crate::alias_route::routes(router, Arc::clone(&aliases))
+            .map_err(AssembleError::Route)?;
         let deletes = crate::index_assemble::delete_service(
             config,
             &store,
@@ -312,7 +320,14 @@ pub fn assemble(
         let (router, restores) = restore_routes(router, config, &store, &clock, &deletes, budget)?;
         let drain =
             DrainTimer::spawn(Arc::clone(&deletes), config.reclaim_every).with_restores(restores);
-        let router = crate::index_assemble::settings_routes(router, config, &store, &role)?;
+        let (router, settings) =
+            crate::index_assemble::settings_routes(router, config, &store, &role)?;
+        let ism_backend = Arc::new(crate::ism_run::node_backend::NodeBackend::new(
+            settings,
+            Arc::clone(&deletes),
+            aliases,
+            notifier.clone(),
+        ));
         let router = stream_routes(router, config, &store, &clock, &indices, &deletes, &search)?;
         let router = index_route::routes(router, indices).map_err(AssembleError::Route)?;
         let router = index_delete::routes(router, deletes).map_err(AssembleError::Route)?;
@@ -332,7 +347,7 @@ pub fn assemble(
             .with_scripts(Arc::clone(&script_source) as _),
         );
         let router = crate::by_query::routes(router, by_query).map_err(AssembleError::Route)?;
-        (router, Some(drain), tasks)
+        (router, Some(drain), tasks, ism_backend)
     };
     #[cfg(not(feature = "coordinator"))]
     let drain: Option<()> = None;
@@ -405,6 +420,8 @@ pub fn assemble(
         drain,
         #[cfg(feature = "coordinator")]
         tasks,
+        #[cfg(feature = "coordinator")]
+        ism_backend,
         tail: None,
         budget: budget.clone(),
         cache_records,
