@@ -1913,6 +1913,14 @@ name = "oss-ext"
 version = "0.1.0"
 
 [[package]]
+name = "oss-ext-native"
+version = "0.1.0"
+dependencies = [
+ "oss-ext",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "oss-ext-wasm"
 version = "0.1.0"
 dependencies = [
