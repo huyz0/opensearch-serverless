@@ -66,4 +66,4 @@ Fields, queries and aggregations: `serverless.geospatial.index_fields` (`OSS_GEO
 - lucene-rust's geo query coverage must be confirmed per query type before slice 2 starts; a gap is a lucene-rust task first and the slice waits.
 - The table build assumes the CSV is sorted by range start (GeoLite2's is); an unsorted one is refused 400 at build rather than sorted in memory.
 - The GeoLite2 data licence and manifest URL are the operator's: the default endpoint is the stock one and is named in the datasource, nothing is bundled.
-- `geohex_grid` needs an H3 implementation; if none exists in lucene-rust it is a separate slice and refused 501 until then.
+- `geohex_grid` uses the `h3o` crate for H3 ([geotile-geohex-grid](../geotile-geohex-grid/SPEC.md)).
