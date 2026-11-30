@@ -26,6 +26,7 @@ mod overlay_search;
 mod overlay_segment;
 mod overlay_view;
 mod push;
+mod rescore;
 mod search_pipeline;
 mod sort_geo;
 mod vector_warm;
