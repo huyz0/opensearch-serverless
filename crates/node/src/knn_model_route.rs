@@ -194,6 +194,39 @@ impl KnnModelService {
         }
     }
 
+    /// The key of the object holding model `id`'s blob written by `run`.
+    fn blob_key(&self, id: &str, run: &str) -> String {
+        // ALLOC: one key, the length of its parts.
+        [
+            self.base.as_str(),
+            DocKind::KnnModels.dir(),
+            "blobs/",
+            id,
+            "/",
+            run,
+        ]
+        .concat()
+    }
+
+    /// Writes `bytes` as the object of model `id`'s `run`.
+    pub(crate) fn put_blob(&self, id: &str, run: &str, bytes: &[u8]) -> Result<(), RestError> {
+        // ALLOC: one transfer buffer a write, buffer_bytes.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        self.store
+            .put(
+                &self.blob_key(id, run),
+                &mut oss_blob::SliceSource::new(bytes),
+                &mut buf,
+            )
+            .map_err(|e| refuse(500, "knn_model_store_failure", e.to_string()))
+    }
+
+    /// Deletes the object of model `id`'s `run`; a failure leaves an orphan
+    /// that no document names, never a wrong answer.
+    pub(crate) fn delete_blob(&self, id: &str, run: &str) {
+        let _ = self.store.delete(&self.blob_key(id, run));
+    }
+
     /// `GET /_plugins/_knn/models/{id}`.
     fn get(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let id = Self::id_of(req)?;
@@ -218,6 +251,7 @@ impl KnnModelService {
                 "Cannot delete model \"{id}\". Model is still in training"
             )));
         }
+        let object_run = crate::knn_model_doc::object_run(&model).map(str::to_owned);
         let users = self.users(&id)?;
         if !users.is_empty() {
             return Err(refuse(
@@ -236,6 +270,9 @@ impl KnnModelService {
         }
         if !deleted.map_err(|e| failed(&e))? {
             return Err(not_found(&id));
+        }
+        if let Some(run) = object_run {
+            self.delete_blob(&id, &run);
         }
         let body = json!({"model_id": id, "result": "deleted"});
         resp.send(200, JSON, body.to_string().as_bytes())
