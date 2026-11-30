@@ -29,6 +29,10 @@ fn boot(root: &std::path::Path) -> Node {
         "OSS_NODE_ID" => Some("n1".to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
+        // Every service the node mounts holds a buffer from the request
+        // pool; at the default 1 GiB the pool's limit sits just above what
+        // all-features builds reserve, so a search near it is refused.
+        "OSS_MEMORY_BYTES" => Some("8589934592".to_owned()),
         "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" | "OSS_EDGE_GRPC_ADDR" => {
             Some("127.0.0.1:0".to_owned())
         }
