@@ -46,6 +46,36 @@ impl HostError {
     }
 }
 
+impl HostError {
+    /// The negative word a tier that has only integers (a WASM import, a C
+    /// function) answers with; an answer of zero or more is a byte count.
+    pub fn code(self) -> i32 {
+        match self {
+            HostError::Unknown => -1,
+            HostError::Denied => -2,
+            HostError::Budget => -3,
+            HostError::TooLarge => -4,
+            HostError::Invalid => -5,
+            HostError::Unavailable => -6,
+            HostError::Failed => -7,
+        }
+    }
+
+    /// The error a negative word names; any other negative word is a failure.
+    pub fn from_code(code: i32) -> Option<Self> {
+        match code {
+            -1 => Some(HostError::Unknown),
+            -2 => Some(HostError::Denied),
+            -3 => Some(HostError::Budget),
+            -4 => Some(HostError::TooLarge),
+            -5 => Some(HostError::Invalid),
+            -6 => Some(HostError::Unavailable),
+            c if c < 0 => Some(HostError::Failed),
+            _ => None,
+        }
+    }
+}
+
 /// What a plugin calls, from inside a call.
 pub trait Host {
     /// Runs `op` with `input`, answering at most `max_out` bytes.

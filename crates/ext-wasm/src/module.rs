@@ -1,5 +1,6 @@
 //! A loaded module and one call into it.
 
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,10 @@ use wasmtime::{
 use crate::config::LogSink;
 use crate::gate::Gate;
 use crate::host::{LoadError, LogRate, Shared, TICK};
+use crate::hostcall::{Answer, Bridge, Request, host_call};
 use crate::reserve::{Reservation, Reserver};
+use crate::run::Effective;
+pub use crate::run::{Recovery, Replay, Run};
 
 const MAX_LOG_BYTES: usize = 512;
 const MAX_LOGS_PER_SECOND: u32 = 10;
@@ -24,7 +28,8 @@ const LOG_FUEL: u64 = 1_000;
 /// How much of the output region a failure's detail reads.
 const DETAIL_BYTES: u32 = 256;
 
-struct State {
+pub(crate) struct State {
+    pub(crate) bridge: Option<Bridge>,
     limits: StoreLimits,
     name: Arc<str>,
     log: LogSink,
@@ -35,68 +40,6 @@ struct State {
 
 /// How long a replay sleeps between tries for its reservation.
 const RESERVE_POLL: Duration = Duration::from_millis(25);
-
-/// The limits one call runs under: the host's, lowered by the descriptor's.
-#[derive(Clone, Copy)]
-struct Effective {
-    fuel: u64,
-    memory: u64,
-    deadline_ms: u64,
-}
-
-/// A replay of a logged write: the limits its index recorded, stretched.
-#[derive(Clone, Copy, Debug)]
-pub struct Replay {
-    /// What the index recorded when its pin was made.
-    pub limits: oss_ext::pin::ResolvedLimits,
-    /// Fuel and memory are the record times this; the deadline is ten
-    /// times the record, a guard against a hang and not a correctness limit.
-    pub factor: u64,
-    /// How long a call waits for its reservation before it answers busy.
-    pub wait: Duration,
-}
-
-/// A recovery of state that is not a replay (a tail overlay build): the
-/// recorded limits exactly, never refused by the gate or the tenant's share,
-/// waiting for its reservation up to `wait`.
-#[derive(Clone, Copy, Debug)]
-pub struct Recovery {
-    /// What the index recorded when its pin was made.
-    pub limits: oss_ext::pin::ResolvedLimits,
-    /// How long a call waits for its reservation before it answers busy.
-    pub wait: Duration,
-}
-
-/// How a call is run.
-#[derive(Clone, Copy, Debug)]
-pub enum Run {
-    /// Under the module's own limits, behind the gate.
-    Live,
-    /// Under the limits an index recorded exactly, behind the gate.
-    Recorded(oss_ext::pin::ResolvedLimits),
-    /// A replay: never refused by the gate.
-    Replay(Replay),
-    /// A tail overlay build: the recorded limits, never refused by the gate.
-    Recovery(Recovery),
-}
-
-impl Run {
-    fn effective(self, own: Effective) -> Effective {
-        match self {
-            Run::Live => own,
-            Run::Recorded(l) | Run::Recovery(Recovery { limits: l, .. }) => Effective {
-                fuel: l.fuel,
-                memory: l.memory_bytes,
-                deadline_ms: l.deadline_ms,
-            },
-            Run::Replay(r) => Effective {
-                fuel: r.limits.fuel.saturating_mul(r.factor),
-                memory: r.limits.memory_bytes.saturating_mul(r.factor),
-                deadline_ms: r.limits.deadline_ms.saturating_mul(10),
-            },
-        }
-    }
-}
 
 /// A compiled module with its descriptor, ready to be called.
 pub struct Module {
@@ -120,11 +63,11 @@ struct Session {
     memory: Memory,
 }
 
-fn word(x: i32) -> u32 {
+pub(crate) fn word(x: i32) -> u32 {
     u32::from_ne_bytes(x.to_ne_bytes())
 }
 
-fn within(ptr: u32, len: u32, memory: usize) -> bool {
+pub(crate) fn within(ptr: u32, len: u32, memory: usize) -> bool {
     u64::from(ptr).saturating_add(u64::from(len)) <= memory as u64
 }
 
@@ -176,6 +119,13 @@ fn linker(shared: &Shared) -> Result<Linker<State>, wasmtime::Error> {
                 let d = c.data();
                 (d.log)(&d.name, &printable(&buf, MAX_LOG_BYTES));
             }
+        },
+    )?;
+    l.func_wrap(
+        "oss",
+        "host_call",
+        |mut c: Caller<'_, State>, a: i32, b: i32, d: i32, e: i32, f: i32, g: i32| -> i32 {
+            host_call(&mut c, (a, b, d, e, f, g))
         },
     )?;
     l.func_wrap("oss", "cancelled", |c: Caller<'_, State>| -> i32 {
@@ -232,8 +182,8 @@ impl Module {
         })
     }
 
-    fn open(&self, eff: Effective) -> Result<Session, CallError> {
-        open(&self.shared, &self.pre, &self.rate, eff, &self.name)
+    fn open(&self, eff: Effective, bridge: Option<Bridge>) -> Result<Session, CallError> {
+        open(&self.shared, &self.pre, &self.rate, eff, &self.name, bridge)
     }
 
     /// How many imports the module declares.
@@ -296,6 +246,47 @@ impl Module {
         self.call_as(tenant, point, input, Run::Live)
     }
 
+    /// As [`Module::call`], with `host` answering what the module asks of
+    /// `oss.host_call`.
+    ///
+    /// The module runs on a scoped thread and this thread serves its requests,
+    /// so `host` is borrowed for the call and nothing outlives it. A module
+    /// that never calls the host costs one thread start.
+    ///
+    /// # Errors
+    ///
+    /// As [`Module::call`].
+    pub fn call_with_host(
+        &self,
+        tenant: &str,
+        point: usize,
+        input: &[u8],
+        host: &dyn oss_ext::host::Host,
+    ) -> Result<Vec<u8>, CallError> {
+        let (ask, requests) = sync_channel::<Request>(0);
+        let (reply, answers) = sync_channel::<Answer>(1);
+        std::thread::scope(|scope| {
+            let bridge = Bridge { ask, answers };
+            let run = scope.spawn(move || {
+                let mut spent = 0;
+                let out = self.run_call(tenant, point, input, Run::Live, Some(bridge), &mut spent);
+                if spent > 0 || out.is_ok() {
+                    let sent = out.as_ref().map_or(0, Vec::len);
+                    self.shared.meter.record(tenant, spent, input.len(), sent);
+                }
+                out
+            });
+            // The module's store drops its end when the call ends.
+            while let Ok(r) = requests.recv() {
+                if reply.send(host.call(&r.op, &r.input, r.max_out)).is_err() {
+                    break;
+                }
+            }
+            run.join()
+                .unwrap_or_else(|_| Err(CallError::trap("the call panicked")))
+        })
+    }
+
     /// As [`Module::call`], under the limits and admission `run` names.
     ///
     /// # Errors
@@ -310,7 +301,7 @@ impl Module {
         run: Run,
     ) -> Result<Vec<u8>, CallError> {
         let mut spent = 0;
-        let out = self.run_call(tenant, point, input, run, &mut spent);
+        let out = self.run_call(tenant, point, input, run, None, &mut spent);
         // A call refused before it ran (the gate, the pool, the input) costs nothing.
         if spent > 0 || out.is_ok() {
             let sent = out.as_ref().map_or(0, Vec::len);
@@ -325,6 +316,7 @@ impl Module {
         point: usize,
         input: &[u8],
         run: Run,
+        bridge: Option<Bridge>,
         spent: &mut u64,
     ) -> Result<Vec<u8>, CallError> {
         let io = self.descriptor.io_bytes();
@@ -351,7 +343,7 @@ impl Module {
                 (Some(permit), hold)
             }
         };
-        let mut s = self.open(eff)?;
+        let mut s = self.open(eff, bridge)?;
         s.memory
             .write(&mut s.store, self.in_ptr as usize, input)
             .map_err(|_| CallError::malformed_because("the input region is outside memory"))?;
@@ -409,9 +401,11 @@ fn open(
     rate: &LogRate,
     eff: Effective,
     name: &Arc<str>,
+    bridge: Option<Bridge>,
 ) -> Result<Session, CallError> {
     let deadline = Duration::from_millis(eff.deadline_ms);
     let state = State {
+        bridge,
         limits: StoreLimitsBuilder::new()
             .memory_size(usize::try_from(eff.memory).unwrap_or(usize::MAX))
             .table_elements(10_000)
@@ -464,7 +458,7 @@ fn describe(
         deadline_ms: shared.config.deadline_ms,
     };
     let name: Arc<str> = Arc::from("(describing)");
-    let mut s = open(shared, pre, rate, eff, &name)
+    let mut s = open(shared, pre, rate, eff, &name, None)
         .map_err(|e| LoadError::Broken(e.detail().to_owned()))?;
     abi_accepted(word_of(&mut s, "oss_abi_version")?).map_err(LoadError::Abi)?;
     let len = word_of(&mut s, "oss_describe")?;

@@ -13,9 +13,11 @@ mod analyzer;
 mod config;
 mod gate;
 mod host;
+mod hostcall;
 mod meter;
 mod module;
 mod reserve;
+mod run;
 mod validate;
 
 pub use analyzer::PinRefusal;
