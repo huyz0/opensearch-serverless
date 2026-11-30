@@ -8,7 +8,6 @@ use std::time::Duration;
 use oss_blob::{BlobStore, Credentials, FsStore, S3Config, S3Store};
 use oss_cluster::lease::Membership;
 use oss_format::{NodeLease, NodeLogEpoch};
-
 use oss_writer::takeover::Predecessors;
 
 use super::{BootError, NodeConfig, StoreChoice};
