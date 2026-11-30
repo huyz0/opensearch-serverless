@@ -48,7 +48,7 @@ pub struct OssBuf {
 
 /// `call(ctx, op, input, out)`: runs a host operation. Zero or more is the
 /// number of bytes written to `out`; a negative word is a
-/// [`HostError::code`](crate::host::HostError::code), and `-4` leaves the
+/// `HostError::code`, and `-4` leaves the
 /// length the answer needed in `out.len`.
 pub type HostCallFn = extern "C" fn(*mut c_void, OssSlice, OssSlice, *mut OssBuf) -> i32;
 /// `alloc(ctx, size, align)`: memory charged to the `Extensions` pool, null
