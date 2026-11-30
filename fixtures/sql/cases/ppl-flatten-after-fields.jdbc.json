@@ -1,0 +1,65 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "response": {
+    "schema": [
+      {
+        "name": "name",
+        "type": "string"
+      },
+      {
+        "name": "address",
+        "type": "struct"
+      }
+    ],
+    "datarows": [
+      [
+        "ann",
+        {
+          "zip": "111",
+          "street": "main st"
+        }
+      ],
+      [
+        "bob",
+        {
+          "zip": "222",
+          "street": "side st"
+        }
+      ],
+      [
+        "cy",
+        {
+          "zip": "111",
+          "street": "main st"
+        }
+      ],
+      [
+        "dee",
+        {
+          "zip": "333",
+          "street": "hill rd"
+        }
+      ],
+      [
+        "eve",
+        {
+          "zip": "222",
+          "street": "side st"
+        }
+      ],
+      [
+        "Al's \"quoted\", name",
+        {
+          "zip": "111",
+          "street": "x"
+        }
+      ]
+    ],
+    "total": 6,
+    "size": 6
+  }
+}

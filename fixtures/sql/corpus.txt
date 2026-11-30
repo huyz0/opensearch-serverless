@@ -133,3 +133,6 @@ ppl-grok|ppl|source=compat-sql | grok name '%{WORD:w}' | fields name, w
 ppl-patterns|ppl|source=compat-sql | patterns bio | fields name, patterns_field
 ppl-join|ppl|source=compat-sql | join left=l right=r on l.name = r.name compat-sql-b | fields l.name, r.n
 ppl-lookup|ppl|source=compat-sql | lookup compat-sql-b name | fields name
+ppl-flatten-all|ppl|source=compat-sql | flatten address
+ppl-flatten-as|ppl|source=compat-sql | flatten address as (a, b) | fields name, a, b
+ppl-flatten-after-fields|ppl|source=compat-sql | fields name, address | flatten address
