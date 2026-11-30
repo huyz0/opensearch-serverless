@@ -1,0 +1,4 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		the loader of native plugin libraries
+src/trust.rs	new		whether a library's bytes are on the policy's SHA-256 allow-list
+src/private.rs	new		the private verified copy that is loaded

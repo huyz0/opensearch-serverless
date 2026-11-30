@@ -1,0 +1,6 @@
+//! Loading native plugin libraries ([ADR 0080](../../../docs/adr/0080-one-plugin-system-three-tiers.md),
+//! section 1a): the trust decision comes first, then a private copy of
+//! exactly the bytes that were judged, and only that copy is loaded.
+
+pub mod private;
+pub mod trust;

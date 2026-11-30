@@ -31,6 +31,7 @@ graph TD
     oss-edge --> oss-mem
     oss-ext
     oss-ext-wasm --> oss-ext
+    oss-ext-native --> oss-ext
     oss-format --> oss-types
     oss-janitor --> oss-blob
     oss-janitor --> oss-cluster
