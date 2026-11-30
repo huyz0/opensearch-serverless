@@ -80,3 +80,31 @@ fn a_field_of_an_unrecorded_type_is_a_400() {
     let m = Mapping::from_json(&json!({"properties": {"g": {"type": "geo_shape"}}})).unwrap();
     assert!(ppl_describe("c", "idx", &m, 10).is_err());
 }
+
+// AC-2
+#[test]
+fn every_recorded_mapping_type_has_its_ppl_name() {
+    for (es, ppl) in [
+        ("long", "bigint"),
+        ("integer", "int"),
+        ("short", "smallint"),
+        ("byte", "tinyint"),
+        ("float", "float"),
+        ("half_float", "float"),
+        ("double", "double"),
+        ("scaled_float", "double"),
+        ("keyword", "string"),
+        ("text", "string"),
+        ("match_only_text", "string"),
+        ("date", "timestamp"),
+        ("date_nanos", "timestamp"),
+        ("boolean", "boolean"),
+        ("ip", "ip"),
+        ("nested", "array"),
+    ] {
+        let m = Mapping::from_json(&json!({"properties": {"f": {"type": es}}})).unwrap();
+        let out = ppl_describe("c", "idx", &m, 10).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["datarows"][0][5], json!(ppl), "{es}");
+    }
+}
