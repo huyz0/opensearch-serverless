@@ -154,7 +154,10 @@ impl IndexService {
             between(attempt);
             // The models the merged mapping names are recorded before the
             // descriptor that names them is written, as a create does.
-            self.name_models(index, &crate::knn_model_refs::model_ids(&merged))?;
+            let models = Mapping::from_descriptor(Some(&merged))
+                .map_err(|e| RestError::exception(400, mapping_failure(&e)))?
+                .model_ids();
+            self.name_models(index, &models)?;
             let mut updated = record.clone();
             let slack = 8 << 10;
             updated.mapping = Some(Cow::Owned(merged));
