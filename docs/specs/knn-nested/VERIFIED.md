@@ -1,3 +1,3 @@
 - AC-1: `an_assembled_node_answers_the_nested_knn_fixture_as_the_stock_plugin_did` in crates/compat/tests/node_cluster.rs
-- AC-2: `a_vector_is_masked_in_each_object_of_a_nested_array`, `a_single_object_and_a_root_vector_are_masked_together`, `a_nested_vector_found_nowhere_is_not_an_error_but_a_missing_root_one_is` and `scalars_and_empty_arrays_among_the_objects_are_skipped` in crates/doc/src/lucene/derived.rs
+- AC-2: `a_vector_is_masked_in_each_object_of_a_nested_array`, `a_single_object_and_a_root_vector_are_masked_together`, `a_nested_vector_found_nowhere_is_not_an_error_but_a_missing_root_one_is` and `scalars_and_empty_arrays_among_the_objects_are_skipped` in crates/doc/src/lucene/derived.rs; and `a_nested_vector_is_masked_listed_and_read_back_from_its_child` in crates/writer/tests/it/knn_derived.rs
 - AC-3: `a_vector_in_a_nested_object_is_accepted_and_listed_as_nested` in crates/doc/tests/nested_mapping.rs
