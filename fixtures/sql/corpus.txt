@@ -136,3 +136,9 @@ ppl-lookup|ppl|source=compat-sql | lookup compat-sql-b name | fields name
 ppl-flatten-all|ppl|source=compat-sql | flatten address
 ppl-flatten-as|ppl|source=compat-sql | flatten address as (a, b) | fields name, a, b
 ppl-flatten-after-fields|ppl|source=compat-sql | fields name, address | flatten address
+ppl-trendline-sorted|ppl|source=compat-sql | sort age | trendline sma(2, age) as a2 | fields name, age, a2
+ppl-streamstats-running|ppl|source=compat-sql | streamstats sum(age) as s, avg(age) as a, max(age) as m | fields name, age, s, a, m
+ppl-streamstats-window|ppl|source=compat-sql | streamstats window=2 avg(age) as a | fields name, age, a
+ppl-eventstats-by|ppl|source=compat-sql | eventstats count() as c, max(age) as m by city | fields name, city, c, m
+ppl-eventstats-head-before|ppl|source=compat-sql | head 2 | eventstats sum(age) as t | fields name, t
+ppl-eventstats-head-after|ppl|source=compat-sql | eventstats sum(age) as t | head 2 | fields name, t

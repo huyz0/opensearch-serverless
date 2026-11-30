@@ -1,0 +1,1 @@
+source=compat-sql | streamstats sum(age) as s, avg(age) as a, max(age) as m | fields name, age, s, a, m
