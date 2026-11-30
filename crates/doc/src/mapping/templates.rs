@@ -346,6 +346,35 @@ mod tests {
     }
 
     #[test]
+    fn each_condition_takes_a_string_or_a_list_and_each_narrows_the_match() {
+        let list = template(
+            r#"{"l":{"match":["a*","b*"],"unmatch":["*z"],"mapping":{"type":"keyword"}}}"#,
+        );
+        assert!(list.matches("a1", "a1", DynType::String));
+        assert!(list.matches("b1", "b1", DynType::String));
+        assert!(!list.matches("c1", "c1", DynType::String));
+        assert!(!list.matches("az", "az", DynType::String));
+        let path = template(
+            r#"{"p":{"path_match":["o.*"],"path_unmatch":"o.skip*","mapping":{"type":"keyword"}}}"#,
+        );
+        assert!(path.matches("o.a", "a", DynType::String));
+        assert!(!path.matches("o.skipped", "skipped", DynType::String));
+        let ty = template(
+            r#"{"t":{"match_mapping_type":"*","unmatch_mapping_type":"long","match_pattern":"simple","mapping":{"type":"keyword"}}}"#,
+        );
+        assert!(ty.matches("x", "x", DynType::String));
+        assert!(!ty.matches("x", "x", DynType::Long));
+        let mut out = String::new();
+        ty.write(&mut out);
+        assert!(
+            out.contains(r#""match_mapping_type":"*","unmatch_mapping_type":"long""#),
+            "{out}"
+        );
+        let bad = json::parse(br#"{"x":{"match":1,"mapping":{"type":"keyword"}}}"#).expect("json");
+        assert!(Template::parse(&bad).is_err());
+    }
+
+    #[test]
     fn what_this_writer_does_not_serve_is_refused_by_name() {
         let entry = json::parse(
             br#"{"r":{"match":"x","match_pattern":"regex","mapping":{"type":"keyword"}}}"#,
