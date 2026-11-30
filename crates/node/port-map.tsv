@@ -481,3 +481,5 @@ src/knn_model_query.rs	new		the query, sort and _source choices of a k-NN model 
 tests/server/knn_models_train.rs	new		tests of the k-NN training routes over the model store
 src/knn_model_resident.rs	new		a trained k-NN model blob as the engine's shared model (ADR 0087)
 src/knn_model_resident_tests.rs	new		tests of knn_model_resident.rs
+src/knn_model_blob.rs	new		reads a created k-NN model's blob from its document or its object (ADR 0087)
+src/knn_model_blob_tests.rs	new		tests of knn_model_blob.rs
