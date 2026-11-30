@@ -42,7 +42,7 @@ pub fn check_tenant_id(tenant: &str) -> Result<(), FormatError> {
     check_segment(tenant, "a tenant id")
 }
 
-fn check_segment(id: &str, what: &'static str) -> Result<(), FormatError> {
+pub(crate) fn check_segment(id: &str, what: &'static str) -> Result<(), FormatError> {
     if id.len() > MAX_TENANT_ID_BYTES {
         return Err(FormatError::TooLarge {
             what,
@@ -75,7 +75,7 @@ pub fn registry_shard_of(tenant: &str) -> usize {
     hash as usize % REGISTRY_SHARDS
 }
 
-fn check_base(base: &str) -> Result<(), FormatError> {
+pub(crate) fn check_base(base: &str) -> Result<(), FormatError> {
     if base.is_empty() || base.ends_with('/') {
         Ok(())
     } else {
@@ -83,7 +83,7 @@ fn check_base(base: &str) -> Result<(), FormatError> {
     }
 }
 
-fn check_namespace(namespace: &str) -> Result<(), FormatError> {
+pub(crate) fn check_namespace(namespace: &str) -> Result<(), FormatError> {
     check_segment(namespace, "a namespace")
 }
 

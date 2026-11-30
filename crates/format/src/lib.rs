@@ -36,6 +36,7 @@
 //! bucketed descriptor ([`FormatError::NotFollowable`]); a reader follows it
 //! through the bucket manifest instead.
 
+mod ad_checkpoint;
 mod alert_set;
 mod alias_record;
 mod bucket_manifest;
@@ -86,6 +87,10 @@ mod transport_secret;
 mod unit_layout;
 mod wal_record;
 
+pub use ad_checkpoint::{
+    ChunkRef, MAX_CHECKPOINT_CHUNK_BYTES, MAX_CHECKPOINT_CHUNKS, MAX_CHECKPOINT_MARKER_BYTES,
+    MAX_MARKER_NODE_BYTES, Marker, checkpoint_chunk_key, checkpoint_marker_key,
+};
 pub use alert_set::{MAX_ALERT_SET_BYTES, alert_set_key, check_alert_set};
 pub use alias_record::{ALIAS_DISCRIMINATOR, AliasMutation, AliasRecord};
 pub use bucket_manifest::{

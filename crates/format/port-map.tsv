@@ -73,3 +73,4 @@ src/pack_retired.rs	new		the record of a departed Java node's packs, listed once
 src/alert_set.rs	new		the key and bound of a monitor's alert register (alerting spec, slice 6); no Java counterpart
 src/knn_model.rs	new		the trained k-NN model's blob: centroids and PQ codebooks, our own layout (docs/adr/0087); the plugin's model_blob is Faiss's serialization, which is not read
 src/knn_model_tests.rs	new		the model blob's round trip and refusals
+src/ad_checkpoint.rs	new		the checkpoint marker register and the keys of its chunks; our own layout (anomaly-detection ADR 0078)
