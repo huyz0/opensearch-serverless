@@ -132,6 +132,8 @@ pub struct NodeConfig {
     pub security_admin: Option<(String, String)>,
     /// The JSON Web Token domain (`OSS_SECURITY_JWT_*`), when a key is set.
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
+    /// The LDAP domain (`OSS_SECURITY_LDAP_*`), when a URL is set.
+    pub security_ldap: Option<crate::security_ldap::LdapSettings>,
     /// `OSS_SECURITY_REFRESH_MS`: how long a snapshot of the security configuration is used.
     pub security_refresh_millis: u64,
     /// `serverless.knn.enabled`.
@@ -458,6 +460,7 @@ impl NodeConfig {
             security,
             security_admin,
             security_jwt,
+            security_ldap: crate::security_setting::read_ldap(&get)?,
             security_refresh_millis,
             knn,
             nested: flag("OSS_NESTED", "true")?,

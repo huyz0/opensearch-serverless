@@ -77,6 +77,48 @@ fn with_domain(domain: &str) -> String {
     config
 }
 
+/// The parts of an LDAP domain `securityconfig` shows. The bind password is
+/// never among them.
+pub struct LdapView<'a> {
+    /// `host:port`.
+    pub host: &'a str,
+    /// Whether the connection is TLS.
+    pub tls: bool,
+    /// The service account's DN, if one is used.
+    pub bind_dn: Option<&'a str>,
+    /// Where users are searched.
+    pub user_base: &'a str,
+    /// The user filter.
+    pub user_search: &'a str,
+    /// The attribute that names the user.
+    pub username_attribute: &'a str,
+}
+
+/// `config` (an answer of [`securityconfig`] or [`securityconfig_openid`])
+/// with an `ldap` domain added after the basic one, its password redacted.
+pub fn securityconfig_ldap(config: &str, ldap: &LdapView<'_>) -> String {
+    // ALLOC: one answer a request.
+    let (mut host, mut dn, mut base, mut search, mut attr) = Default::default();
+    write_str(&mut host, ldap.host);
+    write_str(&mut dn, ldap.bind_dn.unwrap_or_default());
+    write_str(&mut base, ldap.user_base);
+    write_str(&mut search, ldap.user_search);
+    write_str(&mut attr, ldap.username_attribute);
+    let ssl = ldap.tls;
+    // ALLOC: one answer a request.
+    let domain = format!(
+        r#","ldap":{{"authentication_backend":{{"config":{{"bind_dn":{dn},"enable_ssl":{ssl},"hosts":[{host}],"password":"******","userbase":{base},"username_attribute":{attr},"usersearch":{search}}},"type":"ldap"}},"description":"Authenticate via LDAP or Active Directory","http_authenticator":{{"challenge":false,"config":{{}},"type":"basic"}},"http_enabled":true,"order":5}}"#
+    );
+    let marker = r#""order":4}"#;
+    // ALLOC: one answer a request.
+    match config.split_once(marker) {
+        // ALLOC: one answer a request.
+        Some((before, after)) => format!("{before}{marker}{domain}{after}"),
+        // ALLOC: one answer a request.
+        None => config.to_owned(),
+    }
+}
+
 /// What stock answers for the routes it keeps closed unless its
 /// `restapi.allow_securityconfig_modification` is set: changing
 /// `securityconfig`, the allow list, and the TLS certificates.

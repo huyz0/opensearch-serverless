@@ -103,6 +103,7 @@ mod ism_template;
 mod knn_api;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod knn_models;
+mod ldap_fake;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ltr_cache;
 mod ltr_routes;
@@ -169,6 +170,7 @@ mod security_builtin;
 mod security_config_api;
 mod security_hardening;
 mod security_jwt;
+mod security_ldap;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;
 mod security_oidc;
