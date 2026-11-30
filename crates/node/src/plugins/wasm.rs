@@ -4,6 +4,7 @@
 
 use oss_ext::CallError;
 use oss_ext::Tier;
+use oss_ext::host::Host;
 use oss_ext::manifest::{Manifest, ManifestError};
 use oss_ext::native::NativeInstance;
 use oss_ext_wasm::Module;
@@ -35,7 +36,19 @@ impl NativeInstance for WasmPlugin {
         Manifest::from_descriptor(self.module.descriptor())
     }
 
-    fn call(&self, point: &str, input: &[u8], _max_out: usize) -> Result<Vec<u8>, CallError> {
+    fn call(&self, point: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, CallError> {
+        self.call_host(point, input, max_out, &oss_ext::host::NoHost)
+    }
+
+    /// The module's own gate and meter charge the call to the tenant the host
+    /// names, so one tenant's load is counted and bounded apart from another's.
+    fn call_host(
+        &self,
+        point: &str,
+        input: &[u8],
+        _max_out: usize,
+        host: &dyn Host,
+    ) -> Result<Vec<u8>, CallError> {
         let index = self
             .module
             .descriptor()
@@ -43,8 +56,6 @@ impl NativeInstance for WasmPlugin {
             .iter()
             .position(|p| p.id() == point)
             .ok_or_else(|| CallError::from_status(oss_ext::Status::Unsupported, b""))?;
-        // The calling tenant is not named here: the plugin's guard has already
-        // held the per-tenant place, and the module's own gate bounds the rest.
-        self.module.call("", index, input)
+        self.module.call(host.tenant(), index, input)
     }
 }
