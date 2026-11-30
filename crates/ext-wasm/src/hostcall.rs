@@ -50,8 +50,6 @@ pub(crate) fn host_call(c: &mut Caller<'_, State>, a: (i32, i32, i32, i32, i32, 
     let mem = m.data_size(&*c);
     if op_len > MAX_OP_BYTES
         || in_len > MAX_HOST_BYTES
-        || !within(op_ptr, op_len, mem)
-        || !within(in_ptr, in_len, mem)
         || !within(out_ptr, out_cap.min(MAX_HOST_BYTES), mem)
     {
         return HostError::Invalid.code();
@@ -59,13 +57,18 @@ pub(crate) fn host_call(c: &mut Caller<'_, State>, a: (i32, i32, i32, i32, i32, 
     let cost = HOST_FUEL.saturating_add(u64::from(in_len) / HOST_FUEL_BYTES);
     let left = c.get_fuel().unwrap_or(0);
     let _ = c.set_fuel(left.saturating_sub(cost));
-    let mut op = vec![0_u8; op_len as usize]; // ALLOC: at most MAX_OP_BYTES.
-    let mut input = vec![0_u8; in_len as usize]; // ALLOC: at most MAX_HOST_BYTES, inside the module's memory.
-    if m.read(&*c, op_ptr as usize, &mut op).is_err()
-        || m.read(&*c, in_ptr as usize, &mut input).is_err()
-    {
+    // A pointer or length outside memory copies nothing: the range is
+    // looked up before any buffer is made.
+    let copy = |ptr: u32, len: u32| -> Option<Vec<u8>> {
+        let start = ptr as usize;
+        // ALLOC: at most MAX_OP_BYTES or MAX_HOST_BYTES, and inside the module's memory.
+        m.data(&*c)
+            .get(start..start.checked_add(len as usize)?)
+            .map(<[u8]>::to_vec)
+    };
+    let (Some(op), Some(input)) = (copy(op_ptr, op_len), copy(in_ptr, in_len)) else {
         return HostError::Invalid.code();
-    }
+    };
     let Ok(op) = String::from_utf8(op) else {
         return HostError::Invalid.code();
     };

@@ -58,6 +58,32 @@ fn asking(op_len: u32, in_ptr: u32, out_ptr: u32, out_cap: u32) -> Vec<u8> {
     })
 }
 
+/// A module that makes one call with exactly these arguments, in a memory of
+/// `pages` pages, and answers nothing.
+fn raw(pages: u32, args: [u32; 6]) -> Vec<u8> {
+    let [op, op_len, input, in_len, out, cap] = args;
+    let body = format!(
+        "(drop (call $host (i32.const {op}) (i32.const {op_len}) (i32.const {input}) \
+         (i32.const {in_len}) (i32.const {out}) (i32.const {cap}))) (i32.const 0)"
+    );
+    build(&Parts {
+        imports: IMPORT,
+        extra: OP,
+        memory: Box::leak(pages.to_string().into_boxed_str()),
+        body: Box::leak(body.into_boxed_str()),
+        ..Parts::default()
+    })
+}
+
+/// How many times the host was asked when a module makes the call `args`.
+fn asked(pages: u32, args: [u32; 6]) -> usize {
+    let m = load(&host(), &raw(pages, args));
+    let fake = Fake::answering(Ok(Vec::new()));
+    m.call_with_host("t", 0, b"", &fake).expect("call");
+    let n = fake.seen.lock().expect("seen").len();
+    n
+}
+
 fn load(host: &Host, wasm: &[u8]) -> Module {
     host.load(wasm, Arc::new(Unbounded)).expect("loads")
 }
@@ -207,4 +233,30 @@ fn a_host_call_costs_its_fuel_and_the_bytes_it_moves() {
     m.call_with_host("b", 0, &[0; 800], &big).expect("call");
     let more = host.meter().usage("b").fuel.saturating_sub(base);
     assert!((112..140).contains(&more), "{more} fuel for 1800 bytes");
+}
+
+#[test]
+fn each_pointer_and_length_is_checked_alone() {
+    // Four pages: 262,144 bytes. Only one argument is wrong in each row.
+    let ok = [2048, 9, 65_536, 4, 131_072, 8];
+    assert_eq!(asked(4, ok), 1);
+    for (i, bad) in [(0, 262_144), (2, 262_144), (4, 262_144)] {
+        let mut args = ok;
+        args[i] = bad;
+        assert_eq!(asked(4, args), 0, "argument {i}");
+    }
+    // A range that starts inside and ends past memory is outside too.
+    assert_eq!(asked(4, [2048, 9, 262_140, 5, 131_072, 8]), 0);
+    assert_eq!(asked(4, [262_140, 9, 65_536, 4, 131_072, 8]), 0);
+    assert_eq!(asked(4, [2048, 9, 262_140, 4, 131_072, 8]), 1);
+    assert_eq!(asked(4, [2048, 9, 65_536, 4, 262_140, 5]), 0);
+    assert_eq!(asked(4, [2048, 9, 65_536, 4, 262_140, 4]), 1);
+}
+
+#[test]
+fn an_input_of_exactly_four_mib_is_passed_and_one_byte_more_is_not() {
+    // 80 pages (5 MiB) hold the input after the 64 KiB the regions start at.
+    let four_mib = 4 * 1024 * 1024;
+    assert_eq!(asked(80, [2048, 9, 65_536, four_mib, 131_072, 8]), 1);
+    assert_eq!(asked(80, [2048, 9, 65_536, four_mib + 1, 131_072, 8]), 0);
 }
