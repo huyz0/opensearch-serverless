@@ -24,7 +24,7 @@ if [ "${1:-}" = "--ci" ]; then ci=1; shift; fi
 msg_file="$1"
 subject="$(head -n1 "$msg_file")"
 
-if grep -qiE '^Co-Authored-By:.*(claude|anthropic)|^Claude-Session:|Generated with \[?Claude' "$msg_file"; then
+if grep -qiE '^Co-Authored-By:.*(claude|anthropic)|^Claude-Session:|Generated (with|by) \[?Claude' "$msg_file"; then
   echo "commit-msg: no AI attribution (Co-Authored-By: Claude, Claude-Session, 'Generated with Claude')" >&2
   exit 1
 fi
