@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use oss_coordinator::security::{Config, Who, forbidden};
+use oss_coordinator::security::{Config, Filter, Who, forbidden};
 use oss_rest::{Authorization, Authorizer, Denial, Method};
 
 use crate::security_authz_all_access::ALL_ACCESS;
@@ -25,6 +25,10 @@ pub enum Rule {
     Cluster(&'static str),
     /// An action on the indices named by the path's `{index}`.
     Index(&'static str),
+    /// A read the node can narrow by a role's document-level security
+    /// query: allowed to a role with one, which is refused every other
+    /// route ([ADR 0095](../../../docs/adr/0095-document-level-security-filters-at-the-route-fail-closed.md)).
+    Filtered(&'static str),
     /// A `_bulk`: the cluster permission `indices:data/write/bulk` and
     /// write on every index, since its items name their own.
     Bulk,
@@ -81,12 +85,12 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     (
         GET_POST,
         "/{index}/_search",
-        Rule::Index("indices:data/read/search"),
+        Rule::Filtered("indices:data/read/search"),
     ),
     (
         GET_POST,
         "/{index}/_count",
-        Rule::Index("indices:data/read/search"),
+        Rule::Filtered("indices:data/read/search"),
     ),
     (
         GET_HEAD,
@@ -264,7 +268,7 @@ const MAX_ELEMENTS: usize = 256;
 /// Splits an index expression the way the handler will, refusing what a
 /// handler would read differently: an empty element, an exclusion, an
 /// inclusion sign. `_all` is `*`.
-fn elements(expression: &str) -> Option<Vec<&str>> {
+pub(crate) fn elements(expression: &str) -> Option<Vec<&str>> {
     // ALLOC: one request's index names, at most the path's length.
     let mut out = Vec::new();
     for e in expression.split(',') {
@@ -321,7 +325,7 @@ fn allowed(
                 .find(|item| !config.indices_allow(user, item, &["*"]))
                 .map_or(Ok(()), Err)
         }
-        Rule::Index(action) => {
+        Rule::Index(action) | Rule::Filtered(action) => {
             let names = match req.path_param("index") {
                 Some(Some(expression)) => elements(&expression)
                     // ALLOC: one request's index names, at most the path's length.
@@ -334,10 +338,12 @@ fn allowed(
             };
             // ALLOC: one request's index names, at most the path's length.
             let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-            config
-                .indices_allow(user, action, &refs)
-                .then_some(())
-                .ok_or_else(|| action.to_owned())
+            let granted = if matches!(rule, Rule::Filtered(_)) {
+                config.index_filter(user, action, &refs) != Filter::Refused
+            } else {
+                config.indices_allow(user, action, &refs)
+            };
+            granted.then_some(()).ok_or_else(|| action.to_owned())
         }
         Rule::AllAccess => config.all_access(user).then_some(()).ok_or_else(|| {
             // ALLOC: one refusal, once.

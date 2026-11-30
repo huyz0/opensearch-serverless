@@ -3,10 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use oss_doc::mapping::json::Json;
+use oss_doc::mapping::json::{Json, parse};
 
 use super::Kind;
-use super::authz::Authz;
+use super::authz::{Authz, Filter, MAX_FILTER_BYTES};
 
 /// The built-in role a static administrator holds.
 pub const ALL_ACCESS: &str = "all_access";
@@ -247,6 +247,25 @@ impl Config {
             .indices_allow(&self.roles_of(who), who.name, action, indices)
     }
 
+    /// The filter a read of `indices` by `who` carries (document-level
+    /// security): none, a query to AND onto the request's, or a refusal.
+    pub fn index_filter<'a>(
+        &self,
+        who: impl Into<Who<'a>>,
+        action: &str,
+        indices: &[&str],
+    ) -> Filter {
+        let who = who.into();
+        let backend = self.backend_roles_of(who);
+        self.authz.index_filter(
+            &self.roles_of(who),
+            who.name,
+            action,
+            indices,
+            &|template| substitute(template, who.name, backend),
+        )
+    }
+
     /// The tenants `name` can use: its own private one, and for the
     /// administrator the global, admin and every stored tenant too.
     pub fn tenants_of<'a>(&self, who: impl Into<Who<'a>>) -> Vec<String> {
@@ -262,4 +281,84 @@ impl Config {
         tenants.dedup();
         tenants
     }
+}
+
+/// A JSON string's content: `text` with what a string cannot hold escaped.
+fn escaped(text: &str) -> String {
+    // ALLOC: one substituted value, at most twice its length.
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            // ALLOC: one control character's escape, six bytes.
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `template` with `${user.name}` and `${user.roles}` replaced, each value
+/// escaped so it cannot leave its string. `${user.name}` is taken only inside
+/// a JSON string, and `${user.roles}` (a comma-separated list of quoted
+/// strings) only outside one, so no value can restructure the query. `None`
+/// for any other variable, an unclosed one, a variable in the wrong place, a
+/// template or result over [`MAX_FILTER_BYTES`] (checked as it grows), or a
+/// result that is not JSON.
+fn substitute(template: &str, name: &str, backend_roles: &[String]) -> Option<String> {
+    if template.len() > MAX_FILTER_BYTES {
+        return None;
+    }
+    // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
+    let mut out = String::with_capacity(template.len());
+    let mut in_string = false;
+    let mut escaped_next = false;
+    let mut chars = template.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if c == '$' && template[at..].starts_with("${") {
+            let end = template[at..].find('}')?;
+            let variable = template.get(at.checked_add(2)?..at.checked_add(end)?)?;
+            match (variable, in_string) {
+                ("user.name", true) => out.push_str(&escaped(name)),
+                ("user.roles", false) => {
+                    for (i, role) in backend_roles.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        out.push('"');
+                        out.push_str(&escaped(role));
+                        out.push('"');
+                        if out.len() > MAX_FILTER_BYTES {
+                            return None;
+                        }
+                    }
+                }
+                _ => return None,
+            }
+            // Skip the variable's text.
+            let stop = at.checked_add(end)?;
+            while chars.peek().is_some_and(|(i, _)| *i <= stop) {
+                chars.next();
+            }
+        } else {
+            if in_string {
+                if escaped_next {
+                    escaped_next = false;
+                } else if c == '\\' {
+                    escaped_next = true;
+                } else if c == '"' {
+                    in_string = false;
+                }
+            } else if c == '"' {
+                in_string = true;
+            }
+            out.push(c);
+        }
+        if out.len() > MAX_FILTER_BYTES {
+            return None;
+        }
+    }
+    parse(out.as_bytes()).ok()?;
+    Some(out)
 }
