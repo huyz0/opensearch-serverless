@@ -1986,6 +1986,7 @@ dependencies = [
  "h3",
  "h3-quinn",
  "http",
+ "jiff",
  "lucene-analysis",
  "lucene-codecs",
  "lucene-faiss",
