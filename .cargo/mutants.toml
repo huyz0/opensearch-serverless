@@ -223,6 +223,12 @@ exclude_re = [
     # Opening the points a search did not need only reads them (see
     # `Built::has_points` above); the same holds for the log's.
     "crates/reader/src/search_ltr_log.rs:.*replace Plan::has_points -> bool with true",
+    # The same for a rescore plan's points.
+    "crates/reader/src/search_rescore.rs:.*replace Plan::has_points -> bool with true",
+    # The list only names the fields whose norms are loaded; a name listed
+    # twice loads the same field's norms, so no hit's score differs and no
+    # test can tell the two lists apart.
+    "crates/reader/src/search_rescore.rs:139:20: delete ! in Plan::apply",
     # The norms a logged text feature reads: with the list of scored fields
     # emptied, replaced by a name no field has, or never filled, a logged BM25
     # score is the same to the last digit (measured: 1.6812863 either way,

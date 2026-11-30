@@ -110,6 +110,8 @@ pub struct Params {
     pub typed_keys: bool,
     /// The sibling pipeline aggregations to compute over the reduced aggregations.
     pub pipelines: Vec<oss_reader::aggs::pipeline::PipelineAgg>,
+    /// The `meta` of the top-level aggregations, as `(name, JSON text)`.
+    pub metas: Vec<(String, String)>,
     /// How many shards are asked at once.
     pub concurrency: usize,
     /// The `took` the response reports.
@@ -481,15 +483,17 @@ fn write_envelope<T: Shards>(
         out.write_all(hit)?;
     }
     out.write_all(b"]}")?;
-    write_aggregations_piped(
-        out,
-        parts,
-        &p.pipelines,
-        p.typed_keys,
-        &mut |out, name, _| match top_bodies.iter().find(|(n, _)| n == name) {
-            Some((_, body)) => out.write_all(body),
-            None => Ok(()),
-        },
-    )?;
+    oss_reader::aggs::metric::meta::scoped(&p.metas, || {
+        write_aggregations_piped(
+            out,
+            parts,
+            &p.pipelines,
+            p.typed_keys,
+            &mut |out, name, _| match top_bodies.iter().find(|(n, _)| n == name) {
+                Some((_, body)) => out.write_all(body),
+                None => Ok(()),
+            },
+        )
+    })?;
     out.write_all(b"}")
 }

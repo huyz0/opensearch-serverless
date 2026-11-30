@@ -324,7 +324,7 @@ pub(crate) const GEO_POINT: &[Def] = &[
 ];
 
 /// `KNNVectorFieldMapper.Builder.getParameters`, in its order. The stored,
-/// doc-values, model, mode, compression and engine parameters are read and
+/// doc-values, mode, compression and engine parameters are read and
 /// refused as unsupported when set: the Lucene HNSW field this writer
 /// indexes has none of them.
 pub(crate) const KNN: &[Def] = &[
@@ -339,7 +339,7 @@ pub(crate) const KNN: &[Def] = &[
     p("data_type", Kind::KnnDataType, Fixed, D::Str("float")),
     p("meta", Kind::Meta, Upd, D::Empty),
     p("method", Kind::KnnMethod, Fixed, D::Null),
-    only("model_id", Kind::NullString, Fixed, D::Null),
+    p("model_id", Kind::NullString, Fixed, D::Null),
     only("mode", Kind::NullString, Fixed, D::Null),
     only("compression_level", Kind::NullString, Fixed, D::Null),
     p("space_type", Kind::KnnSpace, Fixed, D::Str("undefined")),

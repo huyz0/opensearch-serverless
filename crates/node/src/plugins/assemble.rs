@@ -176,10 +176,37 @@ pub(crate) fn install_configured(
     })
 }
 
+/// The plugins the node's policy loads from outside the binary: its WASM
+/// modules, read from the store, and its native libraries, read from the
+/// paths it names. Empty when the policy is empty or names none.
+#[cfg(feature = "writer")]
+pub(crate) fn configured_modules(
+    policy_text: &str,
+    store: &dyn oss_blob::BlobStore,
+    base: &str,
+    budget: &oss_mem::MemoryBudget,
+) -> HashMap<String, Arc<dyn NativeInstance>> {
+    #[allow(unused_mut)]
+    let mut modules = wasm_modules(policy_text, store, base, budget);
+    #[cfg(feature = "plugins-native")]
+    if let Ok(policy) = Policy::parse(policy_text) {
+        modules.extend(super::native_load::load_libraries(&policy, &native_dir()));
+    }
+    modules
+}
+
+/// Where verified private copies of native libraries are written:
+/// `OSS_PLUGINS_DIR`, or `oss-plugins` under the system's temporary directory.
+#[cfg(feature = "plugins-native")]
+fn native_dir() -> std::path::PathBuf {
+    std::env::var_os("OSS_PLUGINS_DIR")
+        .map_or_else(|| std::env::temp_dir().join("oss-plugins"), Into::into)
+}
+
 /// The WASM modules the node's policy names, read from the store: one GET each
 /// at start, none when the policy is empty or names none.
 #[cfg(all(feature = "writer", feature = "extensions"))]
-pub(crate) fn configured_modules(
+fn wasm_modules(
     policy_text: &str,
     store: &dyn oss_blob::BlobStore,
     base: &str,
@@ -193,7 +220,7 @@ pub(crate) fn configured_modules(
 
 /// Without the extension host there are no modules to read.
 #[cfg(all(feature = "writer", not(feature = "extensions")))]
-pub(crate) fn configured_modules(
+fn wasm_modules(
     _: &str,
     _: &dyn oss_blob::BlobStore,
     _: &str,

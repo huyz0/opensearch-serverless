@@ -8,7 +8,7 @@
 
 use oss_rest::json::{Limits, Tokenizer};
 
-use crate::aggs::metric::{MetricAgg, parse::parse_aggregations_with_pipelines};
+use crate::aggs::metric::{MetricAgg, parse::parse_aggregations_with_meta};
 use crate::aggs::pipeline::PipelineAgg;
 use crate::dsl::error::DslError;
 use crate::dsl::pit::{PitRef, parse_pit};
@@ -84,6 +84,8 @@ pub struct SearchSource {
     pub aggs: Vec<MetricAgg>,
     /// The top-level sibling pipeline aggregations, in request order.
     pub pipelines: Vec<PipelineAgg>,
+    /// The `meta` the top-level aggregations gave, as `(name, JSON text)`.
+    pub metas: Vec<(String, String)>,
     /// `search_after`: the sort values the page starts after; none when
     /// empty.
     pub search_after: Vec<AfterValue>,
@@ -175,6 +177,7 @@ impl Default for SearchSource {
             aggs: Vec::new(),
             // ALLOC: empty; the body's pipeline aggregations fill it.
             pipelines: Vec::new(),
+            metas: Vec::new(),
             // ALLOC: empty; parsing pushes one a value.
             search_after: Vec::new(),
             // ALLOC: empty; parsing pushes one an entry.
@@ -380,7 +383,7 @@ impl SearchSource {
             "query" => self.query = Some(parse_inner(p)?),
             "sort" => self.sort = parse_sort(p)?,
             "aggregations" | "aggs" => {
-                (self.aggs, self.pipelines) = parse_aggregations_with_pipelines(p)?;
+                (self.aggs, self.pipelines, self.metas) = parse_aggregations_with_meta(p)?;
             }
             "_source" => {
                 self.source = parse_source(p, name)?;
