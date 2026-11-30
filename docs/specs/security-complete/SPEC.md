@@ -18,7 +18,8 @@ Each slice is one PR with its own acceptance criteria below (added when the slic
 | 6 | OIDC (discovery document and JWKS fetched by the node, cached, bounded) ([ADR 0093](../../adr/0093-oidc-keys-come-from-a-background-fetch-never-the-request-path.md)) | this change |
 | 7a | LDAP authentication of basic credentials (a native LDAP v3 client in the node; [ADR 0094](../../adr/0094-ldap-authentication-is-a-bounded-native-bind-and-search.md)) | |
 | 7b | Client-certificate authentication (mTLS at the edge, the identity handed to the server over a channel a client cannot forge) | |
-| 8 | Document-level and field-level security, field masking | |
+| 8a | Document-level security on search, count and msearch; every other data route refused for dls roles (this change, spec and ADR 0095 first) | |
+| 8b | Field-level security and masked fields | |
 | 9 | Audit log (categories, sinks, bounded queue, no request on the request path) | |
 | 10 | Dashboards multi-tenancy (tenant selection, `securitytenant` header) | |
 
@@ -73,6 +74,14 @@ Fail closed: an empty password is refused before any call (an empty simple bind 
 
 Cost: no store request; per cache-missing login, 4 directory operations on one connection (service bind, user search, user bind, role search).
 
+## Slice 8a: document-level security
+
+A role's index permission may carry `dls`, a query string with `${user.name}`, `${user.roles}` and `${user.attrs.<name>}` substituted (values JSON-escaped). Today such a permission grants nothing. With this slice it grants its actions on matching indices **for reads that can be filtered**: `_search`, `_count` and `_msearch` ([ADR 0095](../../adr/0095-document-level-security-filters-at-the-route-fail-closed.md)). The node wraps the request's query as `bool{ must: [query], filter: [dls of each granting permission, OR-ed across permissions, and unfiltered when any granting permission has no dls] }` before the coordinator sees it, so hits, counts and aggregations see only the allowed documents.
+
+Fail closed: any other data route (`_doc` GET, `_mget`, `_explain`, `_termvectors`, scroll, PIT, `_update_by_query`, `_delete_by_query`, `_reindex`, `_bulk`, suggest, knn plugin routes, the shard transport) is refused for an identity whose only grant on the index is a dls permission; a dls string that does not parse, or substitutes an unknown variable, refuses the request `403`. FLS and masked fields stay `restricted` (slice 8b).
+
+Cost: no store request; the rewrite is one pass over the request body, bounded by the body limit.
+
 ## Acceptance criteria
 
 - AC-1: A list of an empty kind is `200 {}`; a list of stored documents has each document's by-name rendering under its name, in name order, and no hash. Tests: `a_list_holds_every_document_as_a_read_renders_it`, `an_empty_kind_lists_as_an_empty_object`.
@@ -113,6 +122,11 @@ Cost: no store request; per cache-missing login, 4 directory operations on one c
 - AC-36: A pass is remembered for 60 s without the password and a changed password is checked again; a directory call is bounded to 5 s, 64 KiB an answer and 100 roles. Tests: `a_pass_is_remembered_by_a_keyed_hash`, `a_slow_directory_is_cut_off`, `an_oversized_answer_is_refused`, `roles_are_capped`.
 - AC-37: `ldap://` to a non-loopback host is a start error; `securityconfig` lists `ldap` among the authentication domains with the bind password redacted; with no URL nothing changes. Tests: `plain_ldap_is_loopback_only`, `securityconfig_lists_the_ldap_domain_without_its_password`, `a_ca_file_adds_the_operators_roots`.
 - AC-38: A directory that hangs or drips bytes is cut off at the 5 s deadline, and while four logins hang a fifth directory login is `429` and a stored user's login still passes. Tests: `a_directory_that_drips_bytes_is_cut_off_at_the_deadline`, `a_hung_directory_does_not_take_the_slots_of_stored_users`.
+
+- AC-39: A role with a dls permission reads through `_search`, `_count` and `_msearch` only the documents its query matches, and aggregations count only those; a second role with no dls on the same index lifts the filter; two dls permissions are OR-ed. Tests: `a_dls_role_sees_only_matching_documents`, `aggregations_see_only_allowed_documents`, `an_unfiltered_role_lifts_the_filter`, `two_dls_queries_are_or_ed`.
+- AC-40: `${user.name}`, `${user.roles}` and `${user.attrs.x}` are substituted JSON-escaped, so a value with a quote cannot change the query; an unknown variable or an unparseable dls is `403`. Tests: `a_user_name_with_a_quote_cannot_change_the_filter`, `an_unknown_variable_is_refused`, `an_unparseable_dls_is_refused`.
+- AC-41: Every data route not filtered by AC-39 is `403` for an identity whose grant on the index is a dls permission, and unchanged for one with an unrestricted grant; FLS and masked-field permissions still grant nothing. Tests: `a_dls_identity_is_refused_unfiltered_routes`, `an_unrestricted_identity_is_unchanged`, `fls_and_masking_still_grant_nothing`.
+- AC-42: The rewrite is bounded: a body over the existing limit is refused before it, a filter of more than 64 KiB is refused, and a request that names an index not covered by a dls grant gets that index's own rule. Tests: `an_oversized_filter_is_refused`, `the_rewrite_makes_no_store_request`.
 
 ## Test plan
 

@@ -101,3 +101,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0092](0092-background-work-calls-the-nodes-own-routes-in-process.md) | Background work calls the node's own routes in process | Proposed |
 | [0093](0093-oidc-keys-come-from-a-background-fetch-never-the-request-path.md) | OIDC signing keys come from a background fetch, never from the request path | Accepted |
 | [0094](0094-ldap-authentication-is-a-bounded-native-bind-and-search.md) | LDAP authentication is a bounded native bind and search | Accepted |
+| [0095](0095-document-level-security-filters-at-the-route-fail-closed.md) | Document-level security filters at the route and fails closed | Proposed |
