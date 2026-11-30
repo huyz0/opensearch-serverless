@@ -60,10 +60,16 @@ fn show(label: &str, c: &[u64]) {
 }
 
 fn set_mode(cluster: &mut Cluster, mode: Mode) {
-    if matches!(mode, Mode::Packs) {
-        cluster.set("OSS_NODE_PACKS", "true");
-        cluster.set("OSS_NODE_PACK_COLLECT", "true");
-    }
+    // The commit modes are measured over blob placement, as they were when it
+    // was the default; `Packs` is the node-pack default against them.
+    cluster.set(
+        "OSS_NODE_PACKS",
+        if matches!(mode, Mode::Packs) {
+            "true"
+        } else {
+            "false"
+        },
+    );
     if matches!(mode, Mode::Staging | Mode::Logged) {
         cluster.set("OSS_COMMIT_STAGING", "true");
         cluster.set("OSS_COMMIT_CHECKPOINT_MS", CHECKPOINT_MS);
