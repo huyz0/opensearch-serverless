@@ -141,6 +141,8 @@ impl IndexService {
                 return Err(not_found(index));
             };
             let options = ParseOptions {
+                knn: self.knn.then_some(true),
+                knn_models: self.knn && self.model_refs.is_some(),
                 geo: self.geo,
                 ..ParseOptions::default()
             };
@@ -150,6 +152,9 @@ impl IndexService {
                 MappingPlan::Replace(text) => text,
             };
             between(attempt);
+            // The models the merged mapping names are recorded before the
+            // descriptor that names them is written, as a create does.
+            self.name_models(index, &crate::knn_model_refs::model_ids(&merged))?;
             let mut updated = record.clone();
             let slack = 8 << 10;
             updated.mapping = Some(Cow::Owned(merged));
