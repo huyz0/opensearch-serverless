@@ -344,11 +344,17 @@ pub(crate) fn mount(
     if !config.knn {
         return Ok(router);
     }
-    let models = Arc::new(KnnModelService::new(
+    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+        .map_err(|e| AssembleError::Store(e.to_string()))?;
+    let refs = Arc::new(crate::knn_model_refs::ModelRefs::new(
         store,
         &config.base,
         config.pit_buffer_bytes,
     ));
+    let models = Arc::new(
+        KnnModelService::new(store, &config.base, config.pit_buffer_bytes)
+            .with_refs(refs, descriptors),
+    );
     crate::knn_model_route::routes(router, &models).map_err(AssembleError::Route)
 }
 

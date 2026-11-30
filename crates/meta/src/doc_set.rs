@@ -434,6 +434,8 @@ fn validate_doc_name(name: &str, kind: DocKind) -> Result<(), MetaError> {
         DocKind::LtrStores => "store",
         DocKind::LtrFeatureSets => "feature set",
         DocKind::LtrModels | DocKind::KnnModels => "model",
+        DocKind::KnnModelRefs => "index",
+        DocKind::KnnModelTombstone => "tombstone",
         DocKind::IsmPolicies => "policy",
         DocKind::MlModelGroups => "model group",
         DocKind::MlConnectors => "connector",

@@ -90,6 +90,45 @@ pub(crate) fn document_bytes(blob_len: usize, error_len: usize) -> usize {
         .saturating_add(4 << 10)
 }
 
+/// How long a model may stay `training` before it reads as failed.
+pub(crate) const TRAINING_TIMEOUT_MS: u64 = 3_600_000;
+
+/// Reads a model still `training` after [`TRAINING_TIMEOUT_MS`] as failed,
+/// so a node that stopped mid-run leaves nothing waiting forever.
+pub(crate) fn read_stale_as_failed(model: &mut Value, now: u64) {
+    let started = model["timestamp"].as_str().and_then(parse_iso);
+    if model["state"] == "training"
+        && started.is_some_and(|at| now.saturating_sub(at) > TRAINING_TIMEOUT_MS)
+    {
+        model["state"] = Value::from("failed");
+        model["error"] = Value::from(
+            "Failed to execute training. the training run did not finish within 60 minutes",
+        );
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.mmmZ` as milliseconds since the epoch.
+// ARITH: every field is at most four digits and the day count is bounded by the year.
+#[allow(clippy::arithmetic_side_effects)]
+fn parse_iso(text: &str) -> Option<u64> {
+    let b = text.as_bytes();
+    if b.len() != 24 || !text.ends_with('Z') {
+        return None;
+    }
+    let num = |from: usize, to: usize| text.get(from..to)?.parse::<i64>().ok();
+    let (year, month, day) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let (hour, min, sec, ms) = (num(11, 13)?, num(14, 16)?, num(17, 19)?, num(20, 23)?);
+    // Hinnant's days-from-civil.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(((days * 24 + hour) * 60 + min) * 60_000 + sec * 1000 + ms).ok()
+}
+
 /// Standard base64 with padding, appended to `out`.
 fn base64(bytes: &[u8], out: &mut Vec<u8>) {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
