@@ -404,3 +404,6 @@ src/aggs/bucket/geo_grid.rs	port	server/src/main/java/org/opensearch/search/aggr
 src/aggs/bucket/geo_grid_collect.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/geogrid/GeoGridAggregator.java	the engine node and the shard result of a grid
 src/aggs/bucket/geo_grid_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/geogrid/GeoGridAggregationBuilder.java	the grid body parser
 src/aggs/bucket/geo_grid_tests.rs	new		tests of the grid
+src/knn/model_tests.rs	new		tests of a knn query over a model-mapped field
+src/mapping_error.rs	new		the reader mapping's error, split out of mapping.rs
+src/knn/model.rs	new		a knn query over a field that names a trained model (ADR 0087)

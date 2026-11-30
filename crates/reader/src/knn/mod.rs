@@ -13,7 +13,7 @@ use std::sync::Arc;
 use lucene_search::Clause;
 use lucene_search::extended_query::{DocAndScoreQuery, DocumentClause, ExtendedQuery};
 use lucene_search::knn_search::{
-    KnnLeafKind, KnnLeafQuery, KnnTarget, knn_top_hits, knn_top_hits_nested,
+    KnnLeafKind, KnnLeafQuery, KnnTarget, knn_top_hits_nested, knn_top_hits_with,
 };
 use lucene_search::multi_segment::OpenSegment;
 
@@ -23,8 +23,10 @@ use crate::dsl::queries::knn::{Knn, MethodParameters, Mode};
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build};
 use crate::mapping::{Engine, KnnField, Space};
+use model::{check_model_method, check_model_query, model_field};
 
 pub mod explain;
+mod model;
 mod nested;
 pub mod sample;
 pub mod stats;
@@ -155,6 +157,14 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
             )));
         }
     };
+    let (field, nlist) = match cx.mapping.model_of(&knn.field) {
+        Some(id) => {
+            let (field, nlist) = model_field(id)?;
+            check_model_query(knn)?;
+            (field, Some(nlist))
+        }
+        None => (field, None),
+    };
     let dimension = field.dimension;
     if usize::try_from(dimension).ok() != Some(knn.vector.len()) {
         // ALLOC: error path; one message.
@@ -172,7 +182,10 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
         )));
     }
     if let Some(method) = &knn.method_parameters {
-        check_method(knn, method, field.engine)?;
+        match nlist {
+            Some(nlist) => check_model_method(method, nlist)?,
+            None => check_method(knn, method, field.engine)?,
+        }
     }
     // `expand_nested_docs` is the nested form of the query: a nested field
     // searched inside the `nested` query that parents it.
@@ -326,7 +339,23 @@ pub fn run(
                     Some(f) => Some(build(f, cx)?),
                     None => None,
                 };
-                knn_top_hits(segments, &knn.field, &target, k, k, filter.as_ref())
+                // A model field's `nprobes`; 0 lets each segment probe what it calibrated.
+                let nprobes = knn
+                    .method_parameters
+                    .as_ref()
+                    .and_then(|m| m.nprobes)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|_| cx.mapping.model_of(&knn.field).is_some())
+                    .unwrap_or(0);
+                knn_top_hits_with(
+                    segments,
+                    &knn.field,
+                    &target,
+                    k,
+                    k,
+                    filter.as_ref(),
+                    nprobes,
+                )
             }
         }
         .map_err(engine)?;
@@ -344,6 +373,8 @@ pub fn run(
 
 #[cfg(test)]
 mod engine_tests;
+#[cfg(test)]
+mod model_tests;
 #[cfg(test)]
 mod options_tests;
 #[cfg(test)]
