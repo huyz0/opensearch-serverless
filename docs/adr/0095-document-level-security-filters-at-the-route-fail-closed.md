@@ -1,6 +1,6 @@
 # 0095: Document-level security filters at the route and fails closed
 
-**Status:** Proposed (needs an independent review before it is accepted)
+**Status:** Accepted after independent review, 2026-11-30 (findings folded in: the substitution bound, the placement of variables, and a docs fix)
 
 ## Context
 
@@ -10,7 +10,7 @@ Stock security enforces a role's `dls` query on every read of an index. Today a 
 
 - **Filter at the route.** For `/{index}/_search` and `/{index}/_count` the node parses the request as usual, then replaces its query with `bool{ must: [original query], filter: [allowed] }` (the caller's own `q=` parameter and search pipelines are applied first), where `allowed` is the OR of each granting permission's dls (no filter at all when any granting permission has none). Aggregations, counts, highlights and sorts then see only allowed documents, with no change to readers.
 - **Fail closed everywhere else.** Every other route, by construction: a permission with `dls` counts only under the new `Rule::Filtered`, which the two routes above use, so `_doc`, `_source`, `/_search` with no index, `_msearch`, scroll, PIT, templates, by-query writes, `_bulk` and plugin routes are `403` for an identity whose grant on the index comes only from dls permissions. An unparseable dls, an unknown variable or a filter over 64 KiB is `403`.
-- **Substitution is JSON-escaped** (`${user.name}`, `${user.roles}`; user attributes are not stored, so `${user.attrs.*}` refuses), so a value cannot change the query shape.
+- **Substitution is JSON-escaped, placed and bounded:** `${user.name}` is taken only inside a JSON string and `${user.roles}` only outside one, the result is cut off at 64 KiB as it grows, and each distinct query is made once a request. Values are JSON-escaped, so a value cannot change the query shape. Only `${user.name}` and `${user.roles}` exist; user attributes are not stored, so `${user.attrs.*}` refuses.
 - **FLS and masked fields stay unenforced** and keep granting nothing until slice 8b.
 
 ## Alternatives rejected

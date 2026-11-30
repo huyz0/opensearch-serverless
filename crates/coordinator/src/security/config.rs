@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use oss_doc::mapping::json::{Json, parse};
 
 use super::Kind;
-use super::authz::{Authz, Filter};
+use super::authz::{Authz, Filter, MAX_FILTER_BYTES};
 
 /// The built-in role a static administrator holds.
 pub const ALL_ACCESS: &str = "all_access";
@@ -300,33 +300,65 @@ fn escaped(text: &str) -> String {
 }
 
 /// `template` with `${user.name}` and `${user.roles}` replaced, each value
-/// escaped so it cannot leave its string (`${user.roles}` is a comma-
-/// separated list of quoted strings). `None` for any other variable, an
-/// unclosed one, or a result that is not JSON.
+/// escaped so it cannot leave its string. `${user.name}` is taken only inside
+/// a JSON string, and `${user.roles}` (a comma-separated list of quoted
+/// strings) only outside one, so no value can restructure the query. `None`
+/// for any other variable, an unclosed one, a variable in the wrong place, a
+/// template or result over [`MAX_FILTER_BYTES`] (checked as it grows), or a
+/// result that is not JSON.
 fn substitute(template: &str, name: &str, backend_roles: &[String]) -> Option<String> {
-    // ALLOC: one request's filter, bounded by the stored document.
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(at) = rest.find("${") {
-        let (before, open) = rest.split_at(at);
-        out.push_str(before);
-        let after = open.strip_prefix("${")?;
-        let end = after.find('}')?;
-        match &after[..end] {
-            "user.name" => out.push_str(&escaped(name)),
-            "user.roles" => {
-                let quoted: Vec<String> = backend_roles
-                    .iter()
-                    // ALLOC: one request's roles, at most the token's or the user's.
-                    .map(|r| format!("\"{}\"", escaped(r)))
-                    .collect();
-                out.push_str(&quoted.join(","));
-            }
-            _ => return None,
-        }
-        rest = after.get(end..)?.strip_prefix('}')?;
+    if template.len() > MAX_FILTER_BYTES {
+        return None;
     }
-    out.push_str(rest);
+    // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
+    let mut out = String::with_capacity(template.len());
+    let mut in_string = false;
+    let mut escaped_next = false;
+    let mut chars = template.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if c == '$' && template[at..].starts_with("${") {
+            let end = template[at..].find('}')?;
+            let variable = template.get(at.checked_add(2)?..at.checked_add(end)?)?;
+            match (variable, in_string) {
+                ("user.name", true) => out.push_str(&escaped(name)),
+                ("user.roles", false) => {
+                    for (i, role) in backend_roles.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        out.push('"');
+                        out.push_str(&escaped(role));
+                        out.push('"');
+                        if out.len() > MAX_FILTER_BYTES {
+                            return None;
+                        }
+                    }
+                }
+                _ => return None,
+            }
+            // Skip the variable's text.
+            let stop = at.checked_add(end)?;
+            while chars.peek().is_some_and(|(i, _)| *i <= stop) {
+                chars.next();
+            }
+        } else {
+            if in_string {
+                if escaped_next {
+                    escaped_next = false;
+                } else if c == '\\' {
+                    escaped_next = true;
+                } else if c == '"' {
+                    in_string = false;
+                }
+            } else if c == '"' {
+                in_string = true;
+            }
+            out.push(c);
+        }
+        if out.len() > MAX_FILTER_BYTES {
+            return None;
+        }
+    }
     parse(out.as_bytes()).ok()?;
     Some(out)
 }

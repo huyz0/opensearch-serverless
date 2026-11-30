@@ -368,6 +368,9 @@ impl Authz {
         let wanted: &[&str] = if indices.is_empty() { &all } else { indices };
         // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
         let mut agreed: Option<BTreeSet<String>> = None;
+        // Each distinct query is made once, however many indices name it.
+        // ALLOC: one request's queries, at most the roles' permissions.
+        let mut made: BTreeMap<&str, Option<String>> = BTreeMap::new();
         for index in wanted {
             let granting: Vec<&IndexPermission> = roles
                 .iter()
@@ -384,7 +387,11 @@ impl Authz {
             let mut queries = BTreeSet::new();
             if granting.iter().all(|p| p.dls.is_some()) {
                 for p in &granting {
-                    match p.dls.as_deref().and_then(substitute) {
+                    let Some(template) = p.dls.as_deref() else {
+                        return Filter::Refused;
+                    };
+                    let made = made.entry(template).or_insert_with(|| substitute(template));
+                    match made.clone() {
                         Some(q) => {
                             queries.insert(q);
                         }

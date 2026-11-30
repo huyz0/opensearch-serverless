@@ -196,3 +196,47 @@ fn an_oversized_filter_is_refused() {
         Filter::Refused
     );
 }
+
+// docs/specs/security-complete AC-42
+#[test]
+fn a_template_that_expands_past_the_bound_is_refused() {
+    let many = format!(
+        r#"{{"terms":{{"f":[{}"z"]}}}}"#,
+        "${user.roles},".repeat(5_000)
+    );
+    let backend: Vec<String> = (0..64).map(|i| format!("{i:0>200}")).collect();
+    let mut c = config("u", &[("r", &dls(&many))]);
+    let mapping = format!(r#"{{"backend_roles":["{}"]}}"#, backend[0]);
+    c.add(Kind::RolesMapping, "r", &doc(&mapping));
+    assert_eq!(
+        c.index_filter(Who::token("u", &backend), SEARCH, &["docs1"]),
+        Filter::Refused
+    );
+}
+
+// docs/specs/security-complete AC-40
+#[test]
+fn a_variable_is_only_taken_where_its_value_cannot_restructure_the_query() {
+    let backend = ["x".to_owned()];
+    for bad in [
+        r#"{"term":{"uid":${user.name}}}"#,
+        r#"{"term":{"uid":"${user.roles}"}}"#,
+    ] {
+        let mut c = config("u", &[("r", &dls(bad))]);
+        c.add(
+            Kind::RolesMapping,
+            "r",
+            &doc(r#"{"backend_roles":["x"],"users":["u"]}"#),
+        );
+        assert_eq!(
+            c.index_filter(Who::token("u", &backend), SEARCH, &["docs1"]),
+            Filter::Refused,
+            "{bad}"
+        );
+        assert_eq!(
+            c.index_filter(Who::stored("u"), SEARCH, &["docs1"]),
+            Filter::Refused,
+            "{bad}"
+        );
+    }
+}

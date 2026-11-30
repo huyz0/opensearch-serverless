@@ -18,7 +18,7 @@ Each slice is one PR with its own acceptance criteria below (added when the slic
 | 6 | OIDC (discovery document and JWKS fetched by the node, cached, bounded) ([ADR 0093](../../adr/0093-oidc-keys-come-from-a-background-fetch-never-the-request-path.md)) | this change |
 | 7a | LDAP authentication of basic credentials (a native LDAP v3 client in the node; [ADR 0094](../../adr/0094-ldap-authentication-is-a-bounded-native-bind-and-search.md)) | |
 | 7b | Client-certificate authentication (mTLS at the edge, the identity handed to the server over a channel a client cannot forge) | |
-| 8a | Document-level security on search, count and msearch; every other data route refused for dls roles (this change, spec and ADR 0095 first) | |
+| 8a | Document-level security on search and count; every other data route refused for dls roles (this change, spec and ADR 0095 first) | |
 | 8b | Field-level security and masked fields | |
 | 9 | Audit log (categories, sinks, bounded queue, no request on the request path) | |
 | 10 | Dashboards multi-tenancy (tenant selection, `securitytenant` header) | |
@@ -126,7 +126,7 @@ Cost: no store request; the filter is made from the security snapshot the route 
 - AC-39: A role with a dls permission reads through `/{index}/_search` and `/{index}/_count` only the documents its query matches, and aggregations count only those; a second role with no dls on the same index lifts the filter; two dls permissions are OR-ed. Tests: `a_dls_role_sees_only_matching_documents_through_search_and_count`, `aggregations_see_only_allowed_documents`, `a_dls_role_filters_its_reads_by_its_query`, `an_unfiltered_role_lifts_the_filter`, `two_dls_queries_are_or_ed`.
 - AC-40: `${user.name}` and `${user.roles}` are substituted JSON-escaped, so a value with a quote cannot change the query; an unknown variable (including `${user.attrs.*}`) or an unparseable dls is `403`. Tests: `a_user_name_with_a_quote_cannot_change_the_filter`, `the_roles_variable_is_a_list_of_escaped_strings`, `an_unknown_variable_or_unparseable_dls_is_refused`, `an_unparseable_dls_refuses_the_read`.
 - AC-41: Every data route not filtered by AC-39 is `403` for an identity whose grant on the index is a dls permission, and unchanged for one with an unrestricted grant; FLS and masked-field permissions still grant nothing. Tests: `a_dls_grant_is_not_a_grant_for_the_routes_that_cannot_filter`, `a_dls_identity_is_refused_the_routes_that_cannot_carry_the_filter`, `an_unrestricted_identity_is_unchanged_and_fls_still_grants_nothing`, `fls_and_masking_still_grant_nothing`, `an_index_no_role_covers_is_refused`.
-- AC-42: One request carries one filter: indices with different filters named together are refused, and a filter of more than 64 KiB is refused. Tests: `indices_with_different_filters_are_refused_together`, `an_oversized_filter_is_refused`.
+- AC-42: One request carries one filter: indices with different filters named together are refused, and a filter, or a template that expands to more than 64 KiB, is refused as it is built. A variable is taken only where its value cannot restructure the query (`${user.name}` inside a JSON string, `${user.roles}` outside one). Tests: `a_template_that_expands_past_the_bound_is_refused`, `a_variable_is_only_taken_where_its_value_cannot_restructure_the_query`, `indices_with_different_filters_are_refused_together`, `an_oversized_filter_is_refused`.
 
 ## Test plan
 
