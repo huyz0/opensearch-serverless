@@ -98,3 +98,12 @@ fn points_encode_as_lucene_sorts_them() {
     );
     assert_eq!(float_set("f", &[2.0, 1.0]).expect("set").points.len(), 2);
 }
+
+#[test]
+fn a_half_floats_packed_point_flips_its_sign_bit() {
+    // Negative values sort before positive ones: the sign bit is flipped,
+    // not set.
+    assert_eq!(short_bytes(-1), [0x7f, 0xff]);
+    assert_eq!(short_bytes(0), [0x80, 0x00]);
+    assert_eq!(short_bytes(1), [0x80, 0x01]);
+}
