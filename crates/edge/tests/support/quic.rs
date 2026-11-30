@@ -43,6 +43,16 @@ pub fn endpoint_with(
     alpn: &[&[u8]],
     keep_alive: Option<std::time::Duration>,
 ) -> quinn::Endpoint {
+    let mut e = quinn::Endpoint::client("127.0.0.1:0".parse().expect("addr")).expect("endpoint");
+    e.set_default_client_config(client_config(p, alpn, keep_alive));
+    e
+}
+
+fn client_config(
+    p: &Pair,
+    alpn: &[&[u8]],
+    keep_alive: Option<std::time::Duration>,
+) -> quinn::ClientConfig {
     let mut roots = RootCertStore::empty();
     roots.add(p.der.clone()).expect("root");
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -53,26 +63,85 @@ pub fn endpoint_with(
         .with_no_client_auth();
     c.alpn_protocols = alpn.iter().map(|a| a.to_vec()).collect();
     c.enable_early_data = true;
-    let mut e = quinn::Endpoint::client("127.0.0.1:0".parse().expect("addr")).expect("endpoint");
     let mut client = quinn::ClientConfig::new(Arc::new(
         QuicClientConfig::try_from(c).expect("quic client"),
     ));
     let mut transport = quinn::TransportConfig::default();
     transport.keep_alive_interval(keep_alive);
     client.transport_config(Arc::new(transport));
-    e.set_default_client_config(client);
+    client
+}
+
+/// A client socket that sends and never hears back: a client that does not answer a `Retry`.
+#[derive(Debug)]
+struct Deaf(Arc<dyn quinn::AsyncUdpSocket>);
+
+impl quinn::AsyncUdpSocket for Deaf {
+    fn create_io_poller(self: Arc<Self>) -> std::pin::Pin<Box<dyn quinn::UdpPoller>> {
+        Arc::clone(&self.0).create_io_poller()
+    }
+
+    fn try_send(&self, transmit: &quinn::udp::Transmit) -> std::io::Result<()> {
+        self.0.try_send(transmit)
+    }
+
+    fn poll_recv(
+        &self,
+        _cx: &mut std::task::Context<'_>,
+        _bufs: &mut [std::io::IoSliceMut<'_>],
+        _meta: &mut [quinn::udp::RecvMeta],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::task::Poll::Pending
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.0.local_addr()
+    }
+
+    fn may_fragment(&self) -> bool {
+        self.0.may_fragment()
+    }
+}
+
+/// A client endpoint whose every datagram from the server is dropped, so it never answers a `Retry`.
+pub fn deaf_endpoint(p: &Pair, alpn: &[&[u8]]) -> quinn::Endpoint {
+    let runtime: Arc<dyn quinn::Runtime> = Arc::new(quinn::TokioRuntime);
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("socket");
+    let inner = runtime.wrap_udp_socket(socket).expect("wrapped");
+    let mut e = quinn::Endpoint::new_with_abstract_socket(
+        quinn::EndpointConfig::default(),
+        None,
+        Arc::new(Deaf(inner)),
+        runtime,
+    )
+    .expect("endpoint");
+    e.set_default_client_config(client_config(p, alpn, None));
     e
 }
 
 pub type Send = h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>;
 
-/// An HTTP/3 connection to `addr`; the driver runs in the background.
-pub async fn connect(endpoint: &quinn::Endpoint, addr: SocketAddr) -> (quinn::Connection, Send) {
-    let conn = endpoint
+/// A QUIC connection to `addr`. A handshake whose first packets were lost on a loaded
+/// runner is tried again, as a client does, instead of waiting out the whole
+/// connect timeout; a refusal or any other error fails at once.
+async fn established(endpoint: &quinn::Endpoint, addr: SocketAddr) -> quinn::Connection {
+    for _ in 0..3 {
+        let connecting = endpoint.connect(addr, "localhost").expect("connecting");
+        match tokio::time::timeout(std::time::Duration::from_secs(8), connecting).await {
+            Ok(connected) => return connected.expect("connected"),
+            Err(_) => continue,
+        }
+    }
+    endpoint
         .connect(addr, "localhost")
         .expect("connecting")
         .await
-        .expect("connected");
+        .expect("connected")
+}
+
+/// An HTTP/3 connection to `addr`; the driver runs in the background.
+pub async fn connect(endpoint: &quinn::Endpoint, addr: SocketAddr) -> (quinn::Connection, Send) {
+    let conn = established(endpoint, addr).await;
     let (mut driver, send) = h3::client::new(h3_quinn::Connection::new(conn.clone()))
         .await
         .expect("h3");

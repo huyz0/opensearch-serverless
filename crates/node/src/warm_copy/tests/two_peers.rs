@@ -110,8 +110,11 @@ impl Peer for Listing {
 }
 
 /// Opening a shard takes a while, as reading its commit from the store does;
-/// it counts how many are open at once.
+/// it counts how many are open at once, and the first ones wait (bounded) until
+/// `want` are open together, so a loaded machine that starts its threads late
+/// still shows the overlap the setting allows.
 struct Opening {
+    want: usize,
     now: std::sync::atomic::AtomicUsize,
     most: std::sync::atomic::AtomicUsize,
     opened: std::sync::atomic::AtomicUsize,
@@ -123,6 +126,10 @@ impl Shards for Opening {
         use std::sync::atomic::Ordering::SeqCst;
         let now = self.now.fetch_add(1, SeqCst).saturating_add(1);
         self.most.fetch_max(now, SeqCst);
+        let waiting = Instant::now();
+        while self.most.load(SeqCst) < self.want && waiting.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         std::thread::sleep(Duration::from_millis(40));
         self.now.fetch_sub(1, SeqCst);
         self.opened.fetch_add(1, SeqCst);
@@ -139,6 +146,7 @@ fn the_peers_shards_are_opened_side_by_side_and_each_once() {
     let peer = rig(a.path());
     let joiner = cache(b.path());
     let shards = Opening {
+        want: 2,
         now: 0.into(),
         most: 0.into(),
         opened: 0.into(),
@@ -180,6 +188,7 @@ fn the_shards_opened_at_once_are_what_the_setting_says() {
     let joiner = cache(b.path());
     for parallel in [1_usize, 2, 4] {
         let shards = Opening {
+            want: parallel,
             now: 0.into(),
             most: 0.into(),
             opened: 0.into(),

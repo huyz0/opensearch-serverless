@@ -9,9 +9,13 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use oss_coordinator::indices::admin::check_name;
-use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan};
+use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan_with};
 use oss_meta::{MetaError, Target};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
+
+use oss_ext::pin::{Pin, ResolvedLimits};
+use oss_rest::Exception;
+use oss_writer::mapping::{Mapping, ParseOptions};
 
 use super::{IndexService, refusal};
 use crate::route_util::{read_body, refuse};
@@ -50,7 +54,7 @@ const PUT_PARAMS: &[&str] = &[
 /// The acknowledgement of an update.
 const ACKNOWLEDGED: &[u8] = br#"{"acknowledged":true}"#;
 
-fn not_found(index: &str) -> RestError {
+pub(super) fn not_found(index: &str) -> RestError {
     refuse(
         404,
         "index_not_found",
@@ -62,7 +66,11 @@ fn not_found(index: &str) -> RestError {
 impl IndexService {
     /// What `name`'s register holds, with a name no index may have (a list,
     /// a wildcard) as an absent one: not an index, not a failure.
-    fn held<'b>(&self, name: &str, buf: &'b mut [u8]) -> Result<(u64, Target<'b>), RestError> {
+    pub(super) fn held<'b>(
+        &self,
+        name: &str,
+        buf: &'b mut [u8],
+    ) -> Result<(u64, Target<'b>), RestError> {
         match self.descriptors.resolve(name, buf) {
             Ok(held) => Ok((held.generation, held.target)),
             Err(MetaError::InvalidName(_)) => Ok((0, Target::Absent)),
@@ -132,7 +140,12 @@ impl IndexService {
             let Target::Index(record) = target else {
                 return Err(not_found(index));
             };
-            let merged = match plan(record.mapping.as_deref(), Some(body)).map_err(refusal)? {
+            let options = ParseOptions {
+                geo: self.geo,
+                ..ParseOptions::default()
+            };
+            let planned = plan_with(record.mapping.as_deref(), Some(body), options);
+            let merged = match planned.map_err(refusal)? {
                 MappingPlan::Unchanged => return Ok(()),
                 MappingPlan::Replace(text) => text,
             };
@@ -188,7 +201,64 @@ pub(super) fn routes(router: Router, service: &Arc<IndexService>) -> Result<Rout
             )?;
         }
     }
-    Ok(router)
+    super::mapping_field::routes(router, service)
+}
+
+impl IndexService {
+    /// Parses the mapping of a create as the node indexes, and returns it as
+    /// `MapperService` keeps it, parameters in its order.
+    pub(super) fn create_mapping(
+        &self,
+        text: &str,
+        pins: &[(Pin, ResolvedLimits)],
+    ) -> Result<String, RestError> {
+        // `index.knn` cannot be given at create yet, so the node setting stands for it.
+        let options = ParseOptions {
+            knn: self.knn.then_some(true),
+            knn_models: false,
+            nested: self.nested,
+            geo: self.geo,
+        };
+        let parsed = if pins.is_empty() {
+            Mapping::parse_with(text.as_bytes(), options)
+        } else {
+            Mapping::parse_pinned(text.as_bytes(), options)
+        }
+        .map_err(|e| {
+            if e.is_unsupported() {
+                return refuse(400, "mapper_parsing_exception", e.reason);
+            }
+            // A mapping the parse refused is already `Failed to parse mapping [_doc]`.
+            RestError::exception(400, mapping_failure(&e))
+        })?;
+        if let Some(name) = parsed
+            .ext_analyzer_names()
+            .into_iter()
+            .find(|n| !pins.iter().any(|(p, _)| &p.name == n))
+        {
+            return Err(refuse(
+                400,
+                "mapper_parsing_exception",
+                // ALLOC: error path; one message.
+                format!("analyzer [{name}] has not been configured in mappings"),
+            ));
+        }
+        Ok(parsed.to_json())
+    }
+}
+
+/// A mapping refusal as its exception chain.
+fn mapping_failure(e: &oss_doc::mapping::MappingError) -> Exception {
+    // ALLOC: error path; the refusal's message.
+    let mut out = if e.ty == oss_doc::mapping::JAVA_PARSE {
+        Exception::new("parse_exception", e.reason.clone()).plain()
+    } else {
+        Exception::new(e.ty, e.reason.clone())
+    };
+    if let Some(cause) = &e.caused_by {
+        out = out.caused_by(mapping_failure(cause));
+    }
+    out
 }
 
 #[cfg(test)]

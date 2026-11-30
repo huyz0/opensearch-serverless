@@ -50,6 +50,8 @@ pub struct SecurityService {
     cost: u32,
     state: Option<Arc<SecurityState>>,
     jwt: Option<oss_coordinator::security::Rules>,
+    openid: Option<(oss_coordinator::security::Rules, String)>,
+    ldap: Option<crate::security_ldap::LdapSettings>,
 }
 
 impl SecurityService {
@@ -79,6 +81,8 @@ impl SecurityService {
             cost,
             state: None,
             jwt: None,
+            openid: None,
+            ldap: None,
         })
     }
 
@@ -112,8 +116,39 @@ impl SecurityService {
         self
     }
 
-    pub(super) fn jwt_rules(&self) -> Option<&oss_coordinator::security::Rules> {
-        self.jwt.as_ref()
+    /// Lists the OpenID Connect domain with `rules` and the discovery `url` in `securityconfig`.
+    #[must_use]
+    pub fn with_openid(mut self, rules: oss_coordinator::security::Rules, url: String) -> Self {
+        self.openid = Some((rules, url));
+        self
+    }
+
+    /// Lists the LDAP domain of `settings` in `securityconfig`, its password redacted.
+    #[must_use]
+    pub fn with_ldap(mut self, settings: crate::security_ldap::LdapSettings) -> Self {
+        self.ldap = Some(settings);
+        self
+    }
+
+    /// The `securityconfig` answer for the domains this node has.
+    pub(super) fn securityconfig(&self) -> String {
+        let config = match &self.openid {
+            Some((rules, url)) => oss_coordinator::security::securityconfig_openid(rules, url),
+            None => oss_coordinator::security::securityconfig(self.jwt.as_ref()),
+        };
+        let Some(l) = &self.ldap else { return config };
+        let host = format!("{}:{}", l.address.host, l.address.port);
+        oss_coordinator::security::securityconfig_ldap(
+            &config,
+            &oss_coordinator::security::LdapView {
+                host: &host,
+                tls: l.address.tls,
+                bind_dn: l.bind_dn.as_deref(),
+                user_base: &l.user_base,
+                user_search: &l.user_search,
+                username_attribute: &l.username_attribute,
+            },
+        )
     }
 
     pub(super) fn changed(&self) {

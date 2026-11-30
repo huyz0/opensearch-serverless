@@ -128,3 +128,46 @@ fn bad_centres_are_refused() {
     assert!(reason(r#""distance":"1km","loc":{"lat":"x","lon":2}"#).contains("x"));
     assert!(reason(r#""distance":"1km","loc":{"lat":true,"lon":2}"#).contains("true"));
 }
+
+#[test]
+fn a_null_is_no_value_and_a_bad_point_is_the_exception_geoutils_throws() {
+    // A null distance is no distance, and a null centre is no field.
+    assert_eq!(
+        reason(r#""distance":null,"loc":[0,0]"#),
+        "geo_distance requires 'distance' to be specified"
+    );
+    assert_eq!(
+        reason(r#""distance":"1km","loc":null"#),
+        "fieldName must not be null or empty"
+    );
+    // A geohash that does not decode is a `parse_exception` caused by the
+    // `IllegalArgumentException`; a z value prints as a Java double.
+    let f = failure(r#"{"geo_distance":{"distance":"1km","loc":"nowhere"}}"#);
+    assert_eq!((f.kind, f.opensearch), ("parse_exception", true));
+    let cause = f.cause.expect("caused");
+    assert_eq!(cause.kind, "illegal_argument_exception");
+    assert_eq!(cause.reason, "unsupported symbol [o] in geohash [nowhere]");
+    assert_eq!(
+        reason(r#""distance":"1km","loc":[1,2,3]"#),
+        "Exception parsing coordinates: found Z value [3.0] but [ignore_z_value] parameter is [false]"
+    );
+}
+
+#[test]
+fn the_shard_failures_name_what_stock_names() {
+    use super::geo_distance::{engine_refusal, shard_failure, validation_failure};
+    // A `QueryShardException` is an `OpenSearchException`, so the shard reports it as it is.
+    assert!(shard_failure("x").opensearch);
+    let f = validation_failure(&["[geo_distance] center point latitude is invalid: 91.0".into()]);
+    assert_eq!(f.reason, "couldn't validate latitude/ longitude values");
+    let cause = f.cause.expect("caused");
+    assert_eq!(cause.kind, "query_validation_exception");
+    assert_eq!(
+        cause.reason,
+        "Validation Failed: 1: [geo_distance] center point latitude is invalid: 91.0;"
+    );
+    // The engine's own prefix is not part of Java's message.
+    let r = engine_refusal(&"document query: radiusMeters: 'NaN' is invalid");
+    assert_eq!(r.reason, "radiusMeters: 'NaN' is invalid");
+    assert_eq!(engine_refusal(&"other").reason, "other");
+}

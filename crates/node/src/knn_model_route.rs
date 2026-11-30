@@ -13,18 +13,26 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_format::DocKind;
-use oss_meta::{DocSet, MetaError};
+use oss_meta::{DescriptorStore, DocSet, MetaError};
+
+use crate::knn_model_query::{Order, Query, hit, sort_of, source_excludes};
+use crate::knn_model_refs::ModelRefs;
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use serde_json::{Value, json};
 
 use crate::route_util::{read_body, refuse};
 
-/// The plugin's model index, shown as every hit's `_index`.
-const INDEX: &str = ".opensearch-knn-models";
 /// The most hits a search page returns.
 const MAX_PAGE: usize = 100;
 /// The query parameters a model request accepts.
-const PARAMS: &[&str] = &["from", "size", "master_timeout", "timeout", "filter_path"];
+const PARAMS: &[&str] = &[
+    "from",
+    "size",
+    "master_timeout",
+    "timeout",
+    "filter_path",
+    "_source_excludes",
+];
 
 fn bad(reason: impl Into<String>) -> RestError {
     refuse(400, "illegal_argument_exception", reason)
@@ -52,6 +60,7 @@ pub struct KnnModelService {
     store: Arc<dyn BlobStore>,
     base: String,
     buffer_bytes: usize,
+    refs: Option<(Arc<ModelRefs>, DescriptorStore)>,
 }
 
 impl KnnModelService {
@@ -63,7 +72,52 @@ impl KnnModelService {
             // ALLOC: one copy of the base, once.
             base: base.to_owned(),
             buffer_bytes,
+            refs: None,
         }
+    }
+
+    /// Refuses a delete of a model an index in `descriptors` still names,
+    /// as `refs` records.
+    #[must_use]
+    pub fn with_refs(mut self, refs: Arc<ModelRefs>, descriptors: DescriptorStore) -> Self {
+        self.refs = Some((refs, descriptors));
+        self
+    }
+
+    /// The indices that still exist among those naming `id`, after the
+    /// references to ones that do not are pruned; empty when nothing
+    /// names it. When the model is free it stays marked as being deleted, until
+    /// the delete ends.
+    fn users(&self, id: &str) -> Result<Vec<String>, RestError> {
+        let Some((refs, descriptors)) = &self.refs else {
+            return Ok(Vec::new());
+        };
+        let mut live = Vec::new();
+        for name in refs.begin_delete(id)? {
+            // ALLOC: one record buffer an index named, buffer_bytes.
+            let mut buf = vec![0u8; self.buffer_bytes];
+            match descriptors.get(&name, &mut buf) {
+                // A reference stays only while the index still maps the model:
+                // a deleted index, or one made again under the name without
+                // it, left the reference stale.
+                Ok(Some(record))
+                    if record.mapping.as_deref().is_some_and(|m| {
+                        crate::knn_model_refs::model_ids(m).iter().any(|n| n == id)
+                    }) =>
+                {
+                    live.push(name);
+                }
+                Ok(_) => refs.remove(id, &name),
+                Err(e) => {
+                    refs.end_delete(id);
+                    return Err(refuse(500, "knn_model_store_failure", e.to_string()));
+                }
+            }
+        }
+        if !live.is_empty() {
+            refs.end_delete(id);
+        }
+        Ok(live)
     }
 
     fn set(&self) -> Result<DocSet, RestError> {
@@ -96,8 +150,14 @@ impl KnnModelService {
         doc: &mut [u8],
     ) -> Result<Option<Value>, RestError> {
         match self.set()?.get(id, marker, doc) {
-            Ok(Some(n)) => serde_json::from_slice(doc.get(..n).unwrap_or_default())
-                .map(Some)
+            Ok(Some(n)) => serde_json::from_slice::<Value>(doc.get(..n).unwrap_or_default())
+                .map(|mut model| {
+                    crate::knn_model_doc::read_stale_as_failed(
+                        &mut model,
+                        crate::clock::now_millis(),
+                    );
+                    Some(model)
+                })
                 .map_err(|_| {
                     refuse(
                         500,
@@ -134,6 +194,74 @@ impl KnnModelService {
         }
     }
 
+    /// What a request holds for a marker.
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.buffer_bytes
+    }
+
+    /// The key of the object holding model `id`'s blob written by `run`.
+    fn blob_key(&self, id: &str, run: &str) -> String {
+        // ALLOC: one key, the length of its parts.
+        [
+            self.base.as_str(),
+            DocKind::KnnModels.dir(),
+            "blobs/",
+            id,
+            "/",
+            run,
+        ]
+        .concat()
+    }
+
+    /// Writes `bytes` as the object of model `id`'s `run`.
+    pub(crate) fn put_blob(&self, id: &str, run: &str, bytes: &[u8]) -> Result<(), RestError> {
+        // ALLOC: one transfer buffer a write, buffer_bytes.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        self.store
+            .put(
+                &self.blob_key(id, run),
+                &mut oss_blob::SliceSource::new(bytes),
+                &mut buf,
+            )
+            .map_err(|e| refuse(500, "knn_model_store_failure", e.to_string()))
+    }
+
+    /// Reads the object of model `id`'s `run`, which is `len` bytes.
+    pub(crate) fn get_blob(&self, id: &str, run: &str, len: usize) -> Result<Vec<u8>, RestError> {
+        // ALLOC: the blob, len bytes, reserved by the caller.
+        let mut out = Vec::with_capacity(len);
+        // ALLOC: one transfer buffer a read, buffer_bytes.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        self.store
+            .get(
+                &self.blob_key(id, run),
+                oss_blob::ByteRange::Full,
+                &mut buf,
+                &mut |chunk: &[u8]| {
+                    out.extend_from_slice(chunk);
+                    Ok(())
+                },
+            )
+            .map_err(|e| refuse(500, "knn_model_store_failure", e.to_string()))?;
+        Ok(out)
+    }
+
+    /// The stored model `id` as its document, without the staleness reading
+    /// of a request; the caller reserves the buffers it allocates.
+    pub(crate) fn model_doc(&self, id: &str) -> Result<Option<Value>, RestError> {
+        // ALLOC: one marker buffer, buffer_bytes.
+        let mut marker = vec![0u8; self.buffer_bytes];
+        // ALLOC: one document buffer, the kind's bound.
+        let mut doc = vec![0u8; DocKind::KnnModels.max_doc_bytes()];
+        self.stored(id, &mut marker, &mut doc)
+    }
+
+    /// Deletes the object of model `id`'s `run`; a failure leaves an orphan
+    /// that no document names, never a wrong answer.
+    pub(crate) fn delete_blob(&self, id: &str, run: &str) {
+        let _ = self.store.delete(&self.blob_key(id, run));
+    }
+
     /// `GET /_plugins/_knn/models/{id}`.
     fn get(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let id = Self::id_of(req)?;
@@ -158,20 +286,37 @@ impl KnnModelService {
                 "Cannot delete model \"{id}\". Model is still in training"
             )));
         }
-        if !self
-            .set()?
-            .delete(&id, &mut marker)
-            .map_err(|e| failed(&e))?
-        {
+        let object_run = crate::knn_model_doc::object_run(&model).map(str::to_owned);
+        let users = self.users(&id)?;
+        if !users.is_empty() {
+            return Err(refuse(
+                409,
+                "delete_model_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "Cannot delete model [{id}].  Model is in use by the following indices [{}], which must be deleted first.",
+                    users.join(", ")
+                ),
+            ));
+        }
+        let deleted = self.set()?.delete(&id, &mut marker);
+        if let Some((refs, _)) = &self.refs {
+            refs.end_delete(&id);
+        }
+        if !deleted.map_err(|e| failed(&e))? {
             return Err(not_found(&id));
+        }
+        if let Some(run) = object_run {
+            self.delete_blob(&id, &run);
         }
         let body = json!({"model_id": id, "result": "deleted"});
         resp.send(200, JSON, body.to_string().as_bytes())
     }
 
     /// `GET|POST /_plugins/_knn/models/_search`: a page of models in id
-    /// order, chosen by `match_all` or `ids` (a query on any other field
-    /// would read every model).
+    /// order (or reverse id order), chosen by `match_all`, `ids` or a `term`
+    /// on `state`. `model_blob` is left out of every hit; a `term` reads
+    /// every model of the set, at most the set's bound.
     fn search(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let raw = read_body(
             req,
@@ -196,54 +341,61 @@ impl KnnModelService {
             }
         };
         let (from, size) = (number("from", 0)?, number("size", 10)?.min(MAX_PAGE));
-        let wanted = wanted_ids(body.get("query"))?;
+        let query = Query::of(body.get("query"))?;
+        let sort = sort_of(body.get("sort"))?;
+        let excludes = source_excludes(
+            req.param("_source_excludes").as_deref(),
+            body.get("_source"),
+        );
         let mut marker = self.marker(req)?;
         let mut names = self.set()?.names(&mut marker).map_err(|e| failed(&e))?;
-        if let Some(ids) = &wanted {
+        if let Query::Ids(ids) = &query {
             names.retain(|n| ids.contains(n));
         }
+        if sort == Some(Order::Desc) {
+            names.reverse();
+        }
         let mut doc = Self::doc_buffer(req)?;
+        let mut total = names.len();
         // ALLOC: one entry per hit, at most the page size, 100.
         let mut hits = Vec::new();
-        for name in names.iter().skip(from).take(size) {
-            if let Some(model) = self.stored(name, &mut marker, &mut doc)? {
-                hits.push(json!({
-                    "_index": INDEX, "_id": name, "_score": 1.0, "_source": model,
-                }));
+        let mut matched = 0usize;
+        // Only a term reads models it does not show; the others read the page.
+        let skipped = if matches!(query, Query::State(_)) {
+            0
+        } else {
+            from
+        };
+        for name in names.iter().skip(skipped) {
+            let seen = matched.saturating_add(skipped);
+            let wanted_page = seen >= from && hits.len() < size;
+            if !wanted_page && !matches!(query, Query::State(_)) {
+                break;
             }
+            let Some(model) = self.stored(name, &mut marker, &mut doc)? else {
+                continue;
+            };
+            if let Query::State(state) = &query
+                && model["state"] != state.as_str()
+            {
+                continue;
+            }
+            matched = matched.saturating_add(1);
+            if wanted_page {
+                hits.push(hit(name, model, sort.is_some(), &excludes));
+            }
+        }
+        if matches!(query, Query::State(_)) {
+            total = matched;
         }
         let out = json!({
             "took": 0, "timed_out": false,
             "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
-            "hits": {"total": {"value": names.len(), "relation": "eq"}, "max_score": 1.0, "hits": hits},
+            "hits": {"total": {"value": total, "relation": "eq"},
+                     "max_score": if sort.is_some() { Value::Null } else { json!(1.0) },
+                     "hits": hits},
         });
         resp.send(200, JSON, out.to_string().as_bytes())
-    }
-}
-
-/// The ids a search names: `None` for `match_all` or no query.
-fn wanted_ids(query: Option<&Value>) -> Result<Option<Vec<String>>, RestError> {
-    let Some(query) = query else { return Ok(None) };
-    let one = query
-        .as_object()
-        .filter(|m| m.len() == 1)
-        .ok_or_else(|| bad("a query must be one object with one query type"))?;
-    match one.iter().next() {
-        Some((kind, _)) if kind == "match_all" => Ok(None),
-        Some((kind, body)) if kind == "ids" => Ok(Some(
-            body.get("values")
-                .and_then(Value::as_array)
-                .map(|v| {
-                    v.iter()
-                        .filter_map(|x| x.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default(),
-        )),
-        Some((kind, _)) => Err(bad(format!(
-            "query [{kind}] is not served: it would read every model, so only match_all and ids are"
-        ))),
-        None => Err(bad("empty query")),
     }
 }
 

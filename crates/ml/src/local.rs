@@ -5,7 +5,9 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 
+use lucene_ml::sparse_encoding::SparseEncodingModel;
 use lucene_ml::text_embedding::{Config, Pooling, TextEmbeddingModel};
+use lucene_ml::text_similarity::TextSimilarityModel;
 
 pub use lucene_ml::text_embedding::Tensor;
 
@@ -58,18 +60,13 @@ impl Embedding {
     }
 }
 
-/// Loads the model in the zip at `file`, extracting its weights into `work` for the
-/// runtime to read and removing them once it has.
-///
-/// # Errors
-///
-/// The file is not a zip with a `.onnx` model and a `tokenizer.json`, or the runtime
-/// will not load them.
-pub fn load_embedding(
+/// Opens the model zip at `file`, extracts its weights into `work` for `load` to read, and
+/// removes them again whatever `load` did.
+fn with_model<T>(
     file: &Path,
     work: &Path,
-    config: &EmbeddingConfig,
-) -> Result<Embedding, String> {
+    load: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
+) -> Result<T, String> {
     let mut zip = zip::ZipArchive::new(File::open(file).map_err(|e| e.to_string())?)
         .map_err(|e| format!("the model file is not a zip: {e}"))?;
     let names: Vec<String> = zip
@@ -89,12 +86,101 @@ pub fn load_embedding(
         MAX_TOKENIZER_BYTES,
     )?;
     let weights = work.join("model.onnx");
-    let loaded = extract(&mut zip, &onnx, &weights).and_then(|()| {
-        TextEmbeddingModel::load(&weights, &tokenizer_json, &config.0).map_err(|e| e.to_string())
-    });
+    let loaded = extract(&mut zip, &onnx, &weights).and_then(|()| load(&weights, &tokenizer_json));
     // The runtime has read the file by now, or failed to; either way it is not kept.
     std::fs::remove_file(&weights).ok();
-    loaded.map(Embedding)
+    loaded
+}
+
+/// Loads the text-embedding model in the zip at `file`.
+///
+/// # Errors
+///
+/// The file is not a zip with a `.onnx` model and a `tokenizer.json`, or the runtime
+/// will not load them.
+pub fn load_embedding(
+    file: &Path,
+    work: &Path,
+    config: &EmbeddingConfig,
+) -> Result<Embedding, String> {
+    with_model(file, work, |weights, tokenizer| {
+        TextEmbeddingModel::load(weights, tokenizer, &config.0).map_err(|e| e.to_string())
+    })
+    .map(Embedding)
+}
+
+/// A loaded sparse-encoding model.
+pub struct Sparse(SparseEncodingModel);
+
+/// One output's sparse vector: its name in the model and its weights by key.
+pub struct SparseVector {
+    /// The output's name in the model graph.
+    pub name: String,
+    /// The weights, keyed by token, or by token id when asked.
+    pub weights: Vec<(String, f32)>,
+}
+
+impl Sparse {
+    /// The sparse vector of `text`, keyed by token id when `by_id`, else by token.
+    ///
+    /// # Errors
+    ///
+    /// The runtime failed on the text.
+    pub fn encode(&self, text: &str, by_id: bool) -> Result<Vec<SparseVector>, String> {
+        let outputs = self.0.encode(text, by_id).map_err(|e| e.to_string())?;
+        Ok(outputs
+            .into_iter()
+            .map(|o| SparseVector {
+                name: o.name,
+                weights: o
+                    .weights
+                    .into_iter()
+                    .map(|w| {
+                        let key = if by_id { w.id.to_string() } else { w.token };
+                        (key, w.weight)
+                    })
+                    .collect(),
+            })
+            .collect())
+    }
+}
+
+/// Loads the sparse-encoding model in the zip at `file`.
+///
+/// # Errors
+///
+/// As [`load_embedding`].
+pub fn load_sparse(file: &Path, work: &Path) -> Result<Sparse, String> {
+    with_model(file, work, |weights, tokenizer| {
+        SparseEncodingModel::load(weights, tokenizer).map_err(|e| e.to_string())
+    })
+    .map(Sparse)
+}
+
+/// A loaded cross-encoder.
+pub struct Similarity(TextSimilarityModel);
+
+impl Similarity {
+    /// The model's outputs for `query` against `doc`.
+    ///
+    /// # Errors
+    ///
+    /// The runtime failed on the pair.
+    pub fn score(&self, query: &str, doc: &str) -> Result<Vec<Tensor>, String> {
+        self.0.score(query, doc).map_err(|e| e.to_string())
+    }
+}
+
+/// Loads the cross-encoder in the zip at `file`.
+///
+/// # Errors
+///
+/// As [`load_embedding`].
+pub fn load_similarity(file: &Path, work: &Path) -> Result<Similarity, String> {
+    with_model(file, work, |weights, tokenizer| {
+        TextSimilarityModel::load(weights, tokenizer).map_err(|e| e.to_string())
+    })
+    .map(Similarity)
 }
 
 /// Reads `from` to its end in chunks, refusing one longer than `max` bytes.

@@ -43,6 +43,19 @@ struct Passed {
     hash: String,
 }
 
+/// A directory user's login that passed, and when.
+struct Directed {
+    identity: Arc<Identity>,
+    at: u64,
+}
+
+/// The directory logins that run at once, a pool of their own: a slow
+/// directory must not take the slots stored users' checks run in.
+const DIRECTORY_SLOTS: usize = 4;
+
+/// How long a directory login is trusted, in milliseconds.
+const DIRECTORY_TTL_MILLIS: u64 = 60_000;
+
 /// Checks credentials against a [`SecurityState`].
 pub struct Authenticator {
     state: Arc<SecurityState>,
@@ -57,6 +70,9 @@ pub struct Authenticator {
     capacity: usize,
     clock: Clock,
     jwt: Option<Jwt>,
+    directory: Option<crate::security_ldap::Ldap>,
+    directory_running: AtomicUsize,
+    directory_passed: Mutex<HashMap<(String, u64), Directed>>,
     /// Failed tokens in the current window: one shared bucket, so forged
     /// subjects grow nothing.
     token_failures: Mutex<(u64, u32)>,
@@ -99,6 +115,9 @@ impl Authenticator {
             capacity: MAX_CACHED,
             clock,
             jwt: None,
+            directory: None,
+            directory_running: AtomicUsize::new(0),
+            directory_passed: Mutex::new(HashMap::new()),
             token_failures: Mutex::new((0, 0)),
         }
     }
@@ -108,17 +127,24 @@ impl Authenticator {
         self.jwt.is_some()
     }
 
-    /// Accepts the tokens of `settings`' domain, if there is one.
+    /// Accepts the tokens of `settings`' domain, if there is one. A provider's
+    /// keys are fetched by a task this starts.
     #[must_use]
     pub fn with_domain(self, settings: Option<&crate::security_setting::JwtSettings>) -> Self {
         match settings {
             None => self,
-            Some(s) => self.with_jwt(Jwt::new(
-                s.key.clone(),
-                s.rules.clone(),
-                Arc::new(crate::security_jwt::wall_secs),
-            )),
+            Some(s) => {
+                let now: crate::security_jwt::WallClock = Arc::new(crate::security_jwt::wall_secs);
+                self.with_jwt(domain(s, &crate::security_fetch::http_fetch(), &now, true))
+            }
         }
+    }
+
+    /// Checks basic credentials of names that are not stored users against `directory`.
+    #[must_use]
+    pub fn with_directory(mut self, directory: crate::security_ldap::Ldap) -> Self {
+        self.directory = Some(directory);
+        self
     }
 
     /// Accepts tokens signed with the domain's key.
@@ -270,8 +296,81 @@ impl Authenticator {
             .map(|(_, token)| token.trim());
         match bearer {
             Some(token) => self.admit_token(token),
-            None => self.admit(header).map(Identity::stored),
+            None => self.admit_basic(header),
         }
+    }
+
+    /// Admits `header`'s basic user: a stored one against the stored set, any
+    /// other against the directory when there is one.
+    fn admit_basic(&self, header: Option<&str>) -> Result<Arc<Identity>, Refusal> {
+        let (user, password) = header.and_then(basic).ok_or(Refusal::Unauthorized)?;
+        if let Some(directory) = &self.directory {
+            let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
+            if config.user(&user).is_none() && !config.is_admin(user.as_str()) {
+                return self.admit_directory(directory, &config, &user, &password);
+            }
+        }
+        self.authenticate(&user, &password).map(Identity::stored)
+    }
+
+    /// Admits `user` if the directory vouches for the password. An empty
+    /// password never reaches the directory, a pass is remembered for a
+    /// minute by name and keyed hash, and a failure counts toward the throttle.
+    fn admit_directory(
+        &self,
+        directory: &crate::security_ldap::Ldap,
+        config: &oss_coordinator::security::Config,
+        user: &str,
+        password: &str,
+    ) -> Result<Arc<Identity>, Refusal> {
+        let now = (self.clock)();
+        if self.throttled(user, now) {
+            return Err(Refusal::Throttled);
+        }
+        if password.is_empty() {
+            self.failed(user, now);
+            return Err(Refusal::Unauthorized);
+        }
+        let key = (user.to_owned(), self.keys.hash_one(password));
+        {
+            let mut passed = lock(&self.directory_passed);
+            match passed.get(&key) {
+                Some(p) if now.saturating_sub(p.at) < DIRECTORY_TTL_MILLIS => {
+                    return Ok(Arc::clone(&p.identity));
+                }
+                Some(_) => {
+                    passed.remove(&key);
+                }
+                None => {}
+            }
+        }
+        let before = self.directory_running.fetch_add(1, Ordering::SeqCst);
+        let slot = Slot(&self.directory_running);
+        if before >= DIRECTORY_SLOTS {
+            return Err(Refusal::Throttled);
+        }
+        let login = directory.login(user, password);
+        drop(slot);
+        // A name that a stored user holds is never claimed by the directory.
+        let Some(login) =
+            login.filter(|l| config.user(&l.name).is_none() && !config.is_admin(l.name.as_str()))
+        else {
+            self.failed(user, now);
+            return Err(Refusal::Unauthorized);
+        };
+        let identity = Identity::token(Arc::from(login.name), login.roles);
+        let mut passed = lock(&self.directory_passed);
+        if passed.len() >= self.capacity {
+            passed.clear();
+        }
+        passed.insert(
+            key,
+            Directed {
+                identity: Arc::clone(&identity),
+                at: now,
+            },
+        );
+        Ok(identity)
     }
 
     /// Admits `header`'s user or says why not.
@@ -314,6 +413,32 @@ impl Guard for AuthGuard {
                 body: "The security configuration is unavailable".to_owned(),
                 challenge: None,
             }),
+        }
+    }
+}
+
+/// The domain `settings` describe. With `start`, a provider's keys are
+/// fetched by a task that starts now.
+pub fn domain(
+    settings: &crate::security_setting::JwtSettings,
+    fetch: &crate::security_fetch::Fetch,
+    now: &crate::security_jwt::WallClock,
+    start: bool,
+) -> Jwt {
+    use crate::security_setting::Keys;
+    match &settings.keys {
+        Keys::Fixed(key) => Jwt::new(key.clone(), settings.rules.clone(), Arc::clone(now)),
+        Keys::Discovered(discovery) => {
+            let live = crate::security_oidc::Live::new(
+                discovery.clone(),
+                settings.rules.clone(),
+                Arc::clone(fetch),
+                Arc::clone(now),
+            );
+            if start {
+                live.spawn();
+            }
+            Jwt::live(live, Arc::clone(now))
         }
     }
 }

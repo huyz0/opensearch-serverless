@@ -39,8 +39,9 @@ fn root() -> PathBuf {
 }
 
 /// The node as OpenSearch's clients see it: its create-index answer also
-/// names the shard count, which stock OpenSearch's does not
-/// (docs/compatibility.md, "Differs"), so the replay compares the rest. With
+/// names the shard count, and its delete answer the index, which stock
+/// OpenSearch's do not (docs/compatibility.md, "Differs"), so the replay
+/// compares the rest. With
 /// its last field set, the hits of an unsorted search that returns every
 /// match are listed by `_id` (see `geo::by_id`).
 struct Shell(HttpTarget, Option<String>, bool);
@@ -65,6 +66,12 @@ impl Target for Shell {
             && response.status == 200;
         if create && let Some(object) = response.body.as_mut().and_then(|b| b.as_object_mut()) {
             object.remove("shards");
+        }
+        let delete = request.method.as_str() == "DELETE"
+            && request.path.matches('/').count() == 1
+            && response.status == 200;
+        if delete && let Some(object) = response.body.as_mut().and_then(|b| b.as_object_mut()) {
+            object.remove("index");
         }
         if self.2 && request.path.ends_with("/_search") {
             geo::by_id(request, &mut response);
@@ -176,7 +183,7 @@ fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bo
     let store = Arc::new(Emulator::new(1 << 28, 9));
     let budget = MemoryBudget::new(
         &BudgetConfig::new(256 << 20)
-            .with_pool(Pool::RequestBodies, 96 << 20)
+            .with_pool(Pool::RequestBodies, 112 << 20)
             .and_then(|c| c.with_pool(Pool::OpenIndexes, 32 << 20))
             .and_then(|c| c.with_pool(Pool::Transport, 8 << 20))
             .expect("fits"),
@@ -331,6 +338,8 @@ fn an_assembled_node_answers_every_metric_fixture_as_stock_opensearch_did() {
 
 #[path = "node_cluster/geo.rs"]
 mod geo;
+#[path = "node_cluster/knn_nested.rs"]
+mod knn_nested;
 
 #[test]
 fn an_assembled_node_answers_every_nested_fixture_as_stock_opensearch_did() {
@@ -377,6 +386,28 @@ fn an_assembled_node_answers_every_knn_search_fixture_as_the_stock_plugin_did() 
         .into_iter()
         .flat_map(|f| replay_with(f, true))
         .collect();
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn an_assembled_node_answers_the_faiss_search_options_as_the_stock_plugin_did() {
+    let mut fixtures: Vec<Fixture> = load_dir(&root().join("compat/knn-options"))
+        .expect("fixtures load")
+        .into_iter()
+        .filter(|(_, f)| f.name == "knn search over a faiss hnsw index")
+        .map(|(_, f)| f)
+        .collect();
+    assert_eq!(fixtures.len(), 1);
+    let mut fixture = fixtures.remove(0);
+    // The plugin's stats, warmup, cache and model routes have their own tests.
+    fixture.steps.truncate(24);
+    support::normalise_columns(&mut fixture);
+    let failed = replay_with(fixture, true);
     assert!(
         failed.is_empty(),
         "{} differ:\n{}",

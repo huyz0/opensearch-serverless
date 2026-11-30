@@ -11,7 +11,6 @@
 use std::sync::Arc;
 
 use oss_doc::mapping::{FieldType, Mapping, ParseOptions, Value as MappingValue};
-use oss_format::DocKind;
 use oss_meta::DescriptorStore;
 use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 use serde_json::{Value, json};
@@ -19,7 +18,9 @@ use serde_json::{Value, json};
 use oss_mem::{MemoryBudget, Pool};
 use oss_reader::knn::sample::Reservoir;
 
-use crate::knn_model_doc::{State, document, document_bytes};
+use crate::knn_model_doc::{
+    INLINE_MAX, Object, State, document, document_bytes, document_with_object,
+};
 use crate::knn_model_route::KnnModelService;
 use crate::knn_train_job::{JobError, Reserved, ShardVectors, reserve};
 use crate::knn_train_request::{TrainRequest, parse};
@@ -140,6 +141,7 @@ impl KnnTrainService {
         let text = record.mapping.as_deref().ok_or_else(missing)?;
         let options = ParseOptions {
             knn: Some(true),
+            knn_models: false,
             nested: true,
             geo: true,
         };
@@ -188,8 +190,7 @@ impl KnnTrainService {
         let reserved = reserve(&self.budget, &request).map_err(from_job)?;
         let id = match id {
             Some(id) => id,
-            None => oss_meta::new_id()
-                .map_err(|e| refuse(500, "knn_model_store_failure", e.to_string()))?,
+            None => fresh_model_id()?,
         };
         let now = crate::clock::now_millis();
         self.models.put(
@@ -244,6 +245,9 @@ impl Run {
     /// Stores the model in `state`; whether it was stored. The document is
     /// charged to the request pool while it is built and written.
     fn store(&self, state: State, blob: &[u8], error: &str) -> bool {
+        if state == State::Created && blob.len() > INLINE_MAX {
+            return self.store_object(blob);
+        }
         let Ok(_held) = self
             .budget
             .try_reserve(Pool::RequestBodies, document_bytes(blob.len(), error.len()))
@@ -260,6 +264,44 @@ impl Run {
             crate::clock::now_millis(),
         );
         self.models.put(&self.id, &doc, false).is_ok()
+    }
+
+    /// Stores a created model whose blob is its own object: the object
+    /// first, then the document that names it, so a document never names an
+    /// object that is not there. An object whose document failed is deleted.
+    fn store_object(&self, blob: &[u8]) -> bool {
+        let Ok(crc) = oss_format::parse_model(blob).map(|v| v.crc()) else {
+            return false;
+        };
+        let Ok(_held) = self
+            .budget
+            .try_reserve(Pool::RequestBodies, document_bytes(0, 0))
+        else {
+            return false;
+        };
+        let Ok(run) = oss_meta::new_id() else {
+            return false;
+        };
+        if self.models.put_blob(&self.id, &run, blob).is_err() {
+            return false;
+        }
+        let object = Object {
+            run: &run,
+            bytes: blob.len(),
+            crc,
+        };
+        let doc = document_with_object(
+            &self.id,
+            &self.request,
+            &self.node,
+            object,
+            crate::clock::now_millis(),
+        );
+        let stored = self.models.put(&self.id, &doc, false).is_ok();
+        if !stored {
+            self.models.delete_blob(&self.id, &run);
+        }
+        stored
     }
 
     /// Stores the end state, trying a few times: a model left `training`
@@ -284,11 +326,11 @@ impl Run {
         let trained =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reserved.execute(source)));
         match trained {
-            Ok(Ok(blob)) if document_bytes(blob.len(), 0) > DocKind::KnnModels.max_doc_bytes() => {
+            Ok(Ok(blob)) if blob.len() > oss_format::MAX_MODEL_BLOB_BYTES => {
                 self.store_end(
                     State::Failed,
                     &[],
-                    "Failed to execute training. the trained model is over the stored size bound; lower nlist or the dimension",
+                    "Failed to execute training. the trained model is over the 64 MiB size bound; lower nlist or the dimension",
                 );
             }
             Ok(Ok(blob)) => self.store_end(State::Created, &blob, ""),
@@ -345,11 +387,17 @@ pub(crate) fn mount(
     if !config.knn {
         return Ok(router);
     }
-    let models = Arc::new(KnnModelService::new(
+    let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
+        .map_err(|e| AssembleError::Store(e.to_string()))?;
+    let refs = Arc::new(crate::knn_model_refs::ModelRefs::new(
         store,
         &config.base,
         config.pit_buffer_bytes,
     ));
+    let models = Arc::new(
+        KnnModelService::new(store, &config.base, config.pit_buffer_bytes)
+            .with_refs(refs, descriptors),
+    );
     crate::knn_model_route::routes(router, &models).map_err(AssembleError::Route)
 }
 
@@ -382,4 +430,21 @@ pub(crate) fn mount_training(
         &config.node_id,
     );
     routes(router, &Arc::new(train)).map_err(AssembleError::Route)
+}
+
+/// A new model id: random, and never one a model name may not be (`_`, `-` or
+/// `.` first), which about one id in 21 would be.
+fn fresh_model_id() -> Result<String, RestError> {
+    for _ in 0..16 {
+        let id = oss_meta::new_id()
+            .map_err(|e| refuse(500, "knn_model_store_failure", e.to_string()))?;
+        if !id.starts_with(['_', '-', '.']) {
+            return Ok(id);
+        }
+    }
+    Err(refuse(
+        500,
+        "knn_model_store_failure",
+        "no usable id after 16 tries".to_owned(),
+    ))
 }

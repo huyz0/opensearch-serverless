@@ -335,6 +335,31 @@ fn process(
     Ok((lat, lon))
 }
 
+/// `AbstractPointGeometryFieldMapper`'s `null_value`: a point in any form,
+/// validated.
+///
+/// # Errors
+///
+/// The Java's refusal of a value that is no point.
+pub fn null_point(json: &Json) -> Result<(f64, f64), MappingError> {
+    let (lat, lon) = parse_point(json, true)?;
+    if !(-MAX_LAT..=MAX_LAT).contains(&lat) && !lat.is_nan() {
+        // ALLOC: error path; one message.
+        return Err(MappingError::illegal_argument(&format!(
+            "illegal latitude value [{}]",
+            java_double(lat)
+        )));
+    }
+    if !(-MAX_LON..=MAX_LON).contains(&lon) && !lon.is_nan() {
+        // ALLOC: error path; one message.
+        return Err(MappingError::illegal_argument(&format!(
+            "illegal longitude value [{}]",
+            java_double(lon)
+        )));
+    }
+    Ok((lat, lon))
+}
+
 /// The points a stored `_source` value holds, read as the field mapper's
 /// `parseSourceValue` reads them: every form the indexer accepts, validated
 /// and, unless the field ignores malformed values, not normalized.
@@ -404,26 +429,47 @@ impl Parser<'_, '_> {
         read
     }
 
-    /// A `geo_point` field's value, read whole from `tok`
-    /// (`parsesArrayValue` is true, so an array is the field's value).
+    /// A `geo_point` field's value, read whole from `tok` (an array is the value).
     pub(super) fn geo_value(
         &mut self,
         leaf: &Leaf,
         full: &str,
         tok: Tok,
     ) -> Result<(), MappingError> {
+        if !leaf.multi_fields().is_empty() {
+            // ALLOC: error path; one short message.
+            return Err(MappingError::unsupported(&format!(
+                "a value for the geo_point field [{full}], which has multi-fields"
+            )));
+        }
         let json = self.reader.read_value(tok)?;
-        if json == Json::Null {
+        self.geo_json(leaf, full, &json)?;
+        self.copy_geo(leaf, full, &json)
+    }
+
+    /// The value, already read.
+    pub(super) fn geo_json(
+        &mut self,
+        leaf: &Leaf,
+        full: &str,
+        json: &Json,
+    ) -> Result<(), MappingError> {
+        if json == &Json::Null {
+            if let Some(Value::Geo(lat, lon)) = leaf.get("null_value") {
+                // ALLOC: one value a point of the document.
+                self.out.fields.push((
+                    full.to_owned(),
+                    FieldValue::GeoPoint {
+                        lat: *lat,
+                        lon: *lon,
+                    },
+                ));
+            }
             return Ok(());
         }
         let simple = full.rsplit('.').next().unwrap_or(full);
         let ignore_malformed = flag(leaf, "ignore_malformed");
-        match points(
-            simple,
-            &json,
-            flag(leaf, "ignore_z_value"),
-            ignore_malformed,
-        ) {
+        match points(simple, json, flag(leaf, "ignore_z_value"), ignore_malformed) {
             Ok(found) => {
                 for (lat, lon) in found {
                     // ALLOC: one value a point of the document.

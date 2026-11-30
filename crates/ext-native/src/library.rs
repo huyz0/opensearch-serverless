@@ -1,0 +1,256 @@
+//! A loaded native library: the exports it must have, the manifest it wrote
+//! into a buffer the host owns, and one call into it. A library is never
+//! unloaded, and its calls are serialised unless its manifest says they may
+//! overlap.
+
+use std::ffi::c_void;
+use std::fmt;
+use std::mem::ManuallyDrop;
+use std::sync::Mutex;
+
+use libloading::Library;
+use oss_ext::c_abi::{
+    HOST_TABLE_SIZE_1_0, OssBuf, OssHost, OssSlice, SYMBOL_ABI, SYMBOL_CALL, SYMBOL_INIT,
+    SYMBOL_MANIFEST,
+};
+use oss_ext::host::Host;
+use oss_ext::manifest::{Manifest, Threading};
+use oss_ext::native::NativeInstance;
+use oss_ext::{
+    ABI_VERSION, CallError, MAX_DESCRIPTOR_BYTES, MAX_IO_BYTES, Status, abi_accepted, status_of,
+};
+
+use crate::bridge;
+use crate::hostfns::{HostState, host_alloc, host_call, host_free};
+use crate::private::PrivateCopy;
+
+type AbiFn = unsafe extern "C" fn() -> u32;
+type ManifestFn = unsafe extern "C" fn(*mut OssBuf) -> i32;
+type InitFn = unsafe extern "C" fn(*const OssHost, *mut *mut c_void) -> i32;
+type CallFn = unsafe extern "C" fn(*mut c_void, u32, OssSlice, *mut OssBuf) -> i32;
+
+/// How much a library may hold through the host's allocator.
+const ALLOC_LIMIT: u64 = 64 * 1024 * 1024;
+/// How much of an output buffer a failure's detail reads.
+const DETAIL_BYTES: usize = 256;
+
+/// Why a library was not loaded.
+#[derive(Debug)]
+pub enum LoadError {
+    /// The private copy is not what was verified.
+    Copy(crate::private::CopyError),
+    /// The operating system refused to load it.
+    Open(String),
+    /// A symbol of the ABI is missing.
+    Missing(&'static str),
+    /// Built for an API this host does not accept.
+    Abi(oss_ext::VersionError),
+    /// A library function answered a failure status.
+    Failed(&'static str, i32),
+    /// The manifest is refused, or is not this plugin's.
+    Manifest(String),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Copy(e) => e.fmt(f),
+            Self::Open(why) => write!(f, "could not be loaded: {why}"),
+            Self::Missing(name) => write!(f, "does not export `{name}`"),
+            Self::Abi(e) => write!(f, "plugin API refused: {e:?}"),
+            Self::Failed(what, code) => write!(f, "`{what}` answered {code}"),
+            Self::Manifest(why) => write!(f, "manifest refused: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+/// A library that is loaded, initialised and ready for calls.
+pub struct LoadedLibrary {
+    manifest_bytes: Vec<u8>,
+    points: Vec<String>,
+    call: CallFn,
+    // The address of the plugin's instance, kept as a number so this type is
+    // `Send` and `Sync` without an `unsafe impl`.
+    instance: usize,
+    /// Held across a call when the manifest says `serial`.
+    gate: Option<Mutex<()>>,
+    state: &'static HostState,
+}
+
+impl fmt::Debug for LoadedLibrary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LoadedLibrary")
+            .field("points", &self.points)
+            .finish_non_exhaustive()
+    }
+}
+
+fn symbol<T: Copy>(lib: &ManuallyDrop<Library>, name: &'static str) -> Result<T, LoadError> {
+    let mut with_nul = name.as_bytes().to_vec(); // ALLOC: one symbol name per load.
+    with_nul.push(0);
+    // SAFETY: the type `T` is the function type the ABI gives this name; a
+    // library that exports it with another signature breaks the ABI, which
+    // the operator's allow-list is the answer to.
+    #[allow(unsafe_code)]
+    let found = unsafe { lib.get::<T>(with_nul.as_slice()) };
+    found.map(|s| *s).map_err(|_| LoadError::Missing(name))
+}
+
+impl LoadedLibrary {
+    /// Loads the verified private copy, judges its API, reads its manifest
+    /// and starts it. `expect_id` is the id the policy named.
+    ///
+    /// # Errors
+    ///
+    /// [`LoadError`] naming the first step that failed.
+    pub fn load(copy: &PrivateCopy, expect_id: &str) -> Result<Self, LoadError> {
+        copy.verify().map_err(LoadError::Copy)?;
+        // SAFETY: loading runs the library's constructors. The bytes are the
+        // private copy that was just verified against the allow-list, which is
+        // the trust decision ADR 0080 makes; the library is never unloaded.
+        #[allow(unsafe_code)]
+        let lib =
+            unsafe { Library::new(copy.path()) }.map_err(|e| LoadError::Open(e.to_string()))?;
+        // Whatever happens next the library stays mapped for the life of the
+        // process: it cannot be unloaded soundly, and its constructors ran.
+        let lib = ManuallyDrop::new(lib);
+        let abi: AbiFn = symbol(&lib, SYMBOL_ABI)?;
+        let manifest_fn: ManifestFn = symbol(&lib, SYMBOL_MANIFEST)?;
+        let init: InitFn = symbol(&lib, SYMBOL_INIT)?;
+        let call: CallFn = symbol(&lib, SYMBOL_CALL)?;
+        // SAFETY: the symbol has the signature the ABI gives; it takes nothing.
+        #[allow(unsafe_code)]
+        let packed = unsafe { abi() };
+        abi_accepted(packed).map_err(LoadError::Abi)?;
+        let mut manifest_bytes = vec![0_u8; MAX_DESCRIPTOR_BYTES as usize]; // ALLOC: one manifest buffer per load.
+        let mut buf = OssBuf {
+            ptr: manifest_bytes.as_mut_ptr(),
+            cap: manifest_bytes.len(),
+            len: 0,
+        };
+        // SAFETY: `buf` points at `cap` writable bytes that outlive the call.
+        #[allow(unsafe_code)]
+        let code = unsafe { manifest_fn(&raw mut buf) };
+        status_of(code)
+            .ok()
+            .filter(|s| *s == Status::Ok)
+            .ok_or(LoadError::Failed(SYMBOL_MANIFEST, code))?;
+        if buf.len > manifest_bytes.len() {
+            return Err(LoadError::Manifest("longer than its buffer".into()));
+        }
+        manifest_bytes.truncate(buf.len);
+        let manifest =
+            Manifest::parse(&manifest_bytes).map_err(|e| LoadError::Manifest(format!("{e:?}")))?;
+        manifest
+            .for_dynamic_library()
+            .map_err(|e| LoadError::Manifest(e.to_string()))?;
+        if manifest.id() != expect_id {
+            return Err(LoadError::Manifest(format!(
+                "id `{}` is not the policy's `{expect_id}`",
+                manifest.id()
+            )));
+        }
+        let points = manifest
+            .points()
+            .iter()
+            .map(|p| p.name().to_owned())
+            .collect();
+        let state: &'static HostState = Box::leak(Box::new(HostState::new(ALLOC_LIMIT)));
+        let table = OssHost {
+            size: HOST_TABLE_SIZE_1_0,
+            version: ABI_VERSION,
+            ctx: std::ptr::from_ref(state).cast_mut().cast::<c_void>(),
+            call: host_call,
+            alloc: host_alloc,
+            free: host_free,
+        };
+        let mut instance: *mut c_void = std::ptr::null_mut();
+        // SAFETY: `table` and `instance` are valid for the call; the library
+        // copies what it keeps of the table, whose `ctx` lives forever.
+        #[allow(unsafe_code)]
+        let code = unsafe { init(&raw const table, &raw mut instance) };
+        status_of(code)
+            .ok()
+            .filter(|s| *s == Status::Ok)
+            .ok_or(LoadError::Failed(SYMBOL_INIT, code))?;
+        Ok(Self {
+            manifest_bytes,
+            points,
+            call,
+            instance: instance as usize,
+            gate: (manifest.threading() == Some(Threading::Serial)).then(|| Mutex::new(())),
+            state,
+        })
+    }
+
+    /// Bytes the library holds through the host's allocator.
+    pub fn allocated(&self) -> u64 {
+        self.state.held()
+    }
+
+    fn invoke(&self, point: u32, input: &[u8], cap: usize) -> Result<Vec<u8>, CallError> {
+        let mut out = vec![0_u8; cap]; // ALLOC: the caller's reserved response ceiling.
+        let mut buf = OssBuf {
+            ptr: out.as_mut_ptr(),
+            cap,
+            len: 0,
+        };
+        let slice = OssSlice {
+            ptr: input.as_ptr(),
+            len: input.len(),
+        };
+        let call = self.call;
+        let instance = self.instance as *mut c_void;
+        // SAFETY: `instance` is what `init` gave, `slice` and `buf` are valid
+        // for the whole call, and the gate means one call runs at a time.
+        #[allow(unsafe_code)]
+        let code = unsafe { call(instance, point, slice, &raw mut buf) };
+        let status = status_of(code).map_err(CallError::malformed)?;
+        if status != Status::Ok {
+            let n = buf.len.min(DETAIL_BYTES).min(out.len());
+            let detail = out.get(..n).unwrap_or_default();
+            return Err(CallError::from_status(status, detail));
+        }
+        if buf.len > cap {
+            return Err(CallError::malformed_because(
+                "output length past its buffer",
+            ));
+        }
+        out.truncate(buf.len);
+        Ok(out)
+    }
+}
+
+impl NativeInstance for LoadedLibrary {
+    fn manifest(&self) -> Vec<u8> {
+        self.manifest_bytes.clone()
+    }
+
+    fn call(&self, point: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, CallError> {
+        self.call_host(point, input, max_out, &oss_ext::host::NoHost)
+    }
+
+    fn call_host(
+        &self,
+        point: &str,
+        input: &[u8],
+        max_out: usize,
+        host: &dyn Host,
+    ) -> Result<Vec<u8>, CallError> {
+        let index = self
+            .points
+            .iter()
+            .position(|p| p == point)
+            .and_then(|i| u32::try_from(i).ok())
+            .ok_or_else(|| CallError::from_status(Status::Unsupported, b""))?;
+        let cap = max_out.min(MAX_IO_BYTES as usize);
+        let _one = self
+            .gate
+            .as_ref()
+            .map(|g| g.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        bridge::run_with(host, || self.invoke(index, input, cap))
+            .unwrap_or_else(|| Err(CallError::trap("the library panicked")))
+    }
+}

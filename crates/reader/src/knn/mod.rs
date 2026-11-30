@@ -12,16 +12,22 @@ use std::sync::Arc;
 
 use lucene_search::Clause;
 use lucene_search::extended_query::{DocAndScoreQuery, DocumentClause, ExtendedQuery};
-use lucene_search::knn_search::{KnnLeafKind, KnnLeafQuery, KnnTarget, knn_top_hits};
+use lucene_search::knn_search::{
+    KnnLeafKind, KnnLeafQuery, KnnTarget, knn_top_hits_nested, knn_top_hits_with,
+};
 use lucene_search::multi_segment::OpenSegment;
 
 use crate::dsl::Query;
 use crate::dsl::queries::More;
-use crate::dsl::queries::knn::{Knn, Mode};
+use crate::dsl::queries::knn::{Knn, MethodParameters, Mode};
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build};
-use crate::mapping::{KnnField, Space};
+use crate::mapping::{Engine, KnnField, Space};
+use model::{check_model_method, check_model_query, model_field};
 
+pub mod explain;
+mod model;
+mod nested;
 pub mod sample;
 pub mod stats;
 
@@ -29,6 +35,8 @@ pub mod stats;
 #[derive(Default)]
 pub struct KnnResults {
     by_node: HashMap<usize, Clause>,
+    /// The `nested` path around each node that has one.
+    scopes: HashMap<usize, String>,
 }
 
 impl KnnResults {
@@ -36,43 +44,71 @@ impl KnnResults {
     pub fn get(&self, node: &Knn) -> Option<Clause> {
         self.by_node.get(&std::ptr::from_ref(node).addr()).cloned()
     }
+
+    /// The path of the `nested` query around `node`.
+    pub fn scope(&self, node: &Knn) -> Option<&str> {
+        self.scopes
+            .get(&std::ptr::from_ref(node).addr())
+            .map(String::as_str)
+    }
 }
 
-/// Every `knn` node of `query` that is run before the tree is built: those
-/// reached through `bool`, `constant_score`, `dis_max` and `function_score`'s
-/// query. A node anywhere else is refused when the tree is built.
-pub fn nodes(query: &Query) -> Vec<&Knn> {
-    fn walk<'q>(q: &'q Query, out: &mut Vec<&'q Knn>) {
-        match q {
-            Query::Named(n) => walk(&n.query, out),
-            Query::Bool(b) => {
-                for c in b
-                    .must
-                    .iter()
-                    .chain(&b.should)
-                    .chain(&b.must_not)
-                    .chain(&b.filter)
-                {
-                    walk(c, out);
+/// Calls `f` for each `knn` node of `query` that a search reaches, with the
+/// path of the `nested` query around it, if any: those reached through
+/// `bool`, `constant_score`, `dis_max`, `function_score`'s query and `nested`.
+/// A node anywhere else is refused when the tree is built.
+fn visit<'q>(q: &'q Query, scope: Option<&'q str>, f: &mut dyn FnMut(&'q Knn, Option<&'q str>)) {
+    match q {
+        Query::Named(n) => visit(&n.query, scope, f),
+        Query::Bool(b) => {
+            for c in b
+                .must
+                .iter()
+                .chain(&b.should)
+                .chain(&b.must_not)
+                .chain(&b.filter)
+            {
+                visit(c, scope, f);
+            }
+        }
+        Query::More(m) => match m.as_ref() {
+            More::Knn(k) => f(k, scope),
+            More::ConstantScore { filter, .. } => visit(filter, scope, f),
+            More::DisMax { queries, .. } => queries.iter().for_each(|q| visit(q, scope, f)),
+            More::FunctionScore(fs, _) => {
+                if let Some(q) = &fs.query {
+                    visit(q, scope, f);
                 }
             }
-            Query::More(m) => match m.as_ref() {
-                More::Knn(k) if matches!(k.mode, Mode::TopK(_)) => out.push(k),
-                More::ConstantScore { filter, .. } => walk(filter, out),
-                More::DisMax { queries, .. } => queries.iter().for_each(|q| walk(q, out)),
-                More::FunctionScore(f, _) => {
-                    if let Some(q) = &f.query {
-                        walk(q, out);
-                    }
-                }
-                _ => {}
-            },
+            More::Nested(n, _) => visit(&n.query, Some(&n.path), f),
             _ => {}
-        }
+        },
+        _ => {}
     }
+}
+
+/// Every top-k `knn` node of `query`, run before the tree is built.
+pub fn nodes(query: &Query) -> Vec<&Knn> {
     // ALLOC: one entry a knn query, at most the query's clauses.
     let mut out = Vec::new();
-    walk(query, &mut out);
+    visit(query, None, &mut |k, _| {
+        if matches!(k.mode, Mode::TopK(_)) {
+            out.push(k);
+        }
+    });
+    out
+}
+
+/// The `nested` path around each `knn` node that has one, by node.
+fn scopes(query: &Query) -> HashMap<usize, String> {
+    // ALLOC: one entry a knn query under a nested query, at most the query's clauses.
+    let mut out = HashMap::new();
+    visit(query, None, &mut |k, scope| {
+        if let Some(path) = scope {
+            // ALLOC: one path a knn query under a nested query.
+            out.insert(std::ptr::from_ref(k).addr(), path.to_owned());
+        }
+    });
     out
 }
 
@@ -80,24 +116,9 @@ pub fn nodes(query: &Query) -> Vec<&Knn> {
 /// one: the places [`nodes`] looks. A search with one reads vectors, so the
 /// vector files are brought in before it starts.
 fn any(query: &Query) -> bool {
-    match query {
-        Query::Named(n) => any(&n.query),
-        Query::Bool(b) => b
-            .must
-            .iter()
-            .chain(&b.should)
-            .chain(&b.must_not)
-            .chain(&b.filter)
-            .any(any),
-        Query::More(m) => match m.as_ref() {
-            More::Knn(_) => true,
-            More::ConstantScore { filter, .. } => any(filter),
-            More::DisMax { queries, .. } => queries.iter().any(any),
-            More::FunctionScore(f, _) => f.query.as_ref().is_some_and(any),
-            _ => false,
-        },
-        _ => false,
-    }
+    let mut found = false;
+    visit(query, None, &mut |_, _| found = true);
+    found
 }
 
 fn engine(e: impl std::fmt::Display) -> Failure {
@@ -125,7 +146,7 @@ fn nothing(bases: &[i32]) -> Clause {
 }
 
 /// Checks `knn` against the mapping, as the plugin's `KNNQueryBuilder.doToQuery`.
-fn check(knn: &Knn, cx: &QueryContext<'_>) -> Result<KnnField, Failure> {
+fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnField, Failure> {
     let field = match cx.mapping.get(&knn.field).and_then(|f| f.knn) {
         Some(field) => field,
         // ALLOC: error path; one message.
@@ -136,6 +157,14 @@ fn check(knn: &Knn, cx: &QueryContext<'_>) -> Result<KnnField, Failure> {
             )));
         }
     };
+    let (field, nlist) = match cx.mapping.model_of(&knn.field) {
+        Some(id) => {
+            let (field, nlist) = model_field(id)?;
+            check_model_query(knn)?;
+            (field, Some(nlist))
+        }
+        None => (field, None),
+    };
     let dimension = field.dimension;
     if usize::try_from(dimension).ok() != Some(knn.vector.len()) {
         // ALLOC: error path; one message.
@@ -144,13 +173,74 @@ fn check(knn: &Knn, cx: &QueryContext<'_>) -> Result<KnnField, Failure> {
             knn.vector.len()
         )));
     }
+    if knn.script_space.is_some_and(|space| space != field.space) {
+        // ALLOC: error path; one message.
+        return Err(illegal(format!(
+            "[script_score] the [knn_score] script's [space_type] is not the space of [{}], which is [{}]",
+            knn.field,
+            field.space.name()
+        )));
+    }
+    if let Some(method) = &knn.method_parameters {
+        match nlist {
+            Some(nlist) => check_model_method(method, nlist)?,
+            None => check_method(knn, method, field.engine)?,
+        }
+    }
+    // `expand_nested_docs` is the nested form of the query: a nested field
+    // searched inside the `nested` query that parents it.
+    if knn.expand_nested_docs
+        && !(scope.is_some() && cx.mapping.nested_parent(&knn.field).is_some())
+    {
+        return Err(illegal(
+            // ALLOC: error path; one message.
+            "Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is \
+             only supported with a nested field."
+                .to_owned(),
+        ));
+    }
     Ok(field)
 }
 
+/// `method_parameters` against a Lucene `hnsw` field: only `ef_search`, and
+/// only for a top-k search, is a parameter of that combination.
+fn check_method(knn: &Knn, method: &MethodParameters, engine: Engine) -> Result<(), Failure> {
+    let radial = !matches!(knn.mode, Mode::TopK(_));
+    // ALLOC: error path; at most two names.
+    let mut unknown = Vec::new();
+    if radial && method.ef_search.is_some() {
+        unknown.push("ef_search");
+    }
+    if method.nprobes.is_some() {
+        unknown.push("nprobes");
+    }
+    let [only] = unknown.as_slice() else {
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        return Err(Failure::plain(
+            "illegal_argument_exception",
+            "several unknown [knn] method parameters are not supported by this node yet",
+        ));
+    };
+    let mode = match knn.mode {
+        Mode::TopK(_) => "k",
+        Mode::MinScore(_) => "min_score",
+        Mode::MaxDistance(_) => "max_distance",
+    };
+    // ALLOC: error path; one message.
+    Err(illegal(format!(
+        "Parameters not valid for [{}]:[hnsw]:[{mode}] combination: [Validation Failed: 1: \
+         Unknown parameter '{only}' found;]",
+        engine.name()
+    )))
+}
+
 /// Runs the `knn` queries of `query`, if it has any, over `shard`'s segments:
-/// their answers and the segments, opened once for the search to reuse. A
-/// `knn` query is the best `k` of the whole shard, so it is computed before
-/// the query tree is built.
+/// their answers and, when one is a top-k query, the segments, opened once
+/// for the search to reuse. A top-k `knn` query is the best `k` of the whole
+/// shard, so it is computed before the query tree is built; a radial one
+/// only needs the `nested` path around it.
 pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
     shard: &'s crate::OpenShard<S>,
     query: Option<&Query>,
@@ -158,69 +248,122 @@ pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
 ) -> Result<
     Option<(
         KnnResults,
-        lucene_search::directory_reader::OpenedSegments<'s>,
+        Option<lucene_search::directory_reader::OpenedSegments<'s>>,
     )>,
     Failure,
 > {
     let nodes = query.map(self::nodes).unwrap_or_default();
+    let scopes = query.map(self::scopes).unwrap_or_default();
     // A query the mapping refuses reads nothing: validate before warming.
     for knn in nodes.iter().filter(|k| !ignored(k, cx)) {
-        check(knn, cx)?;
+        check(
+            knn,
+            cx,
+            scopes
+                .get(&std::ptr::from_ref(*knn).addr())
+                .map(String::as_str),
+        )?;
     }
     if query.is_some_and(any) {
         crate::vector_warm::warm(shard);
     }
     if nodes.is_empty() {
-        return Ok(None);
+        return Ok((!scopes.is_empty()).then(|| {
+            (
+                KnnResults {
+                    scopes,
+                    ..KnnResults::default()
+                },
+                None,
+            )
+        }));
     }
     let mut segments = shard.reader.open_segments().map_err(engine)?;
     if nodes.iter().any(|k| k.filter.is_some()) {
         segments.open_points().map_err(engine)?;
     }
-    let results = run(&nodes, &segments.as_open_segments(), cx)?;
-    Ok(Some((results, segments)))
+    let results = run(&nodes, &segments.as_open_segments(), cx, scopes)?;
+    Ok(Some((results, Some(segments))))
 }
 
-/// Runs each of `nodes` over `segments`.
+/// Runs each of `nodes` over `segments`; `scopes` holds the `nested` path
+/// around the nodes that have one.
 pub fn run(
     nodes: &[&Knn],
     segments: &[OpenSegment<'_>],
     cx: &QueryContext<'_>,
+    scopes: HashMap<usize, String>,
 ) -> Result<KnnResults, Failure> {
-    let mut results = KnnResults::default();
+    let mut results = KnnResults {
+        scopes,
+        ..KnnResults::default()
+    };
     // ALLOC: one entry a segment.
     let bases: Vec<i32> = segments.iter().map(|s| s.doc_base).collect();
     for knn in nodes {
         let Mode::TopK(k) = knn.mode else {
-            check(knn, cx)?;
             continue;
         };
+        let addr = std::ptr::from_ref(*knn).addr();
         if ignored(knn, cx) {
-            results
-                .by_node
-                .insert(std::ptr::from_ref(*knn).addr(), nothing(&bases));
+            results.by_node.insert(addr, nothing(&bases));
             continue;
         }
-        check(knn, cx)?;
+        let scope = results.scopes.get(&addr).map(String::as_str);
+        check(knn, cx, scope)?;
         stats::record(knn.filter.is_some());
-        let filter = match &knn.filter {
-            Some(f) => Some(build(f, cx)?),
-            None => None,
-        };
-        let hits = knn_top_hits(
-            segments,
-            &knn.field,
-            &KnnTarget::Float(knn.vector.clone()),
-            k,
-            k,
-            filter.as_ref(),
-        )
+        let target = KnnTarget::Float(knn.vector.clone());
+        // A nested field inside the `nested` query that parents it ranks the
+        // best child of each parent.
+        let nested = scope.filter(|_| cx.mapping.nested_parent(&knn.field).is_some());
+        let hits = match nested {
+            Some(path) => {
+                let parents = nested::Parents::of(cx.mapping, path);
+                let filter = match &knn.filter {
+                    Some(f) => Some(parents.children_of(build(f, cx)?)),
+                    None => None,
+                };
+                knn_top_hits_nested(
+                    segments,
+                    &knn.field,
+                    &target,
+                    k,
+                    k,
+                    filter.as_ref(),
+                    parents.producer(),
+                    knn.expand_nested_docs,
+                )
+            }
+            None => {
+                let filter = match &knn.filter {
+                    Some(f) => Some(build(f, cx)?),
+                    None => None,
+                };
+                // A model field's `nprobes`; 0 lets each segment probe what it calibrated.
+                let nprobes = knn
+                    .method_parameters
+                    .as_ref()
+                    .and_then(|m| m.nprobes)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|_| cx.mapping.model_of(&knn.field).is_some())
+                    .unwrap_or(0);
+                knn_top_hits_with(
+                    segments,
+                    &knn.field,
+                    &target,
+                    k,
+                    k,
+                    filter.as_ref(),
+                    nprobes,
+                )
+            }
+        }
         .map_err(engine)?;
         // ALLOC: one entry a hit, at most k.
         let pairs = hits.into_iter().map(|h| (h.doc_id, h.score)).collect();
         let query = DocAndScoreQuery::new(pairs, &bases);
         results.by_node.insert(
-            std::ptr::from_ref(*knn).addr(),
+            addr,
             // ALLOC: one box a knn query.
             Clause::Extended(Box::new(ExtendedQuery::DocAndScore(query))),
         );
@@ -228,6 +371,12 @@ pub fn run(
     Ok(results)
 }
 
+#[cfg(test)]
+mod engine_tests;
+#[cfg(test)]
+mod model_tests;
+#[cfg(test)]
+mod options_tests;
 #[cfg(test)]
 mod sample_tests;
 #[cfg(test)]
@@ -266,7 +415,8 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     if ignored(knn, cx) {
         return Ok(nothing(&[]));
     }
-    let field = check(knn, cx)?;
+    let scope = cx.knn.and_then(|r| r.scope(knn));
+    let field = check(knn, cx, scope)?;
     let min_score = threshold(knn.mode, field.space)?;
     stats::record(knn.filter.is_some());
     let leaf = KnnLeafQuery::new(
@@ -280,7 +430,13 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     // ALLOC: one box a radial query.
     let mut clause = DocumentClause::new(key, Arc::new(leaf));
     if let Some(filter) = &knn.filter {
-        clause = clause.with_filter(build(filter, cx)?);
+        let filter = build(filter, cx)?;
+        clause = clause.with_filter(
+            match scope.filter(|_| cx.mapping.nested_parent(&knn.field).is_some()) {
+                Some(path) => nested::Parents::of(cx.mapping, path).children_of(filter),
+                None => filter,
+            },
+        );
     }
     // ALLOC: one box a radial query.
     Ok(Clause::Extended(Box::new(ExtendedQuery::Document(clause))))

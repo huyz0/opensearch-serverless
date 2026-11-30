@@ -104,6 +104,20 @@ pub(super) fn write_score(out: &mut dyn Write, score: Option<f32>) -> io::Result
     }
 }
 
+/// Writes a number with `write`, between quotes when it is not finite.
+fn quoted(
+    out: &mut dyn Write,
+    finite: bool,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    if finite {
+        return write(out);
+    }
+    out.write_all(b"\"")?;
+    write(out)?;
+    out.write_all(b"\"")
+}
+
 /// Writes `,"sort":[...]` for a hit that has sort values.
 pub(super) fn write_sort(out: &mut dyn Write, sort: &[SortValue]) -> io::Result<()> {
     if sort.is_empty() {
@@ -116,9 +130,13 @@ pub(super) fn write_sort(out: &mut dyn Write, sort: &[SortValue]) -> io::Result<
         }
         match value {
             SortValue::Long(n) => write!(out, "{n}")?,
-            SortValue::Score(s) => write_java_float(out, *s)?,
-            SortValue::Float(f) => write_java_float(out, *f)?,
-            SortValue::Double(d) => out.write_all(crate::template::java_double(*d).as_bytes())?,
+            // A number that is not finite is a string in JSON, as OpenSearch's writer has it.
+            SortValue::Score(f) | SortValue::Float(f) => {
+                quoted(out, f.is_finite(), |out| write_java_float(out, *f))?;
+            }
+            SortValue::Double(d) => quoted(out, d.is_finite(), |out| {
+                out.write_all(crate::template::java_double(*d).as_bytes())
+            })?,
             SortValue::Term(Some(t)) => write_json_str(out, &String::from_utf8_lossy(t))?,
             SortValue::Term(None) => out.write_all(b"null")?,
         }

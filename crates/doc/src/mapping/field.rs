@@ -8,12 +8,10 @@
 //! normalizer, term vectors) is refused as unsupported when it is set away
 //! from its default, so such an index stays with a Java writer.
 
-use std::fmt::Write as _;
-
 use super::error::MappingError;
 use super::json::{Json, java_cmp, write_str};
 use super::numbers::NumType;
-use super::params::{Default as D, Kind, Merge, Value};
+use super::params::{Default as D, Kind, Value};
 pub use super::types::FieldType;
 use super::types::{
     DEFAULT_DATE_FORMAT, DEPRECATED_PARAMS, OTHER_TYPES, POSITION_INCREMENT_GAP_USE_ANALYZER,
@@ -23,10 +21,12 @@ use super::types::{
 /// A leaf field: its type, every parameter's value and its multi-fields.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Leaf {
-    ty: FieldType,
-    values: Vec<Value>,
+    pub(super) ty: FieldType,
+    pub(super) values: Vec<Value>,
     /// Multi-fields by simple name, sorted.
-    fields: Vec<(String, Leaf)>,
+    pub(super) fields: Vec<(String, Leaf)>,
+    /// The fields a value is copied into (`copy_to`), as full names.
+    pub(super) copy_to: Vec<String>,
 }
 
 impl Leaf {
@@ -47,7 +47,14 @@ impl Leaf {
             values,
             // ALLOC: none until a multi-field is added.
             fields: Vec::new(),
+            // ALLOC: none until a `copy_to` is set.
+            copy_to: Vec::new(),
         }
+    }
+
+    /// The fields a value is copied into, as full names.
+    pub fn copy_to(&self) -> &[String] {
+        &self.copy_to
     }
 
     /// The field's type.
@@ -113,6 +120,7 @@ impl Leaf {
         let defs = ty.defs();
         // Which parameters the mapping set: at most 17, one bit each.
         let mut set: u32 = 0;
+        let mut unknown: Vec<(String, Json)> = Vec::new();
         for (key, value) in node {
             if key == "type" {
                 continue;
@@ -122,13 +130,16 @@ impl Leaf {
                 continue;
             }
             if key == "copy_to" {
-                // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                return Err(MappingError::unsupported(&format!(
-                    "[copy_to] on field [{name}]"
-                )));
+                leaf.copy_to = super::copy_to::parse(name, value, multi)?;
+                continue;
             }
             let Some(i) = defs.iter().position(|d| d.name == key) else {
                 if DEPRECATED_PARAMS.contains(&key.as_str()) {
+                    continue;
+                }
+                if ty == FieldType::GeoPoint {
+                    // ALLOC: mapping parse path; bounded by the mapping text (MAX_MAPPING_BYTES).
+                    unknown.push((key.clone(), value.clone()));
                     continue;
                 }
                 // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
@@ -138,7 +149,7 @@ impl Leaf {
                 )));
             };
             let Some(def) = defs.get(i) else { continue };
-            let parsed = super::read::parse_value(name, ty, def, value)?;
+            let parsed = super::geo::parameter(name, ty, def, key, value)?;
             if let Some(slot) = leaf.values.get_mut(i) {
                 *slot = parsed;
             }
@@ -147,11 +158,8 @@ impl Leaf {
                 .unwrap_or(0);
         }
         leaf.follow_unset(set);
-        if ty == FieldType::GeoPoint && !leaf.fields.is_empty() {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            return Err(MappingError::unsupported(&format!(
-                "multi-fields on the geo_point field [{name}]"
-            )));
+        if !unknown.is_empty() {
+            return Err(super::geo::unsupported_parameters(name, &unknown));
         }
         leaf.validate(name)?;
         if ty == FieldType::Knn {
@@ -163,6 +171,9 @@ impl Leaf {
     /// The checks the k-NN plugin's `TypeParser` makes after reading the
     /// parameters, and the method it keeps: see [`super::knn::resolve`].
     fn resolve_knn(&mut self, name: &str) -> Result<(), MappingError> {
+        if self.get("model_id").and_then(Value::text).is_some() {
+            return self.check_model_field(name);
+        }
         let dimension = match self.get("dimension") {
             Some(Value::Int(d)) => *d,
             _ => super::types::KNN_NO_DIMENSION,
@@ -182,6 +193,27 @@ impl Leaf {
         ) && let Some(slot) = self.values.get_mut(i)
         {
             *slot = Value::Method(Box::new(m));
+        }
+        Ok(())
+    }
+
+    /// The checks `TypeParser.parse` makes on a field that names a model: it
+    /// takes neither a method nor a dimension, both of which the model
+    /// holds. A valid one is refused as unsupported by a caller that does not
+    /// serve models ([`super::ParseOptions::knn_models`]).
+    fn check_model_field(&self, name: &str) -> Result<(), MappingError> {
+        if matches!(self.get("method"), Some(Value::Method(_))) {
+            return Err(MappingError::illegal_argument(&format!(
+                "Method and model can not be both specified in the mapping: {name}"
+            )));
+        }
+        if !matches!(
+            self.get("dimension"),
+            Some(Value::Int(d)) if *d == super::types::KNN_NO_DIMENSION
+        ) {
+            return Err(MappingError::illegal_argument(&format!(
+                "Cannot specify both a modelId and dimension in the mapping: {name}"
+            )));
         }
         Ok(())
     }
@@ -359,6 +391,7 @@ impl Leaf {
             }
             self.write_multi_fields(out);
         }
+        super::copy_to::write(&self.copy_to, out);
         out.push('}');
     }
 
@@ -393,6 +426,8 @@ impl Leaf {
             (FieldType::Text, "search_analyzer") => {
                 self.configured(i) || Some(value) != self.get("search_quote_analyzer")
             }
+            // `index` has no effect on a geo_point and is not written back.
+            (FieldType::GeoPoint, "index") => false,
             _ => self.configured(i),
         };
         if !write {
@@ -402,67 +437,6 @@ impl Leaf {
         write_str(out, def.name);
         out.push(':');
         value.write_json(out);
-    }
-
-    /// Merges `incoming` into this field as `ParametrizedFieldMapper.merge`
-    /// does: same type, every parameter updateable or unchanged, multi-fields
-    /// added or merged by name. `full_name` names it in messages.
-    ///
-    /// # Errors
-    ///
-    /// `IllegalArgumentException` with the Java's message for a changed type
-    /// or a conflicting parameter.
-    pub fn merge(&self, incoming: &Leaf, full_name: &str) -> Result<Leaf, MappingError> {
-        if self.ty != incoming.ty {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            return Err(MappingError::illegal_argument(&format!(
-                "mapper [{full_name}] cannot be changed from type [{}] to [{}]",
-                self.ty.name(),
-                incoming.ty.name()
-            )));
-        }
-        let mut merged = self.clone();
-        // ALLOC: error path; one line a conflicting parameter.
-        let mut conflicts = String::new();
-        for (i, def) in self.ty.defs().iter().enumerate() {
-            let (Some(current), Some(next)) = (self.values.get(i), incoming.values.get(i)) else {
-                continue;
-            };
-            let ok = match def.merge {
-                Merge::Updateable => true,
-                Merge::Fixed => current == next,
-                // Norms can be turned off, never back on.
-                Merge::Norms => current.flag() || !next.flag(),
-            };
-            if ok {
-                merged.values[i] = next.clone();
-            } else {
-                let _ = write!(
-                    conflicts,
-                    "\n\tCannot update parameter [{}] from [{}] to [{}]",
-                    def.name,
-                    current.conflict_text(),
-                    next.conflict_text()
-                );
-            }
-        }
-        if !conflicts.is_empty() {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            return Err(MappingError::illegal_argument(&format!(
-                "Mapper for [{full_name}] conflicts with existing mapper:{conflicts}"
-            )));
-        }
-        for (name, sub) in &incoming.fields {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            let sub_full = format!("{full_name}.{name}");
-            match merged.fields.iter_mut().find(|(n, _)| n == name) {
-                Some((_, existing)) => *existing = existing.merge(sub, &sub_full)?,
-                // ALLOC: one name a new multi-field; mapping-update path.
-                None => merged.fields.push((name.clone(), sub.clone())),
-            }
-        }
-        merged.fields.sort_by(|a, b| java_cmp(&a.0, &b.0));
-        Ok(merged)
     }
 }
 

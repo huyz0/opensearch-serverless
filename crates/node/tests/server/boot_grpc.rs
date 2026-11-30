@@ -29,6 +29,10 @@ fn boot(root: &std::path::Path) -> Node {
         "OSS_NODE_ID" => Some("n1".to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
+        // Every service the node mounts holds a buffer from the request
+        // pool; at the default 1 GiB the pool's limit sits just above what
+        // all-features builds reserve, so a search near it is refused.
+        "OSS_MEMORY_BYTES" => Some("8589934592".to_owned()),
         "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" | "OSS_EDGE_GRPC_ADDR" => {
             Some("127.0.0.1:0".to_owned())
         }
@@ -205,6 +209,16 @@ fn bulk_over_grpc_answers_what_rest_bulk_answers() {
     let (_, via_grpc) = rest(&node, "GET", "/viag/_doc/1", None);
     assert_eq!(via_grpc["_source"], via_rest["_source"]);
     assert!(via_grpc["_source"].is_object(), "{via_grpc}");
+    // And a gRPC search finds both: later items on a document an earlier item addressed are refused.
+    let found = grpc(
+        &node,
+        SEARCH,
+        "SearchRequest",
+        "SearchResponse",
+        &json!({"index": ["viag"], "searchRequestBody": {"query": {"matchAll": {}}}}),
+    )
+    .expect("searches");
+    assert_eq!(ids_of_grpc(&found), ["1", "2"], "{found}");
 }
 
 /// Base64 for the request bytes, without a dependency for a test helper.
@@ -395,4 +409,57 @@ fn stream_search_over_grpc_delivers_the_hits_rest_search_returns() {
     let streamed: Vec<String> = pages.iter().flat_map(ids_of_grpc).collect();
     assert_eq!(streamed, ids_of_rest(&via_rest));
     assert_eq!(streamed.len(), 25);
+}
+
+const CREATE_PIT: &str = "/org.opensearch.protobufs.services.SearchService/CreatePit";
+const DELETE_PIT: &str = "/org.opensearch.protobufs.services.SearchService/DeletePit";
+
+// AC-5, the node's side: a point in time made over gRPC is the one REST searches pin to, and
+// deleting it over gRPC ends it.
+#[test]
+fn a_point_in_time_made_and_deleted_over_grpc_is_the_one_rest_uses() {
+    let dir = TempDir::new("grpc-pit");
+    let node = boot(dir.path());
+    index(&node, "docs");
+    let put = rest(
+        &node,
+        "PUT",
+        "/docs/_doc/1?refresh=true",
+        Some(r#"{"n":1}"#),
+    );
+    assert_eq!(put.0, 201, "{}", put.1);
+    let made = grpc(
+        &node,
+        CREATE_PIT,
+        "CreatePitRequest",
+        "CreatePITResponse",
+        &json!({"index": ["docs"], "keepAlive": "1m"}),
+    )
+    .expect("creates");
+    let pit = made["pitId"].as_str().expect("a pit id").to_owned();
+    assert!(!pit.is_empty());
+    // A document written after the view does not show through it.
+    let put = rest(
+        &node,
+        "PUT",
+        "/docs/_doc/2?refresh=true",
+        Some(r#"{"n":2}"#),
+    );
+    assert_eq!(put.0, 201, "{}", put.1);
+    let body = json!({"pit": {"id": pit, "keep_alive": "1m"}, "query": {"match_all": {}}});
+    let (status, via_pit) = rest(&node, "POST", "/_search", Some(&body.to_string()));
+    assert_eq!(status, 200, "{via_pit}");
+    assert_eq!(ids_of_rest(&via_pit), ["1"], "{via_pit}");
+    let gone = grpc(
+        &node,
+        DELETE_PIT,
+        "DeletePitRequest",
+        "DeletePITResponse",
+        &json!({"pitId": [pit]}),
+    )
+    .expect("deletes");
+    assert_eq!(gone["pits"][0]["successful"], true, "{gone}");
+    assert_eq!(gone["pits"][0]["pitId"], pit.as_str(), "{gone}");
+    let (status, after) = rest(&node, "POST", "/_search", Some(&body.to_string()));
+    assert_eq!(status, 404, "{after}");
 }

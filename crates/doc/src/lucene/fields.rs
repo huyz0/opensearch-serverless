@@ -61,6 +61,18 @@ pub struct VectorSpec {
     pub m: i32,
     /// The graph's beam width while building (`ef_construction`).
     pub beam_width: i32,
+    /// The shared model the field is clustered by, for a field that names one.
+    pub model: Option<ModelSpec>,
+}
+
+/// What a model-mapped field records of its model: the format's quantizer and
+/// the model's checksum, so a replaced model registers the field again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelSpec {
+    /// The IVF quantizer wire number.
+    pub quantizer: u8,
+    /// The CRC-32 of the model's blob.
+    pub crc: u32,
 }
 
 /// The plugin's defaults for a `lucene` method: `KNNConstants`'
@@ -94,6 +106,7 @@ impl VectorSpec {
             similarity,
             m,
             beam_width,
+            model: None,
         }
     }
 }
@@ -183,7 +196,8 @@ impl Spec {
             ),
             FieldType::Date => (Shape::Date, IndexOptions::None, index, false),
             FieldType::Knn => (Shape::Vector, IndexOptions::None, false, false),
-            FieldType::GeoPoint => (Shape::GeoPoint, IndexOptions::None, index, false),
+            // A geo_point's `index` parameter has no effect: it is always indexed.
+            FieldType::GeoPoint => (Shape::GeoPoint, IndexOptions::None, true, false),
             FieldType::Number(n) => {
                 let shape = match n {
                     NumType::Byte | NumType::Short | NumType::Integer => Shape::Int,

@@ -201,3 +201,61 @@ fn a_nested_child_number_is_ten_times_its_document_plus_its_position() {
         assert_eq!(nested_number(i, j), want, "document {i}, child {j}");
     }
 }
+
+#[test]
+fn a_geo_spec_maps_sources_registers_and_writes_its_point_field() {
+    use super::geo::doc_geo;
+    assert_eq!(doc_geo(0), (0.0, 0.0));
+    assert_eq!(doc_geo(3), (0.0, 1.5));
+    let spec = Spec::new("g", 4).with_geo();
+    assert!(mapping(&spec).contains(r#""g":{"type":"geo_point"}"#));
+    assert!(!mapping(&Spec::new("g", 4)).contains("geo_point"));
+    assert!(doc_source(&spec, 2).contains(r#""g":{"lat":0.0,"lon":1.0}"#));
+    assert!(!doc_source(&Spec::new("g", 4), 2).contains(r#""g""#));
+    let (_, plain_fields, plain_gens) = segment(Spec::new("g", 4));
+    let (_, geo_fields, geo_gens) = segment(spec.clone());
+    assert!(geo_fields.len() > plain_fields.len(), "the field is listed");
+    assert_eq!(geo_gens, plain_gens + 1, "the field is registered");
+    let doc_values = |spec: Spec| -> usize {
+        let mut spec = spec;
+        spec.compound = false;
+        lucene_files(&spec)
+            .iter()
+            .filter(|(n, _)| n.ends_with(".dvd"))
+            .map(|(_, b)| b.len())
+            .sum()
+    };
+    assert!(
+        doc_values(spec) > doc_values(Spec::new("g", 4)),
+        "each document's point is written"
+    );
+}
+
+#[test]
+fn an_empty_keyword_is_mapped_and_no_document_holds_it() {
+    let spec = Spec::new("e", 4).with_empty_keyword();
+    assert!(spec.empty_keyword);
+    assert!(mapping(&spec).contains(r#""e":{"type":"keyword"}"#));
+    assert!(!mapping(&Spec::new("e", 4)).contains(r#""e""#));
+    assert!(!doc_source(&spec, 1).contains(r#""e""#));
+}
+
+#[test]
+fn a_vector_field_is_mapped_with_the_space_of_its_similarity() {
+    for (similarity, space) in [
+        (VectorSimilarityFunction::Cosine, "cosinesimil"),
+        (
+            VectorSimilarityFunction::MaximumInnerProduct,
+            "innerproduct",
+        ),
+        (VectorSimilarityFunction::Euclidean, "l2"),
+    ] {
+        let spec = Spec::new("v", 2).with_vectors(similarity);
+        let mapping = mapping(&spec);
+        assert!(
+            mapping.contains(&format!(r#""space_type":"{space}""#)),
+            "{mapping}"
+        );
+    }
+    assert!(!mapping(&Spec::new("v", 2)).contains("knn_vector"));
+}

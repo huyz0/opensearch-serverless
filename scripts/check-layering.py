@@ -45,6 +45,8 @@ LAYERS = {
     "chunkjson": 0,
     "oss-ext": 0,
     "oss-ext-wasm": 1,
+    "oss-ext-native": 1,
+    "oss-plugin-sdk": 1,
 }
 DEV_ONLY = {"oss-testkit"}
 STANDALONE = ["crates/chunkjson"]

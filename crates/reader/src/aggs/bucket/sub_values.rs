@@ -8,6 +8,7 @@ use std::hash::Hash;
 use std::io::{self, Write};
 
 use crate::aggs::metric::hash_order::hash_map_order;
+use crate::aggs::metric::meta::write_with_meta;
 use crate::aggs::metric::render::write_body;
 use crate::aggs::metric::typed::write_key;
 use crate::aggs::partial::{self, Format, Value};
@@ -93,7 +94,7 @@ pub fn write_subs(
         out.write_all(b",")?;
         write_key(out, name, value, *format)?;
         out.write_all(b":{")?;
-        write_body(out, *format, value)?;
+        write_with_meta(out, name, |out| write_body(out, *format, value))?;
         out.write_all(b"}")?;
     }
     Ok(())

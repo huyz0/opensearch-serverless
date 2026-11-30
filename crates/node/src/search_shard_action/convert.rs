@@ -361,6 +361,20 @@ fn write_aggs(aggs: &[AggRequest], text: &mut Vec<u8>) -> Result<(), ConvertErro
         if let Some(h) = &a.histogram {
             text.extend_from_slice(histogram_options(h)?.as_bytes());
         }
+        if let Some(g) = &a.geo {
+            let point = |n: f64| {
+                serde_json::Number::from_f64(n).ok_or(ConvertError::Number("a geo origin"))
+            };
+            let origin = json!({"lat": point(g.lat)?, "lon": point(g.lon)?});
+            text.extend_from_slice(
+                format!(
+                    ",\"origin\":{origin},\"unit\":\"{}\",\"distance_type\":\"{}\"",
+                    g.unit_name(),
+                    g.distance_type()
+                )
+                .as_bytes(),
+            );
+        }
         if let Some(r) = &a.ranges {
             text.extend_from_slice(range_options(r)?.as_bytes());
         }

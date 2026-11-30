@@ -6,7 +6,9 @@
 
 use std::sync::Arc;
 
-use oss_coordinator::security::{Claims, MAX_TOKEN_BYTES, Rules, claims, header_alg};
+use oss_coordinator::security::{Claims, MAX_TOKEN_BYTES, Rules, claims, header_parts};
+
+use crate::security_oidc::Live;
 use ring::{hmac, signature};
 
 /// Seconds since the epoch.
@@ -32,9 +34,17 @@ pub enum Key {
     P384(Vec<u8>),
 }
 
+/// Where a domain's keys come from.
+enum Source {
+    /// The one configured key.
+    Fixed(Key),
+    /// The keys an identity provider published, kept fresh in the background.
+    Live(Arc<Live>),
+}
+
 /// A configured JWT domain.
 pub struct Jwt {
-    key: Key,
+    source: Source,
     rules: Rules,
     now: WallClock,
 }
@@ -55,7 +65,7 @@ fn sextet(b: u8) -> Option<u8> {
 /// Decodes base64 in either alphabet, with or without padding.
 // ARITH: at most 8 KiB of input; `acc` keeps 24 bits and `bits` stays under 14.
 #[allow(clippy::arithmetic_side_effects)]
-fn decode(text: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn decode(text: &[u8]) -> Option<Vec<u8>> {
     let text: Vec<u8> = text
         .iter()
         .copied()
@@ -164,38 +174,54 @@ enum Check {
     Ec(&'static signature::EcdsaVerificationAlgorithm),
 }
 
+fn check_for(key: &Key, alg: &str) -> Option<Check> {
+    match (key, alg) {
+        (Key::Secret(k), "HS256") if k.len() >= 32 => Some(Check::Hmac(hmac::HMAC_SHA256)),
+        (Key::Secret(k), "HS384") if k.len() >= 48 => Some(Check::Hmac(hmac::HMAC_SHA384)),
+        (Key::Secret(k), "HS512") if k.len() >= 64 => Some(Check::Hmac(hmac::HMAC_SHA512)),
+        (Key::Rsa(_), "RS256") => Some(Check::Rsa(&signature::RSA_PKCS1_2048_8192_SHA256)),
+        (Key::Rsa(_), "RS384") => Some(Check::Rsa(&signature::RSA_PKCS1_2048_8192_SHA384)),
+        (Key::Rsa(_), "RS512") => Some(Check::Rsa(&signature::RSA_PKCS1_2048_8192_SHA512)),
+        (Key::P256(_), "ES256") => Some(Check::Ec(&signature::ECDSA_P256_SHA256_FIXED)),
+        (Key::P384(_), "ES384") => Some(Check::Ec(&signature::ECDSA_P384_SHA384_FIXED)),
+        _ => None,
+    }
+}
+
+/// Whether `sig` signs `message` under `key` by the algorithm `alg` names.
+fn signed(key: &Key, alg: &str, message: &[u8], sig: &[u8]) -> bool {
+    match (check_for(key, alg), key) {
+        (Some(Check::Hmac(alg)), Key::Secret(k)) => {
+            hmac::verify(&hmac::Key::new(alg, k), message, sig).is_ok()
+        }
+        (Some(Check::Rsa(p)), Key::Rsa(k)) => signature::UnparsedPublicKey::new(p, k)
+            .verify(message, sig)
+            .is_ok(),
+        (Some(Check::Ec(a)), Key::P256(k) | Key::P384(k)) => {
+            signature::UnparsedPublicKey::new(a, k)
+                .verify(message, sig)
+                .is_ok()
+        }
+        _ => false,
+    }
+}
+
 impl Jwt {
     /// A domain with `key` and `rules`, reading the time from `now`.
     pub fn new(key: Key, rules: Rules, now: WallClock) -> Self {
-        Self { key, rules, now }
-    }
-
-    fn check_for(&self, alg: &str) -> Option<Check> {
-        match (&self.key, alg) {
-            (Key::Secret(k), "HS256") if k.len() >= 32 => Some(Check::Hmac(hmac::HMAC_SHA256)),
-            (Key::Secret(k), "HS384") if k.len() >= 48 => Some(Check::Hmac(hmac::HMAC_SHA384)),
-            (Key::Secret(k), "HS512") if k.len() >= 64 => Some(Check::Hmac(hmac::HMAC_SHA512)),
-            (Key::Rsa(_), "RS256") => Some(Check::Rsa(&signature::RSA_PKCS1_2048_8192_SHA256)),
-            (Key::Rsa(_), "RS384") => Some(Check::Rsa(&signature::RSA_PKCS1_2048_8192_SHA384)),
-            (Key::Rsa(_), "RS512") => Some(Check::Rsa(&signature::RSA_PKCS1_2048_8192_SHA512)),
-            (Key::P256(_), "ES256") => Some(Check::Ec(&signature::ECDSA_P256_SHA256_FIXED)),
-            (Key::P384(_), "ES384") => Some(Check::Ec(&signature::ECDSA_P384_SHA384_FIXED)),
-            _ => None,
+        Self {
+            source: Source::Fixed(key),
+            rules,
+            now,
         }
     }
 
-    fn signed(&self, check: &Check, message: &[u8], sig: &[u8]) -> bool {
-        match (check, &self.key) {
-            (Check::Hmac(alg), Key::Secret(k)) => {
-                hmac::verify(&hmac::Key::new(*alg, k), message, sig).is_ok()
-            }
-            (Check::Rsa(p), Key::Rsa(k)) => signature::UnparsedPublicKey::new(*p, k)
-                .verify(message, sig)
-                .is_ok(),
-            (Check::Ec(a), Key::P256(k) | Key::P384(k)) => signature::UnparsedPublicKey::new(*a, k)
-                .verify(message, sig)
-                .is_ok(),
-            _ => false,
+    /// A domain whose keys are the ones `live` holds.
+    pub fn live(live: Arc<Live>, now: WallClock) -> Self {
+        Self {
+            rules: live.rules().clone(),
+            source: Source::Live(live),
+            now,
         }
     }
 
@@ -212,13 +238,30 @@ impl Jwt {
         if parts.next().is_some() {
             return None;
         }
-        let alg = header_alg(&decode(header.as_bytes())?)?;
-        let check = self.check_for(&alg)?;
+        let (alg, kid) = header_parts(&decode(header.as_bytes())?)?;
         let sig = decode(sig.as_bytes())?;
         let message = &token.as_bytes()[..header.len() + 1 + payload.len()];
-        if !self.signed(&check, message, &sig) {
-            return None;
+        let now = (self.now)();
+        match &self.source {
+            Source::Fixed(key) => signed(key, &alg, message, &sig)
+                .then(|| claims(&decode(payload.as_bytes())?, &self.rules, now))?,
+            Source::Live(live) => {
+                let set = live.current();
+                let mut named = false;
+                for (key_id, key) in &set.keys {
+                    if kid.is_some() && kid != *key_id {
+                        continue;
+                    }
+                    named = true;
+                    if signed(key, &alg, message, &sig) {
+                        return claims(&decode(payload.as_bytes())?, &set.rules, now);
+                    }
+                }
+                if !named {
+                    live.ask(now);
+                }
+                None
+            }
         }
-        claims(&decode(payload.as_bytes())?, &self.rules, (self.now)())
     }
 }

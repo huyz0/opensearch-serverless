@@ -30,6 +30,7 @@ graph TD
     oss-doc --> oss-rest
     oss-edge --> oss-mem
     oss-ext
+    oss-ext-native --> oss-ext
     oss-ext-wasm --> oss-ext
     oss-format --> oss-types
     oss-janitor --> oss-blob
@@ -48,6 +49,7 @@ graph TD
     oss-node -.-> oss-doc
     oss-node -.-> oss-edge
     oss-node --> oss-ext
+    oss-node -.-> oss-ext-native
     oss-node -.-> oss-ext-wasm
     oss-node -.-> oss-format
     oss-node -.-> oss-janitor
@@ -61,6 +63,9 @@ graph TD
     oss-node -.-> oss-transport
     oss-node --> oss-types
     oss-node -.-> oss-writer
+    oss-plugin-echo --> oss-ext
+    oss-plugin-sdk --> oss-ext
+    oss-plugin-sdk-echo --> oss-plugin-sdk
     oss-query
     oss-reader --> oss-blob
     oss-reader --> oss-cluster

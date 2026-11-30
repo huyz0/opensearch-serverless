@@ -35,4 +35,8 @@ pub fn admin_pair(
 #[cfg(feature = "writer")]
 mod jwt;
 #[cfg(feature = "writer")]
-pub use jwt::{JwtSettings, Settings, read};
+mod ldap;
+#[cfg(feature = "writer")]
+pub use jwt::{JwtSettings, Keys, Settings, read};
+#[cfg(feature = "writer")]
+pub use ldap::read_ldap;

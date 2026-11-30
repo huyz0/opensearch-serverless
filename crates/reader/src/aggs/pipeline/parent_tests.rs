@@ -425,3 +425,41 @@ fn sibling_results_are_listed_after_the_aggregations_a_reduce_lists() {
         .expect("recorded");
     assert_eq!(keys_of(&body), keys_of(line.split_once(' ').unwrap().1));
 }
+
+#[test]
+fn a_sibling_pipeline_writes_its_meta_then_the_value_it_computed() {
+    use crate::aggs::bucket::terms::{TermsResult, TermsSpec};
+    use crate::aggs::metric::meta::scoped;
+    use crate::aggs::metric::render::write_aggregations_piped;
+    use crate::aggs::partial::{Format, Partial, Value};
+    let parts = [Partial {
+        name: "h".to_owned(),
+        format: Format::Raw,
+        value: Value::Terms(Box::new(TermsResult {
+            spec: TermsSpec {
+                size: 10,
+                shard_size: 13,
+                ..TermsSpec::default()
+            },
+            buckets: vec![(1, 5), (2, 3)],
+            ..TermsResult::default()
+        })),
+    }];
+    let pipes = [PipelineAgg {
+        agg: "h".to_owned(),
+        host: None,
+        lag: 1,
+        ..parent("p", PipelineKind::Sum, "_count", false)
+    }];
+    let metas = [("p".to_owned(), r#"{"m":1}"#.to_owned())];
+    let mut out = Vec::new();
+    scoped(&metas, || {
+        write_aggregations_piped(&mut out, &parts, &pipes, false, &mut |_, _, _| Ok(()))
+    })
+    .expect("writes");
+    let text = String::from_utf8(out).expect("utf-8");
+    assert!(
+        text.contains(r#""p":{"meta":{"m":1},"value":8.0}"#),
+        "{text}"
+    );
+}

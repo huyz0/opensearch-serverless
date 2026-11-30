@@ -384,3 +384,40 @@ pub(super) fn check_set(name: &str, dimension: i32) -> Result<(), MappingError> 
     }
     Ok(())
 }
+
+use super::{FieldType, Mapping, ParseOptions, Value};
+
+impl Mapping {
+    /// A `knn_vector` field is accepted only by a caller that indexes it,
+    /// and a method only on an index with `index.knn` set
+    /// (`TypeParser.validateFromFlat`).
+    pub(super) fn check_knn(&self, options: ParseOptions) -> Result<(), MappingError> {
+        for (name, leaf) in self.leaves() {
+            if leaf.ty() != FieldType::Knn {
+                continue;
+            }
+            if !options.knn_models && leaf.get("model_id").and_then(Value::text).is_some() {
+                // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
+                return Err(MappingError::unsupported(&format!(
+                    "knn_vector [{name}] with a model_id"
+                )));
+            }
+            match options.knn {
+                None => {
+                    // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
+                    return Err(MappingError::unsupported(&format!(
+                        "field type [knn_vector] on field [{name}]"
+                    )));
+                }
+                Some(false) => {
+                    return Err(MappingError::illegal_argument(
+                        "Cannot set modelId or method parameters when index.knn setting is false",
+                    )
+                    .failed_to_parse());
+                }
+                Some(true) => {}
+            }
+        }
+        Ok(())
+    }
+}

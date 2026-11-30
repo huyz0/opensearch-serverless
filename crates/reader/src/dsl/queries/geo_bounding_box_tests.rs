@@ -166,3 +166,22 @@ fn bad_box_bodies_are_wrapped_as_the_javas_are() {
 fn super_invalid() -> &'static str {
     "field must be either [lon|lat], [type|coordinates], or [geohash]"
 }
+
+#[test]
+fn a_null_box_is_no_box_and_a_wkt_that_is_no_envelope_names_what_it_is() {
+    let reason = |inner: &str| {
+        let body = format!(r#"{{"query":{{"geo_bounding_box":{{{inner}}}}}}}"#);
+        match parse_chunks([body.as_bytes()]) {
+            Err(e) => e.into_failure().reason,
+            Ok(s) => panic!("parsed {s:?}"),
+        }
+    };
+    assert_eq!(
+        reason(r#""loc":null"#),
+        "failed to parse [geo_bounding_box] query. bounding box not provided"
+    );
+    assert_eq!(
+        reason(r#""loc":{"wkt":"POINT (1 2)"}"#),
+        "failed to parse [geo_bounding_box] query. [failed to parse WKT bounding box. [POINT] found. expected [ENVELOPE]]"
+    );
+}

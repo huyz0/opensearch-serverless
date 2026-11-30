@@ -216,6 +216,7 @@ src/boot/config/store_debug.rs	new		`StoreChoice`'s Debug, split out of config.r
 src/search_shard_action/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/ForwardedWorkHandlers.java	the owner's side of handleSearch: refuses a shard it does not hold or a recreated index, answers from its own view while its lease is recent; the Java searches its shard directly
 src/search_shard_action/convert.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
 src/search_shard_action/convert_tests.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
+src/search_shard_action/convert_geo_tests.rs	new		a forwarded geo_distance as the reader's search source
 src/search_shard_action/local.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
 src/search_shard_action/tests.rs	new		a forwarded search's source as the reader's search source, and the shard search it runs, tests of both (ADR 0057)
 src/lease_age.rs	new		when this node last renewed its own lease, for the handlers that must not answer from a stale one (ADR 0057)
@@ -464,6 +465,27 @@ src/boot/config/replication.rs	new		replication is new: the stock plugin has no 
 src/remote_roots.rs	new		the allow-list check of a replication remote, over oss_blob::SourceRoots
 src/ism_run/action_tests.rs	new		tests of the rollover and snapshot actions
 src/boot/ism_loop.rs	new		the thread that evaluates the managed indices a node owns
+src/knn_model_refs.rs	new		which indices name a k-NN model: per-model reference and tombstone document sets for the delete 409
+src/knn_model_refs_tests.rs	new		tests of the model references; compiled only under cfg(test)
 src/ad_route/run/checkpointing.rs	new		a runner's checkpoints: restore on takeover, write every interval, drop the model on a lost write; no Java counterpart (anomaly-detection ADR 0078)
 src/ism_run/cron.rs	new		a cron transition condition: the next matching minute in a zone
 src/alerting_route/execute_bucket.rs	new		one run of a bucket-level monitor: the composite aggregation paged, the trigger script over each bucket
+src/security_fetch.rs	new		the bounded GET of an identity provider's documents
+src/security_jwks.rs	new		the signing keys of a JSON Web Key Set
+src/security_oidc.rs	new		the provider's keys, refreshed in the background
+src/security_ldap/mod.rs	new		a login against an LDAP directory: bind, search, bind, groups
+src/security_ldap/ber.rs	new		the BER subset LDAP v3 messages use
+src/security_ldap/client.rs	new		one bounded LDAP connection and its bind and search
+src/security_ldap/filter.rs	new		LDAP search filters and the escaping of values
+src/security_setting/ldap.rs	new		the LDAP domain settings read from the variables
+src/knn_model_query.rs	new		the query, sort and _source choices of a k-NN model search, and the shape of a hit
+src/index_route/mapping_field.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetFieldMappingAction.java	GET /{index}/_mapping/field/{fields}: exact and comma-listed names, include_defaults for geo_point only; a wildcard name is refused
+tests/server/knn_models_train.rs	new		tests of the k-NN training routes over the model store
+src/ml_route/local_predict.rs	new		_predict on a loaded local model: embedding, sparse encoding and cross-encoder answers in stock's shape
+src/knn_model_resident.rs	new		a trained k-NN model blob as the engine's shared model (ADR 0087)
+src/knn_model_resident_tests.rs	new		tests of knn_model_resident.rs
+src/knn_model_blob.rs	new		reads a created k-NN model's blob from its document or its object (ADR 0087)
+src/knn_model_blob_tests.rs	new		tests of knn_model_blob.rs
+src/plugins/native_load.rs	new		the native libraries a policy names: read once, judged by hash, loaded from a private copy
+src/knn_model_cache.rs	new		the node's resident k-NN models, charged to the knn_models pool (ADR 0087 decision 3)
+src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs

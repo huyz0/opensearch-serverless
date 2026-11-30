@@ -25,6 +25,7 @@ fn request(kind: AggKind) -> AggRequest {
             }],
             keyed: false,
         }),
+        geo: None,
         rare: None,
         multi: None,
         wrap_longitude: true,
@@ -51,6 +52,7 @@ fn part(format: Format, buckets: Vec<RangeBucket>, subs: BucketSubs) -> Partial 
             buckets,
             sub_meta: subs.meta,
             subs: subs.lists,
+            geo: false,
         })),
     }
 }
@@ -115,6 +117,7 @@ fn a_bucket_carries_its_sub_aggregations() {
         terms: None,
         histogram: None,
         ranges: None,
+        geo: None,
         rare: None,
         multi: None,
         wrap_longitude: true,
@@ -133,4 +136,27 @@ fn a_bucket_carries_its_sub_aggregations() {
     let mut max = vec![1, 3, b'm', b'a', b'x', 1, b'm', 0xFF, 3, b'r', b'a', b'w'];
     max.extend_from_slice(&4.0f64.to_bits().to_be_bytes());
     assert!(contains(&answer, &max), "{answer:?}");
+}
+
+#[test]
+fn a_geo_distance_is_answered_under_its_own_name_with_generated_keys() {
+    let mut req = request(AggKind::GeoDistance);
+    req.geo = Some(oss_transport::actions::search_shard::GeoDistanceRequest {
+        lat: 0.0,
+        lon: 0.0,
+        plane: false,
+        unit: 8,
+    });
+    let buckets = vec![bucket(None, f64::NEG_INFINITY, 50.0, 3)];
+    let mut p = part(Format::Raw, buckets, BucketSubs::default());
+    if let Part::Range(r) = &mut p.value {
+        r.geo = true;
+    }
+    let answer = ask_with(vec![req], vec![p]).unwrap();
+    let mut head = vec![1, 12];
+    head.extend_from_slice(b"geo_distance");
+    assert!(contains(&answer, &head), "{answer:?}");
+    let mut generated = vec![6];
+    generated.extend_from_slice(b"*-50.0");
+    assert!(contains(&answer, &generated), "{answer:?}");
 }

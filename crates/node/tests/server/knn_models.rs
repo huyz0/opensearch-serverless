@@ -13,14 +13,14 @@ use oss_node::knn_model_route::{KnnModelService, routes};
 use oss_rest::{Router, Server};
 use serde_json::{Value, json};
 
-const BUF: usize = 1 << 16;
+pub(crate) const BUF: usize = 1 << 16;
 
-struct Rig {
-    server: Server,
-    store: Arc<Emulator>,
+pub(crate) struct Rig {
+    pub(crate) server: Server,
+    pub(crate) store: Arc<Emulator>,
 }
 
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let service = Arc::new(KnnModelService::new(&blobs, "", BUF));
@@ -38,7 +38,7 @@ fn model(id: &str, state: &str) -> Value {
            "space_type": "l2", "dimension": 4, "engine": "faiss"})
 }
 
-fn put(r: &Rig, id: &str, state: &str) {
+pub(crate) fn put(r: &Rig, id: &str, state: &str) {
     let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
     let set = DocSet::new(blobs, "", DocKind::KnnModels).expect("set");
     let mut marker = vec![0u8; BUF];
@@ -51,7 +51,7 @@ fn put(r: &Rig, id: &str, state: &str) {
     .expect("put");
 }
 
-fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Reply {
+pub(crate) fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Reply {
     support::request(
         r.server.local_addr(),
         method,
@@ -60,7 +60,7 @@ fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Rep
     )
 }
 
-fn json_of(reply: &support::Reply) -> Value {
+pub(crate) fn json_of(reply: &support::Reply) -> Value {
     serde_json::from_str(&reply.text()).expect("json")
 }
 
@@ -128,7 +128,12 @@ fn a_search_pages_models_in_id_order_and_serves_match_all_and_ids_only() {
         .collect();
     assert_eq!(ids, ["a", "b", "c"]);
     assert_eq!(all["hits"]["hits"][0]["_index"], ".opensearch-knn-models");
-    assert_eq!(all["hits"]["hits"][0]["_source"], model("a", "created"));
+    let mut expected = model("a", "created");
+    expected.as_object_mut().unwrap().remove("model_blob");
+    assert_eq!(
+        all["hits"]["hits"][0]["_source"], expected,
+        "no model_blob in a hit"
+    );
     let page = json_of(&call(
         &r,
         "GET",
@@ -153,6 +158,65 @@ fn a_search_pages_models_in_id_order_and_serves_match_all_and_ids_only() {
     assert_eq!(refused.status, 400, "{}", refused.text());
 }
 
+// docs/specs/knn-plugin-api AC-26
+#[test]
+fn a_search_filters_by_state_sorts_by_id_and_leaves_out_what_it_is_told() {
+    let r = rig();
+    put(&r, "b", "created");
+    put(&r, "a", "failed");
+    put(&r, "c", "created");
+    put(&r, "d", "training");
+    let post = |body: &str, query: &str| {
+        json_of(&call(
+            &r,
+            "POST",
+            &format!("/_plugins/_knn/models/_search{query}"),
+            Some(body),
+        ))
+    };
+    let ids = |v: &Value| -> Vec<String> {
+        v["hits"]["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["_id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let created = post(
+        r#"{"query":{"term":{"state":"created"}},"sort":[{"model_id":"asc"}],"_source":{"excludes":["model_blob","description"]}}"#,
+        "",
+    );
+    assert_eq!(ids(&created), ["b", "c"]);
+    assert_eq!(created["hits"]["total"]["value"], 2);
+    assert_eq!(created["hits"]["max_score"], Value::Null);
+    let first = &created["hits"]["hits"][0];
+    assert_eq!(first["sort"], json!(["b"]));
+    assert_eq!(first["_score"], Value::Null);
+    assert!(first["_source"].get("description").is_none());
+    assert!(first["_source"].get("model_blob").is_none());
+    let desc = post(
+        r#"{"query":{"term":{"state":{"value":"created"}}},"sort":[{"model_id":{"order":"desc"}}],"size":1,"from":1}"#,
+        "",
+    );
+    assert_eq!(ids(&desc), ["b"], "the second of c, b");
+    assert_eq!(desc["hits"]["total"]["value"], 2);
+    let dropped = post("{}", "?_source_excludes=description,error");
+    let source = &dropped["hits"]["hits"][0]["_source"];
+    assert!(source.get("description").is_none() && source.get("error").is_none());
+    assert_eq!(source["state"], "failed");
+    let none = post(r#"{"query":{"term":{"state":"nope"}}}"#, "");
+    assert_eq!(none["hits"]["total"]["value"], 0);
+    let bad = call(
+        &r,
+        "POST",
+        "/_plugins/_knn/models/_search",
+        Some(r#"{"sort":[{"state":"asc"}]}"#),
+    );
+    assert_eq!(bad.status, 400);
+    let no_source = post(r#"{"_source":false}"#, "");
+    assert!(no_source["hits"]["hits"][0].get("_source").is_none());
+}
+
 // AC-13
 #[test]
 fn a_read_costs_the_marker_and_the_content_and_nothing_lists() {
@@ -174,230 +238,24 @@ fn a_read_costs_the_marker_and_the_content_and_nothing_lists() {
     assert_eq!(after.1, before.1, "no LIST");
 }
 
-// AC-16: the training request's checks against the recording.
-mod train {
-    use super::*;
-    use oss_format::IndexRecord;
-    use oss_mem::{BudgetConfig, Pool};
-    use oss_meta::{DeleteMode, DescriptorStore};
-    use oss_node::knn_train_route::{KnnTrainService, VectorSampler, routes as train_routes};
-    use oss_reader::knn::sample::Reservoir;
-
-    /// A shard of `rows` vectors of three floats, the same for every shard.
-    struct Rows(usize);
-
-    impl VectorSampler for Rows {
-        fn sample(
-            &self,
-            index: &str,
-            shard: u32,
-            field: &str,
-            reservoir: &mut Reservoir,
-        ) -> Result<(), String> {
-            assert_eq!((index, shard, field), ("train", 0, "v"));
-            for i in 0..self.0 {
-                let c = (i % 4) as f32 * 10.0;
-                reservoir.offer(&[c, c + (i % 3) as f32 * 0.01, -c]);
-            }
-            Ok(())
-        }
-    }
-
-    fn rig_with_index() -> Rig {
-        rig_trained_by(Rows(400), 64 << 20)
-    }
-
-    fn rig_trained_by(sampler: impl VectorSampler + 'static, training: usize) -> Rig {
-        let store = Arc::new(Emulator::new(1 << 28, 5));
-        let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
-        let descriptors =
-            DescriptorStore::new(Arc::clone(&blobs), "", DeleteMode::Conditional).expect("ds");
-        let mut record = IndexRecord::new("train", "u1", 1);
-        record.mapping = Some(
-            r#"{"properties":{"v":{"type":"knn_vector","dimension":3,"method":{"name":"hnsw","engine":"lucene","space_type":"l2"}}}}"#
-                .into(),
-        );
-        descriptors
-            .create(&record, 1, &mut vec![0u8; BUF])
-            .expect("create");
-        let models = Arc::new(KnnModelService::new(&blobs, "", BUF));
-        let config = BudgetConfig::new(1 << 30)
-            .with_pool(Pool::RequestBodies, 64 << 20)
-            .and_then(|c| c.with_pool(Pool::Training, training))
-            .expect("fits");
-        let budget = MemoryBudget::new(&config);
-        let service = Arc::new(KnnTrainService::new(
-            Arc::clone(&models),
-            descriptors,
-            BUF,
-            Arc::new(sampler),
-            budget.clone(),
-            "n1",
-        ));
-        let router = routes(Router::new(), &models).expect("routes");
-        let router = train_routes(router, &service).expect("train routes");
-        let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-        let server =
-            Server::start(listener, support::server_config(), router, &budget).expect("starts");
-        Rig { server, store }
-    }
-
-    fn ivf(index: &str, field: &str, dimension: u32) -> String {
-        json!({"training_index": index, "training_field": field, "dimension": dimension,
-               "method": {"name": "ivf", "engine": "faiss", "space_type": "l2",
-                          "parameters": {"nlist": 4, "nprobes": 2}}})
-        .to_string()
-    }
-
-    fn reason(reply: &support::Reply) -> String {
-        json_of(reply)["error"]["reason"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned()
-    }
-
-    #[test]
-    fn the_index_the_field_and_the_dimension_are_checked_with_the_recorded_messages() {
-        let r = rig_with_index();
-        let go = |id: &str, body: String| {
-            call(
-                &r,
-                "POST",
-                &format!("/_plugins/_knn/models/{id}/_train"),
-                Some(&body),
-            )
-        };
-        let missing_index = go("m5", ivf("nope", "v", 3));
-        assert_eq!(missing_index.status, 400, "{}", missing_index.text());
-        assert_eq!(
-            reason(&missing_index),
-            "Validation Failed: 1: Index \"nope\" does not exist.;"
-        );
-        let missing_field = go("m5", ivf("train", "nope", 3));
-        assert_eq!(
-            reason(&missing_field),
-            "Validation Failed: 1: Field \"nope\" does not exist.;"
-        );
-        let wrong = go("m5", ivf("train", "v", 5));
-        assert_eq!(
-            reason(&wrong),
-            "Validation Failed: 1: Field \"v\" has dimension 3, which is different from dimension specified in the training request: 5;"
-        );
-        let body_only = call(
-            &r,
-            "POST",
-            "/_plugins/_knn/models/m5/_train",
-            Some(r#"{"training_field":"v","dimension":3}"#),
-        );
-        assert_eq!(reason(&body_only), "Request did not set \"training_index.");
-    }
-
-    /// The model's state once it leaves `training`.
-    fn settled(r: &Rig, id: &str) -> Value {
-        for _ in 0..500 {
-            let got = call(r, "GET", &format!("/_plugins/_knn/models/{id}"), None);
-            let model = json_of(&got);
-            if model["state"] != "training" {
-                return model;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        panic!("model {id} is still training");
-    }
-
-    // docs/specs/knn-plugin-api AC-23
-    #[test]
-    fn a_model_that_exists_is_refused() {
-        let r = rig_with_index();
-        put(&r, "m1", "created");
-        let again = call(
-            &r,
-            "POST",
-            "/_plugins/_knn/models/m1/_train",
-            Some(&ivf("train", "v", 3)),
-        );
-        assert_eq!(again.status, 400, "{}", again.text());
-        assert_eq!(
-            reason(&again),
-            "Validation Failed: 1: Model with id=\"m1\" already exists;"
-        );
-    }
-
-    // docs/specs/knn-plugin-api AC-23
-    #[test]
-    fn a_valid_request_stores_a_model_that_trains_to_created() {
-        let r = rig_with_index();
-        let sent = call(
-            &r,
-            "POST",
-            "/_plugins/_knn/models/new/_train",
-            Some(&ivf("train", "v", 3)),
-        );
-        assert_eq!(sent.status, 200, "{}", sent.text());
-        assert_eq!(json_of(&sent), json!({"model_id": "new"}));
-        let model = settled(&r, "new");
-        assert_eq!(model["state"], "created", "{model}");
-        assert_eq!(model["error"], "");
-        assert_eq!(model["dimension"], 3);
-        assert_eq!(model["model_definition"]["name"], "ivf");
-        assert!(model["model_blob"].as_str().is_some_and(|b| b.len() > 100));
-        // A trained model is deleted like any other.
-        let gone = call(&r, "DELETE", "/_plugins/_knn/models/new", None);
-        assert_eq!(gone.status, 200, "{}", gone.text());
-    }
-
-    // docs/specs/knn-plugin-api AC-23
-    #[test]
-    fn an_id_is_generated_when_the_request_names_none() {
-        let r = rig_with_index();
-        let sent = call(
-            &r,
-            "POST",
-            "/_plugins/_knn/models/_train",
-            Some(&ivf("train", "v", 3)),
-        );
-        assert_eq!(sent.status, 200, "{}", sent.text());
-        let id = json_of(&sent)["model_id"].as_str().unwrap().to_owned();
-        assert!(!id.is_empty());
-        assert_eq!(settled(&r, &id)["state"], "created");
-    }
-
-    // docs/specs/knn-plugin-api AC-23
-    #[test]
-    fn too_few_vectors_leave_a_failed_model_with_the_reason() {
-        let r = rig_trained_by(Rows(2), 64 << 20);
-        let sent = call(
-            &r,
-            "POST",
-            "/_plugins/_knn/models/few/_train",
-            Some(&ivf("train", "v", 3)),
-        );
-        assert_eq!(sent.status, 200, "{}", sent.text());
-        let model = settled(&r, "few");
-        assert_eq!(model["state"], "failed", "{model}");
-        let error = model["error"].as_str().unwrap();
-        assert!(error.starts_with("Failed to execute training. "), "{error}");
-        assert!(error.contains("Number of training points (2)"), "{error}");
-        assert_eq!(model["model_blob"], "");
-    }
-
-    // docs/specs/knn-plugin-api AC-23
-    #[test]
-    fn a_training_pool_that_cannot_hold_the_run_is_429_and_stores_nothing() {
-        let r = rig_trained_by(Rows(400), 1 << 20);
-        let sent = call(
-            &r,
-            "POST",
-            "/_plugins/_knn/models/big/_train",
-            Some(&ivf("train", "v", 3)),
-        );
-        assert_eq!(sent.status, 429, "{}", sent.text());
-        assert!(
-            reason(&sent).contains("OSS_KNN_TRAINING_MB"),
-            "{}",
-            sent.text()
-        );
-        let got = call(&r, "GET", "/_plugins/_knn/models/big", None);
-        assert_eq!(got.status, 404);
-    }
+// docs/specs/knn-plugin-api AC-25
+#[test]
+fn a_model_training_past_the_timeout_reads_as_failed_and_deletes() {
+    let r = rig();
+    let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
+    let set = DocSet::new(blobs, "", DocKind::KnnModels).expect("set");
+    let mut stale = model("old", "training");
+    stale["timestamp"] = json!("2020-01-01T00:00:00.000Z");
+    set.put_counted(
+        "old",
+        stale.to_string().as_bytes(),
+        false,
+        &mut vec![0u8; BUF],
+    )
+    .expect("put");
+    let got = json_of(&call(&r, "GET", "/_plugins/_knn/models/old", None));
+    assert_eq!(got["state"], "failed", "{got}");
+    assert!(got["error"].as_str().unwrap().contains("did not finish"));
+    let gone = call(&r, "DELETE", "/_plugins/_knn/models/old", None);
+    assert_eq!(gone.status, 200, "{}", gone.text());
 }

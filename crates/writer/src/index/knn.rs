@@ -38,8 +38,11 @@ pub fn open_writer<'d>(
     mapping: &Mapping,
 ) -> Result<(IndexWriter<'d>, bool), String> {
     // ALLOC: one name a vector field, once a shard open.
-    let vectors = mapping.knn_fields();
-    let knn = !vectors.is_empty();
+    let mut vectors = mapping.knn_fields();
+    // ALLOC: one name a nested vector field, once a shard open.
+    let nested = mapping.nested_knn_fields();
+    vectors.retain(|f| !nested.contains(f));
+    let knn = !vectors.is_empty() || !nested.is_empty();
     let name = if knn { KNN_CODEC } else { "Lucene104" };
     // ALLOC: the engine's writer, once a shard open; its message on a failed open.
     let mut writer =
@@ -63,6 +66,11 @@ pub fn open_writer<'d>(
         sorted.sort();
         for field in &sorted {
             writer.add_segment_list_value(DERIVED_VECTOR_FIELDS, field);
+        }
+        let mut nested = nested;
+        nested.sort();
+        for field in &nested {
+            writer.add_segment_list_value(NESTED_DERIVED_VECTOR_FIELDS, field);
         }
     }
     // ALLOC: error path; one message.

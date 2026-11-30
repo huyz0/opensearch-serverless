@@ -150,8 +150,13 @@ pub fn sub_nodes<S: BlobStore + 'static>(
             Resolved::Hits => subs.push(top_hits_sub::sub_node(sub, shard)?),
             // The parser refuses a `composite` under another aggregation.
             Resolved::Unmapped | Resolved::Composite(_) => queries.skip_tree(sub),
-            // `sub_rules` refuses a geo metric under another aggregation.
-            Resolved::Geo => return Err(engine_error("a geo aggregation under a bucket")),
+            Resolved::Geo => subs.push(AggNode::GeoPoints {
+                // ALLOC: one field name a sub-aggregation, bounded by the request's.
+                field: sub.field.clone(),
+            }),
+            Resolved::Grid => {
+                return Err(engine_error("a geo aggregation under a bucket"));
+            }
         }
     }
     Ok(subs)
@@ -214,7 +219,10 @@ pub fn sub_values<S: BlobStore + 'static>(
             Resolved::Keyword => (Format::Raw, engine.next()),
             Resolved::Queries | Resolved::Hits => (Format::Raw, engine.next()),
             Resolved::Unmapped | Resolved::Composite(_) => (Format::Raw, None),
-            Resolved::Geo => return Err(engine_error("a geo aggregation under a bucket")),
+            Resolved::Geo => (Format::Raw, engine.next()),
+            Resolved::Grid => {
+                return Err(engine_error("a geo aggregation under a bucket"));
+            }
         };
         let made = if numeric_terms {
             nested_subs::numeric_terms(sub, shard, result, total)?
@@ -244,6 +252,27 @@ fn build<S: BlobStore + 'static>(
     }
     if agg.top_hits.is_some() {
         return top_hits_sub::sub_values(agg, shard, result, owners);
+    }
+    if matches!(agg.metric, Metric::GeoCentroid | Metric::GeoBounds) {
+        let states = match result {
+            Some(AggResult::Geo(states)) => states,
+            // ALLOC: empty.
+            None => Vec::new(),
+            Some(_) => return Err(engine_error("a sub-aggregation result of another kind")),
+        };
+        let empty = lucene_aggs::geo_aggs::GeoState::default();
+        // ALLOC: one value an owning bucket, bounded by the kept buckets.
+        return Ok((0..owners)
+            .map(|at| {
+                let state = states.get(at).unwrap_or(&empty);
+                if agg.metric == Metric::GeoBounds {
+                    crate::aggs::metric::geo::bounds_of(state, agg.wrap_longitude)
+                } else {
+                    crate::aggs::metric::geo::centroid_of(state)
+                }
+            })
+            // ALLOC: one value an owning bucket, bounded by the kept buckets.
+            .collect());
     }
     if agg.metric != Metric::Terms {
         let states = match result {

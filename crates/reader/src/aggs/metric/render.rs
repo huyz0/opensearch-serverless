@@ -95,18 +95,9 @@ fn write_parts(
         }
         write_key(out, &part.name, &part.value, part.format)?;
         out.write_all(b":{")?;
-        match &part.value {
-            Value::TopHits(top) => hits(out, &part.name, top)?,
-            value if !holds_parents(all, &part.name) => write_body(out, part.format, value)?,
-            _ => {
-                let piped = host_body(part, all, typed)?;
-                out.write_all(
-                    piped
-                        .get(1..piped.len().saturating_sub(1))
-                        .unwrap_or_default(),
-                )?;
-            }
-        }
+        crate::aggs::metric::meta::write_with_meta(out, &part.name, |out| {
+            write_part(out, part, all, typed, hits)
+        })?;
         out.write_all(b"}")?;
     }
     for (i, pipeline) in all.iter().filter(|p| p.host.is_none()).enumerate() {
@@ -115,13 +106,38 @@ fn write_parts(
         }
         write_pipeline_key(out, pipeline)?;
         out.write_all(b":{")?;
-        if let Some(part) = parts.iter().find(|p| p.name == pipeline.agg) {
-            let target = scoped(false, || host_body(part, all, false))?;
-            compute::write_result(out, pipeline, &target)?;
-        }
+        crate::aggs::metric::meta::write_with_meta(out, &pipeline.name, |out| {
+            if let Some(part) = parts.iter().find(|p| p.name == pipeline.agg) {
+                let target = scoped(false, || host_body(part, all, false))?;
+                compute::write_result(out, pipeline, &target)?;
+            }
+            Ok(())
+        })?;
         out.write_all(b"}")?;
     }
     out.write_all(b"}")
+}
+
+/// The body of one aggregation, without its braces.
+fn write_part(
+    out: &mut dyn Write,
+    part: &Partial,
+    all: &[PipelineAgg],
+    typed: bool,
+    hits: &mut HitsWriter<'_>,
+) -> io::Result<()> {
+    match &part.value {
+        Value::TopHits(top) => hits(out, &part.name, top),
+        value if !holds_parents(all, &part.name) => write_body(out, part.format, value),
+        _ => {
+            let piped = host_body(part, all, typed)?;
+            out.write_all(
+                piped
+                    .get(1..piped.len().saturating_sub(1))
+                    .unwrap_or_default(),
+            )
+        }
+    }
 }
 
 /// Whether a parent pipeline sits in the aggregation `name`.
@@ -278,6 +294,7 @@ pub(crate) fn write_body(out: &mut dyn Write, format: Format, value: &Value) -> 
             crate::aggs::bucket::significant::write_significant(out, result)
         }
         Value::Rare(ref result) => crate::aggs::bucket::rare::write_rare(out, result),
+        Value::GeoGrid(ref result) => crate::aggs::bucket::geo_grid::write_geo_grid(out, result),
         Value::Range(ref result) => write_range(out, format, result),
         Value::Filters(ref result) => write_filters(out, result),
         Value::Composite(ref result) => write_composite(out, result),

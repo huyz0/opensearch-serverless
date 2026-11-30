@@ -41,7 +41,10 @@ pub fn answer(
     format: Format,
     req: &AggRequest,
 ) -> Result<RangeAnswer, RemoteException> {
-    if !matches!(req.kind, AggKind::Range | AggKind::DateRange) {
+    if !matches!(
+        req.kind,
+        AggKind::Range | AggKind::DateRange | AggKind::GeoDistance
+    ) {
         return Err(refuse(
             "a range answer for a request that is not one",
             "INTERNAL_SERVER_ERROR",
@@ -68,6 +71,7 @@ pub fn answer(
     }
     Ok(RangeAnswer {
         date_range: req.kind == AggKind::DateRange,
+        geo_distance: req.kind == AggKind::GeoDistance,
         keyed: r.keyed,
         buckets,
     })

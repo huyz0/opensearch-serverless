@@ -16,6 +16,7 @@
 //! A mapping this writer cannot index (a type or parameter it does not
 //! support) is refused with [`MappingError::unsupported`].
 
+mod copy_to;
 mod date_text;
 mod dates;
 mod error;
@@ -25,11 +26,14 @@ mod intern;
 pub mod json;
 mod knn;
 mod knn_faiss;
+mod merge;
 mod nested;
 mod numbers;
 mod object;
 mod params;
 mod read;
+mod root_options;
+mod templates;
 mod types;
 
 pub use dates::{Format, Formats};
@@ -39,6 +43,7 @@ pub use intern::{MappingInterner, TextInterner};
 pub use numbers::{Num, NumType, java_parse_double};
 pub use object::{Dynamic, Mapper, Object};
 pub use params::Value;
+pub use templates::{DynType, Template};
 pub use types::{
     DEFAULT_DATE_FORMAT, FieldType, KNN_NO_DIMENSION, POSITION_INCREMENT_GAP_USE_ANALYZER,
 };
@@ -47,7 +52,7 @@ use json::Json;
 pub(crate) use object::join;
 use object::remaining;
 use oss_ext::pin::NAME_PREFIX;
-use params::{named_bool, parse_bool};
+use root_options::{parse_templates, root_bool, routing};
 
 /// `index.mapping.total_fields.limit`'s default.
 pub const TOTAL_FIELDS_LIMIT: usize = 1000;
@@ -68,6 +73,8 @@ pub struct Mapping {
     date_detection: Option<bool>,
     /// `numeric_detection`, when set.
     numeric_detection: Option<bool>,
+    /// `dynamic_templates`, in the order that decides which applies.
+    templates: Vec<Template>,
 }
 
 impl Default for Mapping {
@@ -77,6 +84,7 @@ impl Default for Mapping {
             routing_required: None,
             date_detection: None,
             numeric_detection: None,
+            templates: Vec::new(),
         }
     }
 }
@@ -90,6 +98,9 @@ pub struct ParseOptions {
     /// `None`: `knn_vector` is unsupported (the default). `Some(flag)`: it is
     /// indexed, on an index whose `index.knn` setting is `flag`.
     pub knn: Option<bool>,
+    /// Whether a `knn_vector` that names a `model_id` is indexed: the caller
+    /// holds the models. Off, such a mapping is unsupported.
+    pub knn_models: bool,
     /// Whether `nested` objects are indexed (`serverless.nested.enabled`);
     /// off, a mapping with one is unsupported.
     pub nested: bool,
@@ -181,33 +192,6 @@ impl Mapping {
         names
     }
 
-    /// A `knn_vector` field is accepted only by a caller that indexes it,
-    /// and a method only on an index with `index.knn` set
-    /// (`TypeParser.validateFromFlat`).
-    fn check_knn(&self, options: ParseOptions) -> Result<(), MappingError> {
-        for (name, leaf) in self.leaves() {
-            if leaf.ty() != FieldType::Knn {
-                continue;
-            }
-            match options.knn {
-                None => {
-                    // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                    return Err(MappingError::unsupported(&format!(
-                        "field type [knn_vector] on field [{name}]"
-                    )));
-                }
-                Some(false) => {
-                    return Err(MappingError::illegal_argument(
-                        "Cannot set modelId or method parameters when index.knn setting is false",
-                    )
-                    .failed_to_parse());
-                }
-                Some(true) => {}
-            }
-        }
-        Ok(())
-    }
-
     fn parse_unwrapped(text: &[u8]) -> Result<Self, MappingError> {
         let json = json::parse(text)?;
         let Json::Obj(mut members) = json else {
@@ -229,9 +213,9 @@ impl Mapping {
                 "date_detection" => mapping.date_detection = Some(root_bool(&key, &value)?),
                 "numeric_detection" => mapping.numeric_detection = Some(root_bool(&key, &value)?),
                 "_routing" => mapping.routing_required = Some(routing(&value)?),
+                "dynamic_templates" => mapping.templates = parse_templates(&value)?,
                 "dynamic_date_formats"
                 | "date_formats"
-                | "dynamic_templates"
                 | "dynamic_properties"
                 | "_source"
                 | "_meta"
@@ -269,6 +253,8 @@ impl Mapping {
                 t.as_bytes(),
                 ParseOptions {
                     knn: Some(true),
+                    // A stored mapping loads whatever the node serves.
+                    knn_models: true,
                     nested: true,
                     geo: true,
                 },
@@ -290,6 +276,8 @@ impl Mapping {
                 t.as_bytes(),
                 ParseOptions {
                     knn: Some(true),
+                    // A stored mapping loads whatever the node serves.
+                    knn_models: true,
                     nested: true,
                     geo: true,
                 },
@@ -305,6 +293,11 @@ impl Mapping {
     /// The root object, to grow it with dynamic fields.
     pub fn root_mut(&mut self) -> &mut Object {
         &mut self.root
+    }
+
+    /// The `dynamic_templates`, first to match wins.
+    pub fn templates(&self) -> &[Template] {
+        &self.templates
     }
 
     /// `date_detection`, true by default.
@@ -346,6 +339,12 @@ impl Mapping {
             routing_required,
             date_detection: update.date_detection.or(self.date_detection),
             numeric_detection: update.numeric_detection.or(self.numeric_detection),
+            // A mapping that lists templates replaces the list.
+            templates: if update.templates.is_empty() {
+                self.templates.clone()
+            } else {
+                update.templates.clone()
+            },
         };
         merged.check_limits()?;
         Ok(merged)
@@ -375,6 +374,20 @@ impl Mapping {
                 out.push_str("\"_routing\":{\"required\":");
                 out.push_str(if required { "true" } else { "false" });
                 out.push('}');
+            }
+            if !self.templates.is_empty() {
+                if !*first {
+                    out.push(',');
+                }
+                *first = false;
+                out.push_str("\"dynamic_templates\":[");
+                for (i, t) in self.templates.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    t.write(out);
+                }
+                out.push(']');
             }
             if let Some(d) = self.date_detection {
                 field(out, first, "date_detection", d);
@@ -464,35 +477,4 @@ impl Mapping {
         }
         Ok(())
     }
-}
-
-fn root_bool(key: &str, value: &Json) -> Result<bool, MappingError> {
-    named_bool(key, value)
-}
-
-/// `_routing`: `{"required": <bool>}`.
-fn routing(value: &Json) -> Result<bool, MappingError> {
-    let Json::Obj(members) = value else {
-        return Err(MappingError::illegal_argument(
-            "[_parent] must be an object containing [type]",
-        ));
-    };
-    let mut required = false;
-    // ALLOC: error path only.
-    let mut rest = Vec::new();
-    for (k, v) in members {
-        match k.as_str() {
-            "required" => required = parse_bool(v)?,
-            "type" => {}
-            _ => rest.push((k.clone(), v.clone())),
-        }
-    }
-    if !rest.is_empty() {
-        // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-        return Err(MappingError::mapper_parsing(&format!(
-            "unknown parameter [{}] on mapper [_routing] of type [null]",
-            rest.first().map(|(k, _)| k.as_str()).unwrap_or_default()
-        )));
-    }
-    Ok(required)
 }

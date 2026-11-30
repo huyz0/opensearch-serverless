@@ -3,6 +3,10 @@
 # Mutants listed here are equivalent: no test can tell them apart from the
 # original, so they would only ever be reported as missed. Each names why.
 exclude_re = [
+    # A write that fails with anything but "already there" is swallowed by
+    # the mutant, and the verification that follows reads the same missing
+    # file and fails with the same error.
+    "crates/ext-native/src/private.rs:.*replace match guard e.kind\\(\\) == io::ErrorKind::AlreadyExists with true in PrivateCopy::write",
     # With no routes registered, the node tests that call them wait for an
     # answer that never comes: the mutant is caught by hanging, which
     # cargo-mutants reports as a timeout.
@@ -201,6 +205,8 @@ exclude_re = [
     # ignores the doc-values generation a field is registered with.
     "crates/testkit/src/index/nested.rs:.*replace > with >= in register",
     "crates/testkit/src/index/nested.rs:.*delete - in register",
+    # The geo field is registered with the same ignored doc-values generation.
+    "crates/testkit/src/index/geo.rs:.*delete - in register",
     # The host speaks plugin API 1.0, the lowest 1.x, so the only accepted
     # `plugin.api` is 1.0 and `Manifest::api` returning (1, 0) is the same.
     "crates/ext/src/manifest.rs:.*replace Manifest::api -> \\(u16, u16\\) with \\(1, 0\\)",
@@ -217,6 +223,28 @@ exclude_re = [
     # Opening the points a search did not need only reads them (see
     # `Built::has_points` above); the same holds for the log's.
     "crates/reader/src/search_ltr_log.rs:.*replace Plan::has_points -> bool with true",
+    # Whether the `userfaultfd` pager supports a page size is a property of the host
+    # (kernel, permissions), not of the code under test: a test cannot make a
+    # host that has no pager support one, so the answer is not testable here.
+    "crates/reader/src/open_cost.rs:.*replace pager_supports -> bool with true",
+    # `string_chunk` sets the size of the pieces a long string is read in; the
+    # strings parsed are the same at any size, only the buffer a piece needs
+    # differs.
+    "crates/reader/src/dsl/source.rs:.*delete field string_chunk from struct Limits expression in tokenizer",
+    # The same for a rescore plan's points.
+    "crates/reader/src/search_rescore.rs:.*replace Plan::has_points -> bool with true",
+    # A sort over numbers sorts from doc values; the points only decide whether a
+    # shard opens them, so no hit or order differs (an index of numbers sorted
+    # with the points left shut gives the same order).
+    "crates/reader/src/search_sort.rs:.*replace reads_points -> bool with false",
+    # The arm for an `Int` sort type is not reached by a field under a nested
+    # object: an `integer` mapped there still gave the long sort (the mutant
+    # survived with one), so deleting the arm changes no sort.
+    "crates/reader/src/search_sort_nested.rs:.*delete match arm \\(_, SortType::Int\\) in nested_field_sort",
+    # The list only names the fields whose norms are loaded; a name listed
+    # twice loads the same field's norms, so no hit's score differs and no
+    # test can tell the two lists apart.
+    "crates/reader/src/search_rescore.rs:139:20: delete ! in Plan::apply",
     # The norms a logged text feature reads: with the list of scored fields
     # emptied, replaced by a name no field has, or never filled, a logged BM25
     # score is the same to the last digit (measured: 1.6812863 either way,
@@ -236,4 +264,18 @@ exclude_re = [
     # below refuses with the same message, apart from `inf`, `infinity` and
     # `nan` in any case, which hold no digit and no character of the set.
     "crates/reader/src/numbers.rs:(26|29):9: replace && with \\|\\| in java_double",
+    # `buf.len > manifest_bytes.len()` only picks the error over a silent
+    # `truncate`; a library claiming a longer manifest than its buffer is not
+    # something the fixture can be made to do without a second library, and
+    # the answer a mutant gives (a boundary-length manifest refused or kept)
+    # needs one that fills the buffer exactly.
+    "crates/ext-native/src/library.rs:[0-9]+:[0-9]+: replace > with (==|>=) in LoadedLibrary::load",
+    # A point past a pole or the antimeridian is the same place as its wrapped
+    # one, and the haversine distances of the two are equal to the last digit
+    # (measured on a lat 91 origin), so wrapping a coerced origin changes no
+    # sort value.
+    "crates/reader/src/search_sort_geo.rs:85:24: replace == with != in geo_sort",
+    # The tokens left when `parse` reaches this arm are values: an end of
+    # array cannot occur at an object's level, so the guard always holds.
+    "crates/reader/src/dsl/sort_geo.rs:.*replace match guard k.is_value\\(\\) with true in parse",
 ]

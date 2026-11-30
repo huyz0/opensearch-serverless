@@ -2,7 +2,7 @@
 //! merge over what is stored, whether anything changed, and the status each
 //! refusal answers with.
 
-use oss_doc::mapping::{Mapping, MappingError};
+use oss_doc::mapping::{Mapping, MappingError, ParseOptions};
 
 use crate::route::resolve::Refusal;
 
@@ -38,6 +38,19 @@ fn refusal(error: MappingError) -> Refusal {
 /// A [`Refusal`] for a missing body, a stored mapping or body that does not
 /// parse, and a conflict the merge refuses.
 pub fn plan(current: Option<&str>, body: Option<&[u8]>) -> Result<MappingPlan, Refusal> {
+    plan_with(current, body, ParseOptions::default())
+}
+
+/// As [`plan`], for a body that may hold what `options` says the node indexes.
+///
+/// # Errors
+///
+/// As [`plan`].
+pub fn plan_with(
+    current: Option<&str>,
+    body: Option<&[u8]>,
+    options: ParseOptions,
+) -> Result<MappingPlan, Refusal> {
     let body = body.filter(|b| !b.is_empty());
     let Some(body) = body else {
         return Err(Refusal::new(
@@ -47,7 +60,7 @@ pub fn plan(current: Option<&str>, body: Option<&[u8]>) -> Result<MappingPlan, R
         ));
     };
     let stored = Mapping::from_descriptor(current).map_err(refusal)?;
-    let update = Mapping::parse(body).map_err(refusal)?;
+    let update = Mapping::parse_with(body, options).map_err(refusal)?;
     let merged = stored.merge(&update).map_err(refusal)?.to_json();
     if current.is_some() && merged == stored.to_json() {
         return Ok(MappingPlan::Unchanged);

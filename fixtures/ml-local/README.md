@@ -10,3 +10,8 @@ lucene-rust's `fixtures/ml` (the rev `Cargo.toml` pins for `lucene-ml`):
   produced by the golden-vector script in the lucene-rust repository with the stock model translators.
 
 Regenerate: copy those files from lucene-rust and zip the two model files as above.
+
+- `tiny-sparse.zip` and `tiny-cross-encoder.zip`: the same layout for a sparse-encoding and a
+  cross-encoder model (`fixtures/ml/tiny-sparse.onnx`, `fixtures/ml/tiny-cross-encoder.onnx`).
+- `expected-more.json`: the same five texts with stock's sparse vectors (by token and by id)
+  and cross-encoder scores for the query in it.

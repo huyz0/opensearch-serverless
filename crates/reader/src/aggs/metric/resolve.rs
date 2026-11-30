@@ -27,6 +27,8 @@ pub(crate) enum Resolved {
     Composite(bool),
     /// A `geo_point` field's doc values, for `geo_centroid` and `geo_bounds`.
     Geo,
+    /// A `geo_point` field's doc values, for a grid.
+    Grid,
 }
 
 /// The text of `Field [<name>] of type [<type>]`'s type.
@@ -95,7 +97,7 @@ pub(crate) fn value_kind<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
 ) -> lucene_aggs::metric_aggs::ValueKind {
     use lucene_aggs::metric_aggs::ValueKind;
-    if agg.script.is_some() || agg.scripted.is_some() {
+    if agg.script.is_some() || agg.scripted.is_some() || agg.metric == Metric::GeoDistance {
         return ValueKind::Double;
     }
     match shard.meta.mapping.get(&agg.field).map(|f| &f.ty) {
@@ -128,7 +130,12 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
     let Some(field) = shard.meta.mapping.get(&agg.field) else {
         return Ok(Resolved::Unmapped);
     };
-    if matches!(agg.metric, Metric::GeoCentroid | Metric::GeoBounds) {
+    let grid = crate::aggs::bucket::geo_grid_collect::kind_of(agg.metric).is_some();
+    if matches!(
+        agg.metric,
+        Metric::GeoCentroid | Metric::GeoBounds | Metric::GeoDistance
+    ) || grid
+    {
         if field.ty != FieldType::GeoPoint {
             return Err(bad_request(Failure::plain(
                 "illegal_argument_exception",
@@ -152,7 +159,14 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                 ),
             )));
         }
-        return Ok(Resolved::Geo);
+        // A `geo_distance` counts distances as a `range` counts a double field's values.
+        return Ok(if agg.metric == Metric::GeoDistance {
+            Resolved::Numeric(Format::Raw)
+        } else if grid {
+            Resolved::Grid
+        } else {
+            Resolved::Geo
+        });
     }
     let format = match &field.ty {
         FieldType::Int { .. } | FieldType::Long | FieldType::Date

@@ -16,11 +16,14 @@ lucene-analysis = { workspace = true }
 lucene-codecs = { workspace = true }
 lucene-engine = { workspace = true }
 lucene-index = { workspace = true }
+lucene-ivf = { workspace = true }
 lucene-util = { workspace = true }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+oss-testkit = { workspace = true }
 lucene-search = { workspace = true }
 lucene-store = { workspace = true }
+lucene-vector-quant = { workspace = true }

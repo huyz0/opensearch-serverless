@@ -85,6 +85,8 @@ pub enum Item {
     Expr(crate::expr::Expr, Option<String>, String),
     /// The leaf columns of the flattened object `Select::flatten[i]` (PPL `flatten`).
     Flatten(usize),
+    /// The values of the window `Select::windows[i]` (PPL `trendline`, `streamstats`, `eventstats`).
+    Window(usize),
 }
 
 /// An aggregate call.
@@ -155,6 +157,34 @@ pub struct Select {
     pub(crate) fills: Vec<(String, Lit)>,
     /// The objects a PPL `flatten` lifts the leaves of, each with the names it was given.
     pub(crate) flatten: Vec<(String, Vec<String>)>,
+    /// The window commands, in the order written; a result with any is computed in memory.
+    pub(crate) windows: Vec<Window>,
+    /// The `head` that follows a window command: the rows kept, as `(offset, count)`.
+    pub(crate) after: Option<(u64, u64)>,
+}
+
+/// What a window looks over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Frame {
+    /// `trendline sma(n, f)`: the mean of the last `n` rows, once there are `n`.
+    Trend(usize),
+    /// `streamstats`: the rows so far, or the last `window` of them.
+    Stream(Option<usize>),
+    /// `eventstats`: every row of the group.
+    Event,
+}
+
+/// One window column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Window {
+    pub(crate) frame: Frame,
+    /// `count`, `sum`, `avg`, `min`, `max`; `sma` for a trendline.
+    pub(crate) func: String,
+    /// The field read, or `None` for `count()`.
+    pub(crate) field: Option<String>,
+    /// The field `eventstats` groups by.
+    pub(crate) by: Option<String>,
+    pub(crate) alias: String,
 }
 
 impl Select {

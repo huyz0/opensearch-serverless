@@ -29,6 +29,8 @@ pub enum AggKind {
     Range,
     /// `date_range`.
     DateRange,
+    /// `geo_distance`.
+    GeoDistance,
     /// `rare_terms`.
     RareTerms,
     /// `multi_terms`.
@@ -56,6 +58,7 @@ impl AggKind {
             Self::DateHistogram => "date_histogram",
             Self::Range => "range",
             Self::DateRange => "date_range",
+            Self::GeoDistance => "geo_distance",
             Self::RareTerms => "rare_terms",
             Self::MultiTerms => "multi_terms",
             Self::GeoCentroid => "geo_centroid",
@@ -78,6 +81,7 @@ impl AggKind {
             Self::DateHistogram,
             Self::Range,
             Self::DateRange,
+            Self::GeoDistance,
             Self::RareTerms,
             Self::MultiTerms,
             Self::GeoCentroid,

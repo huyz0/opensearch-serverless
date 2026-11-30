@@ -39,19 +39,25 @@ fn scoring_a_hit_allocates_nothing() {
         &[f32::NAN, 0.5, f32::NAN, 0.5],
         &[0.7, 2.0, 0.1, f32::NAN],
     ];
-    let window = PeakWindow::start(&ALLOC);
+    // The counter is process-wide, so the test harness's own threads can
+    // allocate inside one window. Scoring that allocates does so in every
+    // window, so the quietest of several windows is the scoring alone.
     let mut sum = 0.0f32;
-    for _ in 0..1_000 {
-        for m in &models {
-            for v in vectors {
-                sum += m.score(v);
+    let mut quietest = u64::MAX;
+    for _ in 0..8 {
+        let window = PeakWindow::start(&ALLOC);
+        for _ in 0..1_000 {
+            for m in &models {
+                for v in vectors {
+                    sum += m.score(v);
+                }
             }
         }
+        quietest = quietest.min(window.allocated_bytes() as u64);
+        if quietest == 0 {
+            break;
+        }
     }
-    assert_eq!(
-        window.allocated_bytes(),
-        0,
-        "scoring 12,000 hits called the allocator"
-    );
+    assert_eq!(quietest, 0, "scoring 12,000 hits called the allocator");
     assert!(sum.is_finite());
 }

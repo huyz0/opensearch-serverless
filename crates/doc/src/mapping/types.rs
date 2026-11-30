@@ -309,9 +309,10 @@ pub(crate) const DEPRECATED_PARAMS: &[&str] = &[
 ];
 
 /// `GeoPointFieldMapper`'s parameters, in `doXContentBody`'s order:
-/// `FieldMapper`'s `index`, `doc_values` and `store`, `meta`, then the
+/// `FieldMapper`'s `index` (read, compared on a merge and never written),
+/// `doc_values` and `store`, `meta`, then the
 /// geometry mapper's `ignore_malformed` and `ignore_z_value` (written only
-/// when the mapping set them). `null_value` is refused as unsupported.
+/// when the mapping set them), then `null_value`.
 pub(crate) const GEO_POINT: &[Def] = &[
     p("index", Kind::Bool, Fixed, D::Bool(true)),
     p("doc_values", Kind::Bool, Fixed, D::Bool(true)),
@@ -319,11 +320,11 @@ pub(crate) const GEO_POINT: &[Def] = &[
     p("meta", Kind::Meta, Upd, D::Empty),
     p("ignore_malformed", Kind::Explicit, Upd, D::Bool(false)),
     p("ignore_z_value", Kind::Explicit, Upd, D::Bool(true)),
-    only("null_value", Kind::NullString, Fixed, D::Null),
+    p("null_value", Kind::NullGeo, Upd, D::Null),
 ];
 
 /// `KNNVectorFieldMapper.Builder.getParameters`, in its order. The stored,
-/// doc-values, model, mode, compression and engine parameters are read and
+/// doc-values, mode, compression and engine parameters are read and
 /// refused as unsupported when set: the Lucene HNSW field this writer
 /// indexes has none of them.
 pub(crate) const KNN: &[Def] = &[
@@ -338,7 +339,7 @@ pub(crate) const KNN: &[Def] = &[
     p("data_type", Kind::KnnDataType, Fixed, D::Str("float")),
     p("meta", Kind::Meta, Upd, D::Empty),
     p("method", Kind::KnnMethod, Fixed, D::Null),
-    only("model_id", Kind::NullString, Fixed, D::Null),
+    p("model_id", Kind::NullString, Fixed, D::Null),
     only("mode", Kind::NullString, Fixed, D::Null),
     only("compression_level", Kind::NullString, Fixed, D::Null),
     p("space_type", Kind::KnnSpace, Fixed, D::Str("undefined")),

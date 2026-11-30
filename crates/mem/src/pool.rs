@@ -29,11 +29,15 @@ pub enum Pool {
     /// Local machine-learning models loaded for inference; zero unless the
     /// operator gives it a share.
     Models,
+    /// The trained k-NN models resident for model-mapped fields: each
+    /// model's centroids and codebooks once, shared by every index that maps
+    /// it; carved from the page cache.
+    KnnModels,
 }
 
 impl Pool {
     /// Every pool, in a fixed order.
-    pub const ALL: [Pool; 9] = [
+    pub const ALL: [Pool; 10] = [
         Pool::RequestBodies,
         Pool::QueryExecution,
         Pool::WriteBuffers,
@@ -43,6 +47,7 @@ impl Pool {
         Pool::Extensions,
         Pool::Training,
         Pool::Models,
+        Pool::KnnModels,
     ];
 
     /// The pool's position in [`Pool::ALL`].
@@ -57,6 +62,7 @@ impl Pool {
             Pool::Extensions => 6,
             Pool::Training => 7,
             Pool::Models => 8,
+            Pool::KnnModels => 9,
         }
     }
 
@@ -72,6 +78,7 @@ impl Pool {
             Pool::Extensions => "extensions",
             Pool::Training => "training",
             Pool::Models => "models",
+            Pool::KnnModels => "knn_models",
         }
     }
 }

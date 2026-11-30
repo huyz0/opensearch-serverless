@@ -11,6 +11,8 @@ pub struct PoolSizes {
     pub extensions_percent: usize,
     /// `OSS_KNN_TRAINING_MB`: the bytes the `training` pool may hold, at most a quarter of the page cache; 0 reserves none.
     pub knn_training_bytes: usize,
+    /// `OSS_KNN_MODELS_MB`: the bytes the `knn_models` pool may hold for trained k-NN models, at most a quarter of what the page cache has left after training; 0 reserves none.
+    pub knn_models_bytes: usize,
     /// `OSS_ML_MODELS_PERCENT`: the page cache's share the `models` pool takes for local ML models; 0 reserves none.
     pub ml_models_percent: usize,
 }
@@ -23,6 +25,8 @@ pub(super) fn read(
     Ok(PoolSizes {
         extensions_percent: to_usize(bounded("OSS_EXTENSIONS_PERCENT", "0", 0, 20)?),
         knn_training_bytes: to_usize(bounded("OSS_KNN_TRAINING_MB", "256", 0, 65_536)?)
+            .saturating_mul(1 << 20),
+        knn_models_bytes: to_usize(bounded("OSS_KNN_MODELS_MB", "256", 0, 65_536)?)
             .saturating_mul(1 << 20),
         ml_models_percent: to_usize(bounded("OSS_ML_MODELS_PERCENT", "0", 0, 20)?),
     })
@@ -50,12 +54,19 @@ impl NodeConfig {
         } else {
             0
         };
+        let cache = cache.saturating_sub(training);
+        let knn_models = if self.knn {
+            self.pool_sizes.knn_models_bytes.min(cache / 4)
+        } else {
+            0
+        };
         BudgetConfig::new(self.memory_bytes)
             .with_pool(Pool::RequestBodies, share(20))?
             .with_pool(Pool::QueryExecution, share(15))?
             .with_pool(Pool::WriteBuffers, share(15))?
-            .with_pool(Pool::PageCache, cache.saturating_sub(training))?
+            .with_pool(Pool::PageCache, cache.saturating_sub(knn_models))?
             .with_pool(Pool::Training, training)?
+            .with_pool(Pool::KnnModels, knn_models)?
             .with_pool(Pool::Models, models)?
             .with_pool(Pool::Extensions, share(ext))?
             .with_pool(Pool::Transport, share(10))?

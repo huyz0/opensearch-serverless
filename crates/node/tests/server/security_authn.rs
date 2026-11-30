@@ -35,6 +35,36 @@ pub fn rig_over(store: Arc<Emulator>) -> Rig {
 }
 
 pub fn rig_with(store: Arc<Emulator>, jwt: Option<oss_node::security_setting::JwtSettings>) -> Rig {
+    rig_built(store, jwt, |settings, _| {
+        let now: oss_node::security_jwt::WallClock = Arc::new(|| 1_800_000_000);
+        let fetch: oss_node::security_fetch::Fetch =
+            Arc::new(|_| Err("no provider in this rig".to_owned()));
+        oss_node::security_auth::domain(settings, &fetch, &now, false)
+    })
+}
+
+/// A rig whose token domain is `jwt`, listed in `securityconfig` as `settings` says.
+pub fn rig_built(
+    store: Arc<Emulator>,
+    settings: Option<oss_node::security_setting::JwtSettings>,
+    build: impl FnOnce(
+        &oss_node::security_setting::JwtSettings,
+        &Arc<AtomicU64>,
+    ) -> oss_node::security_jwt::Jwt,
+) -> Rig {
+    rig_full(store, settings, None, build)
+}
+
+/// A rig that also checks names that are not stored users against `directory`.
+pub fn rig_full(
+    store: Arc<Emulator>,
+    settings: Option<oss_node::security_setting::JwtSettings>,
+    directory: Option<oss_node::security_ldap::LdapSettings>,
+    build: impl FnOnce(
+        &oss_node::security_setting::JwtSettings,
+        &Arc<AtomicU64>,
+    ) -> oss_node::security_jwt::Jwt,
+) -> Rig {
     let now = Arc::new(AtomicU64::new(1_000_000));
     let clock: Clock = {
         let now = Arc::clone(&now);
@@ -59,28 +89,33 @@ pub fn rig_with(store: Arc<Emulator>, jwt: Option<oss_node::security_setting::Jw
         )
         .expect("state"),
     );
-    let service = Arc::new(
-        SecurityService::new(&blobs, "", BUF, 4)
-            .expect("service")
-            .with_state(Arc::clone(&state)),
-    );
-    let (service, auth) = {
-        let plain = Authenticator::new(Arc::clone(&state), Arc::clone(&clock));
-        match jwt {
-            None => (service, plain),
-            Some(jwt) => {
-                let rules = jwt.rules.clone();
-                let service = Arc::try_unwrap(service)
-                    .ok()
-                    .expect("one owner")
-                    .with_jwt_rules(Some(rules));
-                let token_domain = oss_node::security_jwt::Jwt::new(
-                    jwt.key,
-                    jwt.rules,
-                    Arc::new(|| 1_800_000_000),
-                );
-                (Arc::new(service), plain.with_jwt(token_domain))
-            }
+    let service = SecurityService::new(&blobs, "", BUF, 4)
+        .expect("service")
+        .with_state(Arc::clone(&state));
+    let plain = Authenticator::new(Arc::clone(&state), Arc::clone(&clock));
+    let (service, auth) = match &settings {
+        None => (Arc::new(service), plain),
+        Some(settings) => {
+            let service = match &settings.keys {
+                oss_node::security_setting::Keys::Discovered(d) => {
+                    service.with_openid(settings.rules.clone(), d.url.clone())
+                }
+                oss_node::security_setting::Keys::Fixed(_) => {
+                    service.with_jwt_rules(Some(settings.rules.clone()))
+                }
+            };
+            (Arc::new(service), plain.with_jwt(build(settings, &now)))
+        }
+    };
+    let (service, auth) = match directory {
+        None => (service, auth),
+        Some(d) => {
+            let service = Arc::try_unwrap(service)
+                .ok()
+                .expect("one owner")
+                .with_ldap(d.clone());
+            let ldap = oss_node::security_ldap::Ldap::new(d).expect("directory settings");
+            (Arc::new(service), auth.with_directory(ldap))
         }
     };
     let auth = Arc::new(auth);
