@@ -464,3 +464,4 @@ src/boot/config/replication.rs	new		replication is new: the stock plugin has no 
 src/remote_roots.rs	new		the allow-list check of a replication remote, over oss_blob::SourceRoots
 src/ism_run/action_tests.rs	new		tests of the rollover and snapshot actions
 src/boot/ism_loop.rs	new		the thread that evaluates the managed indices a node owns
+src/ad_route/run/checkpointing.rs	new		a runner's checkpoints: restore on takeover, write every interval, drop the model on a lost write; no Java counterpart (anomaly-detection ADR 0078)
