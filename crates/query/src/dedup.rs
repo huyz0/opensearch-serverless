@@ -57,7 +57,9 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
                 let f = lookup(mapping, n)?;
                 column(n, alias.clone(), f.sql_type());
             }
-            Item::Flatten(_) => unreachable!("flatten is expanded before planning"),
+            Item::Flatten(_) | Item::Window(_) => {
+                unreachable!("expanded or refused before planning")
+            }
             Item::Expr(..) | Item::Agg(..) => {
                 return Err(Error::unsupported("only fields can follow a dedup for now"));
             }

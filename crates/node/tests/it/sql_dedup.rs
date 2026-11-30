@@ -38,3 +38,26 @@ fn dedup_returns_one_row_per_tag_with_the_first_documents_n() {
         assert_eq!(*n % 16, k, "{t} {n}");
     }
 }
+
+#[test]
+fn a_window_command_counts_the_rows_of_a_built_index_in_order() {
+    let (_store, _reader, server) = fresh();
+    let body = json!({"query": "source=nest | streamstats count() as c | fields n, c"}).to_string();
+    let r = request(
+        server.local_addr(),
+        "POST",
+        "/_plugins/_ppl",
+        Some(body.as_bytes()),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v: Value = serde_json::from_str(&r.text()).expect("json");
+    let rows = v["datarows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 40, "{v}");
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(
+            row[1].as_i64(),
+            Some(i64::try_from(i).expect("small") + 1),
+            "{row}"
+        );
+    }
+}
