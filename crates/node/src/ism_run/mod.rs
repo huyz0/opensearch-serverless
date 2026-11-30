@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 mod actions;
 pub mod backend;
+pub(crate) mod cron;
 #[cfg(feature = "coordinator")]
 pub mod node_backend;
 pub mod schedule;
@@ -43,7 +44,7 @@ fn millis(value: &Value) -> Option<i64> {
 
 /// When a transition's conditions are met: `Some(t)` is the first moment,
 /// `None` is "not by any time this record fixes" (a rollover that has not
-/// happened; a cron expression, which the runner does not evaluate yet).
+/// happened; a cron expression with no match).
 fn due(conditions: &Value, record: &Value) -> Option<i64> {
     if conditions.is_null() {
         return Some(i64::MIN);
@@ -52,6 +53,12 @@ fn due(conditions: &Value, record: &Value) -> Option<i64> {
         return record["index_creation_date"]
             .as_i64()
             .map(|c| c.saturating_add(age));
+    }
+    if let Some(cron) = conditions.get("cron") {
+        let expression = cron["expression"].as_str()?;
+        let zone = cron["timezone"].as_str().unwrap_or("UTC");
+        let entered = record["state"]["start_time"].as_i64()?;
+        return cron::next_after(expression, zone, entered);
     }
     let age = conditions.get("min_rollover_age").and_then(millis)?;
     record["rolled_over_at"]

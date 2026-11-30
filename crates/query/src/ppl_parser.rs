@@ -108,6 +108,7 @@ impl Parser {
             offset: 0,
             dedup: Vec::new(),
             fills: Vec::new(),
+            flatten: Vec::new(),
         };
         let mut renames: Vec<(String, String)> = Vec::new();
         let mut evals: Vec<(String, Expr, String)> = Vec::new();
@@ -157,7 +158,14 @@ impl Parser {
                 };
                 let names = self.ppl_names()?;
                 sel.items = if minus {
-                    vec![Item::StarExcept(names)]
+                    let mut kept = vec![Item::StarExcept(names)];
+                    kept.extend(
+                        sel.items
+                            .iter()
+                            .filter(|i| matches!(i, Item::Flatten(_)))
+                            .cloned(),
+                    );
+                    kept
                 } else {
                     names
                         .into_iter()
@@ -215,6 +223,26 @@ impl Parser {
                         .push(Item::Expr(expr.clone(), Some(name.clone()), text.clone()));
                     evals.retain(|(e, ..)| *e != name);
                     evals.push((name, expr, text));
+                }
+            }
+            "flatten" => {
+                self.bump();
+                let field = self.path()?;
+                let mut names = Vec::new();
+                if matches!(self.peek(), Some(Kind::Word(w)) if w.eq_ignore_ascii_case("as")) {
+                    self.bump();
+                    self.expect_sym("(")?;
+                    names = self.ppl_names()?;
+                    self.expect_sym(")")?;
+                }
+                // After an explicit `fields` the plugin adds no columns, so neither does this.
+                let open = sel
+                    .items
+                    .iter()
+                    .all(|i| matches!(i, Item::Star | Item::StarExcept(_) | Item::Flatten(_)));
+                if open {
+                    sel.items.push(Item::Flatten(sel.flatten.len()));
+                    sel.flatten.push((field, names));
                 }
             }
             "fillnull" => {

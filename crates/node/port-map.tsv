@@ -466,3 +466,4 @@ src/ism_run/action_tests.rs	new		tests of the rollover and snapshot actions
 src/boot/ism_loop.rs	new		the thread that evaluates the managed indices a node owns
 src/knn_model_refs.rs	new		which indices name a k-NN model: per-model reference and tombstone document sets for the delete 409
 src/knn_model_refs_tests.rs	new		tests of the model references; compiled only under cfg(test)
+src/ism_run/cron.rs	new		a cron transition condition: the next matching minute in a zone

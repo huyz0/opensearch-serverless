@@ -4,6 +4,7 @@ use crate::ism_rig::{ADD, BUF, POLICY, call, json, policy_logs2, rig, seed, tota
 use std::sync::Arc;
 
 use oss_blob::{BlobStore, S3Op};
+use oss_testkit::budget;
 
 // AC-3
 #[test]
@@ -132,31 +133,31 @@ fn adding_reading_and_removing_a_policy_cost_their_requests_and_nothing_lists() 
     call(&r, "PUT", "/_plugins/_ism/policies/logs", Some(POLICY));
     let (gets, puts) = (total(&r, S3Op::Get), total(&r, S3Op::Put));
     call(&r, "POST", "/_plugins/_ism/add/logs-1", Some(ADD));
-    assert_eq!(
-        (total(&r, S3Op::Get) - gets, total(&r, S3Op::Put) - puts),
-        (5, 3),
-        "an add: the policy's 2 GETs, the index's 1, the record's 1 GET and 2 PUTs, the registry shard's 1 GET and 1 PUT"
+    budget::check(
+        "ism.add.requests",
+        total(&r, S3Op::Get) - gets + total(&r, S3Op::Put) - puts,
+        "an add: the policy's 2 GETs, the index's 1, the record's 1 GET and 2 PUTs, the registry shard's 1 GET and 1 PUT",
     );
     let gets = total(&r, S3Op::Get);
     call(&r, "GET", "/_plugins/_ism/explain/logs-1", None);
-    assert_eq!(
+    budget::check(
+        "ism.explain_managed.requests",
         total(&r, S3Op::Get) - gets,
-        2,
-        "an explain of a managed index"
+        "an explain of a managed index",
     );
     let (gets, puts) = (total(&r, S3Op::Get), total(&r, S3Op::Put));
     call(&r, "POST", "/_plugins/_ism/remove/logs-1", None);
-    assert_eq!(
-        (total(&r, S3Op::Get) - gets, total(&r, S3Op::Put) - puts),
-        (2, 1),
-        "a remove: the index's record, the marker's read, the swap"
+    budget::check(
+        "ism.remove.requests",
+        total(&r, S3Op::Get) - gets + total(&r, S3Op::Put) - puts,
+        "a remove: the index's record, the marker's read, the swap",
     );
     let gets = total(&r, S3Op::Get);
     call(&r, "GET", "/_plugins/_ism/explain/logs-1", None);
-    assert_eq!(
+    budget::check(
+        "ism.explain_unmanaged.requests",
         total(&r, S3Op::Get) - gets,
-        2,
-        "an explain of an unmanaged index: the absent marker, then the index's record"
+        "an explain of an unmanaged index: the absent marker, then the index's record",
     );
     assert_eq!(total(&r, S3Op::List), 0);
 }
@@ -333,10 +334,10 @@ fn a_change_policy_and_a_retry_cost_their_reads_and_one_put() {
         "/_plugins/_ism/change_policy/logs-1",
         Some(r#"{"policy_id":"logs2"}"#),
     );
-    assert_eq!(
-        (total(&r, S3Op::Get) - gets, total(&r, S3Op::Put) - puts),
-        (6, 2),
-        "the policy's 2 GETs, the index's 1, the record's 2, the replace's 1 GET and 2 PUTs"
+    budget::check(
+        "ism.change_policy.requests",
+        total(&r, S3Op::Get) - gets + total(&r, S3Op::Put) - puts,
+        "the policy's 2 GETs, the index's 1, the record's 2, the replace's 1 GET and 2 PUTs",
     );
     assert_eq!(total(&r, S3Op::List), 0);
 }

@@ -31,6 +31,7 @@ reader = [
     "dep:bcrypt",
     "dep:ring",
     "dep:serde_json",
+    "dep:jiff",
     "dep:lucene-faiss",
     "dep:lucene-vector-quant",
 ]
@@ -74,6 +75,7 @@ ring = { workspace = true, optional = true }
 oss-doc = { workspace = true, optional = true }
 # A forwarded search's query as the JSON the reader parses.
 serde_json = { version = "=1.0.145", optional = true }
+jiff = { workspace = true, optional = true }
 oss-ext = { workspace = true }
 oss-ext-wasm = { workspace = true, optional = true }
 sha2 = { version = "=0.11.1" }
