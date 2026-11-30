@@ -122,7 +122,12 @@ fn list_recorded_by_id(fixture: &mut Fixture) {
 }
 
 /// The indices of the geo point options fixture a node serves so far.
-const OPTION_INDICES: [&str; 2] = ["compat-geo-opt-malformed", "compat-geo-opt-z"];
+const OPTION_INDICES: [&str; 4] = [
+    "compat-geo-opt-malformed",
+    "compat-geo-opt-z",
+    "compat-geo-opt-nullval",
+    "compat-geo-opt-invalid",
+];
 
 #[test]
 fn an_assembled_node_serves_the_geo_point_options_as_stock_opensearch_did() {
