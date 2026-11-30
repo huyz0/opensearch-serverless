@@ -239,3 +239,23 @@ fn an_empty_keyword_is_mapped_and_no_document_holds_it() {
     assert!(!mapping(&Spec::new("e", 4)).contains(r#""e""#));
     assert!(!doc_source(&spec, 1).contains(r#""e""#));
 }
+
+#[test]
+fn a_vector_field_is_mapped_with_the_space_of_its_similarity() {
+    for (similarity, space) in [
+        (VectorSimilarityFunction::Cosine, "cosinesimil"),
+        (
+            VectorSimilarityFunction::MaximumInnerProduct,
+            "innerproduct",
+        ),
+        (VectorSimilarityFunction::Euclidean, "l2"),
+    ] {
+        let spec = Spec::new("v", 2).with_vectors(similarity);
+        let mapping = mapping(&spec);
+        assert!(
+            mapping.contains(&format!(r#""space_type":"{space}""#)),
+            "{mapping}"
+        );
+    }
+    assert!(!mapping(&Spec::new("v", 2)).contains("knn_vector"));
+}
