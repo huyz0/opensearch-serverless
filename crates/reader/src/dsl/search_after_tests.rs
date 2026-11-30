@@ -333,3 +333,33 @@ fn a_key_is_read_from_its_sort_field() {
     let term = SortField::string("tag", false);
     assert_eq!(AfterKey::of(&term, not_date), AfterKey::Term);
 }
+
+#[test]
+fn a_long_value_narrows_to_an_int_key_and_a_float_key_as_java_does() {
+    // `Number.intValue` keeps the low 32 bits; `floatValue` rounds
+    assert_eq!(
+        one(AfterValue::Long(3_000_000_000), AfterKey::Int("n")).expect("narrows"),
+        i64::from(-1_294_967_296_i32)
+    );
+    assert_eq!(
+        one(AfterValue::Long(3_000_000_000), AfterKey::Score).expect("score"),
+        i64::from(3_000_000_000_f32.to_bits())
+    );
+    assert_eq!(
+        one(AfterValue::Int(7), AfterKey::Score).expect("score"),
+        i64::from(7_f32.to_bits())
+    );
+}
+
+#[test]
+fn an_int_or_long_value_is_a_double_key_as_java_widens_it() {
+    let sortable = |d: f64| double_to_sortable_long(d);
+    assert_eq!(
+        one(AfterValue::Int(7), AfterKey::Double("d")).expect("int"),
+        sortable(7.0)
+    );
+    assert_eq!(
+        one(AfterValue::Long(3_000_000_000), AfterKey::Double("d")).expect("long"),
+        sortable(3_000_000_000.0)
+    );
+}

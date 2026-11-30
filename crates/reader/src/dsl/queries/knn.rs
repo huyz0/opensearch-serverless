@@ -53,6 +53,9 @@ pub struct Knn {
     pub method_parameters: Option<MethodParameters>,
     /// `expand_nested_docs`, which only a nested field takes.
     pub expand_nested_docs: bool,
+    /// The space a `knn_score` script named, which the field must be mapped
+    /// in: the script scores in that space and nothing else is recorded.
+    pub script_space: Option<crate::mapping::Space>,
 }
 
 /// `[knn] <name> doesn't support values of type: <token>`.
@@ -306,5 +309,6 @@ pub fn parse_knn(p: &mut Parser<'_>) -> Result<More, DslError> {
         ignore_unmapped: found.ignore_unmapped.unwrap_or(false),
         method_parameters: found.method_parameters,
         expand_nested_docs: found.expand_nested_docs.unwrap_or(false),
+        script_space: None,
     })))
 }

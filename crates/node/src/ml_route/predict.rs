@@ -121,8 +121,8 @@ impl MlService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let body = Self::body_or_empty(req)?;
-        if let Some(model) = self.loaded_embedding(id) {
-            return Self::predict_embedding(&model, &body, resp);
+        if let Some(model) = self.loaded_model(id) {
+            return Self::predict_local(&model, &body, resp);
         }
         let parameters: Vec<(String, Option<String>)> = match body.get("parameters") {
             None | Some(Value::Null) => Vec::new(),

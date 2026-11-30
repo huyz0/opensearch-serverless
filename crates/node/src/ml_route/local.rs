@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_blob::ByteRange;
 use oss_mem::{MemoryBudget, Pool, Reservation};
-use oss_ml::local::{Embedding, EmbeddingConfig, init_runtime, load_embedding};
+use oss_ml::local::{
+    Embedding, EmbeddingConfig, Similarity, Sparse, init_runtime, load_embedding, load_similarity,
+    load_sparse,
+};
 use oss_rest::RestError;
 use serde_json::{Map, Value};
 
@@ -20,13 +23,23 @@ const OVERHEAD: usize = 2;
 /// The default for the most local models one node holds.
 pub(super) const MAX_MODELS: usize = 8;
 
+/// A model this node has loaded.
+pub(super) enum Loaded {
+    /// `TEXT_EMBEDDING`.
+    Embedding(Embedding),
+    /// `SPARSE_ENCODING`.
+    Sparse(Sparse),
+    /// `TEXT_SIMILARITY`, a cross-encoder.
+    Similarity(Similarity),
+}
+
 /// The node's local-model budget and what is charged against it.
 pub struct Local {
     budget: MemoryBudget,
     runtime: Option<PathBuf>,
     max_models: usize,
     held: Mutex<HashMap<String, Reservation>>,
-    loaded: Mutex<HashMap<String, Arc<Embedding>>>,
+    loaded: Mutex<HashMap<String, Arc<Loaded>>>,
     work: PathBuf,
 }
 
@@ -127,7 +140,7 @@ impl MlService {
     }
 
     /// The model `id` if this node has it loaded.
-    pub(super) fn loaded_embedding(&self, id: &str) -> Option<Arc<Embedding>> {
+    pub(super) fn loaded_model(&self, id: &str) -> Option<Arc<Loaded>> {
         let local = self.local.as_ref()?;
         let loaded = local.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         loaded.get(id).map(Arc::clone)
@@ -148,7 +161,11 @@ impl MlService {
             .get("model_format")
             .and_then(Value::as_str)
             .unwrap_or("ONNX");
-        if function != "TEXT_EMBEDDING" || !format.eq_ignore_ascii_case("ONNX") {
+        if !matches!(
+            function,
+            "TEXT_EMBEDDING" | "SPARSE_ENCODING" | "TEXT_SIMILARITY"
+        ) || !format.eq_ignore_ascii_case("ONNX")
+        {
             return Err(refuse(
                 501,
                 "not_implemented",
@@ -169,12 +186,6 @@ impl MlService {
             .and_then(|c| c.get("normalize_result"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let config = EmbeddingConfig::new(
-            &text("model_type", "bert"),
-            &text("pooling_mode", "MEAN"),
-            normalize,
-        )
-        .map_err(bad)?;
         let runtime = local
             .runtime
             .as_deref()
@@ -187,7 +198,17 @@ impl MlService {
         let dir = local.work.join(id);
         let result = self
             .assemble(id, total, &dir)
-            .and_then(|file| load_embedding(&file, &dir, &config))
+            .and_then(|file| match function {
+                "SPARSE_ENCODING" => load_sparse(&file, &dir).map(Loaded::Sparse),
+                "TEXT_SIMILARITY" => load_similarity(&file, &dir).map(Loaded::Similarity),
+                _ => EmbeddingConfig::new(
+                    &text("model_type", "bert"),
+                    &text("pooling_mode", "MEAN"),
+                    normalize,
+                )
+                .and_then(|config| load_embedding(&file, &dir, &config))
+                .map(Loaded::Embedding),
+            })
             .map_err(|e| {
                 refuse(
                     500,
@@ -196,13 +217,13 @@ impl MlService {
                 )
             });
         std::fs::remove_dir_all(&dir).ok();
-        let embedding = result?;
+        let loaded = result?;
         local
             .loaded
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             // ALLOC: one entry a loaded model, at most max_models.
-            .insert(id.to_owned(), Arc::new(embedding));
+            .insert(id.to_owned(), Arc::new(loaded));
         Ok(())
     }
 
@@ -223,52 +244,5 @@ impl MlService {
                 .map_err(|e| e.to_string())?;
         }
         Ok(file)
-    }
-}
-
-/// The most texts one predict embeds.
-const MAX_TEXTS: usize = 128;
-
-impl MlService {
-    /// A loaded text-embedding model's answer to `text_docs`, one result a text, in stock's
-    /// shape.
-    pub(super) fn predict_embedding(
-        model: &Embedding,
-        body: &Map<String, Value>,
-        resp: &mut oss_rest::Response<'_>,
-    ) -> Result<(), RestError> {
-        let texts: Vec<String> = match body.get("text_docs") {
-            Some(Value::Array(a)) if !a.is_empty() && a.len() <= MAX_TEXTS => a
-                .iter()
-                .map(|t| t.as_str().map(str::to_owned))
-                .collect::<Option<_>>()
-                .ok_or_else(|| bad("[text_docs] must hold only strings"))?,
-            _ => return Err(bad("[text_docs] must be a list of 1 to 128 texts")),
-        };
-        let mut out = String::from("{\"inference_results\":[");
-        for (i, text) in texts.iter().enumerate() {
-            let tensor = model
-                .embed(std::slice::from_ref(text))
-                .map_err(|e| {
-                    refuse(
-                        500,
-                        "status_exception",
-                        format!("Failed to inference TEXT_EMBEDDING model: {e}"),
-                    )
-                })?
-                .into_iter()
-                .next()
-                .ok_or_else(|| refuse(500, "status_exception", "the model gave no output"))?;
-            if i > 0 {
-                out.push(',');
-            }
-            let data = serde_json::to_string(&tensor.data).unwrap_or_default();
-            let shape = serde_json::to_string(&tensor.shape).unwrap_or_default();
-            out.push_str(&format!(
-                "{{\"output\":[{{\"name\":\"sentence_embedding\",\"data_type\":\"FLOAT32\",\"shape\":{shape},\"data\":{data}}}],\"status_code\":200}}"
-            ));
-        }
-        out.push_str("]}");
-        resp.send(200, oss_rest::JSON, out.as_bytes())
     }
 }
