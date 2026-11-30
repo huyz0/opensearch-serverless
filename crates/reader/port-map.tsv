@@ -383,3 +383,4 @@ src/fetch/source_values.rs	new		the values of a _source path for the fields API,
 src/response_tests.rs	new		tests of the response writer; compiled only under cfg(test)
 src/dsl/queries/knn/options.rs	new		the knn query's method_parameters and rescore, parsed to the answers the stock 3.10.0 node recorded (fixtures/compat/knn-options)
 src/knn/options_tests.rs	new		tests of knn method_parameters, rescore and expand_nested_docs over a real shard
+src/knn/nested.rs	new		a knn query over a nested field: the best child of each parent and the parent-level filter, as the stock 3.10.0 node recorded (fixtures/compat/knn-options/knn-lucene-nested.json)

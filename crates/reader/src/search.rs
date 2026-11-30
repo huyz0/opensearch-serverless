@@ -281,6 +281,7 @@ pub fn search_with<S: BlobStore + 'static>(
     let (knn, early) = crate::knn::prepare(shard, source.query.as_ref(), &cx)
         .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
         .unzip();
+    let early = early.flatten();
     cx.knn = knn.as_ref();
     let query = match &source.query {
         Some(q) => to_lucene(q, &cx),
@@ -296,8 +297,7 @@ pub fn search_with<S: BlobStore + 'static>(
             format!("explain of {what} is not supported by this node yet"),
         )));
     }
-    let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping, knn.is_some())
-        .map_err(ShardError::bad_request)?;
+    let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping);
     let sort = sort_fields(&source.sort, shard, index, Some(&cx))?;
     crate::search_sort_nested::refuse_after(source)?;
     search_options::check(

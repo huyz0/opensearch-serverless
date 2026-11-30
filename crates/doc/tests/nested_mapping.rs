@@ -59,11 +59,7 @@ fn a_caller_that_does_not_index_nested_is_told_it_is_unsupported() {
 
 #[test]
 fn what_is_not_indexed_in_a_nested_object_is_unsupported() {
-    for body in [
-        r#""include_in_parent":true"#,
-        r#""include_in_root":true"#,
-        r#""properties":{"v":{"type":"knn_vector","dimension":3,"method":{"name":"hnsw","engine":"lucene"}}}"#,
-    ] {
+    for body in [r#""include_in_parent":true"#, r#""include_in_root":true"#] {
         let text = format!(r#"{{"properties":{{"c":{{"type":"nested",{body}}}}}}}"#);
         let both = ParseOptions {
             knn: Some(true),
@@ -77,6 +73,19 @@ fn what_is_not_indexed_in_a_nested_object_is_unsupported() {
     parse(
         r#"{"properties":{"c":{"type":"nested","include_in_parent":false,"include_in_root":false}}}"#,
     );
+}
+
+#[test]
+fn a_vector_in_a_nested_object_is_accepted_and_listed_as_nested() {
+    let text = r#"{"properties":{"v":{"type":"knn_vector","dimension":3,"method":{"name":"hnsw","engine":"lucene"}},"c":{"type":"nested","properties":{"v":{"type":"knn_vector","dimension":3,"method":{"name":"hnsw","engine":"lucene"}}}}}}"#;
+    let both = ParseOptions {
+        knn: Some(true),
+        nested: true,
+        geo: false,
+    };
+    let m = Mapping::parse_with(text.as_bytes(), both).expect("accepted");
+    assert_eq!(m.nested_knn_fields(), vec!["c.v".to_owned()]);
+    assert_eq!(m.knn_fields().len(), 2);
 }
 
 #[test]
