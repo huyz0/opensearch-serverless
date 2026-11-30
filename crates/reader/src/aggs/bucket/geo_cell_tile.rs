@@ -8,8 +8,28 @@ use lucene_util::sloppy_math;
 /// `GeoTileUtils.MAX_ZOOM`, the largest precision.
 pub const MAX_ZOOM: u32 = 29;
 
+/// Whether this node runs the grid.
+pub const SERVED: bool = true;
+
 /// The precision a `geotile_grid` without one uses.
-pub const DEFAULT_PRECISION: u32 = 7;
+pub const DEFAULT_PRECISION: u8 = 7;
+
+/// The precision, or the message of `GeoTileUtils.checkPrecisionRange`'s refusal.
+///
+/// # Errors
+///
+/// The message of the `IllegalArgumentException`.
+pub fn validate_precision(precision: i64) -> Result<u8, String> {
+    u8::try_from(precision)
+        .ok()
+        .filter(|p| u32::from(*p) <= MAX_ZOOM)
+        // ALLOC: error path; one message.
+        .ok_or_else(|| {
+            format!(
+                "Invalid geotile_grid precision of {precision}. Must be between 0 and {MAX_ZOOM}."
+            )
+        })
+}
 
 const X_Y_MASK: i64 = (1 << MAX_ZOOM) - 1;
 
@@ -35,10 +55,11 @@ fn y_tile(lat: f64, tiles: i64) -> i64 {
 
 /// `GeoTileUtils.longEncode(lon, lat, precision)` for a precision of at most
 /// [`MAX_ZOOM`], over a point already inside the globe (a doc value is).
-pub fn encode(lat: f64, lon: f64, precision: u32) -> i64 {
-    let tiles = 1i64 << precision.min(MAX_ZOOM);
+pub fn encode(lat: f64, lon: f64, precision: u8) -> i64 {
+    let precision = u32::from(precision).min(MAX_ZOOM);
+    let tiles = 1i64 << precision;
     let (x, y) = (x_tile(lon, tiles), y_tile(lat, tiles));
-    ((precision as i64) << (2 * MAX_ZOOM)) | (x << MAX_ZOOM) | y
+    (i64::from(precision) << (2 * MAX_ZOOM)) | (x << MAX_ZOOM) | y
 }
 
 /// `GeoTileUtils.stringEncode(long)`: `zoom/x/y`.

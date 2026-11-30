@@ -5,18 +5,34 @@
 use h3o::{LatLng, Resolution};
 
 /// The finest resolution `geohex_grid` accepts.
-pub const MAX_PRECISION: u32 = 15;
+pub const MAX_PRECISION: u8 = 15;
+
+/// Whether this node runs the grid.
+pub const SERVED: bool = true;
 
 /// The precision a `geohex_grid` without one uses.
-pub const DEFAULT_PRECISION: u32 = 5;
+pub const DEFAULT_PRECISION: u8 = 5;
+
+/// The precision, or the message of the refusal of one out of range.
+///
+/// # Errors
+///
+/// The message of the `IllegalArgumentException`.
+pub fn validate_precision(precision: i64) -> Result<u8, String> {
+    u8::try_from(precision)
+        .ok()
+        .filter(|p| *p <= MAX_PRECISION)
+        // ALLOC: error path; one message.
+        .ok_or_else(|| {
+            format!("Invalid precision of {precision} . Must be between 0 and {MAX_PRECISION}.")
+        })
+}
 
 /// The H3 index of the cell holding a point at `precision` (at most
 /// [`MAX_PRECISION`]; a larger one reads as the finest). A point that is not
 /// finite has no cell and reads as zero, which no valid index is.
-pub fn encode(lat: f64, lon: f64, precision: u32) -> i64 {
-    let resolution = u8::try_from(precision.min(MAX_PRECISION))
-        .ok()
-        .and_then(|r| Resolution::try_from(r).ok());
+pub fn encode(lat: f64, lon: f64, precision: u8) -> i64 {
+    let resolution = Resolution::try_from(precision.min(MAX_PRECISION)).ok();
     match (LatLng::new(lat, lon), resolution) {
         (Ok(point), Some(resolution)) => u64::from(point.to_cell(resolution)) as i64,
         _ => 0,

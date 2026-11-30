@@ -59,7 +59,7 @@ fn docs() -> Vec<Doc> {
 
 /// The recorded grids of one kind: precision, the documents it ran over and
 /// the buckets in the order recorded.
-type Grid = (u32, String, Vec<(String, u64)>);
+type Grid = (u8, String, Vec<(String, u64)>);
 
 fn grids(kind: &str) -> Vec<Grid> {
     RECORDED
@@ -92,7 +92,7 @@ fn selected(doc: &Doc, selector: &str) -> bool {
 }
 
 /// Each document counts once per distinct cell of its points.
-fn counts(kind: &str, precision: u32, selector: &str) -> BTreeMap<String, u64> {
+fn counts(kind: &str, precision: u8, selector: &str) -> BTreeMap<String, u64> {
     let mut counts = BTreeMap::new();
     for doc in docs().iter().filter(|d| selected(d, selector)) {
         let mut cells: Vec<i64> = doc
@@ -199,4 +199,24 @@ fn a_hex_precision_past_the_finest_reads_as_the_finest() {
         geo_cell_hex::encode(10.0, 20.0, 99),
         geo_cell_hex::encode(10.0, 20.0, 15)
     );
+}
+
+#[test]
+fn a_precision_out_of_range_is_refused_with_the_recorded_text() {
+    assert_eq!(geo_cell_tile::validate_precision(29), Ok(29));
+    assert_eq!(
+        geo_cell_tile::validate_precision(100),
+        Err("Invalid geotile_grid precision of 100. Must be between 0 and 29.".to_string())
+    );
+    assert_eq!(
+        geo_cell_tile::validate_precision(-1),
+        Err("Invalid geotile_grid precision of -1. Must be between 0 and 29.".to_string())
+    );
+    assert_eq!(geo_cell_hex::validate_precision(15), Ok(15));
+    assert_eq!(
+        geo_cell_hex::validate_precision(100),
+        Err("Invalid precision of 100 . Must be between 0 and 15.".to_string())
+    );
+    assert_eq!(geo_cell_tile::DEFAULT_PRECISION, 7);
+    assert_eq!(geo_cell_hex::DEFAULT_PRECISION, 5);
 }
