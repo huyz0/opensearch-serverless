@@ -118,6 +118,7 @@ fn a_side_past_one_page_is_a_400_and_a_head_before_the_join_lifts_the_left_check
     assert!(p.rows(&answer(&three), &answer(&[])).is_err());
     assert!(p.rows(&answer(&three[..2]), &answer(&[])).is_ok());
     assert!(p.rows(&answer(&[]), &answer(&three)).is_err());
+    assert!(p.rows(&answer(&[]), &answer(&three[..2])).is_ok());
     let h = planned(
         "source=t | head 3 | join left=l right=r on l.name = r.name o | fields l.name, r.n",
         2,
@@ -154,4 +155,23 @@ fn what_a_join_cannot_serve_is_a_400() {
 fn a_plain_plan_of_a_join_is_refused() {
     let sel = parse_ppl(JOIN, &Limits::default()).unwrap();
     assert!(oss_query::plan(&sel, &left(), 10).is_err());
+}
+
+// AC-5
+#[test]
+fn a_join_after_a_command_that_shapes_the_rows_and_a_command_after_it_are_a_parse_error() {
+    let on = "join left=l right=r on l.name = r.name o | fields l.name";
+    for q in [
+        format!("source=t | dedup name | {on}"),
+        format!("source=t | stats count() by city | {on}"),
+        format!("source=t | streamstats count() as c | {on}"),
+        format!("source=t | fillnull value=0 age | {on}"),
+        format!("source=t | flatten address | {on}"),
+        format!("source=t | fields name | {on}"),
+        format!("source=t | {on} | where age > 1"),
+        format!("source=t | {on} | sort name"),
+        format!("source=t | {on} | stats count()"),
+    ] {
+        assert!(parse_ppl(&q, &Limits::default()).is_err(), "{q}");
+    }
 }
