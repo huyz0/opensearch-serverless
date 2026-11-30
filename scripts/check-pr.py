@@ -34,7 +34,7 @@ from checklib import ROOT, report
 
 SECTIONS = ["Intent", "Alternatives rejected", "Invariants", "Evidence", "Risk tier", "Where to look"]
 ATTRIBUTION = re.compile(
-    r"Generated with \[?Claude|claude\.ai/code/session|claude-projects-attribution|^_?Requested by \*\*",
+    r"Generated (?:with|by) \[?Claude|claude\.ai/code|claude-projects-attribution|^_?Requested by \*\*",
     re.I | re.M)
 SUBJECT = re.compile(r"(feat|fix|docs|test|chore|refactor|perf|build|ci)(\([a-z0-9-]+\))?: [a-z].*")
 LABEL = "needs-huy"  # a review flag, not a merge block
