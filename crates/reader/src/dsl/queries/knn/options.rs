@@ -94,9 +94,10 @@ pub fn method_parameters(p: &mut Parser<'_>) -> Result<MethodParameters, DslErro
                     "ef_search" => &mut out.ef_search,
                     "nprobes" => &mut out.nprobes,
                     _ => {
-                        return Err(DslError::unsupported(
+                        return Err(method_failure(
+                            token_end(p),
                             // ALLOC: error path; one message.
-                            &format!("[knn] [method_parameters] [{name}]"),
+                            &format!("[knn] unknown method parameter found [{name}]"),
                         ));
                     }
                 };

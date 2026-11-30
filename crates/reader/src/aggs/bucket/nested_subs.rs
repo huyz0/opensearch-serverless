@@ -27,6 +27,7 @@ pub fn is_nested(agg: &MetricAgg) -> bool {
         agg.metric,
         Metric::Range
             | Metric::DateRange
+            | Metric::GeoDistance
             | Metric::Filters
             | Metric::Filter
             | Metric::Missing
@@ -75,6 +76,7 @@ pub fn build<S: BlobStore + 'static>(
     match agg.metric {
         Metric::Range
         | Metric::DateRange
+        | Metric::GeoDistance
         | Metric::Filters
         | Metric::Filter
         | Metric::Missing
@@ -227,6 +229,7 @@ pub fn reserved<S: BlobStore + 'static>(
     let own = match agg.metric {
         Metric::Range
         | Metric::DateRange
+        | Metric::GeoDistance
         | Metric::Filters
         | Metric::Filter
         | Metric::Missing

@@ -101,7 +101,7 @@ pub(crate) fn value_of(agg: &MetricAgg, state: &MetricState) -> Value {
                 reduced: false,
             }))
         }
-        Metric::Range | Metric::DateRange => range_collect::value(agg, &[]),
+        Metric::Range | Metric::DateRange | Metric::GeoDistance => range_collect::value(agg, &[]),
         Metric::Filters
         | Metric::AdjacencyMatrix
         | Metric::Filter
@@ -169,7 +169,7 @@ pub(crate) fn node(agg: &MetricAgg, precision: u32, values: ValueKind) -> AggNod
         Metric::DateHistogram => {
             date_histogram_collect::node(&agg.field, &date_histogram_spec(agg))
         }
-        Metric::Range | Metric::DateRange => range_collect::node(agg, values),
+        Metric::Range | Metric::DateRange | Metric::GeoDistance => range_collect::node(agg, values),
         Metric::Composite | Metric::MultiTerms => {
             unreachable!("a composite's node is made by composite_collect::node")
         }

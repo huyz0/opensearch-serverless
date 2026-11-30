@@ -1,4 +1,4 @@
-//! docs/specs/knn-plugin-api AC-32: a `knn_vector` field that names a model
+//! docs/specs/knn-plugin-api AC-33: a `knn_vector` field that names a model
 //! is indexed under the model's dimension and space, routed to the shared
 //! model's IVF format, when the caller serves models.
 

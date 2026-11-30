@@ -140,11 +140,14 @@ pub enum Metric {
     GeoCentroid,
     /// `geo_bounds`: the box around a `geo_point` field's points.
     GeoBounds,
+    /// `geo_distance`: the documents counted in each of given ranges of the
+    /// distance of a `geo_point` field's points from an origin.
+    GeoDistance,
 }
 
 impl Metric {
     /// Every metric served, by its aggregation type name.
-    pub const ALL: [Metric; 31] = [
+    pub const ALL: [Metric; 32] = [
         Metric::Min,
         Metric::Max,
         Metric::Sum,
@@ -176,6 +179,7 @@ impl Metric {
         Metric::AutoDateHistogram,
         Metric::GeoCentroid,
         Metric::GeoBounds,
+        Metric::GeoDistance,
     ];
 
     /// The aggregation type name.
@@ -212,6 +216,7 @@ impl Metric {
             Metric::AutoDateHistogram => "auto_date_histogram",
             Metric::GeoCentroid => "geo_centroid",
             Metric::GeoBounds => "geo_bounds",
+            Metric::GeoDistance => "geo_distance",
         }
     }
 
@@ -361,19 +366,21 @@ pub fn state_bytes(aggs: &[MetricAgg]) -> usize {
             }
             // A bucket, the engine's bounds and count, and each key, kept
             // by the request and by the result.
-            Metric::Range | Metric::DateRange => agg.range.as_ref().map_or(0, |r| {
-                let per_range = std::mem::size_of::<crate::aggs::bucket::range::RangeBucket>()
-                    .saturating_add(std::mem::size_of::<[f64; 2]>())
-                    .saturating_add(std::mem::size_of::<u64>());
-                let keys = r.ranges.iter().fold(0usize, |n, d| {
-                    n.saturating_add(d.key.as_ref().map_or(0, String::len).saturating_mul(2))
-                });
-                r.ranges
-                    .len()
-                    .min(crate::aggs::bucket::BUCKET_LIMIT)
-                    .saturating_mul(per_range)
-                    .saturating_add(keys)
-            }),
+            Metric::Range | Metric::DateRange | Metric::GeoDistance => {
+                agg.range.as_ref().map_or(0, |r| {
+                    let per_range = std::mem::size_of::<crate::aggs::bucket::range::RangeBucket>()
+                        .saturating_add(std::mem::size_of::<[f64; 2]>())
+                        .saturating_add(std::mem::size_of::<u64>());
+                    let keys = r.ranges.iter().fold(0usize, |n, d| {
+                        n.saturating_add(d.key.as_ref().map_or(0, String::len).saturating_mul(2))
+                    });
+                    r.ranges
+                        .len()
+                        .min(crate::aggs::bucket::BUCKET_LIMIT)
+                        .saturating_mul(per_range)
+                        .saturating_add(keys)
+                })
+            }
             Metric::Composite | Metric::MultiTerms => agg.composite.as_deref().map_or(0, |spec| {
                 crate::aggs::bucket::composite_collect::state_bytes(spec, agg.subs.len())
             }),

@@ -29,6 +29,7 @@ mod open_prefetch;
 mod open_prefetch_layout;
 mod plugin_events;
 mod plugin_host;
+mod plugin_native;
 mod plugin_routes;
 mod plugin_state;
 mod plugin_wasm;

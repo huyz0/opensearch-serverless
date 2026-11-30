@@ -49,6 +49,7 @@ graph TD
     oss-node -.-> oss-doc
     oss-node -.-> oss-edge
     oss-node --> oss-ext
+    oss-node -.-> oss-ext-native
     oss-node -.-> oss-ext-wasm
     oss-node -.-> oss-format
     oss-node -.-> oss-janitor
