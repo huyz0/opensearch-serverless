@@ -121,3 +121,49 @@ fn a_library_that_cannot_be_trusted_or_loaded_refuses_its_plugin_and_says_why() 
     // A library whose manifest names another plugin.
     assert!(reason(entry("other", &path, &hash), "id").contains("is not the policy's plugin"));
 }
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn signed_entry(id: &str, path: &std::path::Path, signer: &str, signature: &str) -> String {
+    format!(
+        r#"{{"plugins":[{{"id":"{id}","tier":"native","library":"{}","signer":"{signer}","signature":"{signature}"}}]}}"#,
+        path.display()
+    )
+}
+
+// docs/specs/plugin-system slice 5: a library signed for its id by the policy's key loads without a pinned hash; any other signature is refused.
+#[test]
+fn a_library_signed_by_the_policys_key_is_loaded_and_a_wrong_signature_is_refused() {
+    use ring::rand::SystemRandom;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let path = fixture();
+    let hash = hash_of(&path);
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).expect("key");
+    let key = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("key");
+    let signer = hex(key.public_key().as_ref());
+    let sign = |id: &str| {
+        hex(key
+            .sign(format!("oss-plugin-v1\0{id}\0{hash}").as_bytes())
+            .as_ref())
+    };
+
+    let good = signed_entry("echolib", &path, &signer, &sign("echolib"));
+    let (v, server) = status(&good, &scratch("signed"));
+    server.shutdown();
+    assert_eq!(v["plugins"][0]["state"], "ready", "{v}");
+
+    // A signature made for another id is not this plugin's.
+    let wrong = signed_entry("echolib", &path, &signer, &sign("other"));
+    let (v, server) = status(&wrong, &scratch("signed-wrong"));
+    server.shutdown();
+    assert_eq!(v["plugins"][0]["state"], "refused", "{v}");
+    assert!(
+        v["plugins"][0]["reason"]
+            .as_str()
+            .expect("reason")
+            .contains("is not signed by the policy's key"),
+        "{v}"
+    );
+}
