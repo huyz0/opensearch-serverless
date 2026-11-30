@@ -466,3 +466,4 @@ src/ism_run/action_tests.rs	new		tests of the rollover and snapshot actions
 src/boot/ism_loop.rs	new		the thread that evaluates the managed indices a node owns
 src/ism_run/cron.rs	new		a cron transition condition: the next matching minute in a zone
 src/alerting_route/execute_bucket.rs	new		one run of a bucket-level monitor: the composite aggregation paged, the trigger script over each bucket
+src/plugins/native_load.rs	new		the native libraries a policy names: read once, judged by hash, loaded from a private copy

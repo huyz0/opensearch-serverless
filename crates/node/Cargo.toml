@@ -61,6 +61,9 @@ writer = [
 # The extension module runtime and its upload route (docs/adr/0052). Off by default; with it
 # on, a node still serves nothing until OSS_EXTENSIONS_PERCENT gives it a pool.
 extensions = ["reader", "writer", "dep:oss-ext-wasm"]
+# Native plugin libraries loaded at start (docs/adr/0080 section 1a): the one build that contains the loader's `unsafe`.
+# With it on, a policy entry with a `library` and its `sha256` is loaded; without it such an entry is refused.
+plugins-native = ["writer", "dep:oss-ext-native"]
 coordinator = ["dep:oss-coordinator", "dep:oss-cluster", "dep:oss-blob", "dep:oss-transport", "dep:oss-doc", "dep:bcrypt", "dep:ring"]
 
 [dependencies]
@@ -78,6 +81,7 @@ serde_json = { version = "=1.0.145", optional = true }
 jiff = { workspace = true, optional = true }
 oss-ext = { workspace = true }
 oss-ext-wasm = { workspace = true, optional = true }
+oss-ext-native = { workspace = true, optional = true }
 sha2 = { version = "=0.11.1" }
 oss-rest = { workspace = true, optional = true }
 oss-query = { workspace = true, optional = true }

@@ -13,6 +13,8 @@ pub const MAX_PLUGINS: usize = 64;
 const MAX_LIST: usize = 64;
 /// The longest plugin id.
 const MAX_ID: usize = 41;
+/// The longest library path.
+const MAX_PATH: usize = 1024;
 
 /// Which tier a plugin is served from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +45,9 @@ pub struct Entry {
     /// For a WASM plugin, the SHA-256 (lowercase hex) of the module the node
     /// reads from the store; none for a linked-in one.
     pub sha256: Option<String>,
+    /// For a native plugin loaded from a shared library, the path of the file
+    /// (its `sha256` is the allow-list); none for a linked-in one.
+    pub library: Option<String>,
 }
 
 /// The parsed policy.
@@ -105,7 +110,9 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
     only_keys(
         obj,
         at,
-        &["id", "tier", "name", "grants", "claim", "actions", "sha256"],
+        &[
+            "id", "tier", "name", "grants", "claim", "actions", "sha256", "library",
+        ],
     )?;
     let id = obj
         .get("id")
@@ -174,13 +181,37 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
                 .ok_or_else(|| {
                     PolicyError::at(&format!("{at}.sha256"), "not 64 lowercase hex digits")
                 })?;
-            if tier != PolicyTier::Wasm {
+            if tier == PolicyTier::Grpc
+                || (tier == PolicyTier::Native && !obj.contains_key("library"))
+            {
                 return Err(PolicyError::at(
                     &format!("{at}.sha256"),
-                    "only a wasm plugin has a module",
+                    "only a wasm module or a native library has a hash",
                 ));
             }
             Some(hash.to_owned())
+        }
+    };
+    let library = match obj.get("library") {
+        None => None,
+        Some(l) => {
+            let path = l
+                .as_str()
+                .filter(|p| !p.is_empty() && p.len() <= MAX_PATH)
+                .ok_or_else(|| PolicyError::at(&format!("{at}.library"), "not a path"))?;
+            if tier != PolicyTier::Native {
+                return Err(PolicyError::at(
+                    &format!("{at}.library"),
+                    "only a native plugin is a library",
+                ));
+            }
+            if sha256.is_none() {
+                return Err(PolicyError::at(
+                    &format!("{at}.sha256"),
+                    "a library is trusted by its sha256, which is missing",
+                ));
+            }
+            Some(path.to_owned())
         }
     };
     Ok(Entry {
@@ -191,6 +222,7 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
         claims,
         actions,
         sha256,
+        library,
     })
 }
 

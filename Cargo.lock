@@ -2011,6 +2011,7 @@ dependencies = [
  "oss-doc",
  "oss-edge",
  "oss-ext",
+ "oss-ext-native",
  "oss-ext-wasm",
  "oss-format",
  "oss-janitor",
