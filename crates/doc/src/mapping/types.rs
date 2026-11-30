@@ -311,7 +311,7 @@ pub(crate) const DEPRECATED_PARAMS: &[&str] = &[
 /// `GeoPointFieldMapper`'s parameters, in `doXContentBody`'s order:
 /// `FieldMapper`'s `index`, `doc_values` and `store`, `meta`, then the
 /// geometry mapper's `ignore_malformed` and `ignore_z_value` (written only
-/// when the mapping set them). `null_value` is refused as unsupported.
+/// when the mapping set them), then `null_value`.
 pub(crate) const GEO_POINT: &[Def] = &[
     p("index", Kind::Bool, Fixed, D::Bool(true)),
     p("doc_values", Kind::Bool, Fixed, D::Bool(true)),
@@ -319,7 +319,7 @@ pub(crate) const GEO_POINT: &[Def] = &[
     p("meta", Kind::Meta, Upd, D::Empty),
     p("ignore_malformed", Kind::Explicit, Upd, D::Bool(false)),
     p("ignore_z_value", Kind::Explicit, Upd, D::Bool(true)),
-    only("null_value", Kind::NullString, Fixed, D::Null),
+    p("null_value", Kind::NullGeo, Upd, D::Null),
 ];
 
 /// `KNNVectorFieldMapper.Builder.getParameters`, in its order. The stored,
