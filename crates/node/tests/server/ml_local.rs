@@ -21,19 +21,18 @@ struct Rig {
 }
 
 fn rig() -> Rig {
-    with(4 << 20, 8, true)
+    with(4 << 20, 8, Some("/opt/onnx/libonnxruntime.so".into()))
 }
 
 /// A node whose models pool holds `pool` bytes and `max` models; `runtime` says whether
 /// it has a model runtime configured.
-fn with(pool: usize, max: usize, runtime: bool) -> Rig {
+fn with(pool: usize, max: usize, runtime: Option<std::path::PathBuf>) -> Rig {
     let models = MemoryBudget::new(
         &BudgetConfig::new(1 << 30)
             .with_pool(Pool::Models, pool)
             .expect("fits"),
     );
-    let path = runtime.then(|| "/opt/onnx/libonnxruntime.so".into());
-    let local = Local::new(&models, path).with_max_models(max);
+    let local = Local::new(&models, runtime).with_max_models(max);
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let service = MlService::new(&blobs, "", BUF)
@@ -147,7 +146,7 @@ fn deploy(r: &Rig, id: &str) -> support::Reply {
 
 #[test]
 fn a_node_with_no_runtime_refuses_local_models() {
-    let r = with(4 << 20, 8, false);
+    let r = with(4 << 20, 8, None);
     let body = json!({"name": "m", "total_chunks": 1});
     assert_eq!(
         send(&r, "models/meta", body.to_string().as_bytes()).status,
@@ -155,36 +154,134 @@ fn a_node_with_no_runtime_refuses_local_models() {
     );
 }
 
+/// The runtime library, or a printed reason to skip: a test that needs it never passes
+/// without it.
+fn runtime() -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("OSS_ML_ONNX_RUNTIME_PATH").map(std::path::PathBuf::from);
+    if path.is_none() {
+        eprintln!("OSS_ML_ONNX_RUNTIME_PATH is not set: skipping the ONNX model test");
+    }
+    path
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ml-local");
+    let mut bytes = Vec::new();
+    std::io::copy(
+        &mut std::fs::File::open(path.join(name)).expect("fixture"),
+        &mut bytes,
+    )
+    .expect("reads");
+    bytes
+}
+
+/// Registers the tiny BERT model file as three chunks.
+fn embedding_model(r: &Rig) -> (String, usize) {
+    let zip = fixture("tiny-bert.zip");
+    let body = json!({"name": "m", "function_name": "TEXT_EMBEDDING", "total_chunks": 3,
+                      "model_format": "ONNX", "version": "1",
+                      "model_config": {"model_type": "bert", "embedding_dimension": 32,
+                                       "pooling_mode": "MEAN", "normalize_result": true}});
+    let out = json_of(&send(r, "models/meta", body.to_string().as_bytes()));
+    let id = out["model_id"].as_str().unwrap().to_owned();
+    let third = zip.len() / 3;
+    let (first, rest) = zip.split_at(third);
+    let (second, last) = rest.split_at(third);
+    for (n, part) in [first, second, last].iter().enumerate() {
+        json_of(&send(r, &format!("models/{id}/upload_chunk/{n}"), part));
+    }
+    assert_eq!(state(r, &id), "REGISTERED");
+    (id, zip.len())
+}
+
+fn predict(r: &Rig, id: &str, texts: &Value) -> support::Reply {
+    let body = json!({"text_docs": texts});
+    send(
+        r,
+        &format!("models/{id}/_predict"),
+        body.to_string().as_bytes(),
+    )
+}
+
 #[test]
-fn deploy_charges_twice_the_file_before_it_loads_and_undeploy_returns_it() {
-    let r = with(2000, 8, true);
-    let id = meta(&r, 1);
-    assert_eq!(deploy(&r, &id).status, 400, "a file not fully uploaded");
-    upload(&r, &id, 0, 1000);
+fn a_deployed_embedding_model_answers_predict_with_stocks_vectors_and_charges_its_file() {
+    let Some(lib) = runtime() else { return };
+    let r = with(4 << 20, 8, Some(lib));
+    let (id, bytes) = embedding_model(&r);
+    assert_eq!(
+        predict(&r, &id, &json!(["hello"])).status,
+        400,
+        "not deployed yet"
+    );
     assert_eq!(r.models.in_use(Pool::Models), 0);
     json_of(&deploy(&r, &id));
-    assert_eq!(r.models.in_use(Pool::Models), 2000);
+    assert_eq!(r.models.in_use(Pool::Models), bytes * 2);
     assert_eq!(state(&r, &id), "DEPLOYED");
+
+    let want: Value = serde_json::from_slice(&fixture("expected.json")).unwrap();
+    let case = want["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["normalize"] == true)
+        .unwrap();
+    let texts = [0usize, 2, 3].map(|i| want["texts"][i].clone());
+    let out = json_of(&predict(&r, &id, &json!(texts)));
+    let results = out["inference_results"].as_array().unwrap();
+    assert_eq!(results.len(), 3);
+    for (res, i) in results.iter().zip([0usize, 2, 3]) {
+        assert_eq!(res["status_code"], 200);
+        let o = &res["output"][0];
+        assert_eq!(o["name"], "sentence_embedding");
+        assert_eq!(o["data_type"], "FLOAT32");
+        assert_eq!(o["shape"], json!([32]));
+        let expected = case["outputs"][i]["data"].as_array().unwrap();
+        for (g, w) in o["data"].as_array().unwrap().iter().zip(expected) {
+            let (g, w) = (g.as_f64().unwrap(), w.as_f64().unwrap());
+            assert!((g - w).abs() <= 2e-5 * w.abs().max(1.0), "{g} against {w}");
+        }
+    }
+    assert_eq!(r.store.meter().count(S3Op::List), 0);
+
+    assert_eq!(predict(&r, &id, &json!([])).status, 400);
+    assert_eq!(predict(&r, &id, &json!([1])).status, 400);
     json_of(&send(&r, &format!("models/{id}/_undeploy"), b""));
     assert_eq!(r.models.in_use(Pool::Models), 0);
+    assert_eq!(
+        predict(&r, &id, &json!(["hello"])).status,
+        400,
+        "undeployed"
+    );
+}
+
+#[test]
+fn a_model_file_the_runtime_cannot_load_deploys_nothing_and_returns_its_charge() {
+    let Some(lib) = runtime() else { return };
+    let r = with(1 << 20, 8, Some(lib));
+    let id = meta(&r, 1);
+    upload(&r, &id, 0, 1000);
+    assert_eq!(deploy(&r, &id).status, 500);
+    assert_eq!(r.models.in_use(Pool::Models), 0);
+    assert_eq!(state(&r, &id), "REGISTERED");
+    assert_eq!(deploy(&r, "nope").status, 404);
 }
 
 #[test]
 fn a_model_past_the_pool_or_the_count_is_refused_429_and_charges_nothing() {
-    let r = with(1999, 8, true);
-    let id = meta(&r, 1);
-    upload(&r, &id, 0, 1000);
+    let Some(lib) = runtime() else { return };
+    let size = fixture("tiny-bert.zip").len();
+    let r = with(size * 2 - 1, 8, Some(lib.clone()));
+    let (id, _) = embedding_model(&r);
     assert_eq!(deploy(&r, &id).status, 429);
     assert_eq!(r.models.in_use(Pool::Models), 0);
     assert_eq!(state(&r, &id), "REGISTERED");
 
-    let r = with(1 << 20, 1, true);
-    let (a, b) = (meta(&r, 1), meta(&r, 1));
-    upload(&r, &a, 0, 10);
-    upload(&r, &b, 0, 10);
+    let r = with(1 << 24, 1, Some(lib));
+    let (a, _) = embedding_model(&r);
+    let (b, _) = embedding_model(&r);
     json_of(&deploy(&r, &a));
     assert_eq!(deploy(&r, &b).status, 429);
-    assert_eq!(r.models.in_use(Pool::Models), 20);
+    assert_eq!(r.models.in_use(Pool::Models), size * 2);
 }
 
 #[test]

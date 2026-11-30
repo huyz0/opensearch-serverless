@@ -5,4 +5,5 @@
 
 pub mod connector;
 pub mod credentials;
+pub mod local;
 pub mod predict;
