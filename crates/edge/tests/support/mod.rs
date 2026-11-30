@@ -403,7 +403,13 @@ pub async fn grpc_call(
     }
     let request = builder.body(()).expect("request");
     let (response, mut stream) = send.send_request(request, false)?;
-    stream.send_data(frames, true)?;
+    // A refusal sent before the body is read can close the stream first; the answer is still
+    // read below, and any other failure to send shows there too.
+    if let Err(e) = stream.send_data(frames, true)
+        && !e.to_string().contains("inactive stream")
+    {
+        return Err(e);
+    }
     let response = response.await?;
     let http_status = response.status().as_u16();
     let header =

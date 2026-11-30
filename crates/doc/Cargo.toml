@@ -22,5 +22,6 @@ lucene-util = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+oss-testkit = { workspace = true }
 lucene-search = { workspace = true }
 lucene-store = { workspace = true }

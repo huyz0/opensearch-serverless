@@ -121,12 +121,42 @@ fn list_recorded_by_id(fixture: &mut Fixture) {
     }
 }
 
+/// The steps of those indices the node does not serve yet: the grid
+/// aggregations, `stored_fields` on a stored `geo_point`, `copy_to`, a
+/// mapping read of several indices named together, and `inner_hits` `fields`
+/// and a `_geo_distance` sort under a nested object.
+const NOT_REPLAYED_OPTIONS: [&str; 8] = [
+    "geohash_grid",
+    "stored_fields",
+    "copy_to",
+    "get the created mappings",
+    "path: nested fields",
+    "path: nested sort",
+    "change the type to geo_shape",
+    "field mapping",
+];
+
 /// The indices of the geo point options fixture a node serves so far.
-const OPTION_INDICES: [&str; 4] = [
+const OPTION_INDICES: [&str; 19] = [
     "compat-geo-opt-malformed",
     "compat-geo-opt-z",
     "compat-geo-opt-nullval",
     "compat-geo-opt-invalid",
+    "compat-geo-opt-nodv",
+    "compat-geo-opt-noindex",
+    "compat-geo-opt-stored",
+    "compat-geo-opt-multi",
+    "compat-geo-opt-multi-boost",
+    "compat-geo-opt-multi-bad",
+    "compat-geo-opt-multi-bad2",
+    "compat-geo-opt-multi-str",
+    "compat-geo-opt-multi-an",
+    "compat-geo-opt-multi-co",
+    "compat-geo-opt-multi-nl",
+    "compat-geo-opt-multi-meta",
+    "compat-geo-opt-dyn",
+    "compat-geo-opt-path",
+    "compat-geo-opt-put",
 ];
 
 #[test]
@@ -139,11 +169,12 @@ fn an_assembled_node_serves_the_geo_point_options_as_stock_opensearch_did() {
         .expect("the point options fixture");
     fixture.steps.retain(|s| {
         let index = s.request.path.trim_start_matches('/').split('/').next();
-        index.is_some_and(|i| OPTION_INDICES.contains(&i))
+        index.is_some_and(|i| i.split(',').all(|n| OPTION_INDICES.contains(&n)))
+            && !NOT_REPLAYED_OPTIONS.iter().any(|w| s.name.contains(w))
     });
     list_recorded_by_id(&mut fixture);
     assert!(fixture.steps.len() > 20, "the served indices' steps");
-    let failed = replay_geo(fixture, false, false, false, true);
+    let failed = replay_geo(fixture, false, false, true, true);
     assert!(
         failed.is_empty(),
         "{} differ:\n{}",

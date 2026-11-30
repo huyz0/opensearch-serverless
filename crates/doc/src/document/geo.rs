@@ -437,6 +437,12 @@ impl Parser<'_, '_> {
         full: &str,
         tok: Tok,
     ) -> Result<(), MappingError> {
+        if !leaf.multi_fields().is_empty() {
+            // ALLOC: error path; one short message.
+            return Err(MappingError::unsupported(&format!(
+                "a value for the geo_point field [{full}], which has multi-fields"
+            )));
+        }
         let json = self.reader.read_value(tok)?;
         if json == Json::Null {
             if let Some(Value::Geo(lat, lon)) = leaf.get("null_value") {
