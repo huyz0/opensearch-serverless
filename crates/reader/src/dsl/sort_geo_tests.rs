@@ -60,7 +60,6 @@ fn options_parse_and_the_mode_follows_the_order() {
     for (text, mode) in [
         ("min", DistanceMode::Min),
         ("MAX", DistanceMode::Max),
-        ("sum", DistanceMode::Sum),
         ("avg", DistanceMode::Avg),
         ("median", DistanceMode::Median),
     ] {
@@ -73,6 +72,11 @@ fn options_parse_and_the_mode_follows_the_order() {
             mode
         );
     }
+    // `GeoDistanceSortBuilder.sortMode` refuses `sum`.
+    assert_eq!(
+        reason(r#""loc":[0,0],"mode":"sum""#),
+        "sort_mode [sum] isn't supported for sorting by geo distance"
+    );
 }
 
 #[test]

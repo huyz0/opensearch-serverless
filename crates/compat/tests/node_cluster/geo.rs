@@ -239,3 +239,30 @@ fn an_assembled_node_answers_geo_polygon_queries_as_stock_opensearch_did() {
         failed.join("\n")
     );
 }
+
+/// The steps of the sort fixture a node does not serve: a nested sort, a plane
+/// distance (whose values differ from stock's by a few metres), a query on
+/// `_id`, `script_fields` and a script sort, a `function_score` decay, and the
+/// `max_score` of a sort that starts with `_score`.
+const NOT_SERVED_SORTS: [&str; 7] = [
+    "plane",
+    "missing documents",
+    "script",
+    "function_score",
+    "a nested path without a nested field",
+    "a nested filter without a path",
+    "_score then distance",
+];
+
+#[test]
+fn an_assembled_node_answers_geo_distance_sorts_as_stock_opensearch_did() {
+    let mut skip = NOT_SERVED_QUERIES.to_vec();
+    skip.extend(NOT_SERVED_SORTS);
+    let failed = replay_file("sort-geo-distance.json", &skip);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}

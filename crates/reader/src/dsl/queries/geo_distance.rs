@@ -289,7 +289,7 @@ fn geohash(p: &Parser<'_>) -> Result<(f64, f64), DslError> {
 }
 
 /// A point's parse refusal as the exception chain `GeoUtils` throws.
-pub(super) fn point_failure(e: &oss_doc::mapping::MappingError) -> DslError {
+pub(crate) fn point_failure(e: &oss_doc::mapping::MappingError) -> DslError {
     DslError::Failure(chain(e))
 }
 
