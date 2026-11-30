@@ -91,9 +91,8 @@ fn role_of(doc: &Json) -> Role {
                     Some(Json::Str(s)) if !s.is_empty() => Some(s.clone()),
                     _ => None,
                 };
-                let field_rules = present("fls")
-                    || present("masked_fields")
-                    || (dls.is_none() && present("dls"));
+                let field_rules =
+                    present("fls") || present("masked_fields") || (dls.is_none() && present("dls"));
                 IndexPermission {
                     patterns: strings(p, "index_patterns"),
                     actions: strings(p, "allowed_actions"),

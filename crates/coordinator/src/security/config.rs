@@ -291,6 +291,7 @@ fn escaped(text: &str) -> String {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            // ALLOC: one control character's escape, six bytes.
             c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
             c => out.push(c),
         }
@@ -307,22 +308,23 @@ fn substitute(template: &str, name: &str, backend_roles: &[String]) -> Option<St
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(at) = rest.find("${") {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + 2..];
+        let (before, open) = rest.split_at(at);
+        out.push_str(before);
+        let after = open.strip_prefix("${")?;
         let end = after.find('}')?;
         match &after[..end] {
             "user.name" => out.push_str(&escaped(name)),
             "user.roles" => {
                 let quoted: Vec<String> = backend_roles
                     .iter()
-                    .map(|r| format!("\"{}\"", escaped(r)))
                     // ALLOC: one request's roles, at most the token's or the user's.
+                    .map(|r| format!("\"{}\"", escaped(r)))
                     .collect();
                 out.push_str(&quoted.join(","));
             }
             _ => return None,
         }
-        rest = &after[end + 1..];
+        rest = after.get(end..)?.strip_prefix('}')?;
     }
     out.push_str(rest);
     parse(out.as_bytes()).ok()?;

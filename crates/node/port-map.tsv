@@ -489,3 +489,6 @@ src/knn_model_blob_tests.rs	new		tests of knn_model_blob.rs
 src/plugins/native_load.rs	new		the native libraries a policy names: read once, judged by hash, loaded from a private copy
 src/knn_model_cache.rs	new		the node's resident k-NN models, charged to the knn_models pool (ADR 0087 decision 3)
 src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs
+src/search_body.rs	new		the request body of a search streamed through the recorder, and the URL parameters that adjust it
+src/search_scope.rs	new		the query a role's document-level security ANDs onto a search
+src/security_scope.rs	new		the security snapshot as the source of that filter

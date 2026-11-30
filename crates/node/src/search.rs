@@ -25,7 +25,7 @@ use oss_blob::{BlobStore, PooledStore};
 use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_reader::OpenShard;
 use oss_reader::commit_push::{NewestSource, PushedCommits, Stage};
-use oss_reader::dsl::{DslError, MAX_RECORDED_BYTES, Recorder, SearchSource, source};
+use oss_reader::dsl::DslError;
 use oss_reader::failure::{SearchError, ShardFailure};
 use oss_reader::overlay::OverlaySource;
 use oss_reader::response::write_response;
@@ -106,6 +106,9 @@ pub struct SearchService<S: BlobStore + 'static> {
     templates: OnceLock<Arc<dyn TemplateSource>>,
     /// Where an alias's members are read; none, and an alias is no index.
     aliases: OnceLock<Arc<dyn alias::AliasSource>>,
+    /// Where a request's document-level security filter comes from; none,
+    /// and no read is narrowed.
+    scope: OnceLock<Arc<dyn scope::ReadScope>>,
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -141,6 +144,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             pipelines: OnceLock::new(),
             templates: OnceLock::new(),
             aliases: OnceLock::new(),
+            scope: OnceLock::new(),
         }
     }
 
@@ -310,44 +314,6 @@ fn bad_request(e: DslError) -> Answer {
     Answer::Search(Box::new(SearchError::request(e.status(), e.into_failure())))
 }
 
-/// The body streamed through the recorder, its growth reserved first.
-fn record_body(req: &mut Request<'_>) -> Result<Recorder, Answer> {
-    let mut rec = Recorder::new(MAX_RECORDED_BYTES);
-    let mut tokenizer = source::tokenizer();
-    let body = req.body();
-    loop {
-        // What the recording may grow to is reserved before it grows.
-        let left = body
-            .declared_length()
-            .map(|n| n.saturating_sub(body.bytes_read()));
-        let chunk = left.map_or(body.max_chunk(), |n| {
-            usize::try_from(n).map_or(body.max_chunk(), |n| n.min(body.max_chunk()))
-        });
-        let more = rec.bytes_after(chunk).saturating_sub(body.reserved());
-        if more > 0 {
-            body.reserve(more).map_err(Answer::Rest)?;
-        }
-        let Some(chunk) = body.next_chunk().map_err(Answer::Rest)? else {
-            break;
-        };
-        tokenizer.feed(chunk, &mut rec).map_err(bad_request)?;
-    }
-    tokenizer.finish(&mut rec).map_err(bad_request)?;
-    Ok(rec)
-}
-
-/// The body, streamed through the recorder, and the URL parameters.
-fn read_source(req: &mut Request<'_>) -> Result<SearchSource, Answer> {
-    let rec = record_body(req)?;
-    let mut source = SearchSource::parse(&rec).map_err(bad_request)?;
-    let from = req.param("from");
-    let size = req.param("size");
-    source
-        .apply_params(from.as_deref(), size.as_deref())
-        .map_err(bad_request)?;
-    Ok(source)
-}
-
 fn send(resp: &mut Response<'_>, e: &SearchError) -> Result<(), RestError> {
     resp.send(e.status, JSON, &e.to_body())
 }
@@ -405,6 +371,8 @@ pub fn routes<S: BlobStore + 'static>(
 pub mod alias;
 #[path = "search_analyze.rs"]
 mod analyze;
+#[path = "search_body.rs"]
+mod body;
 #[path = "search_count.rs"]
 mod count;
 #[path = "search_field_caps.rs"]
@@ -421,6 +389,8 @@ mod multi;
 pub(crate) mod open_shard;
 #[path = "search_rank_eval.rs"]
 mod rank_eval;
+#[path = "search_scope.rs"]
+pub mod scope;
 #[path = "search_shard.rs"]
 mod shard_query;
 #[cfg(feature = "writer")]
@@ -430,6 +400,7 @@ mod sql;
 mod template;
 #[path = "search_uri_query.rs"]
 mod uri_query;
+use body::{read_source, record_body};
 pub(crate) use open_shard::lock_pushed;
 use uri_query::SEARCH_PARAMS;
 #[path = "search_validate.rs"]
