@@ -17,7 +17,6 @@ fn unsupported_types_and_parameters_are_refused_as_unsupported() {
         r#"{"properties":{"a":{"type":"text","term_vector":"yes"}}}"#,
         r#"{"properties":{"a":{"type":"text","index_phrases":true}}}"#,
         r#"{"properties":{"a":{"type":"keyword","normalizer":"lower"}}}"#,
-        r#"{"properties":{"a":{"type":"keyword","copy_to":"b"}}}"#,
         r#"{"properties":{"a":{"type":"date","format":"basic_date"}}}"#,
         r#"{"properties":{"a":{"type":"date","locale":"fr"}}}"#,
         r#"{"properties":{"a":{"type":"long","skip_list":true}}}"#,

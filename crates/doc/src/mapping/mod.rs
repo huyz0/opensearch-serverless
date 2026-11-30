@@ -16,6 +16,7 @@
 //! A mapping this writer cannot index (a type or parameter it does not
 //! support) is refused with [`MappingError::unsupported`].
 
+mod copy_to;
 mod date_text;
 mod dates;
 mod error;

@@ -6,6 +6,7 @@
 //! The document is pulled token by token from its bytes; nothing but the
 //! values and the update is built from it.
 
+mod copy;
 mod dynamic;
 pub mod geo;
 mod lookup;

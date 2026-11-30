@@ -255,17 +255,6 @@ impl<'m, 'a> Parser<'m, 'a> {
         Ok(())
     }
 
-    /// The scope's full path with the `added` segments `dynamic_parent`
-    /// pushed taken off: `mapper.fullPath()` of the object being read.
-    fn full_before(&self, scope: Scope<'_>, added: usize) -> String {
-        if scope.root {
-            // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
-            return "_doc".to_owned();
-        }
-        let keep = self.path.len().saturating_sub(added);
-        self.path.get(..keep).unwrap_or_default().join(".")
-    }
-
     /// `parseObjectOrField` for a mapper found in the mapping.
     fn object_or_field(
         &mut self,
@@ -316,6 +305,20 @@ impl<'m, 'a> Parser<'m, 'a> {
         full: &str,
         tok: Tok,
     ) -> Result<(), MappingError> {
+        if leaf.copy_to().is_empty() {
+            self.index_field(leaf, full, tok)
+        } else {
+            self.parse_copying(leaf, full, tok)
+        }
+    }
+
+    /// `parse_field` without the `copy_to`.
+    pub(super) fn index_field(
+        &mut self,
+        leaf: &Leaf,
+        full: &str,
+        tok: Tok,
+    ) -> Result<(), MappingError> {
         if leaf.ty() == FieldType::Knn {
             return self.vector_value(leaf, full, tok);
         }
@@ -356,7 +359,7 @@ impl<'m, 'a> Parser<'m, 'a> {
         for (name, sub) in leaf.multi_fields() {
             // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
             let sub_full = format!("{full}.{name}");
-            self.parse_field(sub, &sub_full, tok.clone())?;
+            self.index_field(sub, &sub_full, tok.clone())?;
         }
         Ok(())
     }

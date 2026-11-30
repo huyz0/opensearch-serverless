@@ -131,13 +131,12 @@ fn list_recorded_by_id(fixture: &mut Fixture) {
 }
 
 /// The steps of those indices the node does not serve yet: the grid
-/// aggregations, `stored_fields` on a stored `geo_point`, `copy_to`, a
+/// aggregations, `stored_fields` on a stored `geo_point`, a
 /// mapping read of several indices named together, and `inner_hits` `fields`
 /// and a `_geo_distance` sort under a nested object.
-const NOT_REPLAYED_OPTIONS: [&str; 7] = [
+const NOT_REPLAYED_OPTIONS: [&str; 6] = [
     "geohash_grid",
     "stored_fields",
-    "copy_to",
     "get the created mappings",
     "path: nested fields",
     "path: nested sort",

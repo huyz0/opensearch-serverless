@@ -45,3 +45,5 @@ src/lucene/numbers.rs	new		field numbering and vector routing split out of lucen
 src/mapping/templates.rs	port	server/src/main/java/org/opensearch/index/mapper/DynamicTemplate.java@3.10.0	dynamic_templates: matching a field by name, path and kind of value, building its mapping, writing it back
 src/mapping/root_options.rs	new		the root options that are not fields (_routing, the detections, dynamic_templates), split out of mapping/mod.rs
 src/document/nested.rs	new		nested_object, split out of document/walk.rs
+src/mapping/copy_to.rs	port	server/src/main/java/org/opensearch/index/mapper/FieldMapper.java@3.10.0	CopyTo: the copy_to parameter, read as a string or list and written as a list
+src/document/copy.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@3.10.0	parseCopyFields: a value indexed again in the fields copy_to names

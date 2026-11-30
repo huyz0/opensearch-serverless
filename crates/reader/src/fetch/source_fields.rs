@@ -212,7 +212,9 @@ fn source_type(
         // ALLOC: error path; one message.
         return Err(refuse(&format!("[{option}]")));
     }
-    if mapping.is_copy_target(name) {
+    // A geo point's fetcher reads only its own source path: the recorded
+    // answer lists a `copy_to` target's own values, not the copied ones.
+    if mapping.is_copy_target(name) && !matches!(field.ty, FieldType::GeoPoint) {
         return Err(refuse("a [copy_to] into it"));
     }
     Ok(ty)

@@ -63,6 +63,17 @@ impl<'m> Parser<'m, '_> {
         }
     }
 
+    /// The scope's full path with the `added` segments `dynamic_parent`
+    /// pushed taken off: `mapper.fullPath()` of the object being read.
+    pub(super) fn full_before(&self, scope: Scope<'_>, added: usize) -> String {
+        if scope.root {
+            // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
+            return "_doc".to_owned();
+        }
+        let keep = self.path.len().saturating_sub(added);
+        self.path.get(..keep).unwrap_or_default().join(".")
+    }
+
     /// The full name of the field `name` a document adds at the current path.
     fn dynamic_full(&self, name: &str) -> String {
         if self.path.is_empty() {
