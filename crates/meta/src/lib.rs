@@ -51,6 +51,7 @@ mod descriptors;
 mod doc_cache;
 mod doc_set;
 mod error;
+pub mod ip2geo;
 mod lifecycle;
 mod listing;
 mod monitors;
