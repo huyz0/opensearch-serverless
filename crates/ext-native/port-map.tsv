@@ -2,3 +2,6 @@ rust_path	kind	java_source	note
 src/lib.rs	new		the loader of native plugin libraries
 src/trust.rs	new		whether a library's bytes are on the policy's SHA-256 allow-list
 src/private.rs	new		the private verified copy that is loaded
+src/bridge.rs	new		how a library call reaches the host it was given: a scoped thread and a channel
+src/hostfns.rs	new		the functions of the host table a library calls, every pointer and length checked
+src/library.rs	new		a loaded library: its exports, its manifest and one serialised call

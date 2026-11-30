@@ -2,5 +2,8 @@
 //! section 1a): the trust decision comes first, then a private copy of
 //! exactly the bytes that were judged, and only that copy is loaded.
 
+pub mod bridge;
+pub mod hostfns;
+pub mod library;
 pub mod private;
 pub mod trust;

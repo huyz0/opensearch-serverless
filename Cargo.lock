@@ -1916,6 +1916,7 @@ version = "0.1.0"
 name = "oss-ext-native"
 version = "0.1.0"
 dependencies = [
+ "libloading",
  "oss-ext",
  "sha2 0.11.1",
 ]
@@ -2038,6 +2039,13 @@ dependencies = [
  "ureq",
  "wat",
  "webpki-roots",
+]
+
+[[package]]
+name = "oss-plugin-echo"
+version = "0.1.0"
+dependencies = [
+ "oss-ext",
 ]
 
 [[package]]

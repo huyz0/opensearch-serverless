@@ -29,6 +29,7 @@ members = [
     "crates/ext",
     "crates/ext-wasm",
     "crates/ext-native",
+    "plugins/echo",
 ]
 
 [workspace.package]
