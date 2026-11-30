@@ -18,6 +18,7 @@ mod outbound;
 mod predict;
 mod routes;
 mod search;
+mod stats;
 mod tasks;
 mod tools;
 mod url_register;
@@ -60,6 +61,7 @@ pub struct MlService {
     node_id: String,
     tasks: tasks::Tasks,
     cache: predict::Cache,
+    stats: stats::Stats,
     cache_ttl: std::time::Duration,
     outbound: outbound::Outbound,
     local: Option<local::Local>,
@@ -184,6 +186,7 @@ impl MlService {
             node_id: String::from("node"),
             tasks: tasks::Tasks::default(),
             cache: predict::Cache::default(),
+            stats: stats::Stats::default(),
             cache_ttl: predict::CACHE_TTL,
             local: None,
             outbound: outbound::Outbound::new(
