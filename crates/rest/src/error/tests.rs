@@ -167,3 +167,22 @@ fn io_errors_close_the_connection() {
         Some("json_parse_exception")
     );
 }
+
+#[test]
+fn an_exception_with_its_own_root_reports_itself_as_the_root_cause() {
+    let e = RestError::exception(
+        404,
+        Exception::new("outer", "o")
+            .caused_by(Exception::new("inner", "i"))
+            .with_own_root(),
+    );
+    let want = serde_json::json!({
+        "error": {
+            "root_cause": [{"type": "outer", "reason": "o"}],
+            "type": "outer", "reason": "o",
+            "caused_by": {"type": "inner", "reason": "i"}
+        },
+        "status": 404
+    });
+    assert_eq!(body(&e), want);
+}

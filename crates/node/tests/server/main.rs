@@ -15,6 +15,13 @@ mod ad_routes;
 mod ad_run;
 mod ad_stock;
 mod ad_top;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod alerting_actions;
+mod alerting_execute;
+mod alerting_routes;
+mod alerting_run;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod alerting_stock;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod alias_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -93,12 +100,12 @@ mod knn_api;
 mod knn_models;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ltr_cache;
-#[cfg(all(feature = "reader", feature = "writer"))]
 mod ltr_routes;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ml_connectors;
+mod ml_local;
 mod ml_models;
 mod ml_predict;
 mod ml_routes;
@@ -133,6 +140,8 @@ mod read_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod read_forward;
 mod reindex_route;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod replication_remotes;
 mod reports_routes;
 mod restore_flags;
 mod restore_settings;
@@ -154,6 +163,7 @@ mod security_authz;
 mod security_builtin;
 mod security_config_api;
 mod security_hardening;
+mod security_jwt;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;
 mod security_patch;

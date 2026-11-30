@@ -18,6 +18,7 @@ members = [
     "crates/reader",
     "crates/writer",
     "crates/janitor",
+    "crates/replication",
     "crates/meta",
     "crates/cluster",
     "crates/transport",
@@ -51,6 +52,7 @@ oss-edge = { path = "crates/edge" }
 oss-testkit = { path = "crates/testkit" }
 oss-blob = { path = "crates/blob" }
 oss-format = { path = "crates/format" }
+oss-replication = { path = "crates/replication" }
 oss-meta = { path = "crates/meta" }
 oss-cluster = { path = "crates/cluster" }
 oss-transport = { path = "crates/transport" }
@@ -61,6 +63,8 @@ chunkjson = { path = "crates/chunkjson" }
 self_cell = "1"
 # Password hashes of internal users, as the security plugin stores them (bcrypt, `$2b$`).
 bcrypt = { version = "=0.17.1", default-features = false, features = ["std"] }
+# Signature checks of JSON Web Tokens (ADR 0090): already in the build through rustls.
+ring = "=0.17.14"
 oss-reader = { path = "crates/reader" }
 oss-writer = { path = "crates/writer" }
 oss-janitor = { path = "crates/janitor" }

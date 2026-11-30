@@ -22,6 +22,7 @@ mod parser_expr;
 mod parser_pred;
 mod plan;
 mod plan_query;
+mod ppl_parse;
 mod ppl_parser;
 mod result;
 
