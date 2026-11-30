@@ -26,7 +26,9 @@ mod plan;
 mod plan_query;
 mod ppl_parse;
 mod ppl_parser;
+mod ppl_window;
 mod result;
+mod window;
 
 pub use ast::{Agg, CmpOp, Dialect, Having, Item, Lit, Order, Pred, Relevance, Select, Statement};
 pub use error::Error;

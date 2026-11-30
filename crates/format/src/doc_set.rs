@@ -82,6 +82,12 @@ pub enum DocKind {
     LtrModels,
     /// The k-NN plugin's trained models, `knn/models/`.
     KnnModels,
+    /// The indices that name one k-NN model, one document each, `refs/`
+    /// under the model's own base (`knn/model-refs/<model>/`).
+    KnnModelRefs,
+    /// The tombstone of one k-NN model being deleted, `tombstone/` under
+    /// the model's own base.
+    KnnModelTombstone,
     /// Index state management policies, `ism/policies/`.
     IsmPolicies,
     /// ML Commons model groups, `ml/model_groups/`.
@@ -129,6 +135,8 @@ impl DocKind {
             Self::LtrFeatureSets => "featuresets/",
             Self::LtrModels => "models/",
             Self::KnnModels => "knn/models/",
+            Self::KnnModelRefs => "refs/",
+            Self::KnnModelTombstone => "tombstone/",
             Self::IsmPolicies => "ism/policies/",
             Self::MlModelGroups => "ml/model_groups/",
             Self::MlConnectors => "ml/connectors/",

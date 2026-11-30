@@ -214,3 +214,41 @@ fn a_writer_that_lost_the_marker_drops_its_model_and_leaves_the_newer_checkpoint
     };
     assert_eq!((last_fed_slot, node.as_str()), (190, "node-b"));
 }
+
+#[test]
+fn deleting_a_detector_tombstones_its_checkpoint_and_removes_the_chunks() {
+    let f = fixture();
+    let (run, _) = runner(&f, "node-a", 1);
+    run_to(&run, &f, 150, 155);
+    let Some(Marker::Live { chunks, .. }) = marker(&f) else {
+        panic!("a checkpoint");
+    };
+    let chunk =
+        oss_format::checkpoint_chunk_key("", "ad", "_default_", &f.id, chunks[0].nonce, 0).unwrap();
+    assert!(f.rig.store.head(&chunk).unwrap().is_some());
+    let gone = call(
+        &f.rig,
+        "DELETE",
+        &format!("{ROOT}/detectors/{}", f.id),
+        None,
+    );
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    assert_eq!(marker(&f), Some(Marker::Tombstone));
+    assert!(f.rig.store.head(&chunk).unwrap().is_none());
+    // A model still held by a node cannot bring the checkpoint back.
+    let late = run.run(&f.id, &f.detector, due(160)).unwrap();
+    assert!(matches!(
+        late,
+        Outcome::Scored { .. } | Outcome::Filling { .. }
+    ));
+    assert_eq!(marker(&f), Some(Marker::Tombstone));
+    assert_eq!(run.held(), 0, "the writer that lost drops its model");
+    // Deleting what is not there is still a 404 and writes nothing.
+    let again = call(
+        &f.rig,
+        "DELETE",
+        &format!("{ROOT}/detectors/{}", f.id),
+        None,
+    );
+    assert_eq!(again.status, 404);
+}

@@ -33,10 +33,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use oss_blob::BlobStore;
 use oss_format::DocKind;
-use oss_meta::{DocSet, MetaError};
+use oss_meta::{CheckpointStore, DocSet, MetaError};
 use oss_rest::{JSON, Request, Response, RestError};
 use serde_json::{Value, json};
 
+use self::run::{NAMESPACE, TENANT};
 use crate::route_util::{read_body, refuse};
 pub use routes::routes;
 
@@ -290,6 +291,14 @@ impl AdService {
             .map_err(|e| failed(&e))?
         {
             return Err(not_found(&id));
+        }
+        // The checkpoint is tombstoned so a late write cannot bring it back,
+        // and its chunks go. A failure leaves storage behind and nothing
+        // else: no run reads a checkpoint of a detector that is gone.
+        if let Ok(checkpoints) =
+            CheckpointStore::new(Arc::clone(&self.store), &self.base, NAMESPACE)
+        {
+            let _ = checkpoints.delete(TENANT, &id);
         }
         let body = json!({
             "_index": INDEX, "_id": id, "_version": 1, "result": "deleted",
