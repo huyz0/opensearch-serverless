@@ -2,19 +2,24 @@
 use super::super::tests::{FS, lookup, with};
 use super::super::*;
 
-// AC-2
+// AC-1
 #[test]
-fn node_packs_are_off_by_default_and_on_with_the_documented_sizes() {
-    let off = NodeConfig::from_lookup(lookup(FS)).expect("valid");
+fn node_packs_are_on_by_default_and_off_when_asked() {
+    let default = NodeConfig::from_lookup(lookup(FS)).expect("valid");
+    assert_eq!(
+        default.node_packs,
+        Some(crate::writer::PackConfig::default())
+    );
+    let off =
+        NodeConfig::from_lookup(lookup(&with(&[("OSS_NODE_PACKS", "false")]))).expect("valid");
     assert_eq!(off.node_packs, None);
     let sized = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_NODE_PACKS", "false"),
         ("OSS_NODE_PACK_MAX_BLOB_BYTES", "1024"),
         ("OSS_NODE_PACK_LINGER_MS", "7"),
     ])))
     .expect("valid");
     assert_eq!(sized.node_packs, None, "the sizes alone change nothing");
-    let on = NodeConfig::from_lookup(lookup(&with(&[("OSS_NODE_PACKS", "true")]))).expect("valid");
-    assert_eq!(on.node_packs, Some(crate::writer::PackConfig::default()));
 }
 
 // AC-2
@@ -59,19 +64,19 @@ fn the_switch_reaches_the_node_configuration() {
     assert!(node.node_packs.is_some());
 }
 
-// AC-10: OSS_NODE_PACK_COLLECT is read, off by default, and only matters
-// with packs on.
+// AC-1, AC-2: a node that packs also collects, unless told not to; collection
+// alone, with packs off, changes nothing.
 #[test]
-fn collection_is_off_by_default_and_read_with_packs_on() {
-    let on = NodeConfig::from_lookup(lookup(&with(&[("OSS_NODE_PACKS", "true")]))).expect("valid");
-    assert!(!on.node_packs.expect("packs").collect);
-    let collecting = NodeConfig::from_lookup(lookup(&with(&[
-        ("OSS_NODE_PACKS", "true"),
+fn collection_is_on_with_packs_and_can_be_turned_off() {
+    let default = NodeConfig::from_lookup(lookup(FS)).expect("valid");
+    assert!(default.node_packs.expect("packs").collect);
+    let packing = NodeConfig::from_lookup(lookup(&with(&[("OSS_NODE_PACK_COLLECT", "false")])))
+        .expect("valid");
+    assert!(!packing.node_packs.expect("packs").collect);
+    let alone = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_NODE_PACKS", "false"),
         ("OSS_NODE_PACK_COLLECT", "true"),
     ])))
     .expect("valid");
-    assert!(collecting.node_packs.expect("packs").collect);
-    let alone = NodeConfig::from_lookup(lookup(&with(&[("OSS_NODE_PACK_COLLECT", "true")])))
-        .expect("valid");
     assert_eq!(alone.node_packs, None, "collection alone changes nothing");
 }

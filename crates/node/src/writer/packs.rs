@@ -14,11 +14,11 @@ use oss_writer::publish::PackPlacement;
 const MAX_PACK_BYTES: u64 = 64 << 20;
 
 /// `serverless.segments.node_pack.enabled`: small segment blobs go into
-/// packs shared by the node's shards. Default `false`: no collector exists
-/// yet, so a pack is never deleted.
+/// packs shared by the node's shards. Default `true`: the collector deletes
+/// the packs nothing references.
 pub const ENABLED: BoolSetting = BoolSetting::new(
     "serverless.segments.node_pack.enabled",
-    false,
+    true,
     Scope::Node,
     "A publish's small segment blobs join one pack shared by every shard the node publishes \
      within the linger: one PUT instead of one per segment. Every lone publish waits the linger.",
@@ -98,7 +98,7 @@ impl Default for PackConfig {
             max_blob_bytes: 8 << 20,
             linger: Duration::from_millis(50),
             publish_threads: 8,
-            collect: false,
+            collect: true,
         }
     }
 }
@@ -175,8 +175,8 @@ mod tests {
 
     // AC-1
     #[test]
-    fn the_settings_default_off_with_the_documented_sizes_and_bounds() {
-        assert!(!ENABLED.default());
+    fn the_settings_default_on_with_the_documented_sizes_and_bounds() {
+        assert!(ENABLED.default());
         assert_eq!(MAX_BLOB_BYTES.default(), 8 << 20);
         assert_eq!(LINGER_MILLIS.default(), 50);
         assert_eq!(PackConfig::default().max_blob_bytes, 8 << 20);

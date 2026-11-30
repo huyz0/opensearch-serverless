@@ -8,4 +8,4 @@ Emulator behind the in-process S3 front end, so request counts are exact. No lat
 - AC-4: `a_shard_never_has_two_publishes_in_flight` in crates/node/src/writer/gate.rs
 - AC-5: `a_failing_shard_is_reported_and_the_others_are_published` in crates/node/tests/roles/writer_packs.rs
 - AC-6: `a_failing_shard_is_reported_and_the_others_are_published` in crates/node/tests/roles/writer_packs.rs (the counts and the failure text are those of the serial pass)
-- AC-7: `the_settings_default_off_with_the_documented_sizes_and_bounds` in crates/node/src/writer/packs.rs; `a_pack_size_outside_its_bounds_is_refused` in crates/node/src/boot/config/pack_tests.rs
+- AC-7: `the_settings_default_on_with_the_documented_sizes_and_bounds` in crates/node/src/writer/packs.rs; `a_pack_size_outside_its_bounds_is_refused` in crates/node/src/boot/config/pack_tests.rs
