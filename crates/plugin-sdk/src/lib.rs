@@ -5,9 +5,11 @@
 //! Every export is wrapped in `catch_unwind`, so a panic in the plugin
 //! answers the module-failure status and never unwinds into the host.
 
+mod allocator;
 mod export;
 mod host;
 
+pub use allocator::HostAllocator;
 pub use export::{Failure, Plugin};
 pub use host::Host;
 pub use oss_ext::Status;
@@ -16,6 +18,7 @@ pub use oss_ext::host::HostError;
 /// What the generated exports call. Not for plugin code.
 #[doc(hidden)]
 pub mod private {
+    pub use crate::allocator::install as install_allocator;
     pub use crate::export::{abi, call, init, manifest, shutdown};
     pub use oss_ext::c_abi::{OssBuf, OssHost, OssSlice};
 }

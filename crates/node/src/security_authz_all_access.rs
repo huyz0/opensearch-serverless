@@ -62,6 +62,8 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_pit/{id}",
     "/_serverless/usage",
     "/_prometheus/metrics",
+    "/_plugins/_geospatial/geojson/_upload",
+    "/_plugins/_geospatial/_stats",
     "/_plugins/_alerting/monitors",
     "/_plugins/_alerting/monitors/_search",
     "/_plugins/_alerting/monitors/_execute",

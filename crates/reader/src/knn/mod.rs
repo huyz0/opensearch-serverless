@@ -27,6 +27,7 @@ use model::{check_model_method, check_model_query, model_field};
 
 pub mod explain;
 mod model;
+pub mod models;
 mod nested;
 pub mod sample;
 pub mod stats;

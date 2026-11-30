@@ -271,6 +271,7 @@ pub fn search_with<S: BlobStore + 'static>(
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
 ) -> Result<Hits, ShardError> {
     let meta = &shard.meta;
+    crate::knn::models::ensure(&meta.mapping).map_err(ShardError::engine)?;
     let mut cx = QueryContext {
         mapping: &meta.mapping,
         analyzer,
@@ -402,7 +403,8 @@ pub fn search_with<S: BlobStore + 'static>(
     // count and says it ended early (a pipeline aggregation alone counts), but only
     // when the query can be counted from the index: no query or a `term`, and no
     // nested mapping, which would wrap the query in a non-nested filter. A shard
-    // with no segment never starts collecting.
+    // with no segment never starts collecting, and one with a `geohex_grid` anywhere
+    // is not answered that way.
     let countable = match &source.query {
         None | Some(crate::dsl::Query::MatchAll { .. }) => !meta.mapping.has_nested(),
         Some(crate::dsl::Query::Term { .. }) => true,
@@ -413,6 +415,7 @@ pub fn search_with<S: BlobStore + 'static>(
         && source.post_filter.is_none()
         && source.min_score.is_none()
         && countable
+        && !crate::aggs::bucket::geo_cell_hex::in_tree(&source.aggs)
         && !segments.is_empty())
     .then_some(true);
     let mut hits = Hits {

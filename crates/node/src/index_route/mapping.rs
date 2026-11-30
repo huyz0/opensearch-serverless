@@ -211,11 +211,12 @@ impl IndexService {
         &self,
         text: &str,
         pins: &[(Pin, ResolvedLimits)],
-    ) -> Result<String, RestError> {
+    ) -> Result<(String, Vec<String>), RestError> {
         // `index.knn` cannot be given at create yet, so the node setting stands for it.
         let options = ParseOptions {
             knn: self.knn.then_some(true),
-            knn_models: false,
+            // A model field is accepted only where its references are kept.
+            knn_models: self.knn && self.model_refs.is_some(),
             nested: self.nested,
             geo: self.geo,
         };
@@ -243,7 +244,7 @@ impl IndexService {
                 format!("analyzer [{name}] has not been configured in mappings"),
             ));
         }
-        Ok(parsed.to_json())
+        Ok((parsed.to_json(), parsed.model_ids()))
     }
 }
 

@@ -382,6 +382,7 @@ pub(crate) fn mount(
     router: Router,
     store: &Arc<dyn oss_blob::BlobStore>,
     config: &crate::assemble::Config,
+    cache: Option<&Arc<crate::knn_model_cache::ModelCache>>,
 ) -> Result<Router, crate::assemble::AssembleError> {
     use crate::assemble::AssembleError;
     if !config.knn {
@@ -394,10 +395,13 @@ pub(crate) fn mount(
         &config.base,
         config.pit_buffer_bytes,
     ));
-    let models = Arc::new(
-        KnnModelService::new(store, &config.base, config.pit_buffer_bytes)
-            .with_refs(refs, descriptors),
-    );
+    let mut service = KnnModelService::new(store, &config.base, config.pit_buffer_bytes)
+        .with_refs(refs, descriptors);
+    if let Some(cache) = cache {
+        let cache = Arc::clone(cache);
+        service = service.with_delete_hook(Arc::new(move |id| cache.forget(id)));
+    }
+    let models = Arc::new(service);
     crate::knn_model_route::routes(router, &models).map_err(AssembleError::Route)
 }
 

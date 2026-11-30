@@ -51,7 +51,10 @@ impl ShardSlot {
         key: ShardKey,
         term: i64,
         mapping: Arc<Mapping>,
-        modules: Option<&dyn super::takeover::PinnedModules>,
+        (modules, models): (
+            Option<&dyn super::takeover::PinnedModules>,
+            Option<Arc<dyn oss_doc::lucene::ModelLookup>>,
+        ),
         clock: fn() -> u64,
         merging: Option<(
             oss_writer::index::MergeSettings,
@@ -65,6 +68,9 @@ impl ShardSlot {
             let (w, derived) = oss_writer::index::knn::open_writer(dir, &mapping)?;
             Shard::new(dir, w, mapping, term, Box::new(clock)).map(|s| {
                 let mut s = s.with_derived_source(derived);
+                if let Some(models) = models {
+                    s = s.with_models(models);
+                }
                 if let Some((settings, gate)) = merging {
                     s = s.with_merging(settings, gate);
                 }

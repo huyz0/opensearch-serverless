@@ -301,8 +301,15 @@ pub fn assemble(
     let router = refresh_route::routes(router, Arc::new(RefreshService::new(Arc::clone(&role))))
         .map_err(AssembleError::Route)?;
     let router = pit_route::routes(router, pit).map_err(AssembleError::Route)?;
-    let (router, _sec) =
-        crate::admin_assemble::register(router, &store, config, budget, &script_source)?;
+    let knn_models = crate::knn_model_cache::wire(config, &store, budget, &role);
+    let (router, _sec) = crate::admin_assemble::register(
+        router,
+        &store,
+        config,
+        budget,
+        &script_source,
+        knn_models.as_ref(),
+    )?;
     let router = crate::admin_assemble::ad_routes(router, config, &store, &search)?;
     let router = crate::knn_train_route::mount_training(
         router,
@@ -344,6 +351,13 @@ pub fn assemble(
             notifier.clone(),
         ));
         let router = stream_routes(router, config, &store, &clock, &indices, &deletes, &search)?;
+        let uploads = Arc::new(crate::geojson_upload::GeoUpload::new(
+            Arc::clone(&bulk),
+            Arc::clone(&indices),
+            &config.node_id,
+        ));
+        let router =
+            crate::geojson_upload::routes(router, uploads).map_err(AssembleError::Route)?;
         let router = index_route::routes(router, indices).map_err(AssembleError::Route)?;
         let router = index_delete::routes(router, deletes).map_err(AssembleError::Route)?;
         let tasks = Arc::new(crate::by_query::Tasks::new(
