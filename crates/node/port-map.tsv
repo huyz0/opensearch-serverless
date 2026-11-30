@@ -487,3 +487,5 @@ src/knn_model_resident_tests.rs	new		tests of knn_model_resident.rs
 src/knn_model_blob.rs	new		reads a created k-NN model's blob from its document or its object (ADR 0087)
 src/knn_model_blob_tests.rs	new		tests of knn_model_blob.rs
 src/plugins/native_load.rs	new		the native libraries a policy names: read once, judged by hash, loaded from a private copy
+src/knn_model_cache.rs	new		the node's resident k-NN models, charged to the knn_models pool (ADR 0087 decision 3)
+src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs
