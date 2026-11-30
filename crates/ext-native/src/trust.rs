@@ -1,5 +1,6 @@
 //! Whether a library's bytes are trusted: its SHA-256 is on the policy's
-//! allow-list. Nothing of the library has run when this is asked.
+//! allow-list, or an Ed25519 key the policy names signed its hash for its id.
+//! Nothing of the library has run when this is asked.
 
 use std::fmt;
 
@@ -16,6 +17,9 @@ pub enum TrustError {
     /// The SHA-256 is not on the allow-list; it is given so an operator can
     /// add it.
     NotAllowed(String),
+    /// The signature is not the named key's over this library for this id, or
+    /// the key or signature is not well formed.
+    BadSignature,
 }
 
 impl fmt::Display for TrustError {
@@ -23,6 +27,9 @@ impl fmt::Display for TrustError {
         match self {
             Self::TooLarge => write!(f, "library larger than {MAX_LIBRARY_BYTES} bytes"),
             Self::NotAllowed(hash) => write!(f, "library sha256 {hash} is not on the allow-list"),
+            Self::BadSignature => {
+                write!(f, "library is not signed by the policy's key for this id")
+            }
         }
     }
 }
@@ -112,4 +119,48 @@ pub fn verified_hash_within(
     } else {
         Err(TrustError::NotAllowed(hash))
     }
+}
+
+/// The bytes of a lowercase hex string of exactly `len` bytes.
+fn unhex(text: &str, len: usize) -> Option<Vec<u8>> {
+    if text.len() != len.saturating_mul(2) {
+        return None;
+    }
+    // ALLOC: `len` bytes, 32 or 64.
+    let mut out = Vec::with_capacity(len);
+    for pair in text.as_bytes().chunks(2) {
+        let hi = char::from(pair[0]).to_digit(16)?;
+        let lo = char::from(pair[1]).to_digit(16)?;
+        out.push(u8::try_from(hi.saturating_mul(16).saturating_add(lo)).ok()?);
+    }
+    Some(out)
+}
+
+/// The hash of `bytes` when `signature_hex` is `public_key_hex`'s Ed25519
+/// signature over `oss-plugin-v1`, the plugin `id` and that hash, each
+/// separated by a zero byte. The id is signed so a library signed for one
+/// plugin is not another's.
+///
+/// # Errors
+///
+/// [`TrustError`]: too large, or the key or signature is malformed or does not
+/// verify.
+pub fn verified_signature(
+    bytes: &[u8],
+    id: &str,
+    public_key_hex: &str,
+    signature_hex: &str,
+) -> Result<String, TrustError> {
+    if bytes.len() > MAX_LIBRARY_BYTES {
+        return Err(TrustError::TooLarge);
+    }
+    let (Some(key), Some(sig)) = (unhex(public_key_hex, 32), unhex(signature_hex, 64)) else {
+        return Err(TrustError::BadSignature);
+    };
+    let hash = hash_hex(bytes);
+    let message = format!("oss-plugin-v1\0{id}\0{hash}"); // ALLOC: one short message per load.
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(message.as_bytes(), &sig)
+        .map_err(|_| TrustError::BadSignature)?;
+    Ok(hash)
 }

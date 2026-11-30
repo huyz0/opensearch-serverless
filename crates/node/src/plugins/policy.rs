@@ -48,6 +48,12 @@ pub struct Entry {
     /// For a native plugin loaded from a shared library, the path of the file
     /// (its `sha256` is the allow-list); none for a linked-in one.
     pub library: Option<String>,
+    /// For a signed native library, the Ed25519 public key (64 lowercase hex
+    /// digits) whose signature trusts it instead of a `sha256`.
+    pub signer: Option<String>,
+    /// For a signed native library, the signature (128 lowercase hex digits)
+    /// over its id and hash.
+    pub signature: Option<String>,
 }
 
 /// The parsed policy.
@@ -103,6 +109,55 @@ fn strings(v: Option<&Value>, at: &str) -> Result<Vec<String>, PolicyError> {
         .collect()
 }
 
+/// `len` bytes of lowercase hex at `key`, when it is given.
+fn hex_key(
+    obj: &serde_json::Map<String, Value>,
+    at: &str,
+    key: &str,
+    len: usize,
+) -> Result<Option<String>, PolicyError> {
+    let Some(v) = obj.get(key) else {
+        return Ok(None);
+    };
+    v.as_str()
+        .filter(|h| {
+            h.len() == len.saturating_mul(2)
+                && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+        .map(|h| Some(h.to_owned()))
+        .ok_or_else(|| {
+            PolicyError::at(
+                &format!("{at}.{key}"),
+                "not lowercase hex of the right length",
+            )
+        })
+}
+
+/// The `signer` and `signature` of a native entry: both or neither, and not
+/// next to a `sha256`.
+fn signing(
+    obj: &serde_json::Map<String, Value>,
+    at: &str,
+    tier: PolicyTier,
+    hashed: bool,
+) -> Result<(Option<String>, Option<String>), PolicyError> {
+    let signer = hex_key(obj, at, "signer", 32)?;
+    let signature = hex_key(obj, at, "signature", 64)?;
+    if signer.is_none() != signature.is_none() {
+        return Err(PolicyError::at(
+            at,
+            "a signer and a signature come together",
+        ));
+    }
+    if signer.is_some() && (tier != PolicyTier::Native || hashed) {
+        return Err(PolicyError::at(
+            at,
+            "only a native library is signed, and not also pinned by a sha256",
+        ));
+    }
+    Ok((signer, signature))
+}
+
 fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
     let obj = v
         .as_object()
@@ -111,7 +166,16 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
         obj,
         at,
         &[
-            "id", "tier", "name", "grants", "claim", "actions", "sha256", "library",
+            "id",
+            "tier",
+            "name",
+            "grants",
+            "claim",
+            "actions",
+            "sha256",
+            "library",
+            "signer",
+            "signature",
         ],
     )?;
     let id = obj
@@ -192,6 +256,7 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
             Some(hash.to_owned())
         }
     };
+    let (signer, signature) = signing(obj, at, tier, sha256.is_some())?;
     let library = match obj.get("library") {
         None => None,
         Some(l) => {
@@ -205,10 +270,10 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
                     "only a native plugin is a library",
                 ));
             }
-            if sha256.is_none() {
+            if sha256.is_none() && signer.is_none() {
                 return Err(PolicyError::at(
                     &format!("{at}.sha256"),
-                    "a library is trusted by its sha256, which is missing",
+                    "a library is trusted by its sha256 or its signature, and neither is given",
                 ));
             }
             Some(path.to_owned())
@@ -223,6 +288,8 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
         actions,
         sha256,
         library,
+        signer,
+        signature,
     })
 }
 

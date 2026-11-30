@@ -169,3 +169,65 @@ fn a_library_file_is_read_whole_up_to_one_byte_past_the_ceiling() {
     assert!(read_library(&dir.join("missing.so")).is_err());
     let _ = fs::remove_dir_all(&dir);
 }
+
+mod signed {
+    use oss_ext_native::trust::{TrustError, hash_hex, verified_signature};
+    use ring::rand::SystemRandom;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn key() -> Ed25519KeyPair {
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+        Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap()
+    }
+
+    fn sign(k: &Ed25519KeyPair, id: &str, bytes: &[u8]) -> String {
+        let msg = format!("oss-plugin-v1\0{id}\0{}", hash_hex(bytes));
+        hex(k.sign(msg.as_bytes()).as_ref())
+    }
+
+    #[test]
+    fn a_library_signed_for_its_id_by_the_named_key_is_trusted() {
+        let k = key();
+        let public = hex(k.public_key().as_ref());
+        let sig = sign(&k, "ltr", b"library");
+        assert_eq!(
+            verified_signature(b"library", "ltr", &public, &sig),
+            Ok(hash_hex(b"library"))
+        );
+    }
+
+    #[test]
+    fn another_key_other_bytes_another_id_or_a_malformed_value_is_refused() {
+        let k = key();
+        let public = hex(k.public_key().as_ref());
+        let sig = sign(&k, "ltr", b"library");
+        let other_public = hex(key().public_key().as_ref());
+        for (bytes, id, pk, s) in [
+            (&b"library"[..], "ltr", other_public.as_str(), sig.as_str()),
+            (b"changed", "ltr", public.as_str(), sig.as_str()),
+            (b"library", "other", public.as_str(), sig.as_str()),
+            (b"library", "ltr", "zz", sig.as_str()),
+            (b"library", "ltr", public.as_str(), "00"),
+            (b"library", "ltr", &public[..62], sig.as_str()),
+        ] {
+            assert_eq!(
+                verified_signature(bytes, id, pk, s),
+                Err(TrustError::BadSignature),
+                "{id} {pk} {s}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_library_over_the_ceiling_is_refused_before_it_is_hashed() {
+        let big = vec![0u8; oss_ext_native::trust::MAX_LIBRARY_BYTES + 1];
+        assert_eq!(
+            verified_signature(&big, "ltr", "", ""),
+            Err(TrustError::TooLarge)
+        );
+    }
+}
