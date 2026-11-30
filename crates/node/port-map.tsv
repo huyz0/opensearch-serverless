@@ -494,3 +494,4 @@ src/index_route/ensure.rs	new		creates a geo_point index when none has the name
 src/knn_model_cache.rs	new		the node's resident k-NN models, charged to the knn_models pool (ADR 0087 decision 3)
 src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs
 src/index_route/model_refs.rs	new		which k-NN models a created index names, recorded before its descriptor is written
+src/ad_route/run/flush.rs	new		the checkpoints written when a node stops, for the models fed since their last; no Java counterpart (anomaly-detection ADR 0078)

@@ -21,6 +21,9 @@ const REFRESH_MS: i64 = 60_000;
 /// How often an owner writes a detector's checkpoint, 10 minutes.
 const CHECKPOINT_MS: i64 = 600_000;
 
+/// The most time a stop spends writing checkpoints.
+const FLUSH_BUDGET: Duration = Duration::from_secs(5);
+
 /// Starts the loop when anomaly detection is on; `None` otherwise, and when
 /// the loop cannot start.
 pub(super) fn run_detectors(
@@ -52,15 +55,26 @@ pub(super) fn run_detectors(
     )
     .ok()?;
     let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
-    Renewal::spawn_named("ad-detectors", EVERY, move || {
-        let live: Vec<String> = members
-            .current()
-            .iter()
-            .map(|lease| lease.node_id.clone())
-            .collect();
-        let refs: Vec<&str> = live.iter().map(String::as_str).collect();
-        // A failed tick is tried again at the next one.
-        let _ = scheduler.tick(clock.now_millis(), &refs);
-    })
+    let scheduler = Arc::new(scheduler);
+    let closing = Arc::clone(&scheduler);
+    Renewal::spawn_closing(
+        "ad-detectors",
+        EVERY,
+        move || {
+            let live: Vec<String> = members
+                .current()
+                .iter()
+                .map(|lease| lease.node_id.clone())
+                .collect();
+            let refs: Vec<&str> = live.iter().map(String::as_str).collect();
+            // A failed tick is tried again at the next one.
+            let _ = scheduler.tick(clock.now_millis(), &refs);
+        },
+        // A graceful stop writes the checkpoints of the models fed since
+        // their last one, within the time a stop can spare.
+        move || {
+            let _ = closing.runner().flush(FLUSH_BUDGET);
+        },
+    )
     .ok()
 }
