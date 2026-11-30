@@ -86,6 +86,8 @@ mod ingest_run;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ism_delete_action;
 mod ism_managed;
+#[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
+mod ism_node_actions;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ism_rig;
 #[cfg(all(feature = "reader", feature = "writer"))]

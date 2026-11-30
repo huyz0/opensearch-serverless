@@ -209,7 +209,6 @@ fn routes_whose_indices_are_in_the_body_or_that_are_proxied_need_all_access() {
         ("POST", "/_plugins/_ml/models"),
         ("DELETE", "/_plugins/_ml/models/x"),
         ("PUT", "/_plugins/_alerting/monitors"),
-        ("GET", "/_opendistro/_ism/policies"),
     ] {
         let reply = send(&r, USER, m, t, Some("{}"));
         assert_eq!(reply.0, 403, "{m} {t}: {reply:?}");

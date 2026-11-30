@@ -1,0 +1,1 @@
+source=compat-sql | head 2 | eventstats sum(age) as t | fields name, t

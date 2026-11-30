@@ -1,0 +1,1 @@
+source=compat-sql | sort age | trendline sma(2, age) as a2 | fields name, age, a2

@@ -23,12 +23,15 @@ pub struct NodeBackend {
 
 /// The only routes a background action calls.
 pub const LOCAL_ROUTES: &[(Method, &str)] = &[
-    (Method::Get, "/{index}/_settings"),
     (Method::Post, "/{index}/_rollover"),
     (Method::Put, "/_snapshot/{repo}/{name}"),
 ];
 
-const ROLLOVER_ALIAS: &str = "plugins.index_state_management.rollover_alias";
+/// The index settings that name the alias a rollover action rolls over.
+const ROLLOVER_ALIAS: [&str; 2] = [
+    "index.plugins.index_state_management.rollover_alias",
+    "index.opendistro.index_state_management.rollover_alias",
+];
 const JSON: &str = "application/json";
 
 impl NodeBackend {
@@ -77,21 +80,6 @@ impl NodeBackend {
     }
 }
 
-/// Finds a setting by its dotted name in a settings reply, flat or nested.
-fn setting<'a>(v: &'a Value, name: &str) -> Option<&'a str> {
-    match v {
-        Value::Object(m) => m
-            .get(name)
-            .and_then(Value::as_str)
-            .or_else(|| {
-                let (head, rest) = name.split_once('.')?;
-                setting(m.get(head)?, rest).or_else(|| m.values().find_map(|c| setting(c, name)))
-            })
-            .or_else(|| m.values().find_map(|c| setting(c, name))),
-        _ => None,
-    }
-}
-
 impl Backend for NodeBackend {
     fn set_read_only(&self, index: &str, on: bool) -> Result<(), String> {
         self.settings.set_write_block(index, on)
@@ -116,9 +104,18 @@ impl Backend for NodeBackend {
     }
 
     fn rollover(&self, index: &str) -> Result<(), String> {
-        let settings = self.call(Method::Get, &format!("/{index}/_settings"), b"")?;
-        let alias = setting(&settings, ROLLOVER_ALIAS)
-            .ok_or_else(|| format!("index [{index}] has no [{ROLLOVER_ALIAS}] setting"))?;
+        if self.local.get().is_none() {
+            return Err("the node's routes are not up yet".to_owned());
+        }
+        let mut alias = None;
+        for key in ROLLOVER_ALIAS {
+            alias = self.settings.index_setting(index, key)?;
+            if alias.is_some() {
+                break;
+            }
+        }
+        let alias = alias
+            .ok_or_else(|| format!("index [{index}] has no [{}] setting", ROLLOVER_ALIAS[0]))?;
         let done = self.call(Method::Post, &format!("/{alias}/_rollover"), b"{}")?;
         if done["rolled_over"] == true {
             Ok(())
@@ -165,19 +162,6 @@ fn delivered(channel: &str, sent: &Delivery) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_setting_is_found_flat_or_nested() {
-        let flat = json!({"logs":{"settings":{ROLLOVER_ALIAS:"a"}}});
-        let nested = json!({"logs":{"settings":{"index":{"plugins":{
-            "index_state_management":{"rollover_alias":"b"}}}}}});
-        assert_eq!(setting(&flat, ROLLOVER_ALIAS), Some("a"));
-        assert_eq!(setting(&nested, ROLLOVER_ALIAS), Some("b"));
-        assert_eq!(
-            setting(&json!({"logs":{"settings":{}}}), ROLLOVER_ALIAS),
-            None
-        );
-    }
 
     #[test]
     fn only_a_2xx_delivery_is_a_sent_notification() {

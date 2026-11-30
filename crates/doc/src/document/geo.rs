@@ -337,13 +337,17 @@ fn process(
 
 /// The points a stored `_source` value holds, read as the field mapper's
 /// `parseSourceValue` reads them: every form the indexer accepts, validated
-/// and not normalized.
+/// and, unless the field ignores malformed values, not normalized.
 ///
 /// # Errors
 ///
 /// The Java's refusal of a value that is no point.
-pub fn source_points(json: &Json, ignore_z: bool) -> Result<Vec<(f64, f64)>, MappingError> {
-    points("", json, ignore_z, false)
+pub fn source_points(
+    json: &Json,
+    ignore_z: bool,
+    ignore_malformed: bool,
+) -> Result<Vec<(f64, f64)>, MappingError> {
+    points("", json, ignore_z, ignore_malformed)
 }
 
 /// `PointParser.parse` of a whole value: every point it holds.
@@ -377,10 +381,10 @@ fn points(
 }
 
 /// `PointParser`'s own array branch: `[x, y]` or `[x, y, z]`, a fourth value
-/// refused as more than three dimensions.
+/// refused as no point.
 fn array_point_bounded(items: &[Json], ignore_z: bool) -> Result<(f64, f64), MappingError> {
     if items.len() > 3 {
-        return Err(parse_error("field type does not accept > 3 dimensions"));
+        return Err(parse_error("geo_point expected"));
     }
     array_point(items, ignore_z)
 }

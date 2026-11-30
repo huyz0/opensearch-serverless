@@ -46,6 +46,16 @@ const KEYS: &[(&str, Check)] = &[
     ("index.unassigned.node_left.delayed_timeout", Check::Time),
     ("index.search.idle.after", Check::Time),
     ("index.gc_deletes", Check::Time),
+    // The alias a rollover action of the index's policy rolls over: the stock
+    // plugin's name and its legacy one, stored and read by the runner.
+    (
+        "index.plugins.index_state_management.rollover_alias",
+        Check::Text,
+    ),
+    (
+        "index.opendistro.index_state_management.rollover_alias",
+        Check::Text,
+    ),
     ("index.queries.cache.enabled", Check::Bool),
     ("index.requests.cache.enable", Check::Bool),
     (
