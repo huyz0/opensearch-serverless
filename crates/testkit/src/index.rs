@@ -32,11 +32,13 @@ use lucene_index::segment_info::LuceneVersion;
 use lucene_store::{ByteBuffersDirectory, Directory};
 
 mod decimals;
+mod geo;
 mod nested;
 mod support;
 use support::{encode_id, json_string, register, sortable, term};
 
 pub use decimals::{SCALING_FACTOR, doc_double, doc_float, doc_half, doc_scaled, doc_scaled_long};
+pub use geo::doc_geo;
 pub use nested::{NESTED_CHILDREN, nested_deep_word, nested_number, nested_word};
 
 /// The mapping of `spec`'s index.
@@ -59,6 +61,7 @@ pub fn mapping(spec: &Spec) -> String {
             r#","v":{{"type":"knn_vector","dimension":{dim},"method":{{"name":"hnsw","engine":"lucene","space_type":"{space}"}}}}"#
         ));
     }
+    geo::mapping(spec, &mut out);
     decimals::mapping(spec, &mut out);
     nested::mapping(spec, &mut out);
     out.push_str("}}");
@@ -136,6 +139,8 @@ pub struct Spec {
     /// Whether documents hold a `double` field `d` and a `float` field `f`
     /// ([`doc_double`], [`doc_float`]).
     pub decimals: bool,
+    /// Whether documents hold a `geo_point` field `g` ([`doc_geo`]).
+    pub geo: bool,
 }
 
 impl Spec {
@@ -154,7 +159,14 @@ impl Spec {
             settings: "{}".to_owned(),
             nested: 0,
             decimals: false,
+            geo: false,
         }
+    }
+
+    /// Adds the `geo_point` field `g` ([`doc_geo`]).
+    pub fn with_geo(mut self) -> Self {
+        self.geo = true;
+        self
     }
 
     /// Adds the `double` field `d` and the `float` field `f`.
@@ -238,6 +250,7 @@ pub fn doc_source(spec: &Spec, i: usize) -> String {
         out.push_str(&format!(r#","x{x}":"{}""#, doc_words(i, x).join(" ")));
     }
     decimals::source(spec, i, &mut out);
+    geo::source(spec, i, &mut out);
     nested::source(spec, i, &mut out);
     out.push_str(&format!(
         r#","pad":"{}"}}"#,
@@ -312,6 +325,7 @@ fn document(spec: &Spec, i: usize) -> ExplicitDocument {
         },
     };
     decimals::fields(spec, i, &mut doc);
+    geo::fields(spec, i, &mut doc);
     for k in 0..spec.keywords {
         let value = doc_keyword(i, k);
         doc.fields.inverted.push(InvertedField {
@@ -398,6 +412,7 @@ pub fn lucene_files(spec: &Spec) -> Vec<(String, Vec<u8>)> {
             .expect("v");
         }
         nested::register(&mut w, spec);
+        geo::register(&mut w, spec);
         let mut start = nested::add_blocks(&mut w, spec);
         while start < spec.docs {
             let end = spec.docs.min(start + spec.docs_per_segment);

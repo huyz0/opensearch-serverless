@@ -479,3 +479,4 @@ src/security_ldap/filter.rs	new		LDAP search filters and the escaping of values
 src/security_setting/ldap.rs	new		the LDAP domain settings read from the variables
 src/knn_model_query.rs	new		the query, sort and _source choices of a k-NN model search, and the shape of a hit
 src/index_route/mapping_field.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetFieldMappingAction.java	GET /{index}/_mapping/field/{fields}: exact and comma-listed names, include_defaults for geo_point only; a wildcard name is refused
+tests/server/knn_models_train.rs	new		tests of the k-NN training routes over the model store
