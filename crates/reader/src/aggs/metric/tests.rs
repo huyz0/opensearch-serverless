@@ -122,8 +122,8 @@ fn malformed_aggregations_fail_as_opensearch_fails_them() {
             "the [geohash_grid] aggregation is not supported by this node yet",
         ),
         (
-            r#"{"aggs":{"a":{"min":{"field":"n"},"meta":{}}}}"#,
-            "an aggregation's [meta] is not supported by this node yet",
+            r#"{"aggs":{"a":{"terms":{"field":"k"},"aggs":{"b":{"max":{"field":"n"},"meta":{}}}}}}"#,
+            "a [meta] on the sub-aggregation [b] is not supported by this node yet",
         ),
         (
             r#"{"aggs":{"a":{"min":{"field":"n"},"aggs":{"b":{"max":{"field":"n"}}}}}}"#,

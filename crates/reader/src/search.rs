@@ -93,6 +93,8 @@ pub struct Hits {
     pub typed_keys: bool,
     /// The sibling pipeline aggregations to compute over the aggregations.
     pub pipelines: Vec<crate::aggs::pipeline::PipelineAgg>,
+    /// The `meta` of the top-level aggregations, as `(name, JSON text)`.
+    pub metas: Vec<(String, String)>,
     /// What of each hit's `_source` to write.
     pub source: SourceFilter,
     /// The fields each hit's `fields` object carries, in its order.
@@ -424,6 +426,8 @@ pub fn search_with<S: BlobStore + 'static>(
         typed_keys: source.typed_keys,
         // ALLOC: one entry a pipeline aggregation, bounded by the request's.
         pipelines: source.pipelines.clone(),
+        // ALLOC: one entry a `meta`, bounded by the request's.
+        metas: source.metas.clone(),
         source: source.source.clone(),
         // ALLOC: empty; resolved below when there are hits.
         fields: Vec::new(),

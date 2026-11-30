@@ -385,3 +385,6 @@ src/dsl/queries/knn/options.rs	new		the knn query's method_parameters and rescor
 src/knn/options_tests.rs	new		tests of knn method_parameters, rescore and expand_nested_docs over a real shard
 src/knn/explain.rs	new		the plugin's Approximate-NN explanation of a lone top-k knn over a Faiss l2 field, as the stock 3.10.0 node recorded it (fixtures/compat/knn-options)
 src/knn/engine_tests.rs	new		tests of the engine a knn_vector field names and the Faiss explanation
+src/aggs/metric/meta.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregation.java@3.10.0	the metadata map XContentParser.map() reads and doXContent writes first in the body
+src/aggs/metric/meta_tests.rs	new		tests of meta
+src/aggs/metric/parse_body.rs	port	server/src/main/java/org/opensearch/search/aggregations/support/ValuesSourceAggregationBuilder.java@3.10.0	declareFields for the plain metrics (split out of parse.rs)

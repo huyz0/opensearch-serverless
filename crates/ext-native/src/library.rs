@@ -1,6 +1,7 @@
 //! A loaded native library: the exports it must have, the manifest it wrote
 //! into a buffer the host owns, and one call into it. A library is never
-//! unloaded, and its calls are serialised.
+//! unloaded, and its calls are serialised unless its manifest says they may
+//! overlap.
 
 use std::ffi::c_void;
 use std::fmt;
@@ -13,11 +14,10 @@ use oss_ext::c_abi::{
     SYMBOL_MANIFEST,
 };
 use oss_ext::host::Host;
-use oss_ext::manifest::Manifest;
+use oss_ext::manifest::{Manifest, Threading};
 use oss_ext::native::NativeInstance;
 use oss_ext::{
-    ABI_VERSION, CallError, MAX_DESCRIPTOR_BYTES, MAX_IO_BYTES, Status, Tier, abi_accepted,
-    status_of,
+    ABI_VERSION, CallError, MAX_DESCRIPTOR_BYTES, MAX_IO_BYTES, Status, abi_accepted, status_of,
 };
 
 use crate::bridge;
@@ -74,7 +74,8 @@ pub struct LoadedLibrary {
     // The address of the plugin's instance, kept as a number so this type is
     // `Send` and `Sync` without an `unsafe impl`.
     instance: usize,
-    gate: Mutex<()>,
+    /// Held across a call when the manifest says `serial`.
+    gate: Option<Mutex<()>>,
     state: &'static HostState,
 }
 
@@ -143,7 +144,7 @@ impl LoadedLibrary {
         let manifest =
             Manifest::parse(&manifest_bytes).map_err(|e| LoadError::Manifest(format!("{e:?}")))?;
         manifest
-            .for_tier(Tier::Native)
+            .for_dynamic_library()
             .map_err(|e| LoadError::Manifest(e.to_string()))?;
         if manifest.id() != expect_id {
             return Err(LoadError::Manifest(format!(
@@ -179,7 +180,7 @@ impl LoadedLibrary {
             points,
             call,
             instance: instance as usize,
-            gate: Mutex::new(()),
+            gate: (manifest.threading() == Some(Threading::Serial)).then(|| Mutex::new(())),
             state,
         })
     }
@@ -247,8 +248,8 @@ impl NativeInstance for LoadedLibrary {
         let cap = max_out.min(MAX_IO_BYTES as usize);
         let _one = self
             .gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .as_ref()
+            .map(|g| g.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         bridge::run_with(host, || self.invoke(index, input, cap))
             .unwrap_or_else(|| Err(CallError::trap("the library panicked")))
     }

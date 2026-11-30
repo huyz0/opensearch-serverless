@@ -194,6 +194,11 @@ impl KnnModelService {
         }
     }
 
+    /// What a request holds for a marker.
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.buffer_bytes
+    }
+
     /// The key of the object holding model `id`'s blob written by `run`.
     fn blob_key(&self, id: &str, run: &str) -> String {
         // ALLOC: one key, the length of its parts.
@@ -219,6 +224,36 @@ impl KnnModelService {
                 &mut buf,
             )
             .map_err(|e| refuse(500, "knn_model_store_failure", e.to_string()))
+    }
+
+    /// Reads the object of model `id`'s `run`, which is `len` bytes.
+    pub(crate) fn get_blob(&self, id: &str, run: &str, len: usize) -> Result<Vec<u8>, RestError> {
+        // ALLOC: the blob, len bytes, reserved by the caller.
+        let mut out = Vec::with_capacity(len);
+        // ALLOC: one transfer buffer a read, buffer_bytes.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        self.store
+            .get(
+                &self.blob_key(id, run),
+                oss_blob::ByteRange::Full,
+                &mut buf,
+                &mut |chunk: &[u8]| {
+                    out.extend_from_slice(chunk);
+                    Ok(())
+                },
+            )
+            .map_err(|e| refuse(500, "knn_model_store_failure", e.to_string()))?;
+        Ok(out)
+    }
+
+    /// The stored model `id` as its document, without the staleness reading
+    /// of a request; the caller reserves the buffers it allocates.
+    pub(crate) fn model_doc(&self, id: &str) -> Result<Option<Value>, RestError> {
+        // ALLOC: one marker buffer, buffer_bytes.
+        let mut marker = vec![0u8; self.buffer_bytes];
+        // ALLOC: one document buffer, the kind's bound.
+        let mut doc = vec![0u8; DocKind::KnnModels.max_doc_bytes()];
+        self.stored(id, &mut marker, &mut doc)
     }
 
     /// Deletes the object of model `id`'s `run`; a failure leaves an orphan
