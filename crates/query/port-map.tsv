@@ -26,3 +26,5 @@ src/window.rs	port	ppl/ppl window commands (Trendline, StreamWindow, EventStats)
 src/ppl_window.rs	port	ppl/ppl window commands (parser)	trendline, streamstats and eventstats syntax
 src/ppl_grok.rs	port	ppl/ppl GrokExpression grok patterns	grok pieces rewritten to the named-group regex parse runs
 src/ppl_describe.rs	port	ppl/ppl DescribeIndexCommand	the index columns with PPL type names
+src/join.rs	port	ppl/ppl join and lookup (hash join)	two searches and an in-memory hash join over one page a side
+src/ppl_join.rs	port	ppl/ppl OpenSearchPPLParser.g4 join, lookup	the join and lookup commands

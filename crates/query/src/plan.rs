@@ -177,6 +177,9 @@ pub(crate) fn lookup<'a>(mapping: &'a Mapping, name: &str) -> Result<&'a Field, 
 ///
 /// A field the mapping lacks, or a construct with no search-body form.
 pub fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result<Plan, Error> {
+    if sel.join.is_some() {
+        return Err(Error::unsupported("a join is planned with plan_join"));
+    }
     match sel.dialect {
         Dialect::Sql => plan_sql(sel, mapping, size_limit),
         Dialect::Ppl => plan_sql(sel, mapping, size_limit)
@@ -194,19 +197,24 @@ fn ppl_names(mut p: Plan) -> Plan {
             None if c.name == "count(*)" => "count()".to_owned(),
             None => c.name.clone(),
         };
-        c.ty = match c.ty.as_str() {
-            "keyword" | "text" => "string",
-            "integer" => "int",
-            "long" => "bigint",
-            "short" => "smallint",
-            "byte" => "tinyint",
-            "object" | "nested" => "struct",
-            other => other,
-        }
-        .to_owned();
+        c.ty = ppl_type(&c.ty);
     }
     p.ppl = true;
     p
+}
+
+/// PPL's name for a mapping type.
+pub(crate) fn ppl_type(ty: &str) -> String {
+    match ty {
+        "keyword" | "text" => "string",
+        "integer" => "int",
+        "long" => "bigint",
+        "short" => "smallint",
+        "byte" => "tinyint",
+        "object" | "nested" => "struct",
+        other => other,
+    }
+    .to_owned()
 }
 
 /// `SELECT <constants>` with no `FROM`: one row, no search.

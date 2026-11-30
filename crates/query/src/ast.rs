@@ -161,6 +161,34 @@ pub struct Select {
     pub(crate) windows: Vec<Window>,
     /// The `head` that follows a window command: the rows kept, as `(offset, count)`.
     pub(crate) after: Option<(u64, u64)>,
+    /// A PPL `join` or `lookup` of a second index, computed in memory over one page a side.
+    pub(crate) join: Option<Box<Join>>,
+}
+
+/// Which side of a join a column comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Side {
+    Left,
+    Right,
+}
+
+/// A PPL `join` or `lookup`: the other index, the keys, and the columns kept.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Join {
+    /// The other index.
+    pub(crate) index: String,
+    /// `lookup`: the first matching row only, and a name on both sides takes the other side's value.
+    pub(crate) lookup: bool,
+    /// Keep the left rows that match nothing.
+    pub(crate) outer: bool,
+    /// The aliases of the two sides, as written (`left=l right=r`).
+    pub(crate) aliases: (String, String),
+    /// The key pairs, `(left field, right field)`.
+    pub(crate) on: Vec<(String, String)>,
+    /// The `fields` list: a name, with its side when it was written with an alias.
+    pub(crate) out: Option<Vec<(Option<Side>, String)>>,
+    /// The `head` that follows: the rows kept, as `(offset, count)`.
+    pub(crate) after: Option<(u64, u64)>,
 }
 
 /// What a window looks over.
@@ -192,6 +220,12 @@ impl Select {
     #[must_use]
     pub fn index_names(&self) -> &[String] {
         &self.from
+    }
+
+    /// The other index of a PPL `join` or `lookup`, when the statement has one.
+    #[must_use]
+    pub fn join_index(&self) -> Option<&str> {
+        self.join.as_deref().map(|j| j.index.as_str())
     }
 }
 
