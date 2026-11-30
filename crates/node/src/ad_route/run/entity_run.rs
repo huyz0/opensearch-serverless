@@ -6,8 +6,10 @@ use std::sync::PoisonError;
 
 use oss_anomaly::{Model, Workspace};
 use oss_ext::doc_sink::Doc;
+use oss_meta::Written;
 use serde_json::{Value, json};
 
+use super::checkpointing::pack;
 use super::{EntityHeld, MAX_HELD_MODELS, Outcome, RESULT_INDEX, RunError, Runner};
 use crate::ad_route::slots::window;
 use crate::ad_route::{preview, windows};
@@ -70,8 +72,23 @@ impl Runner {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(id)
             .filter(|_| unbroken);
-        let mut models: HashMap<String, (Model, Workspace)> =
-            previous.map(|h| h.models).unwrap_or_default();
+        let params = preview::params(detector, features.len()).map_err(RunError::Bad)?;
+        let mut checkpoint = previous.as_ref().map_or((0, 0), |h| h.checkpoint);
+        let mut models: HashMap<String, (Model, Workspace)> = match previous {
+            Some(h) => h.models,
+            // Taking the detector over: the models of its entities come from
+            // the checkpoint, the gap to this slot theirs to impute.
+            None => self.checkpoints.as_ref().map_or_else(HashMap::new, |c| {
+                let loaded = c.load_entities(id, &params);
+                checkpoint = (loaded.generation, 0);
+                loaded
+                    .models
+                    .into_iter()
+                    .take(MAX_HELD_MODELS.saturating_sub(self.models()))
+                    .map(|(k, m)| (k, (m, Workspace::new(&params))))
+                    .collect()
+            }),
+        };
         models.retain(|_, (m, _)| {
             let gap = m.params().max_gap;
             m.last_fed_slot()
@@ -90,9 +107,8 @@ impl Runner {
                     skipped = skipped.saturating_add(1);
                     continue;
                 }
-                let params = preview::params(detector, features.len()).map_err(RunError::Bad)?;
                 let workspace = Workspace::new(&params);
-                let model = Model::new(params).map_err(|e| RunError::Bad(e.to_string()))?;
+                let model = Model::new(params.clone()).map_err(|e| RunError::Bad(e.to_string()))?;
                 models.insert(key.clone(), (model, workspace));
             }
             let Some((model, workspace)) = models.get_mut(&key) else {
@@ -135,17 +151,32 @@ impl Runner {
             });
             scored = scored.saturating_add(1);
         }
-        self.entities
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                id.to_owned(),
-                EntityHeld {
-                    models,
-                    generation,
-                    slot,
-                },
-            );
+        let mut keep = true;
+        if let Some(c) = &self.checkpoints
+            && c.due(slot, checkpoint.1, period)
+        {
+            let chunks = pack(models.iter().map(|(k, (m, _))| (k.as_str(), m)));
+            match c.save_entities(id, &chunks, slot, checkpoint.0) {
+                Ok(Written::Applied(g)) => checkpoint = (g, slot),
+                // Another node wrote a newer one, or the store failed: the
+                // models are dropped and a later run loads what is there.
+                Ok(Written::Lost) | Err(_) => keep = false,
+            }
+        }
+        if keep {
+            self.entities
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(
+                    id.to_owned(),
+                    EntityHeld {
+                        models,
+                        generation,
+                        slot,
+                        checkpoint,
+                    },
+                );
+        }
         if !docs.is_empty() {
             let index = detector["result_index"].as_str().unwrap_or(RESULT_INDEX);
             let results = self.sink.index(index, &docs).map_err(RunError::Sink)?;
