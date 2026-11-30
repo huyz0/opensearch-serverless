@@ -103,6 +103,9 @@ pub(super) struct EntityHeld {
     pub(super) generation: u64,
     /// The slot of that claim.
     pub(super) slot: u64,
+    /// The checkpoint marker's generation this node loaded or wrote, and the
+    /// slot the last of its checkpoints was fed to.
+    pub(super) checkpoint: (u64, u64),
 }
 
 struct Held {

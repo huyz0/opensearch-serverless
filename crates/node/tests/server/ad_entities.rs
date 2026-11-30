@@ -103,6 +103,16 @@ impl Fixture {
     }
 
     fn runner(&self, feature: &str, hosts: usize) -> (Runner, Arc<Hosts>, Arc<Written>) {
+        self.runner_of(feature, hosts, None)
+    }
+
+    /// A runner of node `node` that writes checkpoints every slot.
+    fn runner_of(
+        &self,
+        feature: &str,
+        hosts: usize,
+        node: Option<&str>,
+    ) -> (Runner, Arc<Hosts>, Arc<Written>) {
         let search = Arc::new(Hosts {
             features: Mutex::new(vec![feature.to_owned()]),
             hosts: Mutex::new(hosts),
@@ -118,6 +128,12 @@ impl Fixture {
             TIMING,
         )
         .expect("a runner");
+        let run = match node {
+            Some(n) => run
+                .with_checkpoints(&store, "", n, PERIOD)
+                .expect("checkpoints"),
+            None => run,
+        };
         (run, search, sink)
     }
 }
@@ -208,4 +224,90 @@ fn an_entity_unseen_for_longer_than_the_models_gap_is_dropped() {
     assert_eq!(run.models(), 1);
     run.run(&id, &stored, due(3)).unwrap();
     assert_eq!(run.models(), 0, "unseen for 3 windows");
+}
+
+#[test]
+fn a_node_that_takes_over_restores_every_entitys_model() {
+    let f = Fixture {
+        rig: rig_with(None),
+    };
+    let (id, stored, feature) = f.detector("by-host");
+    let (owner, _, _) = f.runner_of(&feature, 2, Some("node-a"));
+    for slot in 0..SPIKE {
+        owner.run(&id, &stored, due(slot)).unwrap();
+    }
+    let (next, _, sink) = f.runner_of(&feature, 2, Some("node-b"));
+    let got = next.run(&id, &stored, due(SPIKE)).unwrap();
+    assert_eq!(
+        got,
+        Outcome::Entities {
+            slot: SPIKE,
+            scored: 2,
+            skipped: 0
+        }
+    );
+    assert_eq!(next.models(), 2);
+    let written = sink.0.lock().unwrap();
+    let host0 = written
+        .iter()
+        .find(|d| d["entity"] == json!([{"name": "host", "value": "host-0"}]))
+        .expect("a result for host-0");
+    assert!(
+        host0["anomaly_grade"].as_f64().unwrap() > 0.0,
+        "the restored model scores the spike"
+    );
+}
+
+#[test]
+fn an_entity_owner_that_lost_the_marker_drops_its_models() {
+    let f = Fixture {
+        rig: rig_with(None),
+    };
+    let (id, stored, feature) = f.detector("by-host");
+    let (a, _, _) = f.runner_of(&feature, 2, Some("node-a"));
+    a.run(&id, &stored, due(10)).unwrap();
+    assert_eq!(a.models(), 2);
+    // a newer lineage writes its checkpoint over the marker a loaded
+    let store: Arc<dyn BlobStore> = Arc::clone(&f.rig.store) as Arc<dyn BlobStore>;
+    let marks = oss_meta::CheckpointStore::new(store, "", "ad").unwrap();
+    let now = marks.read_marker("_default_", &id).unwrap().generation;
+    marks
+        .write("_default_", &id, now, 190, "node-b", 77, &[b"newer"])
+        .unwrap();
+    a.run(&id, &stored, due(11)).unwrap();
+    assert_eq!(a.models(), 0, "a loser drops its models");
+}
+
+#[test]
+fn many_entities_span_chunks_and_all_come_back() {
+    let f = Fixture {
+        rig: rig_with(None),
+    };
+    let (id, stored, feature) = f.detector("by-host");
+    // about 475 kB a model: 40 of them need three chunks of 8 MiB
+    let (owner, _, _) = f.runner_of(&feature, 40, Some("node-a"));
+    for slot in 0..SPIKE {
+        owner.run(&id, &stored, due(slot)).unwrap();
+    }
+    let store: Arc<dyn BlobStore> = Arc::clone(&f.rig.store) as Arc<dyn BlobStore>;
+    let marker = oss_meta::CheckpointStore::new(store, "", "ad")
+        .unwrap()
+        .read_marker("_default_", &id)
+        .unwrap()
+        .marker;
+    let Some(oss_format::Marker::Live { chunks, .. }) = marker else {
+        panic!("a checkpoint");
+    };
+    assert_eq!(chunks.len(), 3, "40 models of about 475 kB: three chunks");
+    assert!(chunks.iter().all(|c| c.len <= 8 << 20));
+    let (next, _, _) = f.runner_of(&feature, 40, Some("node-b"));
+    let got = next.run(&id, &stored, due(SPIKE)).unwrap();
+    assert_eq!(
+        got,
+        Outcome::Entities {
+            slot: SPIKE,
+            scored: 40,
+            skipped: 0
+        }
+    );
 }

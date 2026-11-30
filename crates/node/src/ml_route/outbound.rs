@@ -2,7 +2,8 @@
 //! every address the name resolves to checked and the connection made to one that was, a
 //! bound on time, on response bytes and on calls in flight (the notification egress guard).
 
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::io::Read;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use oss_ml::predict::Failure;
@@ -11,6 +12,19 @@ use ureq::http::Request;
 use ureq::unversioned::transport::DefaultConnector;
 
 use crate::notifications_route::{EgressPolicy, GuardedResolver, Lookup};
+
+/// How long one model download may take.
+const DOWNLOAD_TOTAL: Duration = Duration::from_secs(1800);
+/// The most bytes of a downloaded model file.
+const MAX_DOWNLOAD: u64 = 4 << 30;
+
+/// A file being downloaded: its length, known before the first byte is read.
+pub struct Download {
+    /// The bytes the file has.
+    pub len: u64,
+    /// Its body; the caller reads exactly `len` bytes.
+    pub reader: Box<dyn Read + Send>,
+}
 
 /// The bounds of a remote call.
 #[derive(Clone, Copy, Debug)]
@@ -94,6 +108,8 @@ pub struct Answer {
 /// Sends the requests connectors make.
 pub struct Outbound {
     agent: ureq::Agent,
+    /// The agent downloads go through: the same guard with a long overall timeout.
+    fetcher: ureq::Agent,
     allow_http: bool,
     limits: Limits,
     slots: Mutex<(usize, usize)>,
@@ -112,20 +128,24 @@ impl Outbound {
     /// A client resolving with `lookup` under `policy`.
     #[must_use]
     pub fn new(lookup: Lookup, policy: Policy, limits: Limits) -> Self {
-        let config = Config::builder()
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .proxy(None)
-            .max_idle_connections(0)
-            .timeout_global(Some(limits.total))
-            .timeout_connect(Some(limits.connect))
-            .build();
-        let resolver = GuardedResolver {
-            lookup,
-            policy: policy.egress,
+        let agent = |total: Duration, lookup: Lookup, egress: EgressPolicy| {
+            let config = Config::builder()
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .proxy(None)
+                .max_idle_connections(0)
+                .timeout_global(Some(total))
+                .timeout_connect(Some(limits.connect))
+                .build();
+            let resolver = GuardedResolver {
+                lookup,
+                policy: egress,
+            };
+            ureq::Agent::with_parts(config, DefaultConnector::default(), resolver)
         };
         Self {
-            agent: ureq::Agent::with_parts(config, DefaultConnector::default(), resolver),
+            agent: agent(limits.total, Arc::clone(&lookup), policy.egress.clone()),
+            fetcher: agent(DOWNLOAD_TOTAL, lookup, policy.egress),
             allow_http: policy.allow_http,
             limits,
             slots: Mutex::new((0, 0)),
@@ -212,5 +232,45 @@ impl Outbound {
                 )
             })?;
         Ok(Answer { status, body: text })
+    }
+
+    /// Starts a download of `url` under the same rules as a connector call: the file's
+    /// length comes from its `Content-Length`, which must be there and at most
+    /// 4 GiB, so the caller never reads an unbounded stream.
+    ///
+    /// # Errors
+    /// As [`Outbound::send`], and a status other than 200, a missing or too large length.
+    pub fn download(&self, url: &str) -> Result<Download, Failure> {
+        let uri: ureq::http::Uri = url
+            .parse()
+            .map_err(|_| failure(400, "the model URL is not valid"))?;
+        let scheme = uri.scheme_str().unwrap_or_default();
+        if scheme != "https" && !(scheme == "http" && self.allow_http) {
+            return Err(failure(400, "the model URL must use https"));
+        }
+        let request = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .body(Vec::<u8>::new())
+            .map_err(|_| failure(400, "the model request is not valid"))?;
+        let response = self.fetcher.run(request).map_err(|e| match e {
+            ureq::Error::HostNotFound => failure(400, "the model's host is not allowed"),
+            ureq::Error::Timeout(_) => failure(408, "the model server did not answer in time"),
+            _ => failure(502, "the model server could not be reached"),
+        })?;
+        if response.status().as_u16() != 200 {
+            return Err(failure(502, "the model server did not answer 200"));
+        }
+        let body = response.into_body();
+        let len = body
+            .content_length()
+            .ok_or_else(|| failure(502, "the model server sent no Content-Length"))?;
+        if len == 0 || len > MAX_DOWNLOAD {
+            return Err(failure(502, "the model file's length is out of bounds"));
+        }
+        Ok(Download {
+            len,
+            reader: Box::new(body.into_reader()),
+        })
     }
 }

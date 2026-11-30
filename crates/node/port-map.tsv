@@ -487,6 +487,7 @@ src/knn_model_resident_tests.rs	new		tests of knn_model_resident.rs
 src/knn_model_blob.rs	new		reads a created k-NN model's blob from its document or its object (ADR 0087)
 src/knn_model_blob_tests.rs	new		tests of knn_model_blob.rs
 src/plugins/native_load.rs	new		the native libraries a policy names: read once, judged by hash, loaded from a private copy
+src/ml_route/url_register.rs	new		a local model registered by url: a bounded download task streams the file into chunk blobs and checks its SHA-256
 src/geojson_upload.rs	new		the GeoJSON upload and stats routes of the geospatial plugin
 src/geojson_upload/plan.rs	new		reads an upload and turns its Point features into documents
 src/geojson_upload/plan_tests.rs	new		tests of geojson_upload/plan.rs
@@ -496,4 +497,8 @@ src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs
 src/search_body.rs	new		the request body of a search streamed through the recorder, and the URL parameters that adjust it
 src/search_scope.rs	new		the query a role's document-level security ANDs onto a search
 src/security_scope.rs	new		the security snapshot as the source of that filter
+src/ip2geo/mod.rs	new		the ip2geo range table: layout, families and errors
+src/ip2geo/builder.rs	new		builds the range table from ordered ranges, streaming records out in chunks
+src/ip2geo/index.rs	new		the table index and the lookup of an address in one record span
+tests/ip2geo_table.rs	new		tests of the ip2geo range table against a linear scan
 src/index_route/model_refs.rs	new		which k-NN models a created index names, recorded before its descriptor is written

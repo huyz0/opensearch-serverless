@@ -14,8 +14,14 @@ use super::{MlService, bad, fresh_id, now_millis, refuse};
 
 /// The most finished tasks kept.
 const KEPT: usize = 128;
+/// The most tasks running at once (ADR 0072).
+const MAX_RUNNING: usize = 32;
 /// The tasks search's default size.
 const DEFAULT_SIZE: usize = 10;
+
+fn is_running(task: &Map<String, Value>) -> bool {
+    task.get("state").and_then(Value::as_str) == Some("RUNNING")
+}
 
 /// A task: its id and its record.
 type Task = (String, Map<String, Value>);
@@ -29,8 +35,32 @@ impl Tasks {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         // ALLOC: one record a task, at most KEPT kept.
         kept.push_back((id.to_owned(), task));
+        // Finished tasks past KEPT go, oldest first; a running one is never dropped.
         while kept.len() > KEPT {
-            kept.pop_front();
+            let Some(at) = kept.iter().position(|(_, t)| !is_running(t)) else {
+                break;
+            };
+            kept.remove(at);
+        }
+    }
+
+    /// Records `task` as running unless `MAX_RUNNING` already are; false when refused.
+    pub(super) fn start(&self, id: &str, task: Map<String, Value>) -> bool {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.iter().filter(|(_, t)| is_running(t)).count() >= MAX_RUNNING {
+            return false;
+        }
+        // ALLOC: one record a task, at most KEPT kept.
+        kept.push_back((id.to_owned(), task));
+        true
+    }
+
+    /// Changes a task's record in place; a task already dropped is left alone.
+    pub(super) fn update(&self, id: &str, change: impl FnOnce(&mut Map<String, Value>)) {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, task)) = kept.iter_mut().find(|(k, _)| k == id) {
+            change(task);
+            task.insert("last_update_time".into(), json!(now_millis()));
         }
     }
 
