@@ -46,6 +46,7 @@ writer = [
     "dep:oss-rest",
     "dep:oss-meta",
     "dep:oss-janitor",
+    "dep:oss-replication",
     "dep:oss-mem",
     "dep:oss-coordinator",
     "dep:oss-doc",
@@ -83,6 +84,7 @@ oss-transport = { workspace = true, optional = true }
 oss-cluster = { workspace = true, optional = true }
 oss-meta = { workspace = true, optional = true }
 oss-janitor = { workspace = true, optional = true }
+oss-replication = { workspace = true, optional = true }
 oss-format = { workspace = true, optional = true }
 oss-blob = { workspace = true, optional = true }
 lucene-store = { workspace = true, optional = true }
