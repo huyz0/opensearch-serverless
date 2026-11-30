@@ -14,13 +14,7 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
 /// Statements this slice refuses, each served by a later slice or by the node.
-const LATER: &[&str] = &[
-    "ppl-describe",
-    "ppl-expand",
-    "ppl-join",
-    "ppl-lookup",
-    "ppl-patterns",
-];
+const LATER: &[&str] = &["ppl-expand", "ppl-join", "ppl-lookup", "ppl-patterns"];
 
 /// Statements about index names: the node resolves the names, so they are checked there.
 const NODE: &[&str] = &["ppl-multi-source", "ppl-unknown-index"];
@@ -64,6 +58,14 @@ fn run(
     mapping: &Value,
 ) -> Result<(Value, Vec<Value>), oss_query::Error> {
     let m = Mapping::from_json(mapping).unwrap();
+    if let Some(table) = oss_query::ppl_describe_target(stmt, &Limits::default()) {
+        let out = oss_query::ppl_describe("opensearch", &table, &m, 10_000)?;
+        let v: Value = serde_json::from_str(&out).unwrap();
+        return Ok((
+            v["schema"].clone(),
+            v["datarows"].as_array().cloned().unwrap_or_default(),
+        ));
+    }
     // The recorded statements name `compat-sql`; the planner takes the field part only.
     let sel = parse_ppl(stmt, &Limits::default())?;
     let p = plan(&sel, &m, 10_000)?;

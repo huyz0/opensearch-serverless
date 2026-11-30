@@ -61,3 +61,21 @@ fn a_window_command_counts_the_rows_of_a_built_index_in_order() {
         );
     }
 }
+
+#[test]
+fn a_ppl_describe_lists_the_columns_of_a_built_index_with_ppl_types() {
+    let (_store, _reader, server) = fresh();
+    let body = json!({"query": "describe nest"}).to_string();
+    let r = request(
+        server.local_addr(),
+        "POST",
+        "/_plugins/_ppl",
+        Some(body.as_bytes()),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v: Value = serde_json::from_str(&r.text()).expect("json");
+    let rows = v["datarows"].as_array().expect("rows");
+    assert!(!rows.is_empty(), "{v}");
+    assert!(rows.iter().all(|row| row[2] == "nest"), "{v}");
+    assert_eq!(rows[0][16], 0, "{v}");
+}
