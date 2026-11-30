@@ -66,7 +66,9 @@ fn the_manifest_and_a_call_come_from_the_trait() {
     let lib = loaded("basic");
     assert_eq!(lib.read_manifest().expect("parses").id(), "sdkecho");
     assert_eq!(lib.call("rest", b"echo:hi", 64).expect("call"), b"hi");
-    let e = lib.call("rest", b"echo:123456789", 8).expect_err("too long");
+    let e = lib
+        .call("rest", b"echo:123456789", 8)
+        .expect_err("too long");
     assert_eq!(e.kind(), FailureKind::OutputTooLarge);
 }
 
