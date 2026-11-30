@@ -157,3 +157,75 @@ fn a_long_error_message_is_cut_on_a_character_edge() {
         other => panic!("{other:?}"),
     }
 }
+
+fn reason<T: std::fmt::Debug>(r: Result<T, ProtoError>) -> &'static str {
+    match r {
+        Err(ProtoError::Bad(why)) => why,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn one_output(shape: usize, data: Data) -> Response {
+    Response::Outputs(vec![Out {
+        name: String::new(),
+        group: 0,
+        shape: vec![1; shape],
+        data,
+    }])
+}
+
+#[test]
+fn what_sits_exactly_on_a_bound_is_accepted_and_one_past_is_refused() {
+    let mut sink = Vec::new();
+    // A frame of exactly MAX_FRAME is read (the stream then ends); one past is refused.
+    let at = u32::try_from(MAX_FRAME).unwrap().to_be_bytes();
+    assert!(matches!(
+        read_request(&mut at.as_slice()),
+        Err(ProtoError::Io(_))
+    ));
+    // Sixteen inputs, and an input of MAX_INPUT_ELEMENTS values.
+    let sixteen = (0..MAX_TENSORS).map(|i| (i.to_string(), vec![1])).collect();
+    write_request(&mut sink, &Request::Forward(sixteen)).unwrap();
+    let full = vec![("a".to_owned(), vec![0i64; MAX_INPUT_ELEMENTS])];
+    sink.clear();
+    write_request(&mut sink, &Request::Forward(full)).unwrap();
+    let over = vec![("a".to_owned(), vec![0i64; MAX_INPUT_ELEMENTS + 1])];
+    assert_eq!(
+        reason(write_request(&mut sink, &Request::Forward(over))),
+        "an input tensor is empty or too long"
+    );
+    // Sixteen outputs, and eight dimensions.
+    sink.clear();
+    let outs = (0..MAX_TENSORS)
+        .map(|_| Out {
+            name: String::new(),
+            group: 0,
+            shape: vec![1; MAX_DIMS],
+            data: Data::I64(vec![1]),
+        })
+        .collect();
+    write_response(&mut sink, &Response::Outputs(outs)).unwrap();
+    assert_eq!(
+        reason(write_response(
+            &mut sink,
+            &one_output(MAX_DIMS + 1, Data::I64(vec![1]))
+        )),
+        "too many dimensions"
+    );
+    // An output of MAX_OUTPUT_ELEMENTS passes its own bound (the frame bound then refuses
+    // it); one more is refused by its own bound.
+    assert_eq!(
+        reason(write_response(
+            &mut sink,
+            &one_output(1, Data::F32(vec![0.0; MAX_OUTPUT_ELEMENTS]))
+        )),
+        "a frame is too big"
+    );
+    assert_eq!(
+        reason(write_response(
+            &mut sink,
+            &one_output(1, Data::F32(vec![0.0; MAX_OUTPUT_ELEMENTS + 1]))
+        )),
+        "an output tensor is too long"
+    );
+}
