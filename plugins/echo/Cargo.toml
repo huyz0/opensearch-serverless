@@ -11,6 +11,10 @@ repository.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+# The manifest says `serial` instead of `concurrent`.
+serial = []
+
 [dependencies]
 oss-ext = { workspace = true }
 

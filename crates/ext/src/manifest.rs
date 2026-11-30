@@ -13,6 +13,8 @@ use crate::capability::{Budget, Capability, MAX_BUDGET};
 use crate::catalogue::{Determinism, Tier, point};
 use crate::descriptor::{DescriptorError, Limits, Members, limits, pair, path, triple};
 use crate::json::{self, Fail, Value};
+use crate::manifest_native::{self, NativeKeys};
+pub use crate::manifest_native::{Allocator, PanicMode, Threading};
 use crate::version::{VersionError, abi_accepted_against, pack_abi};
 
 /// The plugin API this host speaks, `(major, minor)`.
@@ -105,6 +107,7 @@ pub struct Manifest {
     capabilities: Vec<Capability>,
     budget: Budget,
     limits: Limits,
+    native: NativeKeys,
 }
 
 impl Manifest {
@@ -154,7 +157,12 @@ impl Manifest {
                 "limits",
             ],
         )?;
-        let head = object(&top, "plugin", &["id", "version", "api"])?;
+        let head = object(
+            &top,
+            "plugin",
+            &["id", "version", "api", "threading", "panic", "allocator"],
+        )?;
+        let native = manifest_native::read(&head)?;
         let id = id(&head.string("id")?)?;
         let version = triple(&head.string("version")?, "plugin.version")?;
         let api = pair(&head.string("api")?, "plugin.api")?;
@@ -171,6 +179,7 @@ impl Manifest {
             capabilities: capabilities(&top)?,
             budget: budget(&top)?,
             limits: limits(&top)?,
+            native,
         })
     }
 
@@ -257,6 +266,32 @@ impl Manifest {
     /// What it asks to lower.
     pub fn limits(&self) -> Limits {
         self.limits
+    }
+
+    /// Whether this manifest may run as a dynamic library: it may run on the
+    /// native tier, states `threading`, and does not abort on a panic.
+    ///
+    /// # Errors
+    ///
+    /// [`DescriptorError`] naming the first key at fault.
+    pub fn for_dynamic_library(&self) -> Result<(), DescriptorError> {
+        self.for_tier(Tier::Native)?;
+        manifest_native::judge(&self.native)
+    }
+
+    /// Whether calls to a native library may overlap, when it said.
+    pub fn threading(&self) -> Option<Threading> {
+        self.native.threading
+    }
+
+    /// What a panic in a native library does.
+    pub fn panic_mode(&self) -> PanicMode {
+        self.native.panic
+    }
+
+    /// Whose allocator a native library's heap comes from.
+    pub fn allocator(&self) -> Allocator {
+        self.native.allocator
     }
 }
 
