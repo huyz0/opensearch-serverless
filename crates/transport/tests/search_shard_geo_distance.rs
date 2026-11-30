@@ -132,3 +132,14 @@ fn the_answer_is_named_geo_distance_and_laid_out_as_a_range() {
     expected.extend_from_slice(&[3, 0]);
     assert_eq!(buf, expected);
 }
+
+#[test]
+fn the_unit_and_distance_type_are_named_as_a_search_body_names_them() {
+    let names = ["in", "yd", "ft", "km", "NM", "mm", "cm", "mi", "m"];
+    for (unit, name) in (0u8..).zip(names) {
+        let geo = request(false, unit).geo.expect("geo");
+        assert_eq!(geo.unit_name(), name);
+    }
+    assert_eq!(request(true, 0).geo.expect("geo").distance_type(), "plane");
+    assert_eq!(request(false, 0).geo.expect("geo").distance_type(), "arc");
+}
