@@ -34,6 +34,7 @@ pub mod phrase_prefix;
 pub mod query_string;
 pub mod query_string_build;
 pub mod script_query;
+pub mod script_score_query;
 pub mod simple_string;
 pub mod simple_string_build;
 mod simple_string_leaf;
@@ -50,6 +51,7 @@ use crate::dsl::values::Value;
 /// The names [`parse`] reads.
 pub const NAMES: &[&str] = &[
     "terms",
+    "script_score",
     "prefix",
     "wildcard",
     "regexp",
@@ -326,6 +328,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "query_string" => query_string::parse_query_string(p),
         "function_score" => function_score::parse_function_score(p),
         "knn" => knn::parse_knn(p),
+        "script_score" => script_score_query::parse(p),
         // ALLOC: one boxed query per request, bounded by the body's recording.
         "geo_bounding_box" => geo_bounding_box::parse(p).map(|q| More::GeoBoundingBox(Box::new(q))),
         "geo_polygon" => geo_polygon::parse(p).map(|q| More::GeoPolygon(Box::new(q))),
@@ -352,6 +355,9 @@ mod geo_distance_tests;
 mod geo_polygon_tests;
 #[cfg(test)]
 mod knn_tests;
+#[cfg(test)]
+#[path = "script_score_query_tests.rs"]
+mod script_score_query_tests;
 
 #[cfg(test)]
 mod sltr_tests;

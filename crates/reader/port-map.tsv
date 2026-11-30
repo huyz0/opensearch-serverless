@@ -394,3 +394,5 @@ src/aggs/metric/parse_body.rs	port	server/src/main/java/org/opensearch/search/ag
 src/aggs/bucket/geo_distance.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/GeoDistanceAggregationBuilder.java@3.10.0	the ObjectParser (field, missing, origin and aliases, unit, distance_type, keyed, ranges) and its build checks
 src/aggs/bucket/geo_distance_values.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/GeoDistanceAggregationBuilder.java@3.10.0	DistanceSource: the distances the range counts, as the engine sort computes them
 src/aggs/bucket/geo_distance_tests.rs	new		tests of geo_distance
+src/dsl/queries/script_score_query.rs	new		the script_score query and the k-NN plugin knn_score script, as the stock 3.10.0 node recorded it (fixtures/compat/knn-options)
+src/dsl/queries/script_score_query_tests.rs	new		tests of the script_score query parser
