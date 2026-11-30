@@ -17,6 +17,7 @@ use oss_rest::write_json_str;
 use super::docvalue_fields::{DocValueField, HitField, ValueKind};
 use super::source_filter::scratch_bytes;
 use super::source_map::{Value, java_hash_order, read};
+use super::source_values::{finite, to_double, to_float, to_half, to_text, to_whole};
 use crate::aggs::metric::date_text::write_date;
 use crate::date::parse_to_millis;
 use crate::dsl::queries::build::simple_match;
@@ -46,6 +47,8 @@ pub enum SourceType {
     Scaled(u64),
     /// `date` in the default format.
     Date,
+    /// `geo_point`: WKT when set, else GeoJSON.
+    GeoPoint(bool),
 }
 
 /// Where a `fields` entry's values sit and how they read.
@@ -160,7 +163,17 @@ fn source_type(
         ))
     };
     let ty = match &field.ty {
-        other @ (FieldType::Unsupported(_) | FieldType::GeoPoint) => {
+        FieldType::GeoPoint => match format {
+            None | Some("geojson") => SourceType::GeoPoint(false),
+            Some("wkt") => SourceType::GeoPoint(true),
+            // ALLOC: error path; one message.
+            Some(other) => {
+                return Err(bad_request(format!(
+                    "Unrecognized geometry format [{other}]."
+                )));
+            }
+        },
+        other @ FieldType::Unsupported(_) => {
             // ALLOC: error path; one message.
             return Err(unsupported(&format!(
                 "[fields] of the {} [{name}]",
@@ -202,8 +215,10 @@ fn source_type(
 }
 
 /// One value, read as its field's mapper reads it.
-enum Out {
+pub(super) enum Out {
     Text(String),
+    /// JSON written as it is.
+    Raw(String),
     Number(i64),
     Double(f64),
     Float(f32),
@@ -212,7 +227,7 @@ enum Out {
 
 /// `XContentMapValues.extractValue`'s result: a source value, or the results
 /// of a list's elements.
-enum Found<'a> {
+pub(super) enum Found<'a> {
     Value(&'a Value<'a>),
     List(Vec<Found<'a>>),
 }
@@ -248,112 +263,6 @@ fn extract<'a>(path: &[&str], index: usize, current: &'a Value<'a>) -> Option<Fo
     }
     let value = value?;
     extract(path, next, value)
-}
-
-/// `Double.toString` for a source number, or the digits of an integer.
-fn number_text(text: &str) -> String {
-    if text.bytes().any(|b| matches!(b, b'.' | b'e' | b'E')) {
-        return crate::template::java_double(text.parse::<f64>().unwrap_or(f64::NAN));
-    }
-    let digits = text.trim_start_matches('-');
-    if digits.bytes().all(|b| b == b'0') {
-        // ALLOC: one number's text, bounded by the stored source.
-        return "0".to_owned();
-    }
-    // ALLOC: as above.
-    text.to_owned()
-}
-
-/// `value.toString()` of a source value.
-fn to_text(v: &Value<'_>) -> io::Result<String> {
-    match v {
-        // ALLOC: one value's text, bounded by the stored source.
-        Value::Str(s) => Ok((*s).to_owned()),
-        Value::Num(t) => Ok(number_text(t)),
-        // ALLOC: one word.
-        Value::Bool(b) => Ok(b.to_string()),
-        _ => Err(io::Error::other("a [fields] value that is an object")),
-    }
-}
-
-/// A whole number from a source value, truncating a decimal part as `coerce` does.
-fn to_whole(v: &Value<'_>) -> io::Result<i64> {
-    let bad = || io::Error::other("a [fields] value that is not a number");
-    let text = match v {
-        Value::Num(t) | Value::Str(t) => *t,
-        _ => return Err(bad()),
-    };
-    let plain = text.strip_prefix(['-', '+']).unwrap_or(text);
-    if plain.is_empty() || !plain.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        if matches!(v, Value::Num(_)) {
-            // An exponent: a double, truncated.
-            return float_whole(text);
-        }
-        return Err(bad());
-    }
-    let whole = plain.split('.').next().unwrap_or("");
-    let n: i128 = whole.parse().map_err(|_| bad())?;
-    let n = if text.starts_with('-') {
-        n.saturating_neg()
-    } else {
-        n
-    };
-    i64::try_from(n).map_err(|_| io::Error::other("a [fields] value out of range"))
-}
-
-fn float_whole(text: &str) -> io::Result<i64> {
-    let d: f64 = text
-        .parse()
-        .map_err(|_| io::Error::other("a [fields] value that is not a number"))?;
-    // A `long` of Java is `-2^63..2^63`; `as` would saturate beyond it.
-    if !d.is_finite() || !(-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&d) {
-        return Err(io::Error::other("a [fields] value out of range"));
-    }
-    // ARITH: none; `as` truncates towards zero, as the Java cast does, and the range is checked.
-    #[allow(clippy::cast_possible_truncation)]
-    Ok(d as i64)
-}
-
-/// `Double.parseDouble` of a source number or string.
-fn to_double(v: &Value<'_>) -> io::Result<f64> {
-    let (Value::Num(t) | Value::Str(t)) = v else {
-        return Err(io::Error::other("a [fields] value that is not a number"));
-    };
-    crate::numbers::java_double(t).map_err(|e| io::Error::other(e.reason))
-}
-
-/// `Float.floatValue` of a source number or string: the nearest float, finite.
-fn to_float(v: &Value<'_>) -> io::Result<f32> {
-    // Java's `floatValue` rounds to the nearest float, as `as` does.
-    #[allow(clippy::cast_possible_truncation)]
-    let f = to_double(v)? as f32;
-    finite(f64::from(f), "float")?;
-    Ok(f)
-}
-
-/// `HALF_FLOAT.parse`: a float that is finite as a half.
-fn to_half(v: &Value<'_>) -> io::Result<f32> {
-    // Java's `floatValue` rounds to the nearest float, as `as` does.
-    #[allow(clippy::cast_possible_truncation)]
-    let f = to_double(v)? as f32;
-    let half = lucene_util::half_float::half_float_to_sortable_short(f);
-    finite(
-        f64::from(lucene_util::half_float::sortable_short_to_half_float(half)),
-        "half_float",
-    )?;
-    Ok(f)
-}
-
-/// A value the mapper accepts: `NumberType.parse` refuses infinities and NaN.
-fn finite(d: f64, ty: &str) -> io::Result<f64> {
-    if d.is_finite() {
-        Ok(d)
-    } else {
-        // ALLOC: error path; one message.
-        Err(io::Error::other(format!(
-            "[{ty}] supports only finite values in a [fields] value"
-        )))
-    }
 }
 
 /// `parseSourceValue` of one source value; none when the mapper skips it.
@@ -395,6 +304,7 @@ fn parse(ty: &SourceType, v: &Value<'_>) -> io::Result<Option<Out>> {
             // `Math.round(value * factor) / factor`.
             Some(Out::Double((d * factor + 0.5).floor() / factor))
         }
+        SourceType::GeoPoint(_) => None,
         SourceType::Date => {
             let millis = parse_to_millis(&to_text(v)?, false)
                 .map_err(|_| io::Error::other("a [fields] value that is not a date"))?;
@@ -411,6 +321,9 @@ fn fetch(fetch: &SourceFetch, source: &Value<'_>) -> io::Result<Vec<Out>> {
         // ALLOC: empty.
         return Ok(Vec::new());
     };
+    if let SourceType::GeoPoint(wkt) = fetch.ty {
+        return super::source_geo::values(&found, wkt, true);
+    }
     // ALLOC: one value a source value of the field, bounded by the stored source.
     let mut values = Vec::new();
     let mut queue = VecDeque::new();
@@ -467,6 +380,7 @@ pub fn write_fields(out: &mut dyn Write, fields: &[HitField], source: &[u8]) -> 
             }
             match value {
                 Out::Text(t) => write_json_str(out, t)?,
+                Out::Raw(t) => out.write_all(t.as_bytes())?,
                 Out::Number(n) => write!(out, "{n}")?,
                 Out::Double(d) => out.write_all(crate::template::java_double(*d).as_bytes())?,
                 Out::Float(f) => crate::response::write_java_float(out, *f)?,

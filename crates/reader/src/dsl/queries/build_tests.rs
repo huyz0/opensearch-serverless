@@ -145,10 +145,10 @@ fn terms_that_cannot_match_match_nothing() {
         failure(r#"{"terms":{"n":["x"]}}"#).kind,
         "number_format_exception"
     );
-    assert!(
-        failure(r#"{"terms":{"geo":["x"]}}"#)
-            .reason
-            .contains("not supported")
+    assert_eq!(
+        failure(r#"{"terms":{"geo":["x"]}}"#).reason,
+        "Geometry fields do not support exact searching, use dedicated geometry queries \
+         instead: [geo]"
     );
     assert!(
         failure(r#"{"terms":{"hidden":["x"]}}"#)

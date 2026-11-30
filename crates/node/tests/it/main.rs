@@ -30,6 +30,7 @@ mod open_prefetch_layout;
 mod plugin_events;
 mod plugin_host;
 mod plugin_routes;
+mod plugin_state;
 mod plugin_wasm;
 mod rank_eval;
 mod rescore;
@@ -60,6 +61,7 @@ mod search_url_params;
 mod shards;
 #[cfg(feature = "writer")]
 mod sql_budgets;
+mod sql_dedup;
 mod sql_where;
 mod uri_query;
 mod validate_query;

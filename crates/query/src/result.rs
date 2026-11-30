@@ -89,7 +89,7 @@ pub fn rows(plan: &Plan, response: &Value) -> Result<Vec<Vec<Value>>, Error> {
                 Source::Index => hit.get("_index").cloned().unwrap_or(Value::Null),
                 Source::Score => hit.get("_score").cloned().unwrap_or(Value::Null),
                 Source::Expr(e) => e.eval(src),
-                Source::Group(_) | Source::Agg(_) => Value::Null,
+                Source::Group(_) | Source::Agg(_) | Source::Top(_) => Value::Null,
             })
             .collect();
         out.push(row);

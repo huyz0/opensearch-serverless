@@ -88,9 +88,9 @@ Per operation, worst case; the numbers are the ADR's table and each is a row in 
 | Load a native plugin, load a gRPC plugin | 0 | 0 | 0 | 0 (one `Describe` call to the process) |
 | Load a WASM plugin | 0 | 1 per node per module, none per call | 0 | 1 |
 | A `rest` call with a zero budget | 0 | 0 | 0 | 0 |
-| `state.get` cold / warm | 0 | 2 / 0 | 0 | 2 / 0 |
-| `state.put` | 2 | at most 1 | 0 | 2 |
-| `state.delete` | 1 | 1 | 0 | 2 |
+| `state.get` of a missing / a present key | 0 | 1 / 2 | 0 | 1 / 2 |
+| `state.put` | 0 | 3 | 0 | 3 |
+| `state.delete` | 0 | 3 | 0 | 3 |
 | A lifecycle event, the status route, an open breaker | 0 | 0 | 0 | 0 |
 | `search` capability | as the search | as the search | 0 | as the search |
 | `egress` capability | 0 | 0 | 0 | 0 (an HTTP call, not a store request) |
@@ -123,11 +123,15 @@ A plugin that holds a capability asks the host through one call, `Host::call(op,
 | `job.get`, `job.delete`, `job.stats` | `job` | none |
 | `index.docs` | `index.write` | index op |
 | `egress` | `egress:<host>` (the backend checks the host) | egress |
+
+State is a document set under `plugins/<id>/<sha256 of the tenant>/state/` (`_node` for a call with no tenant), served by `StateBackend`. As built: a key is a document name of at most 128 bytes, a value at most 256 KiB, a set at most 1000 keys (413 past it); `state.put` takes `if_absent` (the answer is `[1]` written, `[0]` the key was there) and has no per-key version; there is no 4 MiB total per plugin and tenant, no `state_ops_per_second` limit and no warm cache yet. Working buffers are charged to the request-bodies pool, so a node with no extensions memory still serves state.
 | `identity` | `identity` | none |
 | `log`, `metrics` | `log`, `metrics` | none |
 
 A native plugin reaches it by overriding `NativeInstance::call_host`; a plugin that asks for nothing implements `call` only. The backend's operations are bytes in and bytes out, and a port that wants one (asynchronous search's submit, get, delete and stats) implements the `job.*` operations behind `Backend` and keeps its own module a function of bytes.
 
 `job.*` run a search as a job on a thread of the node's, never code of the plugin's: `job.submit` takes an index expression (at most 1,024 bytes) and a search body (at most 1 MiB) and answers the job's id; `job.get` takes the id and a wait in milliseconds (at most 10,000) and answers the state (running, succeeded, failed) with the result or the error body (at most 4 MiB, else 413); `job.delete` cancels a running job and forgets a finished one; `job.stats` answers this node's `running`, `submitted`, `cancelled` and `rejected`. A job belongs to the plugin that started it, in the tenant of the call: another plugin or tenant reading it gets 400, as for an id that does not exist. A job is kept until the plugin deletes it or its keep-alive passes, its result is reserved from the `Extensions` pool (so a node with that pool at 0% refuses every submit with 429) and a search that stops between shards when the job is cancelled or times out. `JobSink` is the node's side and `JobBackend` serves the operations from it ([ADR 0084](../../adr/0084-asynchronous-search-is-a-native-plugin-over-node-local-jobs.md)).
+
+`search` takes the bytes of `job.submit` (an index expression, a body) and answers the response body of the node's own search, at most 4 MiB (else 413), as the SQL endpoint and asynchronous search run it: a refusal below 500 is 400, a failure 500. A body that is not a JSON object is a match-all. It costs what that search costs and spends the manifest's `searches`. As built the search is not yet attributed to the caller's tenant, and the recursion guard of AC-34 has nothing to guard until a plugin point runs inside a search.
 
 `index.docs` indexes up to 1,000 documents (each at most 1 MiB, 8 MiB in all) into one named index through the service `_bulk` uses, so a plugin's writes take the writer path, the bulk budget and the same refusals; a document that fails fails alone with its `_bulk` status, a source that is not a JSON object refuses the call (400). `DocSink::index(index, docs)` is the node's side, `DocSinkBackend` serves the operation from it, and the manifest's `budget.index_ops` bounds the calls of one invocation.
