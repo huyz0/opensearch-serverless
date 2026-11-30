@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use oss_ext::c_abi::{HostAllocFn, HostCallFn, HostFreeFn, OssBuf, OssSlice};
+use oss_ext::c_abi::{HostCallFn, OssBuf, OssSlice};
 use oss_ext::host::HostError;
 
 /// The host's operations, as granted to this plugin. A capability the policy
@@ -11,25 +11,13 @@ use oss_ext::host::HostError;
 pub struct Host {
     ctx: usize,
     call: HostCallFn,
-    // Kept for the host allocator the SDK installs later.
-    #[allow(dead_code)]
-    alloc: HostAllocFn,
-    #[allow(dead_code)]
-    free: HostFreeFn,
 }
 
 impl Host {
-    pub(crate) fn new(
-        ctx: *mut c_void,
-        call: HostCallFn,
-        alloc: HostAllocFn,
-        free: HostFreeFn,
-    ) -> Self {
+    pub(crate) fn new(ctx: *mut c_void, call: HostCallFn) -> Self {
         Self {
             ctx: ctx as usize,
             call,
-            alloc,
-            free,
         }
     }
 

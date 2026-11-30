@@ -2,3 +2,4 @@ rust_path	kind	java_source	note
 src/lib.rs	new		the plugin trait, the export macro and the SDK surface
 src/export.rs	new		the five exported entry points, each behind a panic wrapper
 src/host.rs	new		the typed handle over the host table
+src/allocator.rs	new		the opt-in global allocator over the host table's alloc and free
