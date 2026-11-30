@@ -110,6 +110,17 @@ pub fn install(
         .map_err(InstallError::Route)
 }
 
+/// What the node serves a plugin's host operations from, besides `index.docs`.
+#[cfg(feature = "writer")]
+pub(crate) struct HostSinks {
+    /// The `job.*` operations.
+    pub jobs: Arc<dyn oss_ext::job::JobSink>,
+    /// The `search` operation.
+    pub search: Arc<dyn oss_ext::search::SearchSink>,
+    /// Every operation none of the above serves.
+    pub behind: Arc<dyn Backend>,
+}
+
 #[cfg(feature = "writer")]
 /// [`install`] for the node's own assembly: no plugin is linked into this
 /// build, the wall clock drives the breakers, and `index.docs` writes through
@@ -122,19 +133,32 @@ pub(crate) fn install_configured(
     router: Router,
     policy_text: &str,
     bulk: &Arc<crate::bulk_route::BulkService>,
+    sinks: HostSinks,
     bus: &crate::lifecycle_bus::Bus,
     modules: &HashMap<String, Arc<dyn NativeInstance>>,
 ) -> Result<Router, crate::assemble_error::AssembleError> {
     use crate::assemble_error::AssembleError;
     use oss_ext::doc_sink::{DocSink, DocSinkBackend};
-    use oss_ext::host::NoBackend;
+    use oss_ext::job::JobBackend;
+    use oss_ext::search::SearchBackend;
+    let HostSinks {
+        jobs,
+        search,
+        behind,
+    } = sinks;
     install(
         router,
         policy_text,
         modules,
-        &(Arc::new(DocSinkBackend::new(
-            Arc::clone(bulk) as Arc<dyn DocSink>,
-            Arc::new(NoBackend),
+        &(Arc::new(JobBackend::new(
+            jobs,
+            Arc::new(SearchBackend::new(
+                search,
+                Arc::new(DocSinkBackend::new(
+                    Arc::clone(bulk) as Arc<dyn DocSink>,
+                    behind,
+                )),
+            )),
         )) as Arc<dyn Backend>),
         crate::clock::now_millis,
         bus,

@@ -19,6 +19,8 @@ use oss_meta::{MetaError, ScheduleRegistry};
 use oss_rest::RestError;
 use serde_json::{Value, json};
 
+mod entity_run;
+
 use super::slots::{Timing, latest_due, window};
 use super::{WindowSearch, preview, windows};
 use oss_ext::doc_sink::{Doc, DocSink};
@@ -31,7 +33,7 @@ pub(super) const TENANT: &str = "_default_";
 /// The most models one node holds.
 pub const MAX_HELD_MODELS: usize = 300;
 /// The result index of a detector with none of its own.
-const RESULT_INDEX: &str = "opensearch-ad-plugin-result";
+pub(super) const RESULT_INDEX: &str = "opensearch-ad-plugin-result";
 
 /// What a run did.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,8 +45,16 @@ pub enum Outcome {
         /// The slot.
         slot: u64,
     },
-    /// The detector has category fields, which a run does not serve yet.
-    Unsupported,
+    /// The windows of a detector with category fields were read: how many
+    /// entities were scored and how many were left out for want of room.
+    Entities {
+        /// The slot.
+        slot: u64,
+        /// Entities whose window was scored and written.
+        scored: usize,
+        /// Entities that had no model and no room for one.
+        skipped: usize,
+    },
     /// The model is at its cap on this node.
     Skipped {
         /// The slot.
@@ -84,6 +94,15 @@ pub enum RunError {
     Bad(String),
 }
 
+pub(super) struct EntityHeld {
+    /// A model and its workspace for each entity, keyed by its values.
+    pub(super) models: HashMap<String, (Model, Workspace)>,
+    /// The claim register's generation after this node's last claim.
+    pub(super) generation: u64,
+    /// The slot of that claim.
+    pub(super) slot: u64,
+}
+
 struct Held {
     model: Model,
     workspace: Workspace,
@@ -100,6 +119,8 @@ pub struct Runner {
     sink: Arc<dyn DocSink>,
     timing: Timing,
     held: Mutex<HashMap<String, Held>>,
+    /// The models of the detectors with category fields.
+    pub(super) entities: Mutex<HashMap<String, EntityHeld>>,
 }
 
 impl Runner {
@@ -121,10 +142,85 @@ impl Runner {
             sink,
             timing,
             held: Mutex::new(HashMap::new()),
+            entities: Mutex::new(HashMap::new()),
         })
     }
 
-    /// How many models this node holds.
+    /// Feeds a new model the windows before `slot`, so it scores from its
+    /// first window instead of after `history` runs: one search for the
+    /// whole history, once per model. A node that takes a detector over
+    /// pays it too, which is what a checkpoint will save.
+    fn warm(
+        &self,
+        model: &mut Model,
+        workspace: &mut Workspace,
+        (detector, indices): (&Value, &[String]),
+        (slot, from): (u64, i64),
+        history: usize,
+    ) -> Result<(), RunError> {
+        let back = history.min(usize::try_from(slot).unwrap_or(usize::MAX));
+        if back == 0 {
+            return Ok(());
+        }
+        let period = windows::interval_ms(detector).map_err(RunError::Bad)?;
+        let span = windows::Span {
+            from_ms: from.saturating_sub(
+                i64::try_from(back)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(period),
+            ),
+            interval_ms: period,
+            count: back,
+        };
+        let request = windows::request(detector, &span).map_err(RunError::Bad)?;
+        let answer = self
+            .search
+            .search(indices, &request)
+            .map_err(RunError::Search)?;
+        let past = windows::parse(&answer, detector, &span).map_err(RunError::Bad)?;
+        let first = slot.saturating_sub(u64::try_from(back).unwrap_or(0));
+        for (n, values) in past.iter().enumerate() {
+            let at = first.saturating_add(u64::try_from(n).unwrap_or(0));
+            model
+                .feed(workspace, at, values.as_deref())
+                .map_err(|e| RunError::Bad(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// The generation and slot of this node's last claim of `id`, if its
+    /// line is unbroken as far as this node knows.
+    fn lineage(&self, id: &str) -> (Option<u64>, Option<u64>) {
+        if let Some(h) = self.lock().get(id) {
+            return (Some(h.generation), Some(h.slot));
+        }
+        let held = self.entities.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = held.get(id);
+        (state.map(|h| h.generation), state.map(|h| h.slot))
+    }
+
+    /// Drops every model of `id`.
+    fn forget(&self, id: &str) {
+        self.lock().remove(id);
+        self.entities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+    }
+
+    /// How many models this node holds, an entity's counting as one.
+    pub fn models(&self) -> usize {
+        let entities: usize = self
+            .entities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .map(|e| e.models.len())
+            .sum();
+        self.held().saturating_add(entities)
+    }
+
+    /// How many detectors with one model this node holds.
     pub fn held(&self) -> usize {
         self.held
             .lock()
@@ -144,14 +240,7 @@ impl Runner {
         let Some(slot) = latest_due(now_ms, period, self.timing) else {
             return Ok(Outcome::NotDue);
         };
-        if !windows::categories(detector).is_empty() {
-            return Ok(Outcome::Unsupported);
-        }
-        let (hint, last) = {
-            let held = self.lock();
-            let state = held.get(id);
-            (state.map(|h| h.generation), state.map(|h| h.slot))
-        };
+        let (hint, last) = self.lineage(id);
         // A hinted claim swaps without reading, so a slot this node already
         // claimed would be claimed again: it is not asked for, and the
         // newest slot being the one already run, nothing is due.
@@ -163,12 +252,15 @@ impl Runner {
             .claim(TENANT, id, slot, hint)
             .map_err(RunError::Meta)?;
         if !claim.won {
-            self.lock().remove(id);
+            self.forget(id);
             return Ok(Outcome::Lost { slot });
         }
         // The swap from the hinted generation moves it by one; any other
         // landing means a claim by another node came between.
         let unbroken = hint.is_some_and(|h| h.checked_add(1) == Some(claim.generation));
+        if !windows::categories(detector).is_empty() {
+            return self.run_entities(id, detector, (slot, claim.generation), unbroken, now_ms);
+        }
         let mut held = self.take(id, unbroken);
         let delay = windows::delay_ms(detector);
         let (from, to) = window(slot, period, delay)
@@ -198,12 +290,23 @@ impl Runner {
             .flatten();
         let features = windows::features(detector).map_err(RunError::Bad)?;
         if held.is_none() {
-            if self.held() >= MAX_HELD_MODELS {
+            if self.models() >= MAX_HELD_MODELS {
                 return Ok(Outcome::Skipped { slot });
             }
             let params = preview::params(detector, features.len()).map_err(RunError::Bad)?;
-            let workspace = Workspace::new(&params);
-            let model = Model::new(params).map_err(|e| RunError::Bad(e.to_string()))?;
+            let mut workspace = Workspace::new(&params);
+            let history = params
+                .min_train_samples
+                .saturating_add(params.shingle_size)
+                .min(preview::MAX_PREVIEW_POINTS);
+            let mut model = Model::new(params).map_err(|e| RunError::Bad(e.to_string()))?;
+            self.warm(
+                &mut model,
+                &mut workspace,
+                (detector, &indices),
+                (slot, from),
+                history,
+            )?;
             held = Some(Held {
                 model,
                 workspace,

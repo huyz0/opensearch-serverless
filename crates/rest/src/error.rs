@@ -34,6 +34,19 @@ pub enum Meta {
     EmptyList,
 }
 
+/// The types of the exceptions that are not `OpenSearchException`s: the JDK's
+/// and Jackson's, which a root cause never descends into.
+const NOT_OPENSEARCH: [&str; 8] = [
+    "illegal_argument_exception",
+    "illegal_state_exception",
+    "input_coercion_exception",
+    "number_format_exception",
+    "json_parse_exception",
+    "json_eof_exception",
+    "null_pointer_exception",
+    "class_cast_exception",
+];
+
 /// An OpenSearch exception: its `type`, `reason`, metadata fields written
 /// after the reason, and an optional cause.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +56,7 @@ pub struct Exception {
     metadata: Vec<(Cow<'static, str>, Meta)>,
     cause: Option<Box<Exception>>,
     own_root: bool,
+    plain: bool,
 }
 
 impl Exception {
@@ -56,14 +70,24 @@ impl Exception {
             metadata: Vec::new(),
             cause: None,
             own_root: false,
+            plain: false,
         }
     }
 
     /// Makes this exception its own `root_cause`, whatever its cause: the
     /// shape of a plugin that wraps the Java exception it caught and reports
     /// its own as the root.
+    #[must_use]
     pub fn with_own_root(mut self) -> Self {
         self.own_root = true;
+        self
+    }
+
+    /// Marks this as a JDK or library exception, not an `OpenSearchException`,
+    /// whatever its type: a root cause never descends into it.
+    #[must_use]
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
         self
     }
 
@@ -90,11 +114,15 @@ impl Exception {
         &self.reason
     }
 
-    /// The innermost cause: `OpenSearchException#guessRootCauses` for a chain
-    /// of OpenSearch exceptions.
-    fn root(&self) -> &Exception {
+    /// `OpenSearchException#guessRootCauses`: the innermost exception of a chain
+    /// of OpenSearch exceptions. A cause that is a plain Java or Jackson
+    /// exception ends the chain, and the exception that wraps it is the root.
+    pub fn root(&self) -> &Exception {
         let mut e = self;
         while let (false, Some(c)) = (e.own_root, &e.cause) {
+            if c.plain || NOT_OPENSEARCH.contains(&&*c.kind) {
+                break;
+            }
             e = c;
         }
         e
@@ -351,5 +379,4 @@ impl From<io::Error> for RestError {
 }
 
 #[cfg(test)]
-#[path = "error_tests.rs"]
 mod tests;

@@ -1,10 +1,8 @@
-//! Tests; compiled only under `#[cfg(test)]` from the parent module.
-
 use super::*;
 use oss_mem::Pool;
 
 fn body(e: &RestError) -> serde_json::Value {
-    let mut out = Vec::new();
+    let mut out = Vec::new(); // ALLOC: one small body in a test.
     e.write_body(&mut out).expect("vec");
     serde_json::from_slice(&out).expect("valid json")
 }
@@ -56,22 +54,17 @@ fn the_root_cause_is_the_innermost_and_written_without_its_cause() {
 }
 
 #[test]
-fn an_exception_with_its_own_root_reports_itself_as_the_root_cause() {
-    let e = RestError::exception(
-        404,
-        Exception::new("outer", "o")
-            .caused_by(Exception::new("inner", "i"))
-            .with_own_root(),
-    );
-    let want = serde_json::json!({
-        "error": {
-            "root_cause": [{"type": "outer", "reason": "o"}],
-            "type": "outer", "reason": "o",
-            "caused_by": {"type": "inner", "reason": "i"}
-        },
-        "status": 404
-    });
-    assert_eq!(body(&e), want);
+fn the_root_cause_stops_before_a_jdk_or_library_exception() {
+    let jdk = Exception::new("illegal_argument_exception", "bad");
+    let e = Exception::new("mid", "m").caused_by(jdk);
+    let e = Exception::new("outer", "o").caused_by(e);
+    assert_eq!(e.root().kind(), "mid");
+    let plain = Exception::new("parse_exception", "p").plain();
+    let e = Exception::new("parse_exception", "wrapper").caused_by(plain);
+    assert_eq!(e.root().reason(), "wrapper");
+    let open = Exception::new("parse_exception", "p");
+    let e = Exception::new("parse_exception", "wrapper").caused_by(open);
+    assert_eq!(e.root().reason(), "p");
 }
 
 #[test]
@@ -152,7 +145,7 @@ fn too_large_is_empty_and_closes() {
     let e = RestError::too_large();
     assert_eq!(e.status(), 413);
     assert!(e.is_empty() && e.closes_connection());
-    let mut out = Vec::new();
+    let mut out = Vec::new(); // ALLOC: one small body in a test.
     e.write_body(&mut out).expect("vec");
     assert!(out.is_empty());
 }
@@ -173,4 +166,23 @@ fn io_errors_close_the_connection() {
             .map(Exception::kind),
         Some("json_parse_exception")
     );
+}
+
+#[test]
+fn an_exception_with_its_own_root_reports_itself_as_the_root_cause() {
+    let e = RestError::exception(
+        404,
+        Exception::new("outer", "o")
+            .caused_by(Exception::new("inner", "i"))
+            .with_own_root(),
+    );
+    let want = serde_json::json!({
+        "error": {
+            "root_cause": [{"type": "outer", "reason": "o"}],
+            "type": "outer", "reason": "o",
+            "caused_by": {"type": "inner", "reason": "i"}
+        },
+        "status": 404
+    });
+    assert_eq!(body(&e), want);
 }
