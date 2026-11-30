@@ -61,6 +61,8 @@ pub fn parse_chunks<'a>(
 }
 
 #[cfg(test)]
+mod parse_gaps_tests;
+#[cfg(test)]
 mod sort_geo_tests;
 #[cfg(test)]
 mod sort_script_tests;
