@@ -16,6 +16,7 @@ use oss_rest::write_json_str;
 
 use super::docvalue_fields::{DocValueField, HitField, ValueKind};
 use super::source_filter::scratch_bytes;
+use super::source_geo::GeoRead;
 use super::source_map::{Value, java_hash_order, read};
 use super::source_values::{finite, to_double, to_float, to_half, to_text, to_whole};
 use crate::aggs::metric::date_text::write_date;
@@ -48,7 +49,7 @@ pub enum SourceType {
     /// `date` in the default format.
     Date,
     /// `geo_point`: WKT when set, else GeoJSON.
-    GeoPoint(bool),
+    GeoPoint(GeoRead),
 }
 
 /// Where a `fields` entry's values sit and how they read.
@@ -164,8 +165,8 @@ fn source_type(
     };
     let ty = match &field.ty {
         FieldType::GeoPoint => match format {
-            None | Some("geojson") => SourceType::GeoPoint(false),
-            Some("wkt") => SourceType::GeoPoint(true),
+            None | Some("geojson") => SourceType::GeoPoint(GeoRead::of(field, false)),
+            Some("wkt") => SourceType::GeoPoint(GeoRead::of(field, true)),
             // ALLOC: error path; one message.
             Some(other) => {
                 return Err(bad_request(format!(
@@ -204,6 +205,9 @@ fn source_type(
         FieldType::Scaled(bits) => SourceType::Scaled(*bits),
         FieldType::Date => SourceType::Date,
     };
+    if field.fetch.ignore_malformed && !matches!(field.ty, FieldType::GeoPoint) {
+        return Err(refuse("[ignore_malformed]"));
+    }
     if let Some(option) = field.fetch.unserved {
         // ALLOC: error path; one message.
         return Err(refuse(&format!("[{option}]")));
@@ -321,8 +325,8 @@ fn fetch(fetch: &SourceFetch, source: &Value<'_>) -> io::Result<Vec<Out>> {
         // ALLOC: empty.
         return Ok(Vec::new());
     };
-    if let SourceType::GeoPoint(wkt) = fetch.ty {
-        return super::source_geo::values(&found, wkt, true);
+    if let SourceType::GeoPoint(read) = fetch.ty {
+        return super::source_geo::values(&found, read);
     }
     // ALLOC: one value a source value of the field, bounded by the stored source.
     let mut values = Vec::new();

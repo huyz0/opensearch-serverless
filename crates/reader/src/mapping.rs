@@ -91,6 +91,10 @@ pub struct Fetch {
     pub unserved: Option<&'static str>,
     /// `store: true`: the field's value is also kept as a stored field.
     pub stored: bool,
+    /// `ignore_z_value: false`: a point with a z value is refused, not read.
+    pub strict_z: bool,
+    /// `ignore_malformed: true`.
+    pub ignore_malformed: bool,
 }
 
 pub use crate::mapping_types::{KnnField, Space};
@@ -359,9 +363,9 @@ impl Mapping {
                 "ignore_above" => fetch.ignore_above = text.parse().ok(),
                 "null_value" => fetch.unserved = Some("null_value"),
                 "store" if text == "true" => fetch.stored = true,
-                "ignore_malformed" if text == "true" => fetch.unserved = Some("ignore_malformed"),
+                "ignore_malformed" if text == "true" => fetch.ignore_malformed = true,
                 "coerce" if text == "false" => fetch.unserved = Some("coerce"),
-                "ignore_z_value" if text == "false" => fetch.unserved = Some("ignore_z_value"),
+                "ignore_z_value" if text == "false" => fetch.strict_z = true,
                 "index_prefixes" => {
                     fetch.unserved = Some("index_prefixes");
                     p.skip_children();
