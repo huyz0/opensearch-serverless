@@ -111,6 +111,8 @@ pub mod jobs;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub(crate) mod knn_model_doc;
 #[cfg(all(feature = "reader", feature = "writer"))]
+pub mod knn_model_refs;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_model_route;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod knn_setting;
@@ -223,7 +225,13 @@ pub mod security_auth;
 pub mod security_authz;
 pub(crate) mod security_authz_all_access;
 #[cfg(feature = "writer")]
+pub mod security_fetch;
+#[cfg(feature = "writer")]
+pub mod security_jwks;
+#[cfg(feature = "writer")]
 pub mod security_jwt;
+#[cfg(feature = "writer")]
+pub mod security_oidc;
 #[cfg(feature = "writer")]
 pub mod security_route;
 pub mod security_setting;

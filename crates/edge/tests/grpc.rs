@@ -337,6 +337,41 @@ async fn a_rest_error_keeps_its_body_in_the_status() {
     server.shutdown();
 }
 
+// docs/specs/grpc-front AC-8: every REST status the upstream answers reaches the caller as the
+// gRPC code the table gives it, through the wire.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_rest_status_the_upstream_answers_reaches_the_caller_as_its_grpc_code() {
+    let state = Arc::new(State::default());
+    let (server, budget, upstream) = start(&state);
+    let edge = Edge::start(config(upstream), &budget).expect("starts");
+    let mut send = h2c(edge.grpc_addr().expect("bound")).await;
+    for (rest, grpc) in [
+        (400, 3),
+        (401, 16),
+        (403, 7),
+        (404, 5),
+        (409, 10),
+        (413, 8),
+        (429, 8),
+        (499, 1),
+        (500, 13),
+        (501, 12),
+        (502, 13),
+        (503, 14),
+        (504, 4),
+        (418, 9),
+    ] {
+        state.bulk_status.store(rest, Ordering::Release);
+        let reply = grpc_call(&mut send, BULK, &[], grpc_frame(0, &bulk_request()))
+            .await
+            .expect("reply");
+        assert_eq!(reply.grpc_status, Some(grpc), "REST {rest}");
+        assert!(reply.messages.is_empty(), "REST {rest}");
+    }
+    edge.shutdown();
+    server.shutdown();
+}
+
 const SEARCH: &str = "/org.opensearch.protobufs.services.SearchService/Search";
 const CREATE_PIT: &str = "/org.opensearch.protobufs.services.SearchService/CreatePit";
 const DELETE_PIT: &str = "/org.opensearch.protobufs.services.SearchService/DeletePit";

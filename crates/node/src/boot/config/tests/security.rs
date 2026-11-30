@@ -146,7 +146,9 @@ fn a_jwt_key_sets_the_domain_and_a_bad_one_is_refused() {
         .expect("valid")
         .security_jwt
         .expect("a domain");
-    assert!(matches!(jwt.key, Key::Secret(ref k) if k.len() == 32));
+    assert!(
+        matches!(jwt.keys, crate::security_setting::Keys::Fixed(Key::Secret(ref k)) if k.len() == 32)
+    );
     assert_eq!(jwt.rules.subject_key, "sub");
     assert_eq!(jwt.rules.roles_key.as_deref(), Some("roles"));
     assert_eq!(jwt.rules.issuer.as_deref(), Some("me"));
@@ -171,4 +173,83 @@ fn a_jwt_key_sets_the_domain_and_a_bad_one_is_refused() {
         ("OSS_SECURITY_JWT_SKEW_SECONDS", "soon"),
     ];
     assert!(NodeConfig::from_lookup(lookup(&with(&number))).is_err());
+}
+
+// docs/specs/security-complete AC-31: the provider's address turns the domain on.
+#[test]
+fn an_oidc_address_configures_the_domain_and_excludes_a_static_key() {
+    use crate::security_setting::Keys;
+    let set = [
+        (
+            "OSS_SECURITY_OIDC_URL",
+            "https://idp.example/.well-known/openid-configuration",
+        ),
+        ("OSS_SECURITY_OIDC_AUDIENCE", "client-a"),
+        ("OSS_SECURITY_OIDC_ROLES_KEY", "groups"),
+        ("OSS_SECURITY_OIDC_SKEW_SECONDS", "5"),
+        ("OSS_SECURITY_OIDC_REFRESH_SECONDS", "5"),
+    ];
+    let jwt = NodeConfig::from_lookup(lookup(&with(&set)))
+        .expect("valid")
+        .security_jwt
+        .expect("a domain");
+    let Keys::Discovered(d) = jwt.keys else {
+        panic!("keys come from the provider");
+    };
+    assert_eq!(
+        d.url,
+        "https://idp.example/.well-known/openid-configuration"
+    );
+    assert_eq!(
+        (d.jwks_uri, d.refresh_secs),
+        (None, 30),
+        "the refresh is at least 30 s"
+    );
+    assert_eq!(jwt.rules.audience.as_deref(), Some("client-a"));
+    assert_eq!(jwt.rules.roles_key.as_deref(), Some("groups"));
+    assert_eq!((jwt.rules.subject_key.as_str(), jwt.rules.skew), ("sub", 5));
+    assert_eq!(jwt.rules.issuer, None, "the issuer is the provider's");
+
+    let url = ("OSS_SECURITY_OIDC_URL", "https://idp.example/d");
+    // An audience is required, or any must be asked for by name.
+    assert!(NodeConfig::from_lookup(lookup(&with(&[url]))).is_err());
+    let any = NodeConfig::from_lookup(lookup(&with(&[
+        url,
+        ("OSS_SECURITY_OIDC_AUDIENCE_ANY", "true"),
+    ])))
+    .expect("any audience, said so")
+    .security_jwt
+    .expect("a domain");
+    assert_eq!(any.rules.audience, None);
+    let not_true = [url, ("OSS_SECURITY_OIDC_AUDIENCE_ANY", "yes")];
+    assert!(NodeConfig::from_lookup(lookup(&with(&not_true))).is_err());
+    let secret = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+    for bad in [
+        vec![
+            url,
+            ("OSS_SECURITY_OIDC_AUDIENCE", "a"),
+            ("OSS_SECURITY_JWT_KEY", secret),
+        ],
+        vec![("OSS_SECURITY_OIDC_URL", "http://idp.example/d")],
+        vec![
+            url,
+            ("OSS_SECURITY_OIDC_JWKS_URI", "http://idp.example/keys"),
+        ],
+        vec![
+            url,
+            ("OSS_SECURITY_OIDC_AUDIENCE", "a"),
+            ("OSS_SECURITY_OIDC_REFRESH_SECONDS", "often"),
+        ],
+    ] {
+        assert!(
+            NodeConfig::from_lookup(lookup(&with(&bad))).is_err(),
+            "{bad:?}"
+        );
+    }
+    let local = [
+        ("OSS_SECURITY_OIDC_URL", "http://127.0.0.1:9/d"),
+        ("OSS_SECURITY_OIDC_JWKS_URI", "https://idp.example/keys"),
+        ("OSS_SECURITY_OIDC_AUDIENCE", "a"),
+    ];
+    assert!(NodeConfig::from_lookup(lookup(&with(&local))).is_ok());
 }

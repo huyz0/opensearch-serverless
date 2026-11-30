@@ -239,6 +239,10 @@ mod tests {
                 r#"{"bulkRequestBody":[{"operationContainer":{"delete":{}},"object":"e30="}]}"#,
                 "BulkRequest.bulk_request_body[0].object",
             ),
+            (
+                r#"{"bulkRequestBody":[{"operationContainer":{"index":{}},"object":"e30=","extraFieldValues":{"v":{}}}]}"#,
+                "BulkRequest.bulk_request_body[0].extra_field_values",
+            ),
         ] {
             let refused = request(&bulk(json)).err().expect(json);
             assert_eq!(refused.code, super::super::status::UNIMPLEMENTED, "{json}");

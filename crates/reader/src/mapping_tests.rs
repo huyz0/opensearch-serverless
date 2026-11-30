@@ -240,3 +240,182 @@ fn a_geo_point_null_value_is_skipped_not_refused() {
     // The object's members were not read as fields.
     assert!(m.get("lat").is_none() && m.get("after").is_some());
 }
+
+#[test]
+fn an_option_set_to_its_default_serves_as_if_unset() {
+    let m = Mapping::from_json(
+        r#"{"properties":{
+          "m":{"type":"integer","ignore_malformed":false},
+          "c":{"type":"long","coerce":true},
+          "zt":{"type":"geo_point","ignore_z_value":true},
+          "zf":{"type":"geo_point","ignore_z_value":false},
+          "q":{"type":"text","index_phrases":false},
+          "k":{"type":"keyword","store":false}
+        }}"#,
+    )
+    .expect("reads");
+    let fetch = |name: &str| m.get(name).expect("a field").fetch.clone();
+    assert_eq!(fetch("m").unserved, None);
+    assert_eq!(fetch("c").unserved, None);
+    assert_eq!(fetch("zt").unserved, None);
+    // a geo_point that refuses a z value is served, and recorded as strict
+    assert_eq!(fetch("zf").unserved, None);
+    assert!(fetch("zf").strict_z && !fetch("zt").strict_z);
+    assert_eq!(fetch("q").unserved, None);
+    assert!(!fetch("k").stored);
+}
+
+#[test]
+fn a_key_that_is_not_an_object_is_skipped_whole() {
+    // `_meta` holds an object that is not `properties`, and `properties`
+    // may not be an object at all; neither is read as fields.
+    let m = Mapping::from_json(
+        r#"{"_meta":{"enabled":false},"properties":{"a":{"type":"keyword","method":"x","index":false}}}"#,
+    )
+    .expect("parses");
+    assert_eq!(m.len(), 1);
+    // A `method` that is not an object does not swallow the keys after it.
+    assert_eq!(m.get("a").map(|f| f.indexed), Some(false));
+    let m =
+        Mapping::from_json(r#"{"properties":3,"_meta":{"properties":{"x":1}}}"#).expect("parses");
+    assert!(m.is_empty());
+}
+
+#[test]
+fn an_escaped_mapping_over_the_limit_is_refused_by_name() {
+    let big = "a".repeat(MAX_MAPPING_BYTES + 1);
+    let said = Mapping::unescape(big.as_bytes()).expect_err("refused").0;
+    assert_eq!(said, "larger than its limit");
+    let at = "a".repeat(MAX_MAPPING_BYTES);
+    assert_eq!(
+        Mapping::unescape(at.as_bytes()).map(|s| s.len()),
+        Ok(MAX_MAPPING_BYTES)
+    );
+}
+
+#[test]
+fn analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard() {
+    let pins = ["english".to_owned()];
+    let read = |field: &str| {
+        let json = format!(r#"{{"properties":{{"f":{field}}}}}"#);
+        Mapping::from_json_pinned(&json, &pins).expect("reads")
+    };
+    let f = |m: &Mapping| m.get("f").expect("f").clone();
+    // pinned, with a search analyzer that is the pin or absent
+    for extra in [
+        "",
+        r#","search_analyzer":"english""#,
+        r#","search_quote_analyzer":"english""#,
+    ] {
+        let m = read(&format!(r#"{{"type":"text","analyzer":"english"{extra}}}"#));
+        assert_eq!(f(&m).ty, FieldType::Text, "{extra}");
+        assert_eq!(f(&m).analyzer.as_deref(), Some("english"), "{extra}");
+    }
+    // another search analyzer or quote analyzer leaves the pin: the field is then
+    // named by its analyzer, the first option that is not the default
+    for extra in [
+        r#","search_analyzer":"whitespace""#,
+        r#","search_quote_analyzer":"whitespace""#,
+    ] {
+        let m = read(&format!(r#"{{"type":"text","analyzer":"english"{extra}}}"#));
+        assert_eq!(
+            f(&m).ty,
+            FieldType::Unsupported("a [text] field with [analyzer]".into()),
+            "{extra}"
+        );
+        assert_eq!(f(&m).analyzer, None);
+    }
+    let m = read(r#"{"type":"text","search_quote_analyzer":"standard"}"#);
+    assert_eq!(
+        f(&m).ty,
+        FieldType::Unsupported("a [text] field with [search_quote_analyzer]".into())
+    );
+    // standard is the default: neither it nor a standard search analyzer is an option
+    let m = read(r#"{"type":"text","analyzer":"standard","search_analyzer":"standard"}"#);
+    assert_eq!(f(&m).ty, FieldType::Text);
+    let m = read(r#"{"type":"text","search_analyzer":"whitespace"}"#);
+    assert_eq!(
+        f(&m).ty,
+        FieldType::Unsupported("a [text] field with [search_analyzer]".into())
+    );
+    // a pin is only for text
+    let m = read(r#"{"type":"keyword","analyzer":"english"}"#);
+    assert!(matches!(f(&m).ty, FieldType::Unsupported(_)));
+}
+
+#[test]
+fn a_scaled_float_needs_a_positive_finite_scaling_factor() {
+    let read = |extra: &str| {
+        let json = format!(r#"{{"properties":{{"s":{{"type":"scaled_float"{extra}}}}}}}"#);
+        Mapping::from_json(&json)
+            .expect("reads")
+            .get("s")
+            .expect("s")
+            .ty
+            .clone()
+    };
+    assert_eq!(
+        read(r#","scaling_factor":100"#).scaling_factor(),
+        Some(100.0)
+    );
+    assert_eq!(read(r#","scaling_factor":0.5"#).scaling_factor(), Some(0.5));
+    for extra in [
+        "",
+        r#","scaling_factor":0"#,
+        r#","scaling_factor":-2"#,
+        r#","scaling_factor":"x""#,
+        r#","scaling_factor":"Infinity""#,
+        r#","scaling_factor":"NaN""#,
+    ] {
+        assert_eq!(
+            read(extra),
+            FieldType::Unsupported("a [scaled_float] field".into()),
+            "{extra}"
+        );
+    }
+}
+
+#[test]
+fn every_type_names_itself_in_a_refusal() {
+    let names = [
+        (FieldType::Float, "a [float] field"),
+        (FieldType::Double, "a [double] field"),
+        (FieldType::HalfFloat, "a [half_float] field"),
+        (
+            FieldType::Scaled(1.0f64.to_bits()),
+            "a [scaled_float] field",
+        ),
+        (FieldType::GeoPoint, "a [geo_point] field"),
+        (FieldType::Unsupported("a [x] field".into()), "a [x] field"),
+        (FieldType::Text, "a [text] field"),
+        (FieldType::Keyword, "a [keyword] field"),
+        (
+            FieldType::Int {
+                name: "short",
+                min: 0,
+                max: 1,
+            },
+            "short",
+        ),
+        (FieldType::Long, "a [long] field"),
+        (FieldType::Date, "a [date] field"),
+    ];
+    for (ty, want) in names {
+        assert_eq!(ty.refusal_name(), want);
+    }
+    assert_eq!(FieldType::Text.scaling_factor(), None);
+}
+
+#[test]
+fn the_object_paths_stop_being_recorded_at_the_field_limit() {
+    let objects = |n: usize| {
+        let props: Vec<String> = (0..n)
+            .map(|i| format!(r#""o{i}":{{"properties":{{}}}}"#))
+            .collect();
+        let json = format!(r#"{{"properties":{{{}}}}}"#, props.join(","));
+        Mapping::from_json(&json).expect("reads")
+    };
+    let m = objects(MAX_FIELDS + 1);
+    assert!(m.is_object(&format!("o{}", MAX_FIELDS - 1)));
+    assert!(!m.is_object(&format!("o{MAX_FIELDS}")));
+}

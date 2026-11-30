@@ -313,8 +313,13 @@ fn security(
     )
     .map_err(|e| AssembleError::Store(e.to_string()))?
     .with_state(Arc::clone(&state));
-    let service =
-        Arc::new(service.with_jwt_rules(config.security_jwt.as_ref().map(|j| j.rules.clone())));
+    let service = Arc::new(match &config.security_jwt {
+        Some(crate::security_setting::JwtSettings {
+            keys: crate::security_setting::Keys::Discovered(d),
+            rules,
+        }) => service.with_openid(rules.clone(), d.url.clone()),
+        other => service.with_jwt_rules(other.as_ref().map(|j| j.rules.clone())),
+    });
     let router = security_route::all(router, &service, &state).map_err(AssembleError::Route)?;
     let authorizer = RouteAuthorizer::new(Arc::clone(&state));
     let authenticator =

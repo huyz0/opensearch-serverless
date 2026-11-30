@@ -13,7 +13,9 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_format::DocKind;
-use oss_meta::{DocSet, MetaError};
+use oss_meta::{DescriptorStore, DocSet, MetaError};
+
+use crate::knn_model_refs::ModelRefs;
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use serde_json::{Value, json};
 
@@ -59,6 +61,7 @@ pub struct KnnModelService {
     store: Arc<dyn BlobStore>,
     base: String,
     buffer_bytes: usize,
+    refs: Option<(Arc<ModelRefs>, DescriptorStore)>,
 }
 
 impl KnnModelService {
@@ -70,7 +73,52 @@ impl KnnModelService {
             // ALLOC: one copy of the base, once.
             base: base.to_owned(),
             buffer_bytes,
+            refs: None,
         }
+    }
+
+    /// Refuses a delete of a model an index in `descriptors` still names,
+    /// as `refs` records.
+    #[must_use]
+    pub fn with_refs(mut self, refs: Arc<ModelRefs>, descriptors: DescriptorStore) -> Self {
+        self.refs = Some((refs, descriptors));
+        self
+    }
+
+    /// The indices that still exist among those naming `id`, after the
+    /// references to ones that do not are pruned; empty when nothing
+    /// names it. When the model is free it stays marked as being deleted, until
+    /// the delete ends.
+    fn users(&self, id: &str) -> Result<Vec<String>, RestError> {
+        let Some((refs, descriptors)) = &self.refs else {
+            return Ok(Vec::new());
+        };
+        let mut live = Vec::new();
+        for name in refs.begin_delete(id)? {
+            // ALLOC: one record buffer an index named, buffer_bytes.
+            let mut buf = vec![0u8; self.buffer_bytes];
+            match descriptors.get(&name, &mut buf) {
+                // A reference stays only while the index still maps the model:
+                // a deleted index, or one made again under the name without
+                // it, left the reference stale.
+                Ok(Some(record))
+                    if record.mapping.as_deref().is_some_and(|m| {
+                        crate::knn_model_refs::model_ids(m).iter().any(|n| n == id)
+                    }) =>
+                {
+                    live.push(name);
+                }
+                Ok(_) => refs.remove(id, &name),
+                Err(e) => {
+                    refs.end_delete(id);
+                    return Err(refuse(500, "knn_model_store_failure", e.to_string()));
+                }
+            }
+        }
+        if !live.is_empty() {
+            refs.end_delete(id);
+        }
+        Ok(live)
     }
 
     fn set(&self) -> Result<DocSet, RestError> {
@@ -103,8 +151,14 @@ impl KnnModelService {
         doc: &mut [u8],
     ) -> Result<Option<Value>, RestError> {
         match self.set()?.get(id, marker, doc) {
-            Ok(Some(n)) => serde_json::from_slice(doc.get(..n).unwrap_or_default())
-                .map(Some)
+            Ok(Some(n)) => serde_json::from_slice::<Value>(doc.get(..n).unwrap_or_default())
+                .map(|mut model| {
+                    crate::knn_model_doc::read_stale_as_failed(
+                        &mut model,
+                        crate::clock::now_millis(),
+                    );
+                    Some(model)
+                })
                 .map_err(|_| {
                     refuse(
                         500,
@@ -165,11 +219,23 @@ impl KnnModelService {
                 "Cannot delete model \"{id}\". Model is still in training"
             )));
         }
-        if !self
-            .set()?
-            .delete(&id, &mut marker)
-            .map_err(|e| failed(&e))?
-        {
+        let users = self.users(&id)?;
+        if !users.is_empty() {
+            return Err(refuse(
+                409,
+                "delete_model_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "Cannot delete model [{id}].  Model is in use by the following indices [{}], which must be deleted first.",
+                    users.join(", ")
+                ),
+            ));
+        }
+        let deleted = self.set()?.delete(&id, &mut marker);
+        if let Some((refs, _)) = &self.refs {
+            refs.end_delete(&id);
+        }
+        if !deleted.map_err(|e| failed(&e))? {
             return Err(not_found(&id));
         }
         let body = json!({"model_id": id, "result": "deleted"});

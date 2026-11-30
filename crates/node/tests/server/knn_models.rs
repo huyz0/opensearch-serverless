@@ -13,14 +13,14 @@ use oss_node::knn_model_route::{KnnModelService, routes};
 use oss_rest::{Router, Server};
 use serde_json::{Value, json};
 
-const BUF: usize = 1 << 16;
+pub(crate) const BUF: usize = 1 << 16;
 
-struct Rig {
-    server: Server,
-    store: Arc<Emulator>,
+pub(crate) struct Rig {
+    pub(crate) server: Server,
+    pub(crate) store: Arc<Emulator>,
 }
 
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let service = Arc::new(KnnModelService::new(&blobs, "", BUF));
@@ -38,7 +38,7 @@ fn model(id: &str, state: &str) -> Value {
            "space_type": "l2", "dimension": 4, "engine": "faiss"})
 }
 
-fn put(r: &Rig, id: &str, state: &str) {
+pub(crate) fn put(r: &Rig, id: &str, state: &str) {
     let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
     let set = DocSet::new(blobs, "", DocKind::KnnModels).expect("set");
     let mut marker = vec![0u8; BUF];
@@ -51,7 +51,7 @@ fn put(r: &Rig, id: &str, state: &str) {
     .expect("put");
 }
 
-fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Reply {
+pub(crate) fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Reply {
     support::request(
         r.server.local_addr(),
         method,
@@ -60,7 +60,7 @@ fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Rep
     )
 }
 
-fn json_of(reply: &support::Reply) -> Value {
+pub(crate) fn json_of(reply: &support::Reply) -> Value {
     serde_json::from_str(&reply.text()).expect("json")
 }
 
@@ -464,4 +464,26 @@ mod train {
         let got = call(&r, "GET", "/_plugins/_knn/models/big", None);
         assert_eq!(got.status, 404);
     }
+}
+
+// docs/specs/knn-plugin-api AC-25
+#[test]
+fn a_model_training_past_the_timeout_reads_as_failed_and_deletes() {
+    let r = rig();
+    let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
+    let set = DocSet::new(blobs, "", DocKind::KnnModels).expect("set");
+    let mut stale = model("old", "training");
+    stale["timestamp"] = json!("2020-01-01T00:00:00.000Z");
+    set.put_counted(
+        "old",
+        stale.to_string().as_bytes(),
+        false,
+        &mut vec![0u8; BUF],
+    )
+    .expect("put");
+    let got = json_of(&call(&r, "GET", "/_plugins/_knn/models/old", None));
+    assert_eq!(got["state"], "failed", "{got}");
+    assert!(got["error"].as_str().unwrap().contains("did not finish"));
+    let gone = call(&r, "DELETE", "/_plugins/_knn/models/old", None);
+    assert_eq!(gone.status, 200, "{}", gone.text());
 }
