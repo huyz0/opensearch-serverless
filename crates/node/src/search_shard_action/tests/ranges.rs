@@ -51,6 +51,7 @@ fn part(format: Format, buckets: Vec<RangeBucket>, subs: BucketSubs) -> Partial 
             buckets,
             sub_meta: subs.meta,
             subs: subs.lists,
+            geo: false,
         })),
     }
 }

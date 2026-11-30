@@ -11,6 +11,7 @@ pub(super) fn holds_subs(metric: Metric) -> bool {
         Metric::Terms
             | Metric::Range
             | Metric::DateRange
+            | Metric::GeoDistance
             | Metric::Filters
             | Metric::Filter
             | Metric::Missing
@@ -38,6 +39,7 @@ pub(super) fn nests_under(sub: Metric, parent: Metric) -> bool {
         sub,
         Metric::Range
             | Metric::DateRange
+            | Metric::GeoDistance
             | Metric::Filters
             | Metric::Filter
             | Metric::Missing
@@ -48,6 +50,7 @@ pub(super) fn nests_under(sub: Metric, parent: Metric) -> bool {
             parent,
             Metric::Range
                 | Metric::DateRange
+                | Metric::GeoDistance
                 | Metric::Filters
                 | Metric::Filter
                 | Metric::Missing
@@ -56,6 +59,24 @@ pub(super) fn nests_under(sub: Metric, parent: Metric) -> bool {
                 | Metric::DateHistogram
                 | Metric::Terms
         ))
+}
+
+/// Whether `sub` is a `geo_centroid` or `geo_bounds` under a `parent` whose
+/// buckets own engine states for it: a keyword `terms`, a `range`, a
+/// `date_range`, a `geo_distance`, `filters`, `filter`, `missing` or `global`.
+pub(super) fn geo_under(sub: Metric, parent: Metric) -> bool {
+    matches!(sub, Metric::GeoCentroid | Metric::GeoBounds)
+        && matches!(
+            parent,
+            Metric::Terms
+                | Metric::Range
+                | Metric::DateRange
+                | Metric::GeoDistance
+                | Metric::Filters
+                | Metric::Filter
+                | Metric::Missing
+                | Metric::Global
+        )
 }
 
 /// Whether `metric` is a single-value or stats metric, one of the

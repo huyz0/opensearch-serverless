@@ -112,7 +112,10 @@ pub fn write_range(out: &mut dyn Write, format: Format, result: &RangeResult) ->
             write_json_str(out, &key)?;
             first = false;
         }
-        if !bucket.from.is_infinite() {
+        if result.geo && bucket.from == f64::NEG_INFINITY {
+            // A `geo_distance` writes its open lower end as the shortest distance.
+            write_end(out, &mut first, format, None, "from", 0.0)?;
+        } else if !bucket.from.is_infinite() {
             write_end(
                 out,
                 &mut first,

@@ -30,6 +30,8 @@ pub struct RangeSpec {
     /// `AbstractRangeBuilder.sortRanges` sorts them, equal ones in request
     /// order.
     pub ranges: Vec<RangeDef>,
+    /// A `geo_distance`'s origin and unit: the values are distances from it.
+    pub geo: Option<crate::aggs::bucket::geo_distance::GeoDistanceSpec>,
 }
 
 /// One bucket of a `range`: `InternalRange.Bucket`.
@@ -59,6 +61,8 @@ pub struct RangeResult {
     /// Each bucket's sub-aggregation values, one list a bucket in the order
     /// of `buckets`; empty when there are no sub-aggregations.
     pub subs: Vec<Vec<Value>>,
+    /// A `geo_distance`'s result: an open lower end is written as `0.0`.
+    pub geo: bool,
 }
 
 /// Whether `a` and `b` answer the same request: the same `keyed` and, one
