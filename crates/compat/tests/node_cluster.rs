@@ -338,6 +338,8 @@ fn an_assembled_node_answers_every_metric_fixture_as_stock_opensearch_did() {
 
 #[path = "node_cluster/geo.rs"]
 mod geo;
+#[path = "node_cluster/knn_nested.rs"]
+mod knn_nested;
 
 #[test]
 fn an_assembled_node_answers_every_nested_fixture_as_stock_opensearch_did() {
