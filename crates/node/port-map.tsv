@@ -472,3 +472,4 @@ src/alerting_route/execute_bucket.rs	new		one run of a bucket-level monitor: the
 src/security_fetch.rs	new		the bounded GET of an identity provider's documents
 src/security_jwks.rs	new		the signing keys of a JSON Web Key Set
 src/security_oidc.rs	new		the provider's keys, refreshed in the background
+src/knn_model_query.rs	new		the query, sort and _source choices of a k-NN model search, and the shape of a hit
