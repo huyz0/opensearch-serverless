@@ -65,6 +65,86 @@ fn an_embedding_matches_stocks_vectors_within_the_tolerance() {
     );
 }
 
+fn more() -> serde_json::Value {
+    serde_json::from_reader(std::fs::File::open(fixtures().join("expected-more.json")).unwrap())
+        .unwrap()
+}
+
+fn texts_of(v: &serde_json::Value) -> Vec<String> {
+    v["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn sparse_vectors_match_stock_by_token_and_by_id() {
+    let Some(lib) = runtime() else { return };
+    init_runtime(&lib).expect("runtime");
+    let work = tempdir("sparse");
+    let model = load_sparse(&fixtures().join("tiny-sparse.zip"), &work).expect("loads");
+    let expected = more();
+    let mut compared = 0;
+    for (format, by_id) in [("WORD", false), ("TOKEN_ID", true)] {
+        for (text, want) in texts_of(&expected)
+            .iter()
+            .zip(expected["sparse"][format].as_array().unwrap())
+        {
+            let got = model.encode(text, by_id);
+            if want.get("error").is_some() {
+                assert!(got.is_err(), "{format} {text:?}: stock refused it");
+                continue;
+            }
+            let got = got.expect("encodes");
+            let want = want.as_array().unwrap();
+            assert_eq!(got.len(), want.len());
+            for (g, w) in got.iter().zip(want) {
+                let w = w["dataAsMap"]["response"][0].as_object().unwrap();
+                assert_eq!(g.weights.len(), w.len(), "{format} {text:?}");
+                for (key, weight) in &g.weights {
+                    let v = w[key].as_f64().unwrap();
+                    let g = f64::from(*weight);
+                    assert!(
+                        (g - v).abs() <= 2e-5 * v.abs().max(1.0),
+                        "{key}: {g} against {v}"
+                    );
+                }
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared >= 6, "only {compared} vectors compared");
+}
+
+#[test]
+fn cross_encoder_scores_match_stock() {
+    let Some(lib) = runtime() else { return };
+    init_runtime(&lib).expect("runtime");
+    let work = tempdir("similarity");
+    let model = load_similarity(&fixtures().join("tiny-cross-encoder.zip"), &work).expect("loads");
+    let expected = more();
+    let query = expected["similarity"]["query"].as_str().unwrap();
+    let mut compared = 0;
+    for (text, want) in texts_of(&expected)
+        .iter()
+        .zip(expected["similarity"]["outputs"].as_array().unwrap())
+    {
+        let got = model.score(query, text).expect("scores");
+        let want = want.as_array().unwrap();
+        assert_eq!(got.len(), want.len());
+        for (g, w) in got.iter().zip(want) {
+            for (g, w) in g.data.iter().zip(w["data"].as_array().unwrap()) {
+                let (g, w) = (f64::from(*g), w.as_f64().unwrap());
+                assert!((g - w).abs() <= 2e-5 * w.abs().max(1.0), "{g} against {w}");
+            }
+            compared += 1;
+        }
+    }
+    assert!(compared >= 5);
+}
+
 #[test]
 fn a_file_with_no_model_or_no_tokenizer_or_not_a_zip_is_refused() {
     let Some(lib) = runtime() else { return };
