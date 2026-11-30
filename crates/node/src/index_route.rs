@@ -17,6 +17,7 @@ use oss_writer::bucket::policy;
 mod backing;
 mod created;
 mod mapping;
+mod mapping_field;
 mod options;
 
 use crate::index_templates::TemplateSets;
