@@ -1,6 +1,9 @@
 //! Small encoders the index builder shares.
 
+use lucene_codecs::field_infos::VectorSimilarityFunction;
 use lucene_index::index_writer::InvertedTerm;
+
+use super::Spec;
 
 pub(super) fn term(bytes: &[u8]) -> InvertedTerm {
     InvertedTerm {
@@ -41,4 +44,24 @@ pub(super) fn json_string(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// The mapping of the vector field `v`, when `spec` has one.
+pub(super) fn vector_mapping(spec: &Spec, out: &mut String) {
+    if let Some(model) = &spec.model {
+        out.push_str(&format!(
+            r#","v":{{"type":"knn_vector","model_id":"{}"}}"#,
+            model.id()
+        ));
+    } else if let Some(similarity) = spec.vectors {
+        let space = match similarity {
+            VectorSimilarityFunction::Cosine => "cosinesimil",
+            VectorSimilarityFunction::MaximumInnerProduct => "innerproduct",
+            _ => "l2",
+        };
+        let dim = spec.vector_dimension;
+        out.push_str(&format!(
+            r#","v":{{"type":"knn_vector","dimension":{dim},"method":{{"name":"hnsw","engine":"lucene","space_type":"{space}"}}}}"#
+        ));
+    }
 }

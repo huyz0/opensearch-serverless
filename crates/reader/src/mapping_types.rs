@@ -54,6 +54,25 @@ impl Space {
     }
 }
 
+/// The engine a `knn_vector` field's method names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    /// `lucene`, which is also what a method that names none means.
+    Lucene,
+    /// `faiss`.
+    Faiss,
+}
+
+impl Engine {
+    /// The name the plugin's messages give the engine (`KNNEngine.name()`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::Lucene => "LUCENE",
+            Engine::Faiss => "FAISS",
+        }
+    }
+}
+
 /// What the `knn` query reads of a `knn_vector` field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KnnField {
@@ -61,4 +80,26 @@ pub struct KnnField {
     pub dimension: u32,
     /// The space the field's `space_type` names.
     pub space: Space,
+    /// The engine the field's method names.
+    pub engine: Engine,
+}
+
+impl KnnField {
+    /// The field a mapping's `space_type` and method `engine` name; an
+    /// unnamed or unknown space is `l2` and an unnamed engine `lucene`.
+    pub fn named(dimension: u32, space: Option<&str>, engine: Option<&str>) -> Self {
+        KnnField {
+            dimension,
+            space: match space {
+                Some("cosinesimil") => Space::CosineSimil,
+                Some("innerproduct") => Space::InnerProduct,
+                _ => Space::L2,
+            },
+            engine: if engine == Some("faiss") {
+                Engine::Faiss
+            } else {
+                Engine::Lucene
+            },
+        }
+    }
 }

@@ -1,10 +1,9 @@
 //! The nested objects of a mapping.
 
-use super::{FieldType, Mapper, Mapping, MappingError, ParseOptions};
+use super::{Mapper, Mapping, MappingError, ParseOptions};
 
 impl Mapping {
-    /// A `nested` object is accepted only by a caller that indexes it, and
-    /// holds no vector field, which this writer would not index in a child.
+    /// A `nested` object is accepted only by a caller that indexes it.
     pub(super) fn check_nested(&self, options: ParseOptions) -> Result<(), MappingError> {
         let nested = self.nested_paths();
         if let Some(name) = nested.first().filter(|_| !options.nested) {
@@ -13,20 +12,22 @@ impl Mapping {
                 "field type [nested] on field [{name}]"
             )));
         }
-        for (name, leaf) in self.leaves() {
-            if leaf.ty() == FieldType::Knn
-                && nested.iter().any(|n| {
+        Ok(())
+    }
+
+    /// The full names of the `knn_vector` fields inside a nested object.
+    pub fn nested_knn_fields(&self) -> Vec<String> {
+        let nested = self.nested_paths();
+        self.knn_fields()
+            .into_iter()
+            .filter(|name| {
+                nested.iter().any(|n| {
                     name.strip_prefix(n.as_str())
                         .is_some_and(|rest| rest.starts_with('.'))
                 })
-            {
-                // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                return Err(MappingError::unsupported(&format!(
-                    "field type [knn_vector] on field [{name}] under a nested object"
-                )));
-            }
-        }
-        Ok(())
+            })
+            // ALLOC: one name a nested vector field, bounded by the mapping's field limit.
+            .collect()
     }
 
     /// The full names of the nested objects, in name order.

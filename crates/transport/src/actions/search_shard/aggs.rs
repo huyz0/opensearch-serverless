@@ -10,6 +10,7 @@
 use super::Refusal;
 pub use super::aggs_answer::write_answers;
 pub(super) use super::aggs_answer::write_one;
+use super::aggs_geo::{self, GeoDistanceRequest};
 use super::aggs_histogram::{self, DateHistogramAnswer, DateHistogramRequest};
 use super::aggs_multi::{self, MultiAnswer, MultiRequest};
 use super::aggs_percentiles::{self, PercentilesRequest};
@@ -44,6 +45,8 @@ pub struct AggRequest {
     pub histogram: Option<DateHistogramRequest>,
     /// A `range`'s or `date_range`'s ranges.
     pub ranges: Option<RangesRequest>,
+    /// A `geo_distance`'s origin, distance type and unit; its ranges are in `ranges`.
+    pub geo: Option<GeoDistanceRequest>,
     /// A `rare_terms`' options.
     pub rare: Option<RareRequest>,
     /// A `multi_terms`' terms and options.
@@ -283,7 +286,11 @@ fn read_one(input: &mut Input<'_>, walk: &mut Walk<'_>) -> Result<AggRequest, Re
     if !subs.is_empty()
         && !matches!(
             kind,
-            AggKind::Terms | AggKind::DateHistogram | AggKind::Range | AggKind::DateRange
+            AggKind::Terms
+                | AggKind::DateHistogram
+                | AggKind::Range
+                | AggKind::DateRange
+                | AggKind::GeoDistance
         )
     {
         return Err(Refusal::Unsupported("sub-aggregations"));
@@ -301,6 +308,7 @@ fn read_one(input: &mut Input<'_>, walk: &mut Walk<'_>) -> Result<AggRequest, Re
             terms: None,
             histogram: None,
             ranges: None,
+            geo: None,
             rare: None,
             multi: Some(multi),
             wrap_longitude: true,
@@ -353,8 +361,13 @@ fn read_one(input: &mut Input<'_>, walk: &mut Walk<'_>) -> Result<AggRequest, Re
     } else {
         None
     };
+    let mut geo = None;
     let ranges = if matches!(kind, AggKind::Range | AggKind::DateRange) {
         Some(aggs_range::read(input)?)
+    } else if kind == AggKind::GeoDistance {
+        let (g, r) = aggs_geo::read(input)?;
+        geo = Some(g);
+        Some(r)
     } else {
         None
     };
@@ -372,6 +385,7 @@ fn read_one(input: &mut Input<'_>, walk: &mut Walk<'_>) -> Result<AggRequest, Re
         terms,
         histogram,
         ranges,
+        geo,
         rare,
         multi: None,
         wrap_longitude,
@@ -445,8 +459,10 @@ fn write_builder(
         if let Some(h) = &agg.histogram {
             aggs_histogram::write(h, out)?;
         }
-        if let Some(r) = &agg.ranges {
-            aggs_range::write(r, out)?;
+        match (&agg.geo, &agg.ranges) {
+            (Some(g), Some(r)) => aggs_geo::write(g, r, out)?,
+            (None, Some(r)) => aggs_range::write(r, out)?,
+            _ => {}
         }
         if let Some(r) = &agg.rare {
             aggs_rare::write(r, out)?;

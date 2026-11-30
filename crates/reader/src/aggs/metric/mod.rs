@@ -24,7 +24,9 @@ pub mod hash_order;
 pub mod hll;
 pub mod keyword_cardinality;
 pub mod long_value;
+pub mod meta;
 pub mod parse;
+mod parse_body;
 pub mod partial;
 pub mod percentiles;
 mod registered;
@@ -138,11 +140,20 @@ pub enum Metric {
     GeoCentroid,
     /// `geo_bounds`: the box around a `geo_point` field's points.
     GeoBounds,
+    /// `geo_distance`: the documents counted in each of given ranges of the
+    /// distance of a `geo_point` field's points from an origin.
+    GeoDistance,
+    /// `geohash_grid`.
+    GeohashGrid,
+    /// `geotile_grid`.
+    GeotileGrid,
+    /// `geohex_grid`.
+    GeohexGrid,
 }
 
 impl Metric {
     /// Every metric served, by its aggregation type name.
-    pub const ALL: [Metric; 31] = [
+    pub const ALL: [Metric; 35] = [
         Metric::Min,
         Metric::Max,
         Metric::Sum,
@@ -173,7 +184,11 @@ impl Metric {
         Metric::AdjacencyMatrix,
         Metric::AutoDateHistogram,
         Metric::GeoCentroid,
+        Metric::GeohashGrid,
+        Metric::GeotileGrid,
+        Metric::GeohexGrid,
         Metric::GeoBounds,
+        Metric::GeoDistance,
     ];
 
     /// The aggregation type name.
@@ -210,6 +225,10 @@ impl Metric {
             Metric::AutoDateHistogram => "auto_date_histogram",
             Metric::GeoCentroid => "geo_centroid",
             Metric::GeoBounds => "geo_bounds",
+            Metric::GeoDistance => "geo_distance",
+            Metric::GeohashGrid => "geohash_grid",
+            Metric::GeotileGrid => "geotile_grid",
+            Metric::GeohexGrid => "geohex_grid",
         }
     }
 
@@ -263,6 +282,9 @@ pub struct MetricAgg {
     pub significant: Option<Box<crate::aggs::bucket::significant::SignificantSpec>>,
     /// A `rare_terms`' options; `None` for every other aggregation.
     pub rare: Option<Box<crate::aggs::bucket::rare::RareSpec>>,
+    /// A `geohash_grid`'s, `geotile_grid`'s or `geohex_grid`'s options; `None`
+    /// for every other aggregation.
+    pub geo_grid: Option<Box<crate::aggs::bucket::geo_grid::GeoGridSpec>>,
     /// A `script` in place of the field, on the metrics that take one and
     /// only when the node compiles Painless; `None` otherwise.
     pub script: Option<Box<crate::dsl::queries::function_score_script::ScriptScore>>,
@@ -295,6 +317,7 @@ impl MetricAgg {
             composite: None,
             significant: None,
             rare: None,
+            geo_grid: None,
             scripted: None,
             script: None,
             wrap_longitude: true,
@@ -359,19 +382,21 @@ pub fn state_bytes(aggs: &[MetricAgg]) -> usize {
             }
             // A bucket, the engine's bounds and count, and each key, kept
             // by the request and by the result.
-            Metric::Range | Metric::DateRange => agg.range.as_ref().map_or(0, |r| {
-                let per_range = std::mem::size_of::<crate::aggs::bucket::range::RangeBucket>()
-                    .saturating_add(std::mem::size_of::<[f64; 2]>())
-                    .saturating_add(std::mem::size_of::<u64>());
-                let keys = r.ranges.iter().fold(0usize, |n, d| {
-                    n.saturating_add(d.key.as_ref().map_or(0, String::len).saturating_mul(2))
-                });
-                r.ranges
-                    .len()
-                    .min(crate::aggs::bucket::BUCKET_LIMIT)
-                    .saturating_mul(per_range)
-                    .saturating_add(keys)
-            }),
+            Metric::Range | Metric::DateRange | Metric::GeoDistance => {
+                agg.range.as_ref().map_or(0, |r| {
+                    let per_range = std::mem::size_of::<crate::aggs::bucket::range::RangeBucket>()
+                        .saturating_add(std::mem::size_of::<[f64; 2]>())
+                        .saturating_add(std::mem::size_of::<u64>());
+                    let keys = r.ranges.iter().fold(0usize, |n, d| {
+                        n.saturating_add(d.key.as_ref().map_or(0, String::len).saturating_mul(2))
+                    });
+                    r.ranges
+                        .len()
+                        .min(crate::aggs::bucket::BUCKET_LIMIT)
+                        .saturating_mul(per_range)
+                        .saturating_add(keys)
+                })
+            }
             Metric::Composite | Metric::MultiTerms => agg.composite.as_deref().map_or(0, |spec| {
                 crate::aggs::bucket::composite_collect::state_bytes(spec, agg.subs.len())
             }),
@@ -403,6 +428,11 @@ pub fn state_bytes(aggs: &[MetricAgg]) -> usize {
             }),
             Metric::RareTerms => crate::aggs::bucket::BUCKET_LIMIT
                 .saturating_mul(std::mem::size_of::<(String, u64)>()),
+            Metric::GeohashGrid | Metric::GeotileGrid | Metric::GeohexGrid => agg
+                .geo_grid
+                .as_deref()
+                .map_or(0, |g| g.shard_size.min(crate::aggs::bucket::BUCKET_LIMIT))
+                .saturating_mul(std::mem::size_of::<(i64, u64)>()),
             _ => 0,
         };
         total

@@ -99,31 +99,16 @@ pub fn nested(q: &NestedQuery, cx: &QueryContext<'_>) -> Result<Clause, Failure>
 }
 
 /// `DefaultSearchContext.buildFilteredQuery`: on an index with nested
-/// objects a search runs over the documents that are not nested. A `knn`
-/// query there would rank children, so it is refused.
-///
-/// # Errors
-///
-/// A `knn` query on an index with nested objects.
-pub fn skip_nested(
-    query: BooleanQuery,
-    mapping: &crate::mapping::Mapping,
-    has_knn: bool,
-) -> Result<BooleanQuery, Failure> {
+/// objects a search runs over the documents that are not nested.
+pub fn skip_nested(query: BooleanQuery, mapping: &crate::mapping::Mapping) -> BooleanQuery {
     if !mapping.has_nested() {
-        return Ok(query);
+        return query;
     }
-    if has_knn {
-        return Err(Failure::plain(
-            "illegal_argument_exception",
-            "a [knn] query on an index with nested objects is not supported by this node yet",
-        ));
-    }
-    Ok(BooleanQuery {
+    BooleanQuery {
         // ALLOC: one clause.
         must: vec![Clause::Boolean(Box::new(query))],
         // ALLOC: one clause.
         filter: vec![Clause::Boolean(Box::new(non_nested()))],
         ..BooleanQuery::default()
-    })
+    }
 }

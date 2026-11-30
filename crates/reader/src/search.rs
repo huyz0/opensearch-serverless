@@ -93,6 +93,8 @@ pub struct Hits {
     pub typed_keys: bool,
     /// The sibling pipeline aggregations to compute over the aggregations.
     pub pipelines: Vec<crate::aggs::pipeline::PipelineAgg>,
+    /// The `meta` of the top-level aggregations, as `(name, JSON text)`.
+    pub metas: Vec<(String, String)>,
     /// What of each hit's `_source` to write.
     pub source: SourceFilter,
     /// The fields each hit's `fields` object carries, in its order.
@@ -281,6 +283,7 @@ pub fn search_with<S: BlobStore + 'static>(
     let (knn, early) = crate::knn::prepare(shard, source.query.as_ref(), &cx)
         .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
         .unzip();
+    let early = early.flatten();
     cx.knn = knn.as_ref();
     let query = match &source.query {
         Some(q) => to_lucene(q, &cx),
@@ -289,15 +292,18 @@ pub fn search_with<S: BlobStore + 'static>(
     .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
     let window = source.from.saturating_add(source.size);
     search_options::check_window(window, meta.max_result_window())?;
-    if let Some(what) = source.explain.then(|| explain::refusal(&query)).flatten() {
+    let knn_explained = source.explain && crate::knn::explain::serves(source.query.as_ref(), &cx);
+    if let Some(what) = (source.explain && !knn_explained)
+        .then(|| explain::refusal(&query))
+        .flatten()
+    {
         return Err(ShardError::bad_request(Failure::plain(
             "illegal_argument_exception",
             // ALLOC: error path; one message.
             format!("explain of {what} is not supported by this node yet"),
         )));
     }
-    let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping, knn.is_some())
-        .map_err(ShardError::bad_request)?;
+    let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping);
     let sort = sort_fields(&source.sort, shard, index, Some(&cx))?;
     crate::search_sort_nested::refuse_after(source)?;
     search_options::check(
@@ -420,6 +426,8 @@ pub fn search_with<S: BlobStore + 'static>(
         typed_keys: source.typed_keys,
         // ALLOC: one entry a pipeline aggregation, bounded by the request's.
         pipelines: source.pipelines.clone(),
+        // ALLOC: one entry a `meta`, bounded by the request's.
+        metas: source.metas.clone(),
         source: source.source.clone(),
         // ALLOC: empty; resolved below when there are hits.
         fields: Vec::new(),
@@ -449,8 +457,15 @@ pub fn search_with<S: BlobStore + 'static>(
     }
     if source.explain && !hits.hits.is_empty() {
         let searcher = IndexSearcher::new(&segments, &norms).map_err(ShardError::engine)?;
-        hits.explanations =
-            explain::explain_hits(&searcher, &query, &hits.hits).map_err(ShardError::engine)?;
+        hits.explanations = if knn_explained {
+            hits.hits
+                .iter()
+                .map(|h| crate::knn::explain::explain(h.score.unwrap_or(0.0)))
+                // ALLOC: one explanation a hit, at most the result window.
+                .collect()
+        } else {
+            explain::explain_hits(&searcher, &query, &hits.hits).map_err(ShardError::engine)?
+        };
     }
     if !hits.hits.is_empty() {
         let mut queries: Vec<&crate::dsl::Query> = source

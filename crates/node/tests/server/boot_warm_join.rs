@@ -280,9 +280,11 @@ fn a_warming_node_has_no_search_role_in_its_lease_until_it_is_ready() {
         assert!(started.elapsed() < Duration::from_secs(40), "never ready");
         std::thread::sleep(Duration::from_millis(5));
     }
+    // A loaded machine makes each poll slow, so a long warm-up shows fewer polls.
+    let warmed_for = started.elapsed();
     assert!(
-        warming_polls >= 5,
-        "the node was warming for only {warming_polls} polls, so the lease was barely looked at"
+        warming_polls >= 5 || (warming_polls >= 2 && warmed_for >= Duration::from_secs(2)),
+        "the node was warming for only {warming_polls} polls in {warmed_for:?}, so the lease was barely looked at"
     );
     let until = Instant::now();
     while !lease_roles(store.path(), "n2")

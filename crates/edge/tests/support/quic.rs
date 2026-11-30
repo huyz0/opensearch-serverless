@@ -121,13 +121,27 @@ pub fn deaf_endpoint(p: &Pair, alpn: &[&[u8]]) -> quinn::Endpoint {
 
 pub type Send = h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>;
 
-/// An HTTP/3 connection to `addr`; the driver runs in the background.
-pub async fn connect(endpoint: &quinn::Endpoint, addr: SocketAddr) -> (quinn::Connection, Send) {
-    let conn = endpoint
+/// A QUIC connection to `addr`. A handshake whose first packets were lost on a loaded
+/// runner is tried again, as a client does, instead of waiting out the whole
+/// connect timeout; a refusal or any other error fails at once.
+async fn established(endpoint: &quinn::Endpoint, addr: SocketAddr) -> quinn::Connection {
+    for _ in 0..3 {
+        let connecting = endpoint.connect(addr, "localhost").expect("connecting");
+        match tokio::time::timeout(std::time::Duration::from_secs(8), connecting).await {
+            Ok(connected) => return connected.expect("connected"),
+            Err(_) => continue,
+        }
+    }
+    endpoint
         .connect(addr, "localhost")
         .expect("connecting")
         .await
-        .expect("connected");
+        .expect("connected")
+}
+
+/// An HTTP/3 connection to `addr`; the driver runs in the background.
+pub async fn connect(endpoint: &quinn::Endpoint, addr: SocketAddr) -> (quinn::Connection, Send) {
+    let conn = established(endpoint, addr).await;
     let (mut driver, send) = h3::client::new(h3_quinn::Connection::new(conn.clone()))
         .await
         .expect("h3");

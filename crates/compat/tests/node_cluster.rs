@@ -338,6 +338,8 @@ fn an_assembled_node_answers_every_metric_fixture_as_stock_opensearch_did() {
 
 #[path = "node_cluster/geo.rs"]
 mod geo;
+#[path = "node_cluster/knn_nested.rs"]
+mod knn_nested;
 
 #[test]
 fn an_assembled_node_answers_every_nested_fixture_as_stock_opensearch_did() {
@@ -384,6 +386,28 @@ fn an_assembled_node_answers_every_knn_search_fixture_as_the_stock_plugin_did() 
         .into_iter()
         .flat_map(|f| replay_with(f, true))
         .collect();
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn an_assembled_node_answers_the_faiss_search_options_as_the_stock_plugin_did() {
+    let mut fixtures: Vec<Fixture> = load_dir(&root().join("compat/knn-options"))
+        .expect("fixtures load")
+        .into_iter()
+        .filter(|(_, f)| f.name == "knn search over a faiss hnsw index")
+        .map(|(_, f)| f)
+        .collect();
+    assert_eq!(fixtures.len(), 1);
+    let mut fixture = fixtures.remove(0);
+    // The plugin's stats, warmup, cache and model routes have their own tests.
+    fixture.steps.truncate(24);
+    support::normalise_columns(&mut fixture);
+    let failed = replay_with(fixture, true);
     assert!(
         failed.is_empty(),
         "{} differ:\n{}",

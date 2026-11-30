@@ -139,6 +139,8 @@ pub enum Value {
     Significant(Box<crate::aggs::bucket::significant::SignificantResult>),
     /// `StringRareTerms`: a `rare_terms`' buckets.
     Rare(Box<crate::aggs::bucket::rare::RareResult>),
+    /// `InternalGeoGrid`: a grid's buckets.
+    GeoGrid(Box<crate::aggs::bucket::geo_grid::GeoGridResult>),
     /// `InternalRange`: a `range`'s buckets.
     Range(Box<RangeResult>),
     /// `InternalFilters`: a `filters`' buckets.
@@ -193,6 +195,7 @@ fn reduce_one(parts: &[Value]) -> Option<Value> {
         Value::KeywordTerms(_) => keyword_terms::reduce(parts),
         Value::Significant(_) => super::bucket::significant::reduce(parts),
         Value::Rare(_) => super::bucket::rare::reduce(parts),
+        Value::GeoGrid(_) => super::bucket::geo_grid::reduce(parts),
         Value::Range(_) => range::reduce(parts),
         Value::Filters(_) => filters::reduce(parts),
         Value::Composite(_) => composite::reduce(parts),

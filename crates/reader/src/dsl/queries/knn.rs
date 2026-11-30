@@ -4,7 +4,10 @@
 //!
 //! Served: one field with `vector`, one of `k`, `min_score` and
 //! `max_distance`, `filter` and `boost`. The parameters that change how the
-//! graph is walked are refused as unsupported, never ignored.
+//! graph is walked are served as the plugin serves them on the Lucene engine:
+//! `method_parameters` (`ef_search`), `rescore` and `expand_nested_docs`.
+
+mod options;
 
 use crate::dsl::error::DslError;
 use crate::dsl::queries::More;
@@ -12,6 +15,8 @@ use crate::dsl::query::{Query, parse_inner};
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::{bool_value, float_value, int_value};
 use crate::failure::Failure;
+
+pub use options::MethodParameters;
 
 /// The largest `k` (`KNNQueryBuilder.K_MAX`).
 pub const MAX_K: usize = 10_000;
@@ -43,6 +48,14 @@ pub struct Knn {
     pub boost: f32,
     /// Whether a field the mapping lacks matches nothing instead of failing.
     pub ignore_unmapped: bool,
+    /// `method_parameters`, checked against the field's method when the query
+    /// is built.
+    pub method_parameters: Option<MethodParameters>,
+    /// `expand_nested_docs`, which only a nested field takes.
+    pub expand_nested_docs: bool,
+    /// The space a `knn_score` script named, which the field must be mapped
+    /// in: the script scores in that space and nothing else is recorded.
+    pub script_space: Option<crate::mapping::Space>,
 }
 
 /// `[knn] <name> doesn't support values of type: <token>`.
@@ -128,6 +141,9 @@ struct Params {
     min_score: Option<f32>,
     max_distance: Option<f32>,
     ignore_unmapped: Option<bool>,
+    method_parameters: Option<MethodParameters>,
+    rescore: Option<Option<f32>>,
+    expand_nested_docs: Option<bool>,
 }
 
 /// The field's parameter object: the parser is on its start.
@@ -151,6 +167,9 @@ fn params(p: &mut Parser<'_>) -> Result<Params, DslError> {
                     "min_score" => out.min_score.is_some(),
                     "max_distance" => out.max_distance.is_some(),
                     "ignore_unmapped" => out.ignore_unmapped.is_some(),
+                    "method_parameters" => out.method_parameters.is_some(),
+                    "rescore" => out.rescore.is_some(),
+                    "expand_nested_docs" => out.expand_nested_docs.is_some(),
                     _ => false,
                 };
                 if seen {
@@ -182,9 +201,19 @@ fn params(p: &mut Parser<'_>) -> Result<Params, DslError> {
                     ("ignore_unmapped", other) => {
                         return Err(wrong_type(p, "ignore_unmapped", other));
                     }
-                    ("method_parameters" | "rescore" | "expand_nested_docs", _) => {
-                        // ALLOC: error path; one message.
-                        return Err(DslError::unsupported(&format!("[knn] [{current}]")));
+                    ("method_parameters", Kind::StartObject) => {
+                        out.method_parameters = Some(options::method_parameters(p)?);
+                    }
+                    ("method_parameters", other) => {
+                        return Err(wrong_type(p, "method_parameters", other));
+                    }
+                    ("rescore", _) => out.rescore = Some(options::rescore(p, kind)?),
+                    ("expand_nested_docs", Kind::Bool | Kind::String) => {
+                        out.expand_nested_docs =
+                            Some(bool_value(p).map_err(|e| failed(p, "expand_nested_docs", e))?);
+                    }
+                    ("expand_nested_docs", other) => {
+                        return Err(wrong_type(p, "expand_nested_docs", other));
                     }
                     _ => {
                         // The field name token is the one before the value.
@@ -261,6 +290,10 @@ pub fn parse_knn(p: &mut Parser<'_>) -> Result<More, DslError> {
     } else {
         Mode::MaxDistance(distance.unwrap_or_default())
     };
+    if let Some(method) = &found.method_parameters {
+        options::check_method(method)?;
+    }
+    options::check_rescore(found.rescore.flatten())?;
     let boost = found.boost.unwrap_or(1.0);
     if boost < 0.0 {
         return Err(DslError::unsupported("a negative [knn] boost"));
@@ -274,5 +307,8 @@ pub fn parse_knn(p: &mut Parser<'_>) -> Result<More, DslError> {
         filter: found.filter,
         boost,
         ignore_unmapped: found.ignore_unmapped.unwrap_or(false),
+        method_parameters: found.method_parameters,
+        expand_nested_docs: found.expand_nested_docs.unwrap_or(false),
+        script_space: None,
     })))
 }

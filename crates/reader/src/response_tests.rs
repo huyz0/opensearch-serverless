@@ -1,6 +1,7 @@
 //! Tests; compiled only under `#[cfg(test)]` from the parent module.
 
 use super::*;
+use crate::search::SortValue;
 
 #[test]
 fn a_hit_names_the_fields_its_document_ignored() {
@@ -95,5 +96,25 @@ fn a_refused_reservation_copies_nothing_and_is_kept() {
     assert_eq!(
         s.refused.map(|e| e.to_string()).as_deref(),
         Some("pool full")
+    );
+}
+
+#[test]
+fn a_sort_value_that_is_not_finite_is_a_string() {
+    let mut out = Vec::new();
+    write_sort(
+        &mut out,
+        &[
+            SortValue::Double(f64::INFINITY),
+            SortValue::Double(1.5),
+            SortValue::Float(f32::NEG_INFINITY),
+            SortValue::Score(f32::NAN),
+            SortValue::Long(3),
+        ],
+    )
+    .expect("writes");
+    assert_eq!(
+        String::from_utf8(out).expect("utf8"),
+        r#","sort":["Infinity",1.5,"-Infinity","NaN",3]"#
     );
 }

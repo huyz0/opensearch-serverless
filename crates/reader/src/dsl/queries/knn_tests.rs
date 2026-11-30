@@ -94,16 +94,101 @@ fn a_radial_form_alone_is_a_score_or_a_distance() {
     );
 }
 
+/// A `knn` failure's reason and the location its root cause names.
+fn fail(params: &str) -> (String, Failure) {
+    let f = failure(&format!(
+        r#"{{"knn":{{"v":{{"vector":[1,0,0],"k":3,{params}}}}}}}"#
+    ));
+    (f.reason.clone(), f)
+}
+
 #[test]
-fn the_parameters_that_change_the_walk_are_refused_not_ignored() {
-    for param in [
-        r#""method_parameters":{"ef_search":10}"#,
-        r#""rescore":true"#,
-        r#""expand_nested_docs":true"#,
+fn method_parameters_read_ef_search_and_nprobes() {
+    let q = knn(r#"{"knn":{"v":{"vector":[1],"k":1,"method_parameters":{"ef_search":10}}}}"#);
+    assert_eq!(q.method_parameters.and_then(|m| m.ef_search), Some(10));
+    let q = knn(r#"{"knn":{"v":{"vector":[1],"k":1,"method_parameters":{"nprobes":2}}}}"#);
+    assert_eq!(q.method_parameters.and_then(|m| m.nprobes), Some(2));
+    assert!(
+        knn(r#"{"knn":{"v":{"vector":[1],"k":1}}}"#)
+            .method_parameters
+            .is_none()
+    );
+}
+
+#[test]
+fn method_parameters_fail_as_the_recorded_plugin_does() {
+    let (r, f) = fail(r#""method_parameters":{"ef_search":0}"#);
+    assert_eq!(f.kind, "illegal_argument_exception");
+    assert_eq!(
+        r,
+        "[knn] errors in method parameter [Validation Failed: 1: Validation Failed: 1: ef_search should be greater than 0;;]"
+    );
+    assert_eq!(fail(r#""method_parameters":{"ef_search":-5}"#).0, r);
+    for (params, col) in [
+        (r#""method_parameters":{"ef_search":"x"}"#, 82),
+        (r#""method_parameters":{"ef_search":10.5}"#, 83),
     ] {
-        let r = reason(&format!(r#""vector":[1],"k":1,{param}"#));
-        assert!(r.ends_with("is not supported by this node yet"), "{r}");
+        let (r, f) = fail(params);
+        assert_eq!(f.kind, "x_content_parse_exception");
+        assert_eq!(
+            r,
+            format!("[1:{col}] [knn] failed to parse field [method_parameters]")
+        );
+        let cause = f.root();
+        assert_eq!(cause.kind, "parsing_exception");
+        assert_eq!(cause.reason, "ef_search value must be an integer");
     }
+    let (r, f) = fail(r#""method_parameters":{}"#);
+    assert_eq!(r, "[1:67] [knn] failed to parse field [method_parameters]");
+    assert_eq!(f.root().reason, "method_parameters cannot be empty");
+    assert_eq!(
+        fail(r#""method_parameters":5"#).0,
+        "[1:66] [knn] method_parameters doesn't support values of type: VALUE_NUMBER"
+    );
+}
+
+#[test]
+fn rescore_is_a_bool_or_an_object_with_an_oversample_factor() {
+    for rescore in [
+        "true",
+        "false",
+        "{}",
+        r#"{"oversample_factor":2}"#,
+        r#"{"oversample_factor":100}"#,
+    ] {
+        knn(&format!(
+            r#"{{"knn":{{"v":{{"vector":[1],"k":1,"rescore":{rescore}}}}}}}"#
+        ));
+    }
+    assert_eq!(
+        fail(r#""rescore":{"oversample_factor":0.5}"#).0,
+        "[knn] errors in rescore parameter [Validation Failed: 1: Oversample factor [0.500000] cannot be less than [1.000000];]"
+    );
+    assert_eq!(
+        fail(r#""rescore":{"oversample_factor":100000}"#).0,
+        "[knn] errors in rescore parameter [Validation Failed: 1: Oversample factor [100000.000000] cannot be more than [100.000000];]"
+    );
+    let (r, f) = fail(r#""rescore":{"x":1}"#);
+    assert_eq!(r, "[1:61] [knn] failed to parse field [rescore]");
+    assert_eq!(f.root().reason, "[1:57] [rescore] unknown field [x]");
+    assert_eq!(
+        fail(r#""rescore":"yes""#).0,
+        "[1:56] [knn] rescore doesn't support values of type: VALUE_STRING"
+    );
+}
+
+#[test]
+fn expand_nested_docs_is_a_boolean() {
+    let on = knn(r#"{"knn":{"v":{"vector":[1],"k":1,"expand_nested_docs":true}}}"#);
+    assert!(on.expand_nested_docs);
+    let off = knn(r#"{"knn":{"v":{"vector":[1],"k":1,"expand_nested_docs":false}}}"#);
+    assert!(!off.expand_nested_docs);
+    let (r, f) = fail(r#""expand_nested_docs":"yes""#);
+    assert_eq!(r, "[1:67] [knn] failed to parse field [expand_nested_docs]");
+    assert_eq!(
+        f.cause.expect("cause").reason,
+        "Failed to parse value [yes] as only [true] or [false] are allowed."
+    );
 }
 
 #[test]
@@ -245,5 +330,13 @@ fn ignore_unmapped_parses_as_a_boolean_and_defaults_to_false() {
     assert!(
         r.ends_with("failed to parse field [ignore_unmapped]"),
         "{r}"
+    );
+}
+
+#[test]
+fn an_unknown_method_parameter_fails_the_parse_after_its_value() {
+    assert_eq!(
+        reason(r#""vector":[1],"k":1,"method_parameters":{"nope":1}"#),
+        "[1:71] [knn] failed to parse field [method_parameters]"
     );
 }

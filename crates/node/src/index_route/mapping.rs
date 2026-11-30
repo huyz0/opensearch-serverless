@@ -54,7 +54,7 @@ const PUT_PARAMS: &[&str] = &[
 /// The acknowledgement of an update.
 const ACKNOWLEDGED: &[u8] = br#"{"acknowledged":true}"#;
 
-fn not_found(index: &str) -> RestError {
+pub(super) fn not_found(index: &str) -> RestError {
     refuse(
         404,
         "index_not_found",
@@ -66,7 +66,11 @@ fn not_found(index: &str) -> RestError {
 impl IndexService {
     /// What `name`'s register holds, with a name no index may have (a list,
     /// a wildcard) as an absent one: not an index, not a failure.
-    fn held<'b>(&self, name: &str, buf: &'b mut [u8]) -> Result<(u64, Target<'b>), RestError> {
+    pub(super) fn held<'b>(
+        &self,
+        name: &str,
+        buf: &'b mut [u8],
+    ) -> Result<(u64, Target<'b>), RestError> {
         match self.descriptors.resolve(name, buf) {
             Ok(held) => Ok((held.generation, held.target)),
             Err(MetaError::InvalidName(_)) => Ok((0, Target::Absent)),
@@ -197,7 +201,7 @@ pub(super) fn routes(router: Router, service: &Arc<IndexService>) -> Result<Rout
             )?;
         }
     }
-    Ok(router)
+    super::mapping_field::routes(router, service)
 }
 
 impl IndexService {
@@ -211,6 +215,7 @@ impl IndexService {
         // `index.knn` cannot be given at create yet, so the node setting stands for it.
         let options = ParseOptions {
             knn: self.knn.then_some(true),
+            knn_models: false,
             nested: self.nested,
             geo: self.geo,
         };

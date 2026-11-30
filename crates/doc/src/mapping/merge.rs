@@ -33,6 +33,10 @@ impl Leaf {
             )));
         }
         let mut merged = self.clone();
+        if !incoming.copy_to.is_empty() {
+            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
+            merged.copy_to = incoming.copy_to.clone();
+        }
         // ALLOC: error path; one line a conflicting parameter.
         let mut conflicts = String::new();
         // The geometry mapper's own merge: what the update leaves unset stays,

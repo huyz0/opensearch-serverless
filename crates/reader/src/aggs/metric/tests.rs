@@ -36,6 +36,7 @@ fn agg(name: &str, metric: Metric, field: &str) -> MetricAgg {
         composite: None,
         significant: None,
         rare: None,
+        geo_grid: None,
         scripted: None,
         script: None,
         wrap_longitude: true,
@@ -73,7 +74,7 @@ fn every_served_metric_parses_in_request_order() {
     for m in Metric::ALL {
         assert_eq!(Metric::from_name(m.name()), Some(m));
     }
-    assert_eq!(Metric::from_name("geohash_grid"), None);
+    assert_eq!(Metric::from_name("sampler"), None);
 }
 
 #[test]
@@ -118,12 +119,12 @@ fn malformed_aggregations_fail_as_opensearch_fails_them() {
             "Unknown aggregation type [nope]",
         ),
         (
-            r#"{"aggs":{"a":{"geohash_grid":{"filters":{}}}}}"#,
-            "the [geohash_grid] aggregation is not supported by this node yet",
+            r#"{"aggs":{"a":{"sampler":{"filters":{}}}}}"#,
+            "the [sampler] aggregation is not supported by this node yet",
         ),
         (
-            r#"{"aggs":{"a":{"min":{"field":"n"},"meta":{}}}}"#,
-            "an aggregation's [meta] is not supported by this node yet",
+            r#"{"aggs":{"h":{"histogram":{"field":"n","interval":1},"aggs":{"s":{"sum":{"field":"n"}},"d":{"derivative":{"buckets_path":"s"},"meta":{}}}}}}"#,
+            "a [meta] on the pipeline aggregation [d] is not supported by this node yet",
         ),
         (
             r#"{"aggs":{"a":{"min":{"field":"n"},"aggs":{"b":{"max":{"field":"n"}}}}}}"#,

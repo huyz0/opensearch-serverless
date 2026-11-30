@@ -149,6 +149,16 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         Rule::Index("indices:admin/mappings/get"),
     ),
     (
+        &[Method::Get],
+        "/{index}/_mapping/field/{fields}",
+        Rule::Index("indices:admin/mappings/fields/get"),
+    ),
+    (
+        &[Method::Get],
+        "/{index}/_mappings/field/{fields}",
+        Rule::Index("indices:admin/mappings/fields/get"),
+    ),
+    (
         &[Method::Put, Method::Post],
         "/{index}/_mapping",
         Rule::Index("indices:admin/mapping/put"),

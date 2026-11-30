@@ -17,6 +17,7 @@ fn terms_free_sum() -> AggRequest {
         terms: None,
         histogram: None,
         ranges: None,
+        geo: None,
         rare: None,
         multi: None,
         wrap_longitude: true,

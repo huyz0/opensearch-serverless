@@ -63,3 +63,36 @@ fn a_geo_point_mapping_is_refused_with_the_switch_off() {
         made.text()
     );
 }
+
+// docs/specs/geospatial AC-1
+#[test]
+fn a_field_mapping_read_names_the_fields_and_refuses_what_it_cannot_serve() {
+    let cluster = cluster("true");
+    let made = cluster.call(0, "PUT", "/places", Some(MAPPING));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let r = cluster.call(0, "GET", "/places/_mapping/field/loc,nope", None);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(
+        r.text(),
+        r#"{"places":{"mappings":{"loc":{"full_name":"loc","mapping":{"loc":{"type":"geo_point"}}}}}}"#
+    );
+    let r = cluster.call(
+        0,
+        "GET",
+        "/places/_mapping/field/loc?include_defaults=true",
+        None,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(r.text().contains(r#""doc_values":true"#), "{}", r.text());
+    let r = cluster.call(
+        0,
+        "GET",
+        "/places/_mapping/field/title?include_defaults=true",
+        None,
+    );
+    assert_eq!(r.status, 400, "{}", r.text());
+    let r = cluster.call(0, "GET", "/places/_mapping/field/l*", None);
+    assert_eq!(r.status, 400, "{}", r.text());
+    let r = cluster.call(0, "GET", "/absent/_mapping/field/loc", None);
+    assert_eq!(r.status, 404, "{}", r.text());
+}

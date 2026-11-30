@@ -3,7 +3,25 @@
 //! (`KNN10010DerivedSourceStoredFieldsFormat`): only the bytes of the
 //! vectors' values change.
 
+use crate::document::{FieldValue, ParsedDocument};
 use crate::mapping::MappingError;
+
+/// The vector fields of `doc`'s nested objects, each named once.
+pub(super) fn nested_vector_fields(doc: &ParsedDocument) -> Vec<&str> {
+    // ALLOC: one name a nested vector field, bounded by the mapping's fields.
+    let mut out: Vec<&str> = Vec::new();
+    for (name, _) in doc
+        .nested
+        .iter()
+        .flat_map(|n| n.fields.iter())
+        .filter(|(_, v)| matches!(v, FieldValue::Vector(_)))
+    {
+        if !out.contains(&name.as_str()) {
+            out.push(name.as_str());
+        }
+    }
+    out
+}
 
 /// `source` with the value of each of `fields` (full dotted paths) replaced
 /// by `1`.
@@ -15,10 +33,27 @@ use crate::mapping::MappingError;
 /// inside an array) or the source is not a JSON object: the caller keeps the
 /// document on a Java writer.
 pub fn mask_vectors(source: &[u8], fields: &[&str]) -> Result<Vec<u8>, MappingError> {
+    mask_nested_vectors(source, fields, &[])
+}
+
+/// As [`mask_vectors`], with `nested` the vector fields inside nested objects:
+/// each is masked in every object of the arrays on its path, and a document
+/// that has it in no child is not an error.
+///
+/// # Errors
+///
+/// As [`mask_vectors`].
+pub fn mask_nested_vectors(
+    source: &[u8],
+    fields: &[&str],
+    nested: &[&str],
+) -> Result<Vec<u8>, MappingError> {
+    let all: Vec<&str> = fields.iter().chain(nested).copied().collect();
     let mut scan = Scan {
         src: source,
         pos: 0,
-        fields,
+        fields: &all,
+        nested,
         found: 0,
         // ALLOC: one buffer a document with a vector, its source's length.
         out: Vec::with_capacity(source.len()),
@@ -49,6 +84,8 @@ struct Scan<'a> {
     src: &'a [u8],
     pos: usize,
     fields: &'a [&'a str],
+    /// The fields of `fields` inside nested objects, which sit in arrays.
+    nested: &'a [&'a str],
     found: usize,
     out: Vec<u8>,
     /// Source bytes before this are in `out` already.
@@ -129,9 +166,13 @@ impl Scan<'_> {
                     .extend_from_slice(self.src.get(self.copied..start).unwrap_or(&[]));
                 self.out.push(b'1');
                 self.copied = self.pos;
-                self.found = self.found.saturating_add(1);
+                if !self.nested.contains(&prefix.as_str()) {
+                    self.found = self.found.saturating_add(1);
+                }
             } else if self.peek() == Some(b'{') {
                 self.object(prefix)?;
+            } else if self.peek() == Some(b'[') && self.under_nested(prefix) {
+                self.objects(prefix)?;
             } else {
                 self.skip_value()?;
             }
@@ -140,6 +181,45 @@ impl Scan<'_> {
             match self.peek() {
                 Some(b',') => self.pos = self.pos.saturating_add(1),
                 Some(b'}') => {
+                    self.pos = self.pos.saturating_add(1);
+                    return Ok(());
+                }
+                _ => {
+                    return Err(cannot_place(
+                        "the source is not the JSON object it was parsed as",
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Whether a nested vector field lies below `prefix`.
+    fn under_nested(&self, prefix: &str) -> bool {
+        self.nested
+            .iter()
+            .any(|f| f.strip_prefix(prefix).is_some_and(|r| r.starts_with('.')))
+    }
+
+    /// The array at `pos` whose objects hold nested vector fields under
+    /// `prefix`; its other values are skipped.
+    fn objects(&mut self, prefix: &mut String) -> Result<(), MappingError> {
+        self.expect(b'[')?;
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            self.pos = self.pos.saturating_add(1);
+            return Ok(());
+        }
+        loop {
+            self.skip_ws();
+            if self.peek() == Some(b'{') {
+                self.object(prefix)?;
+            } else {
+                self.skip_value()?;
+            }
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos = self.pos.saturating_add(1),
+                Some(b']') => {
                     self.pos = self.pos.saturating_add(1);
                     return Ok(());
                 }
@@ -197,5 +277,48 @@ impl Scan<'_> {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod nested_tests {
+    use super::mask_nested_vectors;
+
+    fn mask(source: &str, fields: &[&str], nested: &[&str]) -> String {
+        String::from_utf8(mask_nested_vectors(source.as_bytes(), fields, nested).expect("masks"))
+            .expect("utf8")
+    }
+
+    #[test]
+    fn a_vector_is_masked_in_each_object_of_a_nested_array() {
+        let src = r#"{"t":"a","items":[{"n":0,"v":[1,0,0]},{"n":1},{"n":2,"v":[0,1,0]}]}"#;
+        assert_eq!(
+            mask(src, &[], &["items.v"]),
+            r#"{"t":"a","items":[{"n":0,"v":1},{"n":1},{"n":2,"v":1}]}"#
+        );
+    }
+
+    #[test]
+    fn a_single_object_and_a_root_vector_are_masked_together() {
+        let src = r#"{"v":[1,2],"items":{"v":[3,4]}}"#;
+        assert_eq!(
+            mask(src, &["v"], &["items.v"]),
+            r#"{"v":1,"items":{"v":1}}"#
+        );
+    }
+
+    #[test]
+    fn a_nested_vector_found_nowhere_is_not_an_error_but_a_missing_root_one_is() {
+        assert_eq!(
+            mask(r#"{"items":[]}"#, &[], &["items.v"]),
+            r#"{"items":[]}"#
+        );
+        assert!(mask_nested_vectors(br#"{"items":[]}"#, &["v"], &["items.v"]).is_err());
+    }
+
+    #[test]
+    fn scalars_and_empty_arrays_among_the_objects_are_skipped() {
+        let src = r#"{"items":[3,{"v":[1]},[]]}"#;
+        assert_eq!(mask(src, &[], &["items.v"]), r#"{"items":[3,{"v":1},[]]}"#);
     }
 }
