@@ -388,6 +388,12 @@ impl WriterRole {
         self
     }
 
+    /// Hands the shards this role opens `models`, the node's resident k-NN
+    /// models; only the first call counts.
+    pub fn set_models(&self, models: Arc<dyn oss_doc::lucene::ModelLookup>) {
+        let _ = self.models.set(models);
+    }
+
     /// The held shard, opened first through the opener when it is not held.
     pub(super) fn slot_or_open(
         &self,

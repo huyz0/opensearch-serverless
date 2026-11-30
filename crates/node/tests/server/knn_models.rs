@@ -259,3 +259,35 @@ fn a_model_training_past_the_timeout_reads_as_failed_and_deletes() {
     let gone = call(&r, "DELETE", "/_plugins/_knn/models/old", None);
     assert_eq!(gone.status, 200, "{}", gone.text());
 }
+
+// docs/specs/knn-plugin-api AC-36
+#[test]
+fn a_delete_tells_the_hook_the_model_id_once_it_is_gone() {
+    use std::sync::Mutex;
+    let store = Arc::new(Emulator::new(1 << 28, 5));
+    let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = Arc::clone(&seen);
+    let service = Arc::new(
+        KnnModelService::new(&blobs, "", BUF)
+            .with_delete_hook(Arc::new(move |id| sink.lock().unwrap().push(id.to_owned()))),
+    );
+    let router = routes(Router::new(), &service).expect("routes");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let budget = MemoryBudget::new(&support::budget_config());
+    let server =
+        Server::start(listener, support::server_config(), router, &budget).expect("starts");
+    let r = Rig { server, store };
+    put(&r, "hooked", "created");
+    let missing = call(&r, "DELETE", "/_plugins/_knn/models/nope", None);
+    assert_eq!(missing.status, 404);
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "a refused delete is not told"
+    );
+    assert_eq!(
+        call(&r, "DELETE", "/_plugins/_knn/models/hooked", None).status,
+        200
+    );
+    assert_eq!(*seen.lock().unwrap(), ["hooked"]);
+}

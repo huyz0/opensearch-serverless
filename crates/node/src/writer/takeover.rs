@@ -120,11 +120,19 @@ impl WriterRole {
         settle: impl FnOnce(&mut ShardSlot) -> Result<Option<Published>, String>,
     ) -> Result<Option<Published>, String> {
         let key = ShardKey::new(index.uuid.as_str(), shard, Some(index.name.as_str()));
+        let models = self.models.get().cloned();
+        if let Some(models) = &models {
+            // The engine reads a model-mapped field's segments through the
+            // registry, so every model the mapping names is resident first.
+            for id in opening.mapping.model_ids() {
+                models.model(&id).map_err(|e| e.reason)?;
+            }
+        }
         let mut slot = ShardSlot::open(
             key,
             term,
             opening.mapping,
-            opening.modules,
+            (opening.modules, models),
             now_millis,
             self.merging_for_open(),
             fill,

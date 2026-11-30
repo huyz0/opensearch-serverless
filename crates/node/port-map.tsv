@@ -496,3 +496,4 @@ src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs
 src/search_body.rs	new		the request body of a search streamed through the recorder, and the URL parameters that adjust it
 src/search_scope.rs	new		the query a role's document-level security ANDs onto a search
 src/security_scope.rs	new		the security snapshot as the source of that filter
+src/index_route/model_refs.rs	new		which k-NN models a created index names, recorded before its descriptor is written

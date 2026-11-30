@@ -185,6 +185,39 @@ impl ModelLookup for ModelCache {
     }
 }
 
+impl oss_reader::knn::models::ModelLoader for ModelCache {
+    fn load(&self, id: &str) -> Result<(), String> {
+        match self.get(id) {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(format!("model [{id}] does not exist")),
+            Err(e) => Err(format!(
+                "model [{id}] could not be loaded: {}",
+                e.as_exception().map_or("", |x| x.reason())
+            )),
+        }
+    }
+}
+
+/// Builds the node's model cache when k-NN is on and hands it to the
+/// searches (which load the models a shard's mapping names before opening
+/// its segments) and to the writer (which does so before indexing).
+pub(crate) fn wire(
+    config: &crate::assemble::Config,
+    store: &Arc<dyn oss_blob::BlobStore>,
+    budget: &MemoryBudget,
+    role: &crate::writer::WriterRole,
+) -> Option<Arc<ModelCache>> {
+    if !config.knn {
+        return None;
+    }
+    let service = KnnModelService::new(store, &config.base, config.pit_buffer_bytes);
+    let cache = Arc::new(ModelCache::new(service, Arc::new(budget.clone())));
+    let loader: Arc<dyn oss_reader::knn::models::ModelLoader> = cache.clone();
+    oss_reader::knn::models::install(&loader);
+    role.set_models(Arc::clone(&cache) as _);
+    Some(cache)
+}
+
 #[cfg(test)]
 #[path = "knn_model_cache_tests.rs"]
 mod tests;

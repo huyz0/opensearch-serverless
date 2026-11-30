@@ -271,6 +271,7 @@ pub fn search_with<S: BlobStore + 'static>(
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
 ) -> Result<Hits, ShardError> {
     let meta = &shard.meta;
+    crate::knn::models::ensure(&meta.mapping).map_err(ShardError::engine)?;
     let mut cx = QueryContext {
         mapping: &meta.mapping,
         analyzer,

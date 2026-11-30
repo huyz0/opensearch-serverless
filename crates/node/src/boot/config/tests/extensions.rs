@@ -30,10 +30,19 @@ fn the_extensions_pool_is_taken_from_the_page_cache() {
 #[cfg(not(feature = "extensions"))]
 #[test]
 fn without_the_feature_the_variable_takes_no_memory() {
-    let c =
-        NodeConfig::from_lookup(lookup(&with(&[("OSS_EXTENSIONS_PERCENT", "5")]))).expect("valid");
+    // Training and the models take their own shares, so this pins the split without them.
+    let c = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_EXTENSIONS_PERCENT", "5"),
+        ("OSS_KNN_TRAINING_MB", "0"),
+        ("OSS_KNN_MODELS_MB", "0"),
+    ])))
+    .expect("valid");
     let b = c.budget().expect("fits");
-    let off = NodeConfig::from_lookup(lookup(FS)).expect("valid");
+    let off = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_KNN_TRAINING_MB", "0"),
+        ("OSS_KNN_MODELS_MB", "0"),
+    ])))
+    .expect("valid");
     assert_eq!(
         b.pool(Pool::PageCache),
         off.budget().expect("fits").pool(Pool::PageCache)

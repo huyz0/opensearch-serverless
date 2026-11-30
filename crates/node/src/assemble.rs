@@ -301,8 +301,15 @@ pub fn assemble(
     let router = refresh_route::routes(router, Arc::new(RefreshService::new(Arc::clone(&role))))
         .map_err(AssembleError::Route)?;
     let router = pit_route::routes(router, pit).map_err(AssembleError::Route)?;
-    let (router, sec) =
-        crate::admin_assemble::register(router, &store, config, budget, &script_source)?;
+    let knn_models = crate::knn_model_cache::wire(config, &store, budget, &role);
+    let (router, sec) = crate::admin_assemble::register(
+        router,
+        &store,
+        config,
+        budget,
+        &script_source,
+        knn_models.as_ref(),
+    )?;
     if let Some(state) = &sec {
         search.set_read_scope(Arc::new(crate::security_scope::SecurityScope::new(
             Arc::clone(state),
