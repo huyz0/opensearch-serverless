@@ -332,3 +332,11 @@ fn ignore_unmapped_parses_as_a_boolean_and_defaults_to_false() {
         "{r}"
     );
 }
+
+#[test]
+fn an_unknown_method_parameter_fails_the_parse_after_its_value() {
+    assert_eq!(
+        reason(r#""vector":[1],"k":1,"method_parameters":{"nope":1}"#),
+        "[1:71] [knn] failed to parse field [method_parameters]"
+    );
+}

@@ -152,7 +152,31 @@ const COLUMN_STEPS: &[(&str, &str)] = &[
 
 /// Adds the column rules to the steps whose error names a column.
 pub fn normalise_columns(f: &mut Fixture) {
+    if f.name == "knn search over a faiss hnsw index" {
+        for step in f.steps.iter_mut().filter(|s| s.name == "explain true") {
+            step.normalise.push(Rule {
+                pointer: Pointer::parse("/body/hits/hits/*/_node").expect("pointer"),
+                reason: "the node id the recording ran on".into(),
+            });
+        }
+    }
     for step in &mut f.steps {
+        // The recording sent its keys unsorted, so its columns are not the
+        // replay's; the reader's own tests pin the column on a sorted body.
+        if f.name == "knn search over a faiss hnsw index"
+            && step.name == "method_parameters unknown"
+        {
+            for at in [
+                "/body/error/reason",
+                "/body/error/caused_by/col",
+                "/body/error/root_cause/0/col",
+            ] {
+                step.normalise.push(Rule {
+                    pointer: Pointer::parse(at).expect("pointer"),
+                    reason: "the replayed body's keys are re-sorted".into(),
+                });
+            }
+        }
         let function_score = f.name == "match queries"
             && step.name.starts_with("fs ")
             && step
