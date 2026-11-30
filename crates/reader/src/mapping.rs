@@ -199,6 +199,11 @@ impl Mapping {
         self.models.get(name).map(String::as_str)
     }
 
+    /// The ids of the models its `knn_vector` fields name.
+    pub fn model_ids(&self) -> impl Iterator<Item = &str> {
+        self.models.values().map(String::as_str)
+    }
+
     /// Whether `path` is an object field, `nested` or not.
     pub fn is_object(&self, path: &str) -> bool {
         self.objects.contains(path)

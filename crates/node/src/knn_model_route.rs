@@ -55,12 +55,17 @@ fn failed(e: &MetaError) -> RestError {
     }
 }
 
+/// Called with the id of a model once it is deleted.
+pub type DeleteHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Serves the model routes over one deployment's object store.
 pub struct KnnModelService {
     store: Arc<dyn BlobStore>,
     base: String,
     buffer_bytes: usize,
     refs: Option<(Arc<ModelRefs>, DescriptorStore)>,
+    /// Told the id of each model this service deletes.
+    on_delete: Option<DeleteHook>,
 }
 
 impl KnnModelService {
@@ -73,7 +78,16 @@ impl KnnModelService {
             base: base.to_owned(),
             buffer_bytes,
             refs: None,
+            on_delete: None,
         }
+    }
+
+    /// Calls `hook` with the id of each model deleted, once it is gone: the
+    /// node closes the model it holds resident.
+    #[must_use]
+    pub fn with_delete_hook(mut self, hook: DeleteHook) -> Self {
+        self.on_delete = Some(hook);
+        self
     }
 
     /// Refuses a delete of a model an index in `descriptors` still names,
@@ -308,6 +322,9 @@ impl KnnModelService {
         }
         if let Some(run) = object_run {
             self.delete_blob(&id, &run);
+        }
+        if let Some(hook) = &self.on_delete {
+            hook(&id);
         }
         let body = json!({"model_id": id, "result": "deleted"});
         resp.send(200, JSON, body.to_string().as_bytes())
