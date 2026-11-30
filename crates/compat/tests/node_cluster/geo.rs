@@ -120,3 +120,29 @@ fn list_recorded_by_id(fixture: &mut Fixture) {
         }
     }
 }
+
+/// The indices of the geo point options fixture a node serves so far.
+const OPTION_INDICES: [&str; 2] = ["compat-geo-opt-malformed", "compat-geo-opt-z"];
+
+#[test]
+fn an_assembled_node_serves_the_geo_point_options_as_stock_opensearch_did() {
+    let mut fixture = load_dir(&root().join("compat/geo"))
+        .expect("fixtures load")
+        .into_iter()
+        .find(|(p, _)| p.file_name().is_some_and(|n| n == "point-options.json"))
+        .map(|(_, f)| f)
+        .expect("the point options fixture");
+    fixture.steps.retain(|s| {
+        let index = s.request.path.trim_start_matches('/').split('/').next();
+        index.is_some_and(|i| OPTION_INDICES.contains(&i))
+    });
+    list_recorded_by_id(&mut fixture);
+    assert!(fixture.steps.len() > 20, "the served indices' steps");
+    let failed = replay_geo(fixture, false, false, false, true);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}

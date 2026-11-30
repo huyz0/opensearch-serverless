@@ -1,6 +1,10 @@
 //! The slow start in the ranking (docs/specs/reader-slow-start/SPEC.md, AC-3 to AC-5).
 
-use oss_cluster::placement::{ROLE_SEARCH, RampConfig, ShardKey, readers_for, readers_for_at};
+use std::sync::Arc;
+
+use oss_cluster::placement::{
+    HotShardSpread, ROLE_SEARCH, RampConfig, ShardKey, SpreadConfig, readers_for, readers_for_at,
+};
 use oss_format::NodeLease;
 
 const CFG: RampConfig = RampConfig {
@@ -92,6 +96,33 @@ fn a_joiner_not_admitted_ranks_last_and_only_fills_a_long_limit() {
         assert!(!short.contains(&"joiner"), "{short:?}");
         let long = ranked(&f, s, 0, 5);
         assert_eq!(long.last(), Some(&"joiner"));
+    }
+}
+
+// docs/specs/reader-slow-start AC-7 (the spread half): a hot shard's readers are ordered over the
+// ranked list the placement hands it, which holds a joiner only after every admitted reader.
+#[test]
+fn a_hot_shard_spreads_over_admitted_readers_and_never_leads_with_a_joiner() {
+    let f = with_joiner(6, 0);
+    let spread = HotShardSpread::new(
+        SpreadConfig {
+            target_per_second: 1.0,
+            max_readers: 4,
+        },
+        Arc::new(|| 0),
+    )
+    .expect("a spread");
+    for s in 0..200 {
+        let key = ShardKey::new("idx", s);
+        let list = ranked(&f, s, 0, spread.max_readers());
+        assert_eq!(list.len(), 4);
+        // Many searches in one instant make the shard as hot as the spread allows.
+        for _ in 0..50 {
+            let order = spread.order(key, &list);
+            assert!(!order.contains(&"joiner"), "shard {s}: {order:?}");
+            assert_eq!(order.len(), 4);
+        }
+        assert_eq!(spread.width_of(key), 4, "shard {s} is as hot as it gets");
     }
 }
 

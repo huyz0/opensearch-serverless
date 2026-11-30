@@ -408,6 +408,11 @@ pub(crate) fn simple_match(pattern: &str, name: &str) -> bool {
 /// `MappedFieldType.existsQuery`: doc values, else norms (a text field),
 /// else the `_field_names` term.
 fn exists_one(cx: &QueryContext<'_>, field: &str) -> Result<Clause, Failure> {
+    if field == "_ignored" {
+        // `IgnoredFieldMapper`: a document holds one term a field it ignored.
+        // ALLOC: one box a query.
+        return Ok(constant(Clause::Prefix(PrefixQuery::new(field, b""))));
+    }
     let Some(f) = cx.mapping.get(field) else {
         return Ok(match_none());
     };
@@ -438,7 +443,7 @@ pub(crate) fn exists(cx: &QueryContext<'_>, pattern: &str) -> Result<Clause, Fai
         let matching = cx.mapping.names().filter(|n| simple_match(pattern, n));
         // ALLOC: one name a field the pattern matches, at most MAX_FIELDS.
         matching.collect()
-    } else if cx.mapping.get(pattern).is_some() {
+    } else if pattern == "_ignored" || cx.mapping.get(pattern).is_some() {
         // ALLOC: one name.
         vec![pattern]
     } else {

@@ -28,3 +28,4 @@ src/search.rs	new		the search seam: the SearchSink trait and the backend that se
 tests/search.rs	new		search: routing, bounds and refusals
 src/egress.rs	new		the egress seam: the EgressSink trait, its bytes and the backend that checks the host and serves it
 tests/egress.rs	new		egress: codec bounds, the host rule and the routing
+src/c_abi.rs	new		the C ABI of a native plugin library: slices, buffers, host table, symbol names

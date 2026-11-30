@@ -1,7 +1,9 @@
 //! The write block as the index state management runner sets it: the same
 //! merge and descriptor swap the settings route makes, without a request.
 
-use super::{SettingsService, Target, parse};
+use oss_doc::mapping::json::{Json, parse as parse_json};
+
+use super::{SettingsService, Target, flat_members, parse, text_of};
 
 impl SettingsService {
     /// Sets (`on`) or lifts the write block of `index`: `index.blocks.write`
@@ -24,6 +26,35 @@ impl SettingsService {
     /// As [`SettingsService::set_write_block`].
     pub fn set_replicas(&self, index: &str, n: u32) -> Result<(), String> {
         self.set_one(index, &format!(r#"{{"index.number_of_replicas":{n}}}"#))
+    }
+
+    /// The stored value of the setting `key` (a flat name such as
+    /// `index.codec`) of `index`, `None` when it holds none.
+    ///
+    /// # Errors
+    ///
+    /// The reason it could not be read: no such index, or settings that do
+    /// not parse.
+    pub fn index_setting(&self, index: &str, key: &str) -> Result<Option<String>, String> {
+        // ALLOC: one buffer of buffer_bytes for the one read, freed with it.
+        let mut read = vec![0u8; self.buffer_bytes];
+        let held = self
+            .descriptors
+            .resolve(index, &mut read)
+            .map_err(|e| e.to_string())?;
+        let Target::Index(record) = held.target else {
+            return Err(format!("no such index [{index}]"));
+        };
+        let Json::Obj(top) = parse_json(record.settings).map_err(|e| e.to_string())? else {
+            return Err("the stored settings are not an object".to_owned());
+        };
+        // ALLOC: the stored settings, bounded by the descriptor.
+        let mut flat: Vec<(String, Json)> = Vec::new();
+        flat_members(&top, "", &mut flat);
+        Ok(flat
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| text_of(value)))
     }
 
     /// One settings body for one index, through the route's merge and swap.

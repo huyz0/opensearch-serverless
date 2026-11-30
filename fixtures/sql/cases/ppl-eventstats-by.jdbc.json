@@ -1,0 +1,67 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "response": {
+    "schema": [
+      {
+        "name": "name",
+        "type": "string"
+      },
+      {
+        "name": "city",
+        "type": "string"
+      },
+      {
+        "name": "c",
+        "type": "bigint"
+      },
+      {
+        "name": "m",
+        "type": "int"
+      }
+    ],
+    "datarows": [
+      [
+        "eve",
+        null,
+        1,
+        41
+      ],
+      [
+        "ann",
+        "x",
+        3,
+        50
+      ],
+      [
+        "cy",
+        "x",
+        3,
+        50
+      ],
+      [
+        "Al's \"quoted\", name",
+        "x",
+        3,
+        50
+      ],
+      [
+        "bob",
+        "y",
+        1,
+        25
+      ],
+      [
+        "dee",
+        "z",
+        1,
+        null
+      ]
+    ],
+    "total": 6,
+    "size": 6
+  }
+}
