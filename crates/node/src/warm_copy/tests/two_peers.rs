@@ -126,8 +126,8 @@ impl Shards for Opening {
         use std::sync::atomic::Ordering::SeqCst;
         let now = self.now.fetch_add(1, SeqCst).saturating_add(1);
         self.most.fetch_max(now, SeqCst);
-        let give_up = Instant::now() + Duration::from_secs(5);
-        while self.most.load(SeqCst) < self.want && Instant::now() < give_up {
+        let waiting = Instant::now();
+        while self.most.load(SeqCst) < self.want && waiting.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(1));
         }
         std::thread::sleep(Duration::from_millis(40));
