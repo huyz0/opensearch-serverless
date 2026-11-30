@@ -16,6 +16,7 @@ use oss_reader::dsl::parse_chunks;
 use oss_reader::ltr::Evaluator;
 use oss_reader::ltr::models::{Feature, FeatureSet, Models, ResolveError, Resolved, install};
 use oss_reader::search::{Hits, ShardError, search};
+use oss_reader::search_ltr_log::{LogRows, LtrLogged, write};
 use oss_reader::{OpenShard, open_shard};
 use oss_testkit::index::{Spec, blobs};
 
@@ -61,6 +62,7 @@ fn resolved(features: Vec<Feature>) -> Arc<Resolved> {
         .map(|n| match n.as_str() {
             "a" => r#""a":10.0"#,
             "b" => r#""b":1.0"#,
+            "d" => r#""d":1.0"#,
             _ => r#""c":100.0"#,
         })
         .map(str::to_owned)
@@ -81,6 +83,7 @@ impl Models for Fixed {
     fn resolve(&self, _: Option<&str>, name: &str) -> Result<Arc<Resolved>, ResolveError> {
         match name {
             "m" => Ok(resolved(features())),
+            "bm25" => Ok(resolved(vec![feature("d", &[], r#"{"term":{"x0":"w1"}}"#)])),
             "bad_json" => Ok(resolved(vec![feature("a", &[], r#"{"term":"#)])),
             "bad_query" => Ok(resolved(vec![feature("a", &[], r#"{"nope":{}}"#)])),
             "big" => Err(ResolveError::TooBig("model is too big".to_owned())),
@@ -89,10 +92,12 @@ impl Models for Fixed {
         }
     }
 
-    fn feature_set(&self, _: Option<&str>, _: &str) -> Result<Arc<FeatureSet>, ResolveError> {
-        Ok(Arc::new(FeatureSet {
-            features: features(),
-        }))
+    fn feature_set(&self, _: Option<&str>, name: &str) -> Result<Arc<FeatureSet>, ResolveError> {
+        let features = match name {
+            "fs_bm25" => vec![feature("d", &[], r#"{"term":{"x0":"w1"}}"#)],
+            _ => features(),
+        };
+        Ok(Arc::new(FeatureSet { features }))
     }
 
     fn max_window(&self) -> usize {
@@ -263,4 +268,199 @@ fn the_first_pass_collects_the_whole_window_not_only_the_page() {
     let docs: Vec<i32> = got.hits.iter().map(|h| h.doc).collect();
     assert_eq!(docs.len(), 3);
     assert!(docs.iter().all(|d| (10..20).contains(d)), "{docs:?}");
+}
+
+fn log_search(
+    shard: &OpenShard<Emulator>,
+    query: &str,
+    specs: &str,
+    rescore: &str,
+) -> Result<Hits, ShardError> {
+    let body = format!(
+        r#"{{"size":100,"query":{query}{rescore},"ext":{{"ltr_log":{{"log_specs":{specs}}}}}}}"#
+    );
+    let source = parse_chunks([body.as_bytes()]).expect("parses");
+    search(shard, "idx", &source, &Analyzer::standard(None))
+}
+
+fn logged(hits: &Hits) -> Arc<LtrLogged> {
+    let field = hits
+        .fields
+        .iter()
+        .find(|f| f.name == "_ltrlog")
+        .unwrap_or_else(|| panic!("an _ltrlog field in {} hits", hits.hits.len()));
+    Arc::clone(field.ltr.as_ref().expect("its rows"))
+}
+
+const NAMED_M: &str = r#"{"sltr":{"_name":"q","featureset":"fs","params":{"b":3}}}"#;
+const MODEL_M: &str = r#"{"sltr":{"model":"m","params":{"b":3}}}"#;
+
+fn bool_with(clause: &str) -> String {
+    let all = if clause == "should" {
+        r#""filter":[{"match_all":{}}],"#
+    } else {
+        ""
+    };
+    format!(r#"{{"bool":{{{all}"{clause}":[{NAMED_M}]}}}}"#)
+}
+
+#[test]
+fn a_log_scores_each_feature_of_each_hit_and_names_what_matched() {
+    let shard = shard().0;
+    let spec = r#"{"name":"l","named_query":"q"}"#;
+    // The named query is found in every clause of a bool.
+    for clause in ["must", "filter", "should"] {
+        let hits = log_search(&shard, &bool_with(clause), spec, "");
+        let hits = hits.unwrap_or_else(|e| panic!("{clause}: {:?}", e.failure));
+        let all = logged(&hits);
+        assert_eq!(all.logs.len(), 1, "{clause}");
+        let log = &all.logs[0];
+        assert_eq!(log.name, "l");
+        assert_eq!(log.features, ["a", "b", "c"], "{clause}");
+        for (doc, row) in &log.rows {
+            let i = usize::try_from(*doc).expect("doc");
+            let want = [
+                (i % 50 == 1).then_some(2.0),
+                (i * 7).is_multiple_of(13).then_some(3.0),
+                (10..20).contains(&i).then_some(4.0),
+            ];
+            for (f, (got, want)) in row.iter().zip(want).enumerate() {
+                match want {
+                    Some(w) => assert_eq!(*got, w, "{clause} doc {doc} feature {f}"),
+                    None => assert!(got.is_nan(), "{clause} doc {doc} feature {f}"),
+                }
+            }
+        }
+    }
+    // Named inside a named query, and by a feature set rather than a model.
+    let nested = r#"{"bool":{"must":[{"bool":{"_name":"w","filter":[{"sltr":{"_name":"q","featureset":"fs","params":{"b":3}}}]}}]}}"#;
+    let hits = log_search(&shard, nested, spec, "").expect("searches");
+    assert_eq!(logged(&hits).logs[0].features, ["a", "b", "c"]);
+}
+
+#[test]
+fn a_feature_that_matched_nothing_reads_zero_only_when_asked() {
+    let shard = shard().0;
+    for (missing, nan) in [(false, true), (true, false)] {
+        let spec = format!(r#"{{"name":"l","named_query":"q","missing_as_zero":{missing}}}"#);
+        let hits = log_search(&shard, &bool_with("filter"), &spec, "").expect("searches");
+        let all = logged(&hits);
+        let row = &all.logs[0].rows[&0];
+        // document 0: b matches (3), a and c do not
+        assert_eq!(row[1], 3.0);
+        assert_eq!(row[0].is_nan(), nan);
+        assert_eq!(row[2].is_nan(), nan);
+        if !nan {
+            assert_eq!((row[0], row[2]), (0.0, 0.0));
+        }
+    }
+}
+
+#[test]
+fn a_log_can_name_a_rescore_by_its_position() {
+    let shard = shard().0;
+    let rescore =
+        format!(r#","rescore":{{"window_size":10,"query":{{"rescore_query":{MODEL_M}}}}}"#);
+    let hits = log_search(
+        &shard,
+        r#"{"match_all":{}}"#,
+        r#"{"name":"r","rescore_index":0}"#,
+        &rescore,
+    )
+    .expect("searches");
+    assert_eq!(logged(&hits).logs[0].features, ["a", "b", "c"]);
+}
+
+#[test]
+fn a_logged_text_feature_scores_as_the_same_query_does() {
+    let shard = shard().0;
+    let plain = log_search(&shard, r#"{"term":{"x0":"w1"}}"#, "[]", "").expect("plain");
+    let want = plain.hits[0].score.expect("scored");
+    let doc = plain.hits[0].doc;
+    let spec = r#"{"name":"l","named_query":"q"}"#;
+    let query =
+        r#"{"bool":{"filter":[{"sltr":{"_name":"q","featureset":"fs_bm25"}},{"match_all":{}}]}}"#;
+    let hits = log_search(&shard, query, spec, "").expect("searches");
+    let all = logged(&hits);
+    assert_eq!(all.logs[0].rows[&doc][0], want);
+}
+
+#[test]
+fn a_log_that_names_nothing_usable_is_refused() {
+    let shard = shard().0;
+    let plain_sltr = bool_with("filter");
+    let cases = [
+        (
+            r#"{"match_all":{}}"#.to_owned(),
+            r#"{"name":"l","named_query":"q"}"#,
+            "",
+        ),
+        (plain_sltr, r#"{"name":"l","named_query":"other"}"#, ""),
+        (
+            r#"{"match_all":{}}"#.to_owned(),
+            r#"{"name":"l","rescore_index":0}"#,
+            "",
+        ),
+    ];
+    for (query, spec, rescore) in cases {
+        let (status, text) = refusal(log_search(&shard, &query, spec, rescore));
+        assert_eq!(status, 400, "{spec}: {text}");
+    }
+    let rescore =
+        r#","rescore":{"window_size":10,"query":{"rescore_query":{"prefix":{"x0":"w"}}}}"#;
+    let (status, text) = refusal(log_search(
+        &shard,
+        r#"{"match_all":{}}"#,
+        r#"{"name":"l","rescore_index":0}"#,
+        rescore,
+    ));
+    assert_eq!(status, 400);
+    assert!(text.contains("is not an [sltr] query"), "{text}");
+    let (_, text) = refusal(log_search(
+        &shard,
+        &bool_with("filter"),
+        r#"{"name":"l","named_query":"other"}"#,
+        "",
+    ));
+    assert!(text.contains("No query named [other] found"), "{text}");
+    let (_, text) = refusal(log_search(
+        &shard,
+        r#"{"match_all":{}}"#,
+        r#"{"name":"l","rescore_index":0}"#,
+        "",
+    ));
+    assert!(text.contains("No rescore at [rescore_index] [0]"), "{text}");
+}
+
+#[test]
+fn the_log_is_written_as_the_plugin_writes_it() {
+    let logged = LtrLogged {
+        logs: vec![
+            LogRows {
+                name: "one".to_owned(),
+                features: vec!["x".to_owned(), "y\"".to_owned()],
+                rows: [(7, vec![2.0, f32::NAN]), (8, vec![0.5, 1.0])].into(),
+            },
+            LogRows {
+                name: "two".to_owned(),
+                features: vec!["z".to_owned()],
+                rows: [(7, vec![-1.5])].into(),
+            },
+        ],
+    };
+    let text = |doc| {
+        let mut out = Vec::new();
+        write(&mut out, &logged, doc).expect("writes");
+        String::from_utf8(out).expect("utf8")
+    };
+    assert_eq!(
+        text(7),
+        r#""_ltrlog":[{"one":[{"name":"x","value":2.0},{"name":"y\""}]},{"two":[{"name":"z","value":-1.5}]}]"#
+    );
+    // a log with no row for the hit is left out, and the first written is not preceded by a comma
+    assert_eq!(
+        text(8),
+        r#""_ltrlog":[{"one":[{"name":"x","value":0.5},{"name":"y\"","value":1.0}]}]"#
+    );
+    assert_eq!(text(9), r#""_ltrlog":[]"#);
 }

@@ -214,4 +214,13 @@ exclude_re = [
     # its segment blobs whole, so no request, result or score differs (measured
     # on the emulator: 0 requests either way).
     "crates/reader/src/search_ltr.rs:.*replace Built::has_points -> bool with true",
+    # Opening the points a search did not need only reads them (see
+    # `Built::has_points` above); the same holds for the log's.
+    "crates/reader/src/search_ltr_log.rs:.*replace Plan::has_points -> bool with true",
+    # The norms a logged text feature reads: with the list of scored fields
+    # emptied, replaced by a name no field has, or never filled, a logged BM25
+    # score is the same to the last digit (measured: 1.6812863 either way,
+    # over documents of one length), so no test can tell them apart.
+    "crates/reader/src/search_ltr_log.rs:.*replace Plan::scored_fields -> Vec<String> with .*",
+    "crates/reader/src/search_ltr_log.rs:200:20: delete ! in Plan::scored_fields",
 ]
