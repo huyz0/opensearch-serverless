@@ -54,7 +54,9 @@ pub(crate) fn plan(sel: &Select, mapping: &Mapping, size_limit: usize) -> Result
     let mut aggs = Map::new();
     for item in &sel.items {
         match item {
-            Item::Flatten(_) => unreachable!("flatten is expanded before planning"),
+            Item::Flatten(_) | Item::Window(_) => {
+                unreachable!("expanded or refused before planning")
+            }
             Item::Expr(..) => {
                 return Err(Error::unsupported(
                     "a function cannot be combined with aggregates or GROUP BY yet",
