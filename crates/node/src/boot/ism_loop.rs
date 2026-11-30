@@ -1,0 +1,69 @@
+//! The thread that evaluates the managed indices this node owns.
+
+use std::sync::Arc;
+
+use oss_blob::BlobStore;
+use oss_cluster::lease::{LeaseClock, Membership};
+
+use super::renew::Renewal;
+use crate::assemble::Assembled;
+
+/// Starts the loop; `None` when it cannot start, and always on a node
+/// without the coordinator role (its actions need the index services).
+#[cfg(not(feature = "coordinator"))]
+pub(super) fn run_policies(
+    _: &super::NodeConfig,
+    _: &crate::assemble::Config,
+    _: &Assembled,
+    _: (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
+) -> Option<Renewal> {
+    None
+}
+
+/// Starts the loop; `None` when it cannot start.
+#[cfg(feature = "coordinator")]
+pub(super) fn run_policies(
+    boot: &super::NodeConfig,
+    node_config: &crate::assemble::Config,
+    assembled: &Assembled,
+    (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
+) -> Option<Renewal> {
+    use std::time::Duration;
+
+    // `OSS_ISM=false` also stops the runner, so a switched-off node reads nothing.
+    if !boot.plugins.ism {
+        return None;
+    }
+
+    // How often the thread asks the scheduler for work. A tick with nothing due
+    // makes no request, so this bounds how late an evaluation starts and
+    // nothing else.
+    const EVERY: Duration = Duration::from_secs(5);
+    // How long the scheduler trusts what it read of the registry and the
+    // managed set, so a node pays for the refresh once a minute at most.
+    const REFRESH_MS: i64 = 60_000;
+    let mut scheduler = crate::ism_run::schedule::Scheduler::new(
+        store,
+        &boot.base,
+        Arc::clone(&assembled.ism_backend) as _,
+        &boot.node_id,
+        REFRESH_MS,
+        node_config.pit_buffer_bytes,
+    )
+    .ok()?;
+    if boot.plugins.ism_history {
+        scheduler = scheduler.with_history(Arc::clone(&assembled.bulk) as _);
+    }
+    let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
+    Renewal::spawn_named("ism-runner", EVERY, move || {
+        let live: Vec<String> = members
+            .current()
+            .iter()
+            .map(|lease| lease.node_id.clone())
+            .collect();
+        let refs: Vec<&str> = live.iter().map(String::as_str).collect();
+        // A failed tick is tried again at the next one.
+        let _ = scheduler.tick(clock.now_millis(), &refs);
+    })
+    .ok()
+}

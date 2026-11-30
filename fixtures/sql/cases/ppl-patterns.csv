@@ -1,0 +1,8 @@
+name,patterns_field
+ann,<*> <*>
+bob,<*> <*>
+cy,<*> <*> <*> <*>
+dee,<*> <*>
+eve,<*>
+"Al's ""quoted"", name","<*>, <*>"" <*> <*>
+"

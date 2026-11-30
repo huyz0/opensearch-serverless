@@ -46,7 +46,8 @@ fn registering_costs_one_read_and_one_write_even_when_the_entry_is_there() {
     for b in all() {
         let r = registry(&b);
         let (_, first) = counted(b.meter(), || r.register("acme").unwrap());
-        assert_eq!(first, [(Get, 1), (Put, 1)], "{:?}", b.kind);
+        // The first registration also writes the in-use marker: a read and a create.
+        assert_eq!(first, [(Get, 2), (Put, 2)], "{:?}", b.kind);
         let (_, again) = counted(b.meter(), || r.register("acme").unwrap());
         let swap = b.budget(&[(Get, 1), (Put, 1)], &[(Get, 1), (GetRange, 1), (Put, 1)]);
         assert_eq!(again, swap, "{:?}", b.kind);
@@ -325,5 +326,28 @@ fn two_namespaces_share_a_store_without_seeing_each_other() {
         assert!(
             ScheduleRegistry::in_namespace(std::sync::Arc::clone(&b.store), BASE, "a/b").is_err()
         );
+    }
+}
+
+#[test]
+fn the_in_use_marker_is_absent_until_a_tenant_registers_and_costs_one_read_to_ask() {
+    for b in all() {
+        let r = registry(&b);
+        let (idle, sent) = counted(b.meter(), || r.in_use().unwrap());
+        assert!(!idle, "{:?}", b.kind);
+        assert_eq!(sent, [(Get, 1)], "{:?}", b.kind);
+        r.register("acme").unwrap();
+        assert!(registry(&b).in_use().unwrap(), "{:?}", b.kind);
+        // A second tenant finds the marker and writes nothing for it.
+        let (_, second) = counted(b.meter(), || registry(&b).register("globex").unwrap());
+        // The marker's read and the shard's read, then the shard's write.
+        assert_eq!(second, [(Get, 2), (Put, 1)], "{:?}", b.kind);
+        if b.kind == Kind::Emulator {
+            budget::check(
+                "alerting.idle_refresh.requests",
+                total(&sent),
+                "an idle refresh",
+            );
+        }
     }
 }

@@ -31,6 +31,7 @@ AI writes code faster than a shared, free CI can build it, so CI is designed aro
 | pre-push hook | every push | the whole gate: clippy, tests, coverage, docs |
 | `ci.yml` | each PR push, main | PR text and risk, commit messages, tree checks; for Rust changes fmt, clippy, docs, tests of affected crates, mutants on changed lines |
 | `nightly.yml` | 03:17 UTC | coverage, mutants (8 lanes, four at a time, one 160th each, round-robin), slow tests, arm64 clippy, chunkjson fuzzing |
+| `docs-site.yml` | a PR or main push that changes docs, `AGENTS.md`, the skills, the site generator or a settings or boot-config file | generates the mdBook source and builds the site, so a change that breaks it fails its PR; the built site is kept 7 days as an artifact ([building the site](site/building.md)) |
 | `ci-report.yml` | Mondays | cost and queue report |
 
 ## Enforced by

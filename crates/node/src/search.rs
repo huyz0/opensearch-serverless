@@ -456,6 +456,8 @@ use stop::cancelled;
 mod overlay;
 #[path = "search_pipeline_run.rs"]
 mod search_pipeline_run;
+#[path = "search_sample.rs"]
+mod search_sample;
 
 #[cfg(test)]
 #[path = "search_tests.rs"]

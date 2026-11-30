@@ -1,0 +1,1 @@
+source=compat-sql | eventstats avg(age) as avg_age | fields name, avg_age

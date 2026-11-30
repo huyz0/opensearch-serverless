@@ -223,4 +223,17 @@ exclude_re = [
     # over documents of one length), so no test can tell them apart.
     "crates/reader/src/search_ltr_log.rs:.*replace Plan::scored_fields -> Vec<String> with .*",
     "crates/reader/src/search_ltr_log.rs:200:20: delete ! in Plan::scored_fields",
+    # The inner queries a test can build over the nested index score keyword
+    # fields, which carry no norms, so the list of fields whose norms are read
+    # changes nothing a search returns.
+    "crates/reader/src/search_inner_hits.rs:.*replace norm_fields -> Vec<String> with .*",
+    # `signum` is only ever compared with zero, and only for a value with a
+    # decimal part, which is never zero: any function that returns a number
+    # of the value's sign gives the same bounds.
+    "crates/reader/src/numbers.rs:.*in signum",
+    "crates/reader/src/numbers.rs:(130|140|162|172):67:",
+    # The checks before the parse in `java_double` only refuse text the parse
+    # below refuses with the same message, apart from `inf`, `infinity` and
+    # `nan` in any case, which hold no digit and no character of the set.
+    "crates/reader/src/numbers.rs:(26|29):9: replace && with \\|\\| in java_double",
 ]

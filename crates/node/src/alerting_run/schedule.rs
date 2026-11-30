@@ -2,7 +2,9 @@
 //! by the slot it falls in.
 //!
 //! A tick costs nothing between refreshes. A refresh (every `refresh_ms`, or
-//! when the live nodes change) reads the 256 registry shards, then, for each
+//! when the live nodes change) reads the registry's in-use marker (one
+//! request, all an idle deployment pays) and, once any monitor was
+//! registered, the 256 registry shards, then, for each
 //! registered tenant, its monitor index and the bodies this node does not
 //! hold yet. Between refreshes a tick is the clock and the cached bodies: a
 //! monitor's slot comes due by arithmetic, and the claim and the search
@@ -192,6 +194,11 @@ impl Scheduler {
         state.refreshed_at = Some(now_ms);
         // ALLOC: one id a live node, once a refresh.
         state.live = live.iter().map(|n| (*n).to_owned()).collect();
+        // A deployment that never registered a monitor costs this one read.
+        if !self.registry.in_use()? {
+            state.owned.clear();
+            return Ok(());
+        }
         let mut tenants: Vec<String> = Vec::new();
         for shard in 0..REGISTRY_SHARDS {
             tenants.extend(self.registry.tenants(shard)?);

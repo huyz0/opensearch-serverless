@@ -39,3 +39,4 @@ src/schedule_registry.rs	new		registration, removal and slot claims over the reg
 src/monitors.rs	new		a tenant's monitors over the index register and the registry (alerting spec, slice 2); no Java counterpart
 src/doc_set/update.rs	new		update: a change rebuilt from the current document on every swap attempt; the Java has no read-modify-write set change
 src/alerts.rs	new		a monitor's alert register read and changed by compare-and-swap (alerting spec, slice 6); no Java counterpart
+src/ad_checkpoint.rs	new		the checkpoint of a detector's models: chunks and the marker that names them, written by compare-and-swap, deleted by tombstone; no Java counterpart (anomaly-detection ADR 0078)

@@ -7,11 +7,13 @@
 mod support;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use oss_rest::{
-    Decision, JSON, Method, Request, Response, RestError, Router, SearchAdmission, ServerConfig,
+    Admission, Decision, Denial, Guard, JSON, Method, Request, Response, RestError, Router,
+    SearchAdmission, ServerConfig, Verdict,
 };
 use support::{Client, budget, get, post, small, start};
 
@@ -133,6 +135,36 @@ fn server_with_workers(
     wait: Duration,
     hold: &Arc<Hold>,
 ) -> (oss_rest::Server, Arc<Gate>) {
+    server_guarded(workers, size, wait, hold, None)
+}
+
+/// Refuses the `nth` request it sees (counting from 1) with a 401 and admits every other.
+struct DenyNth {
+    seen: AtomicUsize,
+    nth: usize,
+}
+
+impl Guard for DenyNth {
+    fn admit(&self, _: &Admission<'_>) -> Verdict {
+        if self.seen.fetch_add(1, Ordering::AcqRel) + 1 == self.nth {
+            return Verdict::Deny(Denial {
+                status: 401,
+                content_type: JSON,
+                body: r#"{"error":"expired"}"#.to_owned(),
+                challenge: None,
+            });
+        }
+        Verdict::Allow(None)
+    }
+}
+
+fn server_guarded(
+    workers: usize,
+    size: usize,
+    wait: Duration,
+    hold: &Arc<Hold>,
+    guard: Option<Arc<dyn Guard>>,
+) -> (oss_rest::Server, Arc<Gate>) {
     let gate = Gate::new();
     let h = Arc::clone(hold);
     let handler = move |req: &mut Request<'_>, resp: &mut Response<'_>| -> Result<(), RestError> {
@@ -164,6 +196,10 @@ fn server_with_workers(
         )
         .expect("route")
         .with_search_admission(Arc::new(Hook(Arc::clone(&gate))));
+    let router = match guard {
+        Some(guard) => router.with_guard(guard),
+        None => router,
+    };
     let config = ServerConfig {
         workers,
         max_connections: 8,
@@ -318,6 +354,36 @@ fn a_peer_that_closes_while_parked_is_dropped_and_its_counts_return() {
     hold.release();
     assert_eq!(held.join().expect("held").status, 200);
     until("every permit returned", || gate.running() == 0);
+    server.shutdown();
+}
+
+// AC-5 (a replay a guard denies drops its permit and the worker offers again)
+#[test]
+fn a_replay_the_guard_denies_returns_its_permit_and_the_next_parked_search_runs() {
+    let hold = Hold::new();
+    // Requests 1 to 3 are the held search and the two that park; request 4 is the first replay.
+    let guard = Arc::new(DenyNth {
+        seen: AtomicUsize::new(0),
+        nth: 4,
+    });
+    let (server, gate) = server_guarded(2, 4, Duration::from_secs(30), &hold, Some(guard));
+    let addr = server.local_addr();
+    let held = std::thread::spawn(move || Client::connect(addr).request(&search("a", "1")));
+    until("held", || gate.running() == 1);
+    let mut denied = Client::connect(addr);
+    denied.send(&search("a", "2")).expect("sends");
+    until("first parked", || server.search_queue().parked == 1);
+    let mut served = Client::connect(addr);
+    served.send(&search("a", "3")).expect("sends");
+    until("both parked", || server.search_queue().parked == 2);
+    hold.release();
+    assert_eq!(held.join().expect("held").status, 200);
+    let refused = denied.reply().expect("a reply");
+    assert_eq!(refused.status, 401, "{:?}", refused.body);
+    let ran = served.reply().expect("a reply");
+    assert_eq!((ran.status, ran.json()["body"].clone()), (200, "3".into()));
+    until("every permit returned", || gate.running() == 0);
+    assert_eq!(server.search_queue().parked, 0);
     server.shutdown();
 }
 

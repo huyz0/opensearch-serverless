@@ -1,0 +1,1 @@
+source=compat-sql | streamstats count() as n | fields name, n

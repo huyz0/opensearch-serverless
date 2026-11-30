@@ -36,6 +36,7 @@
 //! bucketed descriptor ([`FormatError::NotFollowable`]); a reader follows it
 //! through the bucket manifest instead.
 
+mod ad_checkpoint;
 mod alert_set;
 mod alias_record;
 mod bucket_manifest;
@@ -86,6 +87,10 @@ mod transport_secret;
 mod unit_layout;
 mod wal_record;
 
+pub use ad_checkpoint::{
+    ChunkRef, MAX_CHECKPOINT_CHUNK_BYTES, MAX_CHECKPOINT_CHUNKS, MAX_CHECKPOINT_MARKER_BYTES,
+    MAX_MARKER_NODE_BYTES, Marker, checkpoint_chunk_key, checkpoint_marker_key,
+};
 pub use alert_set::{MAX_ALERT_SET_BYTES, alert_set_key, check_alert_set};
 pub use alias_record::{ALIAS_DISCRIMINATOR, AliasMutation, AliasRecord};
 pub use bucket_manifest::{
@@ -151,8 +156,8 @@ pub use restore_mark::{RESTORING_KEY, RESTORING_WHY, is_restoring, mark_restorin
 pub use schedule_registry::{
     ALERTING_NAMESPACE, MAX_REGISTRY_ENTRIES, MAX_REGISTRY_SHARD_BYTES, MAX_TENANT_ID_BYTES,
     REGISTRY_SHARDS, RUN_CLAIM_BYTES, RegistryShard, check_tenant_id, decode_run_claim,
-    encode_run_claim, registry_shard_key, registry_shard_key_in, registry_shard_of, run_claim_key,
-    run_claim_key_in,
+    encode_run_claim, registry_in_use_key_in, registry_shard_key, registry_shard_key_in,
+    registry_shard_of, run_claim_key, run_claim_key_in,
 };
 pub use segment_blob::{
     SegmentBlobHeader, SegmentFile, blob_order as segment_blob_order,

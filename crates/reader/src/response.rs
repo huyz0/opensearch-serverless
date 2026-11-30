@@ -32,6 +32,9 @@ use lucene_search::Explanation;
 struct Stored<'a> {
     id_field: Option<i32>,
     source_field: Option<i32>,
+    ignored_field: Option<i32>,
+    /// The fields the hit's document could not index, read from `_ignored`.
+    ignored: Vec<String>,
     id: Vec<u8>,
     source: Vec<u8>,
     reserve: &'a mut dyn FnMut(usize) -> io::Result<()>,
@@ -43,6 +46,9 @@ impl<'a> Stored<'a> {
         Self {
             id_field: None,
             source_field: None,
+            ignored_field: None,
+            // ALLOC: none until a document names an ignored field.
+            ignored: Vec::new(),
             // ALLOC: none until a field is copied, and then what `reserve`
             // granted.
             id: Vec::new(),
@@ -59,12 +65,26 @@ impl StoredFieldVisitor for Stored<'_> {
         &mut self,
         field_number: i32,
     ) -> lucene_codecs::stored_fields::Result<VisitStatus> {
-        let wanted = Some(field_number) == self.id_field || Some(field_number) == self.source_field;
+        let wanted = Some(field_number) == self.id_field
+            || Some(field_number) == self.source_field
+            || Some(field_number) == self.ignored_field;
         Ok(if wanted {
             VisitStatus::Yes
         } else {
             VisitStatus::No
         })
+    }
+
+    fn string_field(
+        &mut self,
+        field_number: i32,
+        value: &str,
+    ) -> lucene_codecs::stored_fields::Result<()> {
+        if Some(field_number) == self.ignored_field {
+            // ALLOC: one name an ignored field of the document, bounded by its stored fields.
+            self.ignored.push(value.to_owned());
+        }
+        Ok(())
     }
 
     fn binary_field(
@@ -89,6 +109,21 @@ impl StoredFieldVisitor for Stored<'_> {
         into.extend_from_slice(value);
         Ok(())
     }
+}
+
+/// `,"_ignored":[...]`: the fields a document could not index.
+fn write_ignored(out: &mut dyn Write, ignored: &[String]) -> io::Result<()> {
+    if ignored.is_empty() {
+        return Ok(());
+    }
+    out.write_all(b",\"_ignored\":[")?;
+    for (i, name) in ignored.iter().enumerate() {
+        if i > 0 {
+            out.write_all(b",")?;
+        }
+        write_json_str(out, name)?;
+    }
+    out.write_all(b"]")
 }
 
 /// Writes the response for `hits` of `shard` of index `index`, fetching
@@ -297,8 +332,10 @@ fn write_hit_list<S: BlobStore + 'static>(
         let infos = segment.field_infos();
         stored.id_field = infos.field_by_name("_id").map(|f| f.number);
         stored.source_field = infos.field_by_name("_source").map(|f| f.number);
+        stored.ignored_field = infos.field_by_name("_ignored").map(|f| f.number);
         stored.id.clear();
         stored.source.clear();
+        stored.ignored.clear();
         segment
             .visit_source_document(hit.doc.saturating_sub(segment.doc_base), stored)
             .map_err(io::Error::other)?;
@@ -325,6 +362,7 @@ fn write_hit_list<S: BlobStore + 'static>(
         )?;
         out.write_all(b",\"_score\":")?;
         write_score(out, hit.score)?;
+        write_ignored(out, &stored.ignored)?;
         if !view.source.skip && stored.source_field.is_some() && !stored.source.is_empty() {
             if stored.source.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
                 return Err(io::Error::other("a _source that is not JSON"));
@@ -404,89 +442,5 @@ mod hits_tests;
 mod selected_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn float(f: f32) -> String {
-        let mut out = Vec::new();
-        write_java_float(&mut out, f).expect("writes");
-        String::from_utf8(out).expect("utf-8")
-    }
-
-    fn id(bytes: &[u8]) -> String {
-        let mut out = Vec::new();
-        write_id(&mut out, bytes).expect("writes");
-        String::from_utf8(out).expect("utf-8")
-    }
-
-    #[test]
-    fn floats_print_as_java_prints_them() {
-        assert_eq!(float(1.0), "1.0");
-        assert_eq!(float(0.0), "0.0");
-        assert_eq!(float(-2.0), "-2.0");
-        assert_eq!(float(0.526_957_87), "0.52695787");
-        assert_eq!(float(1.239_934_2), "1.2399342");
-        assert_eq!(float(0.001), "0.001");
-        assert_eq!(float(9_999_999.0), "9999999.0");
-        assert_eq!(float(1e7), "1.0E7");
-        assert_eq!(float(1.5e-4), "1.5E-4");
-        assert_eq!(float(-3.25e10), "-3.25E10");
-        assert_eq!(float(f32::NAN), "NaN");
-        assert_eq!(float(f32::INFINITY), "Infinity");
-        assert_eq!(float(f32::NEG_INFINITY), "-Infinity");
-    }
-
-    #[test]
-    fn ids_decode_as_uid_decodes_them() {
-        // `Uid.encodeId("1")`: numeric, one digit then the padding nibble.
-        assert_eq!(id(&[0xfe, 0x1f]), "\"1\"");
-        assert_eq!(id(&[0xfe, 0x12, 0x34]), "\"1234\"");
-        assert_eq!(id(&[0xfe, 0x12, 0x3f]), "\"123\"");
-        assert_eq!(id(&[0xff, b'a', b'"']), "\"a\\\"\"");
-        // Base64 ids: "AAAA" decodes to three zero bytes; the escape byte
-        // marks one whose first byte would read as a tag.
-        assert_eq!(id(&[0, 0, 0]), "\"AAAA\"");
-        assert_eq!(id(&[0xfd, 0xfb, 0xff]), "\"-_8\"");
-        assert_eq!(id(&[0x4d, 0x61]), "\"TWE\"");
-        assert_eq!(id(&[0x4d]), "\"TQ\"");
-        assert_eq!(id(&[]), "\"\"");
-    }
-
-    #[test]
-    fn the_visitor_keeps_only_the_id_and_the_source() {
-        let mut granted = Vec::new();
-        let mut grant = |n| {
-            granted.push(n);
-            Ok(())
-        };
-        let mut s = Stored::new(&mut grant);
-        s.id_field = Some(0);
-        s.source_field = Some(1);
-        assert!(matches!(s.needs_field(0), Ok(VisitStatus::Yes)));
-        assert!(matches!(s.needs_field(1), Ok(VisitStatus::Yes)));
-        assert!(matches!(s.needs_field(2), Ok(VisitStatus::No)));
-        s.binary_field(0, b"id").expect("id");
-        s.binary_field(1, b"{}").expect("source");
-        assert_eq!(
-            (s.id.as_slice(), s.source.as_slice()),
-            (&b"id"[..], &b"{}"[..])
-        );
-        s.binary_field(1, b"{1}").expect("source");
-        s.binary_field(1, b"{}").expect("a shorter source fits");
-        drop(s);
-        assert_eq!(granted, [2, 2, 1], "each buffer grows by what was granted");
-    }
-
-    #[test]
-    fn a_refused_reservation_copies_nothing_and_is_kept() {
-        let mut refuse = |_| Err(io::Error::other("pool full"));
-        let mut s = Stored::new(&mut refuse);
-        s.source_field = Some(1);
-        s.binary_field(1, b"{}").expect("visits");
-        assert!(s.source.is_empty());
-        assert_eq!(
-            s.refused.map(|e| e.to_string()).as_deref(),
-            Some("pool full")
-        );
-    }
-}
+#[path = "response_tests.rs"]
+mod tests;

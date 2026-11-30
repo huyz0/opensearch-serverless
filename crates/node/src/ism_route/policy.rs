@@ -156,10 +156,40 @@ fn transition(t: &Value, state: &str, names: &[&str]) -> Result<(), String> {
             if !CONDITIONS.contains(&key.as_str()) {
                 return Err(condition_refusal(key));
             }
-            if key != "cron" {
+            if key == "cron" {
+                cron(value)?;
+            } else {
                 time_value(key, value)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// A cron condition: an `expression` of five fields that matches some minute,
+/// and a `timezone` (default UTC) the zone database knows.
+fn cron(value: &Value) -> Result<(), String> {
+    let body = object(value, "cron")?;
+    let expression = body
+        .get("expression")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "a cron condition needs an [expression]".to_owned())?;
+    let zone = match body.get("timezone") {
+        None => "UTC",
+        Some(z) => z
+            .as_str()
+            .ok_or_else(|| "a cron [timezone] is a string".to_owned())?,
+    };
+    if let Some(key) = body
+        .keys()
+        .find(|k| !matches!(k.as_str(), "expression" | "timezone"))
+    {
+        return Err(format!("a cron condition has no [{key}]"));
+    }
+    if crate::ism_run::cron::next_after(expression, zone, 0).is_none() {
+        return Err(format!(
+            "the cron expression [{expression}] in zone [{zone}] is not a valid schedule"
+        ));
     }
     Ok(())
 }
@@ -322,6 +352,35 @@ mod tests {
         ] {
             let err = checked("p", &put(states), 0).unwrap_err();
             assert!(err.contains(word), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_cron_condition_needs_a_schedule_that_matches_in_a_known_zone() {
+        let with = |cron: &str| {
+            format!(
+                r#"[{{"name":"a","transitions":[{{"state_name":"a","conditions":{{"cron":{cron}}}}}]}}]"#
+            )
+        };
+        for ok in [
+            r#"{"expression":"0 9 * * 1-5"}"#,
+            r#"{"expression":"*/15 * * * *","timezone":"America/Los_Angeles"}"#,
+        ] {
+            assert!(checked("p", &put(&with(ok)), 0).is_ok(), "{ok}");
+        }
+        for (bad, word) in [
+            (r#"{}"#, "expression"),
+            (r#"{"expression":"nope"}"#, "not a valid schedule"),
+            (r#"{"expression":"0 0 31 2 *"}"#, "not a valid schedule"),
+            (
+                r#"{"expression":"0 0 * * *","timezone":"No/Where"}"#,
+                "No/Where",
+            ),
+            (r#"{"expression":"0 0 * * *","timezone":3}"#, "string"),
+            (r#"{"expression":"0 0 * * *","x":1}"#, "no [x]"),
+        ] {
+            let err = checked("p", &put(&with(bad)), 0).unwrap_err();
+            assert!(err.contains(word), "{bad}: {err}");
         }
     }
 

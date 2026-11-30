@@ -83,6 +83,8 @@ pub enum Item {
     Agg(Agg, Option<String>),
     /// A scalar expression, its alias and its text as written (the column's name).
     Expr(crate::expr::Expr, Option<String>, String),
+    /// The leaf columns of the flattened object `Select::flatten[i]` (PPL `flatten`).
+    Flatten(usize),
 }
 
 /// An aggregate call.
@@ -149,6 +151,10 @@ pub struct Select {
     pub(crate) offset: u64,
     /// The fields a PPL `dedup` keeps the first row of; empty when there is none.
     pub(crate) dedup: Vec<String>,
+    /// The constants a PPL `fillnull` puts in place of a missing value, by field.
+    pub(crate) fills: Vec<(String, Lit)>,
+    /// The objects a PPL `flatten` lifts the leaves of, each with the names it was given.
+    pub(crate) flatten: Vec<(String, Vec<String>)>,
 }
 
 impl Select {

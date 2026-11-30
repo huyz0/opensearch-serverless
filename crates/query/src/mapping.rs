@@ -102,6 +102,12 @@ impl Mapping {
         self.fields.get(path)
     }
 
+    /// Whether `name` is an object: no leaf of its own, with leaves under it.
+    pub(crate) fn is_object(&self, name: &str) -> bool {
+        let under = format!("{name}.");
+        !self.fields.contains_key(name) && self.fields.keys().any(|k| k.starts_with(&under))
+    }
+
     /// The top-level names in the plugin's `SELECT *` order, each with its leaf when
     /// it is one (an object is a single column holding the object).
     pub(crate) fn star_columns(&self) -> Vec<(String, Option<&Field>)> {

@@ -321,3 +321,23 @@ fn now_in_a_date_range_is_the_instant_given_and_refused_without_one() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn an_exists_query_on_ignored_matches_any_term_of_the_field() {
+    let want = Clause::ConstantScore(Box::new(ConstantScoreQuery::new(
+        Clause::Prefix(lucene_search::PrefixQuery::new("_ignored", b"")),
+        1.0,
+    )));
+    for body in [
+        r#"{"query":{"exists":{"field":"_ignored"}}}"#,
+        r#"{"query":{"exists":{"field":"_ign*"}}}"#,
+    ] {
+        let got = built(body).expect("builds");
+        // The wildcard names only mapped fields, so it matches nothing.
+        if body.contains('*') {
+            assert_eq!(got.must, [none()], "{body}");
+        } else {
+            assert_eq!(got.must, std::slice::from_ref(&want), "{body}");
+        }
+    }
+}

@@ -10,6 +10,7 @@ mod commit_push;
 mod common;
 mod frozen;
 mod frozen_bucket;
+mod inner_hits;
 mod knn_requests;
 mod nested_requests;
 mod never_written;

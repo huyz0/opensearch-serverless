@@ -41,6 +41,7 @@
 //!   retried create, and finishing a delete from the [`ReclaimQueue`] once a
 //!   writer that missed it has stopped.
 
+mod ad_checkpoint;
 mod alerts;
 mod alias_mutations;
 mod alias_restore;
@@ -75,6 +76,7 @@ mod stock_read;
 mod stock_restore;
 mod sweep;
 
+pub use ad_checkpoint::{CheckpointStore, Loaded, Written};
 pub use alerts::Alerts;
 pub use alias_mutations::{AliasAt, AliasClock, AliasMutations};
 pub use changes::{ChangeStripes, Snapshot};

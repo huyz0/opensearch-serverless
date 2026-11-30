@@ -1,0 +1,47 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "response": {
+    "schema": [
+      {
+        "name": "name",
+        "type": "string"
+      },
+      {
+        "name": "avg_age",
+        "type": "double"
+      }
+    ],
+    "datarows": [
+      [
+        "ann",
+        36.2
+      ],
+      [
+        "bob",
+        36.2
+      ],
+      [
+        "cy",
+        36.2
+      ],
+      [
+        "dee",
+        36.2
+      ],
+      [
+        "eve",
+        36.2
+      ],
+      [
+        "Al's \"quoted\", name",
+        36.2
+      ]
+    ],
+    "total": 6,
+    "size": 6
+  }
+}

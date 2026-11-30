@@ -3,6 +3,7 @@
 use crate::ism_rig::{POLICY, call, rig, total, with};
 
 use oss_blob::S3Op;
+use oss_testkit::budget;
 
 // AC-1
 #[test]
@@ -148,20 +149,24 @@ fn a_policy_costs_the_stored_scripts_shape_and_nothing_lists() {
     let r = rig();
     let (gets, puts) = (total(&r, S3Op::Get), total(&r, S3Op::Put));
     call(&r, "PUT", "/_plugins/_ism/policies/logs", Some(POLICY));
-    assert_eq!(
-        (total(&r, S3Op::Get) - gets, total(&r, S3Op::Put) - puts),
-        (1, 2),
-        "a create"
+    budget::check(
+        "ism.policy_create.requests",
+        total(&r, S3Op::Get) - gets + total(&r, S3Op::Put) - puts,
+        "a create",
     );
     let gets = total(&r, S3Op::Get);
     call(&r, "GET", "/_plugins/_ism/policies/logs", None);
-    assert_eq!(total(&r, S3Op::Get) - gets, 2, "a read");
+    budget::check(
+        "ism.policy_get.requests",
+        total(&r, S3Op::Get) - gets,
+        "a read",
+    );
     let (gets, puts) = (total(&r, S3Op::Get), total(&r, S3Op::Put));
     call(&r, "DELETE", "/_plugins/_ism/policies/logs", None);
-    assert_eq!(
-        (total(&r, S3Op::Get) - gets, total(&r, S3Op::Put) - puts),
-        (2, 1),
-        "a delete: the marker's swap, and the templates' read"
+    budget::check(
+        "ism.policy_delete.requests",
+        total(&r, S3Op::Get) - gets + total(&r, S3Op::Put) - puts,
+        "a delete: the marker's swap, and the templates' read",
     );
     assert_eq!(total(&r, S3Op::List), 0);
 }

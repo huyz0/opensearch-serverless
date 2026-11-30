@@ -42,7 +42,7 @@ pub fn check_tenant_id(tenant: &str) -> Result<(), FormatError> {
     check_segment(tenant, "a tenant id")
 }
 
-fn check_segment(id: &str, what: &'static str) -> Result<(), FormatError> {
+pub(crate) fn check_segment(id: &str, what: &'static str) -> Result<(), FormatError> {
     if id.len() > MAX_TENANT_ID_BYTES {
         return Err(FormatError::TooLarge {
             what,
@@ -75,7 +75,7 @@ pub fn registry_shard_of(tenant: &str) -> usize {
     hash as usize % REGISTRY_SHARDS
 }
 
-fn check_base(base: &str) -> Result<(), FormatError> {
+pub(crate) fn check_base(base: &str) -> Result<(), FormatError> {
     if base.is_empty() || base.ends_with('/') {
         Ok(())
     } else {
@@ -83,7 +83,7 @@ fn check_base(base: &str) -> Result<(), FormatError> {
     }
 }
 
-fn check_namespace(namespace: &str) -> Result<(), FormatError> {
+pub(crate) fn check_namespace(namespace: &str) -> Result<(), FormatError> {
     check_segment(namespace, "a namespace")
 }
 
@@ -115,6 +115,20 @@ pub fn registry_shard_key_in(
     }
     // ALLOC: one key, the length of its parts.
     Ok(format!("{base}{namespace}/registry/{shard:03}"))
+}
+
+/// The key of the register whose existence says some item of `namespace` was
+/// ever registered, so a node that finds it absent reads no shard.
+///
+/// # Errors
+///
+/// [`FormatError::Corrupt`] for a base that is not empty and does not end in
+/// `/`, or a namespace that is not a plain path segment.
+pub fn registry_in_use_key_in(base: &str, namespace: &str) -> Result<String, FormatError> {
+    check_base(base)?;
+    check_namespace(namespace)?;
+    // ALLOC: one key, the length of its parts.
+    Ok(format!("{base}{namespace}/registry/in-use"))
 }
 
 /// The key of a monitor's run claim register in the alerting namespace.

@@ -1,0 +1,47 @@
+{
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "response": {
+    "schema": [
+      {
+        "name": "name",
+        "type": "string"
+      },
+      {
+        "name": "n",
+        "type": "bigint"
+      }
+    ],
+    "datarows": [
+      [
+        "ann",
+        1
+      ],
+      [
+        "bob",
+        2
+      ],
+      [
+        "cy",
+        3
+      ],
+      [
+        "dee",
+        4
+      ],
+      [
+        "eve",
+        5
+      ],
+      [
+        "Al's \"quoted\", name",
+        6
+      ]
+    ],
+    "total": 6,
+    "size": 6
+  }
+}
