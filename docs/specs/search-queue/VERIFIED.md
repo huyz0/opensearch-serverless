@@ -4,7 +4,7 @@
 - AC-2: `an_over_share_search_is_parked_off_the_worker_and_answered_with_its_body_when_a_worker_frees` in crates/rest/tests/search_queue.rs
 - AC-3: `a_full_queue_answers_429_with_retry_after_and_closes` in crates/rest/tests/search_queue.rs
 - AC-4: `a_parked_search_past_the_wait_is_answered_429_and_its_counts_return` in crates/rest/tests/search_queue.rs, and `a_parked_search_expires_while_new_connections_keep_arriving` in the same file
-- AC-5: `a_peer_that_closes_while_parked_is_dropped_and_its_counts_return` in crates/rest/tests/search_queue.rs (the permit on a replay a guard denies: NOT-RUN: no test of its own)
+- AC-5: `a_peer_that_closes_while_parked_is_dropped_and_its_counts_return` in crates/rest/tests/search_queue.rs and `a_replay_the_guard_denies_returns_its_permit_and_the_next_parked_search_runs` (same file): a guard that refuses the first replay answers it 401, the gate's running count returns to 0 and the next parked search of the tenant is served. Written after the code; with the worker's `offer()` after a replay commented out it still passes, because the idle poll offers too, so it pins the permit's return and the next search running, not that call
 - AC-6: `shutdown_answers_a_parked_entry_503_and_closes_it` in crates/rest/tests/search_queue.rs
 - AC-7: `an_offer_reaches_workers_idle_in_the_channel_and_a_tenant_over_its_share_runs_when_the_node_is_under_its_bound` in crates/rest/tests/search_queue.rs
 - AC-8: `the_queue_is_off_by_default_and_takes_its_settings` and `the_queue_refuses_what_the_server_cannot_hold` in crates/node/src/boot/config/tests/resident.rs; the report in `a_node_with_the_queue_on_serves_searches_and_reports_it_and_one_without_does_not` in crates/node/tests/server/boot_search_queue.rs
