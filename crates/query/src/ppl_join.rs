@@ -14,11 +14,9 @@ impl Parser {
     pub(crate) fn ppl_join_command(&mut self, sel: &mut Select, cmd: &str) -> Result<bool, Error> {
         match (cmd, sel.join.is_some()) {
             ("join" | "lookup", false) => {
+                // `stats`, a window command and `flatten` each leave a non-star item behind.
                 if !sel.dedup.is_empty()
-                    || !sel.group.is_empty()
-                    || !sel.windows.is_empty()
                     || !sel.fills.is_empty()
-                    || !sel.flatten.is_empty()
                     || sel
                         .items
                         .iter()
