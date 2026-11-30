@@ -115,6 +115,8 @@ pub(crate) mod knn_model_query;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_model_refs;
 #[cfg(all(feature = "reader", feature = "writer"))]
+pub mod knn_model_resident;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_model_route;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod knn_setting;
