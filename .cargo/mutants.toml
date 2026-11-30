@@ -210,4 +210,8 @@ exclude_re = [
     # Every point is at version 1 today and a manifest naming another is
     # refused, so `ManifestPoint::version` returning 1 is the same.
     "crates/ext/src/manifest.rs:.*replace ManifestPoint::version -> u32 with 1",
+    # Opening the points a search did not need only reads them: a shard holds
+    # its segment blobs whole, so no request, result or score differs (measured
+    # on the emulator: 0 requests either way).
+    "crates/reader/src/search_ltr.rs:.*replace Built::has_points -> bool with true",
 ]
