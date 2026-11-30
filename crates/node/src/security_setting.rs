@@ -35,4 +35,4 @@ pub fn admin_pair(
 #[cfg(feature = "writer")]
 mod jwt;
 #[cfg(feature = "writer")]
-pub use jwt::{JwtSettings, Settings, read};
+pub use jwt::{JwtSettings, Keys, Settings, read};

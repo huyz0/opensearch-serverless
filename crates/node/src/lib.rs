@@ -223,7 +223,13 @@ pub mod security_auth;
 pub mod security_authz;
 pub(crate) mod security_authz_all_access;
 #[cfg(feature = "writer")]
+pub mod security_fetch;
+#[cfg(feature = "writer")]
+pub mod security_jwks;
+#[cfg(feature = "writer")]
 pub mod security_jwt;
+#[cfg(feature = "writer")]
+pub mod security_oidc;
 #[cfg(feature = "writer")]
 pub mod security_route;
 pub mod security_setting;
