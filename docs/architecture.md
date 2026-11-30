@@ -62,6 +62,7 @@ graph TD
     oss-node -.-> oss-transport
     oss-node --> oss-types
     oss-node -.-> oss-writer
+    oss-plugin-echo --> oss-ext
     oss-query
     oss-reader --> oss-blob
     oss-reader --> oss-cluster
