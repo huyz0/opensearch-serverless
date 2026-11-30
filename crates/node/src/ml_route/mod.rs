@@ -20,6 +20,7 @@ mod routes;
 mod search;
 mod stats;
 mod tasks;
+mod tools;
 mod url_register;
 
 use std::sync::Arc;
