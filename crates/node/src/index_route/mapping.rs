@@ -215,6 +215,7 @@ impl IndexService {
         // `index.knn` cannot be given at create yet, so the node setting stands for it.
         let options = ParseOptions {
             knn: self.knn.then_some(true),
+            knn_models: false,
             nested: self.nested,
             geo: self.geo,
         };

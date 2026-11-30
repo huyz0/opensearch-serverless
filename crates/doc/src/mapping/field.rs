@@ -192,8 +192,8 @@ impl Leaf {
 
     /// The checks `TypeParser.parse` makes on a field that names a model: it
     /// takes neither a method nor a dimension, both of which the model
-    /// holds. Such a field is not indexed here yet, so a valid one is
-    /// refused as unsupported.
+    /// holds. A valid one is refused as unsupported by a caller that does not
+    /// serve models ([`super::ParseOptions::knn_models`]).
     fn check_model_field(&self, name: &str) -> Result<(), MappingError> {
         if matches!(self.get("method"), Some(Value::Method(_))) {
             return Err(MappingError::illegal_argument(&format!(
@@ -208,9 +208,7 @@ impl Leaf {
                 "Cannot specify both a modelId and dimension in the mapping: {name}"
             )));
         }
-        Err(MappingError::unsupported(&format!(
-            "knn_vector [{name}] with a model_id"
-        )))
+        Ok(())
     }
 
     /// A parameter defaulting to another's (`search_analyzer` to
