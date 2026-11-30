@@ -13,7 +13,6 @@ use oss_format::IndexRecord;
 use oss_meta::{DescriptorStore, MetaError, PitClock, Target, new_id};
 use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
 use oss_writer::bucket::policy;
-use oss_writer::mapping::{Mapping, ParseOptions};
 
 mod backing;
 mod created;
@@ -286,39 +285,20 @@ impl IndexService {
             self.pipelines,
             self.search_pipelines,
         )?;
-        if let Some(text) = asked.mapping.as_deref() {
-            // `index.knn` cannot be given at create yet, so the node setting stands for it.
-            let options = ParseOptions {
-                knn: self.knn.then_some(true),
-                nested: self.nested,
-                geo: self.geo,
-            };
-            let parsed = if pins.is_empty() {
-                Mapping::parse_with(text.as_bytes(), options)
-            } else {
-                Mapping::parse_pinned(text.as_bytes(), options)
-            }
-            .map_err(|e| refuse(400, "mapper_parsing_exception", e.failed_to_parse().reason))?;
-            if let Some(name) = parsed
-                .ext_analyzer_names()
-                .into_iter()
-                .find(|n| !pins.iter().any(|(p, _)| &p.name == n))
-            {
-                return Err(refuse(
-                    400,
-                    "mapper_parsing_exception",
-                    // ALLOC: error path; one message.
-                    format!("analyzer [{name}] has not been configured in mappings"),
-                ));
-            }
-        }
+        let canonical = match asked.mapping.as_deref() {
+            Some(text) => Some(self.create_mapping(text, pins)?),
+            None => None,
+        };
         req.body().reserve(self.buffer_bytes)?;
         // ALLOC: one buffer a create, buffer_bytes, reserved above.
         let mut buf = vec![0u8; self.buffer_bytes];
         let uuid = new_id().map_err(|e| refuse(500, "index_create_failure", e.to_string()))?;
         let now = i64::try_from((self.clock)()).unwrap_or(i64::MAX);
         let mut record = IndexRecord::new(index, &uuid, asked.shards);
-        record.mapping = asked.mapping.as_deref().map(Cow::Borrowed);
+        // The mapping as `MapperService` keeps it, parameters in its order.
+        record.mapping = canonical
+            .map(Cow::Owned)
+            .or_else(|| asked.mapping.as_deref().map(Cow::Borrowed));
         record.created_at_millis = now;
         record.created_version_id = CREATED_VERSION_ID;
         let tenancy = crate::writer::Tenancy {

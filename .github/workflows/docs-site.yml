@@ -21,6 +21,9 @@ on:
       - "AGENTS.md"
       - ".agents/skills/**"
       - "scripts/gen-docs-site.py"
+      - "crates/**/*setting*.rs"
+      - "crates/node/src/boot/**"
+      - "crates/node/src/assemble_config.rs"
       - ".github/workflows/docs-site.yml"
   workflow_dispatch:
 
@@ -60,3 +63,27 @@ jobs:
           name: docs-site
           path: target/docs-site/book
           retention-days: 7
+
+      # Only a push to main publishes; a pull request only builds.
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: target/docs-site/book
+
+  # Publishes the built site to GitHub Pages. The repository's Pages source must
+  # be "GitHub Actions" (Settings > Pages); a deploy before that is set fails here
+  # and nowhere else.
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

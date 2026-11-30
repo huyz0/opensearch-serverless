@@ -17,6 +17,10 @@ mdbook serve target/docs-site          # live preview
 
 `python3 scripts/gen-docs-site.py --check` generates into a temporary directory and fails on a broken input: an ADR with no status line, a spec with no `SPEC.md`, a plugin row naming an ADR, a spec directory or a setting that does not exist. The `docs-site` workflow runs the generator and `mdbook build` on every pull request that changes `docs/`, `AGENTS.md`, the skills, the generator, a settings or boot-config file in a crate (the settings and environment pages read them) or the workflow itself, so a change that breaks the site fails its pull request.
 
+## Publishing
+
+A push to `main` that changes what the site is built from deploys it to GitHub Pages (the `deploy` job of the `docs-site` workflow). The repository's Pages source must be set to **GitHub Actions** once, in Settings > Pages; until then the deploy job fails and the build job is unaffected. A pull request only builds.
+
 ## Editing
 
 Edit the source page in `docs/`; never the generated output. To add a plugin to the status table, add a row to `PLUGINS` in `scripts/gen-docs-site.py`; the generator refuses a row whose ADR, spec prefix or setting is not in the tree.

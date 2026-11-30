@@ -466,5 +466,6 @@ src/ism_run/action_tests.rs	new		tests of the rollover and snapshot actions
 src/boot/ism_loop.rs	new		the thread that evaluates the managed indices a node owns
 src/knn_model_refs.rs	new		which indices name a k-NN model: per-model reference and tombstone document sets for the delete 409
 src/knn_model_refs_tests.rs	new		tests of the model references; compiled only under cfg(test)
+src/ad_route/run/checkpointing.rs	new		a runner's checkpoints: restore on takeover, write every interval, drop the model on a lost write; no Java counterpart (anomaly-detection ADR 0078)
 src/ism_run/cron.rs	new		a cron transition condition: the next matching minute in a zone
 src/alerting_route/execute_bucket.rs	new		one run of a bucket-level monitor: the composite aggregation paged, the trigger script over each bucket

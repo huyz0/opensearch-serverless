@@ -49,7 +49,9 @@ fn module(id: &str, answer: &[u8], body: Option<&str>) -> Vec<u8> {
         r#"(module
   (import "oss" "log" (func $log (param i32 i32)))
   (import "oss" "cancelled" (func $cancelled (result i32)))
+  (import "oss" "host_call" (func $host (param i32 i32 i32 i32 i32 i32) (result i32)))
   (memory (export "memory") 4)
+  (data (i32.const 9000) "identity")
   (data (i32.const 0) "{desc}")
   (data (i32.const {CANNED}) "{ans}")
   (global $len (mut i32) (i32.const 0))
@@ -333,4 +335,49 @@ fn a_wasm_call_is_metered_to_the_tenant_it_serves() {
         .call_host("rest", b"x", 4096, &ForTenant("tenant-b"))
         .expect("serves");
     assert_eq!((usage("tenant-a"), usage("tenant-b")), (2, 1));
+}
+
+/// A host that answers `identity` with the tenant it serves.
+struct Who(&'static str);
+
+impl oss_ext::host::Host for Who {
+    fn call(&self, op: &str, _: &[u8], max: usize) -> Result<Vec<u8>, oss_ext::host::HostError> {
+        assert_eq!(op, "identity");
+        let a = format!("who:{}", self.0).into_bytes();
+        if a.len() > max {
+            return Err(oss_ext::host::HostError::TooLarge);
+        }
+        Ok(a)
+    }
+
+    fn tenant(&self) -> &str {
+        self.0
+    }
+}
+
+// docs/specs/plugin-system AC-4: a WASM module reaches the host through `oss.host_call`, only the host handed to its call.
+#[test]
+fn a_wasm_module_asks_the_host_it_was_called_with() {
+    use oss_node::extension_store::{hash_of, write_once};
+    let body = format!(
+        "(local $n i32) (local.set $n (call $host (i32.const 9000) (i32.const 8) \
+         (i32.const {IN}) (i32.const 0) (i32.const {OUT}) (i32.const 64))) \
+         (global.set $len (local.get $n)) (i32.const 0)"
+    );
+    let bytes = module("wasmhost", b"", Some(&body));
+    let store = oss_blob::Emulator::new(1 << 26, 1);
+    let hash = hash_of(&bytes);
+    write_once(&store, "", &hash, &bytes).expect("stored");
+    let policy = format!(r#"{{"plugins":[{{"id":"wasmhost","tier":"wasm","sha256":"{hash}"}}]}}"#);
+    let parsed = oss_node::plugins::Policy::parse(&policy).expect("policy");
+    let linked = oss_node::plugins::load_modules(&parsed, &store, "", &budget_with(128 << 20));
+    let plugin = linked.get("wasmhost").expect("loaded");
+    let a = plugin
+        .call_host("rest", b"", 4096, &Who("tenant-a"))
+        .expect("serves");
+    assert_eq!(a, b"who:tenant-a");
+    let b = plugin
+        .call_host("rest", b"", 4096, &Who("tenant-b"))
+        .expect("serves");
+    assert_eq!(b, b"who:tenant-b");
 }

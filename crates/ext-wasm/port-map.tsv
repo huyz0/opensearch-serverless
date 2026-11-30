@@ -8,3 +8,5 @@ src/reserve.rs	new		the pool trait a caller supplies
 src/config.rs	new		the host limits a descriptor may only lower
 src/analyzer.rs	new		a module as an analyzer: the pin check and a block of texts through it
 src/meter.rs	new		what each tenant's module calls cost: calls, fuel, bytes in and out
+src/hostcall.rs	new		the oss.host_call import: a module asks the host for an operation through a bridge
+src/run.rs	new		how a call is run: the limits it runs under and what admits it

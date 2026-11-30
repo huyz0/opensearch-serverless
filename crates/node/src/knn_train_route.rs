@@ -188,8 +188,7 @@ impl KnnTrainService {
         let reserved = reserve(&self.budget, &request).map_err(from_job)?;
         let id = match id {
             Some(id) => id,
-            None => oss_meta::new_id()
-                .map_err(|e| refuse(500, "knn_model_store_failure", e.to_string()))?,
+            None => fresh_model_id()?,
         };
         let now = crate::clock::now_millis();
         self.models.put(
@@ -388,4 +387,21 @@ pub(crate) fn mount_training(
         &config.node_id,
     );
     routes(router, &Arc::new(train)).map_err(AssembleError::Route)
+}
+
+/// A new model id: random, and never one a model name may not be (`_`, `-` or
+/// `.` first), which about one id in 21 would be.
+fn fresh_model_id() -> Result<String, RestError> {
+    for _ in 0..16 {
+        let id = oss_meta::new_id()
+            .map_err(|e| refuse(500, "knn_model_store_failure", e.to_string()))?;
+        if !id.starts_with(['_', '-', '.']) {
+            return Ok(id);
+        }
+    }
+    Err(refuse(
+        500,
+        "knn_model_store_failure",
+        "no usable id after 16 tries".to_owned(),
+    ))
 }

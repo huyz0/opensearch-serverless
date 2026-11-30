@@ -14,7 +14,7 @@ Slice 3: the `Extensions` pool, the module store (one PUT under the hash, one GE
 
 ### Guest contract the host reads
 
-A module imports only `oss.log(ptr, len)` and `oss.cancelled() -> i32` and exports `memory`, `oss_abi_version() -> i32`, `oss_describe() -> i32` (the descriptor's length, written at the start of the output region), `oss_input_region() -> i32`, `oss_output_region() -> i32`, `oss_result_len() -> i32` and `oss_call(point, in_len, out_cap) -> i32`. Both regions must lie in memory, not overlap, and be `io_bytes` long. `cancelled` turns true at half the deadline; the epoch deadline ends the call by force at the whole of it, in steps of 10 ms.
+A module imports only `oss.log(ptr, len)`, `oss.cancelled() -> i32` and, for a plugin, `oss.host_call` ([plugin-system](../plugin-system/SPEC.md)) and exports `memory`, `oss_abi_version() -> i32`, `oss_describe() -> i32` (the descriptor's length, written at the start of the output region), `oss_input_region() -> i32`, `oss_output_region() -> i32`, `oss_result_len() -> i32` and `oss_call(point, in_len, out_cap) -> i32`. Both regions must lie in memory, not overlap, and be `io_bytes` long. `cancelled` turns true at half the deadline; the epoch deadline ends the call by force at the whole of it, in steps of 10 ms.
 
 Not in this change: any point, pins, native modules, the write or search path.
 

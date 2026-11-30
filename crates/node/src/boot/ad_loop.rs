@@ -18,6 +18,9 @@ const EVERY: Duration = Duration::from_secs(5);
 /// is 257 reads, so a node pays them once a minute at most.
 const REFRESH_MS: i64 = 60_000;
 
+/// How often an owner writes a detector's checkpoint, 10 minutes.
+const CHECKPOINT_MS: i64 = 600_000;
+
 /// Starts the loop when anomaly detection is on; `None` otherwise, and when
 /// the loop cannot start.
 pub(super) fn run_detectors(
@@ -36,6 +39,8 @@ pub(super) fn run_detectors(
         Arc::clone(&assembled.bulk) as _,
         Timing::DEFAULT,
     )
+    .ok()?
+    .with_checkpoints(store, &boot.base, &boot.node_id, CHECKPOINT_MS)
     .ok()?;
     let scheduler = Scheduler::new(
         store,
