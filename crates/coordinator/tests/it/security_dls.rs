@@ -240,3 +240,41 @@ fn a_variable_is_only_taken_where_its_value_cannot_restructure_the_query() {
         );
     }
 }
+
+// docs/specs/security-complete AC-42
+#[test]
+fn a_filter_is_accepted_up_to_the_bound_and_refused_one_byte_past_it() {
+    let bound = oss_coordinator::security::MAX_FILTER_BYTES;
+    let query_of = |len: usize| {
+        let base = r#"{"terms":{"f":[""]}}"#.len();
+        format!(r#"{{"terms":{{"f":["{}"]}}}}"#, "x".repeat(len - base))
+    };
+    let at = config("u", &[("r", &dls(&query_of(bound)))]);
+    assert!(
+        matches!(
+            at.index_filter(Who::stored("u"), SEARCH, &["docs1"]),
+            Filter::Query(q) if q.len() == bound
+        ),
+        "a filter of exactly the bound is carried"
+    );
+    let past = config("u", &[("r", &dls(&query_of(bound + 1)))]);
+    assert_eq!(
+        past.index_filter(Who::stored("u"), SEARCH, &["docs1"]),
+        Filter::Refused
+    );
+    let small = config("u", &[("r", &dls(&query_of(5_000)))]);
+    assert!(matches!(
+        small.index_filter(Who::stored("u"), SEARCH, &["docs1"]),
+        Filter::Query(_)
+    ));
+}
+
+// docs/specs/security-complete AC-42
+#[test]
+fn indices_with_the_same_filter_are_read_together() {
+    let c = config("u", &[("r", &dls(OWNED))]);
+    assert_eq!(
+        c.index_filter(Who::stored("u"), SEARCH, &["docs1", "docs2", "docs3"]),
+        Filter::Query(r#"{"term":{"owner":"u"}}"#.to_owned())
+    );
+}
