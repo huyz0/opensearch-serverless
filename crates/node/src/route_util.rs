@@ -41,6 +41,18 @@ pub(crate) fn read_body(
     max: usize,
     too_big: &'static str,
 ) -> Result<Vec<u8>, RestError> {
+    read_body_or(req, max, &|| {
+        refuse(400, "illegal_argument_exception", too_big)
+    })
+}
+
+/// [`read_body`] with the refusal for a body over `max` bytes chosen by the
+/// caller.
+pub(crate) fn read_body_or(
+    req: &mut Request<'_>,
+    max: usize,
+    too_big: &dyn Fn() -> RestError,
+) -> Result<Vec<u8>, RestError> {
     let body = req.body();
     let mut out: Vec<u8> = Vec::new();
     loop {
@@ -54,7 +66,7 @@ pub(crate) fn read_body(
             break;
         };
         if out.len().saturating_add(next.len()) > max {
-            return Err(refuse(400, "illegal_argument_exception", too_big));
+            return Err(too_big());
         }
         // ALLOC: the body so far, at most `max`, reserved above.
         out.extend_from_slice(next);

@@ -487,5 +487,9 @@ src/knn_model_resident_tests.rs	new		tests of knn_model_resident.rs
 src/knn_model_blob.rs	new		reads a created k-NN model's blob from its document or its object (ADR 0087)
 src/knn_model_blob_tests.rs	new		tests of knn_model_blob.rs
 src/plugins/native_load.rs	new		the native libraries a policy names: read once, judged by hash, loaded from a private copy
+src/geojson_upload.rs	new		the GeoJSON upload and stats routes of the geospatial plugin
+src/geojson_upload/plan.rs	new		reads an upload and turns its Point features into documents
+src/geojson_upload/plan_tests.rs	new		tests of geojson_upload/plan.rs
+src/index_route/ensure.rs	new		creates a geo_point index when none has the name
 src/knn_model_cache.rs	new		the node's resident k-NN models, charged to the knn_models pool (ADR 0087 decision 3)
 src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs
