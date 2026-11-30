@@ -205,6 +205,8 @@ exclude_re = [
     # ignores the doc-values generation a field is registered with.
     "crates/testkit/src/index/nested.rs:.*replace > with >= in register",
     "crates/testkit/src/index/nested.rs:.*delete - in register",
+    # The geo field is registered with the same ignored doc-values generation.
+    "crates/testkit/src/index/geo.rs:.*delete - in register",
     # The host speaks plugin API 1.0, the lowest 1.x, so the only accepted
     # `plugin.api` is 1.0 and `Manifest::api` returning (1, 0) is the same.
     "crates/ext/src/manifest.rs:.*replace Manifest::api -> \\(u16, u16\\) with \\(1, 0\\)",
@@ -246,4 +248,12 @@ exclude_re = [
     # the answer a mutant gives (a boundary-length manifest refused or kept)
     # needs one that fills the buffer exactly.
     "crates/ext-native/src/library.rs:139:20: replace > with (==|>=) in LoadedLibrary::load",
+    # A point past a pole or the antimeridian is the same place as its wrapped
+    # one, and the haversine distances of the two are equal to the last digit
+    # (measured on a lat 91 origin), so wrapping a coerced origin changes no
+    # sort value.
+    "crates/reader/src/search_sort_geo.rs:85:24: replace == with != in geo_sort",
+    # The tokens left when `parse` reaches this arm are values: an end of
+    # array cannot occur at an object's level, so the guard always holds.
+    "crates/reader/src/dsl/sort_geo.rs:.*replace match guard k.is_value\\(\\) with true in parse",
 ]

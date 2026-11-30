@@ -104,6 +104,7 @@ mod knn_api;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod knn_models;
 mod knn_models_in_use;
+mod knn_models_train;
 mod ldap_fake;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ltr_cache;
