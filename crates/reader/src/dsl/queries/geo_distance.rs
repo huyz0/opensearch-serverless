@@ -329,6 +329,7 @@ pub(super) fn shard_failure(reason: impl Into<String>) -> Failure {
 /// The `IllegalArgumentException` the engine's document query makes of a
 /// refused input, without the engine's own prefix.
 pub(super) fn engine_refusal(e: &impl std::fmt::Display) -> Failure {
+    // ALLOC: error path; one message.
     let text = e.to_string();
     Failure::plain(
         "illegal_argument_exception",

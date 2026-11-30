@@ -132,7 +132,7 @@ pub fn parse(p: &mut Parser<'_>) -> Result<GeoPolygon, DslError> {
                     }
                 }
             }
-            Some(k) if k.is_value() => match current.as_str() {
+            Some(k) if k.is_value() && k != Kind::Null => match current.as_str() {
                 "_name" => name_value(p)?,
                 "boost" => boost = float_value(p)?,
                 "ignore_unmapped" => ignore_unmapped = bool_value(p)?,
@@ -166,6 +166,14 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoPolygon) -> Result<Clause, Failure> {
     let Some(field) = cx.mapping.get(&q.field) else {
         if q.ignore_unmapped {
             return Ok(match_none());
+        }
+        // A metadata field is a field, though not a geo_point.
+        if q.field.starts_with('_') {
+            // ALLOC: error path; one message.
+            return Err(shard_failure(format!(
+                "field [{}] is not a geo_point field",
+                q.field
+            )));
         }
         // ALLOC: error path; one message.
         return Err(shard_failure(format!(

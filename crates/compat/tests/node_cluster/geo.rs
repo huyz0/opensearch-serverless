@@ -183,6 +183,11 @@ fn an_assembled_node_serves_the_geo_point_options_as_stock_opensearch_did() {
     );
 }
 
+/// The steps of the geo query fixtures this node does not serve for any
+/// query: a negative boost prints the query as `toString` renders it, and
+/// `explain`, `_validate` and a failed `_msearch` line are not served.
+const NOT_SERVED_QUERIES: [&str; 4] = ["boost negative", "explain", "_validate_query", "msearch"];
+
 /// A geo query or sort fixture, less the steps whose names contain one of
 /// `skip`, against an assembled node.
 fn replay_file(file: &str, skip: &[&str]) -> Vec<String> {
@@ -199,21 +204,34 @@ fn replay_file(file: &str, skip: &[&str]) -> Vec<String> {
     replay_geo(fixture, false, false, true, true)
 }
 
-/// `distance: true` is a Jackson message with a byte offset, a negative boost
-/// prints the query as `toString` renders it, and `explain`, `_validate` and a
-/// failed `_msearch` line are not served by this node for any query.
 #[test]
 fn an_assembled_node_answers_geo_distance_queries_as_stock_opensearch_did() {
     let failed = replay_file(
         "query-distance.json",
-        &[
-            "distance: a boolean",
-            "boost negative",
-            "explain",
-            "_validate_query",
-            "msearch",
-        ],
+        &[NOT_SERVED_QUERIES.as_slice(), &["distance: a boolean"]].concat(),
     );
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn an_assembled_node_answers_geo_bounding_box_queries_as_stock_opensearch_did() {
+    let failed = replay_file("query-bounding-box.json", &NOT_SERVED_QUERIES);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn an_assembled_node_answers_geo_polygon_queries_as_stock_opensearch_did() {
+    let failed = replay_file("query-polygon.json", &NOT_SERVED_QUERIES);
     assert!(
         failed.is_empty(),
         "{} differ:\n{}",

@@ -60,7 +60,7 @@ const INVALID_FIELDS: &str = "field must be either [lon|lat], [type|coordinates]
 /// cell is `ceil(5n/2)` longitude and `floor(5n/2)` latitude bits wide, each
 /// at most the 26 bits the morton hash keeps.
 fn geohash_corner(text: &str, corner: Corner) -> Result<(f64, f64), DslError> {
-    let (lat, lon) = point::geohash(text).map_err(|e| parse_failure_text(e.reason))?;
+    let (lat, lon) = point::geohash(text).map_err(|e| super::geo_distance::point_failure(&e))?;
     if corner == Corner::BottomLeft {
         return Ok((lat, lon));
     }
@@ -88,7 +88,7 @@ fn string_corner(text: &str, corner: Corner) -> Result<(f64, f64), DslError> {
     if !text.to_lowercase().contains("point") && !text.contains(',') {
         return geohash_corner(text, corner);
     }
-    point::string_point(text, false).map_err(|e| parse_failure_text(e.reason))
+    point::string_point(text, false).map_err(|e| super::geo_distance::point_failure(&e))
 }
 
 /// `GeoUtils.parseGeoPoint(parser, point, false, corner)`: the parser is on
@@ -204,27 +204,6 @@ fn geojson_fields(p: &mut Parser<'_>) -> Result<(f64, f64), DslError> {
     found.ok_or_else(|| parse_failure_text("field [coordinates] missing"))
 }
 
-/// The four numbers of WKT `BBOX (minLon, maxLon, maxLat, minLat)`.
-fn wkt_envelope(text: &str) -> Option<[f64; 4]> {
-    let rest = text.trim();
-    let rest = rest
-        .get(..4)
-        .filter(|h| h.eq_ignore_ascii_case("bbox"))
-        .and_then(|_| rest.get(4..))?
-        .trim();
-    let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
-    let mut numbers = inner
-        .split(',')
-        .map(|n| oss_doc::mapping::java_parse_double(n.trim()));
-    let found = [
-        numbers.next()??,
-        numbers.next()??,
-        numbers.next()??,
-        numbers.next()??,
-    ];
-    numbers.next().is_none().then_some(found)
-}
-
 /// `GeoBoundingBox.parseBoundingBox`: `(top, left, bottom, right)`, the
 /// parser on the object's start.
 fn parse_box(p: &mut Parser<'_>) -> Result<(f64, f64, f64, f64), DslError> {
@@ -240,9 +219,10 @@ fn parse_box(p: &mut Parser<'_>) -> Result<(f64, f64, f64, f64), DslError> {
                 p.next_token();
                 match name.as_str() {
                     "wkt" => {
-                        let found = wkt_envelope(p.text()).ok_or_else(|| {
-                            parse_failure_text("failed to parse WKT bounding box")
-                        })?;
+                        let found =
+                            super::geo_bounding_wkt::envelope(p.text()).ok_or_else(|| {
+                                parse_failure_text(super::geo_bounding_wkt::refusal(p.text()))
+                            })?;
                         envelope = Some(found);
                     }
                     "top" => top = double_value(p)?,
@@ -352,6 +332,8 @@ pub fn parse(p: &mut Parser<'_>) -> Result<GeoBoundingBox, DslError> {
                 })?);
                 field = Some(current.clone());
             }
+            // A `null` is not a value to `Token.isValue`.
+            Some(Kind::Null) => {}
             Some(k) if k.is_value() => match current.as_str() {
                 "_name" => name_value(p)?,
                 "boost" => boost = float_value(p)?,
@@ -412,7 +394,10 @@ fn lat_lon_errors(q: &GeoBoundingBox) -> Vec<String> {
     ] {
         if !(value.is_finite() && (-limit..=limit).contains(&value)) {
             // ALLOC: error path; one message.
-            errors.push(format!("{what} is invalid: {}", java_double(value)));
+            errors.push(format!(
+                "[geo_bounding_box] {what} is invalid: {}",
+                java_double(value)
+            ));
         }
     }
     errors
