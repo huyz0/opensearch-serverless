@@ -98,3 +98,24 @@ fn a_monitor_runs_once_a_slot_across_three_nodes_and_an_idle_tick_is_free() {
     assert_eq!(searches.load(Ordering::SeqCst), 2);
     oss_reader::painless_switch::set_native_compile(false);
 }
+
+#[test]
+fn a_deployment_with_no_monitor_pays_one_read_a_refresh_and_never_the_shards() {
+    let r = rig();
+    let searches = Arc::new(AtomicUsize::new(0));
+    let n = node(&r, "a", &searches);
+    let meter = r.store.meter();
+    let total = || S3Op::ALL.iter().map(|op| meter.count(*op)).sum::<u64>();
+    let before = total();
+    let report = n.tick(1_000, &["a"]).expect("tick");
+    assert!(report.refreshed && report.ran.is_empty(), "{report:?}");
+    assert_eq!(total() - before, 1, "the in-use marker alone");
+    // The next refresh, a minute on, is one read again.
+    let before = total();
+    n.tick(61_000, &["a"]).expect("tick");
+    assert_eq!(total() - before, 1);
+    // Between refreshes nothing is read.
+    let before = total();
+    n.tick(62_000, &["a"]).expect("tick");
+    assert_eq!(total(), before);
+}

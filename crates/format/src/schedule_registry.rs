@@ -117,6 +117,20 @@ pub fn registry_shard_key_in(
     Ok(format!("{base}{namespace}/registry/{shard:03}"))
 }
 
+/// The key of the register whose existence says some item of `namespace` was
+/// ever registered, so a node that finds it absent reads no shard.
+///
+/// # Errors
+///
+/// [`FormatError::Corrupt`] for a base that is not empty and does not end in
+/// `/`, or a namespace that is not a plain path segment.
+pub fn registry_in_use_key_in(base: &str, namespace: &str) -> Result<String, FormatError> {
+    check_base(base)?;
+    check_namespace(namespace)?;
+    // ALLOC: one key, the length of its parts.
+    Ok(format!("{base}{namespace}/registry/in-use"))
+}
+
 /// The key of a monitor's run claim register in the alerting namespace.
 ///
 /// # Errors

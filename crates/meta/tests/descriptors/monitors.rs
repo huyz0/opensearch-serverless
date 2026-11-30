@@ -164,8 +164,9 @@ fn an_enabled_put_registers_the_tenant_with_one_shard_read_and_swap() {
         let (_, sent) = counted(b.meter(), || put(&m, "m1", "x", true));
         assert!(r.is_registered("acme").unwrap(), "{:?}", b.kind);
         if b.kind == Kind::Emulator {
-            // index read, body put, index create, shard read, shard create.
-            assert_eq!(sent, [(Get, 2), (Put, 3)], "{:?}", b.kind);
+            // index read, body put, index create, shard read, the in-use
+            // marker's read and create (the first tenant ever), shard create.
+            assert_eq!(sent, [(Get, 3), (Put, 4)], "{:?}", b.kind);
         }
     }
 }
