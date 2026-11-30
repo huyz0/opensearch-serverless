@@ -29,6 +29,8 @@ enum Mode {
     Off,
     Staging,
     Logged,
+    /// Node packs with the collector on, commits as the defaults.
+    Packs,
 }
 
 fn counts(cluster: &Cluster) -> Vec<u64> {
@@ -58,6 +60,10 @@ fn show(label: &str, c: &[u64]) {
 }
 
 fn set_mode(cluster: &mut Cluster, mode: Mode) {
+    if matches!(mode, Mode::Packs) {
+        cluster.set("OSS_NODE_PACKS", "true");
+        cluster.set("OSS_NODE_PACK_COLLECT", "true");
+    }
     if matches!(mode, Mode::Staging | Mode::Logged) {
         cluster.set("OSS_COMMIT_STAGING", "true");
         cluster.set("OSS_COMMIT_CHECKPOINT_MS", CHECKPOINT_MS);
@@ -287,4 +293,27 @@ fn the_commit_switches_cost_no_more_than_the_defaults() {
         staging.opening,
         logged.opening
     );
+}
+
+/// Evidence, not a gate: what node packs with the collector cost against the
+/// defaults on the same workload. Run with `--ignored --nocapture`.
+#[test]
+#[ignore = "evidence for the node-pack default: prints the two runs"]
+fn node_packs_cost_against_the_defaults() {
+    let (off, packs) = std::thread::scope(|s| {
+        let off = s.spawn(|| measure(Mode::Off));
+        let packs = measure(Mode::Packs);
+        (off.join().expect("off"), packs)
+    });
+    let p99 = |t: &[Duration]| t[(t.len() * 990 / 1000).min(t.len() - 1)];
+    for (label, m) in [("off  ", &off), ("packs", &packs)] {
+        show(&format!("{label} write+idle"), &m.steady);
+        show(&format!("{label} takeover  "), &m.takeover);
+        show(&format!("{label} opening   "), &m.opening);
+        println!(
+            "{label} write p50 {:?} p99 {:?}",
+            m.times[m.times.len() / 2],
+            p99(&m.times)
+        );
+    }
 }

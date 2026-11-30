@@ -113,7 +113,8 @@ pub fn init<P: Plugin>(host: *const OssHost, instance: *mut *mut c_void) -> i32 
         if table_accepted(table.size, table.version, HOST_TABLE_SIZE_1_0).is_err() {
             return Status::NotInitialized.code();
         }
-        let handle = Host::new(table.ctx, table.call, table.alloc, table.free);
+        crate::allocator::install(table.ctx, table.alloc, table.free);
+        let handle = Host::new(table.ctx, table.call);
         match P::start(handle) {
             Ok(plugin) => {
                 let raw = Box::into_raw(Box::new(plugin)).cast::<c_void>();

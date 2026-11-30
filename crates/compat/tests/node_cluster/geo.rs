@@ -311,3 +311,44 @@ fn an_assembled_node_serves_the_geohash_grid_as_stock_opensearch_did() {
         failed.join("\n")
     );
 }
+
+/// The geotile and geohex grid steps a node does not serve yet: a `geo_bounds`
+/// under a bucket and a grid under a `terms`, as for the geohash grid.
+const NOT_REPLAYED_TILE_HEX: [&str; 4] = [
+    "geotile_grid with a bounds sub-aggregation",
+    "geotile_grid under terms",
+    "geohex_grid with a bounds sub-aggregation",
+    "geohex_grid under terms",
+];
+
+fn replay_grid_steps(prefix: &str) {
+    let mut fixture = load_dir(&root().join("compat/geo"))
+        .expect("fixtures load")
+        .into_iter()
+        .find(|(p, _)| p.file_name().is_some_and(|n| n == "aggs-geo.json"))
+        .map(|(_, f)| f)
+        .expect("the aggregation fixture");
+    fixture.steps.retain(|s| {
+        AGGS_SETUP.contains(&s.name.as_str())
+            || (s.name.starts_with(prefix) && !NOT_REPLAYED_TILE_HEX.contains(&s.name.as_str()))
+    });
+    list_recorded_by_id(&mut fixture);
+    assert!(fixture.steps.len() > 40, "the setup and the {prefix} steps");
+    let failed = replay_geo(fixture, false, false, false, true);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn an_assembled_node_serves_the_geotile_grid_as_stock_opensearch_did() {
+    replay_grid_steps("geotile_grid");
+}
+
+#[test]
+fn an_assembled_node_serves_the_geohex_grid_as_stock_opensearch_did() {
+    replay_grid_steps("geohex_grid");
+}

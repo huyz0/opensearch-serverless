@@ -19,6 +19,7 @@ mod created;
 mod ensure;
 mod mapping;
 mod mapping_field;
+mod model_refs;
 mod options;
 
 use crate::index_templates::TemplateSets;
@@ -26,6 +27,7 @@ use crate::lifecycle_bus::Bus;
 use crate::pin_policy::{PinPolicy, with_members};
 use crate::route_util::read_body;
 pub use created::Created;
+pub use model_refs::ModelRefHooks;
 
 /// The most bytes of a create body.
 const MAX_CREATE_BYTES: usize = 1 << 20;
@@ -74,6 +76,7 @@ pub struct IndexService {
     search_pipelines: bool,
     created: Option<Created>,
     events: Option<Bus>,
+    model_refs: Option<ModelRefHooks>,
 }
 
 impl IndexService {
@@ -95,6 +98,7 @@ impl IndexService {
             search_pipelines: false,
             created: None,
             events: None,
+            model_refs: None,
         }
     }
 
@@ -287,9 +291,12 @@ impl IndexService {
             self.pipelines,
             self.search_pipelines,
         )?;
-        let canonical = match asked.mapping.as_deref() {
-            Some(text) => Some(self.create_mapping(text, pins)?),
-            None => None,
+        let (canonical, models) = match asked.mapping.as_deref() {
+            Some(text) => {
+                let (text, models) = self.create_mapping(text, pins)?;
+                (Some(text), models)
+            }
+            None => (None, Vec::new()),
         };
         req.body().reserve(self.buffer_bytes)?;
         // ALLOC: one buffer a create, buffer_bytes, reserved above.
@@ -324,6 +331,7 @@ impl IndexService {
                 .map_err(|e| refuse(500, "index_create_failure", format!("bucket: {e}")))?;
             record.bucket = Some(Cow::Owned(bucket));
         }
+        self.name_models(index, &models)?;
         if let Err(e) = self.descriptors.create(&record, now, &mut buf) {
             // Best effort: a member left behind has no descriptor naming it.
             if let (Some(leave), Some(bucket)) = (&self.leave, record.bucket.as_deref()) {

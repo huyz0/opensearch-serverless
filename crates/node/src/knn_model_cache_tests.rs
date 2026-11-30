@@ -171,3 +171,22 @@ fn a_forgotten_model_is_read_again() {
     unstore(&service, "t5a");
     assert_eq!(cache.get("t5a").unwrap_err().status(), 400, "read again");
 }
+
+// docs/specs/knn-plugin-api AC-36
+#[test]
+fn the_search_loader_makes_a_stored_model_resident_and_refuses_the_rest() {
+    use oss_reader::knn::models::ModelLoader;
+    let (cache, service, _budget) = rig(1 << 20);
+    store(&service, "t6a");
+    cache.load("t6a").unwrap();
+    assert_eq!(cache.len(), 1);
+    assert!(
+        cache
+            .load("t6missing")
+            .unwrap_err()
+            .contains("model [t6missing] does not exist")
+    );
+    unstore(&service, "t6b");
+    let e = cache.load("t6b").unwrap_err();
+    assert!(e.contains("model [t6b] could not be loaded"), "{e}");
+}

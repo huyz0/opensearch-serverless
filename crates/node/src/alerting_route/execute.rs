@@ -325,19 +325,57 @@ impl AlertingService {
         let results = answer["trigger_results"].as_object();
         let mut outcomes = Vec::new();
         for trigger in monitor["triggers"].as_array().into_iter().flatten() {
-            let Some(body) = trigger.get("query_level_trigger") else {
-                continue;
+            let (body, bucket_level) = match (
+                trigger.get("query_level_trigger"),
+                trigger.get("bucket_level_trigger"),
+            ) {
+                (Some(b), _) => (b, false),
+                (None, Some(b)) => (b, true),
+                _ => continue,
             };
             let tid = body["id"].as_str().unwrap_or_default();
             let Some(run) = results.and_then(|r| r.get(tid)) else {
                 continue;
             };
+            let (name, severity) = (
+                body["name"].as_str().unwrap_or_default(),
+                body["severity"].as_str().unwrap_or("1"),
+            );
+            if bucket_level {
+                // An alert for each bucket that held; a failed script leaves them.
+                if !run["error"].is_null() {
+                    outcomes.push(Outcome {
+                        id: tid,
+                        name,
+                        severity,
+                        triggered: false,
+                        error: None,
+                        bucket: None,
+                        keep: true,
+                    });
+                } else {
+                    for (key, hit) in run["agg_result_buckets"].as_object().into_iter().flatten() {
+                        outcomes.push(Outcome {
+                            id: tid,
+                            name,
+                            severity,
+                            triggered: true,
+                            error: None,
+                            bucket: Some((key, hit["agg_alert_content"].clone())),
+                            keep: false,
+                        });
+                    }
+                }
+                continue;
+            }
             outcomes.push(Outcome {
                 id: tid,
-                name: body["name"].as_str().unwrap_or_default(),
-                severity: body["severity"].as_str().unwrap_or("1"),
+                name,
+                severity,
                 triggered: run["triggered"].as_bool().unwrap_or(false),
                 error: run["error"].as_str(),
+                bucket: None,
+                keep: false,
             });
         }
         let subject = Subject {

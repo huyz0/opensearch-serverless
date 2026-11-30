@@ -167,3 +167,13 @@ fn a_document_without_the_vector_needs_no_model() {
     let mut numbers = Numbers::default();
     index(&mut Indexer::new(), &mut numbers, r#"{"v":null}"#).unwrap();
 }
+
+// docs/specs/knn-plugin-api AC-36
+#[test]
+fn the_models_a_mapping_names_are_listed_once_each_in_order() {
+    let text = r#"{"properties":{"b":{"type":"knn_vector","model_id":"m2"},"a":{"type":"knn_vector","model_id":"m1"},"c":{"type":"knn_vector","model_id":"m2"},"d":{"type":"keyword"}}}"#;
+    let mapping = Mapping::parse_with(text.as_bytes(), MODELS).unwrap();
+    assert_eq!(mapping.model_ids(), ["m1", "m2"]);
+    let none = Mapping::parse(br#"{"properties":{"d":{"type":"keyword"}}}"#).unwrap();
+    assert!(none.model_ids().is_empty());
+}
