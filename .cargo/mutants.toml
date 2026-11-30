@@ -223,4 +223,8 @@ exclude_re = [
     # over documents of one length), so no test can tell them apart.
     "crates/reader/src/search_ltr_log.rs:.*replace Plan::scored_fields -> Vec<String> with .*",
     "crates/reader/src/search_ltr_log.rs:200:20: delete ! in Plan::scored_fields",
+    # The inner queries a test can build over the nested index score keyword
+    # fields, which carry no norms, so the list of fields whose norms are read
+    # changes nothing a search returns.
+    "crates/reader/src/search_inner_hits.rs:.*replace norm_fields -> Vec<String> with .*",
 ]
