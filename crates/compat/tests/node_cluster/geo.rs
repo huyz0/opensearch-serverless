@@ -145,7 +145,7 @@ const NOT_REPLAYED_OPTIONS: [&str; 7] = [
 ];
 
 /// The indices of the geo point options fixture a node serves so far.
-const OPTION_INDICES: [&str; 19] = [
+const OPTION_INDICES: [&str; 20] = [
     "compat-geo-opt-malformed",
     "compat-geo-opt-z",
     "compat-geo-opt-nullval",
@@ -163,6 +163,7 @@ const OPTION_INDICES: [&str; 19] = [
     "compat-geo-opt-multi-nl",
     "compat-geo-opt-multi-meta",
     "compat-geo-opt-dyn",
+    "compat-geo-opt-dyn-tpl",
     "compat-geo-opt-path",
     "compat-geo-opt-put",
 ];

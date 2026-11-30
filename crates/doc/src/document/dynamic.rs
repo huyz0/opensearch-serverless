@@ -4,8 +4,8 @@
 
 use crate::mapping::json::is_integral;
 use crate::mapping::{
-    Dynamic, FieldType, Formats, Leaf, Mapper, Mapping, MappingError, NumType, Object, Value,
-    java_parse_double,
+    DynType, Dynamic, FieldType, Formats, Leaf, Mapper, Mapping, MappingError, NumType, Object,
+    Value, java_parse_double,
 };
 
 use super::dynamic_object;
@@ -30,23 +30,133 @@ impl<'m> Parser<'m, '_> {
         tok: Tok,
     ) -> Result<(), MappingError> {
         match parent.dynamic {
-            Dynamic::Strict | Dynamic::StrictAllowTemplates => Err(
-                MappingError::strict_dynamic_as(parent.dynamic.name(), &self.full(parent), name),
-            ),
-            Dynamic::False | Dynamic::FalseAllowTemplates => Ok(()),
-            Dynamic::True => {
-                let leaf = self.dynamic_leaf(&tok);
-                self.add_dynamic(name, Mapper::Leaf(leaf.clone()));
-                let full = if self.path.is_empty() {
-                    // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
-                    name.to_owned()
-                } else {
-                    // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
-                    format!("{}.{name}", self.path_text())
+            Dynamic::Strict | Dynamic::False => {
+                if parent.dynamic == Dynamic::Strict {
+                    return Err(MappingError::strict_dynamic_as(
+                        parent.dynamic.name(),
+                        &self.full(parent),
+                        name,
+                    ));
+                }
+                Ok(())
+            }
+            Dynamic::True | Dynamic::StrictAllowTemplates | Dynamic::FalseAllowTemplates => {
+                let default = self.dynamic_leaf(&tok);
+                let leaf = match self.value_template(name, &tok, &default)? {
+                    Some(templated) => templated,
+                    None => match parent.dynamic {
+                        Dynamic::True => default,
+                        Dynamic::FalseAllowTemplates => return Ok(()),
+                        _ => {
+                            return Err(MappingError::strict_dynamic_as(
+                                parent.dynamic.name(),
+                                &self.full(parent),
+                                name,
+                            ));
+                        }
+                    },
                 };
+                self.add_dynamic(name, Mapper::Leaf(leaf.clone()));
+                let full = self.dynamic_full(name);
                 self.parse_field(&leaf, &full, tok)
             }
         }
+    }
+
+    /// The full name of the field `name` a document adds at the current path.
+    fn dynamic_full(&self, name: &str) -> String {
+        if self.path.is_empty() {
+            // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
+            name.to_owned()
+        } else {
+            // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
+            format!("{}.{name}", self.path_text())
+        }
+    }
+
+    /// `findTemplateBuilder` for a scalar: the first template that applies
+    /// to a value of the kind `default` was detected as, then to a string.
+    fn value_template(
+        &self,
+        name: &str,
+        tok: &Tok,
+        default: &Leaf,
+    ) -> Result<Option<Leaf>, MappingError> {
+        if self.mapping.templates().is_empty() {
+            return Ok(None);
+        }
+        let first = match (tok, default.ty()) {
+            (Tok::Str(_), FieldType::Date) => DynType::Date,
+            (Tok::Str(_), FieldType::Number(NumType::Long))
+            | (Tok::Num(_), FieldType::Number(NumType::Long)) => DynType::Long,
+            (Tok::Str(_), FieldType::Number(_)) | (Tok::Num(_), _) => DynType::Double,
+            (Tok::Str(_), _) => DynType::String,
+            _ => DynType::Boolean,
+        };
+        for ty in [first, DynType::String] {
+            if ty == DynType::String && !matches!(tok, Tok::Str(_)) {
+                break;
+            }
+            if let Some(leaf) = self.template_for(name, ty)? {
+                return Ok(Some(leaf));
+            }
+            if first == DynType::String {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
+    /// The first template that applies to a field `name` of kind `ty`,
+    /// built.
+    fn template_for(&self, name: &str, ty: DynType) -> Result<Option<Leaf>, MappingError> {
+        let full = self.dynamic_full(name);
+        match self
+            .mapping
+            .templates()
+            .iter()
+            .find(|t| t.matches(&full, name, ty))
+        {
+            Some(t) => t.build(name, ty).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// A template for an object or an array a document adds, when the
+    /// parent's `dynamic` lets templates apply: the field it builds, which
+    /// is only ever a `geo_point` here.
+    pub(super) fn object_template(
+        &self,
+        parent: Scope<'m>,
+        name: &str,
+    ) -> Result<Option<Leaf>, MappingError> {
+        if matches!(parent.dynamic, Dynamic::Strict | Dynamic::False) {
+            return Ok(None);
+        }
+        let Some(leaf) = self.template_for(name, DynType::Object)? else {
+            return Ok(None);
+        };
+        if leaf.ty() != FieldType::GeoPoint {
+            // ALLOC: error path; one message.
+            return Err(MappingError::unsupported(&format!(
+                "a dynamic template that maps the object or array [{name}] to [{}]",
+                leaf.ty().name()
+            )));
+        }
+        Ok(Some(leaf))
+    }
+
+    /// Adds the field a template built for an object or array, and reads
+    /// the value into it, from `tok`.
+    pub(super) fn templated_value(
+        &mut self,
+        name: &str,
+        leaf: &Leaf,
+        tok: Tok,
+    ) -> Result<(), MappingError> {
+        self.add_dynamic(name, Mapper::Leaf(leaf.clone()));
+        let full = self.dynamic_full(name);
+        self.parse_field(leaf, &full, tok)
     }
 
     /// `createBuilderFromDynamicValue` with no dynamic templates.

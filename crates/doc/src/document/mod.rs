@@ -9,6 +9,7 @@
 mod dynamic;
 pub mod geo;
 mod lookup;
+mod nested;
 mod preview;
 mod reader;
 mod values;

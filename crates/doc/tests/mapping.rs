@@ -23,7 +23,7 @@ fn unsupported_types_and_parameters_are_refused_as_unsupported() {
         r#"{"properties":{"a":{"type":"long","skip_list":true}}}"#,
         r#"{"properties":{"a":{"type":"text","fields":{"b":{"type":"keyword","fields":{"c":{"type":"keyword"}}}}}}}"#,
         r#"{"properties":{"o":{"type":"object","disable_objects":true}}}"#,
-        r#"{"dynamic_templates":[]}"#,
+        r#"{"dynamic_templates":[{"r":{"match":"x","match_pattern":"regex","mapping":{"type":"keyword"}}}]}"#,
         r#"{"_source":{"enabled":false}}"#,
         r#"{"_meta":{"a":1}}"#,
     ] {
