@@ -20,8 +20,9 @@ use crate::dsl::queries::More;
 use crate::dsl::queries::knn::{Knn, MethodParameters, Mode};
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build};
-use crate::mapping::{KnnField, Space};
+use crate::mapping::{Engine, KnnField, Space};
 
+pub mod explain;
 pub mod sample;
 pub mod stats;
 
@@ -145,7 +146,7 @@ fn check(knn: &Knn, cx: &QueryContext<'_>) -> Result<KnnField, Failure> {
         )));
     }
     if let Some(method) = &knn.method_parameters {
-        check_method(knn, method)?;
+        check_method(knn, method, field.engine)?;
     }
     if knn.expand_nested_docs {
         let nested = cx.mapping.nested_parent(&knn.field).is_some();
@@ -168,7 +169,7 @@ fn check(knn: &Knn, cx: &QueryContext<'_>) -> Result<KnnField, Failure> {
 
 /// `method_parameters` against a Lucene `hnsw` field: only `ef_search`, and
 /// only for a top-k search, is a parameter of that combination.
-fn check_method(knn: &Knn, method: &MethodParameters) -> Result<(), Failure> {
+fn check_method(knn: &Knn, method: &MethodParameters, engine: Engine) -> Result<(), Failure> {
     let radial = !matches!(knn.mode, Mode::TopK(_));
     // ALLOC: error path; at most two names.
     let mut unknown = Vec::new();
@@ -194,8 +195,9 @@ fn check_method(knn: &Knn, method: &MethodParameters) -> Result<(), Failure> {
     };
     // ALLOC: error path; one message.
     Err(illegal(format!(
-        "Parameters not valid for [LUCENE]:[hnsw]:[{mode}] combination: [Validation Failed: 1: \
-         Unknown parameter '{only}' found;]"
+        "Parameters not valid for [{}]:[hnsw]:[{mode}] combination: [Validation Failed: 1: \
+         Unknown parameter '{only}' found;]",
+        engine.name()
     )))
 }
 
@@ -280,6 +282,8 @@ pub fn run(
     Ok(results)
 }
 
+#[cfg(test)]
+mod engine_tests;
 #[cfg(test)]
 mod options_tests;
 #[cfg(test)]

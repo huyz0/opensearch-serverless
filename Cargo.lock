@@ -721,6 +721,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "float_eq"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28a80e3145d8ad11ba0995949bbcf48b9df2be62772b3d351ef017dff6ecb853"
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -933,6 +939,25 @@ dependencies = [
  "tokio",
  "tokio-util",
 ]
+
+[[package]]
+name = "h3o"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e09e90732a210d62fb37ce0452cac2b999aeff4ebd1998b53cf45290175b39b5"
+dependencies = [
+ "either",
+ "float_eq",
+ "h3o-bit",
+ "libm",
+ "ordered-float 5.5.1",
+]
+
+[[package]]
+name = "h3o-bit"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b42eb4efef1f96510ae1a33b2682562a677d504641e9903a77bf5c666b9013e"
 
 [[package]]
 name = "hashbrown"
@@ -1783,6 +1808,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ordered-float"
+version = "5.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "ort"
 version = "2.0.0-rc.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1877,9 +1911,11 @@ dependencies = [
  "lucene-codecs",
  "lucene-engine",
  "lucene-index",
+ "lucene-ivf",
  "lucene-search",
  "lucene-store",
  "lucene-util",
+ "lucene-vector-quant",
  "oss-ext",
  "oss-rest",
  "oss-testkit",
@@ -2001,6 +2037,7 @@ dependencies = [
  "lucene-codecs",
  "lucene-faiss",
  "lucene-index",
+ "lucene-ivf",
  "lucene-painless",
  "lucene-search",
  "lucene-store",
@@ -2012,6 +2049,7 @@ dependencies = [
  "oss-doc",
  "oss-edge",
  "oss-ext",
+ "oss-ext-native",
  "oss-ext-wasm",
  "oss-format",
  "oss-janitor",
@@ -2061,6 +2099,7 @@ dependencies = [
 name = "oss-reader"
 version = "0.1.0"
 dependencies = [
+ "h3o",
  "lucene-aggs",
  "lucene-analysis",
  "lucene-codecs",
@@ -2753,7 +2792,7 @@ version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f3a1a3341211875ef120e117ea7fd5228530ae7e7036a779fdc9117be6b3282c"
 dependencies = [
- "ordered-float",
+ "ordered-float 2.10.1",
  "serde",
 ]
 

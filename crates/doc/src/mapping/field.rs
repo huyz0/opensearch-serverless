@@ -164,6 +164,9 @@ impl Leaf {
     /// The checks the k-NN plugin's `TypeParser` makes after reading the
     /// parameters, and the method it keeps: see [`super::knn::resolve`].
     fn resolve_knn(&mut self, name: &str) -> Result<(), MappingError> {
+        if self.get("model_id").and_then(Value::text).is_some() {
+            return self.check_model_field(name);
+        }
         let dimension = match self.get("dimension") {
             Some(Value::Int(d)) => *d,
             _ => super::types::KNN_NO_DIMENSION,
@@ -183,6 +186,27 @@ impl Leaf {
         ) && let Some(slot) = self.values.get_mut(i)
         {
             *slot = Value::Method(Box::new(m));
+        }
+        Ok(())
+    }
+
+    /// The checks `TypeParser.parse` makes on a field that names a model: it
+    /// takes neither a method nor a dimension, both of which the model
+    /// holds. A valid one is refused as unsupported by a caller that does not
+    /// serve models ([`super::ParseOptions::knn_models`]).
+    fn check_model_field(&self, name: &str) -> Result<(), MappingError> {
+        if matches!(self.get("method"), Some(Value::Method(_))) {
+            return Err(MappingError::illegal_argument(&format!(
+                "Method and model can not be both specified in the mapping: {name}"
+            )));
+        }
+        if !matches!(
+            self.get("dimension"),
+            Some(Value::Int(d)) if *d == super::types::KNN_NO_DIMENSION
+        ) {
+            return Err(MappingError::illegal_argument(&format!(
+                "Cannot specify both a modelId and dimension in the mapping: {name}"
+            )));
         }
         Ok(())
     }

@@ -72,7 +72,10 @@ fn checked(d: f64) -> Result<f32, Failure> {
 /// space, a norm other than zero.
 fn finish(leaf: &Leaf, vector: Vec<f32>) -> Result<Taken, Failure> {
     let expected = dimension(leaf);
-    if i64::try_from(vector.len()).ok() != Some(i64::from(expected)) {
+    // A model's field holds no dimension: the indexer checks it against the model.
+    if expected != crate::mapping::KNN_NO_DIMENSION
+        && i64::try_from(vector.len()).ok() != Some(i64::from(expected))
+    {
         return Err(fail(
             MappingError::illegal_argument(&format!(
                 "Vector dimension mismatch. Expected: {expected}, Given: {}",

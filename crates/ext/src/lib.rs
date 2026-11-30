@@ -21,6 +21,7 @@ pub mod job;
 mod json;
 pub mod lifecycle;
 pub mod manifest;
+mod manifest_native;
 mod manifest_routes;
 mod manifest_wasm;
 pub mod native;

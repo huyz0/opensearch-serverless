@@ -223,6 +223,20 @@ exclude_re = [
     # Opening the points a search did not need only reads them (see
     # `Built::has_points` above); the same holds for the log's.
     "crates/reader/src/search_ltr_log.rs:.*replace Plan::has_points -> bool with true",
+    # The same for a rescore plan's points.
+    "crates/reader/src/search_rescore.rs:.*replace Plan::has_points -> bool with true",
+    # A sort over numbers sorts from doc values; the points only decide whether a
+    # shard opens them, so no hit or order differs (an index of numbers sorted
+    # with the points left shut gives the same order).
+    "crates/reader/src/search_sort.rs:.*replace reads_points -> bool with false",
+    # The arm for an `Int` sort type is not reached by a field under a nested
+    # object: an `integer` mapped there still gave the long sort (the mutant
+    # survived with one), so deleting the arm changes no sort.
+    "crates/reader/src/search_sort_nested.rs:.*delete match arm \\(_, SortType::Int\\) in nested_field_sort",
+    # The list only names the fields whose norms are loaded; a name listed
+    # twice loads the same field's norms, so no hit's score differs and no
+    # test can tell the two lists apart.
+    "crates/reader/src/search_rescore.rs:139:20: delete ! in Plan::apply",
     # The norms a logged text feature reads: with the list of scored fields
     # emptied, replaced by a name no field has, or never filled, a logged BM25
     # score is the same to the last digit (measured: 1.6812863 either way,
@@ -247,7 +261,7 @@ exclude_re = [
     # something the fixture can be made to do without a second library, and
     # the answer a mutant gives (a boundary-length manifest refused or kept)
     # needs one that fills the buffer exactly.
-    "crates/ext-native/src/library.rs:139:20: replace > with (==|>=) in LoadedLibrary::load",
+    "crates/ext-native/src/library.rs:[0-9]+:[0-9]+: replace > with (==|>=) in LoadedLibrary::load",
     # A point past a pole or the antimeridian is the same place as its wrapped
     # one, and the haversine distances of the two are equal to the last digit
     # (measured on a lat 91 origin), so wrapping a coerced origin changes no

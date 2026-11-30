@@ -393,6 +393,30 @@ fn an_assembled_node_answers_every_knn_search_fixture_as_the_stock_plugin_did() 
 }
 
 #[test]
+fn an_assembled_node_answers_the_faiss_search_options_as_the_stock_plugin_did() {
+    let mut fixtures: Vec<Fixture> = load_dir(&root().join("compat/knn-options"))
+        .expect("fixtures load")
+        .into_iter()
+        .filter(|(_, f)| f.name == "knn search over a faiss hnsw index")
+        .map(|(_, f)| f)
+        .collect();
+    assert_eq!(fixtures.len(), 1);
+    let mut fixture = fixtures.remove(0);
+    // The plugin's stats, warmup, cache and model routes have their own tests,
+    // and the `knn_score` script_score (the last search step) is not served:
+    // this node refuses a `script_score` query.
+    fixture.steps.truncate(23);
+    support::normalise_columns(&mut fixture);
+    let failed = replay_with(fixture, true);
+    assert!(
+        failed.is_empty(),
+        "{} differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
 fn an_assembled_node_answers_every_security_management_fixture_as_the_stock_plugin_did() {
     let fixtures: Vec<Fixture> = load_dir(&root().join("compat/security"))
         .expect("fixtures load")

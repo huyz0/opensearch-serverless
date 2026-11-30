@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use oss_ext_native::private::{CopyError, PrivateCopy};
 use oss_ext_native::trust::{
-    MAX_LIBRARY_BYTES, TrustError, hash_hex, hash_reader, verified_hash, verified_hash_within,
+    MAX_LIBRARY_BYTES, TrustError, hash_hex, hash_reader, read_library, read_library_within,
+    verified_hash, verified_hash_within,
 };
 
 fn scratch(tag: &str) -> PathBuf {
@@ -154,4 +155,17 @@ fn a_stream_hashes_as_its_bytes_do_across_chunk_boundaries() {
             "{n}"
         );
     }
+}
+
+#[test]
+fn a_library_file_is_read_whole_up_to_one_byte_past_the_ceiling() {
+    let dir = scratch("read");
+    fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("lib.so");
+    fs::write(&path, b"0123456789").expect("write");
+    assert_eq!(read_library(&path).expect("read"), b"0123456789");
+    assert_eq!(read_library_within(&path, 10).expect("read"), b"0123456789");
+    assert_eq!(read_library_within(&path, 4).expect("read"), b"01234");
+    assert!(read_library(&dir.join("missing.so")).is_err());
+    let _ = fs::remove_dir_all(&dir);
 }

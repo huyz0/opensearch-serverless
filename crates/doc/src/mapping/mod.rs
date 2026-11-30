@@ -91,6 +91,9 @@ pub struct ParseOptions {
     /// `None`: `knn_vector` is unsupported (the default). `Some(flag)`: it is
     /// indexed, on an index whose `index.knn` setting is `flag`.
     pub knn: Option<bool>,
+    /// Whether a `knn_vector` that names a `model_id` is indexed: the caller
+    /// holds the models. Off, such a mapping is unsupported.
+    pub knn_models: bool,
     /// Whether `nested` objects are indexed (`serverless.nested.enabled`);
     /// off, a mapping with one is unsupported.
     pub nested: bool,
@@ -182,33 +185,6 @@ impl Mapping {
         names
     }
 
-    /// A `knn_vector` field is accepted only by a caller that indexes it,
-    /// and a method only on an index with `index.knn` set
-    /// (`TypeParser.validateFromFlat`).
-    fn check_knn(&self, options: ParseOptions) -> Result<(), MappingError> {
-        for (name, leaf) in self.leaves() {
-            if leaf.ty() != FieldType::Knn {
-                continue;
-            }
-            match options.knn {
-                None => {
-                    // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                    return Err(MappingError::unsupported(&format!(
-                        "field type [knn_vector] on field [{name}]"
-                    )));
-                }
-                Some(false) => {
-                    return Err(MappingError::illegal_argument(
-                        "Cannot set modelId or method parameters when index.knn setting is false",
-                    )
-                    .failed_to_parse());
-                }
-                Some(true) => {}
-            }
-        }
-        Ok(())
-    }
-
     fn parse_unwrapped(text: &[u8]) -> Result<Self, MappingError> {
         let json = json::parse(text)?;
         let Json::Obj(mut members) = json else {
@@ -270,6 +246,8 @@ impl Mapping {
                 t.as_bytes(),
                 ParseOptions {
                     knn: Some(true),
+                    // A stored mapping loads whatever the node serves.
+                    knn_models: true,
                     nested: true,
                     geo: true,
                 },
@@ -291,6 +269,8 @@ impl Mapping {
                 t.as_bytes(),
                 ParseOptions {
                     knn: Some(true),
+                    // A stored mapping loads whatever the node serves.
+                    knn_models: true,
                     nested: true,
                     geo: true,
                 },
