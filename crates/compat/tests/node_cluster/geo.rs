@@ -8,10 +8,10 @@ use super::{load_dir, replay_geo, root};
 
 /// The steps of the geo aggregation fixture a node serves: the setup, and
 /// every `geo_bounds` and `geo_centroid` step but those that use a feature
-/// the node refuses as not served yet: `missing`, `meta`, a sub-aggregation
+/// the node refuses as not served yet: `missing`, a sub-aggregation
 /// of `terms` or `filter`, and a grid.
 fn serves_geo_metric(name: &str) -> bool {
-    const NOT_YET: [&str; 4] = ["missing value", "meta", "under ", "of a grid"];
+    const NOT_YET: [&str; 3] = ["missing value", "under ", "of a grid"];
     name.starts_with("create ")
         || name.starts_with("index ")
         || ((name.starts_with("geo_bounds") || name.starts_with("geo_centroid"))
