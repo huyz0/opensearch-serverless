@@ -4,8 +4,7 @@ use oss_types::settings::{BoolSetting, Scope, Setting};
 
 /// `serverless.ism.enabled`: serve `/_plugins/_ism` and `/_opendistro/_ism`,
 /// the stock plugin's routes, natively. On by default, as every plugin is;
-/// `OSS_ISM=false` turns it off, and those paths then go to a plugin upstream
-/// when one is configured, else answer as an unknown route.
+/// `OSS_ISM=false` turns it off, and those paths then answer as an unknown route.
 pub const ISM_ENABLED: BoolSetting = BoolSetting::new(
     "serverless.ism.enabled",
     true,

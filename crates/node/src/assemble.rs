@@ -106,6 +106,14 @@ impl Assembled {
         self.router.routes()
     }
 
+    /// The backend the index state management runner's actions run through,
+    /// which calls this node's own routes once the node has started.
+    #[cfg(feature = "coordinator")]
+    #[must_use]
+    pub fn ism_backend(&self) -> Arc<crate::ism_run::node_backend::NodeBackend> {
+        Arc::clone(&self.ism_backend)
+    }
+
     /// Registers `GET /_cluster/health[/{index}]` and `GET /_cat/health` over
     /// `source`, answering as the cluster named `cluster`. The assembly does
     /// not make a source: it needs the node's membership, which the caller
