@@ -149,8 +149,11 @@ fn a_delete_cannot_be_beaten_by_a_later_create_or_swap() {
         Written::Lost
     );
     assert!(!present(&e, 2, 0) && !present(&e, 3, 0));
-    // Deleting twice is safe, and deleting what never existed leaves a tombstone.
+    // Deleting twice is safe and writes nothing; deleting what never existed
+    // leaves a tombstone.
+    let puts = e.meter().count(S3Op::Put);
     store.delete(T, D).unwrap();
+    assert_eq!(e.meter().count(S3Op::Put), puts);
     store.delete(T, "other").unwrap();
     assert_eq!(
         store.read_marker(T, "other").unwrap().marker,
@@ -191,4 +194,32 @@ fn nothing_here_lists() {
     applied(store.write(T, D, g, 2, "a", 2, &[b"y"]).unwrap());
     store.delete(T, D).unwrap();
     assert_eq!(e.meter().count(S3Op::List), 0);
+}
+
+#[test]
+fn a_writer_that_loaded_a_marker_that_is_gone_is_refused() {
+    let (e, store) = rig();
+    assert_eq!(
+        store.write(T, D, 12_345, 10, "a", 1, &[b"x"]).unwrap(),
+        Written::Lost
+    );
+    assert!(!present(&e, 1, 0));
+    assert_eq!(store.read_marker(T, D).unwrap().marker, None);
+}
+
+#[test]
+fn a_chunk_that_is_not_the_length_its_marker_says_is_refused() {
+    let (_, store) = rig();
+    store
+        .write(T, D, ABSENT_GENERATION, 10, "a", 1, &[&[7u8; 100]])
+        .unwrap();
+    let mut buf = vec![0u8; 200];
+    let real = oss_format::ChunkRef { nonce: 1, len: 100 };
+    assert_eq!(store.read_chunk(T, D, real, 0, &mut buf).unwrap(), 100);
+    let long = oss_format::ChunkRef { nonce: 1, len: 101 };
+    assert!(store.read_chunk(T, D, long, 0, &mut buf).is_err());
+    let short = oss_format::ChunkRef { nonce: 1, len: 99 };
+    assert!(store.read_chunk(T, D, short, 0, &mut buf).is_err());
+    let missing = oss_format::ChunkRef { nonce: 9, len: 100 };
+    assert!(store.read_chunk(T, D, missing, 0, &mut buf).is_err());
 }

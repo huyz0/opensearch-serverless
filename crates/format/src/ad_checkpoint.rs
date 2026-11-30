@@ -32,10 +32,9 @@ pub const MAX_CHECKPOINT_CHUNK_BYTES: usize = 8 << 20;
 /// The longest node id in a marker.
 pub const MAX_MARKER_NODE_BYTES: usize = 64;
 
-/// The most bytes of a marker: its header, the longest node id and the
-/// most chunks.
-pub const MAX_CHECKPOINT_MARKER_BYTES: usize =
-    4 + 1 + 1 + 8 + 1 + MAX_MARKER_NODE_BYTES + 1 + MAX_CHECKPOINT_CHUNKS * 12;
+/// The most bytes of a marker: its header (16), the longest node id (64), the
+/// chunk count (1) and the most chunks (8 of 12): the test pins the sum.
+pub const MAX_CHECKPOINT_MARKER_BYTES: usize = 176;
 
 /// One chunk a marker names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,6 +333,51 @@ mod tests {
             }],
         };
         assert!(long.encode().is_err());
+    }
+
+    fn handmade(node_len: u8, node: usize, count: u8, chunks: &[(u64, u32)]) -> Vec<u8> {
+        let mut b = b"OSCK".to_vec();
+        b.extend_from_slice(&[1, 1]);
+        b.extend_from_slice(&5u64.to_be_bytes());
+        b.push(node_len);
+        b.extend(std::iter::repeat_n(b'n', node));
+        b.push(count);
+        for (nonce, len) in chunks {
+            b.extend_from_slice(&nonce.to_be_bytes());
+            b.extend_from_slice(&len.to_be_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn the_largest_marker_is_exactly_the_stated_maximum_and_one_more_is_refused() {
+        let max = MAX_CHECKPOINT_CHUNK_BYTES as u32;
+        let big = Marker::Live {
+            last_fed_slot: u64::MAX,
+            node: "n".repeat(MAX_MARKER_NODE_BYTES),
+            chunks: vec![
+                ChunkRef {
+                    nonce: u64::MAX,
+                    len: max
+                };
+                MAX_CHECKPOINT_CHUNKS
+            ],
+        };
+        let bytes = big.encode().unwrap();
+        assert_eq!(bytes.len(), MAX_CHECKPOINT_MARKER_BYTES);
+        assert_eq!(Marker::decode(&bytes).unwrap(), big);
+    }
+
+    #[test]
+    fn the_decoder_refuses_what_the_encoder_never_writes() {
+        let max = MAX_CHECKPOINT_CHUNK_BYTES as u32;
+        // The edges themselves are read.
+        assert!(Marker::decode(&handmade(64, 64, 1, &[(1, max)])).is_ok());
+        assert!(Marker::decode(&handmade(1, 1, 8, &[(1, 1); 8])).is_ok());
+        // One past each edge is not.
+        assert!(Marker::decode(&handmade(65, 65, 0, &[])).is_err());
+        assert!(Marker::decode(&handmade(1, 1, 9, &[(1, 1); 9])).is_err());
+        assert!(Marker::decode(&handmade(1, 1, 1, &[(1, max + 1)])).is_err());
     }
 
     #[test]
