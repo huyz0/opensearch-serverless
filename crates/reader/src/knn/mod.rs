@@ -17,7 +17,7 @@ use lucene_search::multi_segment::OpenSegment;
 
 use crate::dsl::Query;
 use crate::dsl::queries::More;
-use crate::dsl::queries::knn::{Knn, Mode};
+use crate::dsl::queries::knn::{Knn, MethodParameters, Mode};
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build};
 use crate::mapping::{KnnField, Space};
@@ -144,7 +144,59 @@ fn check(knn: &Knn, cx: &QueryContext<'_>) -> Result<KnnField, Failure> {
             knn.vector.len()
         )));
     }
+    if let Some(method) = &knn.method_parameters {
+        check_method(knn, method)?;
+    }
+    if knn.expand_nested_docs {
+        let nested = cx.mapping.nested_parent(&knn.field).is_some();
+        if nested {
+            // ALLOC: error path; one message.
+            return Err(Failure::plain(
+                "illegal_argument_exception",
+                "a [knn] [expand_nested_docs] over a nested field is not supported by this node yet",
+            ));
+        }
+        return Err(illegal(
+            // ALLOC: error path; one message.
+            "Invalid value provided for the [expand_nested_docs] field. [expand_nested_docs] is \
+             only supported with a nested field."
+                .to_owned(),
+        ));
+    }
     Ok(field)
+}
+
+/// `method_parameters` against a Lucene `hnsw` field: only `ef_search`, and
+/// only for a top-k search, is a parameter of that combination.
+fn check_method(knn: &Knn, method: &MethodParameters) -> Result<(), Failure> {
+    let radial = !matches!(knn.mode, Mode::TopK(_));
+    // ALLOC: error path; at most two names.
+    let mut unknown = Vec::new();
+    if radial && method.ef_search.is_some() {
+        unknown.push("ef_search");
+    }
+    if method.nprobes.is_some() {
+        unknown.push("nprobes");
+    }
+    let [only] = unknown.as_slice() else {
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        return Err(Failure::plain(
+            "illegal_argument_exception",
+            "several unknown [knn] method parameters are not supported by this node yet",
+        ));
+    };
+    let mode = match knn.mode {
+        Mode::TopK(_) => "k",
+        Mode::MinScore(_) => "min_score",
+        Mode::MaxDistance(_) => "max_distance",
+    };
+    // ALLOC: error path; one message.
+    Err(illegal(format!(
+        "Parameters not valid for [LUCENE]:[hnsw]:[{mode}] combination: [Validation Failed: 1: \
+         Unknown parameter '{only}' found;]"
+    )))
 }
 
 /// Runs the `knn` queries of `query`, if it has any, over `shard`'s segments:
@@ -228,6 +280,8 @@ pub fn run(
     Ok(results)
 }
 
+#[cfg(test)]
+mod options_tests;
 #[cfg(test)]
 mod sample_tests;
 #[cfg(test)]
