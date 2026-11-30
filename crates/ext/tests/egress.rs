@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use oss_ext::Capability;
 use oss_ext::egress::{
-    EgressBackend, EgressSink, MAX_BODY_BYTES, MAX_HEADERS, MAX_URL_BYTES, Post, decode_post,
-    decode_status, encode_post, encode_status,
+    EgressBackend, EgressSink, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, MAX_URL_BYTES, Post,
+    decode_post, decode_status, encode_post, encode_status,
 };
 use oss_ext::host::{Backend, HostError, NoBackend, Who};
 use oss_ext::rest::CodecError;
@@ -76,11 +76,23 @@ fn a_call_and_an_answer_round_trip_and_the_call_has_golden_bytes() {
 
 #[test]
 fn bytes_over_a_ceiling_or_not_exactly_a_call_are_refused() {
+    // Each ceiling is met exactly and refused one past it.
     let mut p = post("http://a.io/");
-    p.url = format!("http://a.io/{}", "x".repeat(MAX_URL_BYTES));
+    p.url = format!("{}{}", "http://a.io/", "x".repeat(MAX_URL_BYTES - 12));
+    assert!(decode_post(&encode_post(&p)).is_ok());
+    p.url.push('x');
     assert_eq!(decode_post(&encode_post(&p)), Err(CodecError::Bound));
     let mut p = post("http://a.io/");
-    p.headers = vec![("a".to_owned(), "b".to_owned()); MAX_HEADERS + 1];
+    p.headers = vec![("a".to_owned(), "b".to_owned()); MAX_HEADERS];
+    assert!(decode_post(&encode_post(&p)).is_ok());
+    p.headers.push(("a".to_owned(), "b".to_owned()));
+    assert_eq!(decode_post(&encode_post(&p)), Err(CodecError::Bound));
+    let mut p = post("http://a.io/");
+    p.headers = vec![("h".repeat(MAX_HEADER_BYTES), "v".repeat(MAX_HEADER_BYTES))];
+    assert!(decode_post(&encode_post(&p)).is_ok());
+    p.headers = vec![("h".repeat(MAX_HEADER_BYTES + 1), "v".to_owned())];
+    assert_eq!(decode_post(&encode_post(&p)), Err(CodecError::Bound));
+    p.headers = vec![("h".to_owned(), "v".repeat(MAX_HEADER_BYTES + 1))];
     assert_eq!(decode_post(&encode_post(&p)), Err(CodecError::Bound));
     let mut p = post("http://a.io/");
     p.body = vec![0; MAX_BODY_BYTES];
