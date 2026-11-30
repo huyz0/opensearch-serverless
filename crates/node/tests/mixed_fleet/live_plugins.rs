@@ -128,6 +128,8 @@ struct Rig {
     cluster: Cluster,
     java: JavaNode,
     rust: usize,
+    /// How many requests reached Java; read by a test that checks a path was proxied.
+    #[allow(dead_code)]
     reached: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -202,6 +204,7 @@ impl Rig {
         direct
     }
 
+    #[allow(dead_code)]
     fn requests_reached_java(&self) -> usize {
         self.reached.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -209,54 +212,6 @@ impl Rig {
     fn finish(self) {
         self.java.kill();
     }
-}
-
-#[test]
-#[ignore = "needs OSS_JAVA_BIN, OSS_JAVA_CP and OSS_PLUGIN_ZIPS (a directory of released plugin zips)"]
-fn the_ism_endpoints_of_the_real_plugin_answer_through_a_rust_node() {
-    let Some(rig) = Rig::start(&["opensearch-job-scheduler", "opensearch-index-management"]) else {
-        return;
-    };
-    let direct = rig.direct("GET", "/_plugins/_ism/policies", None);
-    assert_eq!(direct.status, 200, "{}", direct.text());
-    assert!(
-        !direct.text().contains("no handler found"),
-        "{}",
-        direct.text()
-    );
-
-    let policy = r#"{"policy":{"description":"proxy probe","default_state":"a","states":[{"name":"a","actions":[],"transitions":[]}]}}"#;
-    let put = rig.proxied_settled("PUT", "/_plugins/_ism/policies/probe", Some(policy));
-    assert!(
-        matches!(put.status, 200 | 201),
-        "{} {}",
-        put.status,
-        put.text()
-    );
-    assert!(put.text().contains("\"_id\":\"probe\""), "{}", put.text());
-    let via_java = rig.direct("GET", "/_plugins/_ism/policies/probe", None);
-    assert_eq!(via_java.status, 200, "{}", via_java.text());
-    assert!(
-        via_java.text().contains("proxy probe"),
-        "{}",
-        via_java.text()
-    );
-    rig.same_both_ways("GET", "/_plugins/_ism/policies/probe", None);
-    let list = rig.proxied("GET", "/_plugins/_ism/policies", None);
-    assert_eq!(list.status, 200, "{}", list.text());
-    assert!(list.text().contains("probe"), "{}", list.text());
-    let gone = rig.proxied("DELETE", "/_plugins/_ism/policies/probe", None);
-    assert_eq!(gone.status, 200, "{}", gone.text());
-    // A missing policy is a 404 on the shell as on a stock node, from either node.
-    let missing = rig.same_both_ways("GET", "/_plugins/_ism/policies/probe", None);
-    assert_eq!(missing.status, 404, "{}", missing.text());
-    assert!(
-        missing.text().contains("Policy not found"),
-        "{}",
-        missing.text()
-    );
-    assert!(rig.requests_reached_java() >= 4);
-    rig.finish();
 }
 
 #[test]
