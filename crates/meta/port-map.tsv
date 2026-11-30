@@ -40,7 +40,3 @@ src/monitors.rs	new		a tenant's monitors over the index register and the registr
 src/doc_set/update.rs	new		update: a change rebuilt from the current document on every swap attempt; the Java has no read-modify-write set change
 src/alerts.rs	new		a monitor's alert register read and changed by compare-and-swap (alerting spec, slice 6); no Java counterpart
 src/ad_checkpoint.rs	new		the checkpoint of a detector's models: chunks and the marker that names them, written by compare-and-swap, deleted by tombstone; no Java counterpart (anomaly-detection ADR 0078)
-src/ip2geo/mod.rs	new		the ip2geo range table: layout, families and errors
-src/ip2geo/builder.rs	new		builds the range table from ordered ranges, streaming records out in chunks
-src/ip2geo/index.rs	new		the table index and the lookup of an address in one record span
-tests/ip2geo.rs	new		tests of the ip2geo range table against a linear scan

@@ -493,3 +493,7 @@ src/geojson_upload/plan_tests.rs	new		tests of geojson_upload/plan.rs
 src/index_route/ensure.rs	new		creates a geo_point index when none has the name
 src/knn_model_cache.rs	new		the node's resident k-NN models, charged to the knn_models pool (ADR 0087 decision 3)
 src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs
+src/ip2geo/mod.rs	new		the ip2geo range table: layout, families and errors
+src/ip2geo/builder.rs	new		builds the range table from ordered ranges, streaming records out in chunks
+src/ip2geo/index.rs	new		the table index and the lookup of an address in one record span
+tests/ip2geo_table.rs	new		tests of the ip2geo range table against a linear scan

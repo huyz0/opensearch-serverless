@@ -3,7 +3,7 @@
 // ARITH: test data is built from bounded random values and small indexes.
 #![allow(clippy::arithmetic_side_effects)]
 
-use oss_meta::ip2geo::*;
+use oss_node::ip2geo::*;
 
 const V4: Layout = Layout {
     family: Family::V4,
