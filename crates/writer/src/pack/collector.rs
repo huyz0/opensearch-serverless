@@ -17,8 +17,8 @@ use oss_format::{INDEX_SLOTS, check_node_id, pack_index_slot};
 use super::election::{collector_for, window_of};
 use super::index::{IndexState, Removal};
 use super::{
-    PackError, PackIndexStore, PackJudge, PackLedger, PackReferences, PackSeeder, PackSidecarStore,
-    Seeded, sync,
+    PackError, PackIndexStore, PackJudge, PackLedger, PackReferences, PackRetirer, PackSeeder,
+    PackSidecarStore, Seeded, sync,
 };
 
 /// How long a live member with no ledger is left alone before its ledger is
@@ -57,6 +57,15 @@ pub struct PackCollector {
     idle: BTreeMap<String, u64>,
     settled: BTreeMap<String, u64>,
     last_window: Option<u64>,
+    retirement: Option<Retirement>,
+}
+
+/// Retiring departed nodes: how many a pass, and what is known.
+struct Retirement {
+    retirer: PackRetirer,
+    per_pass: usize,
+    done_this_pass: usize,
+    over_cap: HashSet<String>,
 }
 
 impl PackCollector {
@@ -79,7 +88,22 @@ impl PackCollector {
             // ALLOC: an empty map, one entry a live node with nothing to judge.
             settled: BTreeMap::new(),
             last_window: None,
+            retirement: None,
         }
+    }
+
+    /// Lists a departed node's `packs/<node>/` once, at most `per_pass` nodes
+    /// a pass, so a pack a ledger hides is found. Off by default.
+    #[must_use]
+    pub fn with_retirement(mut self, per_pass: usize) -> Self {
+        self.retirement = Some(Retirement {
+            retirer: PackRetirer::new(Arc::clone(&self.store), &self.base),
+            per_pass,
+            done_this_pass: 0,
+            // ALLOC: an empty set, one entry a node over the key cap.
+            over_cap: HashSet::new(),
+        });
+        self
     }
 
     /// Finds the nodes no index names, which is off by default: walks
@@ -114,6 +138,9 @@ impl PackCollector {
             return Ok(out);
         }
         out.ran = true;
+        if let Some(r) = &mut self.retirement {
+            r.done_this_pass = 0;
+        }
         self.seed(now_millis)?;
         // ALLOC: the 16 index registers as read, one pass.
         let mut states = Vec::with_capacity(usize::from(INDEX_SLOTS));
@@ -204,8 +231,35 @@ impl PackCollector {
             return Ok(true);
         }
         let sidecar = PackSidecarStore::new(Arc::clone(&self.store), &self.base, node)?;
-        let state = sidecar.update(sidecar.read()?, |current| {
-            sync::synced(&from.epochs, current, alive)
+        let read = sidecar.read()?;
+        let mut listed: Option<oss_format::PackSidecar> = None;
+        if !alive
+            && read.generation == oss_blob::register::ABSENT_GENERATION
+            && let Some(r) = &mut self.retirement
+        {
+            // A departed node with no sidecar has never been judged: its
+            // packs are listed once, and judged from what was found.
+            if r.over_cap.contains(node) {
+                return Ok(true);
+            }
+            if r.done_this_pass >= r.per_pass {
+                return Ok(true);
+            }
+            r.done_this_pass = r.done_this_pass.saturating_add(1);
+            let record = r.retirer.retire(node)?;
+            if record.is_over_cap() {
+                // ALLOC: one entry a node over the key cap.
+                r.over_cap.insert(node.to_owned());
+                return Ok(true);
+            }
+            listed = Some(record.sidecar().clone());
+        }
+        let state = sidecar.update(read, |current| {
+            let base = match &listed {
+                Some(l) if current.epochs().is_empty() => l,
+                _ => current,
+            };
+            sync::synced(&from.epochs, base, alive)
         })?;
         if !self.judges.contains_key(node) {
             let judge =
