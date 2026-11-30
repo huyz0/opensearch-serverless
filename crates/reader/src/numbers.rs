@@ -293,4 +293,23 @@ mod tests {
         assert!(int_range(Some(&st("x")), None, true, true).is_err());
         assert!(long_range(None, Some(&st("x")), true, true).is_err());
     }
+
+    #[test]
+    fn the_ends_of_each_range_are_inside_it() {
+        assert_eq!(parse_int(&num("-2147483648")).ok(), Some(i32::MIN));
+        assert_eq!(parse_long(&st("-9223372036854775808")).ok(), Some(i64::MIN));
+        assert_eq!(
+            reason(parse_long(&num("-1e30"))),
+            "Value [-1e30] is out of range for a long"
+        );
+        // A decimal upper bound keeps its whole part when it is positive,
+        // whether or not the bound is included.
+        let l = |f: Option<&str>, t: Option<&str>, il, iu| {
+            long_range(f.map(num).as_ref(), t.map(num).as_ref(), il, iu)
+                .ok()
+                .flatten()
+        };
+        assert_eq!(l(None, Some("2.5"), true, false), Some((i64::MIN, 2)));
+        assert_eq!(l(Some("2.5"), None, false, true), Some((3, i64::MAX)));
+    }
 }
