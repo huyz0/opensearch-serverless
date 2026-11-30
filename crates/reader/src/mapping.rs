@@ -97,7 +97,7 @@ pub struct Fetch {
     pub ignore_malformed: bool,
 }
 
-pub use crate::mapping_types::{KnnField, Space};
+pub use crate::mapping_types::{Engine, KnnField, Space};
 
 /// An index's fields by full name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -332,6 +332,7 @@ impl Mapping {
         let mut dimension = None;
         let mut scaling = None;
         let mut space = None;
+        let mut engine = None;
         let (mut analyzer, mut search, mut quote) = (None, None, None);
         while let Some(Kind::FieldName) = p.next_token() {
             let key = p.text();
@@ -348,8 +349,10 @@ impl Mapping {
                     while let Some(Kind::FieldName) = p.next_token() {
                         let inner = p.text();
                         p.next_token();
-                        if inner == "space_type" {
-                            space = Some(p.text());
+                        match inner {
+                            "space_type" => space = Some(p.text()),
+                            "engine" => engine = Some(p.text()),
+                            _ => {}
                         }
                         p.skip_children();
                     }
@@ -478,14 +481,9 @@ impl Mapping {
                     parent: multi_of.map(str::to_owned),
                     ..fetch
                 },
-                knn: dimension.filter(|_| is_knn).map(|dimension| KnnField {
-                    dimension,
-                    space: match space {
-                        Some("cosinesimil") => Space::CosineSimil,
-                        Some("innerproduct") => Space::InnerProduct,
-                        _ => Space::L2,
-                    },
-                }),
+                knn: dimension
+                    .filter(|_| is_knn)
+                    .map(|dimension| KnnField::named(dimension, space, engine)),
             },
         );
         Ok(())
