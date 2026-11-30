@@ -36,9 +36,6 @@ pub const MAX_CONNECTIONS: usize = 256;
 /// Requests kept in the log [`S3Server::seen`] returns.
 const LOG: usize = 256;
 
-/// The most a test may ask the log to keep.
-pub const MAX_LOG: usize = 16_384;
-
 /// One request as the server received it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seen {
@@ -81,7 +78,6 @@ pub(crate) struct Shared {
     script: Mutex<Script>,
     requests: AtomicU64,
     log: Mutex<VecDeque<Seen>>,
-    log_limit: std::sync::atomic::AtomicUsize,
     stop: AtomicBool,
     connections: Mutex<Vec<(u64, TcpStream)>>,
 }
@@ -145,7 +141,6 @@ impl S3Server {
             requests: AtomicU64::new(0),
             // ALLOC: at most LOG requests, each one bounded head.
             log: Mutex::new(VecDeque::with_capacity(LOG)),
-            log_limit: std::sync::atomic::AtomicUsize::new(LOG),
             stop: AtomicBool::new(false),
             // ALLOC: at most MAX_CONNECTIONS entries.
             connections: Mutex::new(Vec::with_capacity(MAX_CONNECTIONS)),
@@ -197,17 +192,7 @@ impl S3Server {
         self.shared.requests.load(Ordering::Relaxed)
     }
 
-    /// Keeps the most recent `n` requests in the log [`S3Server::seen`]
-    /// returns, at most [`MAX_LOG`] (a test that traces a long run asks for
-    /// more than the default 256).
-    pub fn keep_requests(&self, n: usize) {
-        self.shared
-            .log_limit
-            .store(n.clamp(1, MAX_LOG), Ordering::Relaxed);
-    }
-
-    /// The most recent requests received, oldest first, at most 256 unless
-    /// [`S3Server::keep_requests`] raised it.
+    /// The most recent requests received, oldest first, at most 256.
     pub fn seen(&self) -> Vec<Seen> {
         // ALLOC: at most LOG entries, for a test to inspect.
         lock(&self.shared.log).iter().cloned().collect()
@@ -291,8 +276,7 @@ fn serve(shared: &Shared, stream: TcpStream) {
         shared.requests.fetch_add(1, Ordering::Relaxed);
         {
             let mut log = lock(&shared.log);
-            let limit = shared.log_limit.load(Ordering::Relaxed);
-            while log.len() >= limit {
+            if log.len() >= LOG {
                 log.pop_front();
             }
             log.push_back(Seen {
