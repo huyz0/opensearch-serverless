@@ -25,7 +25,9 @@ async fn idle_connections_cost_less_than_the_overhead_charged_for_each() {
     c.h3 = Some("127.0.0.1:0".parse().expect("addr"));
     c.cert = Some(p.cert.clone());
     c.key = Some(p.key.clone());
-    c.max_connections = CONNECTIONS;
+    // Room beyond the connections held: a retransmitted first packet can take
+    // a permit of its own, and one past the limit is refused and times out.
+    c.max_connections = CONNECTIONS + 16;
     // The server's half of a connection is charged its own overhead and the QUIC one.
     let charged = c.h3_connection_overhead;
     let started = PeakWindow::start(&ALLOC);
