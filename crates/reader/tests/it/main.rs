@@ -27,6 +27,7 @@ mod overlay_segment;
 mod overlay_view;
 mod push;
 mod search_pipeline;
+mod sort_geo;
 mod vector_warm;
 
 use std::path::{Path, PathBuf};
