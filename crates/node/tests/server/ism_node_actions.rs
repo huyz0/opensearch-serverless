@@ -91,3 +91,26 @@ fn a_snapshot_action_reaches_the_take_route_and_returns_its_refusal() {
     let missing = backend.snapshot("logs", "nope", "daily-1").unwrap_err();
     assert!(missing.contains("nope"), "{missing}");
 }
+
+#[test]
+fn with_ism_off_its_paths_answer_no_handler_found() {
+    let (node, _store, budget) = assembled_with(
+        &Config {
+            ism: false,
+            ..config()
+        },
+        256 << 20,
+    );
+    let running = node
+        .start(
+            TcpListener::bind("127.0.0.1:0").expect("binds"),
+            support::server_config(),
+            &budget,
+        )
+        .expect("starts");
+    for path in ["/_plugins/_ism/policies", "/_opendistro/_ism/policies"] {
+        let r = call(&running, "GET", path, None);
+        assert_eq!(r.status, 400, "{path}: {}", r.text());
+        assert!(r.text().contains("no handler found"), "{}", r.text());
+    }
+}
