@@ -30,6 +30,9 @@ pub(super) fn needs(metric: Metric) -> u8 {
         | Metric::Terms
         | Metric::SignificantTerms
         | Metric::RareTerms
+        | Metric::GeohashGrid
+        | Metric::GeotileGrid
+        | Metric::GeohexGrid
         | Metric::Histogram
         | Metric::DateHistogram
         | Metric::AutoDateHistogram => NEED_COUNT,

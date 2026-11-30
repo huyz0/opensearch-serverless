@@ -21,6 +21,9 @@ pub(super) fn holds_subs(metric: Metric) -> bool {
             | Metric::Composite
             | Metric::Nested
             | Metric::ReverseNested
+            | Metric::GeohashGrid
+            | Metric::GeotileGrid
+            | Metric::GeohexGrid
     )
 }
 

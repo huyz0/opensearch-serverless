@@ -24,7 +24,12 @@ use crate::search::ShardError;
 pub fn is_keyed(agg: &MetricAgg) -> bool {
     matches!(
         agg.metric,
-        Metric::Histogram | Metric::DateHistogram | Metric::Terms
+        Metric::Histogram
+            | Metric::DateHistogram
+            | Metric::Terms
+            | Metric::GeohashGrid
+            | Metric::GeotileGrid
+            | Metric::GeohexGrid
     )
 }
 
@@ -40,7 +45,12 @@ pub fn attach<S: BlobStore + 'static>(
 ) -> Result<(), ShardError> {
     if let AggNode::Histogram { subs, .. }
     | AggNode::DateHistogram { subs, .. }
-    | AggNode::NumericTerms { subs, .. } = node
+    | AggNode::NumericTerms { subs, .. }
+    | AggNode::SignificantTerms {
+        subs,
+        cells: Some(_),
+        ..
+    } = node
     {
         *subs = keyword_subs::sub_nodes(agg, shard, ords, queries, false)?;
     }
@@ -55,6 +65,9 @@ pub fn value<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
+    if super::geo_grid_collect::kind_of(agg.metric).is_some() {
+        return super::geo_grid_collect::value(agg, shard, result);
+    }
     let (own, subs, count) = match result {
         Some(AggResult::Histogram { buckets, subs }) => {
             let count = buckets.first().map_or(0, Vec::len);

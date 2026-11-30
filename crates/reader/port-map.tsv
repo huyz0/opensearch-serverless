@@ -397,3 +397,9 @@ src/aggs/bucket/geo_distance_values.rs	port	server/src/main/java/org/opensearch/
 src/aggs/bucket/geo_distance_tests.rs	new		tests of geo_distance
 src/dsl/queries/script_score_query.rs	new		the script_score query and the k-NN plugin knn_score script, as the stock 3.10.0 node recorded it (fixtures/compat/knn-options)
 src/dsl/queries/script_score_query_tests.rs	new		tests of the script_score query parser
+src/aggs/bucket/geo_cell.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/geogrid/GeoGridAggregationBuilder.java	the grid kinds and the cell of a point
+src/aggs/bucket/geo_cell_geohash.rs	port	server/src/main/java/org/opensearch/common/geo/GeoUtils.java	the geohash cell of a point and its key text
+src/aggs/bucket/geo_grid.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/geogrid/InternalGeoGrid.java	grid spec, ordering, reduce and writing
+src/aggs/bucket/geo_grid_collect.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/geogrid/GeoGridAggregator.java	the engine node and the shard result of a grid
+src/aggs/bucket/geo_grid_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/geogrid/GeoGridAggregationBuilder.java	the grid body parser
+src/aggs/bucket/geo_grid_tests.rs	new		tests of the grid

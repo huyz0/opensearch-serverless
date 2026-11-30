@@ -51,6 +51,7 @@ fn type_name(value: &Value, format: Format) -> Option<&'static str> {
         Value::KeywordTerms(_) => "sterms",
         Value::Significant(_) => "sigsterms",
         Value::Rare(result) => result.type_name(),
+        Value::GeoGrid(result) => result.spec.kind.name(),
         Value::Histogram(_) => "histogram",
         Value::DateHistogram(_) => "date_histogram",
         Value::AutoDateHistogram(_) => "auto_date_histogram",

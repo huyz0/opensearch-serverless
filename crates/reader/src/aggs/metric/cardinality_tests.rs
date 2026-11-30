@@ -197,6 +197,7 @@ fn a_cardinality_reserves_its_sketch_only_once_it_can_have_one() {
         composite: None,
         significant: None,
         rare: None,
+        geo_grid: None,
         scripted: None,
         script: None,
         wrap_longitude: true,
