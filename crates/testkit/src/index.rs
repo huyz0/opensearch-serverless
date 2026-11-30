@@ -50,16 +50,9 @@ pub fn mapping(spec: &Spec) -> String {
     for x in 0..spec.texts {
         out.push_str(&format!(r#","x{x}":{{"type":"text"}}"#));
     }
-    if let Some(similarity) = spec.vectors {
-        let space = match similarity {
-            VectorSimilarityFunction::Cosine => "cosinesimil",
-            VectorSimilarityFunction::MaximumInnerProduct => "innerproduct",
-            _ => "l2",
-        };
-        let dim = spec.vector_dimension;
-        out.push_str(&format!(
-            r#","v":{{"type":"knn_vector","dimension":{dim},"method":{{"name":"hnsw","engine":"lucene","space_type":"{space}"}}}}"#
-        ));
+    support::vector_mapping(spec, &mut out);
+    if spec.empty_keyword {
+        out.push_str(r#","e":{"type":"keyword"}"#);
     }
     geo::mapping(spec, &mut out);
     decimals::mapping(spec, &mut out);
@@ -141,6 +134,8 @@ pub struct Spec {
     pub decimals: bool,
     /// Whether documents hold a `geo_point` field `g` ([`doc_geo`]).
     pub geo: bool,
+    /// Whether the mapping holds a `keyword` field `e` that no document has a value for.
+    pub empty_keyword: bool,
 }
 
 impl Spec {
@@ -160,7 +155,14 @@ impl Spec {
             nested: 0,
             decimals: false,
             geo: false,
+            empty_keyword: false,
         }
+    }
+
+    /// Maps a `keyword` field `e` that no document has a value for.
+    pub fn with_empty_keyword(mut self) -> Self {
+        self.empty_keyword = true;
+        self
     }
 
     /// Adds the `geo_point` field `g` ([`doc_geo`]).
