@@ -349,6 +349,13 @@ pub fn assemble(
             notifier.clone(),
         ));
         let router = stream_routes(router, config, &store, &clock, &indices, &deletes, &search)?;
+        let uploads = Arc::new(crate::geojson_upload::GeoUpload::new(
+            Arc::clone(&bulk),
+            Arc::clone(&indices),
+            &config.node_id,
+        ));
+        let router =
+            crate::geojson_upload::routes(router, uploads).map_err(AssembleError::Route)?;
         let router = index_route::routes(router, indices).map_err(AssembleError::Route)?;
         let router = index_delete::routes(router, deletes).map_err(AssembleError::Route)?;
         let tasks = Arc::new(crate::by_query::Tasks::new(

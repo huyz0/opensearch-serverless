@@ -220,3 +220,21 @@ fn a_precision_out_of_range_is_refused_with_the_recorded_text() {
     assert_eq!(geo_cell_tile::DEFAULT_PRECISION, 7);
     assert_eq!(geo_cell_hex::DEFAULT_PRECISION, 5);
 }
+
+#[test]
+fn a_hex_grid_is_found_among_the_aggregations_and_only_a_hex_grid() {
+    use crate::dsl::parse_chunks;
+    let tree = |aggs: &str| {
+        let body = format!(r#"{{"aggs":{aggs}}}"#);
+        parse_chunks([body.as_bytes()]).expect("parses").aggs
+    };
+    let grid = |kind: &str| format!(r#"{{"g":{{"{kind}":{{"field":"loc"}}}}}}"#);
+    assert!(geo_cell_hex::in_tree(&tree(&grid("geohex_grid"))));
+    assert!(!geo_cell_hex::in_tree(&tree(&grid("geotile_grid"))));
+    assert!(!geo_cell_hex::in_tree(&tree(&grid("geohash_grid"))));
+    assert!(!geo_cell_hex::in_tree(&[]));
+    // A hex grid beside a metric is still found.
+    assert!(geo_cell_hex::in_tree(&tree(
+        r#"{"m":{"sum":{"field":"p"}},"g":{"geohex_grid":{"field":"loc"}}}"#
+    )));
+}

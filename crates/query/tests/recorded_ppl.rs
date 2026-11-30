@@ -17,7 +17,6 @@ use std::{fs, path::PathBuf};
 const LATER: &[&str] = &[
     "ppl-describe",
     "ppl-expand",
-    "ppl-grok",
     "ppl-join",
     "ppl-lookup",
     "ppl-patterns",

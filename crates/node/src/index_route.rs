@@ -16,6 +16,7 @@ use oss_writer::bucket::policy;
 
 mod backing;
 mod created;
+mod ensure;
 mod mapping;
 mod mapping_field;
 mod options;
