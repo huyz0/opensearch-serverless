@@ -29,7 +29,8 @@ use builtin::DATA as BUILTIN_DATA;
 pub use builtin::{Builtin, builtin, builtins, protection, read_builtin};
 pub use config::{ALL_ACCESS, Config, Mapping, User, Who};
 pub use info::{
-    access_denied, cache_flushed, permissionsinfo, securityconfig, securityconfig_openid,
+    LdapView, access_denied, cache_flushed, permissionsinfo, securityconfig, securityconfig_ldap,
+    securityconfig_openid,
 };
 pub use jwt::{
     Claims, MAX_ROLE_BYTES, MAX_ROLES, MAX_TOKEN_BYTES, Rules, admissible, claims, header_alg,

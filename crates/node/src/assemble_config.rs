@@ -74,6 +74,8 @@ pub struct Config {
     pub security_admin: Option<(String, String)>,
     /// The JSON Web Token domain, when a key is set.
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
+    /// The LDAP domain, when configured.
+    pub security_ldap: Option<crate::security_ldap::LdapSettings>,
     /// How long a snapshot of the security configuration is used.
     pub security_refresh_millis: u64,
     /// The bcrypt cost an internal user's password is hashed at.
@@ -212,6 +214,7 @@ impl Config {
             security: false,
             security_admin: None,
             security_jwt: None,
+            security_ldap: None,
             security_refresh_millis: 10_000,
             security_bcrypt_cost: crate::security_route::DEFAULT_COST,
             knn: false,

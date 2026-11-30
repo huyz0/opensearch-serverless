@@ -52,6 +52,19 @@ pub fn rig_built(
         &Arc<AtomicU64>,
     ) -> oss_node::security_jwt::Jwt,
 ) -> Rig {
+    rig_full(store, settings, None, build)
+}
+
+/// A rig that also checks names that are not stored users against `directory`.
+pub fn rig_full(
+    store: Arc<Emulator>,
+    settings: Option<oss_node::security_setting::JwtSettings>,
+    directory: Option<oss_node::security_ldap::LdapSettings>,
+    build: impl FnOnce(
+        &oss_node::security_setting::JwtSettings,
+        &Arc<AtomicU64>,
+    ) -> oss_node::security_jwt::Jwt,
+) -> Rig {
     let now = Arc::new(AtomicU64::new(1_000_000));
     let clock: Clock = {
         let now = Arc::clone(&now);
@@ -92,6 +105,17 @@ pub fn rig_built(
                 }
             };
             (Arc::new(service), plain.with_jwt(build(settings, &now)))
+        }
+    };
+    let (service, auth) = match directory {
+        None => (service, auth),
+        Some(d) => {
+            let service = Arc::try_unwrap(service)
+                .ok()
+                .expect("one owner")
+                .with_ldap(d.clone());
+            let ldap = oss_node::security_ldap::Ldap::new(d).expect("directory settings");
+            (Arc::new(service), auth.with_directory(ldap))
         }
     };
     let auth = Arc::new(auth);

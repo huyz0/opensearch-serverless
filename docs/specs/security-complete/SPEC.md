@@ -16,7 +16,8 @@ Each slice is one PR with its own acceptance criteria below (added when the slic
 | 4 | The `account` API (`GET`/`PUT /_plugins/_security/api/account`); `whoami`, `health` and `nodesdn` have no handler on stock 3.10.0 and none here | this change |
 | 5 | JWT authentication with a static key (HS, RS and ES), subject and roles keys, the `Authorization` header; `jwks_uri` is slice 6's fetcher ([ADR 0091](../../adr/0091-jwt-authentication-carries-an-identity-with-backend-roles.md)) | this change |
 | 6 | OIDC (discovery document and JWKS fetched by the node, cached, bounded) ([ADR 0093](../../adr/0093-oidc-keys-come-from-a-background-fetch-never-the-request-path.md)) | this change |
-| 7 | LDAP and client-certificate authentication (the LDAP client is the native-tier question) | |
+| 7a | LDAP authentication of basic credentials (a native LDAP v3 client in the node; [ADR 0094](../../adr/0094-ldap-authentication-is-a-bounded-native-bind-and-search.md)) | |
+| 7b | Client-certificate authentication (mTLS at the edge, the identity handed to the server over a channel a client cannot forge) | |
 | 8 | Document-level and field-level security, field masking | |
 | 9 | Audit log (categories, sinks, bounded queue, no request on the request path) | |
 | 10 | Dashboards multi-tenancy (tenant selection, `securitytenant` header) | |
@@ -64,6 +65,14 @@ Bearer tokens from an OpenID Connect provider authenticate as slice 5's do, but 
 
 Cost: no store request; per node, one discovery and one key-set GET each refresh (default 600 s), bounded to 256 KiB each.
 
+## Slice 7a: LDAP authentication
+
+A basic-auth request whose user is **not** a stored user or the static administrator is checked against an LDAP directory when `OSS_SECURITY_LDAP_URL` is set ([ADR 0094](../../adr/0094-ldap-authentication-is-a-bounded-native-bind-and-search.md)). The node binds as the service account (or anonymously), searches `OSS_SECURITY_LDAP_USER_BASE` with the filter `OSS_SECURITY_LDAP_USER_SEARCH` (`(uid={0})`, `{0}` the escaped login name) for exactly one entry, binds as that entry's DN with the password, then searches `OSS_SECURITY_LDAP_ROLE_BASE` with `OSS_SECURITY_LDAP_ROLE_SEARCH` (`(member={0})`, `{0}` the user's DN) and reads each entry's `OSS_SECURITY_LDAP_ROLE_NAME` (`cn`) as a backend role. The user's name is the entry's `OSS_SECURITY_LDAP_USERNAME_ATTRIBUTE` (`uid`; the login name when unset or absent). The result is slice 5's identity: a name and token-style backend roles that the mappings turn into roles. A stored user's name never falls through to LDAP and an LDAP user never reaches bcrypt.
+
+Fail closed: an empty password is refused before any call (an empty simple bind is an anonymous bind), a search that finds none or more than one entry is `401`, an unreachable directory is `401` (never an open door), and every cause answers the one `401`. `ldap://` is accepted only to a loopback host; any other address is `ldaps://`, verified against the public web roots and `OSS_SECURITY_LDAP_CA_FILE`. Bounded: one 5 s deadline for the whole login (every read and write, and the name lookup), 64 KiB an answer, 100 role entries, a pool of 4 directory logins of its own (a fifth is `429`; stored users are untouched), no connection kept. A password that passed is remembered for 60 s by name and a keyed hash of the password (never the password), like the bcrypt pass cache.
+
+Cost: no store request; per cache-missing login, 4 directory operations on one connection (service bind, user search, user bind, role search).
+
 ## Acceptance criteria
 
 - AC-1: A list of an empty kind is `200 {}`; a list of stored documents has each document's by-name rendering under its name, in name order, and no hash. Tests: `a_list_holds_every_document_as_a_read_renders_it`, `an_empty_kind_lists_as_an_empty_object`.
@@ -97,6 +106,13 @@ Cost: no store request; per node, one discovery and one key-set GET each refresh
 - AC-29: Only signing keys count: an `oct` key, a `use: enc` key and an RSA key under 2048 bits never verify a token; a token naming another key's `kid` is refused. Tests: `a_shared_secret_in_the_key_set_verifies_nothing`, `keys_that_cannot_sign_are_skipped`, `a_token_claiming_another_keys_kid_is_refused`.
 - AC-30: The fetch refuses plain `http` unless the host is loopback, a redirect, an answer over 256 KiB, a discovery document with no `jwks_uri`, and a key set of more than 32 keys keeps the first 32. Tests: `the_fetch_is_https_or_loopback_only`, `an_answer_over_the_bound_is_refused`, `a_discovery_document_without_a_jwks_uri_is_refused`, `a_key_set_is_cut_at_32_keys`.
 - AC-31: `securityconfig` lists `openid_auth_domain`; OIDC and the static JWT key together are a start error; with neither set nothing changes. Tests: `securityconfig_lists_the_openid_domain`, `oidc_and_a_static_key_are_exclusive`, the existing authn suite.
+- AC-32: A directory user with the right password authenticates as its entry's name with its role entries as backend roles, which the mappings turn into roles; the name comes from the username attribute. Tests: `a_directory_user_authenticates_with_its_groups_as_roles`, `the_username_attribute_names_the_user`.
+- AC-33: A wrong password, an unknown user, an empty password, a search that matches two entries, an unreachable directory and a directory that answers garbage are each `401`; an empty password makes no call. Tests: `a_wrong_password_is_401`, `an_unknown_user_is_401`, `an_empty_password_makes_no_call`, `a_search_matching_two_entries_is_401`, `an_unreachable_directory_is_401`, `a_garbled_answer_is_401`.
+- AC-34: The login name is escaped in the filter, so `*)(uid=*` finds nothing; the user's DN is escaped in the role filter. Tests: `a_login_name_cannot_change_the_filter`, `a_dn_cannot_change_the_role_filter`.
+- AC-35: A stored user or the administrator never reaches the directory, and a failed stored password does not fall through to it; a name the directory returns that a stored user holds is refused. Tests: `a_stored_user_never_reaches_the_directory`, `a_directory_name_that_a_stored_user_holds_is_refused`.
+- AC-36: A pass is remembered for 60 s without the password and a changed password is checked again; a directory call is bounded to 5 s, 64 KiB an answer and 100 roles. Tests: `a_pass_is_remembered_by_a_keyed_hash`, `a_slow_directory_is_cut_off`, `an_oversized_answer_is_refused`, `roles_are_capped`.
+- AC-37: `ldap://` to a non-loopback host is a start error; `securityconfig` lists `ldap` among the authentication domains with the bind password redacted; with no URL nothing changes. Tests: `plain_ldap_is_loopback_only`, `securityconfig_lists_the_ldap_domain_without_its_password`, `a_ca_file_adds_the_operators_roots`.
+- AC-38: A directory that hangs or drips bytes is cut off at the 5 s deadline, and while four logins hang a fifth directory login is `429` and a stored user's login still passes. Tests: `a_directory_that_drips_bytes_is_cut_off_at_the_deadline`, `a_hung_directory_does_not_take_the_slots_of_stored_users`.
 
 ## Test plan
 
