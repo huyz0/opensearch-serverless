@@ -46,6 +46,28 @@ impl Backend for Fake {
         Ok(())
     }
 
+    fn rollover(&self, index: &str) -> Result<(), String> {
+        if self.refuse {
+            return Err("alias [a] is missing".to_owned());
+        }
+        self.asked
+            .lock()
+            .unwrap()
+            .push((format!("rollover {index}"), false));
+        Ok(())
+    }
+
+    fn snapshot(&self, index: &str, repository: &str, name: &str) -> Result<(), String> {
+        if self.refuse {
+            return Err("repository [r] is missing".to_owned());
+        }
+        self.asked
+            .lock()
+            .unwrap()
+            .push((format!("snapshot {index} {repository} {name}"), false));
+        Ok(())
+    }
+
     fn set_alias(
         &self,
         index: &str,
@@ -278,12 +300,12 @@ fn a_notification_action_sends_its_text_with_the_index_filled_in() {
 
 #[test]
 fn an_action_the_node_cannot_run_yet_fails_naming_itself() {
-    let p = acting(json!([{"snapshot":{}}]));
+    let p = acting(json!([{"force_merge":{}}]));
     let s = ev(&started(), &p, 7000);
     assert_eq!(s.record["step"]["step_status"], "failed");
     assert_eq!(
         s.record["info"]["message"],
-        "action [snapshot] cannot run on this node yet"
+        "action [force_merge] cannot run on this node yet"
     );
 }
 

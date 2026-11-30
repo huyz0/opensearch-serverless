@@ -136,6 +136,14 @@ impl super::backend::Backend for Deleting {
         Ok(())
     }
 
+    fn rollover(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn snapshot(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     fn notify(&self, _: &str, _: &str) -> Result<(), String> {
         Ok(())
     }
