@@ -53,8 +53,8 @@ pub(super) fn check_model_query(knn: &Knn) -> Result<(), Failure> {
 /// the model's cluster count; `ef_search` is not a parameter of the method.
 pub(super) fn check_model_method(method: &MethodParameters, nlist: usize) -> Result<(), Failure> {
     if method.ef_search.is_some() {
-        // ALLOC: error path; one message.
         return Err(illegal(
+            // ALLOC: error path; one message.
             "Parameters not valid for [FAISS]:[ivf]:[k] combination: [Validation Failed: 1: \
              Unknown parameter 'ef_search' found;]"
                 .to_owned(),
