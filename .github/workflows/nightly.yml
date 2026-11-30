@@ -65,7 +65,7 @@ jobs:
                             done ;;
             # ring's and zstd's build scripts need an aarch64 C compiler, its libc
             # headers, and a linker.
-            clippy-aarch64) sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross &&
+            clippy-aarch64) sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross &&
                             rustup target add aarch64-unknown-linux-gnu &&
                             CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
                             CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
