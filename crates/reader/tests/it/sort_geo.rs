@@ -95,19 +95,31 @@ fn an_origin_is_validated_as_the_method_says() {
         assert!(said.contains(want), "{point}: {said}");
         assert!(said.contains("[GeoDistanceSort] for field [g]"), "{said}");
     }
-    // not strict: out-of-range points are taken as they are, or wrapped
+    // IGNORE_MALFORMED skips the parse check, and Lucene refuses the point; COERCE wraps it
     let outside = r#"{"lat":91,"lon":0}"#;
-    let ignored = run(
+    let said = run(
         &shard,
         &geo(outside, r#","validation_method":"IGNORE_MALFORMED""#),
     )
-    .expect("ignored");
+    .expect_err("refused by Lucene");
+    assert!(
+        said.contains("invalid latitude 91.0; must be between -90.0 and 90.0"),
+        "{said}"
+    );
+    let far = r#"{"lat":0,"lon":181}"#;
+    let said = run(
+        &shard,
+        &geo(far, r#","validation_method":"IGNORE_MALFORMED""#),
+    )
+    .expect_err("refused by Lucene");
+    assert!(
+        said.contains("invalid longitude 181.0; must be between -180.0 and 180.0"),
+        "{said}"
+    );
     let coerced = run(&shard, &geo(outside, r#","validation_method":"COERCE""#)).expect("coerced");
     let wrapped = run(&shard, &geo(r#"{"lat":89,"lon":180}"#, "")).expect("wrapped by hand");
+    // A point beyond the pole is the same place as its wrapped one.
     assert_eq!(distances(&coerced), distances(&wrapped));
-    // A point beyond the pole is the same place as its wrapped one, so wrapping it
-    // changes no distance.
-    assert_eq!(distances(&ignored), distances(&wrapped));
 }
 
 #[test]
@@ -115,9 +127,12 @@ fn a_field_that_is_not_a_geo_point_or_not_mapped_is_refused_unless_ignored() {
     let shard = shard();
     let said = run(&shard, r#"{"_geo_distance":{"tag":{"lat":0,"lon":0}}}"#).expect_err("refused");
     assert!(
-        said.contains(
-            "field [tag] is a [keyword] field, and a geo distance sort needs a geo_point field"
-        ),
+        said.contains("SortedSetOrdinalsIndexFieldData cannot be cast"),
+        "{said}"
+    );
+    let said = run(&shard, r#"{"_geo_distance":{"n":{"lat":0,"lon":0}}}"#).expect_err("refused");
+    assert!(
+        said.contains("SortedNumericIndexFieldData cannot be cast"),
         "{said}"
     );
     let missing = r#"{"_geo_distance":{"nope":{"lat":0,"lon":0}"#;
