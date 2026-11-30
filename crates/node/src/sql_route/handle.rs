@@ -142,7 +142,16 @@ impl SqlService {
             Ok(f) => f,
             Err(e) => return send_error(resp, &e),
         };
-        let parsed = statement_of(&bytes).and_then(|text| {
+        let text = statement_of(&bytes);
+        if let Some(table) = ppl
+            .then(|| text.as_ref().ok())
+            .flatten()
+            .and_then(|t| oss_query::ppl_describe_target(t, &Limits::default()))
+        {
+            drop(bytes);
+            return self.ppl_describe(req, resp, &table);
+        }
+        let parsed = text.and_then(|text| {
             if ppl {
                 oss_query::parse_ppl(&text, &Limits::default())
                     .map(|s| Statement::Select(Box::new(s)))
@@ -165,6 +174,26 @@ impl SqlService {
         let json = self.backend.mapping(name)?;
         Mapping::from_json(&json)
             .map_err(|e| SqlFailure::Body(e.status(), e.to_json().to_string().into_bytes()))
+    }
+
+    /// PPL `describe <index>`: the index's columns, read from its mapping.
+    fn ppl_describe(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        table: &str,
+    ) -> Result<(), RestError> {
+        if let Err(body) = self.permit(req, &[table]) {
+            return resp.send(403, JSON, body.as_bytes());
+        }
+        let mapping = match self.mapping_of(table) {
+            Ok(m) => m,
+            Err(f) => return failure(resp, f),
+        };
+        match oss_query::ppl_describe("serverless", table, &mapping, self.limits.size_limit) {
+            Ok(text) => resp.send(200, JSON, text.as_bytes()),
+            Err(e) => send_error(resp, &e),
+        }
     }
 
     fn describe(

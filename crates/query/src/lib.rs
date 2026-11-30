@@ -24,6 +24,7 @@ mod parser_expr;
 mod parser_pred;
 mod plan;
 mod plan_query;
+mod ppl_describe;
 mod ppl_grok;
 mod ppl_parse;
 mod ppl_parser;
@@ -37,6 +38,7 @@ pub use mapping::{Field, Mapping};
 pub use meta::{describe, describe_many, like, prefix_of, show_tables};
 pub use parser::parse;
 pub use plan::{Column, Plan, plan};
+pub use ppl_describe::{ppl_describe, ppl_describe_target};
 pub use ppl_parser::parse_ppl;
 pub use result::{Format, rows, write};
 

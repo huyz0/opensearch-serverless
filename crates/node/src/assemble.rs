@@ -302,7 +302,7 @@ pub fn assemble(
         .map_err(AssembleError::Route)?;
     let router = pit_route::routes(router, pit).map_err(AssembleError::Route)?;
     let knn_models = crate::knn_model_cache::wire(config, &store, budget, &role);
-    let (router, _sec) = crate::admin_assemble::register(
+    let (router, sec) = crate::admin_assemble::register(
         router,
         &store,
         config,
@@ -310,6 +310,11 @@ pub fn assemble(
         &script_source,
         knn_models.as_ref(),
     )?;
+    if let Some(state) = &sec {
+        search.set_read_scope(Arc::new(crate::security_scope::SecurityScope::new(
+            Arc::clone(state),
+        )));
+    }
     let router = crate::admin_assemble::ad_routes(router, config, &store, &search)?;
     let router = crate::knn_train_route::mount_training(
         router,
@@ -320,14 +325,14 @@ pub fn assemble(
     )?;
     let router = crate::alerting_route::install(router, &store, config, Arc::clone(&search) as _)?;
     let (router, notifier) = crate::notifications_assemble::mount(router, config, &store, budget)?;
-    let router = crate::sql_route::mount(router, config, &search, &store, _sec.as_ref())?;
+    let router = crate::sql_route::mount(router, config, &search, &store, sec.as_ref())?;
     let (router, async_search) =
         crate::async_search::mount(router, config, budget, Arc::clone(&search) as _)?;
     let bus = crate::lifecycle_bus::Bus::default();
     #[cfg(feature = "coordinator")]
     let (router, drain, tasks, ism_backend) = {
         use crate::index_assemble::{index_service, pin_policy, restore_routes, stream_routes};
-        let pins = pin_policy(config, &store, budget, _sec)?;
+        let pins = pin_policy(config, &store, budget, sec)?;
         let indices = index_service(config, &store, &clock, bucket_wiring.as_ref(), pins, &bus)?;
         let aliases = crate::index_assemble::alias_service(config, &store, &clock)?;
         let router = crate::alias_route::routes(router, Arc::clone(&aliases))

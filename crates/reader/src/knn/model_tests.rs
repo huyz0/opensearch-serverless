@@ -10,7 +10,7 @@ use lucene_vector_quant::QuantizerFactory;
 use lucene_vector_quant::flat::FlatFactory;
 use oss_blob::{Emulator, PooledStore, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_testkit::index::{Spec, blobs, doc_vector};
+use oss_testkit::index::{Spec, blobs, doc_tag, doc_vector};
 
 use super::tests::best;
 use crate::dsl::parse_chunks;
@@ -116,11 +116,50 @@ fn the_refusals_are_the_recorded_message_or_not_served() {
             "{nprobes}"
         );
     }
-    assert!(reason(r#""vector":[3,2,1],"min_score":0.5"#).contains("not served by this node yet"));
     assert!(
-        reason(r#""vector":[3,2,1],"k":3,"filter":{"match_all":{}}"#)
-            .contains("not served by this node yet")
+        reason(r#""vector":[3,2,1],"k":3,"expand_nested_docs":true"#)
+            .contains("expand_nested_docs")
     );
+}
+
+/// Assumption, no stock recording of a radial or filtered query over a model
+/// field exists: the field answers as a Faiss field of its space does.
+#[test]
+fn a_filter_limits_a_model_field_to_the_tagged_documents() {
+    let shard = shard("kn-filter");
+    let tag = doc_tag(3);
+    let hits = run(
+        &shard,
+        &format!(
+            r#""vector":[3,2,1],"k":6,"method_parameters":{{"nprobes":3}},"filter":{{"term":{{"tag":"{tag}"}}}}"#
+        ),
+    )
+    .expect("searches");
+    assert_eq!(scores(&hits), best([3.0, 2.0, 1.0], 6, |i| i % 16 == 3));
+}
+
+#[test]
+fn a_radial_query_over_a_model_field_returns_what_reaches_the_threshold() {
+    let shard = shard("kn-radial");
+    let exact = best([3.0, 2.0, 1.0], 100, |_| true);
+    let at = exact[exact.len() / 2] - 1e-3;
+    let want: Vec<f32> = exact.iter().copied().filter(|s| *s >= at).collect();
+    let by_score = run(&shard, &format!(r#""vector":[3,2,1],"min_score":{at}"#)).expect("ok");
+    let mut got = scores(&by_score);
+    got.sort_by(|a, b| b.total_cmp(a));
+    assert_eq!(got, want);
+    // 1 / (1 + d) = at
+    let d = 1.0 / at - 1.0;
+    let by_distance = run(&shard, &format!(r#""vector":[3,2,1],"max_distance":{d}"#)).expect("ok");
+    assert_eq!(by_distance.hits.len(), want.len());
+    let tag = doc_tag(3);
+    let tagged = run(
+        &shard,
+        &format!(r#""vector":[3,2,1],"min_score":0.01,"filter":{{"term":{{"tag":"{tag}"}}}}"#),
+    )
+    .expect("ok");
+    assert!(!tagged.hits.is_empty());
+    assert!(tagged.hits.iter().all(|h| h.doc % 16 == 3));
 }
 
 #[test]

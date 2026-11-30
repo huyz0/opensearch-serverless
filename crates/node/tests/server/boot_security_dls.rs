@@ -1,0 +1,202 @@
+//! docs/specs/security-complete slice 8a: document-level security on a
+//! booted node: a role's `dls` query narrows `_search` and `_count`, and
+//! every route that cannot carry the filter is refused.
+
+use crate::support;
+
+use oss_node::boot::{Node, NodeConfig, start};
+use oss_testkit::TempDir;
+
+const ADMIN: &str = "admin:Adm1n!Password";
+const USER: &str = "u:Zz9!longEnough";
+const API: &str = "/_plugins/_security/api";
+
+fn boot(root: &std::path::Path) -> Node {
+    let root = root.display().to_string();
+    let hash = bcrypt::hash("Adm1n!Password", 4).expect("hash");
+    let lookup = |key: &str| match key {
+        "OSS_SECURITY_ADMIN_USER" => Some("admin".to_owned()),
+        "OSS_SECURITY_ADMIN_HASH" => Some(hash.clone()),
+        "OSS_NODE_ID" => Some("n1".to_owned()),
+        "OSS_STORE" => Some("fs".to_owned()),
+        "OSS_FS_ROOT" => Some(root.clone()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        _ => None,
+    };
+    start(&NodeConfig::from_lookup(lookup).expect("valid")).expect("starts")
+}
+
+fn send(n: &Node, who: &str, method: &str, target: &str, body: Option<&str>) -> (u16, String) {
+    let r = support::request_as(n.addr(), method, target, body.map(str::as_bytes), Some(who));
+    (r.status, r.text())
+}
+
+fn admin(n: &Node, method: &str, target: &str, body: Option<&str>) -> (u16, String) {
+    send(n, ADMIN, method, target, body)
+}
+
+/// A node with index `docs` holding three documents (two owned by `u`, one
+/// by `v`), user `u`, and role `r` made from `role`.
+fn node_with(dir: &TempDir, role: &str) -> Node {
+    let n = boot(dir.path());
+    let put = |path: &str, body: &str| {
+        let r = admin(&n, "PUT", &format!("{API}/{path}"), Some(body));
+        assert!(r.0 == 200 || r.0 == 201, "{path}: {r:?}");
+    };
+    put("internalusers/u", r#"{"password":"Zz9!longEnough"}"#);
+    put("roles/r", role);
+    put("rolesmapping/r", r#"{"users":["u"]}"#);
+    let mapping = r#"{"mappings":{"properties":{"owner":{"type":"keyword"},"kind":{"type":"keyword"},"n":{"type":"integer"}}}}"#;
+    assert_eq!(admin(&n, "PUT", "/docs", Some(mapping)).0, 200);
+    for (id, owner, kind, count) in [("1", "u", "a", 1), ("2", "u", "b", 2), ("3", "v", "a", 4)] {
+        let body = format!(r#"{{"owner":"{owner}","kind":"{kind}","n":{count}}}"#);
+        let r = admin(
+            &n,
+            "PUT",
+            &format!("/docs/_doc/{id}?refresh=true"),
+            Some(&body),
+        );
+        assert_eq!(r.0, 201, "{r:?}");
+    }
+    n
+}
+
+const OWNED: &str = r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],
+    "dls":"{\"term\":{\"owner\":\"${user.name}\"}}"}]}"#;
+
+fn total(body: &str) -> u64 {
+    let v: serde_json::Value = serde_json::from_str(body).expect("json");
+    v["hits"]["total"]["value"].as_u64().expect("total")
+}
+
+// docs/specs/security-complete AC-39
+#[test]
+fn a_dls_role_sees_only_matching_documents_through_search_and_count() {
+    let dir = TempDir::new("boot-dls");
+    let n = node_with(&dir, OWNED);
+    let all = send(
+        &n,
+        USER,
+        "POST",
+        "/docs/_search",
+        Some(r#"{"track_total_hits":true}"#),
+    );
+    assert_eq!(all.0, 200, "{all:?}");
+    assert_eq!(total(&all.1), 2, "{all:?}");
+    assert!(!all.1.contains(r#""owner":"v""#), "{all:?}");
+    // The caller's own query narrows further, never widens.
+    let own = send(
+        &n,
+        USER,
+        "POST",
+        "/docs/_search",
+        Some(r#"{"track_total_hits":true,"query":{"term":{"owner":"v"}}}"#),
+    );
+    assert_eq!(total(&own.1), 0, "{own:?}");
+    let narrowed = send(
+        &n,
+        USER,
+        "POST",
+        "/docs/_search",
+        Some(r#"{"track_total_hits":true,"query":{"term":{"kind":"a"}}}"#),
+    );
+    assert_eq!(total(&narrowed.1), 1, "{narrowed:?}");
+    // The query-string form is a query too.
+    let q = send(
+        &n,
+        USER,
+        "GET",
+        "/docs/_search?q=owner:v&track_total_hits=true",
+        None,
+    );
+    assert_eq!(total(&q.1), 0, "{q:?}");
+    let count = send(&n, USER, "POST", "/docs/_count", Some("{}"));
+    assert_eq!(count.0, 200, "{count:?}");
+    assert!(count.1.contains(r#""count":2"#), "{count:?}");
+    // Nobody else's view changes.
+    let admin_all = admin(
+        &n,
+        "POST",
+        "/docs/_search",
+        Some(r#"{"track_total_hits":true}"#),
+    );
+    assert_eq!(total(&admin_all.1), 3, "{admin_all:?}");
+}
+
+// docs/specs/security-complete AC-39
+#[test]
+fn aggregations_see_only_allowed_documents() {
+    let dir = TempDir::new("boot-dls-aggs");
+    let n = node_with(&dir, OWNED);
+    let r = send(
+        &n,
+        USER,
+        "POST",
+        "/docs/_search",
+        Some(r#"{"size":0,"aggs":{"s":{"sum":{"field":"n"}}}}"#),
+    );
+    assert_eq!(r.0, 200, "{r:?}");
+    assert!(r.1.contains(r#""value":3.0"#), "{r:?}");
+    let all = admin(
+        &n,
+        "POST",
+        "/docs/_search",
+        Some(r#"{"size":0,"aggs":{"s":{"sum":{"field":"n"}}}}"#),
+    );
+    assert!(all.1.contains(r#""value":7.0"#), "{all:?}");
+}
+
+// docs/specs/security-complete AC-41
+#[test]
+fn a_dls_identity_is_refused_the_routes_that_cannot_carry_the_filter() {
+    let dir = TempDir::new("boot-dls-refused");
+    let n = node_with(&dir, OWNED);
+    for (method, target, body) in [
+        ("GET", "/docs/_doc/3", None),
+        ("GET", "/docs/_source/3", None),
+        ("POST", "/_search", Some("{}")),
+        ("POST", "/_msearch", Some("{}\n{}\n")),
+        ("POST", "/docs/_search/template", Some(r#"{"source":{}}"#)),
+        ("POST", "/docs/_delete_by_query", Some("{}")),
+    ] {
+        let r = send(&n, USER, method, target, body);
+        assert_eq!(r.0, 403, "{method} {target}: {r:?}");
+    }
+}
+
+// docs/specs/security-complete AC-41
+#[test]
+fn an_unrestricted_identity_is_unchanged_and_fls_still_grants_nothing() {
+    let dir = TempDir::new("boot-dls-plain");
+    let plain =
+        r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"]}]}"#;
+    let n = node_with(&dir, plain);
+    let r = send(
+        &n,
+        USER,
+        "POST",
+        "/docs/_search",
+        Some(r#"{"track_total_hits":true}"#),
+    );
+    assert_eq!(total(&r.1), 3, "{r:?}");
+    assert_eq!(send(&n, USER, "GET", "/docs/_doc/3", None).0, 200);
+    let fls = r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],
+        "dls":"{\"match_all\":{}}","fls":["~kind"]}]}"#;
+    assert_eq!(
+        admin(&n, "PUT", &format!("{API}/roles/r"), Some(fls)).0,
+        200
+    );
+    let r = send(&n, USER, "POST", "/docs/_search", Some("{}"));
+    assert_eq!(r.0, 403, "{r:?}");
+}
+
+// docs/specs/security-complete AC-40
+#[test]
+fn an_unparseable_dls_refuses_the_read() {
+    let dir = TempDir::new("boot-dls-bad");
+    let bad = r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],
+        "dls":"{\"term\":{\"owner\":\"${user.attrs.x}\"}}"}]}"#;
+    let n = node_with(&dir, bad);
+    let r = send(&n, USER, "POST", "/docs/_search", Some("{}"));
+    assert_eq!(r.0, 403, "{r:?}");
+}

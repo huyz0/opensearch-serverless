@@ -146,6 +146,9 @@ impl MlService {
             .map(str::to_lowercase)
             .filter(|f| KNOWN.contains(&f.as_str()))
             .ok_or_else(|| bad("Wrong function name"))?;
+        if function != "remote" && body.get("url").is_some() {
+            return self.register_by_url(&body, &function, resp);
+        }
         if function != "remote" {
             return Err(refuse(
                 501,

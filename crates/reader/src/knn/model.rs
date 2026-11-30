@@ -1,6 +1,6 @@
 //! A `knn` query over a field that names a trained model.
 
-use super::{Engine, Failure, Knn, KnnField, MethodParameters, Mode, Space, engine, illegal};
+use super::{Engine, Failure, Knn, KnnField, MethodParameters, Space, engine, illegal};
 
 /// The field a registered model gives a model-mapped field, and the model's
 /// cluster count.
@@ -27,26 +27,18 @@ pub(super) fn model_field(id: &str) -> Result<(KnnField, usize), Failure> {
     ))
 }
 
-/// What a query over a model-mapped field does not serve yet: a radial
-/// search, a `filter` and `expand_nested_docs` are not recorded.
+/// What a query over a model-mapped field does not serve yet:
+/// `expand_nested_docs` is not recorded. A radial search and a `filter` are
+/// answered as over a Faiss field of the model's space (no stock recording
+/// of either over a model field exists).
 pub(super) fn check_model_query(knn: &Knn) -> Result<(), Failure> {
-    let unserved = if !matches!(knn.mode, Mode::TopK(_)) {
-        Some("a radial [knn] query over a model field")
-    } else if knn.filter.is_some() {
-        Some("a [knn] [filter] over a model field")
-    } else if knn.expand_nested_docs {
-        Some("[expand_nested_docs] over a model field")
-    } else {
-        None
-    };
-    match unserved {
-        // ALLOC: error path; one message.
-        Some(what) => Err(Failure::plain(
-            "illegal_argument_exception",
-            format!("{what} is not served by this node yet"),
-        )),
-        None => Ok(()),
+    if !knn.expand_nested_docs {
+        return Ok(());
     }
+    Err(Failure::plain(
+        "illegal_argument_exception",
+        "[expand_nested_docs] over a model field is not served by this node yet",
+    ))
 }
 
 /// `method_parameters` against a Faiss `ivf` field: `nprobes` from one to

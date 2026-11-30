@@ -123,6 +123,35 @@ fn a_model_mapped_index_is_written_searched_and_pins_its_model() {
         r#"{"mappings":{"properties":{"v":{"type":"knn_vector","model_id":"bkmf-nope"}}}}"#;
     assert_eq!(call(&node, "PUT", "/mi2", Some(missing)).status, 200);
 
+    // Put-mapping adds a model field and records its reference, so the model is pinned by it too.
+    assert_eq!(
+        call(
+            &node,
+            "PUT",
+            "/mi3",
+            Some(r#"{"mappings":{"properties":{"t":{"type":"keyword"}}}}"#)
+        )
+        .status,
+        200
+    );
+    let added = call(
+        &node,
+        "PUT",
+        "/mi3/_mapping",
+        Some(r#"{"properties":{"v":{"type":"knn_vector","model_id":"bkmf-m1"}}}"#),
+    );
+    assert_eq!(added.status, 200, "{}", added.text());
+    let shown = call(&node, "GET", "/mi3/_mapping", None).text();
+    assert!(shown.contains(r#""model_id":"bkmf-m1""#), "{shown}");
+    assert_eq!(call(&node, "DELETE", "/mi", None).status, 200);
+    let pinned = call(&node, "DELETE", "/_plugins/_knn/models/bkmf-m1", None);
+    assert_eq!(pinned.status, 409, "{}", pinned.text());
+    assert!(pinned.text().contains("mi3"), "{}", pinned.text());
+    assert_eq!(call(&node, "DELETE", "/mi3", None).status, 200);
+    let mapped = r#"{"mappings":{"properties":{"v":{"type":"knn_vector","model_id":"bkmf-m1"}}}}"#;
+    assert_eq!(call(&node, "PUT", "/mi", Some(mapped)).status, 200);
+    bulk(&node, "mi", 40);
+
     let in_use = call(&node, "DELETE", "/_plugins/_knn/models/bkmf-m1", None);
     assert_eq!(in_use.status, 409, "{}", in_use.text());
     assert!(

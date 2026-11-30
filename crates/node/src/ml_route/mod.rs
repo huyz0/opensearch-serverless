@@ -19,6 +19,8 @@ mod predict;
 mod routes;
 mod search;
 mod tasks;
+mod tools;
+mod url_register;
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -52,6 +54,8 @@ pub struct MlService {
     buffer_bytes: usize,
     stale_millis: u64,
     trusted: oss_ml::connector::Trusted,
+    trusted_url: oss_ml::connector::Trusted,
+    me: std::sync::OnceLock<std::sync::Weak<MlService>>,
     master_key: std::sync::OnceLock<String>,
     node_id: String,
     tasks: tasks::Tasks,
@@ -174,6 +178,8 @@ impl MlService {
             buffer_bytes,
             stale_millis: STALE_CLAIM_MILLIS,
             trusted: oss_ml::connector::Trusted::default(),
+            trusted_url: oss_ml::connector::Trusted::default(),
+            me: std::sync::OnceLock::new(),
             master_key: std::sync::OnceLock::new(),
             node_id: String::from("node"),
             tasks: tasks::Tasks::default(),
@@ -221,6 +227,13 @@ impl MlService {
     #[must_use]
     pub fn with_trusted(mut self, trusted: oss_ml::connector::Trusted) -> Self {
         self.trusted = trusted;
+        self
+    }
+
+    /// The URLs a local model may be fetched from; with none set, none is trusted.
+    #[must_use]
+    pub fn with_trusted_url(mut self, trusted: oss_ml::connector::Trusted) -> Self {
+        self.trusted_url = trusted;
         self
     }
 

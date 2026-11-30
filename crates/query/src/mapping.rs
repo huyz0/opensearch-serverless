@@ -130,6 +130,19 @@ impl Mapping {
     /// hold them, in the order the plugin's hash table gives (a Java `HashMap` filled in name
     /// order, as `SELECT *` is).
     pub(crate) fn describe_columns(&self) -> Vec<(String, String)> {
+        let all = self.all_columns();
+        let order = crate::hashorder::iteration_order(all.keys().cloned().collect());
+        order
+            .into_iter()
+            .map(|n| {
+                let ty = all.get(&n).cloned().unwrap_or_default();
+                (n, ty)
+            })
+            .collect()
+    }
+
+    /// Every leaf and every object that holds one, by full name, with its mapping type.
+    pub(crate) fn all_columns(&self) -> std::collections::BTreeMap<String, String> {
         let mut all: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
         for (path, f) in &self.fields {
             all.insert(path.clone(), f.es_type.clone());
@@ -143,14 +156,7 @@ impl Mapping {
                 at = end.saturating_add(1);
             }
         }
-        let order = crate::hashorder::iteration_order(all.keys().cloned().collect());
-        order
-            .into_iter()
-            .map(|n| {
-                let ty = all.get(&n).cloned().unwrap_or_default();
-                (n, ty)
-            })
-            .collect()
+        all
     }
 
     /// Every leaf in name order.
