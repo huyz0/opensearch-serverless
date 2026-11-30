@@ -161,9 +161,15 @@ fn the_field_maps_only_where_the_node_indexes_it_and_round_trips() {
         m.to_json(),
         r#"{"properties":{"loc":{"type":"geo_point","doc_values":false,"meta":{"a":"b"},"ignore_z_value":false}}}"#
     );
-    let refused = r#"{"properties":{"p":{"type":"geo_point","copy_to":"q"}}}"#;
-    let e = Mapping::from_descriptor(Some(refused)).expect_err(refused);
-    assert!(e.is_unsupported(), "{refused}");
+    // `copy_to` is served, and reads back as a list.
+    let copied = Mapping::from_descriptor(Some(
+        r#"{"properties":{"p":{"type":"geo_point","copy_to":"q"},"q":{"type":"geo_point"}}}"#,
+    ))
+    .expect("maps");
+    assert_eq!(
+        copied.to_json(),
+        r#"{"properties":{"p":{"type":"geo_point","copy_to":["q"]},"q":{"type":"geo_point"}}}"#
+    );
 }
 
 /// `null_value` is read in any form a point has, and kept as a lat and lon.

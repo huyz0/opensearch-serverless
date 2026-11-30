@@ -33,6 +33,7 @@ use lucene_store::{ByteBuffersDirectory, Directory};
 
 mod decimals;
 mod geo;
+mod model;
 mod nested;
 mod support;
 use support::{encode_id, json_string, register, sortable, term};
@@ -124,6 +125,8 @@ pub struct Spec {
     pub vectors: Option<VectorSimilarityFunction>,
     /// The dimension of the `v` vector field: 3 ([`doc_vector`]) unless set.
     pub vector_dimension: usize,
+    /// The model the vector field `v` is mapped by ([`Spec::with_model`]).
+    pub model: Option<std::sync::Arc<lucene_ivf::SharedModel>>,
     /// The index's settings, as the JSON object its descriptor holds.
     pub settings: String,
     /// The depth of nested objects: 1 for children `c` ([`Spec::with_nested`]), 2
@@ -151,6 +154,7 @@ impl Spec {
             texts: 0,
             vectors: None,
             vector_dimension: 3,
+            model: None,
             settings: "{}".to_owned(),
             nested: 0,
             decimals: false,
@@ -412,6 +416,7 @@ pub fn lucene_files(spec: &Spec) -> Vec<(String, Vec<u8>)> {
                 similarity,
             ))
             .expect("v");
+            model::register(&mut w, spec);
         }
         nested::register(&mut w, spec);
         geo::register(&mut w, spec);
