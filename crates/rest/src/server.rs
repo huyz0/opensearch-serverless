@@ -22,6 +22,7 @@ use crate::body::BodyBuffers;
 use crate::config::{ConfigError, ServerConfig};
 use crate::conn::{Replay, Shared, Worker, serve};
 use crate::parked::{Entry, QueueStats, SearchQueue};
+use crate::method::Method;
 use crate::router::Router;
 
 /// Why the server did not start.
@@ -160,6 +161,14 @@ impl Server {
             workers,
             _queue_memory: queue_memory,
         })
+    }
+
+    /// A handle that calls this server's own routes with no socket, as an
+    /// internal caller.
+    ///
+    /// Only the routes in `allowed` (method and route template) can be called.
+    pub fn local(&self, allowed: &[(Method, &'static str)]) -> crate::local::Local {
+        crate::local::Local::new(Arc::clone(&self.shared), allowed)
     }
 
     /// The address the server listens on.
