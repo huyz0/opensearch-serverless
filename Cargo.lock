@@ -2090,6 +2090,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "oss-ext",
+]
+
+[[package]]
+name = "oss-plugin-sdk-echo"
+version = "0.1.0"
+dependencies = [
+ "oss-plugin-sdk",
+]
+
+[[package]]
 name = "oss-query"
 version = "0.1.0"
 dependencies = [
