@@ -19,3 +19,6 @@ src/memory.rs	new		conversational memory's documents, views and checks (MlMemory
 src/memory/tests.rs	new		the unit tests of memory
 src/chat.rs	new		the chat model's function-calling forms and replies (MlChatRunner)
 src/chat/tests.rs	new		the unit tests of chat
+src/plan.rs	new		the planner's prompts and plan reading (MlPlanRunner)
+src/plan/tests.rs	new		the unit tests of plan
+src/plan_prompts.json	new		the default prompts of plan_execute_and_reflect
