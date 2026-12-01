@@ -46,33 +46,43 @@ const fn needs_escape(b: u8) -> bool {
 }
 
 /// The index of the first byte at or after `from` that needs an escape.
-/// Eight bytes are tested at once (SWAR, safe code): a word with no byte
-/// below 0x20 and none equal to `"` or `\` is skipped whole.
 fn next_escape(bytes: &[u8], from: usize) -> Option<usize> {
-    const ONES: u64 = 0x0101_0101_0101_0101;
-    const HIGH: u64 = 0x8080_8080_8080_8080;
-    let mut at = from;
-    // Short remainders are cheaper byte by byte than set up for a word.
-    while let Some(chunk) = bytes
-        .get(at..)
-        .filter(|r| r.len() >= 16)
-        .and_then(|r| r.first_chunk::<8>())
-    {
-        let w = u64::from_le_bytes(*chunk);
-        let below = w.wrapping_sub(ONES.wrapping_mul(0x20)) & !w;
-        let quote = w ^ ONES.wrapping_mul(u64::from(b'"'));
-        let slash = w ^ ONES.wrapping_mul(u64::from(b'\\'));
-        let hit = below | (quote.wrapping_sub(ONES) & !quote) | (slash.wrapping_sub(ONES) & !slash);
-        if hit & HIGH != 0 {
-            break;
-        }
-        at = at.saturating_add(8);
-    }
+    let at = skip_clean_words(bytes, from);
     bytes
         .get(at..)?
         .iter()
         .position(|&b| needs_escape(b))
         .map(|p| p.saturating_add(at))
+}
+
+/// Whether any of the eight bytes of `w` needs an escape (SWAR, safe code):
+/// below 0x20, or equal to `"` or `\`. Exact for the any-byte question.
+fn word_needs_escape(w: u64) -> bool {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let below = w.wrapping_sub(ONES.wrapping_mul(0x20)) & !w;
+    let quote = w ^ ONES.wrapping_mul(u64::from(b'"'));
+    let slash = w ^ ONES.wrapping_mul(u64::from(b'\\'));
+    let hit = below | (quote.wrapping_sub(ONES) & !quote) | (slash.wrapping_sub(ONES) & !slash);
+    hit & HIGH != 0
+}
+
+/// The index reached from `from` by skipping whole eight-byte words with no
+/// byte needing an escape, while at least sixteen bytes remain (a short
+/// remainder is cheaper byte by byte than set up for a word).
+fn skip_clean_words(bytes: &[u8], from: usize) -> usize {
+    let mut at = from;
+    while let Some(chunk) = bytes
+        .get(at..)
+        .filter(|r| r.len() >= 16)
+        .and_then(|r| r.first_chunk::<8>())
+    {
+        if word_needs_escape(u64::from_le_bytes(*chunk)) {
+            break;
+        }
+        at = at.saturating_add(8);
+    }
+    at
 }
 
 /// `\u00XX` for a control byte.
@@ -158,6 +168,56 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The word skip, checked against the byte rule: it stops at the first
+    /// word holding an escape, never earlier, and never skips with under
+    /// sixteen bytes left.
+    #[test]
+    fn the_word_skip_stops_exactly_at_a_word_with_an_escape() {
+        let model = |v: &[u8], from: usize| {
+            let mut at = from;
+            while v.len() - at >= 16 && !v[at..at + 8].iter().any(|&b| needs_escape(b)) {
+                at += 8;
+            }
+            at
+        };
+        let bytes = [
+            0x00, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x5b, 0x5c, 0x5d, 0x7f, 0x80, 0xa2, 0xdc, 0xff,
+            b'a',
+        ];
+        for len in 0..48usize {
+            for pos in 0..len {
+                for &sp in &bytes {
+                    let mut v = vec![b'x'; len];
+                    v[pos] = sp;
+                    for from in 0..=len {
+                        assert_eq!(
+                            skip_clean_words(&v, from),
+                            model(&v, from),
+                            "{len} {pos} {sp} {from}"
+                        );
+                    }
+                }
+            }
+        }
+        // Mixed words from a small generator, every byte value in play.
+        let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+        for _ in 0..20_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let v: Vec<u8> = x.to_le_bytes().iter().chain(&[b'x'; 16]).copied().collect();
+            assert_eq!(skip_clean_words(&v, 0), model(&v, 0), "{x:x}");
+        }
+        for b in 0..=255u8 {
+            assert_eq!(
+                word_needs_escape(u64::from_le_bytes([
+                    b'x', b'x', b'x', b, b'x', b'x', b'x', b'x'
+                ])),
+                needs_escape(b)
+            );
         }
     }
 
