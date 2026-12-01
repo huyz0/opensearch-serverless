@@ -230,7 +230,7 @@ fn a_sort_of_its_own_orders_across_segments_and_reports_no_score() {
     assert_eq!(t.max_score, None);
     assert!(t.hits.iter().all(|h| h.score.is_none()));
     assert_eq!(
-        t.hits.first().map(|h| h.sort.clone()),
+        t.hits.first().map(|h| h.sort.to_vec()),
         Some(vec![SortValue::Long(198)])
     );
     // A keyword sort carries the term.

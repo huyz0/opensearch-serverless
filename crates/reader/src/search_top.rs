@@ -14,7 +14,7 @@ use lucene_search::{BooleanQuery, ScoreDoc, TotalHits};
 use oss_blob::BlobStore;
 
 use crate::OpenShard;
-use crate::search::{Hit, ShardError, SortValue, reported};
+use crate::search::{Hit, ShardError, SortValue, SortValues, reported};
 use crate::search_sort::KeyKind;
 
 /// One shard's top documents for a query: the count and the hits after `from`.
@@ -149,7 +149,7 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
                         doc: h.doc_id,
                         score: Some(h.score),
                         // ALLOC: empty.
-                        sort: Vec::new(),
+                        sort: SortValues::new(),
                     })
                     // ALLOC: one hit a result, at most MAX_RESULT_WINDOW.
                     .collect(),
@@ -188,7 +188,7 @@ fn collect_terminated<S: BlobStore + 'static>(
         .map(|h| {
             let mut hit = sorted_hit(h, &[KeyKind::Score], Some(0));
             // ALLOC: empty; a search by score carries no sort values.
-            hit.sort = Vec::new();
+            hit.sort = SortValues::new();
             hit
         })
         // ALLOC: one hit a result, at most MAX_RESULT_WINDOW.
@@ -222,7 +222,7 @@ pub(crate) fn sorted_hit(h: &FieldDoc, kinds: &[KeyKind], score_at: Option<usize
             ),
             KeyKind::Term => SortValue::Term(h.terms.get(i).cloned().flatten()),
         })
-        // ALLOC: one value a sort key, at most MAX_SORT_KEYS.
+        // ALLOC: inline for two keys, else one allocation, at most MAX_SORT_KEYS values.
         .collect();
     Hit {
         doc: h.doc,

@@ -9,7 +9,9 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects, clippy::cast_precision_loss)]
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use lucene_analysis::Analyzer;
@@ -22,6 +24,36 @@ use oss_reader::{OpenShard, open_shard};
 use oss_testkit::index::{Spec, blobs};
 
 const DOCS: usize = 200_000;
+
+/// Counts the allocations a search makes.
+struct Counting;
+
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+static BYTES: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: forwards every call to the system allocator unchanged.
+#[allow(unsafe_code)]
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+        // SAFETY: the caller's layout, passed through.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: the pointer and layout come from `alloc` above.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        BYTES.fetch_add(new, Ordering::Relaxed);
+        // SAFETY: the pointer and layout come from `alloc` above.
+        unsafe { System.realloc(ptr, layout, new) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
 
 fn shard() -> OpenShard<Emulator> {
     let spec = Spec::new("sbench", DOCS)
@@ -122,8 +154,17 @@ fn timings() {
             })
             .collect();
         each.sort();
+        let (a, b) = (
+            ALLOCS.load(Ordering::Relaxed),
+            BYTES.load(Ordering::Relaxed),
+        );
+        run(&shard, body);
+        let (a, b) = (
+            ALLOCS.load(Ordering::Relaxed) - a,
+            BYTES.load(Ordering::Relaxed) - b,
+        );
         println!(
-            "{name:24} median {:>9.2?}  p90 {:>9.2?}",
+            "{name:24} median {:>9.2?}  p90 {:>9.2?}  {a:>5} allocs {b:>8} B",
             each[10], each[18]
         );
     }

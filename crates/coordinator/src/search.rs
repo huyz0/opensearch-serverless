@@ -207,7 +207,7 @@ fn search_scoped<T: Shards>(
             .enumerate()
             .map(|(at, hit)| ShardHit {
                 score: hit.score,
-                sort: hit.sort.clone(),
+                sort: hit.sort.to_vec(),
                 payload: (shard, at),
             })
             // ALLOC: one entry a hit the shard kept, at most from + size.
