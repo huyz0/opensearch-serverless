@@ -528,3 +528,5 @@ src/ip2geo/refresh.rs	new		one refresh of a datasource: manifest, download, unpa
 tests/ip2geo_refresh.rs	new		tests of a datasource refresh
 src/ip2geo/datasource.rs	new		the stored definition of an ip2geo datasource and the most a deployment holds
 tests/ip2geo_datasource.rs	new		tests of the datasource definitions
+src/ip2geo_route.rs	new		the ip2geo datasource routes and the refreshes they start
+tests/ip2geo_route.rs	new		tests of the datasource routes through a node
