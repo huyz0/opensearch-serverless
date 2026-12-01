@@ -397,6 +397,34 @@ fn allowed(
     }
 }
 
+/// The action a tenant held read-only refuses the request, if it does.
+fn read_only(
+    config: &Config,
+    user: Who<'_>,
+    rule: Rule,
+    req: &Authorization<'_>,
+) -> Option<String> {
+    let held = crate::security_tenant::access(config, user, req.tenant()).ok()??;
+    let read = matches!(req.method(), Some(Method::Get | Method::Head));
+    let expression = match req.path_param("index") {
+        Some(Some(e)) => Some(e),
+        _ => None,
+    };
+    if held || !crate::security_tenant::read_only_refuses(rule, expression.as_deref(), read) {
+        return None;
+    }
+    Some(match rule {
+        Rule::Index(action) | Rule::Body(action) | Rule::Filtered(action) => action.to_owned(),
+        Rule::Bulk => "indices:data/write/bulk".to_owned(),
+        // ALLOC: one refusal, once.
+        _ => format!(
+            "rest:{} {}",
+            req.method().map_or("?", |m| m.as_str()),
+            req.pattern()
+        ),
+    })
+}
+
 impl Authorizer for RouteAuthorizer {
     fn authorize(&self, req: &Authorization<'_>) -> Option<Denial> {
         let denial = self.decide(req);
@@ -437,6 +465,7 @@ impl RouteAuthorizer {
         }
         allowed(&config, user, rule, req)
             .err()
+            .or_else(|| read_only(&config, user, rule, req))
             .map(|action| refuse(&config, user, &action))
     }
 }

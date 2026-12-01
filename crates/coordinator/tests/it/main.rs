@@ -40,6 +40,7 @@ mod security_fls;
 mod security_info;
 mod security_jwt;
 mod security_patch;
+mod security_tenants;
 mod settings_update;
 mod template_admin;
 mod templates;

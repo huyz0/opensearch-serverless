@@ -64,6 +64,7 @@ mod boot_security_audit;
 mod boot_security_cert;
 mod boot_security_dls;
 mod boot_security_fls;
+mod boot_security_tenants;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_snapshots;
 mod boot_templates_ingest;
