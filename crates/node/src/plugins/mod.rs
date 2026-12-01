@@ -44,7 +44,7 @@ pub use assemble::{InstallError, STATUS_PATH, install};
 pub use egress::NodeEgress;
 pub use events::{Counts, Dispatcher, QUEUE};
 #[cfg(feature = "plugins-grpc")]
-pub use grpc_load::load_grpc;
+pub use grpc_load::{GRPC_CONNECTION_BYTES, load_grpc};
 pub use jobs::PluginJobs;
 #[cfg(feature = "plugins-native")]
 pub use native_load::load_libraries;

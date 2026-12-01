@@ -196,7 +196,7 @@ pub(crate) fn configured_modules(
     }
     #[cfg(feature = "plugins-grpc")]
     if grpc && let Ok(policy) = Policy::parse(policy_text) {
-        modules.extend(super::grpc_load::load_grpc(&policy));
+        modules.extend(super::grpc_load::load_grpc(&policy, budget));
     }
     modules
 }
