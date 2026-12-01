@@ -1,0 +1,6 @@
+rust_path	kind	java_source	note
+src/lib.rs	new		crate root; a plugin tier with no Java counterpart
+src/wire.rs	new		the Describe and Call messages and the gRPC frame, read under a bound
+src/call.rs	new		one unary gRPC call under a deadline and a response bound
+src/client.rs	new		the worker thread and the connection, started by the first call
+src/plugin.rs	new		a gRPC plugin as a NativeInstance of the grpc tier

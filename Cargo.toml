@@ -28,6 +28,7 @@ members = [
     "crates/chunkjson",
     "crates/ext",
     "crates/ext-wasm",
+    "crates/ext-grpc",
     "crates/ext-native",
     "crates/plugin-sdk",
     "plugins/echo",
@@ -52,6 +53,7 @@ h3o = { version = "=0.11.1", default-features = false }
 oss-types = { path = "crates/types" }
 oss-ext = { path = "crates/ext" }
 oss-ext-wasm = { path = "crates/ext-wasm" }
+oss-ext-grpc = { path = "crates/ext-grpc" }
 oss-ext-native = { path = "crates/ext-native" }
 oss-plugin-sdk = { path = "crates/plugin-sdk" }
 oss-anomaly = { path = "crates/anomaly" }

@@ -1952,6 +1952,17 @@ name = "oss-ext"
 version = "0.1.0"
 
 [[package]]
+name = "oss-ext-grpc"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "h2",
+ "http",
+ "oss-ext",
+ "tokio",
+]
+
+[[package]]
 name = "oss-ext-native"
 version = "0.1.0"
 dependencies = [
