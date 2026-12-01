@@ -37,6 +37,7 @@ pub(crate) async fn serve(
     mut respond: SendResponse<Bytes>,
     alt_svc: Option<HeaderValue>,
     shared: Arc<Shared>,
+    subject: Option<Arc<str>>,
 ) {
     let Ok(_permit) = Arc::clone(&shared.streams).try_acquire_owned() else {
         respond.send_reset(Reason::REFUSED_STREAM);
@@ -56,6 +57,9 @@ pub(crate) async fn serve(
         headers: &parts.headers,
         length,
         end_of_stream,
+        trusted: subject
+            .as_deref()
+            .zip(shared.config.trusted_secret.as_ref().map(|s| s.expose())),
     };
     let bytes = match translate::write_head(
         &head,

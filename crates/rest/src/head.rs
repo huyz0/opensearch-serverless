@@ -430,7 +430,11 @@ mod tests {
     }
 
     fn trusted(raw: &[u8], secret: Option<&str>) -> (Head, Option<String>) {
-        let Ok(Scan::Complete(end)) = scan(raw, &LIMITS) else {
+        let wide = HeadLimits {
+            max_initial_line: 64,
+            max_header_bytes: 512,
+        };
+        let Ok(Scan::Complete(end)) = scan(raw, &wide) else {
             panic!("complete head");
         };
         let mut h = Head::new(8);

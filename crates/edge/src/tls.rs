@@ -9,14 +9,22 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio_rustls::TlsAcceptor;
 
 /// Builds the acceptor. TLS 1.2 and 1.3 only; the key is read once and never logged.
-pub(crate) fn acceptor(cert: &Path, key: &Path) -> Result<TlsAcceptor, String> {
+pub(crate) fn acceptor(
+    cert: &Path,
+    key: &Path,
+    client_ca: Option<&Path>,
+) -> Result<TlsAcceptor, String> {
     let (chain, key) = load(cert, key)?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut config = ServerConfig::builder_with_provider(provider)
+    let builder = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         // ALLOC: start-time certificate parse, once, bounded by the PEM file.
-        .map_err(|e| format!("edge tls versions: {e}"))?
-        .with_no_client_auth()
+        .map_err(|e| format!("edge tls versions: {e}"))?;
+    let builder = match client_ca {
+        Some(ca) => builder.with_client_cert_verifier(client_verifier(ca)?),
+        None => builder.with_no_client_auth(),
+    };
+    let mut config = builder
         .with_single_cert(chain, key)
         // ALLOC: start-time certificate parse, once, bounded by the PEM file.
         .map_err(|e| format!("edge certificate and key do not match or are unusable: {e}"))?;
@@ -47,6 +55,37 @@ pub(crate) fn quic(
     quinn::crypto::rustls::QuicServerConfig::try_from(Arc::new(config))
         // ALLOC: start-time certificate parse, once, bounded by the PEM file.
         .map_err(|e| format!("edge quic tls settings: {e}"))
+}
+
+/// Verifies a presented client certificate against the CA file, and lets a client with none connect.
+fn client_verifier(
+    ca: &Path,
+) -> Result<Arc<dyn rustls::server::danger::ClientCertVerifier>, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_file_iter(ca)
+        // ALLOC: start-time certificate parse, once, bounded by the PEM file.
+        .map_err(|e| format!("edge client_ca {}: {e}", ca.display()))?
+    {
+        // ALLOC: start-time certificate parse, once, bounded by the PEM file.
+        let cert = cert.map_err(|e| format!("edge client_ca {}: {e}", ca.display()))?;
+        roots
+            .add(cert)
+            // ALLOC: start-time certificate parse, once, bounded by the PEM file.
+            .map_err(|e| format!("edge client_ca {}: {e}", ca.display()))?;
+    }
+    if roots.is_empty() {
+        // ALLOC: start-time certificate parse, once, bounded by the PEM file.
+        return Err(format!(
+            "edge client_ca {} holds no certificate",
+            ca.display()
+        ));
+    }
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+        .allow_unauthenticated()
+        .build()
+        // ALLOC: start-time certificate parse, once, bounded by the PEM file.
+        .map_err(|e| format!("edge client_ca verifier: {e}"))
 }
 
 fn load(

@@ -95,6 +95,7 @@ pub(crate) async fn serve(
         headers: &parts.headers,
         length,
         end_of_stream,
+        trusted: None,
     };
     let bytes = match translate::write_head(
         &head,
