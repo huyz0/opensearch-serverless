@@ -27,6 +27,7 @@ mod msearch_template;
 mod never_written;
 mod open_prefetch;
 mod open_prefetch_layout;
+mod plugin_builtin;
 mod plugin_conformance;
 mod plugin_events;
 mod plugin_grpc;

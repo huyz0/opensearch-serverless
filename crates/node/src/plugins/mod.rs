@@ -3,6 +3,7 @@
 //! ([ADR 0080](../../../../docs/adr/0080-one-plugin-system-three-tiers.md)).
 
 mod assemble;
+pub mod builtin;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod egress;
 #[cfg(test)]

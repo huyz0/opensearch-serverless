@@ -117,6 +117,14 @@ fn boot(endpoint: &str, policy: &str) -> Node {
     start(&config).expect("starts")
 }
 
+/// The status route's `state` of plugin `id`, or null when it is not listed.
+fn state_of(body: &serde_json::Value, id: &str) -> serde_json::Value {
+    body["plugins"]
+        .as_array()
+        .and_then(|l| l.iter().find(|p| p["id"] == id))
+        .map_or(serde_json::Value::Null, |p| p["state"].clone())
+}
+
 fn counts(server: &S3Server) -> Vec<u64> {
     S3Op::ALL
         .iter()
@@ -160,7 +168,7 @@ fn an_idle_node_with_a_grpc_plugin_makes_no_request_of_any_kind() {
     let node = boot(&server.endpoint(), &policy);
     let (status, body) = rest(&node, "GET", "/_plugins/_serverless/plugins", None);
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["plugins"][0]["state"], "ready", "{body}");
+    assert_eq!(state_of(&body, "idle"), "ready", "{body}");
     assert_eq!(
         seen.requests.load(Ordering::SeqCst),
         1,
@@ -305,16 +313,8 @@ fn an_idle_node_with_a_plugin_of_every_tier_makes_no_request_of_any_kind() {
     let node = boot(&server.endpoint(), &policy);
     let (status, body) = rest(&node, "GET", "/_plugins/_serverless/plugins", None);
     assert_eq!(status, 200, "{body}");
-    let states: Vec<_> = (0..3)
-        .map(|i| {
-            (
-                body["plugins"][i]["tier"].clone(),
-                body["plugins"][i]["state"].clone(),
-            )
-        })
-        .collect();
-    for (tier, state) in &states {
-        assert_eq!(state, "ready", "{tier}: {body}");
+    for id in ["idle", "idlewasm", "echolib"] {
+        assert_eq!(state_of(&body, id), "ready", "{id}: {body}");
     }
     assert_eq!(seen.requests.load(Ordering::SeqCst), 1, "one Describe");
     quiet(&server, Duration::from_millis(250));
