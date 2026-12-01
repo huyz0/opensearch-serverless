@@ -8,7 +8,13 @@ use super::MlService;
 
 /// The query parameters a registry request accepts: the timeouts every
 /// admin route takes.
-const PARAMS: &[&str] = &["master_timeout", "cluster_manager_timeout", "timeout"];
+const PARAMS: &[&str] = &[
+    "master_timeout",
+    "cluster_manager_timeout",
+    "timeout",
+    "max_results",
+    "next_token",
+];
 
 type Handler = fn(&MlService, &mut Request<'_>, &mut Response<'_>) -> Result<(), RestError>;
 
@@ -18,7 +24,7 @@ type Handler = fn(&MlService, &mut Request<'_>, &mut Response<'_>) -> Result<(),
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteError> {
-    let table: [(Method, &'static str, Handler); 42] = [
+    let table: [(Method, &'static str, Handler); 56] = [
         (
             Method::Post,
             "/_plugins/_ml/model_groups/_register",
@@ -108,6 +114,76 @@ pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteE
             Method::Post,
             "/_plugins/_ml/agents/{agent_id}/_execute",
             MlService::execute_agent,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/memory",
+            MlService::create_memory,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory",
+            MlService::list_memories,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory/_search",
+            MlService::search_memories,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/memory/_search",
+            MlService::search_memories,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory/message/{message_id}",
+            MlService::get_message,
+        ),
+        (
+            Method::Put,
+            "/_plugins/_ml/memory/message/{message_id}",
+            MlService::update_message,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory/message/{message_id}/traces",
+            MlService::get_traces,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory/{memory_id}",
+            MlService::get_memory,
+        ),
+        (
+            Method::Put,
+            "/_plugins/_ml/memory/{memory_id}",
+            MlService::update_memory,
+        ),
+        (
+            Method::Delete,
+            "/_plugins/_ml/memory/{memory_id}",
+            MlService::delete_memory,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory/{memory_id}/_search",
+            MlService::search_messages,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/memory/{memory_id}/_search",
+            MlService::search_messages,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/memory/{memory_id}/messages",
+            MlService::add_message,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory/{memory_id}/messages",
+            MlService::list_messages,
         ),
         (
             Method::Delete,
@@ -243,6 +319,7 @@ pub(crate) fn mount(
     config: &crate::assemble::Config,
     budget: &oss_mem::MemoryBudget,
     search: Arc<dyn crate::ad_route::WindowSearch>,
+    memory: (Arc<crate::bulk_route::BulkService>, Indices),
 ) -> Result<Router, crate::assemble::AssembleError> {
     if !config.ml {
         return Ok(router);
@@ -259,6 +336,7 @@ pub(crate) fn mount(
         .with_trusted_url(trusted_url)
         .with_node_id(&config.node_id)
         .with_local(local_of(budget))
+        .with_memory(Arc::new(memory_store(memory, &search)))
         .with_search(search)
         .with_agent_limits(super::AgentLimits::from_env());
     routes(router, &Arc::new(ml)).map_err(crate::assemble::AssembleError::Route)
@@ -278,3 +356,26 @@ fn local_of(budget: &oss_mem::MemoryBudget) -> super::Local {
         None => local,
     }
 }
+
+/// The node's memory store over `bulk`, creating its indexes through `indices` when it has them.
+fn memory_store(
+    (bulk, indices): (Arc<crate::bulk_route::BulkService>, Indices),
+    search: &Arc<dyn crate::ad_route::WindowSearch>,
+) -> crate::ml_memory_store::NodeMemory {
+    let store = crate::ml_memory_store::NodeMemory::new(bulk, Arc::clone(search));
+    #[cfg(feature = "coordinator")]
+    let store = match indices {
+        Some(indices) => store.with_indices(indices),
+        None => store,
+    };
+    #[cfg(not(feature = "coordinator"))]
+    let _ = indices;
+    store
+}
+
+/// The service that creates an index, where the node has one.
+#[cfg(feature = "coordinator")]
+pub(crate) type Indices = Option<Arc<crate::index_route::IndexService>>;
+/// The service that creates an index, where the node has one.
+#[cfg(not(feature = "coordinator"))]
+pub(crate) type Indices = Option<std::convert::Infallible>;

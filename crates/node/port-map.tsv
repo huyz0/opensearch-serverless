@@ -534,3 +534,6 @@ src/ml_route/agent_tools.rs	new		the tools a flow agent runs: model, search, age
 src/ml_route/builders.rs	new		the settings an ML service is built with
 src/ip2geo_route.rs	new		the ip2geo datasource routes and the refreshes they start
 tests/ip2geo_route.rs	new		tests of the datasource routes through a node
+src/ml_route/memory.rs	new		the memory routes over the node's indexes (MlMemory)
+src/ml_route/memory_store.rs	new		the seam conversational memory is stored through
+src/ml_memory_store.rs	new		the node's memory store over its bulk and search services

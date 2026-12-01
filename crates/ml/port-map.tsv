@@ -15,3 +15,5 @@ src/agent.rs	new		an agent definition checked and merged as stock registers and 
 src/agent/tests.rs	new		unit tests of the agent definition checks
 src/flow.rs	new		a flow agent's parameter layering, answer passing and search input (MlAgentRunner.step and searchIndex)
 src/flow/tests.rs	new		the unit tests of flow
+src/memory.rs	new		conversational memory's documents, views and checks (MlMemory)
+src/memory/tests.rs	new		the unit tests of memory

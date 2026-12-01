@@ -154,6 +154,8 @@ pub mod ltr_setting;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
+pub mod ml_memory_store;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ml_route;
 pub mod ml_setting;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
