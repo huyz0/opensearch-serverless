@@ -18,6 +18,7 @@ mod artifacts;
 mod builders;
 mod claims;
 mod connectors;
+mod containers;
 mod local;
 mod local_predict;
 mod local_torch;

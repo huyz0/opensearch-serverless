@@ -33,6 +33,10 @@ impl MemoryStore for Docs {
         Ok(())
     }
 
+    fn exists(&self, index: &str) -> Result<bool, RestError> {
+        Ok(self.0.lock().unwrap().iter().any(|(i, ..)| i == index))
+    }
+
     fn search(&self, index: &str, body: &Value) -> Result<Value, RestError> {
         let q = &body["query"];
         let ids: Option<Vec<&str>> = q["ids"]["values"]

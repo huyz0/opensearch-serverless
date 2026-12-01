@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod chat;
 pub mod connector;
+pub mod container;
 pub mod credentials;
 pub mod flow;
 pub mod local;

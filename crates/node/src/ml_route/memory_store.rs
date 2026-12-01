@@ -31,6 +31,13 @@ pub trait MemoryStore: Send + Sync {
     /// Why the delete was refused.
     fn delete(&self, index: &str, ids: &[String]) -> Result<(), RestError>;
 
+    /// Whether `index` exists.
+    ///
+    /// # Errors
+    ///
+    /// Why the lookup failed.
+    fn exists(&self, index: &str) -> Result<bool, RestError>;
+
     /// The search response to `body` over `index`; an index that does not exist yet holds no
     /// hits.
     ///
