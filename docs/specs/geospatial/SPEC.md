@@ -34,6 +34,8 @@ Slice 6d, the datasource source: done as `ip2geo::fetch_manifest` and `ip2geo::d
 
 Slice 6e, unpacking the zip: done as `ip2geo::Spool`. The downloaded archive is written to a spool file in a directory the caller names, exactly one `.csv` entry is found and copied out (refused when the file is not a zip, holds no CSV or more than one, is over the caller's size bound, or is shorter than the archive says), and the archive is removed. The CSV can then be opened any number of times, which the two load passes need, without being held in memory; dropping the `Spool` removes it. Nothing is left behind on any refusal or failed read.
 
+Slice 6f, one refresh: done as `ip2geo::Refresher::refresh`. It fetches the manifest, and when the version it names is the one in use stops there (the manifest GET and the marker GET), otherwise downloads under `max_download_bytes`, spools and unpacks the CSV, builds the version and swaps the marker last. A refused host, a file over the bound, a hash that differs or an archive that is not one CSV leaves the version in use as it was and no spool file behind. Not yet: the datasource routes and their settings, the processor and the scheduler (blocked).
+
 ## Change
 
 lucene-rust already has the engine side: `LatLonPoint`, `XYPointField`, the doc-values fields and the shape fields in `lucene-index/src/document/` (`geo.rs`, `shape.rs`, `shape_doc_values.rs`), and queries, sorts and distance features in `lucene-search/src/document/geo/` (`shape_queries.rs`, `sort.rs`, `distance_feature.rs`), plus `lucene-spatial3d`. This spec wires them, then ports the plugin.
