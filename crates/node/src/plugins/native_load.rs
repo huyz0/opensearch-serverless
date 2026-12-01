@@ -88,8 +88,12 @@ pub fn load_libraries(policy: &Policy, dir: &Path) -> HashMap<String, Arc<dyn Na
             (None, Some(signer), Some(signature)) => Trust::Signed { signer, signature },
             _ => continue,
         };
+        let deadline = entry.grpc.deadline_ms.map_or(
+            oss_ext_native::library::DEFAULT_DEADLINE,
+            std::time::Duration::from_millis,
+        );
         let instance: Arc<dyn NativeInstance> = match load(path, &trust, &entry.id, dir) {
-            Ok(lib) => Arc::new(lib),
+            Ok(lib) => Arc::new(lib.with_deadline(deadline)),
             Err(reason) => Arc::new(Unloaded(reason)),
         };
         out.insert(entry.name.clone(), instance);

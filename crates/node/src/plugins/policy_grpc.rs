@@ -1,6 +1,6 @@
 //! The keys of a gRPC entry: a Unix `socket`, or a TCP `endpoint` with the
-//! paths of its mutual `tls` settings, and an optional `deadline_ms`. No
-//! other tier has any of them.
+//! paths of its mutual `tls` settings, and an optional `deadline_ms`. A
+//! native library may have a `deadline_ms`; no other tier has any of them.
 
 use std::net::SocketAddr;
 
@@ -116,10 +116,16 @@ pub(super) fn grpc_keys(
         deadline_ms,
     };
     if tier != PolicyTier::Grpc {
-        if keys != GrpcKeys::default() {
+        // A native library's calls have a deadline too, past which the
+        // library is marked stuck; nothing else here is a native key.
+        let deadline_only = GrpcKeys {
+            deadline_ms: keys.deadline_ms,
+            ..GrpcKeys::default()
+        };
+        if keys != deadline_only || (tier != PolicyTier::Native && keys.deadline_ms.is_some()) {
             return Err(PolicyError::at(
                 at,
-                "only a grpc plugin has a socket, an endpoint, tls or a deadline",
+                "only a grpc plugin has a socket, an endpoint or tls, and only a grpc or native one a deadline",
             ));
         }
         return Ok(keys);

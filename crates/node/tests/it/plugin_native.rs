@@ -167,3 +167,32 @@ fn a_library_signed_by_the_policys_key_is_loaded_and_a_wrong_signature_is_refuse
         "{v}"
     );
 }
+
+// docs/specs/plugin-system AC-29: the policy's deadline bounds a library's calls; a call past it
+// marks the library stuck, and every later call is refused at once.
+#[test]
+fn a_library_call_past_the_policys_deadline_marks_it_stuck() {
+    let path = fixture();
+    let hash = hash_of(&path);
+    let dir = scratch("stuck");
+    let text = format!(
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","deadline_ms":150}}]}}"#,
+        path.display()
+    );
+    let linked = load_libraries(&Policy::parse(&text).expect("policy"), &dir);
+    let plugin = linked.get("echolib").expect("registered");
+    assert_eq!(plugin.call("rest", b"echo:ok", 64).expect("in time"), b"ok");
+    let started = std::time::Instant::now();
+    let e = plugin
+        .call("rest", b"sleep:3000", 64)
+        .expect_err("past the deadline");
+    assert_eq!(e.http_status(), 503, "{e:?}");
+    assert!(started.elapsed() < std::time::Duration::from_millis(1500));
+    assert!(
+        plugin
+            .call("rest", b"echo:ok", 64)
+            .expect_err("stuck")
+            .detail()
+            .contains("stuck")
+    );
+}
