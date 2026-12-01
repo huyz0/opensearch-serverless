@@ -23,6 +23,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 prost-reflect = "0.16.5"
 prost = "0.14.6"
 serde_json = "=1.0.145"
+x509-parser = { version = "0.17", default-features = false }
 
 [dev-dependencies]
 prost-reflect = { version = "0.16.5", features = ["serde"] }

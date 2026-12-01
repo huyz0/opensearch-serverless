@@ -278,6 +278,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         let _ = resp.send_error(&e);
         return false;
     }
+    let subject = head.take_trusted(buf, shared.router.trusted());
     let head: &Head = head;
     let method = Method::parse(&buf[head.method.clone()]);
     let target = std::str::from_utf8(&buf[head.target.clone()]).unwrap_or_default();
@@ -313,6 +314,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             method,
             path,
             authorization: head.header(buf, "authorization"),
+            subject: subject.and_then(|r| std::str::from_utf8(&buf[r]).ok()),
         };
         match guard.admit(&admission) {
             Verdict::Allow(who) => principal = who,

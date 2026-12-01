@@ -123,6 +123,7 @@ pub struct Router {
     authorizer: Option<Arc<dyn Authorizer>>,
     admission: Option<Arc<dyn SearchAdmission>>,
     cost: Option<Arc<dyn crate::cost::CostScope>>,
+    trusted: Option<crate::trusted::TrustedSecret>,
 }
 
 /// Where a path and method lead.
@@ -150,6 +151,18 @@ impl Router {
     pub fn with_guard(mut self, guard: Arc<dyn Guard>) -> Self {
         self.guard = Some(guard);
         self
+    }
+
+    /// Accepts a client-certificate subject from a front that holds `secret`.
+    #[must_use]
+    pub fn with_trusted_subject(mut self, secret: crate::trusted::TrustedSecret) -> Self {
+        self.trusted = Some(secret);
+        self
+    }
+
+    /// The secret a front must present, if one is set.
+    pub(crate) fn trusted(&self) -> Option<&crate::trusted::TrustedSecret> {
+        self.trusted.as_ref()
     }
 
     /// Puts `authorizer` between finding a route and running it.
