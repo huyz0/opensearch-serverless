@@ -485,7 +485,7 @@ fn a_plugin_request_through_a_rust_node_is_answered_by_the_java_node() {
 
     // AC-4: a write through the proxy reaches the Java node, answered as it answers.
     let body = "{\"x\":1}";
-    let path = "/_plugins/_ml/models/_search";
+    let path = "/_plugins/_alerting/monitors/_search";
     let direct = call(java.addr, "POST", path, Some(body));
     let through = cluster.call(proxied, "POST", path, Some(body));
     assert_eq!(

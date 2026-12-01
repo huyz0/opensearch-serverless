@@ -16,12 +16,11 @@ use oss_rest::{Exception, Length, Request, Response, RestError, Router};
 use ureq::http;
 
 /// The prefixes of the plugins whose endpoints live only in the Java shell.
-pub const PLUGIN_PREFIXES: [&str; 5] = [
+pub const PLUGIN_PREFIXES: [&str; 4] = [
     "/_plugins/_alerting",
     "/_opendistro/_alerting",
     "/_plugins/_anomaly_detection",
     "/_opendistro/_anomaly_detection",
-    "/_plugins/_ml",
 ];
 
 /// How long an upstream that refused a connect is skipped.

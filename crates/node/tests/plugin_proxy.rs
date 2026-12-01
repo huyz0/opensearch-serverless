@@ -120,7 +120,7 @@ fn start(upstreams: Vec<String>, max: u64, timeout: Duration) -> Server {
     let router = Router::new()
         .route(
             Method::Get,
-            "/_plugins/_ml/native",
+            "/_plugins/_alerting/native",
             &[],
             |_: &mut Request<'_>, r: &mut Response<'_>| r.send(200, "text/plain", b"native"),
         )
@@ -291,13 +291,13 @@ fn every_plugin_prefix_is_proxied_and_a_native_route_is_not() {
         let (status, ..) = ask(&server, &get(&format!("{prefix}/x")));
         assert_eq!(status, 201, "{prefix}");
     }
-    let (status, _, body) = ask(&server, &get("/_plugins/_ml/native"));
+    let (status, _, body) = ask(&server, &get("/_plugins/_alerting/native"));
     assert_eq!((status, body.as_slice()), (200, b"native".as_slice()));
     assert_eq!(
         seen.lock().expect("seen").len(),
         oss_node::plugin_proxy::PLUGIN_PREFIXES.len()
     );
-    let (status, ..) = ask(&server, &get("/_plugins/_mlx/y"));
+    let (status, ..) = ask(&server, &get("/_plugins/_alertingx/y"));
     assert_eq!(status, 400, "a longer name is not under the prefix");
     server.shutdown();
 }
@@ -309,7 +309,7 @@ fn a_megabyte_body_streams_through() {
     let body: Vec<u8> = (0..(1 << 20))
         .map(|i| u8::try_from(i % 251).expect("byte"))
         .collect();
-    let (status, _, answer) = ask(&server, &post("/_plugins/_ml/models/_upload", &body, ""));
+    let (status, _, answer) = ask(&server, &post("/_plugins/_alerting/_upload", &body, ""));
     assert_eq!(status, 201);
     assert_eq!(answer, body);
     assert_eq!(seen.lock().expect("seen")[0].body, body);
@@ -320,7 +320,7 @@ fn a_megabyte_body_streams_through() {
 fn a_chunked_request_body_is_reframed_for_the_upstream() {
     let (base, seen) = upstream(echo);
     let server = start(vec![base], 1 << 20, LONG);
-    let raw = b"POST /_plugins/_ml/x HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n";
+    let raw = b"POST /_plugins/_alerting/x HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n";
     let (status, _, answer) = ask(&server, raw);
     assert_eq!((status, answer.as_slice()), (201, b"abcde".as_slice()));
     assert_eq!(seen.lock().expect("seen")[0].body, b"abcde");
@@ -336,14 +336,14 @@ fn a_refused_connect_tries_the_next_upstream_and_all_refused_is_502() {
     let (live, seen) = upstream(echo);
     let server = start(vec![dead.clone(), live], 1 << 20, LONG);
     for _ in 0..3 {
-        let (status, ..) = ask(&server, &get("/_plugins/_ml/models"));
+        let (status, ..) = ask(&server, &get("/_plugins/_alerting/models"));
         assert_eq!(status, 201);
     }
     assert_eq!(seen.lock().expect("seen").len(), 3);
     server.shutdown();
 
     let server = start(vec![dead], 1 << 20, LONG);
-    let (status, _, body) = ask(&server, &get("/_plugins/_ml/models"));
+    let (status, _, body) = ask(&server, &get("/_plugins/_alerting/models"));
     assert_eq!(status, 502);
     assert!(String::from_utf8_lossy(&body).contains("plugin_upstream_unavailable"));
     server.shutdown();
@@ -353,9 +353,9 @@ fn a_refused_connect_tries_the_next_upstream_and_all_refused_is_502() {
 fn a_body_over_the_limit_is_413_and_never_reaches_the_upstream() {
     let (base, seen) = upstream(echo);
     let server = start(vec![base], 1024, LONG);
-    let (status, ..) = ask(&server, &post("/_plugins/_ml/x", &vec![b'a'; 4096], ""));
+    let (status, ..) = ask(&server, &post("/_plugins/_alerting/x", &[0; 4096], ""));
     assert_eq!(status, 413);
-    let chunked = b"POST /_plugins/_ml/x HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let chunked = b"POST /_plugins/_alerting/x HTTP/1.1\r\nHost: t\r\nConnection: close\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n";
     let mut raw = chunked.to_vec();
     for _ in 0..4 {
         raw.extend_from_slice(b"400\r\n");
@@ -365,7 +365,7 @@ fn a_body_over_the_limit_is_413_and_never_reaches_the_upstream() {
     raw.extend_from_slice(b"0\r\n\r\n");
     let (status, ..) = ask(&server, &raw);
     assert_eq!(status, 413);
-    let (status, ..) = ask(&server, &post("/_plugins/_ml/x", &[b'a'; 1024], ""));
+    let (status, ..) = ask(&server, &post("/_plugins/_alerting/x", &[b'a'; 1024], ""));
     assert_eq!(status, 201, "a body at the limit passes");
     assert_eq!(seen.lock().expect("seen").len(), 1);
     server.shutdown();
@@ -376,11 +376,11 @@ fn a_path_that_could_aim_the_request_elsewhere_is_refused() {
     let (base, seen) = upstream(echo);
     let server = start(vec![base], 1 << 20, LONG);
     for path in [
-        "/_plugins/_ml/%2e%2e/_cluster",
-        "/_plugins/_ml/a%2Fb",
-        "/_plugins/_ml/a%5cb",
-        "/_plugins/_ml/../x",
-        "/_plugins/_ml//x",
+        "/_plugins/_alerting/%2e%2e/_cluster",
+        "/_plugins/_alerting/a%2Fb",
+        "/_plugins/_alerting/a%5cb",
+        "/_plugins/_alerting/../x",
+        "/_plugins/_alerting//x",
     ] {
         let (status, ..) = ask(&server, &get(path));
         assert_eq!(status, 400, "{path}");

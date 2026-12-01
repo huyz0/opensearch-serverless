@@ -24,7 +24,7 @@ type Handler = fn(&MlService, &mut Request<'_>, &mut Response<'_>) -> Result<(),
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteError> {
-    let table: [(Method, &'static str, Handler); 69] = [
+    let table: [(Method, &'static str, Handler); 72] = [
         (
             Method::Post,
             "/_plugins/_ml/model_groups/_register",
@@ -301,6 +301,21 @@ pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteE
             Method::Post,
             "/_plugins/_ml/_predict/{algorithm}/{model_id}",
             MlService::predict_algorithm,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/_train/{algorithm}",
+            MlService::train_algorithm,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/_train_predict/{algorithm}",
+            MlService::train_algorithm,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/_execute/{algorithm}",
+            MlService::execute_algorithm,
         ),
         (
             Method::Post,

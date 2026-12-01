@@ -1,6 +1,6 @@
 # 0046: Requests for plugins that are not ported are proxied to Java nodes, behind a setting
 
-**Status:** Accepted after independent review, 2026-11-24 (the review's ten changes are folded in below). Learning to rank is superseded by [ADR 0071](0071-learning-to-rank-is-ported-natively.md): it is ported natively, and its two prefixes leave the list when its routes land
+**Status:** Accepted after independent review, 2026-11-24 (the review's ten changes are folded in below). Learning to rank is superseded by [ADR 0071](0071-learning-to-rank-is-ported-natively.md): it is ported natively, and its two prefixes leave the list when its routes land. ML Commons is ported natively: `/_plugins/_ml` left the list with the last of its routes (a path under it that no route serves answers 400 `no handler found`)
 
 ## Context
 
@@ -12,7 +12,7 @@ The lease a node publishes names a transport address and roles, not an HTTP addr
 
 **Routing.**
 - The proxy is a REST fallback, not a route per plugin endpoint. `oss_rest::Router::prefix(prefix, handler)` registers a prefix route: a path equal to the prefix or under it on a whole segment (`/_plugins/_ml/x`, never `/_plugins/_mlx`), any method. It is tried when no ordinary route matches the path, and also when the path matches ordinary routes of other methods only, so a ported GET beside an unported POST under a plugin prefix is proxied rather than answered 405. A method an ordinary route has stays that route's: ported endpoints win.
-- The prefixes are fixed in code for the plugins not ported: `/_plugins/_alerting`, `/_opendistro/_alerting`, `/_plugins/_anomaly_detection`, `/_opendistro/_anomaly_detection`, `/_plugins/_ml`, `/_plugins/_ltr`, `/_ltr` (the last two leave the list under [ADR 0071](0071-learning-to-rank-is-ported-natively.md), and the two ISM prefixes under [ADR 0077](0077-index-state-management-is-ported-natively.md)). A prefix leaves the list when its plugin is ported.
+- The prefixes are fixed in code for the plugins not ported: `/_plugins/_alerting`, `/_opendistro/_alerting`, `/_plugins/_anomaly_detection`, `/_opendistro/_anomaly_detection`, `/_plugins/_ltr`, `/_ltr` (the last two leave the list under [ADR 0071](0071-learning-to-rank-is-ported-natively.md), and the two ISM prefixes under [ADR 0077](0077-index-state-management-is-ported-natively.md)). A prefix leaves the list when its plugin is ported.
 - `OPTIONS` and `HEAD` are forwarded as sent (a `HEAD` answer has no body).
 
 **Upstream.**
