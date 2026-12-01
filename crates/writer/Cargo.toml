@@ -34,3 +34,12 @@ oss-blob = { workspace = true, features = ["emulator"] }
 oss-testkit = { workspace = true }
 # Test-only: the recorded segment fixtures are JSON. Exact pin, as oss-compat's.
 serde_json = "=1.0.145"
+
+# Wall-clock bench of the bulk body read; no external harness.
+[[bench]]
+name = "bulk"
+harness = false
+
+[[bench]]
+name = "shard_index"
+harness = false

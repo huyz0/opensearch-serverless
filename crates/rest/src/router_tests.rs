@@ -22,6 +22,34 @@ fn paths_split_like_java() {
     assert_eq!(segs("/a/b///"), ["a", "b"]);
 }
 
+/// Whether `a` is preferred over `b`: at the first position where one has a
+/// literal and the other a parameter, the literal wins.
+fn more_explicit(a: &Route, b: &Route) -> bool {
+    for (x, y) in a.segments.iter().zip(&b.segments) {
+        match (x, y) {
+            (Segment::Literal(_), Segment::Param(_)) => return true,
+            (Segment::Param(_), Segment::Literal(_)) => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn matches(route: &Route, path: &str) -> bool {
+    let mut segs = split(path);
+    for seg in &route.segments {
+        let Some(r) = segs.next() else {
+            return false;
+        };
+        if let Segment::Literal(lit) = seg
+            && path[r] != **lit
+        {
+            return false;
+        }
+    }
+    segs.next().is_none()
+}
+
 fn router() -> Router {
     Router::new()
         .route(Method::Get, "/_search", &["q"], ok)
@@ -162,4 +190,126 @@ fn the_first_position_that_differs_decides_which_route_is_more_explicit() {
     assert!(more_explicit(literal_first, param_first));
     assert!(!more_explicit(param_first, literal_first));
     assert!(!more_explicit(param_first, param_first));
+}
+
+/// `cargo test -p oss-rest --release router_bench -- --ignored --nocapture`
+#[test]
+#[ignore = "timing only"]
+fn router_bench() {
+    let mut pats: Vec<&'static str> = Vec::new();
+    for a in 0..120 {
+        let lit: &'static str = Box::leak(format!("_x{a}").into_boxed_str());
+        for shape in 0..5 {
+            let p = match shape {
+                0 => format!("/{lit}"),
+                1 => format!("/{lit}/{{id}}"),
+                2 => format!("/{{index}}/{lit}"),
+                3 => format!("/{{index}}/{lit}/{{id}}"),
+                _ => format!("/_plugins/{lit}/{{a}}/stats"),
+            };
+            pats.push(Box::leak(p.into_boxed_str()));
+        }
+    }
+    let mut r = Router::new();
+    for p in &pats {
+        r = r.route(Method::Get, p, &[], ok).expect("registers");
+    }
+    let paths = [
+        "/_x7",
+        "/logs-2026/_doc/12",
+        "/logs-2026/_x119/abc",
+        "/_plugins/_x60/n1/stats",
+        "/nothing/here/at/all",
+    ];
+    let mut bound = Vec::new();
+    let n = 200_000;
+    let t = std::time::Instant::now();
+    let mut hit = 0usize;
+    for i in 0..n {
+        if let Resolved::Found(_) = r.resolve(Some(Method::Get), paths[i % paths.len()], &mut bound)
+        {
+            hit += 1;
+        }
+    }
+    let el = t.elapsed();
+    println!(
+        "routes={} hit={hit} ns/resolve={}",
+        pats.len(),
+        el.as_nanos() / n as u128
+    );
+}
+
+/// The full scan the trie replaced: the oracle for the differential test.
+fn scan(r: &Router, m: Method, path: &str) -> (Option<&'static str>, MethodSet) {
+    let mut best: Option<&Route> = None;
+    let mut methods = MethodSet::EMPTY;
+    for route in &r.routes {
+        if !matches(route, path) {
+            continue;
+        }
+        methods.insert(route.method);
+        if route.method == m && best.is_none_or(|b| more_explicit(route, b)) {
+            best = Some(route);
+        }
+    }
+    (best.map(Route::pattern), methods)
+}
+
+#[test]
+fn the_trie_resolves_like_the_full_scan() {
+    let pats = [
+        "/",
+        "/_search",
+        "/{index}",
+        "/{index}/_search",
+        "/{index}/{type}",
+        "/_cat/{what}",
+        "/_cat/indices",
+        "/{index}/_doc/{id}",
+        "/_plugins/_x/{a}/stats",
+        "/_plugins/{p}/{a}/stats",
+        "/{index}/{x}/{y}",
+        "/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p",
+        "/_nodes/{n}/stats",
+    ];
+    let mut r = Router::new();
+    for (i, p) in pats.iter().enumerate() {
+        let m = if i % 3 == 0 {
+            Method::Post
+        } else {
+            Method::Get
+        };
+        r = r.route(m, p, &[], ok).expect("registers");
+    }
+    let segs = [
+        "", "_search", "a", "_cat", "indices", "_doc", "_plugins", "_x", "stats", "b", "_nodes",
+    ];
+    let mut paths = vec![String::new(), "/".to_owned()];
+    for a in segs {
+        for b in segs {
+            for c in segs {
+                paths.push(format!("/{a}/{b}/{c}"));
+                paths.push(format!("/{a}/{b}"));
+                paths.push(format!("/{a}/{b}/{c}/stats"));
+                paths.push(format!("/_plugins/{a}/{b}/{c}"));
+            }
+        }
+    }
+    paths.push("/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p".to_owned());
+    paths.push("/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q".to_owned());
+    let mut bound = Vec::new();
+    for path in &paths {
+        for m in [Method::Get, Method::Post] {
+            let (want, methods) = scan(&r, m, path);
+            match r.resolve(Some(m), path, &mut bound) {
+                Resolved::Found(route) => assert_eq!(Some(route.pattern()), want, "{path}"),
+                Resolved::OtherMethods(got) => {
+                    assert_eq!((None, got), (want, methods), "{path}");
+                }
+                Resolved::NotFound => {
+                    assert_eq!((want, methods), (None, MethodSet::EMPTY), "{path}")
+                }
+            }
+        }
+    }
 }

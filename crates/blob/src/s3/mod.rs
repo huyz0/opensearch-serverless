@@ -20,6 +20,7 @@ pub(crate) mod delete;
 mod register;
 mod request;
 pub mod retry;
+mod signing;
 pub mod sigv4;
 pub(crate) mod xml;
 

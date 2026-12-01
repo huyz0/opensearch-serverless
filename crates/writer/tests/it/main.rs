@@ -20,6 +20,7 @@ mod bulk_write_block;
 mod commit_checkpoint;
 mod common;
 mod document_fixtures;
+mod fast_trusted;
 mod indexing_memory;
 mod knn_check_index;
 mod knn_derived;

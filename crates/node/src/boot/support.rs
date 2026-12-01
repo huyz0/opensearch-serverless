@@ -193,7 +193,8 @@ pub(super) fn apply_janitor_and_hibernation(
     node.merge = config.merge.clone();
     node.knn = config.knn;
     node.nested = config.nested;
-    node.geo = config.geo;
+    node.geo = config.geo.fields;
+    node.geo_max_buckets = config.geo.max_buckets;
     node.ltr = config.ltr;
     node.sql = config.sql;
     node.ppl = config.ppl;

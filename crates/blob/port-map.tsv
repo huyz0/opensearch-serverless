@@ -46,3 +46,4 @@ src/source_roots.rs	new		the operator allow-lists of directories and bucket/pref
 src/export_store.rs	new		a store that creates blobs under one prefix without overwriting, puts only index.latest, and refuses every delete, listing and register call: the target of a stock snapshot export; the shell writes a repository through its own BlobStoreRepository
 src/http_date.rs	new		reads and writes the IMF-fixdate of a HEAD's Date and Last-Modified so an object's age is the store's own; the Java's S3 client does the same through the AWS SDK
 src/emulator/clock.rs	new		the emulator's store clock, which a test advances, and the HEAD stamps that age an object from it; no Java counterpart
+src/s3/signing.rs	new		the SigV4 signing key derived once a day and reused; the Java signs through the AWS SDK, which caches its derived key the same way

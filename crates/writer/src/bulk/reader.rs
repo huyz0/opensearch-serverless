@@ -191,3 +191,52 @@ impl<'d> BodyReader<'d> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(defaults: &Defaults, body: &str) -> Vec<Op> {
+        let mut reader = BodyReader::new(defaults);
+        reader.feed(body.as_bytes()).unwrap();
+        reader.finish().unwrap();
+        reader.take()
+    }
+
+    #[test]
+    fn request_defaults_fill_what_a_line_leaves_unset() {
+        let defaults = Defaults {
+            index: Some("d-index".into()),
+            routing: Some("d-route".into()),
+            pipeline: Some("d-pipe".into()),
+            require_alias: true,
+        };
+        let ops = read(
+            &defaults,
+            "{\"index\":{}}\n{\"a\":1}\n\
+             {\"index\":{\"_index\":\"own\",\"routing\":\"r\",\"pipeline\":\"p\",\"_id\":\"7\"}}\n{\"a\":2}\n\
+             {\"delete\":{\"_id\":\"9\"}}\n",
+        );
+        let a: Vec<_> = ops.iter().map(|o| &o.action).collect();
+        assert_eq!(a[0].index.as_deref(), Some("d-index"));
+        assert_eq!(a[0].routing.as_deref(), Some("d-route"));
+        assert_eq!(a[0].pipeline.as_deref(), Some("d-pipe"));
+        assert_eq!(a[0].id, None);
+        assert_eq!(a[1].index.as_deref(), Some("own"));
+        assert_eq!(a[1].routing.as_deref(), Some("r"));
+        assert_eq!(a[1].pipeline.as_deref(), Some("p"));
+        assert_eq!(a[1].id.as_deref(), Some("7"));
+        assert_eq!(a[2].index.as_deref(), Some("d-index"));
+        assert!(a.iter().all(|x| x.require_alias));
+    }
+
+    #[test]
+    fn an_unknown_parameter_is_refused_by_name() {
+        let defaults = Defaults::default();
+        let mut reader = BodyReader::new(&defaults);
+        let err = reader
+            .feed(b"{\"index\":{\"bogus\":\"x\"}}\n{}\n")
+            .unwrap_err();
+        assert!(format!("{err:?}").contains("bogus"), "{err:?}");
+    }
+}

@@ -570,3 +570,5 @@ tests/ip2geo_reclaim.rs	new		tests of the retired versions reclaim
 src/plugins/native_optout_tests.rs	new		tests: the native opt-out reads no library file
 src/plugins/native_meter.rs	new		a native library's host allocations charged to the Extensions pool, its declared working set reserved
 src/drain_gate.rs	new		which ticks a node runs a fleet-wide job on; the Java drains the reclaim queue on every node
+src/boot/config/geo.rs	new		the geospatial switch and bucket bound read from the environment
+src/writer/fanout.rs	new		groups of one bulk slice applied together, bounded by the write limiter
