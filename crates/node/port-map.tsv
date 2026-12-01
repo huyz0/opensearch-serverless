@@ -557,3 +557,6 @@ src/security_guard.rs	new		the guard in front of every route: certificate, token
 src/boot/config/plugins/native.rs	new		what a native plugin call past its deadline leads to, read from the environment
 src/plugins/stuck.rs	new		the stuck native call policy: quarantine and count, exit after max_stuck
 src/plugins_native_setting.rs	new		the serverless.plugins.native.stuck_action and max_stuck settings
+src/security_tenant.rs	new		the requested tenant checked against the caller, and the writes a read-only tenant refuses
+src/security_tenant/tests.rs	new		tests of the tenant check
+tests/server/boot_security_tenants.rs	new		tests of tenant selection and read-only tenants on a booted node

@@ -106,3 +106,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0097](0097-field-level-security-by-exclude-list-hides-source-and-refuses-references.md) | Field-level security by exclude list hides the source and refuses references | Accepted |
 | [0098](0098-audit-events-go-to-a-bounded-queue-and-a-local-sink.md) | Audit events go to a bounded queue and a local sink | Accepted |
 | [0099](0099-a-verified-client-certificate-reaches-the-server-in-a-header-only-the-edge-can-set.md) | A verified client certificate reaches the server in a header only the edge can set | Accepted |
+| [0100](0100-the-requested-tenant-is-checked-at-the-guard-and-read-only-tenants-refuse-writes.md) | The requested tenant is checked at the guard and read-only tenants refuse writes | Accepted |

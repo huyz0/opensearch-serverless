@@ -69,3 +69,4 @@ src/security/info.rs	new		securityconfig, permissionsinfo and the closed-route a
 src/security/account.rs	new		the account API answers: the caller's account and its own password change
 src/security/jwt.rs	new		the header and claim rules of a JSON Web Token
 tests/it/ingest_geo.rs	new		tests of the ip2geo ingest processor over a supplied lookup
+src/security/authz/tenants.rs	new		the tenants a role set may use and whether each is writable, from tenant_permissions

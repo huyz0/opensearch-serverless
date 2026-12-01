@@ -60,6 +60,52 @@ impl AuthGuard {
     }
 }
 
+impl AuthGuard {
+    /// Admits `identity` when the tenant its request names, if any, is one it holds.
+    fn with_tenant(&self, req: &Admission<'_>, identity: Arc<Identity>) -> Verdict {
+        let checked = self
+            .0
+            .config()
+            .map_err(|r| refused(&self.0, r))
+            .and_then(|config| {
+                crate::security_tenant::access(
+                    &config,
+                    crate::security_who::who(&identity),
+                    req.tenant(),
+                )
+                .map_err(|refusal| match refusal {
+                    crate::security_tenant::Refusal::Malformed => Denial {
+                        status: 400,
+                        content_type: TEXT,
+                        body: "Invalid securitytenant header".to_owned(),
+                        challenge: None,
+                    },
+                    crate::security_tenant::Refusal::Forbidden(tenant) => {
+                        // ALLOC: one refusal, once.
+                        let note = format!("tenant {tenant}");
+                        self.audit(
+                            req,
+                            Category::MissingPrivileges,
+                            Some(&identity),
+                            Some(403),
+                            Some(&note),
+                        );
+                        Denial {
+                            status: 403,
+                            content_type: TEXT,
+                            body: "Forbidden".to_owned(),
+                            challenge: None,
+                        }
+                    }
+                })
+            });
+        match checked {
+            Ok(_) => Verdict::Allow(Some(identity)),
+            Err(denial) => Verdict::Deny(denial),
+        }
+    }
+}
+
 impl Guard for AuthGuard {
     fn admit(&self, req: &Admission<'_>) -> Verdict {
         // A name a trusted front vouched for wins over any credentials sent; it is
@@ -76,12 +122,12 @@ impl Guard for AuthGuard {
                 None,
                 Some("certificate"),
             );
-            return Verdict::Allow(Some(identity));
+            return self.with_tenant(req, identity);
         }
         match self.0.admit_identity(req.authorization()) {
             Ok(identity) => {
                 self.audit(req, Category::Authenticated, Some(&identity), None, None);
-                Verdict::Allow(Some(identity))
+                self.with_tenant(req, identity)
             }
             Err(refusal) => {
                 let denial = refused(&self.0, refusal);

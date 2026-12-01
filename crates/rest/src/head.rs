@@ -249,7 +249,22 @@ impl Head {
         self.headers(buf, name).next()
     }
 
-    /// Every value of header `name`, in order.
+    /// Every value of header `name` as raw bytes, in order.
+    pub(crate) fn raw_values<'b, 'n>(
+        &'n self,
+        buf: &'b [u8],
+        name: &'n str,
+    ) -> impl Iterator<Item = &'b [u8]> + 'n
+    where
+        'b: 'n,
+    {
+        self.headers
+            .iter()
+            .filter(move |(n, _)| buf[n.clone()].eq_ignore_ascii_case(name.as_bytes()))
+            .map(move |(_, v)| &buf[v.clone()])
+    }
+
+    /// Every value of header `name`, in order; one that is not UTF-8 is left out.
     pub(crate) fn headers<'b, 'n>(
         &'n self,
         buf: &'b [u8],
@@ -258,13 +273,7 @@ impl Head {
     where
         'b: 'n,
     {
-        self.headers.iter().filter_map(move |(n, v)| {
-            if buf[n.clone()].eq_ignore_ascii_case(name.as_bytes()) {
-                std::str::from_utf8(&buf[v.clone()]).ok()
-            } else {
-                None
-            }
-        })
+        self.raw_values(buf, name).flat_map(std::str::from_utf8)
     }
 
     /// Every header as a name and value, in order; a value that is not

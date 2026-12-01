@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use crate::method::Method;
+use crate::tenant::RequestedTenant;
 
 /// What a guard sees of a request: its method, path and credentials.
 #[derive(Debug, Clone, Copy)]
@@ -13,6 +14,7 @@ pub struct Admission<'a> {
     pub(crate) path: &'a str,
     pub(crate) authorization: Option<&'a str>,
     pub(crate) subject: Option<&'a str>,
+    pub(crate) tenant: RequestedTenant<'a>,
 }
 
 impl<'a> Admission<'a> {
@@ -34,6 +36,11 @@ impl<'a> Admission<'a> {
     /// The `Authorization` header, if any.
     pub fn authorization(&self) -> Option<&'a str> {
         self.authorization
+    }
+
+    /// The tenant the request names with its `securitytenant` header.
+    pub fn tenant(&self) -> RequestedTenant<'a> {
+        self.tenant
     }
 }
 

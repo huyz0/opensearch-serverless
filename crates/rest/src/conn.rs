@@ -309,12 +309,16 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     };
     let has_body = plan.framing != Framing::Empty;
     let mut principal = None;
+    // ALLOC: at most two slices, and only when the header is present.
+    let raw: Vec<&[u8]> = head.raw_values(buf, "securitytenant").take(2).collect();
+    let tenant = crate::tenant::requested(&raw);
     if let Some(guard) = shared.router.guard() {
         let admission = Admission {
             method,
             path,
             authorization: head.header(buf, "authorization"),
             subject: subject.and_then(|r| std::str::from_utf8(&buf[r]).ok()),
+            tenant,
         };
         match guard.admit(&admission) {
             Verdict::Allow(who) => principal = who,
@@ -359,6 +363,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             prefix: route.is_prefix(),
             path,
             params: bound,
+            tenant,
         };
         if let Some(denial) = authorizer.authorize(&authorization) {
             return deny(&mut resp, &denial, wants_open, has_body);
