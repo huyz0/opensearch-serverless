@@ -1,20 +1,28 @@
 //! Loading the native libraries a policy names at start (docs/specs/plugin-system
 //! slice 5): each file is read once, judged by the hash the policy states,
 //! copied privately and loaded. A library that cannot be loaded is registered
-//! as one that says why, so the registry refuses that plugin alone.
+//! as one that says why, so the registry refuses that plugin alone. The
+//! crash-loop guard refuses a library that was active at two unclean exits in
+//! a row under the same policy entry (AC-30).
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Once};
 
+use oss_ext::host::Host;
 use oss_ext::manifest::{Manifest, ManifestError};
 use oss_ext::native::NativeInstance;
 use oss_ext::{CallError, DescriptorError, Status};
+use oss_ext_native::guard::CrashGuard;
 use oss_ext_native::library::{LoadError, LoadedLibrary};
 use oss_ext_native::private::{CopyError, PrivateCopy};
-use oss_ext_native::trust::{TrustError, read_library, verified_hash, verified_signature};
+use oss_ext_native::trust::{
+    TrustError, hash_hex, read_library, verified_hash, verified_signature,
+};
 
-use super::policy::{Policy, PolicyTier};
+use super::policy::{Entry, Policy, PolicyTier};
+use super::stuck::{NativeStuck, StuckAction, StuckPolicy};
 
 /// A library that could not be loaded: it holds the reason the registry shows.
 struct Unloaded(&'static str);
@@ -31,6 +39,62 @@ impl NativeInstance for Unloaded {
     fn call(&self, _: &str, _: &[u8], _: usize) -> Result<Vec<u8>, CallError> {
         Err(CallError::from_status(Status::Unsupported, b""))
     }
+}
+
+/// A loaded library that marks itself active with the crash-loop guard
+/// before its first call, so a crash from then on counts against it, and
+/// reports each call it leaves stuck to the node's stuck policy.
+struct Guarded {
+    lib: LoadedLibrary,
+    guard: CrashGuard,
+    id: String,
+    entry: String,
+    marked: Once,
+    stuck: Arc<StuckPolicy>,
+    reported: AtomicUsize,
+}
+
+impl NativeInstance for Guarded {
+    fn manifest(&self) -> Vec<u8> {
+        self.lib.manifest()
+    }
+
+    fn call(&self, point: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, CallError> {
+        self.call_host(point, input, max_out, &oss_ext::host::NoHost)
+    }
+
+    fn call_host(
+        &self,
+        point: &str,
+        input: &[u8],
+        max_out: usize,
+        host: &dyn Host,
+    ) -> Result<Vec<u8>, CallError> {
+        self.marked
+            .call_once(|| self.guard.mark(&self.id, &self.entry));
+        let result = self.lib.call_host(point, input, max_out, host);
+        let now = self.lib.stuck_calls();
+        let before = self.reported.fetch_max(now, Ordering::SeqCst);
+        for _ in before..now {
+            self.stuck.stuck();
+        }
+        result
+    }
+}
+
+/// What the guard knows a policy entry by: a hash of what decides which code
+/// runs and how, so a changed entry clears a refusal.
+fn entry_key(entry: &Entry) -> String {
+    let text = format!(
+        "{}\0{:?}\0{:?}\0{:?}\0{:?}\0{:?}",
+        entry.id,
+        entry.library,
+        entry.sha256,
+        entry.signer,
+        entry.signature,
+        entry.grpc.deadline_ms
+    ); // ALLOC: start-time, one entry.
+    hash_hex(text.as_bytes())
 }
 
 fn why(e: &LoadError) -> &'static str {
@@ -72,8 +136,25 @@ fn load(path: &str, trust: &Trust, id: &str, dir: &Path) -> Result<LoadedLibrary
 }
 
 /// Loads every native library `policy` names into `dir`, and answers the
-/// plugins to register under each entry's name.
+/// plugins to register under each entry's name; the crash-loop guard keeps
+/// its files in `dir/state`, and a stuck call is counted, never acted on.
 pub fn load_libraries(policy: &Policy, dir: &Path) -> HashMap<String, Arc<dyn NativeInstance>> {
+    let count_only = NativeStuck {
+        action: StuckAction::Quarantine,
+        max_stuck: u32::MAX,
+    };
+    let stuck = Arc::new(StuckPolicy::new(count_only, || {}));
+    load_guarded(policy, dir, &CrashGuard::new(dir.join("state")), &stuck)
+}
+
+/// [`load_libraries`] with the crash-loop guard's files kept by `guard`, and
+/// each stuck call reported to `stuck`.
+pub fn load_guarded(
+    policy: &Policy,
+    dir: &Path,
+    guard: &CrashGuard,
+    stuck: &Arc<StuckPolicy>,
+) -> HashMap<String, Arc<dyn NativeInstance>> {
     let mut out: HashMap<String, Arc<dyn NativeInstance>> = HashMap::new();
     for entry in policy.entries() {
         let (PolicyTier::Native, Some(path)) = (entry.tier, entry.library.as_deref()) else {
@@ -88,9 +169,26 @@ pub fn load_libraries(policy: &Policy, dir: &Path) -> HashMap<String, Arc<dyn Na
             (None, Some(signer), Some(signature)) => Trust::Signed { signer, signature },
             _ => continue,
         };
-        let instance: Arc<dyn NativeInstance> = match load(path, &trust, &entry.id, dir) {
-            Ok(lib) => Arc::new(lib),
-            Err(reason) => Arc::new(Unloaded(reason)),
+        let deadline = entry.grpc.deadline_ms.map_or(
+            oss_ext_native::library::DEFAULT_DEADLINE,
+            std::time::Duration::from_millis,
+        );
+        let key = entry_key(entry);
+        let instance: Arc<dyn NativeInstance> = if !guard.admit(&entry.id, &key) {
+            Arc::new(Unloaded("crashed twice"))
+        } else {
+            match load(path, &trust, &entry.id, dir) {
+                Ok(lib) => Arc::new(Guarded {
+                    lib: lib.with_deadline(deadline),
+                    guard: guard.clone(),
+                    id: entry.id.clone(),
+                    entry: key,
+                    marked: Once::new(),
+                    stuck: Arc::clone(stuck),
+                    reported: AtomicUsize::new(0),
+                }),
+                Err(reason) => Arc::new(Unloaded(reason)),
+            }
         };
         out.insert(entry.name.clone(), instance);
     }

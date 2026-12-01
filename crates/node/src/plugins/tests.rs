@@ -169,10 +169,15 @@ fn a_policy_that_is_not_exactly_that_is_refused() {
         r#"{"plugins":[{"id":"a","tier":"grpc","socket":"/s","deadline_ms":0}]}"#.to_owned(),
         r#"{"plugins":[{"id":"a","tier":"grpc","socket":"/s","deadline_ms":60001}]}"#.to_owned(),
         r#"{"plugins":[{"id":"a","tier":"grpc","socket":"/s","deadline_ms":"5"}]}"#.to_owned(),
-        r#"{"plugins":[{"id":"a","tier":"native","deadline_ms":100}]}"#.to_owned(),
+        r#"{"plugins":[{"id":"a","tier":"wasm","deadline_ms":100}]}"#.to_owned(),
+        r#"{"plugins":[{"id":"a","tier":"native","deadline_ms":0}]}"#.to_owned(),
     ] {
         assert!(Policy::parse(&bad).is_err(), "{bad}");
     }
+    // A native library's calls have a deadline too.
+    let native = Policy::parse(r#"{"plugins":[{"id":"a","tier":"native","deadline_ms":100}]}"#)
+        .expect("a native entry may name a deadline");
+    assert_eq!(native.entries()[0].grpc.deadline_ms, Some(100));
     for ok in [1, 60_000] {
         let text = format!(
             r#"{{"plugins":[{{"id":"a","tier":"grpc","socket":"/s","deadline_ms":{ok}}}]}}"#

@@ -180,19 +180,28 @@ pub(crate) fn install_configured(
 /// modules, read from the store, and its native libraries, read from the
 /// paths it names. Empty when the policy is empty or names none.
 #[cfg(feature = "writer")]
-#[cfg_attr(not(feature = "plugins-grpc"), allow(unused_variables))]
+#[cfg_attr(
+    not(all(feature = "plugins-grpc", feature = "plugins-native")),
+    allow(unused_variables)
+)]
 pub(crate) fn configured_modules(
     policy_text: &str,
     store: &dyn oss_blob::BlobStore,
     base: &str,
     budget: &oss_mem::MemoryBudget,
     grpc: bool,
+    native_stuck: super::NativeStuck,
 ) -> HashMap<String, Arc<dyn NativeInstance>> {
     #[allow(unused_mut)]
     let mut modules = wasm_modules(policy_text, store, base, budget);
     #[cfg(feature = "plugins-native")]
     if let Ok(policy) = Policy::parse(policy_text) {
-        modules.extend(super::native_load::load_libraries(&policy, &native_dir()));
+        modules.extend(super::native_load::load_guarded(
+            &policy,
+            &native_dir(),
+            &crash_guard(),
+            &Arc::new(super::StuckPolicy::new(native_stuck, super::request_exit)),
+        ));
     }
     #[cfg(feature = "plugins-grpc")]
     if grpc && let Ok(policy) = Policy::parse(policy_text) {
@@ -207,6 +216,22 @@ pub(crate) fn configured_modules(
 fn native_dir() -> std::path::PathBuf {
     std::env::var_os("OSS_PLUGINS_DIR")
         .map_or_else(|| std::env::temp_dir().join("oss-plugins"), Into::into)
+}
+
+/// The crash-loop guard's files: `OSS_PLUGINS_STATE_DIR`, or `state` under
+/// the private copies' directory. Node-local and advisory, never the store.
+#[cfg(feature = "plugins-native")]
+fn crash_guard() -> oss_ext_native::guard::CrashGuard {
+    let dir = std::env::var_os("OSS_PLUGINS_STATE_DIR")
+        .map_or_else(|| native_dir().join("state"), Into::into);
+    oss_ext_native::guard::CrashGuard::new(dir)
+}
+
+/// Removes the crash-loop guard's markers at a clean shutdown, so the native
+/// plugins active in this run are not counted as crashed; answers how many.
+#[cfg(feature = "plugins-native")]
+pub fn release_crash_markers() -> usize {
+    crash_guard().release()
 }
 
 /// The WASM modules the node's policy names, read from the store: one GET each

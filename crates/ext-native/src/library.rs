@@ -7,6 +7,8 @@ use std::ffi::c_void;
 use std::fmt;
 use std::mem::ManuallyDrop;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use libloading::Library;
 use oss_ext::c_abi::{
@@ -20,7 +22,7 @@ use oss_ext::{
     ABI_VERSION, CallError, MAX_DESCRIPTOR_BYTES, MAX_IO_BYTES, Status, abi_accepted, status_of,
 };
 
-use crate::bridge;
+use crate::bridge::{self, Bounded};
 use crate::hostfns::{HostState, host_alloc, host_call, host_free};
 use crate::private::PrivateCopy;
 
@@ -77,7 +79,15 @@ pub struct LoadedLibrary {
     /// Held across a call when the manifest says `serial`.
     gate: Option<Mutex<()>>,
     state: &'static HostState,
+    /// How long a call may run before the library is marked stuck.
+    deadline: Duration,
+    /// Calls that outlived their deadline, whose threads are still running.
+    /// Above zero, the library is stuck and is called no more.
+    stuck: AtomicUsize,
 }
+
+/// The deadline of a call when none is set.
+pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(5);
 
 impl fmt::Debug for LoadedLibrary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -182,45 +192,77 @@ impl LoadedLibrary {
             instance: instance as usize,
             gate: (manifest.threading() == Some(Threading::Serial)).then(|| Mutex::new(())),
             state,
+            deadline: DEFAULT_DEADLINE,
+            stuck: AtomicUsize::new(0),
         })
+    }
+
+    /// The library with calls bounded by `deadline` instead of
+    /// [`DEFAULT_DEADLINE`].
+    #[must_use]
+    pub fn with_deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = deadline;
+        self
+    }
+
+    /// How long a call may run before the library is marked stuck.
+    pub fn deadline(&self) -> Duration {
+        self.deadline
+    }
+
+    /// Calls that outlived their deadline and whose threads were left
+    /// running; above zero, every call is refused 503 at once.
+    pub fn stuck_calls(&self) -> usize {
+        self.stuck.load(Ordering::SeqCst)
     }
 
     /// Bytes the library holds through the host's allocator.
     pub fn allocated(&self) -> u64 {
         self.state.held()
     }
+}
 
-    fn invoke(&self, point: u32, input: &[u8], cap: usize) -> Result<Vec<u8>, CallError> {
-        let mut out = vec![0_u8; cap]; // ALLOC: the caller's reserved response ceiling.
-        let mut buf = OssBuf {
-            ptr: out.as_mut_ptr(),
-            cap,
-            len: 0,
-        };
-        let slice = OssSlice {
-            ptr: input.as_ptr(),
-            len: input.len(),
-        };
-        let call = self.call;
-        let instance = self.instance as *mut c_void;
-        // SAFETY: `instance` is what `init` gave, `slice` and `buf` are valid
-        // for the whole call, and the gate means one call runs at a time.
-        #[allow(unsafe_code)]
-        let code = unsafe { call(instance, point, slice, &raw mut buf) };
-        let status = status_of(code).map_err(CallError::malformed)?;
-        if status != Status::Ok {
-            let n = buf.len.min(DETAIL_BYTES).min(out.len());
-            let detail = out.get(..n).unwrap_or_default();
-            return Err(CallError::from_status(status, detail));
-        }
-        if buf.len > cap {
-            return Err(CallError::malformed_because(
-                "output length past its buffer",
-            ));
-        }
-        out.truncate(buf.len);
-        Ok(out)
+/// One call into the library: `call` and `instance` are what the load
+/// found and `init` gave, and both stay valid for the life of the process
+/// because a library is never unloaded.
+fn invoke(
+    call: CallFn,
+    instance: usize,
+    point: u32,
+    input: &[u8],
+    cap: usize,
+) -> Result<Vec<u8>, CallError> {
+    let mut out = vec![0_u8; cap]; // ALLOC: the caller's reserved response ceiling.
+    let mut buf = OssBuf {
+        ptr: out.as_mut_ptr(),
+        cap,
+        len: 0,
+    };
+    let slice = OssSlice {
+        ptr: input.as_ptr(),
+        len: input.len(),
+    };
+    let instance = instance as *mut c_void;
+    // SAFETY: `instance` is what `init` gave and the library is never
+    // unloaded; `slice` and `buf` are owned by this frame and valid for the
+    // whole call; a `serial` library's gate is held by the caller, and a
+    // stuck library is never called again, so no second call overlaps one
+    // that outlived its deadline.
+    #[allow(unsafe_code)]
+    let code = unsafe { call(instance, point, slice, &raw mut buf) };
+    let status = status_of(code).map_err(CallError::malformed)?;
+    if status != Status::Ok {
+        let n = buf.len.min(DETAIL_BYTES).min(out.len());
+        let detail = out.get(..n).unwrap_or_default();
+        return Err(CallError::from_status(status, detail));
     }
+    if buf.len > cap {
+        return Err(CallError::malformed_because(
+            "output length past its buffer",
+        ));
+    }
+    out.truncate(buf.len);
+    Ok(out)
 }
 
 impl NativeInstance for LoadedLibrary {
@@ -245,12 +287,37 @@ impl NativeInstance for LoadedLibrary {
             .position(|p| p == point)
             .and_then(|i| u32::try_from(i).ok())
             .ok_or_else(|| CallError::from_status(Status::Unsupported, b""))?;
+        if self.stuck_calls() > 0 {
+            return Err(CallError::unavailable(
+                "the plugin is stuck: a call outlived its deadline",
+            ));
+        }
         let cap = max_out.min(MAX_IO_BYTES as usize);
         let _one = self
             .gate
             .as_ref()
             .map(|g| g.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        bridge::run_with(host, || self.invoke(index, input, cap))
-            .unwrap_or_else(|| Err(CallError::trap("the library panicked")))
+        // A serial call that waited on the gate while the call holding it
+        // went stuck must not enter: the stuck call's thread still runs.
+        if self.stuck_calls() > 0 {
+            return Err(CallError::unavailable(
+                "the plugin is stuck: a call outlived its deadline",
+            ));
+        }
+        // The call's thread may outlive this frame, so it owns its input.
+        let owned = input.to_vec(); // ALLOC: the request body, already bounded and reserved by the route.
+        let (call, instance) = (self.call, self.instance);
+        match bridge::run_bounded(host, self.deadline, move || {
+            invoke(call, instance, index, &owned, cap)
+        }) {
+            Bounded::Done(result) => result,
+            Bounded::Panicked => Err(CallError::trap("the library panicked")),
+            Bounded::Late => {
+                self.stuck.fetch_add(1, Ordering::SeqCst);
+                Err(CallError::unavailable(
+                    "the plugin is stuck: a call outlived its deadline",
+                ))
+            }
+        }
     }
 }

@@ -208,6 +208,7 @@ pub(super) fn apply_janitor_and_hibernation(
     node.observability = config.plugins.observability;
     node.reports = config.plugins.reports;
     node.plugins_grpc = config.plugins.grpc;
+    node.plugins_native_stuck = config.plugins.native_stuck;
     node.ltr_max_window = config.ltr_bounds.max_window;
     node.ltr_cache_ttl_secs = config.ltr_bounds.cache_ttl_secs;
     node.ltr_cache_bytes = config.ltr_bounds.cache_bytes;

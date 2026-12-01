@@ -252,3 +252,73 @@ fn a_serial_library_is_called_one_at_a_time() {
     );
     assert_eq!(most_at_once(&lib, 3), 1);
 }
+
+// docs/specs/plugin-system AC-29: a call that outlives its deadline is
+// answered 503 at the deadline, the plugin is marked stuck and its thread is
+// left running and counted, and every later call is 503 at once.
+#[test]
+fn a_call_past_its_deadline_marks_the_library_stuck_and_later_calls_fail_at_once() {
+    use std::time::{Duration, Instant};
+    let lib = loaded("stuck").with_deadline(Duration::from_millis(150));
+    assert_eq!(
+        lib.call("rest", b"echo:fine", 16).expect("in time"),
+        b"fine"
+    );
+    assert_eq!(lib.stuck_calls(), 0);
+    let started = Instant::now();
+    let e = lib
+        .call("rest", b"sleep:3000", 16)
+        .expect_err("past its deadline");
+    let took = started.elapsed();
+    assert_eq!(e.kind(), FailureKind::Unavailable, "{e:?}");
+    assert_eq!(e.http_status(), 503);
+    assert!(
+        took >= Duration::from_millis(150),
+        "answered before the deadline: {took:?}"
+    );
+    assert!(
+        took < Duration::from_millis(1500),
+        "waited on the hung call: {took:?}"
+    );
+    assert_eq!(lib.stuck_calls(), 1, "the hung thread is counted");
+    let started = Instant::now();
+    let later = lib.call("rest", b"echo:x", 16).expect_err("stuck");
+    assert_eq!(later.kind(), FailureKind::Unavailable);
+    assert!(later.detail().contains("stuck"), "{later:?}");
+    assert!(
+        started.elapsed() < Duration::from_millis(50),
+        "a stuck plugin is not entered"
+    );
+    assert_eq!(lib.stuck_calls(), 1, "a refused call leaks nothing");
+}
+
+#[test]
+fn the_deadline_is_five_seconds_unless_set() {
+    use std::time::Duration;
+    assert_eq!(loaded("deadline").deadline(), Duration::from_secs(5));
+    assert_eq!(
+        loaded("deadline2")
+            .with_deadline(Duration::from_millis(7))
+            .deadline(),
+        Duration::from_millis(7)
+    );
+}
+
+#[test]
+fn a_serial_call_waiting_on_one_that_goes_stuck_is_refused_not_entered() {
+    use std::time::Duration;
+    let path = built("serial", &["serial"]);
+    let lib = std::sync::Arc::new(
+        loaded_from("serial-stuck", &path).with_deadline(Duration::from_millis(200)),
+    );
+    let first = {
+        let lib = std::sync::Arc::clone(&lib);
+        std::thread::spawn(move || lib.call("rest", b"sleep:3000", 16))
+    };
+    // The second call arrives while the first holds the serial gate.
+    std::thread::sleep(Duration::from_millis(50));
+    let second = lib.call("rest", b"sleep:3000", 16).expect_err("refused");
+    assert!(first.join().expect("joins").is_err());
+    assert!(second.detail().contains("stuck"), "{second:?}");
+    assert_eq!(lib.stuck_calls(), 1, "the waiter never entered the library");
+}
