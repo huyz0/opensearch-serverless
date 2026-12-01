@@ -23,10 +23,10 @@ use oss_coordinator::docs::by_query::{Hit, Source};
 use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 use oss_writer::bulk::{BulkBudget, Grant};
 
-pub use change::DeleteChange;
 #[cfg(feature = "reader")]
 pub use crate::shard_matches::SearchMatches;
 pub use crate::shard_matches::ShardMatches;
+pub use change::DeleteChange;
 pub use task_forward::{TASK_TIMEOUT, TaskForwarder, TaskHandler, TaskSend};
 pub use tasks::Tasks;
 

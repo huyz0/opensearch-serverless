@@ -40,8 +40,6 @@ mod bulk_sink;
 pub mod by_query;
 #[cfg(feature = "writer")]
 pub mod cat_route;
-#[cfg(feature = "writer")]
-pub mod shard_matches;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod clock;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -259,6 +257,8 @@ pub mod security_who;
 pub mod settings;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod settings_route;
+#[cfg(feature = "writer")]
+pub mod shard_matches;
 #[cfg(feature = "writer")]
 pub(crate) mod snapshot_global_capture;
 #[cfg(all(feature = "writer", feature = "coordinator"))]

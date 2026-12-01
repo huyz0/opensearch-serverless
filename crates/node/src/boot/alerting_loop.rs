@@ -39,9 +39,9 @@ pub(super) fn run_monitors(
     let mut service = AlertingService::new(store, &boot.base)
         .with_descriptors(descriptors, DESCRIPTOR_BUFFER)
         .with_search(Arc::clone(&assembled.search) as _)
-        .with_matches(Arc::new(crate::shard_matches::SearchMatches::new(Arc::clone(
-            &assembled.search,
-        ))))
+        .with_matches(Arc::new(crate::shard_matches::SearchMatches::new(
+            Arc::clone(&assembled.search),
+        )))
         .with_history(Arc::clone(&assembled.bulk) as _);
     if let Some(notifier) = &assembled.notifier {
         service = service.with_sender(Arc::clone(notifier) as _);
