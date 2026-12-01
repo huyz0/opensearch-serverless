@@ -119,3 +119,41 @@ fn a_deployment_with_no_monitor_pays_one_read_a_refresh_and_never_the_shards() {
     n.tick(62_000, &["a"]).expect("tick");
     assert_eq!(total(), before);
 }
+
+#[test]
+fn a_cron_monitor_runs_once_at_each_match_across_nodes_and_never_backfills() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    let r = rig();
+    let mut body = monitor("cron", true);
+    body["schedule"] = json!({"cron": {"expression": "30 6 * * *", "timezone": "UTC"}});
+    let (status, made) = call(&r, "POST", BASE, Some(&body));
+    assert_eq!(status, 201, "{made}");
+    let searches = Arc::new(AtomicUsize::new(0));
+    let nodes: Vec<Scheduler> = ["a", "b", "c"]
+        .iter()
+        .map(|n| node(&r, n, &searches))
+        .collect();
+    let live = ["a", "b", "c"];
+    let day = 86_400_000_i64;
+    let match_at = 6 * 3_600_000 + 30 * 60_000;
+    let wait = Timing::DEFAULT.max_skew_ms + Timing::DEFAULT.visibility_lag_ms;
+    let ran = |at: i64| -> usize {
+        nodes
+            .iter()
+            .map(|n| n.tick(at, &live).expect("tick").ran.len())
+            .sum()
+    };
+    // Midnight, then just short of the match plus the wait: nothing runs.
+    assert_eq!(ran(1_000), 0);
+    assert_eq!(ran(match_at + wait - 1), 0);
+    assert_eq!(ran(match_at + wait), 1);
+    assert_eq!(ran(match_at + wait + 1_000), 0, "a match runs once");
+    assert_eq!(searches.load(Ordering::SeqCst), 1);
+    // The next day's match runs once more.
+    assert_eq!(ran(day + match_at + wait), 1);
+    // Three days of nothing: one run when the nodes return, none for the days between.
+    assert_eq!(ran(5 * day + match_at + wait), 1);
+    assert_eq!(searches.load(Ordering::SeqCst), 3);
+    oss_reader::painless_switch::set_native_compile(false);
+}
