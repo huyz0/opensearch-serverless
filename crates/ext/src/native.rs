@@ -104,6 +104,8 @@ impl GuardError {
                     "plugin_malformed"
                 }
                 FailureKind::Busy => "plugin_busy",
+                FailureKind::Timeout => "plugin_timeout",
+                FailureKind::Unavailable => "plugin_unavailable",
                 FailureKind::ModuleFailed | FailureKind::Trap => "plugin_failed",
                 _ => "plugin_rejected",
             },
@@ -153,6 +155,8 @@ fn outcome_of(error: &GuardError) -> Outcome {
             | FailureKind::Malformed
             | FailureKind::NotInitialized
             | FailureKind::OutputTooLarge
+            | FailureKind::Timeout
+            | FailureKind::Unavailable
             | FailureKind::Cancelled => Outcome::Failure,
             _ => Outcome::Neutral,
         },

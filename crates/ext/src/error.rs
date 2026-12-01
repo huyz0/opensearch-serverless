@@ -28,6 +28,10 @@ pub enum FailureKind {
     Busy,
     /// The module broke the contract (an undefined status, a bad output).
     Malformed,
+    /// The call did not finish by its deadline (a plugin that is slow or hung).
+    Timeout,
+    /// The plugin could not be reached, or dropped the connection.
+    Unavailable,
 }
 
 /// A failed call: its kind and a short, printable detail.
@@ -113,6 +117,23 @@ impl CallError {
         }
     }
 
+    /// The call passed its deadline.
+    pub fn timeout() -> Self {
+        Self {
+            kind: FailureKind::Timeout,
+            // ALLOC: one failure, a short fixed message.
+            detail: "the plugin did not answer by the deadline".to_owned(),
+        }
+    }
+
+    /// The plugin could not be reached; `why` is the transport's description.
+    pub fn unavailable(why: &str) -> Self {
+        Self {
+            kind: FailureKind::Unavailable,
+            detail: clean(why.as_bytes()),
+        }
+    }
+
     /// The module returned a status the contract does not define.
     pub fn malformed(code: i32) -> Self {
         Self {
@@ -148,6 +169,8 @@ impl CallError {
     pub fn http_status(&self) -> u16 {
         match self.kind {
             FailureKind::Busy => 429,
+            FailureKind::Timeout => 504,
+            FailureKind::Unavailable => 503,
             FailureKind::Malformed | FailureKind::NotInitialized | FailureKind::Unsupported => 502,
             _ => 400,
         }

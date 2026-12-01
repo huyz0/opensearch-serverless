@@ -30,6 +30,7 @@ graph TD
     oss-doc --> oss-rest
     oss-edge --> oss-mem
     oss-ext
+    oss-ext-grpc --> oss-ext
     oss-ext-native --> oss-ext
     oss-ext-wasm --> oss-ext
     oss-format --> oss-types

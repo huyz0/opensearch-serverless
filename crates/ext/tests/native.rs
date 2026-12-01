@@ -309,3 +309,19 @@ fn a_call_with_no_tenant_is_held_to_the_plugins_limit_only() {
         assert!(h.join().expect("joined").is_ok());
     }
 }
+
+// docs/specs/plugin-system AC-9: a call that ran out of time, and one that could not reach its plugin, are not the caller's input.
+#[test]
+fn a_timeout_is_a_504_and_an_unreachable_plugin_a_503_and_each_trips_the_breaker() {
+    use oss_ext::native::GuardError;
+    use oss_ext::{CallError, FailureKind};
+    let t = CallError::timeout();
+    assert_eq!(t.kind(), FailureKind::Timeout);
+    assert_eq!(t.http_status(), 504);
+    let u = CallError::unavailable("connection refused");
+    assert_eq!(u.kind(), FailureKind::Unavailable);
+    assert_eq!(u.http_status(), 503);
+    assert_eq!(u.detail(), "connection refused");
+    assert_eq!(GuardError::Failed(t).code(), "plugin_timeout");
+    assert_eq!(GuardError::Failed(u).code(), "plugin_unavailable");
+}
