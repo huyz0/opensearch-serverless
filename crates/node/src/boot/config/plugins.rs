@@ -1,4 +1,8 @@
-//! The switches of the plugins ported natively, read from the environment.
+//! The switches and timings of the plugins ported natively, read from the environment.
+
+mod ad;
+
+pub use ad::Bounds as AdBounds;
 
 /// Which plugin routes this node serves; ISM, AD, ML, observability and reports are on by default, `OSS_*=false` turns one off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -9,6 +13,8 @@ pub struct Switches {
     pub ism_history: bool,
     /// `serverless.ad.enabled` (`OSS_AD`): the anomaly detection detector routes.
     pub ad: bool,
+    /// The anomaly detection checkpoint interval, clock skew and visibility lag.
+    pub ad_bounds: AdBounds,
     /// `serverless.ml.enabled` (`OSS_ML`): the ML Commons registry routes.
     pub ml: bool,
     /// `serverless.async_search.enabled` (`OSS_ASYNC_SEARCH`): the asynchronous search routes.
@@ -20,11 +26,15 @@ pub struct Switches {
 }
 
 /// Reads each switch.
-pub(super) fn read(flag: &impl Fn(&str, &str) -> Result<bool, String>) -> Result<Switches, String> {
+pub(super) fn read(
+    flag: &impl Fn(&str, &str) -> Result<bool, String>,
+    bounded: &impl Fn(&str, &str, u64, u64) -> Result<u64, String>,
+) -> Result<Switches, String> {
     Ok(Switches {
         ism: flag("OSS_ISM", "true")?,
         ism_history: flag("OSS_ISM_HISTORY", "false")?,
         ad: flag("OSS_AD", "true")?,
+        ad_bounds: ad::read(bounded)?,
         ml: flag("OSS_ML", "true")?,
         async_search: flag("OSS_ASYNC_SEARCH", "true")?,
         observability: flag("OSS_OBSERVABILITY", "true")?,

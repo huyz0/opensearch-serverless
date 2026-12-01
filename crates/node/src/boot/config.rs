@@ -331,7 +331,7 @@ impl NodeConfig {
         let knn = flag("OSS_KNN", "true")?;
         let pool_sizes = budget::read(&bounded)?;
         let extensions_replay_factor = bounded("OSS_EXTENSIONS_REPLAY_FUEL_FACTOR", "16", 1, 1024)?;
-        let (ltr, plugins) = (flag("OSS_LTR", "true")?, plugins::read(&flag)?);
+        let (ltr, plugins) = (flag("OSS_LTR", "true")?, plugins::read(&flag, &bounded)?);
         let ltr_bounds = ltr::read(&bounded)?;
         let (sql, sql_bounds) = (flag("OSS_SQL", "true")?, sql::read(&bounded)?);
         let script_cache_ttl_secs = bounded("OSS_SCRIPT_CACHE_TTL", "10", 1, 3_600)?;
