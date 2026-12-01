@@ -18,9 +18,6 @@ const EVERY: Duration = Duration::from_secs(5);
 /// is 257 reads, so a node pays them once a minute at most.
 const REFRESH_MS: i64 = 60_000;
 
-/// How often an owner writes a detector's checkpoint, 10 minutes.
-const CHECKPOINT_MS: i64 = 600_000;
-
 /// The most time a stop spends writing checkpoints.
 const FLUSH_BUDGET: Duration = Duration::from_secs(5);
 
@@ -35,15 +32,24 @@ pub(super) fn run_detectors(
     if !node.ad {
         return None;
     }
+    let bounds = boot.plugins.ad_bounds;
     let runner = Runner::new(
         store,
         &boot.base,
         Arc::clone(&assembled.search) as _,
         Arc::clone(&assembled.bulk) as _,
-        Timing::DEFAULT,
+        Timing {
+            max_skew_ms: bounds.max_skew_ms,
+            visibility_lag_ms: bounds.visibility_lag_ms,
+        },
     )
     .ok()?
-    .with_checkpoints(store, &boot.base, &boot.node_id, CHECKPOINT_MS)
+    .with_checkpoints(
+        store,
+        &boot.base,
+        &boot.node_id,
+        bounds.checkpoint_interval_ms,
+    )
     .ok()?;
     let scheduler = Scheduler::new(
         store,

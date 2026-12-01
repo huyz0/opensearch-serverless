@@ -306,3 +306,44 @@ fn an_ldap_address_configures_the_domain_and_plain_ldap_is_loopback_only() {
     let local = [("OSS_SECURITY_LDAP_URL", "ldap://127.0.0.1:3389"), base];
     assert!(NodeConfig::from_lookup(lookup(&with(&local))).is_ok());
 }
+
+// docs/specs/anomaly-detection: the checkpoint interval, skew and lag are set by variables within their ranges
+#[test]
+fn anomaly_detection_timings_default_and_are_set_within_their_ranges() {
+    let d = NodeConfig::from_lookup(lookup(FS))
+        .expect("valid")
+        .plugins
+        .ad_bounds;
+    assert_eq!(
+        (d.checkpoint_interval_ms, d.max_skew_ms, d.visibility_lag_ms),
+        (600_000, 5_000, 2_000)
+    );
+    let set = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_AD_CHECKPOINT_INTERVAL_MS", "60000"),
+        ("OSS_AD_MAX_SKEW_MS", "0"),
+        ("OSS_AD_VISIBILITY_LAG_MS", "60000"),
+    ])))
+    .expect("valid")
+    .plugins
+    .ad_bounds;
+    assert_eq!(
+        (
+            set.checkpoint_interval_ms,
+            set.max_skew_ms,
+            set.visibility_lag_ms
+        ),
+        (60_000, 0, 60_000)
+    );
+    for (key, bad) in [
+        ("OSS_AD_CHECKPOINT_INTERVAL_MS", "999"),
+        ("OSS_AD_CHECKPOINT_INTERVAL_MS", "86400001"),
+        ("OSS_AD_MAX_SKEW_MS", "60001"),
+        ("OSS_AD_VISIBILITY_LAG_MS", "60001"),
+        ("OSS_AD_MAX_SKEW_MS", "soon"),
+    ] {
+        assert!(
+            NodeConfig::from_lookup(lookup(&with(&[(key, bad)]))).is_err(),
+            "{key}={bad}"
+        );
+    }
+}
