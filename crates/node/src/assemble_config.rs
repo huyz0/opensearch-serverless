@@ -60,6 +60,8 @@ pub struct Config {
     pub reports: bool,
     /// `OSS_PLUGINS`: the plugin policy text; empty names no plugin.
     pub plugin_policy: String,
+    /// `serverless.plugins.grpc.enabled`: load the gRPC plugins the policy names.
+    pub plugins_grpc: bool,
     /// `serverless.ltr.max_window`: the most hits an `sltr` rescore scores.
     pub ltr_max_window: usize,
     /// `serverless.ltr.cache_ttl`, in seconds.
@@ -207,6 +209,7 @@ impl Config {
             observability: false,
             reports: false,
             plugin_policy: String::new(),
+            plugins_grpc: true,
             ltr_max_window: 1_000,
             ltr_cache_ttl_secs: 30,
             ltr_cache_bytes: 64 << 20,

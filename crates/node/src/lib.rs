@@ -192,6 +192,7 @@ pub mod pit_route;
 pub mod plugin_proxy;
 #[cfg(feature = "reader")]
 pub mod plugins;
+pub mod plugins_grpc_setting;
 #[cfg(feature = "reader")]
 pub mod push;
 #[cfg(feature = "writer")]

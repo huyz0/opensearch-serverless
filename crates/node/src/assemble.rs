@@ -385,8 +385,13 @@ pub fn assemble(
     };
     #[cfg(not(feature = "coordinator"))]
     let drain: Option<()> = None;
-    let modules =
-        crate::plugins::configured_modules(&config.plugin_policy, &*store, &config.base, budget);
+    let modules = crate::plugins::configured_modules(
+        &config.plugin_policy,
+        &*store,
+        &config.base,
+        budget,
+        config.plugins_grpc,
+    );
     // The plugins' own job registry, reserved from the plugin pool.
     let plugin_jobs = Arc::new(crate::plugins::PluginJobs::new(
         crate::jobs::Jobs::new(
