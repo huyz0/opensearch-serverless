@@ -5,7 +5,9 @@
 //!
 //! The behaviour: `echo:<bytes>` answers the bytes, or the output-too-large
 //! status when they are over the caller's ceiling; `fail` refuses the input
-//! with the detail `no good`; anything else is an unsupported point.
+//! with the detail `no good`; anything else is an unsupported input. A
+//! `lifecycle` event, delivered as the node delivers one, answers nothing; a
+//! point the plugin does not declare is unsupported.
 
 #![cfg(all(
     feature = "extensions",
@@ -28,7 +30,10 @@ use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::plugins::{Policy, WasmPlugin, load_grpc, load_libraries};
 
 /// The behaviour every form implements.
-fn behave(input: &[u8], max_out: usize) -> Result<Vec<u8>, (Status, &'static [u8])> {
+fn behave(point: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, (Status, &'static [u8])> {
+    if point == "lifecycle" {
+        return Ok(Vec::new());
+    }
     if let Some(bytes) = input.strip_prefix(b"echo:") {
         if bytes.len() > max_out {
             return Err((Status::BufferTooSmall, b""));
@@ -46,11 +51,14 @@ struct Linked;
 
 impl NativeInstance for Linked {
     fn manifest(&self) -> Vec<u8> {
-        br#"{"plugin":{"id":"conform","version":"1.0.0","api":"1.0"},"points":[{"name":"rest","version":1}]}"#.to_vec()
+        br#"{"plugin":{"id":"conform","version":"1.0.0","api":"1.0"},"points":[{"name":"rest","version":1},{"name":"lifecycle","version":1}]}"#.to_vec()
     }
 
-    fn call(&self, _: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, CallError> {
-        behave(input, max_out).map_err(|(s, d)| CallError::from_status(s, d))
+    fn call(&self, point: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, CallError> {
+        if point != "rest" && point != "lifecycle" {
+            return Err(CallError::from_status(Status::Unsupported, b""));
+        }
+        behave(point, input, max_out).map_err(|(s, d)| CallError::from_status(s, d))
     }
 }
 
@@ -93,7 +101,7 @@ fn wasm() -> Arc<dyn NativeInstance> {
     const IN: u32 = 65_536;
     const OUT: u32 = 131_072;
     const NO_GOOD: u32 = 8192;
-    let desc = r#"{"name":"conform","version":"1.0.0","abi":"1.0","io_bytes":4096,"max_concurrent_calls":4,"points":[{"id":"rest","version":"1.0.0"}]}"#;
+    let desc = r#"{"name":"conform","version":"1.0.0","abi":"1.0","io_bytes":4096,"max_concurrent_calls":4,"points":[{"id":"rest","version":"1.0.0"},{"id":"lifecycle","version":"1.0.0"}]}"#;
     let escaped: String = desc.bytes().map(|b| format!("\\{b:02x}")).collect();
     let text = format!(
         r#"(module
@@ -109,6 +117,8 @@ fn wasm() -> Arc<dyn NativeInstance> {
   (func (export "oss_result_len") (result i32) (global.get $len))
   (func (export "oss_call") (param $point i32) (param $len i32) (param $cap i32) (result i32)
     (local $n i32)
+    (if (i32.eq (local.get $point) (i32.const 1))
+      (then (global.set $len (i32.const 0)) (return (i32.const 0))))
     (if (i32.and
           (i32.ge_u (local.get $len) (i32.const 5))
           (i32.and
@@ -169,12 +179,12 @@ fn grpc() -> Arc<dyn NativeInstance> {
                         }
                         let answer = if path == DESCRIBE_PATH {
                             encode_describe_response(
-                                br#"{"plugin":{"id":"conform","version":"1.0.0","api":"1.0"},"points":[{"name":"rest","version":1}]}"#,
+                                br#"{"plugin":{"id":"conform","version":"1.0.0","api":"1.0"},"points":[{"name":"rest","version":1},{"name":"lifecycle","version":1}]}"#,
                             )
                         } else {
                             assert_eq!(path, CALL_PATH);
                             let r = parse_call_request(&got[5..], usize::MAX).expect("request");
-                            match behave(r.input, r.max_out) {
+                            match behave(r.point, r.input, r.max_out) {
                                 Ok(out) => encode_call_response(0, &out, b""),
                                 Err((s, detail)) => {
                                     encode_call_response(s.code().unsigned_abs(), b"", detail)
@@ -243,6 +253,32 @@ fn every_tier_gives_the_same_answer_for_the_same_call() {
                 want,
                 "{name} on {:?} with a ceiling of {max_out}",
                 String::from_utf8_lossy(input)
+            );
+        }
+    }
+    // A lifecycle event as the node delivers one: its bytes, a ceiling of 0.
+    let event = oss_ext::lifecycle::Event {
+        kind: "index.created".into(),
+        tenant: "t1".into(),
+        index: "logs".into(),
+        at_ms: 1_700_000_000_000,
+    }
+    .encode();
+    for (point, input, max_out, want) in [
+        ("lifecycle", &event[..], 0, Ok(Vec::new())),
+        (
+            "ingest",
+            &b"echo:x"[..],
+            64,
+            Err((502, FailureKind::Unsupported, String::new())),
+        ),
+    ] {
+        assert_eq!(seen(&Linked.call(point, input, max_out)), want, "{point}");
+        for (name, form) in &forms {
+            assert_eq!(
+                seen(&form.call(point, input, max_out)),
+                want,
+                "{name} on {point}"
             );
         }
     }

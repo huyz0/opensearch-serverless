@@ -3,7 +3,7 @@
 //!
 //! Inputs: `echo:<bytes>` answers the bytes; `host:<op>` asks the host and
 //! answers what it said or the error's name; `fail` answers an invalid
-//! argument with a detail; `panic` panics.
+//! argument with a detail; `panic` panics. A `lifecycle` event answers nothing.
 
 use oss_plugin_sdk::{Failure, Host, Plugin, Status, export_plugin};
 
@@ -12,13 +12,17 @@ struct SdkEcho {
 }
 
 impl Plugin for SdkEcho {
-    const MANIFEST: &'static str = r#"{"plugin":{"id":"sdkecho","version":"1.0.0","api":"1.0","threading":"concurrent"},"points":[{"name":"rest","version":1}]}"#;
+    const MANIFEST: &'static str = r#"{"plugin":{"id":"sdkecho","version":"1.0.0","api":"1.0","threading":"concurrent"},"points":[{"name":"rest","version":1},{"name":"lifecycle","version":1}]}"#;
 
     fn start(host: Host) -> Result<Self, Failure> {
         Ok(Self { host })
     }
 
-    fn call(&self, _point: u32, input: &[u8]) -> Result<Vec<u8>, Failure> {
+    fn call(&self, point: u32, input: &[u8]) -> Result<Vec<u8>, Failure> {
+        // The second point of the manifest, `lifecycle`: an event is taken and answers nothing.
+        if point == 1 {
+            return Ok(Vec::new());
+        }
         if let Some(rest) = input.strip_prefix(b"echo:") {
             return Ok(rest.to_vec());
         }
