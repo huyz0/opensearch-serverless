@@ -499,3 +499,8 @@ src/ip2geo/builder.rs	new		builds the range table from ordered ranges, streaming
 src/ip2geo/index.rs	new		the table index and the lookup of an address in one record span
 tests/ip2geo_table.rs	new		tests of the ip2geo range table against a linear scan
 src/index_route/model_refs.rs	new		which k-NN models a created index names, recorded before its descriptor is written
+src/ip2geo/csv.rs	new		a streaming CSV record reader with a bound on one record
+src/ip2geo/cidr.rs	new		a CIDR block as the address range it covers
+src/ip2geo/schema.rs	new		the named fields of a datasource and their fixed-width payload
+src/ip2geo/load.rs	new		the two streaming passes that turn a datasource CSV into range tables
+tests/ip2geo_load.rs	new		tests of the ip2geo CSV load
