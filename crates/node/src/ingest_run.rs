@@ -78,6 +78,7 @@ impl IngestPipelines {
 
     /// The set the node's configuration asks for: none when pipelines are
     /// off, and with `ip2geo` lookups where the node has them.
+    #[cfg(feature = "reader")]
     pub(crate) fn configured(
         config: &crate::assemble::Config,
         store: &Arc<dyn BlobStore>,
