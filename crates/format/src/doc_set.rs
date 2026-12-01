@@ -96,6 +96,8 @@ pub enum DocKind {
     MlConnectors,
     /// ML Commons models, `ml/models/`.
     MlModels,
+    /// ML Commons agents, `ml/agents/`.
+    MlAgents,
     /// Anomaly detection detectors, `ad/detectors/`.
     AdDetectors,
     /// The indices an ISM policy manages, one document each, `ism/managed/`.
@@ -141,6 +143,7 @@ impl DocKind {
             Self::MlModelGroups => "ml/model_groups/",
             Self::MlConnectors => "ml/connectors/",
             Self::MlModels => "ml/models/",
+            Self::MlAgents => "ml/agents/",
             Self::AdDetectors => "ad/detectors/",
             Self::IsmManaged => "ism/managed/",
             Self::NotificationConfigs => "notifications/configs/",
