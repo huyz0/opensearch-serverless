@@ -30,7 +30,7 @@ pub trait ReadScope: Send + Sync {
 }
 
 /// The keys that return field values by a route other than `_source`.
-const RETURNING: [&str; 13] = [
+const RETURNING: [&str; 21] = [
     "query_string",
     "simple_query_string",
     "multi_match",
@@ -44,6 +44,14 @@ const RETURNING: [&str; 13] = [
     "script",
     "runtime_mappings",
     "highlight",
+    "inner_hits",
+    "top_hits",
+    "collapse",
+    "explain",
+    "suggest",
+    "rescore",
+    "pit",
+    "scroll",
 ];
 
 /// The URL parameters that carry field names.

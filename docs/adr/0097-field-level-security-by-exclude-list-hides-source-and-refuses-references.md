@@ -29,3 +29,4 @@ Stock field-level security removes fields from what a role can see: hits, querie
 - Queries that can search every field (`query_string`, `simple_query_string`, `multi_match`, `more_like_this`, `wrapper`, `template`) and the URL parameter `q` are refused while any field is hidden.
 - An exclude entry containing `*` or `?` grants nothing; the wildcard check on requests is iterative, bounded by pattern times text.
 - Limit: `copy_to` targets and field aliases that point at a hidden field are not resolved; an index using them should not rely on exclude lists (an include-list and mapping-aware design is 8c).
+- `inner_hits`, `top_hits`, `collapse`, `explain`, `suggest`, `rescore`, `pit` and `scroll` are refused while any field is hidden: `top_hits` and `inner_hits` carry source filters of their own, which the top-level exclude does not reach, so a `top_hits` aggregation returned a hidden field raw (found in the slice 8c review).
