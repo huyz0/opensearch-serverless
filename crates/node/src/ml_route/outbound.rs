@@ -103,6 +103,8 @@ pub struct Answer {
     pub status: u16,
     /// The body, at most the limit.
     pub body: String,
+    /// The `Mcp-Session-Id` header, when the server sent one.
+    pub session: Option<String>,
 }
 
 /// Sends the requests connectors make.
@@ -220,6 +222,11 @@ impl Outbound {
         if (300..400).contains(&status) {
             return Err(failure(502, "the remote service answered with a redirect"));
         }
+        let session = response
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
         let mut body = response.into_body();
         let text = body
             .with_config()
@@ -231,7 +238,11 @@ impl Outbound {
                     "the remote service's response is too large or unreadable",
                 )
             })?;
-        Ok(Answer { status, body: text })
+        Ok(Answer {
+            status,
+            body: text,
+            session,
+        })
     }
 
     /// Starts a download of `url` under the same rules as a connector call: the file's

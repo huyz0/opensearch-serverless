@@ -22,6 +22,7 @@ mod containers;
 mod local;
 mod local_predict;
 mod local_torch;
+mod mcp;
 mod memory;
 mod memory_store;
 mod models;

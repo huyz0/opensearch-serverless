@@ -63,7 +63,7 @@ impl Cache {
     }
 }
 
-fn answered(f: Failure) -> RestError {
+pub(super) fn answered(f: Failure) -> RestError {
     let kind = match f.status {
         400 => "illegal_argument_exception",
         408 => "timeout_exception",
