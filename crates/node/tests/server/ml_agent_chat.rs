@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 use super::ml_agent_run::{Rig, agent_of, call, ok, refused, rig_with};
 use super::ml_predict::Fixture;
 
-const OPENAI: &str = "openai/v1/chat/completions";
+pub(super) const OPENAI: &str = "openai/v1/chat/completions";
 
 /// Documents in memory: `(index, id, source)` in write order.
 #[derive(Default)]
-struct Docs(Mutex<Vec<(String, String, Value)>>);
+pub(super) struct Docs(pub(super) Mutex<Vec<(String, String, Value)>>);
 
 impl MemoryStore for Docs {
     fn ensure(&self, _: &mut Request<'_>, _: &str, _: &Value) -> Result<(), RestError> {
@@ -89,13 +89,18 @@ fn eager_model() -> Fixture {
     }))
 }
 
-fn chat_llm(r: &Rig, port: u16) -> String {
+pub(super) fn chat_llm(r: &Rig, port: u16) -> String {
+    llm_reading(r, port, "question")
+}
+
+/// A chat model whose user message is the parameter `field`.
+pub(super) fn llm_reading(r: &Rig, port: u16, field: &str) -> String {
     let connector = json!({"name": "c", "description": "d", "version": "1", "protocol": "http",
         "parameters": {"endpoint": format!("127.0.0.1:{port}"), "model": "m"},
         "credential": {"api_key": "k"},
         "actions": [{"action_type": "predict", "method": "POST",
             "url": "http://${parameters.endpoint}/chat", "headers": {"x": "y"},
-            "request_body": "{\"model\":\"${parameters.model}\",\"messages\":[{\"role\":\"system\",\"content\":\"${parameters.system_prompt}\"},${parameters._chat_history:-}{\"role\":\"user\",\"content\":\"${parameters.question}\"}${parameters._interactions:-}]${parameters.tool_configs:-}}"}]});
+            "request_body": "{\"model\":\"${parameters.model}\",\"messages\":[{\"role\":\"system\",\"content\":\"${parameters.system_prompt}\"},${parameters._chat_history:-}{\"role\":\"user\",\"content\":\"${parameters.FIELD}\"}${parameters._interactions:-}]${parameters.tool_configs:-}}".replace("FIELD", field)}]});
     let c = ok(&call(r, "POST", "connectors/_create", Some(&connector)))["connector_id"]
         .as_str()
         .unwrap()
@@ -122,7 +127,7 @@ fn chat_agent(r: &Rig, model: &str, memory: bool, tool_type: &str) -> String {
     agent_of(r, &def)
 }
 
-fn execute(r: &Rig, id: &str, params: &Value) -> super::support::Reply {
+pub(super) fn execute(r: &Rig, id: &str, params: &Value) -> super::support::Reply {
     call(
         r,
         "POST",
@@ -131,12 +136,12 @@ fn execute(r: &Rig, id: &str, params: &Value) -> super::support::Reply {
     )
 }
 
-fn answer(out: &Value) -> &Value {
+pub(super) fn answer(out: &Value) -> &Value {
     let items = out["inference_results"][0]["output"].as_array().unwrap();
     &items.last().unwrap()["dataAsMap"]["response"]
 }
 
-fn rig(model: &Fixture, limits: AgentLimits, docs: Option<Arc<Docs>>) -> (Rig, String) {
+pub(super) fn rig(model: &Fixture, limits: AgentLimits, docs: Option<Arc<Docs>>) -> (Rig, String) {
     let memory = docs.map(|d| d as Arc<dyn MemoryStore>);
     let r = rig_with(model.port, limits, false, memory);
     let id = chat_llm(&r, model.port);

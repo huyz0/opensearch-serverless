@@ -9,8 +9,10 @@
 //! a read the marker's read and the content's; nothing lists.
 
 mod agent_chat;
+mod agent_plan;
 mod agent_run;
 mod agent_tools;
+mod agent_turn;
 mod agents;
 mod artifacts;
 mod builders;

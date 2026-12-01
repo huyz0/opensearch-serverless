@@ -13,12 +13,12 @@ use oss_ml::chat::{
     tool_result,
 };
 use oss_ml::flow::text;
-use oss_ml::memory::{message_update, new_memory, new_message};
 use oss_rest::{Request, RestError};
 use serde_json::{Map, Value, json};
 
 use super::agent_run::Run;
-use super::memory::{MESSAGE, META};
+use super::agent_turn::Turn;
+use super::memory::MESSAGE;
 use super::{MlService, bad, refuse};
 
 /// The default `max_iteration`.
@@ -39,10 +39,7 @@ struct Chat<'a> {
     max: usize,
     specs: Vec<(String, &'a Map<String, Value>)>,
     interactions: String,
-    memory: Option<String>,
-    /// The turn's own message, and its document.
-    parent: Option<(String, Map<String, Value>)>,
-    trace: i64,
+    turn: Option<Turn>,
 }
 
 fn read_params(into: &mut Params, from: Option<&Value>) {
@@ -114,9 +111,7 @@ impl MlService {
             max,
             specs,
             interactions: String::new(),
-            memory: None,
-            parent: None,
-            trace: 0,
+            turn: None,
         };
         let history = if agent.get("memory").is_some_and(Value::is_object) {
             self.begin_memory(&mut chat, req)?
@@ -127,21 +122,21 @@ impl MlService {
         self.converse(&mut chat, run, req, (marker, doc))
     }
 
-    /// Opens the conversation: the memory (made when no `memory_id` is given), its history, and
-    /// this turn's message. Answers the history as the prompt carries it.
+    /// Opens the conversation (a new memory when no `memory_id` is given) and reads its
+    /// history as the prompt carries it.
     fn begin_memory(
         &self,
         chat: &mut Chat<'_>,
         req: &mut Request<'_>,
     ) -> Result<String, RestError> {
-        let store = self.memory_store()?;
+        let given = chat.params.get("memory_id").cloned();
+        let turn = self.open_turn(req, given.as_deref(), &chat.question)?;
         let mut history = String::new();
-        let id = if let Some(id) = chat.params.get("memory_id").cloned() {
-            self.memory_doc(&id)?;
+        if given.is_some() {
             let limit = number(&chat.params, "message_history_limit", DEFAULT_HISTORY)?;
-            let found = store.search(
+            let found = self.memory_store()?.search(
                 MESSAGE,
-                &json!({"query": {"bool": {"filter": [{"term": {"memory_id": id}}],
+                &json!({"query": {"bool": {"filter": [{"term": {"memory_id": turn.memory}}],
                             "must_not": [{"exists": {"field": "trace_number"}}]}},
                         "sort": [{"create_time": {"order": "desc"}}], "size": limit}),
             )?;
@@ -161,22 +156,8 @@ impl MlService {
                     history.push_str(&history_turn(chat.style, q, a));
                 }
             }
-            id
-        } else {
-            self.ensure_memory(req)?;
-            let mut body = Map::new();
-            body.insert("name".into(), Value::String(chat.question.clone()));
-            let doc = new_memory(&body, &super::memory::stamp()).map_err(super::memory::refused)?;
-            store.put(META, None, &Value::Object(doc))?
-        };
-        let mut body = Map::new();
-        body.insert("input".into(), Value::String(chat.question.clone()));
-        body.insert("additional_info".into(), json!({}));
-        let message =
-            new_message(&id, &body, &super::memory::stamp()).map_err(super::memory::refused)?;
-        let message_id = store.put(MESSAGE, None, &Value::Object(message.clone()))?;
-        chat.parent = Some((message_id, message));
-        chat.memory = Some(id);
+        }
+        chat.turn = Some(turn);
         Ok(history)
     }
 
@@ -377,40 +358,19 @@ impl MlService {
         response: &str,
         origin: &str,
     ) -> Result<(), RestError> {
-        let (Some(memory), Some((parent, _))) = (&chat.memory, &chat.parent) else {
-            return Ok(());
-        };
-        chat.trace = chat.trace.saturating_add(1);
-        let mut body = Map::new();
-        body.insert("input".into(), input.into());
-        body.insert("response".into(), response.into());
-        body.insert("origin".into(), origin.into());
-        body.insert("parent_message_id".into(), parent.clone().into());
-        body.insert("trace_number".into(), chat.trace.into());
-        let message =
-            new_message(memory, &body, &super::memory::stamp()).map_err(super::memory::refused)?;
-        self.memory_store()?
-            .put(MESSAGE, None, &Value::Object(message))?;
-        Ok(())
+        match chat.turn.as_mut() {
+            Some(turn) => self.trace_step(turn, input, response, origin),
+            None => Ok(()),
+        }
     }
 
     /// Answers `words`, after writing them to the turn's message.
     fn finish(&self, chat: &mut Chat<'_>, words: &str) -> Result<Value, RestError> {
         let mut output = Vec::new();
-        if let (Some(memory), Some((parent, stored))) = (&chat.memory, &chat.parent) {
-            let now = super::memory::stamp();
-            let mut body = Map::new();
-            body.insert("response".into(), words.into());
-            body.insert("additional_info".into(), json!({}));
-            let mut doc = stored.clone();
-            doc.extend(message_update(stored, &body, &now));
-            let store = self.memory_store()?;
-            store.put(MESSAGE, Some(parent), &Value::Object(doc))?;
-            let mut meta = self.memory_doc(memory)?;
-            meta.insert("updated_time".into(), now.into());
-            store.put(META, Some(memory), &Value::Object(meta))?;
-            output.push(json!({"name": "memory_id", "result": memory}));
-            output.push(json!({"name": "parent_interaction_id", "result": parent}));
+        if let Some(turn) = &chat.turn {
+            self.close_turn(turn, words)?;
+            output.push(json!({"name": "memory_id", "result": turn.memory}));
+            output.push(json!({"name": "parent_interaction_id", "result": turn.parent}));
         }
         output.push(json!({"name": "response",
             "dataAsMap": {"additional_info": {}, "response": words}}));

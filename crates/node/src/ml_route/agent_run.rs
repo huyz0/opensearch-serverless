@@ -121,7 +121,7 @@ impl Run {
     }
 }
 
-fn not_found(id: &str) -> RestError {
+pub(super) fn not_found(id: &str) -> RestError {
     refuse(
         404,
         "status_exception",
@@ -164,7 +164,17 @@ impl MlService {
         let agent = self
             .stored_in(DocKind::MlAgents, id, marker, doc)?
             .ok_or_else(|| not_found(id))?;
-        let kind = agent.get("type").map(text).unwrap_or_default();
+        let kind = agent
+            .get("type")
+            .map(text)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if kind == "plan_execute_and_reflect" {
+            run.chain.push(id.to_owned());
+            let out = self.plan(&agent, given, run, req, (marker, doc));
+            run.chain.pop();
+            return out;
+        }
         if kind == "conversational" {
             run.chain.push(id.to_owned());
             let out = self.chat(&agent, given, run, req, marker, doc);
