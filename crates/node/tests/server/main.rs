@@ -117,7 +117,6 @@ mod knn_models;
 mod knn_models_in_use;
 mod knn_models_train;
 mod ldap_fake;
-mod ltr_builtin;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ltr_cache;
 mod ltr_routes;
@@ -162,6 +161,7 @@ mod pipeline_assemble;
 mod pipeline_geo;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod pipeline_route;
+mod plugins_builtin;
 mod plugins_idle;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ppl_routes;

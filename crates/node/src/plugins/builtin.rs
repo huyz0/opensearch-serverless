@@ -1,6 +1,6 @@
 //! Built-in plugins (docs/specs/plugin-system slice 8): core code the node
 //! assembles in process and serves through its own route handlers, such as
-//! learning to rank. The plugin system lists each beside the policy's
+//! learning to rank and the other stock OpenSearch plugins ported natively. The plugin system lists each beside the policy's
 //! plugins, names it as the holder of its routes, and keeps its id from a
 //! policy entry. A built-in is present when the router holds one of its
 //! routes, so a node whose setting turns it off lists none.
@@ -20,8 +20,51 @@ pub const LTR: Builtin = Builtin {
     prefixes: &["/_ltr", "/_plugins/_ltr"],
 };
 
-/// Every built-in plugin this build knows.
-pub const BUILTINS: &[Builtin] = &[LTR];
+/// A stock plugin served natively under its own route roots.
+const fn stock(id: &'static str, prefixes: &'static [&'static str]) -> Builtin {
+    Builtin { id, prefixes }
+}
+
+/// Every built-in plugin this build knows: the stock OpenSearch plugins the
+/// node serves as its own code, named as the stock plugin is.
+pub const BUILTINS: &[Builtin] = &[
+    stock(
+        "alerting",
+        &["/_plugins/_alerting", "/_opendistro/_alerting"],
+    ),
+    stock(
+        "anomaly_detection",
+        &[
+            "/_plugins/_anomaly_detection",
+            "/_opendistro/_anomaly_detection",
+        ],
+    ),
+    stock(
+        "asynchronous_search",
+        &[
+            "/_plugins/_asynchronous_search",
+            "/_opendistro/_asynchronous_search",
+        ],
+    ),
+    stock("geospatial", &["/_plugins/_geospatial"]),
+    stock("ism", &["/_plugins/_ism", "/_opendistro/_ism"]),
+    stock("knn", &["/_plugins/_knn"]),
+    LTR,
+    stock("ml", &["/_plugins/_ml"]),
+    stock("notifications", &["/_plugins/_notifications"]),
+    stock("observability", &["/_plugins/_observability"]),
+    stock("reports", &["/_plugins/_reports"]),
+    stock("security", &["/_plugins/_security"]),
+    stock(
+        "sql",
+        &[
+            "/_plugins/_sql",
+            "/_plugins/_ppl",
+            "/_opendistro/_sql",
+            "/_opendistro/_ppl",
+        ],
+    ),
+];
 
 /// Whether `path` is under `prefix` on whole segments.
 fn under(path: &str, prefix: &str) -> bool {
@@ -70,6 +113,29 @@ mod tests {
         assert!(!LTR.holds("/_plugins"));
         assert_eq!(holder("/_ltr/_stats"), Some(&LTR));
         assert_eq!(holder("/_search"), None);
+    }
+
+    #[test]
+    fn each_stock_plugin_holds_its_own_roots_and_no_two_share_a_route() {
+        use super::BUILTINS;
+        assert_eq!(holder("/_plugins/_ppl").map(|b| b.id), Some("sql"));
+        assert_eq!(
+            holder("/_opendistro/_ism/explain").map(|b| b.id),
+            Some("ism")
+        );
+        assert_eq!(
+            holder("/_plugins/_ml/models/{id}").map(|b| b.id),
+            Some("ml")
+        );
+        assert_eq!(holder("/_plugins/_serverless/plugins"), None);
+        for (i, a) in BUILTINS.iter().enumerate() {
+            for b in &BUILTINS[i + 1..] {
+                assert_ne!(a.id, b.id);
+                for p in a.prefixes {
+                    assert!(!b.holds(p), "{} and {} share {p}", a.id, b.id);
+                }
+            }
+        }
     }
 
     #[test]
