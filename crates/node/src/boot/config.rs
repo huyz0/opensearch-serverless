@@ -143,6 +143,8 @@ pub struct NodeConfig {
     pub nested: bool,
     /// `serverless.geospatial.index_fields`.
     pub geo: bool,
+    /// `serverless.geospatial.max_buckets_per_request`.
+    pub geo_max_buckets: usize,
     /// `serverless.reader.vector_warm.at_open`.
     pub vector_warm_at_open: bool,
     /// `OSS_READER_RAMP_MAX_SECS` and `OSS_READER_RAMP_MIN_SECS`: a joining reader's slow start.
@@ -464,6 +466,8 @@ impl NodeConfig {
             knn,
             nested: flag("OSS_NESTED", "true")?,
             geo: flag("OSS_GEOSPATIAL_FIELDS", "true")?,
+            geo_max_buckets: usize::try_from(bounded("OSS_GEOSPATIAL_MAX_BUCKETS", "64", 1, 4096)?)
+                .unwrap_or(64),
             vector_warm_at_open: flag("OSS_VECTOR_WARM_AT_OPEN", "false")?,
             reader_ramp: reader_ramp::read(&get)?,
             painless_native_compile: flag("OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE", "false")?,

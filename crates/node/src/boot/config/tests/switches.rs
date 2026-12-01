@@ -49,6 +49,22 @@ fn geo_fields_are_on_by_default_and_turned_off_by_their_variable() {
     assert!(NodeConfig::from_lookup(lookup(&with(&[("OSS_GEOSPATIAL_FIELDS", "yes")]))).is_err());
 }
 
+// docs/specs/geospatial slice 8c
+#[test]
+fn geo_bucket_bound_defaults_to_64_and_is_read_in_its_range() {
+    let c = NodeConfig::from_lookup(lookup(&with(&[]))).expect("valid");
+    assert_eq!(c.geo_max_buckets, 64);
+    let c = NodeConfig::from_lookup(lookup(&with(&[("OSS_GEOSPATIAL_MAX_BUCKETS", "7")])))
+        .expect("valid");
+    assert_eq!(c.geo_max_buckets, 7);
+    for bad in ["0", "4097", "many"] {
+        assert!(
+            NodeConfig::from_lookup(lookup(&with(&[("OSS_GEOSPATIAL_MAX_BUCKETS", bad)]))).is_err(),
+            "{bad}"
+        );
+    }
+}
+
 // docs/specs/painless-script-score AC-1
 #[test]
 fn painless_source_is_refused_unless_its_variable_turns_the_compiler_on() {

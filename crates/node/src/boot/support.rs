@@ -195,6 +195,7 @@ pub(super) fn apply_janitor_and_hibernation(
     node.knn = config.knn;
     node.nested = config.nested;
     node.geo = config.geo;
+    node.geo_max_buckets = config.geo_max_buckets;
     node.ltr = config.ltr;
     node.sql = config.sql;
     node.ppl = config.ppl;
