@@ -363,3 +363,12 @@ fn a_plugins_state_lives_under_its_own_base_with_a_quarter_mebibyte_bound() {
     assert_eq!(oss_format::MAX_PLUGIN_STATE_BYTES, 256 * 1024);
     assert_eq!(DocKind::PluginState.max_docs(), oss_format::MAX_DOCS);
 }
+
+#[test]
+fn the_ml_agents_have_their_own_directory_and_the_common_bound() {
+    assert_eq!(
+        doc_set_marker_key("", DocKind::MlAgents).unwrap(),
+        "ml/agents/_version"
+    );
+    assert_eq!(DocKind::MlAgents.max_doc_bytes(), oss_format::MAX_DOC_BYTES);
+}

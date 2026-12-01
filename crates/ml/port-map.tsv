@@ -11,3 +11,5 @@ src/torch_proto.rs	new		the frame codec between the node and the TorchScript wor
 src/torch_proto/tests.rs	new		unit tests of the frame codec: round trips, pinned bytes, bounds
 src/torch.rs	new		the TorchScript sentence highlighter over a forward-pass trait the node implements with a worker process (ADR 0096)
 src/torch/tests.rs	new		unit tests of the highlighter over a recording fake pass
+src/agent.rs	new		an agent definition checked and merged as stock registers and updates it (MlAgents.parse and update)
+src/agent/tests.rs	new		unit tests of the agent definition checks
