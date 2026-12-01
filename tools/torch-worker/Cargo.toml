@@ -1,0 +1,28 @@
+# oss-torch-worker (docs/adr/0096): runs one TorchScript model for a node, over stdin and
+# stdout. Its own workspace, so the main workspace never builds or links libtorch.
+[workspace]
+
+[package]
+name = "oss-torch-worker"
+description = "opensearch-serverless: a worker process that runs one TorchScript model"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+# libtorch's Rust binding; libtorch itself comes from LIBTORCH or a PyTorch install
+# (scripts/torch-worker.sh sets it).
+tch = "=0.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+arithmetic_side_effects = "deny"
+doc_markdown = "allow"
+unwrap_used = "deny"
+expect_used = "deny"
