@@ -513,3 +513,4 @@ src/ad_route/run/flush.rs	new		the checkpoints written when a node stops, for th
 src/ml_route/tools.rs	new		the agent tool list and one tool, fixed by the build and read from memory
 src/alerting_route/execute_docs.rs	new		a document-level monitor run: walk each shard above a sequence-number checkpoint, match stored queries, write findings
 src/boot/config/plugins/ad.rs	new		the anomaly detection checkpoint interval, skew and visibility lag read from the environment
+src/alerting_route/findings.rs	new		the findings search over what document monitors wrote

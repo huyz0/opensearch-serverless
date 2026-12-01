@@ -17,7 +17,7 @@ use super::execute::{instant, period_millis};
 use super::{AlertingService, alerting, failed, now_millis};
 
 /// The index findings are written to.
-const FINDINGS_INDEX: &str = ".opensearch-alerting-finding-history-write";
+pub(super) const FINDINGS_INDEX: &str = ".opensearch-alerting-finding-history-write";
 /// The most hits a page of a query reads.
 const PAGE: usize = 1000;
 /// The most documents one run reports.
