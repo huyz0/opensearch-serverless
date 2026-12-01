@@ -158,6 +158,7 @@ mod pinned_read;
 mod pinned_shard;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod pipeline_assemble;
+mod pipeline_geo;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod pipeline_route;
 mod plugins_idle;

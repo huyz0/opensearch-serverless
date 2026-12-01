@@ -30,6 +30,8 @@ pub struct Config {
     pub index_templates: bool,
     /// Whether ingest pipelines are served and run by the writes that name them.
     pub ingest_pipelines: bool,
+    /// The most distinct ip2geo buckets one write request reads; the rest of its addresses are skipped.
+    pub geo_max_buckets: usize,
     /// Whether search pipelines are served and a search may name one.
     pub search_pipelines: bool,
     /// `serverless.ltr.enabled`: serve the learning to rank store and its routes.
@@ -198,6 +200,7 @@ impl Config {
             pit_buffer_bytes: MAX_POINT_IN_TIME_BYTES,
             index_templates: false,
             ingest_pipelines: false,
+            geo_max_buckets: 64,
             search_pipelines: false,
             ltr: false,
             sql: false,

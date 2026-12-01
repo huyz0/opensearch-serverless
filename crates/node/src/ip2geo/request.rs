@@ -122,3 +122,56 @@ impl GeoLookup for RequestGeo {
         )
     }
 }
+
+#[cfg(feature = "writer")]
+impl crate::ingest_run::RequestLookup for RequestGeo {
+    fn skipped(&self) -> u64 {
+        RequestGeo::skipped(self)
+    }
+}
+
+/// Makes a [`RequestGeo`] for each request, over one set of tables.
+#[cfg(feature = "writer")]
+pub struct GeoTables {
+    tables: Arc<TableStore>,
+    max_buckets: usize,
+}
+
+#[cfg(feature = "writer")]
+impl GeoTables {
+    /// Lookups over `tables`, each request reading at most `max_buckets` buckets.
+    #[must_use]
+    pub fn new(tables: Arc<TableStore>, max_buckets: usize) -> Self {
+        Self {
+            tables,
+            max_buckets,
+        }
+    }
+}
+
+#[cfg(feature = "writer")]
+impl crate::ingest_run::GeoSource for GeoTables {
+    fn request(&self) -> Box<dyn crate::ingest_run::RequestLookup> {
+        // ALLOC: one holder a request that runs a pipeline.
+        Box::new(RequestGeo::new(&self.tables, self.max_buckets))
+    }
+}
+
+/// The ingest pipeline set at `base`, with `ip2geo` lookups over the tables
+/// at `base` reading at most `max_buckets` buckets a request.
+///
+/// # Errors
+///
+/// A base that is not empty and does not end in `/`.
+#[cfg(feature = "writer")]
+pub fn open_ingest(
+    store: &Arc<dyn oss_blob::BlobStore>,
+    base: &str,
+    buffer_bytes: usize,
+    max_buckets: usize,
+) -> Result<Arc<crate::ingest_run::IngestPipelines>, String> {
+    let tables = Arc::new(TableStore::new(store, base).map_err(|e| e.to_string())?);
+    let geo = Arc::new(GeoTables::new(tables, max_buckets));
+    crate::ingest_run::IngestPipelines::open_with_geo(store, base, buffer_bytes, geo)
+        .map_err(|e| e.to_string())
+}
