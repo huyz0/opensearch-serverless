@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use oss_ml::torch::{HighlightConfig, Highlighter, unpack};
-use oss_rest::{JSON, Response, RestError};
+use oss_rest::RestError;
 use serde_json::{Map, Value, json};
 
 use super::local::{Loaded, Local};
@@ -107,8 +107,7 @@ impl MlService {
     pub(super) fn predict_highlights(
         model: &Highlighter,
         body: &Map<String, Value>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
+    ) -> Result<String, RestError> {
         let text = |key: &str, missing: &'static str| -> Result<&str, RestError> {
             match body.get(key) {
                 Some(Value::String(s)) if !s.is_empty() => Ok(s),
@@ -144,6 +143,6 @@ impl MlService {
         let out = json!({"inference_results": [{"output": [
             {"name": "highlights", "dataAsMap": {"highlights": highlights}}
         ]}]});
-        resp.send(200, JSON, out.to_string().as_bytes())
+        Ok(out.to_string())
     }
 }

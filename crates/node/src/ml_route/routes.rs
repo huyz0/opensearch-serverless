@@ -18,7 +18,7 @@ type Handler = fn(&MlService, &mut Request<'_>, &mut Response<'_>) -> Result<(),
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteError> {
-    let table: [(Method, &'static str, Handler); 41] = [
+    let table: [(Method, &'static str, Handler); 42] = [
         (
             Method::Post,
             "/_plugins/_ml/model_groups/_register",
@@ -103,6 +103,11 @@ pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteE
             Method::Put,
             "/_plugins/_ml/agents/{agent_id}",
             MlService::update_agent,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/agents/{agent_id}/_execute",
+            MlService::execute_agent,
         ),
         (
             Method::Delete,
@@ -237,6 +242,7 @@ pub(crate) fn mount(
     store: &Arc<dyn oss_blob::BlobStore>,
     config: &crate::assemble::Config,
     budget: &oss_mem::MemoryBudget,
+    search: Arc<dyn crate::ad_route::WindowSearch>,
 ) -> Result<Router, crate::assemble::AssembleError> {
     if !config.ml {
         return Ok(router);
@@ -252,7 +258,9 @@ pub(crate) fn mount(
         .with_trusted(trusted)
         .with_trusted_url(trusted_url)
         .with_node_id(&config.node_id)
-        .with_local(local_of(budget));
+        .with_local(local_of(budget))
+        .with_search(search)
+        .with_agent_limits(super::AgentLimits::from_env());
     routes(router, &Arc::new(ml)).map_err(crate::assemble::AssembleError::Route)
 }
 
