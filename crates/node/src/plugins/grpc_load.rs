@@ -10,12 +10,48 @@ use std::time::Duration;
 use oss_ext::manifest::{Manifest, ManifestError};
 use oss_ext::native::NativeInstance;
 use oss_ext::{CallError, DescriptorError, FailureKind, Status, Tier};
+use oss_ext_grpc::wire::RESPONSE_OVERHEAD;
 use oss_ext_grpc::{GrpcClient, GrpcPlugin, MAX_PEM_BYTES, Tls};
+use oss_mem::{MemoryBudget, Pool, Reservation};
 
 use super::policy::{GrpcKeys, Policy, PolicyTier, TlsPaths};
 
 /// The deadline of a call when the policy states none.
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(5);
+
+/// The buffers one gRPC connection holds for the plugin's life: one 64 KiB
+/// flow-control window and a pair of 16 KiB frames.
+pub const GRPC_CONNECTION_BYTES: usize = 64 * 1024 + 2 * 16 * 1024;
+
+/// A loaded gRPC plugin whose memory is reserved from the `Extensions` pool:
+/// its connection's buffers for its life, and each call's body and response
+/// ceiling while the call runs.
+struct Reserved {
+    plugin: GrpcPlugin,
+    budget: MemoryBudget,
+    _connection: Reservation,
+}
+
+impl NativeInstance for Reserved {
+    fn manifest(&self) -> Vec<u8> {
+        self.plugin.manifest()
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Grpc
+    }
+
+    fn call(&self, point: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, CallError> {
+        let bytes = input
+            .len()
+            .saturating_add(max_out)
+            .saturating_add(RESPONSE_OVERHEAD);
+        let Ok(_held) = self.budget.try_reserve(Pool::Extensions, bytes) else {
+            return Err(CallError::busy());
+        };
+        self.plugin.call(point, input, max_out)
+    }
+}
 
 /// A plugin that could not be loaded: it holds the reason the registry shows.
 struct Unloaded(&'static str);
@@ -46,24 +82,42 @@ fn why(e: &CallError) -> &'static str {
     }
 }
 
-/// Loads every gRPC plugin `policy` names, and answers the plugins to
-/// register under each entry's name.
-pub fn load_grpc(policy: &Policy) -> HashMap<String, Arc<dyn NativeInstance>> {
+/// Loads every gRPC plugin `policy` names, reserving from `budget`'s
+/// `Extensions` pool, and answers the plugins to register under each entry's
+/// name. With that pool at 0 none loads.
+pub fn load_grpc(
+    policy: &Policy,
+    budget: &MemoryBudget,
+) -> HashMap<String, Arc<dyn NativeInstance>> {
     let mut out: HashMap<String, Arc<dyn NativeInstance>> = HashMap::new();
     for entry in policy.entries() {
         if entry.tier != PolicyTier::Grpc {
             continue;
         }
-        let instance: Arc<dyn NativeInstance> = match client(&entry.grpc) {
+        let instance: Arc<dyn NativeInstance> = match load(&entry.grpc, budget) {
+            Ok(plugin) => Arc::new(plugin),
             Err(reason) => Arc::new(Unloaded(reason)),
-            Ok(client) => match GrpcPlugin::load(client) {
-                Ok(plugin) => Arc::new(plugin),
-                Err(e) => Arc::new(Unloaded(why(&e))),
-            },
         };
         out.insert(entry.name.clone(), instance);
     }
     out
+}
+
+/// The plugin an entry names, its connection's buffers reserved, or why it
+/// cannot be loaded.
+fn load(keys: &GrpcKeys, budget: &MemoryBudget) -> Result<Reserved, &'static str> {
+    if budget.limit(Pool::Extensions) == 0 {
+        return Err("the Extensions pool is 0, so no grpc plugin loads (OSS_EXTENSIONS_PERCENT)");
+    }
+    let connection = budget
+        .try_reserve(Pool::Extensions, GRPC_CONNECTION_BYTES)
+        .map_err(|_| "the Extensions pool cannot hold the buffers of its connection")?;
+    let plugin = GrpcPlugin::load(client(keys)?).map_err(|e| why(&e))?;
+    Ok(Reserved {
+        plugin,
+        budget: budget.clone(),
+        _connection: connection,
+    })
 }
 
 /// The client an entry names, or why it names none that can be used.

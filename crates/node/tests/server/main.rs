@@ -159,6 +159,7 @@ mod pinned_shard;
 mod pipeline_assemble;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod pipeline_route;
+mod plugins_idle;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ppl_routes;
 #[cfg(feature = "reader")]

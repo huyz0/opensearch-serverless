@@ -19,7 +19,7 @@ fn a_plugin_over_mutual_tls_answers_describe_and_a_call() {
     let pki = Pki::new();
     let server = TlsServer::start(Behaviour::Answer, &pki);
     let client = GrpcClient::tcp(server.addr, pki.client("plugin.test"), DEADLINE);
-    assert_eq!(client.describe(), Ok(br#"{"id":"test"}"#.to_vec()));
+    assert_eq!(client.describe(), Ok(support::MANIFEST.to_vec()));
     assert_eq!(
         client.call("rest", b"hello", 64),
         Ok(b"rest:hello".to_vec())

@@ -15,9 +15,9 @@ use oss_ext_grpc::wire::{
     CALL_PATH, DESCRIBE_PATH, encode_call_response, encode_describe_response, frame,
     parse_call_request,
 };
-use oss_mem::MemoryBudget;
+use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::lifecycle_bus::Bus;
-use oss_node::plugins::{Policy, install, load_grpc};
+use oss_node::plugins::{GRPC_CONNECTION_BYTES, Policy, install, load_grpc};
 use oss_rest::{Router, Server};
 use tokio::net::UnixListener;
 
@@ -193,6 +193,17 @@ fn serve_tls(pki: &Pki) -> std::net::SocketAddr {
     addr
 }
 
+/// A budget whose `Extensions` pool holds `bytes`.
+fn pool(bytes: usize) -> MemoryBudget {
+    let config = BudgetConfig::new(64 << 20);
+    let config = if bytes == 0 {
+        config
+    } else {
+        config.with_pool(Pool::Extensions, bytes).expect("fits")
+    };
+    MemoryBudget::new(&config)
+}
+
 fn policy(path: &std::path::Path, extra: &str) -> String {
     format!(
         r#"{{"plugins":[{{"id":"grpcecho","tier":"grpc","socket":"{}"{extra}}}]}}"#,
@@ -202,7 +213,7 @@ fn policy(path: &std::path::Path, extra: &str) -> String {
 
 /// The status route's answer after the node loads `policy_text`'s gRPC plugins.
 fn status(policy_text: &str) -> (serde_json::Value, Server) {
-    let loaded = load_grpc(&Policy::parse(policy_text).expect("policy"));
+    let loaded = load_grpc(&Policy::parse(policy_text).expect("policy"), &pool(1 << 20));
     let backend: Arc<dyn oss_ext::host::Backend> = Arc::new(oss_ext::host::NoBackend);
     let router = install(
         Router::new(),
@@ -232,7 +243,7 @@ fn a_plugin_on_a_socket_is_described_at_start_and_serves_calls() {
     let path = socket("ok");
     serve(&path);
     let text = policy(&path, r#","deadline_ms":2000"#);
-    let loaded = load_grpc(&Policy::parse(&text).expect("policy"));
+    let loaded = load_grpc(&Policy::parse(&text).expect("policy"), &pool(1 << 20));
     let plugin = loaded.get("grpcecho").expect("registered");
     assert_eq!(plugin.call("rest", b"hi", 64).expect("call"), b"hi");
     let (v, server) = status(&text);
@@ -271,7 +282,7 @@ fn a_plugin_over_mutual_tls_is_described_at_start_and_serves_calls() {
     let pki = Pki::new("ok");
     let addr = serve_tls(&pki);
     let text = tcp_policy(addr, &pki.tls_json("node.key"));
-    let loaded = load_grpc(&Policy::parse(&text).expect("policy"));
+    let loaded = load_grpc(&Policy::parse(&text).expect("policy"), &pool(1 << 20));
     let plugin = loaded.get("grpcecho").expect("registered");
     assert_eq!(plugin.call("rest", b"hi", 64).expect("call"), b"hi");
     let (v, server) = status(&text);
@@ -306,4 +317,53 @@ fn a_plugin_whose_tls_files_cannot_be_used_is_refused_and_says_why() {
             "{v}"
         );
     }
+}
+
+// docs/specs/plugin-system AC-16: with the Extensions pool at 0 no gRPC plugin loads, and the reason says so.
+#[test]
+fn with_the_extensions_pool_at_zero_no_grpc_plugin_loads() {
+    let path = socket("nopool");
+    serve(&path);
+    let loaded = load_grpc(
+        &Policy::parse(&policy(&path, "")).expect("policy"),
+        &pool(0),
+    );
+    let plugin = loaded.get("grpcecho").expect("registered");
+    let why = format!("{:?}", plugin.read_manifest().unwrap_err());
+    assert!(why.contains("the Extensions pool is 0"), "{why}");
+}
+
+// docs/specs/plugin-system AC-16: a gRPC plugin holds its connection's buffers for its life, and each
+// call holds its body and response ceiling while it runs; a call the pool cannot hold is 429.
+#[test]
+fn a_grpc_call_reserves_its_body_and_response_ceiling_and_a_full_pool_is_429() {
+    let path = socket("pool");
+    serve(&path);
+    let overhead = oss_ext_grpc::wire::RESPONSE_OVERHEAD;
+    let budget = pool(GRPC_CONNECTION_BYTES + 2 + 64 + overhead);
+    let text = policy(&path, r#","deadline_ms":2000"#);
+    let loaded = load_grpc(&Policy::parse(&text).expect("policy"), &budget);
+    assert_eq!(
+        budget.in_use(Pool::Extensions),
+        GRPC_CONNECTION_BYTES,
+        "the connection's buffers"
+    );
+    let plugin = loaded.get("grpcecho").expect("registered");
+    // Exactly what the pool has left: body 2, ceiling 64, the response overhead.
+    assert_eq!(plugin.call("rest", b"hi", 64).expect("fits exactly"), b"hi");
+    assert_eq!(
+        budget.in_use(Pool::Extensions),
+        GRPC_CONNECTION_BYTES,
+        "the call gave it back"
+    );
+    let e = plugin.call("rest", b"hi", 65).unwrap_err();
+    assert_eq!(e.http_status(), 429, "one byte more than the pool holds");
+    // A plugin the pool cannot give a connection's buffers is refused at load.
+    let small = pool(GRPC_CONNECTION_BYTES - 1);
+    let refused = load_grpc(&Policy::parse(&text).expect("policy"), &small);
+    let why = format!("{:?}", refused["grpcecho"].read_manifest().unwrap_err());
+    assert!(
+        why.contains("cannot hold the buffers of its connection"),
+        "{why}"
+    );
 }

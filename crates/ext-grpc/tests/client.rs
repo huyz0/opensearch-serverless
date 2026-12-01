@@ -113,7 +113,7 @@ fn a_dropped_connection_is_reopened_by_the_next_call_not_by_the_client() {
 fn describe_answers_the_manifest_bytes() {
     let server = TestServer::start(Behaviour::Answer);
     let client = GrpcClient::new(&server.path, DEADLINE);
-    assert_eq!(client.describe(), Ok(br#"{"id":"test"}"#.to_vec()));
+    assert_eq!(client.describe(), Ok(support::MANIFEST.to_vec()));
 }
 
 #[test]
@@ -124,8 +124,14 @@ fn a_loaded_plugin_is_a_grpc_tier_instance_with_its_described_manifest() {
     let server = TestServer::start(Behaviour::Answer);
     let plugin = GrpcPlugin::load(GrpcClient::new(&server.path, DEADLINE)).expect("loads");
     assert_eq!(plugin.tier(), Tier::Grpc);
-    assert_eq!(plugin.manifest(), br#"{"id":"test"}"#);
+    assert_eq!(plugin.manifest(), support::MANIFEST);
     assert_eq!(plugin.call("rest", b"in", 64), Ok(b"rest:in".to_vec()));
+    // A point the manifest does not declare is refused here, as the other
+    // tiers refuse it, and never reaches the process.
+    let before = server.connections.load(Ordering::SeqCst);
+    let e = plugin.call("ingest", b"in", 64).unwrap_err();
+    assert_eq!(e.kind(), oss_ext::FailureKind::Unsupported);
+    assert_eq!(server.connections.load(Ordering::SeqCst), before);
     // A load needs the plugin to answer.
     let absent = GrpcClient::new(socket_path("none"), DEADLINE);
     assert_eq!(GrpcPlugin::load(absent).unwrap_err().http_status(), 503);

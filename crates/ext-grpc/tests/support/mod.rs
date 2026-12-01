@@ -40,6 +40,10 @@ pub enum Behaviour {
     ExactBound,
 }
 
+/// The manifest the server describes itself with: one point, `rest`.
+pub const MANIFEST: &[u8] =
+    br#"{"plugin":{"id":"test","version":"1.0.0","api":"1.0"},"points":[{"name":"rest","version":1}]}"#;
+
 pub struct TestServer {
     pub path: PathBuf,
     pub connections: Arc<AtomicUsize>,
@@ -168,7 +172,7 @@ async fn handle(
 
 fn reply(path: &str, message: &[u8], status: u32) -> Vec<u8> {
     if path == DESCRIBE_PATH {
-        return encode_describe_response(br#"{"id":"test"}"#);
+        return encode_describe_response(MANIFEST);
     }
     assert_eq!(path, CALL_PATH);
     let r = parse_call_request(message, usize::MAX).expect("a well-formed request");

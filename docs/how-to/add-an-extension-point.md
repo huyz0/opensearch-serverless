@@ -18,4 +18,13 @@ A worked example is the `analyzer` point ([ADR 0053](../adr/0053-the-analyzer-ex
 4. A failed call answers by what a caller can do (429, 502, 400), not a generic 500.
 5. The soak, replay equality and measurements are recorded before the setting is turned on anywhere.
 
+## Points served by the plugin system
+
+A point a deployment's own plugin implements (`rest` and `lifecycle` today) is served through the plugin system of [ADR 0080](../adr/0080-one-plugin-system-three-tiers.md) instead ([spec](../specs/plugin-system/SPEC.md)). One point is one entry of the catalogue in `oss-ext` (name, version, determinism class, ceilings, the tiers allowed) and one codec of bytes in and bytes out; the same bytes reach a plugin linked into the node, a shared library through the C ABI, a WASM module, or a gRPC process through `Call`. To add a point:
+
+1. Add its catalogue entry and its codec with golden vectors in `oss-ext`, with the tiers allowed to serve it.
+2. Call it through the plugin's `Guard` (`oss_ext::native`), so the breaker, the bulkhead of 8 calls and 2 a tenant, the deadline and the `Extensions` pool reservation apply as for every point; never call a plugin directly.
+3. Map each failure to what a caller can do (429, 504, 503, 502, 400); 500 is left for a plugin that panicked.
+4. Add the point to the conformance suite so every tier it allows gives the same answer for the same bytes.
+
 **Checks:** `scripts/check-extension-pins.py` (no shipped configuration turns analyzer pins on) and `scripts/check-analyzer-sites.py` (a new file that builds a built-in analyzer is reviewed against pins).
