@@ -30,6 +30,9 @@ const RESULT_PARAMS: &[&str] = &[
     "timeout",
 ];
 
+/// What a tasks search takes: the timeouts.
+const TASK_PARAMS: &[&str] = &["master_timeout", "cluster_manager_timeout", "timeout"];
+
 /// What `_topAnomalies` takes besides the detector's own: whether to read a historical analysis.
 const TOP_PARAMS: &[&str] = &[
     "historical",
@@ -46,7 +49,7 @@ type Handler = fn(&AdService, &mut Request<'_>, &mut Response<'_>) -> Result<(),
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<AdService>) -> Result<Router, RouteError> {
-    let table: [(Method, &'static str, Handler); 20] = [
+    let table: [(Method, &'static str, Handler); 22] = [
         (Method::Post, "/detectors", AdService::create),
         (Method::Put, "/detectors/{id}", AdService::replace),
         (Method::Get, "/detectors/{id}", AdService::get),
@@ -71,6 +74,8 @@ pub fn routes(router: Router, service: &Arc<AdService>) -> Result<Router, RouteE
             "/detectors/{id}/_profile/{type}",
             AdService::profile,
         ),
+        (Method::Get, "/detectors/tasks/_search", AdService::tasks),
+        (Method::Post, "/detectors/tasks/_search", AdService::tasks),
         (
             Method::Get,
             "/detectors/results/_search",
@@ -103,6 +108,8 @@ pub fn routes(router: Router, service: &Arc<AdService>) -> Result<Router, RouteE
             let service = Arc::clone(service);
             let params = if tail.starts_with("/detectors/results/_search") {
                 RESULT_PARAMS
+            } else if tail.starts_with("/detectors/tasks/_search") {
+                TASK_PARAMS
             } else {
                 PARAMS
             };
