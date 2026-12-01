@@ -529,6 +529,7 @@ src/ip2geo/refresh.rs	new		one refresh of a datasource: manifest, download, unpa
 tests/ip2geo_refresh.rs	new		tests of a datasource refresh
 src/ip2geo/datasource.rs	new		the stored definition of an ip2geo datasource and the most a deployment holds
 tests/ip2geo_datasource.rs	new		tests of the datasource definitions
+src/plugins_grpc_setting.rs	new		the serverless.plugins.grpc.enabled setting, on by default
 src/ml_route/agent_run.rs	new		agents/{id}/_execute for flow agents and the bounds of a run (MlAgentRunner.run and step)
 src/ml_route/agent_tools.rs	new		the tools a flow agent runs: model, search, agent and scratch pad (MlAgentRunner.tool)
 src/ml_route/builders.rs	new		the settings an ML service is built with

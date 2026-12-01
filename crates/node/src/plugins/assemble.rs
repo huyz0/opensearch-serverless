@@ -180,11 +180,13 @@ pub(crate) fn install_configured(
 /// modules, read from the store, and its native libraries, read from the
 /// paths it names. Empty when the policy is empty or names none.
 #[cfg(feature = "writer")]
+#[cfg_attr(not(feature = "plugins-grpc"), allow(unused_variables))]
 pub(crate) fn configured_modules(
     policy_text: &str,
     store: &dyn oss_blob::BlobStore,
     base: &str,
     budget: &oss_mem::MemoryBudget,
+    grpc: bool,
 ) -> HashMap<String, Arc<dyn NativeInstance>> {
     #[allow(unused_mut)]
     let mut modules = wasm_modules(policy_text, store, base, budget);
@@ -193,19 +195,10 @@ pub(crate) fn configured_modules(
         modules.extend(super::native_load::load_libraries(&policy, &native_dir()));
     }
     #[cfg(feature = "plugins-grpc")]
-    if grpc_enabled()
-        && let Ok(policy) = Policy::parse(policy_text)
-    {
+    if grpc && let Ok(policy) = Policy::parse(policy_text) {
         modules.extend(super::grpc_load::load_grpc(&policy));
     }
     modules
-}
-
-/// Whether gRPC plugins are loaded: on unless `OSS_PLUGINS_GRPC` is `false`
-/// (the opt-out of the one tier that opens an outbound connection).
-#[cfg(feature = "plugins-grpc")]
-fn grpc_enabled() -> bool {
-    !std::env::var("OSS_PLUGINS_GRPC").is_ok_and(|v| v.eq_ignore_ascii_case("false"))
 }
 
 /// Where verified private copies of native libraries are written:

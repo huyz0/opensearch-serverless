@@ -23,6 +23,8 @@ pub struct Switches {
     pub observability: bool,
     /// `serverless.reports.enabled` (`OSS_REPORTS`): the report definition routes.
     pub reports: bool,
+    /// `serverless.plugins.grpc.enabled` (`OSS_PLUGINS_GRPC`): load the gRPC plugins the policy names.
+    pub grpc: bool,
 }
 
 /// Reads each switch.
@@ -39,5 +41,6 @@ pub(super) fn read(
         async_search: flag("OSS_ASYNC_SEARCH", "true")?,
         observability: flag("OSS_OBSERVABILITY", "true")?,
         reports: flag("OSS_REPORTS", "true")?,
+        grpc: flag("OSS_PLUGINS_GRPC", "true")?,
     })
 }
