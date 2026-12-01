@@ -123,6 +123,7 @@ mod ml_predict;
 mod ml_routes;
 mod ml_stats;
 mod ml_tools;
+mod ml_torch;
 mod ml_url;
 #[cfg(feature = "reader")]
 mod newest_ask;

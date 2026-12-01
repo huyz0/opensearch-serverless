@@ -514,3 +514,6 @@ src/ml_route/tools.rs	new		the agent tool list and one tool, fixed by the build 
 src/alerting_route/execute_docs.rs	new		a document-level monitor run: walk each shard above a sequence-number checkpoint, match stored queries, write findings
 src/boot/config/plugins/ad.rs	new		the anomaly detection checkpoint interval, skew and visibility lag read from the environment
 src/alerting_route/findings.rs	new		the findings search over what document monitors wrote
+src/ml_route/local_torch.rs	new		deploying and predicting a TorchScript sentence highlighter through a worker process
+src/ml_route/torch.rs	new		the model worker process: spawn, handshake, one pass at a time, timeout and kill
+src/ml_route/torch/tests.rs	new		unit tests of the worker over scripts that answer in canned frames

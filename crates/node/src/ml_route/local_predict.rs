@@ -46,6 +46,9 @@ impl MlService {
         body: &Map<String, Value>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
+        if let Loaded::Highlighter(m) = model {
+            return Self::predict_highlights(m, body, resp);
+        }
         let texts = texts_of(body)?;
         // ALLOC: the answer's text, one entry a text (at most 128).
         let mut results = Vec::with_capacity(texts.len());
@@ -91,6 +94,7 @@ impl MlService {
                     results.push(outputs.join(","));
                 }
             }
+            Loaded::Highlighter(_) => {}
             Loaded::Similarity(m) => {
                 let query = body
                     .get("query_text")

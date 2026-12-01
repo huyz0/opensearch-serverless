@@ -222,9 +222,21 @@ pub(crate) fn mount(
         .with_trusted(trusted)
         .with_trusted_url(trusted_url)
         .with_node_id(&config.node_id)
-        .with_local(super::Local::new(
-            budget,
-            std::env::var_os("OSS_ML_ONNX_RUNTIME_PATH").map(std::path::PathBuf::from),
-        ));
+        .with_local(local_of(budget));
     routes(router, &Arc::new(ml)).map_err(crate::assemble::AssembleError::Route)
+}
+
+/// The node's local-model budget: the ONNX runtime from `OSS_ML_ONNX_RUNTIME_PATH`, and
+/// the TorchScript worker from `OSS_ML_TORCH_WORKER` with libtorch's directory in
+/// `OSS_ML_LIBTORCH_PATH`.
+fn local_of(budget: &oss_mem::MemoryBudget) -> super::Local {
+    let path = |name: &str| std::env::var_os(name).map(std::path::PathBuf::from);
+    let local = super::Local::new(budget, path("OSS_ML_ONNX_RUNTIME_PATH"));
+    match path("OSS_ML_TORCH_WORKER") {
+        Some(worker) => local.with_torch(super::Torch {
+            worker,
+            libtorch: path("OSS_ML_LIBTORCH_PATH"),
+        }),
+        None => local,
+    }
 }

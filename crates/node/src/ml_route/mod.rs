@@ -13,6 +13,7 @@ mod claims;
 mod connectors;
 mod local;
 mod local_predict;
+mod local_torch;
 mod models;
 mod outbound;
 mod predict;
@@ -21,6 +22,7 @@ mod search;
 mod stats;
 mod tasks;
 mod tools;
+mod torch;
 mod url_register;
 
 use std::sync::Arc;
@@ -33,7 +35,7 @@ use oss_rest::{JSON, Request, Response, RestError};
 use serde_json::{Map, Value, json};
 
 use crate::route_util::{read_body, refuse};
-pub use local::Local;
+pub use local::{Local, Torch};
 pub use outbound::{Limits, Outbound, Policy};
 pub(crate) use routes::mount;
 pub use routes::routes;
