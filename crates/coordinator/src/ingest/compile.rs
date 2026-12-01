@@ -192,6 +192,45 @@ fn processor(item: &Json, depth: usize) -> Result<Processor, String> {
                 to,
             }
         }
+        "ip2geo" => {
+            allow(
+                kind,
+                config,
+                &[
+                    "field",
+                    "target_field",
+                    "datasource",
+                    "properties",
+                    "ignore_missing",
+                ],
+            )?;
+            let properties = match config.get("properties") {
+                None => None,
+                Some(Json::Arr(items)) => Some(
+                    items
+                        .iter()
+                        .map(|i| match i {
+                            // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                            Json::Str(s) => Ok(s.clone()),
+                            // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                            _ => Err("[properties] must be an array of strings".to_owned()),
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+                // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                Some(_) => return Err("[properties] must be an array of strings".to_owned()),
+            };
+            Step::Ip2Geo {
+                // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                field: required(kind, config, "field")?.to_owned(),
+                // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                target: text(config, "target_field").unwrap_or("ip2geo").to_owned(),
+                // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
+                datasource: required(kind, config, "datasource")?.to_owned(),
+                properties,
+                ignore_missing: flag(config, "ignore_missing", false)?,
+            }
+        }
         "script" if oss_reader::painless_switch::native_compile() => {
             allow(kind, config, &["source", "lang", "params"])?;
             if !matches!(text(config, "lang"), None | Some("painless")) {

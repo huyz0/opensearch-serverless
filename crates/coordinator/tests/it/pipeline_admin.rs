@@ -12,6 +12,7 @@ fn a_pipeline_of_supported_processors_is_accepted() {
     let configs = [
         ("append", r#"{"field":"a","value":1}"#),
         ("convert", r#"{"field":"a","type":"integer"}"#),
+        ("ip2geo", r#"{"field":"a","datasource":"geo"}"#),
         ("lowercase", r#"{"field":"a"}"#),
         ("remove", r#"{"field":"a"}"#),
         ("rename", r#"{"field":"a","target_field":"b"}"#),
