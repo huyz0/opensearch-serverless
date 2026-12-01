@@ -142,9 +142,12 @@ fn judge(
     let tier = match entry.tier {
         PolicyTier::Native => Tier::Native,
         PolicyTier::Wasm => Tier::Wasm,
-        PolicyTier::Grpc => return refuse("this tier is not available in this build"),
+        PolicyTier::Grpc => Tier::Grpc,
     };
     let Some(instance) = linked.get(&entry.name) else {
+        if tier == Tier::Grpc {
+            return refuse("this tier is not available in this build");
+        }
         return refuse(format!("no plugin is registered as `{}`", entry.name));
     };
     if instance.tier() != tier {

@@ -364,6 +364,7 @@ pub fn assemble(
         ));
         let router =
             crate::geojson_upload::routes(router, uploads).map_err(AssembleError::Route)?;
+        let router = crate::ip2geo_route::mount(router, &store, &config.base)?;
         let router = index_route::routes(router, indices).map_err(AssembleError::Route)?;
         let router = index_delete::routes(router, deletes).map_err(AssembleError::Route)?;
         let tasks = Arc::new(crate::by_query::Tasks::new(

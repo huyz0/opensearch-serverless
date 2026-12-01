@@ -147,6 +147,38 @@ fn a_policy_that_is_not_exactly_that_is_refused() {
     ] {
         assert!(Policy::parse(&bad).is_err(), "{bad}");
     }
+    // A gRPC plugin is a Unix socket and a deadline, and nothing else names a socket.
+    let g = Policy::parse(
+        r#"{"plugins":[{"id":"a","tier":"grpc","socket":"/run/a.sock","deadline_ms":250}]}"#,
+    )
+    .expect("a grpc entry names its socket and its deadline");
+    assert_eq!(g.entries()[0].socket.as_deref(), Some("/run/a.sock"));
+    assert_eq!(g.entries()[0].deadline_ms, Some(250));
+    let bare =
+        Policy::parse(r#"{"plugins":[{"id":"a","tier":"grpc","socket":"/s"}]}"#).expect("ok");
+    assert_eq!(bare.entries()[0].deadline_ms, None);
+    for bad in [
+        r#"{"plugins":[{"id":"a","tier":"native","socket":"/s"}]}"#.to_owned(),
+        r#"{"plugins":[{"id":"a","tier":"wasm","socket":"/s"}]}"#.to_owned(),
+        r#"{"plugins":[{"id":"a","tier":"grpc","socket":""}]}"#.to_owned(),
+        r#"{"plugins":[{"id":"a","tier":"grpc","socket":3}]}"#.to_owned(),
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"grpc","socket":"{}"}}]}}"#,
+            "a".repeat(1025)
+        ),
+        r#"{"plugins":[{"id":"a","tier":"grpc","socket":"/s","deadline_ms":0}]}"#.to_owned(),
+        r#"{"plugins":[{"id":"a","tier":"grpc","socket":"/s","deadline_ms":60001}]}"#.to_owned(),
+        r#"{"plugins":[{"id":"a","tier":"grpc","socket":"/s","deadline_ms":"5"}]}"#.to_owned(),
+        r#"{"plugins":[{"id":"a","tier":"native","deadline_ms":100}]}"#.to_owned(),
+    ] {
+        assert!(Policy::parse(&bad).is_err(), "{bad}");
+    }
+    for ok in [1, 60_000] {
+        let text = format!(
+            r#"{{"plugins":[{{"id":"a","tier":"grpc","socket":"/s","deadline_ms":{ok}}}]}}"#
+        );
+        assert!(Policy::parse(&text).is_ok(), "{ok}");
+    }
     // A library is trusted by a signature instead of a hash: a key and its
     // signature together, and not both ways at once.
     let key = "cd".repeat(32);
