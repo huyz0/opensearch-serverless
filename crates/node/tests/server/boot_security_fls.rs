@@ -228,3 +228,22 @@ fn a_hostile_wildcard_is_refused_quickly() {
     assert_ne!(r.0, 500, "{}", &r.1[..r.1.len().min(200)]);
     assert!(took < slack, "{took:?} against a baseline of {baseline:?}");
 }
+
+// docs/specs/security-complete AC-44
+#[test]
+fn inner_hits_and_top_hits_are_refused_while_a_field_is_hidden() {
+    let dir = TempDir::new("boot-fls-inner");
+    let n = node_with(&dir, HIDE_SECRET);
+    for body in [
+        r#"{"aggs":{"a":{"top_hits":{}}}}"#,
+        r#"{"query":{"nested":{"path":"x","query":{"match_all":{}},"inner_hits":{}}}}"#,
+        r#"{"collapse":{"field":"owner"}}"#,
+        r#"{"explain":true}"#,
+        r#"{"suggest":{"s":{"text":"a"}}}"#,
+        r#"{"rescore":{"query":{"rescore_query":{"match_all":{}}}}}"#,
+        r#"{"pit":{"id":"x"}}"#,
+    ] {
+        let r = search(&n, body);
+        assert_eq!(r.0, 403, "{body}: {r:?}");
+    }
+}
