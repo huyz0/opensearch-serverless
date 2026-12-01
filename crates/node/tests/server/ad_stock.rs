@@ -30,7 +30,7 @@ const CREATES: &[usize] = &[0, 1, 2];
 
 /// The steps replayed after them.
 fn replayed(i: usize) -> bool {
-    matches!(i, 71 | 99 | 100 | 102 | 103 | 105..=111 | 113..=119)
+    matches!(i, 52..=55 | 71 | 99 | 100 | 102 | 103 | 105..=111 | 113..=119)
 }
 
 fn fixture() -> Value {
