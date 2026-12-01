@@ -300,11 +300,8 @@ impl RouteAuthorizer {
     }
 
     fn record(&self, req: &Authorization<'_>, denial: Option<&Denial>) {
-        use crate::security_setting::Category;
-        let category = if denial.is_some() {
-            Category::MissingPrivileges
-        } else {
-            Category::GrantedPrivileges
+        let Some(category) = decision_category(denial.map(|d| d.status)) else {
+            return;
         };
         let Some(audit) = self.audit.as_ref().filter(|a| a.enabled(category)) else {
             return;
@@ -318,6 +315,18 @@ impl RouteAuthorizer {
             pattern: Some(req.pattern()),
             status: denial.map(|d| d.status),
         });
+    }
+}
+
+/// The audit category of a decision: granted when none refused it,
+/// missing privileges for a 403, and none for an outage (a 5xx is not a
+/// privilege decision).
+fn decision_category(refusal: Option<u16>) -> Option<crate::security_setting::Category> {
+    use crate::security_setting::Category;
+    match refusal {
+        None => Some(Category::GrantedPrivileges),
+        Some(403) => Some(Category::MissingPrivileges),
+        Some(_) => None,
     }
 }
 

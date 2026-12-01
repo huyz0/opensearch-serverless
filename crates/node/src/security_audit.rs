@@ -14,6 +14,9 @@ use crate::security_setting::{AuditSettings, Category};
 /// The longest a line is; a longer one has its path and user cut.
 const FIELD_BYTES: usize = 256;
 
+/// The most bytes of token roles a line carries, past which the list is cut.
+const ROLES_BYTES: usize = 1024;
+
 /// What the queue holds.
 type Line = String;
 
@@ -21,7 +24,7 @@ type Line = String;
 pub struct Audit {
     settings: AuditSettings,
     queue: Option<SyncSender<Line>>,
-    dropped: AtomicU64,
+    dropped: Arc<AtomicU64>,
     written: Arc<AtomicU64>,
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
 }
@@ -83,6 +86,7 @@ impl Audit {
         clock: Box<dyn Fn() -> u64 + Send + Sync>,
     ) -> Result<Arc<Self>, String> {
         let written = Arc::new(AtomicU64::new(0));
+        let dropped = Arc::new(AtomicU64::new(0));
         let queue = if settings.any() {
             let mut out: Box<dyn Write + Send> = match (sink, &settings.file) {
                 (Some(sink), _) => sink,
@@ -95,15 +99,18 @@ impl Audit {
                 ),
                 (None, None) => Box::new(std::io::stderr()),
             };
-            // ALLOC: the queue holds at most `settings.queue` lines of at most a few hundred bytes each.
+            // ALLOC: the queue holds at most `settings.queue` lines of at most about 2 KiB each (fields cut at 256 bytes, roles at 1 KiB).
             let (tx, rx) = sync_channel::<Line>(settings.queue);
-            let count = Arc::clone(&written);
+            let (count, lost) = (Arc::clone(&written), Arc::clone(&dropped));
             std::thread::Builder::new()
                 .name("security-audit".to_owned())
                 .spawn(move || {
                     while let Ok(line) = rx.recv() {
                         if out.write_all(line.as_bytes()).is_ok() && out.flush().is_ok() {
                             count.fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            // A line the sink refused is lost, and counted as dropped.
+                            lost.fetch_add(1, Ordering::Relaxed);
                         }
                     }
                 })
@@ -115,7 +122,7 @@ impl Audit {
         Ok(Arc::new(Self {
             settings,
             queue,
-            dropped: AtomicU64::new(0),
+            dropped,
             written,
             clock,
         }))
@@ -155,7 +162,12 @@ impl Audit {
         quoted(&mut line, event.user.unwrap_or(""));
         if let Some(roles) = event.roles {
             line.push_str(",\"audit_trace_roles\":[");
-            for (i, role) in roles.iter().take(32).enumerate() {
+            let start = line.len();
+            for (i, role) in roles.iter().enumerate() {
+                // The roles a token carries are the holder's: the list is cut at a byte bound.
+                if line.len().saturating_sub(start) > ROLES_BYTES {
+                    break;
+                }
                 if i > 0 {
                     line.push(',');
                 }

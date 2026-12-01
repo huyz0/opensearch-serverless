@@ -35,3 +35,14 @@ fn every_repository_and_snapshot_route_needs_all_access() {
         }
     }
 }
+
+#[test]
+fn an_outage_is_not_audited_as_a_privilege_decision() {
+    use crate::security_setting::Category;
+    assert_eq!(decision_category(None), Some(Category::GrantedPrivileges));
+    assert_eq!(
+        decision_category(Some(403)),
+        Some(Category::MissingPrivileges)
+    );
+    assert_eq!(decision_category(Some(503)), None);
+}

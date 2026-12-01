@@ -150,3 +150,43 @@ fn long_and_control_text_is_cut_and_escaped() {
     assert!(text.len() < 1024, "{}", text.len());
     assert!(text.is_char_boundary(text.len()));
 }
+
+#[test]
+fn a_tokens_roles_are_cut_at_a_byte_bound() {
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let audit = Audit::start(
+        settings(&[]),
+        Some(Box::new(Shared(Arc::clone(&buf)))),
+        Box::new(|| 0),
+    )
+    .unwrap();
+    let roles: Vec<String> = (0..500)
+        .map(|i| format!("{i}{}", "r".repeat(200)))
+        .collect();
+    let mut e = event(Category::FailedLogin);
+    e.roles = Some(&roles);
+    audit.record(&e);
+    let text = wait_for(&buf, 1);
+    assert!(text.len() < 2048, "{}", text.len());
+    assert!(text.contains("\"audit_trace_roles\":[\"0r"), "{text}");
+}
+
+#[test]
+fn a_sink_that_refuses_a_line_counts_it_as_dropped() {
+    struct Refuses;
+    impl Write for Refuses {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("disk full"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let audit = Audit::start(settings(&[]), Some(Box::new(Refuses)), Box::new(|| 0)).unwrap();
+    audit.record(&event(Category::FailedLogin));
+    let until = Instant::now().checked_add(Duration::from_secs(5)).unwrap();
+    while audit.dropped() == 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(audit.dropped(), 1);
+}

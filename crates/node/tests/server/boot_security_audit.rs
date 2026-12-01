@@ -73,6 +73,16 @@ fn a_refused_login_is_audited_without_secrets() {
     assert!(got[0].contains("/_cluster/health"), "{got:?}");
     assert!(!got[0].contains("wrong-Password1"), "{got:?}");
     assert!(!got[0].contains("Authorization"), "{got:?}");
+    // A request with no credentials is a failed login too.
+    let r = support::request_as(n.addr(), "GET", "/_cluster/health", None, None);
+    assert_eq!(r.status, 401);
+    let got = lines(&log, 2);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(got[1].contains("FAILED_LOGIN"), "{got:?}");
+    assert!(
+        got[1].contains("\"audit_request_effective_user\":\"\""),
+        "{got:?}"
+    );
 }
 
 // docs/specs/security-complete AC-48
@@ -148,6 +158,14 @@ fn audit_config_is_readable_by_administrators_only() {
         let r = send(&n, ADMIN, method, &format!("{API}{path}"), Some("{}"));
         assert_eq!(r.0, 403, "{method} {path}: {r:?}");
         assert!(r.1.contains("Access denied"), "{r:?}");
+        let other = send(
+            &n,
+            "u:Zz9!longEnough",
+            method,
+            &format!("{API}{path}"),
+            Some("{}"),
+        );
+        assert_eq!(other.0, 403, "{method} {path}: {other:?}");
     }
 }
 
