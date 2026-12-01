@@ -67,6 +67,10 @@ pub(crate) struct Rig {
 }
 
 pub(crate) fn rig() -> Rig {
+    rig_with(Arc::new(Source))
+}
+
+pub(crate) fn rig_with(search: Arc<dyn WindowSearch>) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let descriptors =
@@ -74,7 +78,7 @@ pub(crate) fn rig() -> Rig {
     let service = Arc::new(
         AlertingService::new(&blobs, "")
             .with_descriptors(descriptors(), 1 << 16)
-            .with_search(Arc::new(Source)),
+            .with_search(search),
     );
     let clock: PitClock = Arc::new(|| 1_234_567);
     let indices = Arc::new(IndexService::new(descriptors(), clock, 1 << 16));

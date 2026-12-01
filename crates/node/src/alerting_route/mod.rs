@@ -12,6 +12,7 @@ mod alert_routes;
 mod execute;
 mod execute_bucket;
 mod execute_docs;
+mod findings;
 mod misc;
 mod monitor;
 mod notify;
