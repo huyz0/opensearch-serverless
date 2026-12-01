@@ -12,6 +12,8 @@ mod cidr;
 mod csv;
 mod index;
 mod load;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+mod refresh;
 mod schema;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod source;
@@ -23,6 +25,8 @@ mod unpack;
 pub use builder::TableBuilder;
 pub use index::{Index, Span};
 pub use load::{LoadError, Loaded, build, scan};
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+pub use refresh::{RefreshError, Refreshed, Refresher};
 pub use schema::Schema;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use source::{Manifest, SourceError, Verified, download, fetch_manifest};
