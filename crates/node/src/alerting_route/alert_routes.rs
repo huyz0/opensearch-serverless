@@ -109,7 +109,7 @@ impl AlertingService {
                 (Vec::new(), false)
             };
             sends = due;
-            Ok((moved.is_some() || stamped).then(|| alert::write(next)))
+            Ok((moved.is_some() || stamped).then(|| alert::write(current, next)))
         })
         .map(|_| ())
         .map_err(|e| failed(&e))?;
@@ -145,7 +145,7 @@ impl AlertingService {
             for (send, why) in &bad {
                 any |= notify::failed(&mut alerts, send, why, now);
             }
-            Ok(any.then(|| alert::write(alerts)))
+            Ok(any.then(|| alert::write(current, alerts)))
         })
         .map(|_| ())
         .map_err(|e| failed(&e))
@@ -237,7 +237,9 @@ impl AlertingService {
                 let alerts = alert::parse(current)
                     .map_err(|_| MetaError::InvalidArgument("a stored alert set is unreadable"))?;
                 let done = alert::acknowledge(&alerts, &ids, now);
-                let write = done.changed.then(|| alert::write(done.alerts.clone()));
+                let write = done
+                    .changed
+                    .then(|| alert::write(current, done.alerts.clone()));
                 result = Some(done);
                 Ok(write)
             })

@@ -76,7 +76,8 @@ fn an_execute_evaluates_each_trigger_and_stores_nothing() {
     );
     let mut doc = monitor("d", false);
     doc["monitor_type"] = json!("doc_level_monitor");
-    assert_eq!(run(format!("{BASE}/_execute"), Some(&doc)).0, 501);
+    // no search is wired in this fixture, so a document monitor cannot run
+    assert_eq!(run(format!("{BASE}/_execute"), Some(&doc)).0, 503);
     oss_reader::painless_switch::set_native_compile(false);
     let (_, off) = run(format!("{BASE}/{id}/_execute"), None);
     let t = off["trigger_results"]

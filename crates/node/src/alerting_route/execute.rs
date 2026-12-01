@@ -304,7 +304,15 @@ impl AlertingService {
                 (stored, Some((id, entry.version)))
             }
         };
-        let answer = self.run_monitor(&monitor, end, dryrun)?;
+        let tenant = req
+            .header("securitytenant")
+            .unwrap_or(super::DEFAULT_TENANT);
+        let answer = if monitor["monitor_type"] == "doc_level_monitor" {
+            let id = stored.as_ref().map(|(id, _)| id.as_str());
+            self.run_doc_monitor((tenant, id), &monitor, end, dryrun)?
+        } else {
+            self.run_monitor(&monitor, end, dryrun)?
+        };
         if let (false, Some((id, version))) = (dryrun, &stored) {
             let tenant = req
                 .header("securitytenant")

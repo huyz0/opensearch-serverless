@@ -21,14 +21,27 @@ const EVERY: Duration = Duration::from_secs(5);
 /// minute at most.
 const REFRESH_MS: i64 = 60_000;
 
+/// The room to read one index descriptor into.
+const DESCRIPTOR_BUFFER: usize = 1 << 16;
+
 /// Starts the loop; `None` when it cannot start.
 pub(super) fn run_monitors(
     boot: &super::NodeConfig,
     assembled: &Assembled,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
 ) -> Option<Renewal> {
+    let descriptors = oss_meta::DescriptorStore::new(
+        Arc::clone(store),
+        &boot.base,
+        oss_meta::DeleteMode::Tombstone,
+    )
+    .ok()?;
     let mut service = AlertingService::new(store, &boot.base)
+        .with_descriptors(descriptors, DESCRIPTOR_BUFFER)
         .with_search(Arc::clone(&assembled.search) as _)
+        .with_matches(Arc::new(crate::shard_matches::SearchMatches::new(
+            Arc::clone(&assembled.search),
+        )))
         .with_history(Arc::clone(&assembled.bulk) as _);
     if let Some(notifier) = &assembled.notifier {
         service = service.with_sender(Arc::clone(notifier) as _);

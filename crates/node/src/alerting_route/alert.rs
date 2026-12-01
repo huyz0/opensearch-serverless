@@ -3,6 +3,8 @@
 //! its condition failed), a trigger that clears completes it, an acknowledge
 //! moves ACTIVE to ACKNOWLEDGED.
 
+use std::collections::BTreeMap;
+
 use oss_meta::new_id;
 use serde_json::{Value, json};
 
@@ -42,9 +44,32 @@ pub(super) fn parse(set: &[u8]) -> Result<Vec<Value>, String> {
     }
 }
 
-/// The set's stored form.
-pub(super) fn write(alerts: Vec<Value>) -> Vec<u8> {
-    json!({"alerts": alerts}).to_string().into_bytes()
+/// The highest `_seq_no` a document-level monitor has matched, by
+/// `index/shard`, as the set holds it.
+pub(super) fn checkpoint(set: &[u8]) -> BTreeMap<String, i64> {
+    serde_json::from_slice::<Value>(set)
+        .ok()
+        .and_then(|doc| doc["checkpoint"].as_object().cloned())
+        .map(|m| {
+            m.into_iter()
+                .filter_map(|(k, v)| v.as_i64().map(|n| (k, n)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The set's stored form, keeping the checkpoint `current` holds.
+pub(super) fn write(current: &[u8], alerts: Vec<Value>) -> Vec<u8> {
+    write_with(alerts, &checkpoint(current))
+}
+
+/// The set's stored form with `checkpoint`.
+pub(super) fn write_with(alerts: Vec<Value>, checkpoint: &BTreeMap<String, i64>) -> Vec<u8> {
+    let mut doc = json!({"alerts": alerts});
+    if !checkpoint.is_empty() {
+        doc["checkpoint"] = json!(checkpoint);
+    }
+    doc.to_string().into_bytes()
 }
 
 fn opened(subject: &Subject<'_>, t: &Outcome<'_>, now: i64, execution: &str) -> Value {
