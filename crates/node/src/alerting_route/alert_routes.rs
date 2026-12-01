@@ -21,11 +21,11 @@ const HISTORY_INDEX: &str = ".opendistro-alerting-alert-history-write";
 /// The most alerts one answer holds.
 const MAX_PAGE: usize = 10_000;
 
-fn param(req: &Request<'_>, name: &str) -> Option<String> {
+pub(super) fn param(req: &Request<'_>, name: &str) -> Option<String> {
     req.param(name).map(std::borrow::Cow::into_owned)
 }
 
-fn number(req: &Request<'_>, name: &str, default: usize) -> Result<usize, RestError> {
+pub(super) fn number(req: &Request<'_>, name: &str, default: usize) -> Result<usize, RestError> {
     param(req, name).map_or(Ok(default), |v| {
         v.parse::<usize>()
             .map_err(|_| bad(format!("[{name}] must be a non-negative integer")))

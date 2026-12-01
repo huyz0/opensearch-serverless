@@ -111,6 +111,7 @@ pub(super) fn due(
             .filter_map(|t| {
                 t.get("query_level_trigger")
                     .or_else(|| t.get("bucket_level_trigger"))
+                    .or_else(|| t.get("document_level_trigger"))
             })
             .find(|t| t["id"] == alert["trigger_id"]);
         let Some(trigger) = trigger else { continue };
@@ -125,8 +126,13 @@ pub(super) fn due(
                     .find(|e| e["action_id"] == action_id)
                     .and_then(|e| e["last_execution_time"].as_i64())
             });
-            let held = throttle_ms(action)
-                .is_some_and(|window| last.is_some_and(|at| now.saturating_sub(at) < window));
+            // A document's alert acts once, when it opens.
+            let for_document = alert["related_doc_ids"]
+                .as_array()
+                .is_some_and(|ids| !ids.is_empty());
+            let held = (for_document && last.is_some())
+                || throttle_ms(action)
+                    .is_some_and(|window| last.is_some_and(|at| now.saturating_sub(at) < window));
             if held {
                 continue;
             }

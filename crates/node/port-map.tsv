@@ -514,3 +514,4 @@ src/ml_route/tools.rs	new		the agent tool list and one tool, fixed by the build 
 src/alerting_route/execute_docs.rs	new		a document-level monitor run: walk each shard above a sequence-number checkpoint, match stored queries, write findings
 src/boot/config/plugins/ad.rs	new		the anomaly detection checkpoint interval, skew and visibility lag read from the environment
 src/ip2geo/store.rs	new		the ip2geo tables as objects: chunked records, family indexes and a version register
+src/alerting_route/findings.rs	new		the findings search over what document monitors wrote

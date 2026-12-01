@@ -1,7 +1,6 @@
 //! The routes whose state the node does not hold yet: the legacy
 //! destinations (the plugin migrated them to notification channels, so a
-//! store answers none), the email account and group searches, the findings
-//! search (a document-level monitor writes findings) and the plugin's stats.
+//! store answers none), the email account and group searches, the plugin's stats.
 
 use oss_rest::{JSON, Request, Response, RestError};
 use serde_json::{Value, json};
@@ -43,16 +42,6 @@ impl AlertingService {
                 "hits": {"total": {"value": 0, "relation": "eq"}, "max_score": null, "hits": []},
             }),
         )
-    }
-
-    /// `GET /findings/_search`: no document-level monitor runs yet, so none
-    /// has written a finding.
-    pub(crate) fn findings(
-        &self,
-        _req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
-        send(resp, &json!({"total_findings": 0, "findings": []}))
     }
 
     /// `GET /stats`: this node, scheduling nothing it has not claimed.
