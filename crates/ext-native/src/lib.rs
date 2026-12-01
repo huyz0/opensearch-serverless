@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 pub mod bridge;
+pub mod guard;
 pub mod hostfns;
 pub mod library;
 pub mod private;

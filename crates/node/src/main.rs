@@ -32,7 +32,12 @@ fn main() -> std::process::ExitCode {
         eprintln!("opensearch-serverless node: {why}");
         return std::process::ExitCode::FAILURE;
     }
-    let report = match oss_node::boot::retire_within(node, config.retire_timeout_millis) {
+    let retired = oss_node::boot::retire_within(node, config.retire_timeout_millis);
+    // A stop we were asked for is not a crash: the native plugins active in
+    // this run are not counted against them at the next start.
+    #[cfg(feature = "plugins-native")]
+    oss_node::plugins::release_crash_markers();
+    let report = match retired {
         oss_node::boot::Retired::Done(report) => report,
         oss_node::boot::Retired::Overran => {
             eprintln!(

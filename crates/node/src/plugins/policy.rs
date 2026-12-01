@@ -5,7 +5,9 @@
 use oss_ext::Capability;
 use serde_json::Value;
 
-pub use super::policy_grpc::{GrpcKeys, TlsPaths};
+pub use super::policy_grpc::GrpcKeys;
+#[cfg(any(test, feature = "plugins-grpc"))]
+pub use super::policy_grpc::TlsPaths;
 
 /// The most bytes a policy may be.
 pub const MAX_POLICY_BYTES: usize = 256 * 1024;

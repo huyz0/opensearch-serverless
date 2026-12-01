@@ -5,3 +5,4 @@ src/private.rs	new		the private verified copy that is loaded
 src/bridge.rs	new		how a library call reaches the host it was given: a scoped thread and a channel
 src/hostfns.rs	new		the functions of the host table a library calls, every pointer and length checked
 src/library.rs	new		a loaded library: its exports, its manifest and one serialised call
+src/guard.rs	new		the crash-loop guard: a marker per active plugin, refused after two unclean exits in a row

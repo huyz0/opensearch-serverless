@@ -196,3 +196,49 @@ fn a_library_call_past_the_policys_deadline_marks_it_stuck() {
             .contains("stuck")
     );
 }
+
+// docs/specs/plugin-system AC-30: a library active at two unclean exits in a
+// row under the same entry is refused as crashed twice; the node serves the
+// rest, a changed entry clears it, and a clean shutdown leaves no marker.
+#[test]
+fn a_library_active_at_two_unclean_exits_is_refused_as_crashed_twice() {
+    use oss_ext_native::guard::CrashGuard;
+    use oss_node::plugins::load_guarded;
+    let path = fixture();
+    let hash = hash_of(&path);
+    let dir = scratch("crash");
+    let guard = CrashGuard::new(dir.join("guard"));
+    let policy = Policy::parse(&entry("echolib", &path, &hash)).expect("policy");
+    let markers = || {
+        std::fs::read_dir(guard.dir()).map_or(0, |d| {
+            d.flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "active"))
+                .count()
+        })
+    };
+    // A run that loads it but never calls it leaves nothing to count.
+    drop(load_guarded(&policy, &dir, &guard));
+    assert_eq!(markers(), 0, "not called: not active");
+    // Two runs that call it and die without a clean shutdown.
+    for _ in 0..2 {
+        let linked = load_guarded(&policy, &dir, &guard);
+        let plugin = linked.get("echolib").expect("registered");
+        assert_eq!(plugin.call("rest", b"echo:hi", 64).expect("call"), b"hi");
+        assert_eq!(markers(), 1, "the first call marks it active");
+    }
+    let linked = load_guarded(&policy, &dir, &guard);
+    let e = linked["echolib"].read_manifest().unwrap_err();
+    assert!(format!("{e:?}").contains("crashed twice"), "{e:?}");
+    assert_eq!(markers(), 0, "a refused library is not marked");
+    // A changed entry (here its deadline) clears the refusal.
+    let changed = Policy::parse(&format!(
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","deadline_ms":2000}}]}}"#,
+        path.display()
+    ))
+    .expect("policy");
+    let linked = load_guarded(&changed, &dir, &guard);
+    assert!(linked["echolib"].call("rest", b"echo:x", 64).is_ok());
+    assert_eq!(markers(), 1);
+    assert_eq!(guard.release(), 1, "a clean shutdown removes the marker");
+    assert_eq!(markers(), 0);
+}

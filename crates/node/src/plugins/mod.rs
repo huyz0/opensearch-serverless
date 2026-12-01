@@ -37,6 +37,8 @@ mod wasm;
 #[cfg(feature = "extensions")]
 mod wasm_load;
 
+#[cfg(feature = "plugins-native")]
+pub use assemble::release_crash_markers;
 #[cfg(feature = "writer")]
 pub(crate) use assemble::{HostSinks, configured_modules, install_configured};
 pub use assemble::{InstallError, STATUS_PATH, install};
@@ -47,7 +49,7 @@ pub use events::{Counts, Dispatcher, QUEUE};
 pub use grpc_load::{GRPC_CONNECTION_BYTES, load_grpc};
 pub use jobs::PluginJobs;
 #[cfg(feature = "plugins-native")]
-pub use native_load::load_libraries;
+pub use native_load::{load_guarded, load_libraries};
 pub use policy::{Entry, Policy, PolicyError, PolicyTier};
 pub use registry::{Plugin, Registry, State, Taken};
 pub use routes::mount;
