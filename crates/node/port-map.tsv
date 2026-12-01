@@ -518,4 +518,6 @@ src/alerting_route/findings.rs	new		the findings search over what document monit
 src/ml_route/local_torch.rs	new		deploying and predicting a TorchScript sentence highlighter through a worker process
 src/ml_route/torch.rs	new		the model worker process: spawn, handshake, one pass at a time, timeout and kill
 src/ml_route/torch/tests.rs	new		unit tests of the worker over scripts that answer in canned frames
+src/ip2geo/source.rs	new		the manifest and the verified download of a datasource file through the outbound client
 src/ad_route/tasks_route.rs	new		POST|GET /detectors/tasks/_search: a search of the task index through the node search, empty when nothing wrote it (steps 52 to 55 of ad-results.json; step 56 needs the reader to parse the query against an existing index)
+src/alerting_route/bucket_path.rs	new		the value a bucket trigger buckets_path names in a bucket, and its gap_policy
