@@ -192,7 +192,20 @@ pub(crate) fn configured_modules(
     if let Ok(policy) = Policy::parse(policy_text) {
         modules.extend(super::native_load::load_libraries(&policy, &native_dir()));
     }
+    #[cfg(feature = "plugins-grpc")]
+    if grpc_enabled()
+        && let Ok(policy) = Policy::parse(policy_text)
+    {
+        modules.extend(super::grpc_load::load_grpc(&policy));
+    }
     modules
+}
+
+/// Whether gRPC plugins are loaded: on unless `OSS_PLUGINS_GRPC` is `false`
+/// (the opt-out of the one tier that opens an outbound connection).
+#[cfg(feature = "plugins-grpc")]
+fn grpc_enabled() -> bool {
+    !std::env::var("OSS_PLUGINS_GRPC").is_ok_and(|v| v.eq_ignore_ascii_case("false"))
 }
 
 /// Where verified private copies of native libraries are written:

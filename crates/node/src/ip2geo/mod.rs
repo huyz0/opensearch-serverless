@@ -10,6 +10,8 @@
 mod builder;
 mod cidr;
 mod csv;
+#[cfg(feature = "coordinator")]
+mod datasource;
 mod index;
 mod load;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
@@ -23,6 +25,8 @@ mod store;
 mod unpack;
 
 pub use builder::TableBuilder;
+#[cfg(feature = "coordinator")]
+pub use datasource::{DEFAULT_ENDPOINT, Datasources, Definition, MAX_DATASOURCES, PutError};
 pub use index::{Index, Span};
 pub use load::{LoadError, Loaded, build, scan};
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]

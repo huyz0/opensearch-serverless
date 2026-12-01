@@ -66,6 +66,8 @@ extensions = ["reader", "writer", "dep:oss-ext-wasm"]
 # Native plugin libraries loaded at start (docs/adr/0080 section 1a): the one build that contains the loader's `unsafe`.
 # With it on, a policy entry with a `library` and its `sha256` is loaded; without it such an entry is refused.
 plugins-native = ["writer", "dep:oss-ext-native"]
+# Out-of-process gRPC plugins reached over a Unix socket (docs/adr/0080): the policy names the socket, and each plugin's manifest is read once at start with one Describe call.
+plugins-grpc = ["writer", "dep:oss-ext-grpc"]
 coordinator = ["dep:oss-coordinator", "dep:oss-cluster", "dep:oss-blob", "dep:oss-transport", "dep:oss-doc", "dep:bcrypt", "dep:ring", "dep:serde_json"]
 
 [dependencies]
@@ -85,6 +87,7 @@ jiff = { workspace = true, optional = true }
 oss-ext = { workspace = true }
 oss-ext-wasm = { workspace = true, optional = true }
 oss-ext-native = { workspace = true, optional = true }
+oss-ext-grpc = { workspace = true, optional = true }
 sha2 = { version = "=0.11.1" }
 oss-rest = { workspace = true, optional = true }
 oss-query = { workspace = true, optional = true }

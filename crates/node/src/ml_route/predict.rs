@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use oss_format::DocKind;
 use oss_ml::predict::{Failure, Remote, amz_date};
 use oss_rest::{JSON, Request, Response, RestError};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{MlService, bad, now_millis, refuse};
 
@@ -134,18 +134,44 @@ impl MlService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let body = Self::body_or_empty(req)?;
+        let mut marker = self.marker(req)?;
+        let mut doc = Self::doc_buffer(req)?;
+        let out = self.predict_text(id, &body, &mut marker, &mut doc)?;
+        resp.send(200, JSON, out.as_bytes())
+    }
+
+    /// A predict made inside the node (an agent's tool), counted for `profile` like a
+    /// request's: the answer's JSON text.
+    pub(super) fn predict_inner(
+        &self,
+        id: &str,
+        body: &Map<String, Value>,
+        marker: &mut [u8],
+        doc: &mut [u8],
+    ) -> Result<String, RestError> {
+        let start = std::time::Instant::now();
+        let out = self.predict_text(id, body, marker, doc);
+        self.stats.record(id, start.elapsed(), out.is_ok());
+        out
+    }
+
+    /// The answer of model `id` to `body`: a loaded local model's, or the remote call's.
+    fn predict_text(
+        &self,
+        id: &str,
+        body: &Map<String, Value>,
+        marker: &mut [u8],
+        doc: &mut [u8],
+    ) -> Result<String, RestError> {
         if let Some(model) = self.loaded_model(id) {
-            return Self::predict_local(&model, &body, resp);
+            return Self::predict_local(&model, body);
         }
         let parameters: Vec<(String, Option<String>)> = match body.get("parameters") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Object(p)) => p.iter().map(|(k, v)| (k.clone(), param(v))).collect(),
             Some(_) => return Err(bad("[parameters] must be an object")),
         };
-        let mut marker = self.marker(req)?;
-        let mut doc = Self::doc_buffer(req)?;
-        let remote = self.remote_of(id, &mut marker, &mut doc)?;
-        drop((marker, doc));
+        let remote = self.remote_of(id, marker, doc)?;
         let secs = now_millis() / 1_000;
         let call = remote
             .prepare(&parameters, &amz_date(secs))
@@ -172,8 +198,7 @@ impl MlService {
                 format!("Error from remote service: {}", &answer.body[..end]),
             ));
         }
-        let out = remote.read(&call, &answer.body).map_err(answered)?;
-        resp.send(200, JSON, out.as_bytes())
+        remote.read(&call, &answer.body).map_err(answered)
     }
 
     /// `POST /models/{id}/_predict`.

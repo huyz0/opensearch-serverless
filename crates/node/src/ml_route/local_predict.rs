@@ -1,6 +1,6 @@
 //! `_predict` on a loaded local model, in stock's `inference_results` shape.
 
-use oss_rest::{JSON, Response, RestError};
+use oss_rest::RestError;
 use serde_json::{Map, Value};
 
 use super::local::Loaded;
@@ -44,10 +44,9 @@ impl MlService {
     pub(super) fn predict_local(
         model: &Loaded,
         body: &Map<String, Value>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
+    ) -> Result<String, RestError> {
         if let Loaded::Highlighter(m) = model {
-            return Self::predict_highlights(m, body, resp);
+            return Self::predict_highlights(m, body);
         }
         let texts = texts_of(body)?;
         // ALLOC: the answer's text, one entry a text (at most 128).
@@ -118,11 +117,7 @@ impl MlService {
             .map(|outputs| format!("{{\"output\":[{outputs}],\"status_code\":200}}"))
             .collect::<Vec<_>>()
             .join(",");
-        resp.send(
-            200,
-            JSON,
-            format!("{{\"inference_results\":[{body}]}}").as_bytes(),
-        )
+        Ok(format!("{{\"inference_results\":[{body}]}}"))
     }
 }
 

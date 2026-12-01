@@ -131,7 +131,7 @@ impl Marker {
     }
 }
 
-fn check_segment(text: &str, what: &str) -> Result<(), StoreError> {
+pub(super) fn check_segment(text: &str, what: &str) -> Result<(), StoreError> {
     let ok = !text.is_empty()
         && text.len() <= 64
         && text
@@ -178,6 +178,28 @@ impl TableStore {
     fn key(&self, name: &str, version: &str, leaf: &str) -> String {
         // ALLOC: one key.
         format!("{}geospatial/ip2geo/{name}/{version}/{leaf}", self.base)
+    }
+
+    /// Removes a datasource's marker, so it has no table in use: one GET and
+    /// one conditional DELETE. Its version objects stay for the reclaim.
+    ///
+    /// # Errors
+    ///
+    /// A name that is not valid, a store failure, or a marker swapped between
+    /// the read and the delete.
+    pub fn forget(&self, name: &str) -> Result<bool, StoreError> {
+        check_segment(name, "name")?;
+        let key = self.marker_key(name);
+        // ALLOC: the marker's read buffer, at most 32 KiB.
+        let mut buf = vec![0u8; MARKER_BYTES];
+        let Some(read) = self.store.read_register(&key, &mut buf)? else {
+            return Ok(false);
+        };
+        if self.store.delete_register(&key, read.generation)? {
+            Ok(true)
+        } else {
+            Err(StoreError::Conflict)
+        }
     }
 
     /// Reads a datasource's marker: one GET. None when it has none.

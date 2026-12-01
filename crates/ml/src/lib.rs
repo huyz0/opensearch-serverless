@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod connector;
 pub mod credentials;
+pub mod flow;
 pub mod local;
 pub mod predict;
 pub mod torch;

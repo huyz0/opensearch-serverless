@@ -316,6 +316,7 @@ pub fn assemble(
         )));
     }
     let router = crate::admin_assemble::ad_routes(router, config, &store, &search)?;
+    let router = crate::ml_route::mount(router, &store, config, budget, Arc::clone(&search) as _)?;
     let router = crate::knn_train_route::mount_training(
         router,
         &store,
@@ -363,6 +364,7 @@ pub fn assemble(
         ));
         let router =
             crate::geojson_upload::routes(router, uploads).map_err(AssembleError::Route)?;
+        let router = crate::ip2geo_route::mount(router, &store, &config.base)?;
         let router = index_route::routes(router, indices).map_err(AssembleError::Route)?;
         let router = index_delete::routes(router, deletes).map_err(AssembleError::Route)?;
         let tasks = Arc::new(crate::by_query::Tasks::new(
