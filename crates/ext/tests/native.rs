@@ -259,7 +259,7 @@ fn each_failure_has_its_status_and_error_type() {
             Status::Limit,
             b""
         ))),
-        (400, "plugin_rejected")
+        (400, "plugin_failed")
     );
     assert_eq!(status(GuardError::PluginBusy), (429, "plugin_busy"));
     assert_eq!(status(GuardError::TenantBusy), (429, "plugin_busy"));
@@ -324,4 +324,34 @@ fn a_timeout_is_a_504_and_an_unreachable_plugin_a_503_and_each_trips_the_breaker
     assert_eq!(u.detail(), "connection refused");
     assert_eq!(GuardError::Failed(t).code(), "plugin_timeout");
     assert_eq!(GuardError::Failed(u).code(), "plugin_unavailable");
+}
+
+/// Every call runs out of a sandbox limit, as a spinning module does.
+struct OverLimit;
+
+impl NativeInstance for OverLimit {
+    fn manifest(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn call(&self, _p: &str, _i: &[u8], _m: usize) -> Result<Vec<u8>, CallError> {
+        Err(CallError::from_status(Status::Limit, b"fuel exhausted"))
+    }
+}
+
+// ADR 0080 failure table: a fuel, memory, deadline or stack limit is
+// `plugin_failed` and counts toward the breaker, so a module that spins on
+// every call stops costing its fuel once the breaker opens.
+#[test]
+fn a_limit_is_plugin_failed_and_five_in_a_row_open_the_breaker() {
+    let g = guard();
+    for _ in 0..5 {
+        let e = g.call(&OverLimit, "t", "rest", b"", 16, now).unwrap_err();
+        assert_eq!((e.http_status(), e.code()), (400, "plugin_failed"));
+    }
+    assert_eq!(g.state(), BreakerState::Open);
+    assert_eq!(
+        g.call(&OverLimit, "t", "rest", b"", 16, now).unwrap_err(),
+        GuardError::BreakerOpen
+    );
 }

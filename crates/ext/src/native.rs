@@ -124,7 +124,9 @@ impl GuardError {
                 FailureKind::Busy => "plugin_busy",
                 FailureKind::Timeout => "plugin_timeout",
                 FailureKind::Unavailable => "plugin_unavailable",
-                FailureKind::ModuleFailed | FailureKind::Trap => "plugin_failed",
+                FailureKind::ModuleFailed | FailureKind::Trap | FailureKind::Limit => {
+                    "plugin_failed"
+                }
                 _ => "plugin_rejected",
             },
         }
@@ -170,6 +172,7 @@ fn outcome_of(error: &GuardError) -> Outcome {
         GuardError::Failed(e) => match e.kind() {
             FailureKind::ModuleFailed
             | FailureKind::Trap
+            | FailureKind::Limit
             | FailureKind::Malformed
             | FailureKind::NotInitialized
             | FailureKind::OutputTooLarge

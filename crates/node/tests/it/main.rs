@@ -31,6 +31,7 @@ mod plugin_conformance;
 mod plugin_events;
 mod plugin_grpc;
 mod plugin_host;
+mod plugin_hostile;
 mod plugin_native;
 mod plugin_routes;
 mod plugin_state;
