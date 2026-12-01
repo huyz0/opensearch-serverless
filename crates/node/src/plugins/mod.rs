@@ -18,6 +18,10 @@ mod jobs;
 mod jobs_tests;
 #[cfg(feature = "plugins-native")]
 mod native_load;
+#[cfg(test)]
+#[cfg(feature = "plugins-native")]
+#[path = "native_optout_tests.rs"]
+mod native_optout_tests;
 mod policy;
 mod policy_grpc;
 mod registry;

@@ -128,6 +128,20 @@ fn grpc_plugins_are_on_by_default_and_set_by_their_variable() {
     assert!(NodeConfig::from_lookup(lookup(&with(&[("OSS_PLUGINS_GRPC", "maybe")]))).is_err());
 }
 
+// docs/specs/plugin-system AC-32: native libraries load by default and the variable only turns them off
+#[test]
+fn native_plugins_are_on_by_default_and_set_by_their_variable() {
+    assert!(
+        NodeConfig::from_lookup(lookup(FS))
+            .expect("valid")
+            .plugins
+            .native
+    );
+    let off = NodeConfig::from_lookup(lookup(&with(&[("OSS_PLUGINS_NATIVE", "false")])));
+    assert!(!off.expect("valid").plugins.native);
+    assert!(NodeConfig::from_lookup(lookup(&with(&[("OSS_PLUGINS_NATIVE", "maybe")]))).is_err());
+}
+
 // docs/specs/plugin-system AC-29: a stuck native call quarantines up to four by default; both variables are read and bounded
 #[test]
 fn native_stuck_action_is_quarantine_up_to_four_unless_set() {
