@@ -20,7 +20,7 @@ use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource, SwapOutcome};
 use serde_json::{Value, json};
 
 use super::index::INDEX_BYTES;
-use super::{Family, Index, Layout, LoadError, Schema, TableError, build, scan};
+use super::{Family, Index, Layout, LoadError, Schema, Span, TableError, build, scan};
 
 /// The longest register value of a datasource.
 const MARKER_BYTES: usize = 32 * 1024;
@@ -306,6 +306,20 @@ impl TableStore {
     }
 }
 
+/// The records one bucket of a table is answered from.
+pub struct Bucket {
+    index: Arc<Index>,
+    span: Span,
+    records: Vec<u8>,
+}
+
+impl Bucket {
+    /// The bytes it holds.
+    pub fn bytes(&self) -> u64 {
+        self.records.len() as u64
+    }
+}
+
 /// A datasource's table at one version.
 pub struct Table {
     store: Arc<dyn BlobStore>,
@@ -350,6 +364,15 @@ impl Table {
         Ok(index)
     }
 
+    /// The family and bucket an address is in.
+    #[must_use]
+    pub fn bucket_of(addr: IpAddr) -> (Family, usize) {
+        match addr {
+            IpAddr::V4(a) => (Family::V4, Family::V4.bucket(u128::from(u32::from(a)))),
+            IpAddr::V6(a) => (Family::V6, Family::V6.bucket(u128::from(a))),
+        }
+    }
+
     /// The `(field, value)` pairs of the range holding `addr`; none when no
     /// range does. Cold it is the index's GET and a ranged GET for each
     /// chunk the span touches; the index is held after.
@@ -358,6 +381,20 @@ impl Table {
     ///
     /// A store failure or a damaged table.
     pub fn lookup(&self, addr: IpAddr) -> Result<Option<Vec<(String, String)>>, StoreError> {
+        match self.bucket(addr, u64::MAX)? {
+            Some(bucket) => self.find(&bucket, addr),
+            None => Ok(None),
+        }
+    }
+
+    /// Reads the records `addr`'s bucket can be answered from, so that
+    /// every address of the bucket is answered by [`Table::find`] without
+    /// another read. None when the bucket is bigger than `max_bytes`.
+    ///
+    /// # Errors
+    ///
+    /// A store failure or a damaged table.
+    pub fn bucket(&self, addr: IpAddr, max_bytes: u64) -> Result<Option<Bucket>, StoreError> {
         let (family, value, dir) = match addr {
             IpAddr::V4(a) => (Family::V4, u128::from(u32::from(a)), "v4"),
             IpAddr::V6(a) => (Family::V6, u128::from(a), "v6"),
@@ -365,16 +402,45 @@ impl Table {
         let index = self.index(family)?;
         let layout = index.layout();
         let span = index.span(value);
-        if span.len == 0 {
+        let (_, want) = span.bytes(&layout);
+        if want > max_bytes {
             return Ok(None);
         }
-        let mut records = self.read_span(&layout, dir, span.first, span.len)?;
+        let records = if span.len == 0 {
+            Vec::new()
+        } else {
+            self.read_span(&layout, dir, span.first, span.len)?
+        };
+        Ok(Some(Bucket {
+            index,
+            span,
+            records,
+        }))
+    }
+
+    /// The `(field, value)` pairs of the range holding `addr` in `bucket`,
+    /// which was read for an address of the same bucket.
+    ///
+    /// # Errors
+    ///
+    /// A damaged table.
+    pub fn find(
+        &self,
+        bucket: &Bucket,
+        addr: IpAddr,
+    ) -> Result<Option<Vec<(String, String)>>, StoreError> {
+        if bucket.span.len == 0 {
+            return Ok(None);
+        }
+        let value = match addr {
+            IpAddr::V4(a) => u128::from(u32::from(a)),
+            IpAddr::V6(a) => u128::from(a),
+        };
         // The index and the schema must agree on the payload's width.
-        if layout.payload != self.marker.schema.payload_len() {
+        if bucket.index.layout().payload != self.marker.schema.payload_len() {
             return Err(TableError::Corrupt("the index and the marker disagree".into()).into());
         }
-        records.shrink_to_fit();
-        let Some(payload) = index.find(value, span, &records)? else {
+        let Some(payload) = bucket.index.find(value, bucket.span, &bucket.records)? else {
             return Ok(None);
         };
         let pairs = self.marker.schema.decode(payload)?;

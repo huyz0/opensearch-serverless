@@ -548,3 +548,5 @@ src/ml_route/agent_plan.rs	new		the plan_execute_and_reflect run (MlPlanRunner)
 src/ml_route/agent_turn.rs	new		one turn of an agent's conversation memory
 src/ml_route/containers.rs	new		the memory container routes (MlMemoryContainers)
 src/ml_route/mcp.rs	new		MCP sessions over the outbound client and the connector tools route (MlMcp)
+src/ip2geo/request.rs	new		one request's ip2geo lookups: tables opened once, buckets read once, bounded
+tests/ip2geo_request.rs	new		tests of the request lookups and their bounds
