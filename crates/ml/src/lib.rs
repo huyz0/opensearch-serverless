@@ -3,6 +3,7 @@
 //! Today that is the connector credential cipher; the remote and local model
 //! runners join it in later slices.
 
+pub mod agent;
 pub mod connector;
 pub mod credentials;
 pub mod local;

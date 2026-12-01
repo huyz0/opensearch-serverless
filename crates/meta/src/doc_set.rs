@@ -440,6 +440,7 @@ fn validate_doc_name(name: &str, kind: DocKind) -> Result<(), MetaError> {
         DocKind::MlModelGroups => "model group",
         DocKind::MlConnectors => "connector",
         DocKind::MlModels => "model",
+        DocKind::MlAgents => "agent",
         DocKind::AdDetectors => "detector",
         DocKind::IsmManaged => "managed index",
         DocKind::NotificationConfigs | DocKind::NotificationCatalogue => "notification config",
