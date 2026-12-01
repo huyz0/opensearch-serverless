@@ -1,0 +1,23 @@
+[package]
+name = "oss-ext-native-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Outside the parent workspace: it needs nightly and libFuzzer.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "=0.4.10"
+oss-ext = { path = "../../ext" }
+oss-ext-native = { path = ".." }
+
+[[bin]]
+name = "hostfns"
+path = "fuzz_targets/hostfns.rs"
+test = false
+doc = false
+bench = false
