@@ -106,6 +106,7 @@ pub struct Node {
 ///
 /// A [`BootError`] naming what could not be set up.
 pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
+    oss_meta::set_active_shards_default(config.plugins.registry_active_shards);
     let (store, usage) = usage_of(store_of(&config.store)?, config);
     let ramp_ledger = usage.clone();
     let budget = MemoryBudget::new(

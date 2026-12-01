@@ -16,11 +16,6 @@ use crate::assemble::Assembled;
 /// makes no request, so this bounds how late a slot starts and nothing else.
 const EVERY: Duration = Duration::from_secs(5);
 
-/// How long the scheduler trusts what it read of the registry: its refresh
-/// is the 256 shards and a tenant's index each, so a node pays them once a
-/// minute at most.
-const REFRESH_MS: i64 = 60_000;
-
 /// The room to read one index descriptor into.
 const DESCRIPTOR_BUFFER: usize = 1 << 16;
 
@@ -51,7 +46,7 @@ pub(super) fn run_monitors(
         &boot.base,
         service,
         &boot.node_id,
-        REFRESH_MS,
+        i64::try_from(boot.plugins.scheduler_refresh_millis).unwrap_or(300_000),
         Timing {
             max_skew_ms: 5_000,
             visibility_lag_ms: 5_000,

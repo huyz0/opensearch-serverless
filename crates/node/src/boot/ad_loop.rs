@@ -14,10 +14,6 @@ use crate::assemble::Assembled;
 /// makes no request, so this bounds how late a slot starts and nothing else.
 const EVERY: Duration = Duration::from_secs(5);
 
-/// How long the scheduler trusts what it read of the registry: its refresh
-/// is 257 reads, so a node pays them once a minute at most.
-const REFRESH_MS: i64 = 60_000;
-
 /// The most time a stop spends writing checkpoints.
 const FLUSH_BUDGET: Duration = Duration::from_secs(5);
 
@@ -56,7 +52,7 @@ pub(super) fn run_detectors(
         &boot.base,
         runner,
         &boot.node_id,
-        REFRESH_MS,
+        i64::try_from(boot.plugins.scheduler_refresh_millis).unwrap_or(300_000),
         node.pit_buffer_bytes,
     )
     .ok()?;

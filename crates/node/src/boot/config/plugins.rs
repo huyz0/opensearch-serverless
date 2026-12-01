@@ -16,6 +16,10 @@ pub struct Switches {
     pub ad: bool,
     /// The anomaly detection checkpoint interval, clock skew and visibility lag.
     pub ad_bounds: AdBounds,
+    /// `OSS_SCHEDULER_REFRESH_MS`: how long alerting and AD trust a read of their registries.
+    pub scheduler_refresh_millis: u64,
+    /// `OSS_REGISTRY_ACTIVE_SHARDS`: registries keep a bitmap of the shards that hold a tenant.
+    pub registry_active_shards: bool,
     /// `serverless.ml.enabled` (`OSS_ML`): the ML Commons registry routes.
     pub ml: bool,
     /// `serverless.async_search.enabled` (`OSS_ASYNC_SEARCH`): the asynchronous search routes.
@@ -43,6 +47,8 @@ pub(super) fn read(
         ism_history: flag("OSS_ISM_HISTORY", "false")?,
         ad: flag("OSS_AD", "true")?,
         ad_bounds: ad::read(bounded)?,
+        scheduler_refresh_millis: bounded("OSS_SCHEDULER_REFRESH_MS", "300000", 1_000, 3_600_000)?,
+        registry_active_shards: flag("OSS_REGISTRY_ACTIVE_SHARDS", "true")?,
         ml: flag("OSS_ML", "true")?,
         async_search: flag("OSS_ASYNC_SEARCH", "true")?,
         observability: flag("OSS_OBSERVABILITY", "true")?,

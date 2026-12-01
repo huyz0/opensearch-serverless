@@ -156,8 +156,8 @@ pub use restore_mark::{RESTORING_KEY, RESTORING_WHY, is_restoring, mark_restorin
 pub use schedule_registry::{
     ALERTING_NAMESPACE, MAX_REGISTRY_ENTRIES, MAX_REGISTRY_SHARD_BYTES, MAX_TENANT_ID_BYTES,
     REGISTRY_SHARDS, RUN_CLAIM_BYTES, RegistryShard, check_tenant_id, decode_run_claim,
-    encode_run_claim, registry_in_use_key_in, registry_shard_key, registry_shard_key_in,
-    registry_shard_of, run_claim_key, run_claim_key_in,
+    encode_run_claim, registry_active_key_in, registry_in_use_key_in, registry_shard_key,
+    registry_shard_key_in, registry_shard_of, run_claim_key, run_claim_key_in,
 };
 pub use segment_blob::{
     SegmentBlobHeader, SegmentFile, blob_order as segment_blob_order,

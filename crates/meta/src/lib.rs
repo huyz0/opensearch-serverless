@@ -106,7 +106,7 @@ pub use routing::{
     DEFAULT_ROUTING_CACHE_BYTES, DEFAULT_ROUTING_CACHE_MILLIS, DEFAULT_ROUTING_CACHE_PRUNE_ABOVE,
     RoutingCache,
 };
-pub use schedule_registry::{AlertRegistry, Claim, ScheduleRegistry};
+pub use schedule_registry::{AlertRegistry, Claim, ScheduleRegistry, set_active_shards_default};
 pub use snapshot_capture::DescribedIndex;
 pub use snapshot_restore::{CopyBuffers, RestoreError, SnapshotRestorer};
 pub use snapshot_take::{Reservation, SnapshotTaker, TakeError};
