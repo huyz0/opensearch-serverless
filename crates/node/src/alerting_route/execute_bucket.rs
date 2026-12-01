@@ -6,25 +6,12 @@ use lucene_painless::ir::Constant;
 use oss_rest::RestError;
 use serde_json::{Map, Value, json};
 
+use super::bucket_path::{Gap, params};
 use super::execute::{condition, instant, period_millis};
 use super::{AlertingService, alerting};
 
 /// The most buckets one run reads.
 const MAX_BUCKETS: usize = 10_000;
-
-/// The value `path` names in a bucket: `_count`, `_key`, or a sub-aggregation
-/// (its `value` when it has one).
-fn bucket_value(bucket: &Value, path: &str) -> Value {
-    match path {
-        "_count" => bucket["doc_count"].clone(),
-        "_key" => bucket["key"].clone(),
-        other => {
-            let name = other.split(['.', '>']).next().unwrap_or(other);
-            let found = &bucket[name];
-            found.get("value").unwrap_or(found).clone()
-        }
-    }
-}
 
 /// A bucket's key as the plugin names it: a composite key's values joined.
 fn key_name(bucket: &Value) -> String {
@@ -37,17 +24,6 @@ fn key_name(bucket: &Value) -> String {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     }
-}
-
-fn params(bucket: &Value, paths: &Value) -> Value {
-    let mut out = Map::new();
-    for (var, path) in paths.as_object().into_iter().flatten() {
-        out.insert(
-            var.clone(),
-            bucket_value(bucket, path.as_str().unwrap_or_default()),
-        );
-    }
-    Value::Object(out)
 }
 
 fn constant_of(value: &Value) -> Constant {
@@ -139,9 +115,14 @@ impl AlertingService {
             let cond = &trigger["condition"];
             let source = cond["script"]["source"].as_str().unwrap_or_default();
             let parent = cond["parent_bucket_path"].as_str().unwrap_or_default();
+            let gap = Gap::of(cond);
             let (mut indices, mut hits, mut error) = (Vec::new(), Map::new(), Value::Null);
             for (at, bucket) in buckets.iter().enumerate() {
-                let vars = constant_of(&params(bucket, &cond["buckets_path"]));
+                // A bucket with a missing value is left out under the default gap policy.
+                let Some(vars) = params(bucket, &cond["buckets_path"], gap) else {
+                    continue;
+                };
+                let vars = constant_of(&vars);
                 match condition(source, &vars, &Constant::Map(Vec::new())) {
                     Ok(true) => {
                         indices.push(at);
