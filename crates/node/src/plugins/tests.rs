@@ -83,6 +83,31 @@ fn a_policy_names_plugins_and_nothing_else() {
     assert_eq!(Policy::parse(ECHO).expect("ok").entries()[0].name, "echo");
 }
 
+// docs/specs/plugin-system AC-31: `allow_unmetered` is a boolean on a native library entry only.
+#[test]
+fn allow_unmetered_is_a_boolean_of_a_native_library_entry() {
+    let hash = "ab".repeat(32);
+    let lib = |extra: &str| {
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"native","library":"/x.so","sha256":"{hash}"{extra}}}]}}"#
+        )
+    };
+    let p = Policy::parse(&lib("")).expect("absent");
+    assert!(!p.entries()[0].allow_unmetered);
+    let p = Policy::parse(&lib(r#","allow_unmetered":true"#)).expect("true");
+    assert!(p.entries()[0].allow_unmetered);
+    let p = Policy::parse(&lib(r#","allow_unmetered":false"#)).expect("false");
+    assert!(!p.entries()[0].allow_unmetered);
+    let e = Policy::parse(&lib(r#","allow_unmetered":"yes""#)).unwrap_err();
+    assert!(format!("{e:?}").contains("not true or false"), "{e:?}");
+    let linked = r#"{"plugins":[{"id":"a","tier":"native","allow_unmetered":true}]}"#;
+    let e = Policy::parse(linked).unwrap_err();
+    assert!(
+        format!("{e:?}").contains("only a native library is metered"),
+        "{e:?}"
+    );
+}
+
 #[test]
 fn a_policy_that_is_not_exactly_that_is_refused() {
     let bad = [

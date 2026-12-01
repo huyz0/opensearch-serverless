@@ -322,3 +322,35 @@ fn a_serial_call_waiting_on_one_that_goes_stuck_is_refused_not_entered() {
     assert!(second.detail().contains("stuck"), "{second:?}");
     assert_eq!(lib.stuck_calls(), 1, "the waiter never entered the library");
 }
+
+// docs/specs/plugin-system AC-31: a library that does not say `allocator:
+// host` is unmetered; one that says it is metered while it allocates through
+// the host, and flagged unmetered when its first calls made no host allocation.
+#[test]
+fn a_library_is_unmetered_unless_it_says_host_and_allocates_through_it() {
+    let system = loaded("system");
+    assert!(system.unmetered(), "no allocator key: system");
+    let m = oss_ext::native::NativeInstance::metering(&system).expect("a library is metered");
+    assert!(m.unmetered);
+    let path = built("host", &["host"]);
+    let host = loaded_from("host", &path);
+    assert!(!host.unmetered(), "says host, no call yet");
+    assert_eq!(host.call("rest", b"alloc:64", 8).expect("ok"), b"ok");
+    assert!(host.host_allocs() >= 1);
+    assert!(!host.unmetered(), "allocated through the host");
+    let lazy = loaded_from("host-lazy", &path);
+    let n = oss_ext_native::library::METERED_AFTER_CALLS;
+    assert_eq!(n, 8);
+    for _ in 1..n {
+        assert_eq!(lazy.call("rest", b"echo:x", 8).expect("ok"), b"x");
+    }
+    assert!(!lazy.unmetered(), "seven calls without one: not yet judged");
+    assert_eq!(lazy.call("rest", b"echo:x", 8).expect("ok"), b"x");
+    assert_eq!(lazy.host_allocs(), 0);
+    assert!(
+        lazy.unmetered(),
+        "said host, allocated nothing in its first calls"
+    );
+    let m = oss_ext::native::NativeInstance::metering(&lazy).expect("metered");
+    assert_eq!((m.host_allocs, m.held_bytes, m.unmetered), (0, 0, true));
+}

@@ -60,6 +60,9 @@ pub struct Entry {
     /// For a signed native library, the signature (128 lowercase hex digits)
     /// over its id and hash.
     pub signature: Option<String>,
+    /// For a native library, load it although its heap is not metered
+    /// through the host's allocator.
+    pub allow_unmetered: bool,
 }
 
 /// The parsed policy.
@@ -186,6 +189,7 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
             "endpoint",
             "tls",
             "deadline_ms",
+            "allow_unmetered",
         ],
     )?;
     let id = obj
@@ -290,6 +294,22 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
             Some(path.to_owned())
         }
     };
+    let allow_unmetered = match obj.get("allow_unmetered") {
+        None => false,
+        Some(Value::Bool(b)) if library.is_some() => *b,
+        Some(Value::Bool(_)) => {
+            return Err(PolicyError::at(
+                &format!("{at}.allow_unmetered"),
+                "only a native library is metered",
+            ));
+        }
+        Some(_) => {
+            return Err(PolicyError::at(
+                &format!("{at}.allow_unmetered"),
+                "not true or false",
+            ));
+        }
+    };
     Ok(Entry {
         id,
         tier,
@@ -302,6 +322,7 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
         grpc,
         signer,
         signature,
+        allow_unmetered,
     })
 }
 

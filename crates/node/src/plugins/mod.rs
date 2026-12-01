@@ -18,6 +18,8 @@ mod jobs;
 mod jobs_tests;
 #[cfg(feature = "plugins-native")]
 mod native_load;
+#[cfg(feature = "plugins-native")]
+mod native_meter;
 #[cfg(test)]
 #[cfg(feature = "plugins-native")]
 #[path = "native_optout_tests.rs"]
@@ -54,7 +56,7 @@ pub use events::{Counts, Dispatcher, QUEUE};
 pub use grpc_load::{GRPC_CONNECTION_BYTES, load_grpc};
 pub use jobs::PluginJobs;
 #[cfg(feature = "plugins-native")]
-pub use native_load::{load_guarded, load_libraries};
+pub use native_load::{NativeHost, load_guarded, load_libraries};
 pub use policy::{Entry, Policy, PolicyError, PolicyTier};
 pub use registry::{Plugin, Registry, State, Taken};
 pub use routes::mount;

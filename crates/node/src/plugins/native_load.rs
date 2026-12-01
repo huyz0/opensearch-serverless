@@ -21,8 +21,10 @@ use oss_ext_native::trust::{
     TrustError, hash_hex, read_library, verified_hash, verified_signature,
 };
 
+use super::native_meter::{PoolMeter, working_set};
 use super::policy::{Entry, Policy, PolicyTier};
 use super::stuck::{NativeStuck, StuckAction, StuckPolicy};
+use oss_mem::{MemoryBudget, Reservation};
 
 /// A library that could not be loaded: it holds the reason the registry shows.
 struct Unloaded(&'static str);
@@ -52,6 +54,8 @@ struct Guarded {
     marked: Once,
     stuck: Arc<StuckPolicy>,
     reported: AtomicUsize,
+    allow_unmetered: bool,
+    _memory: Option<Reservation>,
 }
 
 impl NativeInstance for Guarded {
@@ -70,6 +74,11 @@ impl NativeInstance for Guarded {
         max_out: usize,
         host: &dyn Host,
     ) -> Result<Vec<u8>, CallError> {
+        // A library that said `allocator: host` and made no host allocation
+        // in its first calls is flagged unmetered and refused from then on.
+        if self.lib.unmetered() && !self.allow_unmetered {
+            return Err(CallError::unavailable(UNMETERED));
+        }
         self.marked
             .call_once(|| self.guard.mark(&self.id, &self.entry));
         let result = self.lib.call_host(point, input, max_out, host);
@@ -80,7 +89,37 @@ impl NativeInstance for Guarded {
         }
         result
     }
+
+    fn metering(&self) -> Option<oss_ext::native::Metering> {
+        self.lib.metering()
+    }
 }
+
+/// A loaded library the policy keeps: one that does not say `allocator:
+/// host` is refused unless the entry names `allow_unmetered`, and its declared
+/// `memory_bytes` is reserved from the pool for its life.
+fn admitted(
+    loaded: Result<LoadedLibrary, &'static str>,
+    entry: &Entry,
+    budget: Option<&MemoryBudget>,
+) -> Result<(LoadedLibrary, Option<Reservation>), &'static str> {
+    let lib = loaded?;
+    if lib.unmetered() && !entry.allow_unmetered {
+        return Err(UNMETERED);
+    }
+    let declared = lib
+        .read_manifest()
+        .ok()
+        .and_then(|m| m.limits().memory_bytes);
+    let memory = match budget {
+        Some(b) => working_set(b, declared)?,
+        None => None,
+    };
+    Ok((lib, memory))
+}
+
+/// Why an unmetered library is refused.
+const UNMETERED: &str = "is unmetered: its manifest does not say allocator host, or it made no host allocation in its first 8 calls, and the policy does not name allow_unmetered";
 
 /// What the guard knows a policy entry by: a hash of what decides which code
 /// runs and how, so a changed entry clears a refusal.
@@ -116,7 +155,13 @@ enum Trust<'a> {
     Signed { signer: &'a str, signature: &'a str },
 }
 
-fn load(path: &str, trust: &Trust, id: &str, dir: &Path) -> Result<LoadedLibrary, &'static str> {
+fn load(
+    path: &str,
+    trust: &Trust,
+    id: &str,
+    dir: &Path,
+    budget: Option<&MemoryBudget>,
+) -> Result<LoadedLibrary, &'static str> {
     let bytes = read_library(Path::new(path)).map_err(|_| "could not be read")?;
     let judged = match trust {
         Trust::Hash(hash) => verified_hash(&bytes, std::slice::from_ref(&(*hash).to_owned())),
@@ -132,7 +177,10 @@ fn load(path: &str, trust: &Trust, id: &str, dir: &Path) -> Result<LoadedLibrary
         CopyError::Changed(_) => "the private copy is not what was verified",
         CopyError::Io(_) => "could not be copied privately",
     })?;
-    LoadedLibrary::load(&copy, id).map_err(|e| why(&e))
+    let meter = budget
+        .and_then(PoolMeter::new)
+        .map(|m| Arc::new(m) as Arc<dyn oss_ext_native::hostfns::Meter>);
+    LoadedLibrary::load_metered(&copy, id, meter).map_err(|e| why(&e))
 }
 
 /// Loads every native library `policy` names into `dir`, and answers the
@@ -144,17 +192,33 @@ pub fn load_libraries(policy: &Policy, dir: &Path) -> HashMap<String, Arc<dyn Na
         max_stuck: u32::MAX,
     };
     let stuck = Arc::new(StuckPolicy::new(count_only, || {}));
-    load_guarded(policy, dir, &CrashGuard::new(dir.join("state")), &stuck)
+    let host = NativeHost {
+        guard: &CrashGuard::new(dir.join("state")),
+        stuck: &stuck,
+        budget: None,
+    };
+    load_guarded(policy, dir, &host)
 }
 
-/// [`load_libraries`] with the crash-loop guard's files kept by `guard`, and
-/// each stuck call reported to `stuck`.
+/// What the node gives the native libraries it loads.
+pub struct NativeHost<'a> {
+    /// The crash-loop guard's files.
+    pub guard: &'a CrashGuard,
+    /// Where each stuck call is reported.
+    pub stuck: &'a Arc<StuckPolicy>,
+    /// The budget whose `Extensions` pool a library's host allocations and
+    /// declared `memory_bytes` are charged to; none charges nothing.
+    pub budget: Option<&'a MemoryBudget>,
+}
+
+/// [`load_libraries`] with what `host` gives: the guard's files, the stuck
+/// policy and the memory pool.
 pub fn load_guarded(
     policy: &Policy,
     dir: &Path,
-    guard: &CrashGuard,
-    stuck: &Arc<StuckPolicy>,
+    host: &NativeHost<'_>,
 ) -> HashMap<String, Arc<dyn NativeInstance>> {
+    let (guard, stuck) = (host.guard, host.stuck);
     let mut out: HashMap<String, Arc<dyn NativeInstance>> = HashMap::new();
     for entry in policy.entries() {
         let (PolicyTier::Native, Some(path)) = (entry.tier, entry.library.as_deref()) else {
@@ -177,8 +241,12 @@ pub fn load_guarded(
         let instance: Arc<dyn NativeInstance> = if !guard.admit(&entry.id, &key) {
             Arc::new(Unloaded("crashed twice"))
         } else {
-            match load(path, &trust, &entry.id, dir) {
-                Ok(lib) => Arc::new(Guarded {
+            match admitted(
+                load(path, &trust, &entry.id, dir, host.budget),
+                entry,
+                host.budget,
+            ) {
+                Ok((lib, memory)) => Arc::new(Guarded {
                     lib: lib.with_deadline(deadline),
                     guard: guard.clone(),
                     id: entry.id.clone(),
@@ -186,6 +254,8 @@ pub fn load_guarded(
                     marked: Once::new(),
                     stuck: Arc::clone(stuck),
                     reported: AtomicUsize::new(0),
+                    allow_unmetered: entry.allow_unmetered,
+                    _memory: memory,
                 }),
                 Err(reason) => Arc::new(Unloaded(reason)),
             }

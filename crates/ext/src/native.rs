@@ -21,6 +21,18 @@ pub const MAX_CONCURRENT: usize = 8;
 /// The most calls for one tenant at once.
 pub const MAX_PER_TENANT: usize = 2;
 
+/// How a loaded library's heap is metered, as the status route shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Metering {
+    /// Allocations the library made through the host's `alloc`.
+    pub host_allocs: u64,
+    /// Bytes it holds through the host's allocator now.
+    pub held_bytes: u64,
+    /// Its heap is not seen: its manifest does not say `allocator: host`, or
+    /// it says so and made no host allocation in its first calls.
+    pub unmetered: bool,
+}
+
 /// A plugin that runs in this process.
 pub trait NativeInstance: Send + Sync {
     /// The manifest this plugin declares, as the parser reads it.
@@ -64,6 +76,12 @@ pub trait NativeInstance: Send + Sync {
         _host: &dyn Host,
     ) -> Result<Vec<u8>, CallError> {
         self.call(point, input, max_out)
+    }
+
+    /// How this plugin's heap is metered; none for one that is not a loaded
+    /// library (linked in, WASM, gRPC), whose memory the node bounds itself.
+    fn metering(&self) -> Option<Metering> {
+        None
     }
 }
 

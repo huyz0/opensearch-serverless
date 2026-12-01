@@ -6,8 +6,8 @@
 use std::ffi::c_void;
 use std::fmt;
 use std::mem::ManuallyDrop;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use libloading::Library;
@@ -16,20 +16,24 @@ use oss_ext::c_abi::{
     SYMBOL_MANIFEST,
 };
 use oss_ext::host::Host;
-use oss_ext::manifest::{Manifest, Threading};
-use oss_ext::native::NativeInstance;
+use oss_ext::manifest::{Allocator, Manifest, Threading};
+use oss_ext::native::{Metering, NativeInstance};
 use oss_ext::{
     ABI_VERSION, CallError, MAX_DESCRIPTOR_BYTES, MAX_IO_BYTES, Status, abi_accepted, status_of,
 };
 
 use crate::bridge::{self, Bounded};
-use crate::hostfns::{HostState, host_alloc, host_call, host_free};
+use crate::hostfns::{HostState, Meter, host_alloc, host_call, host_free};
 use crate::private::PrivateCopy;
 
 type AbiFn = unsafe extern "C" fn() -> u32;
 type ManifestFn = unsafe extern "C" fn(*mut OssBuf) -> i32;
 type InitFn = unsafe extern "C" fn(*const OssHost, *mut *mut c_void) -> i32;
 type CallFn = unsafe extern "C" fn(*mut c_void, u32, OssSlice, *mut OssBuf) -> i32;
+
+/// Calls after which a library that says `allocator: host` and has made no
+/// host allocation is taken as not using it.
+pub const METERED_AFTER_CALLS: usize = 8;
 
 /// How much a library may hold through the host's allocator.
 const ALLOC_LIMIT: u64 = 64 * 1024 * 1024;
@@ -84,6 +88,10 @@ pub struct LoadedLibrary {
     /// Calls that outlived their deadline, whose threads are still running.
     /// Above zero, the library is stuck and is called no more.
     stuck: AtomicUsize,
+    /// Whether the manifest says `allocator: host`.
+    declares_host: bool,
+    /// Calls that returned, in time.
+    calls: AtomicUsize,
 }
 
 /// The deadline of a call when none is set.
@@ -116,6 +124,20 @@ impl LoadedLibrary {
     ///
     /// [`LoadError`] naming the first step that failed.
     pub fn load(copy: &PrivateCopy, expect_id: &str) -> Result<Self, LoadError> {
+        Self::load_metered(copy, expect_id, None)
+    }
+
+    /// [`LoadedLibrary::load`] with each byte the library takes through the
+    /// host's allocator also charged to `meter`.
+    ///
+    /// # Errors
+    ///
+    /// As [`LoadedLibrary::load`].
+    pub fn load_metered(
+        copy: &PrivateCopy,
+        expect_id: &str,
+        meter: Option<Arc<dyn Meter>>,
+    ) -> Result<Self, LoadError> {
         copy.verify().map_err(LoadError::Copy)?;
         // SAFETY: loading runs the library's constructors. The bytes are the
         // private copy that was just verified against the allow-list, which is
@@ -167,7 +189,7 @@ impl LoadedLibrary {
             .iter()
             .map(|p| p.name().to_owned())
             .collect();
-        let state: &'static HostState = Box::leak(Box::new(HostState::new(ALLOC_LIMIT)));
+        let state: &'static HostState = Box::leak(Box::new(HostState::metered(ALLOC_LIMIT, meter)));
         let table = OssHost {
             size: HOST_TABLE_SIZE_1_0,
             version: ABI_VERSION,
@@ -194,6 +216,8 @@ impl LoadedLibrary {
             state,
             deadline: DEFAULT_DEADLINE,
             stuck: AtomicUsize::new(0),
+            declares_host: manifest.allocator() == Allocator::Host,
+            calls: AtomicUsize::new(0),
         })
     }
 
@@ -219,6 +243,20 @@ impl LoadedLibrary {
     /// Bytes the library holds through the host's allocator.
     pub fn allocated(&self) -> u64 {
         self.state.held()
+    }
+
+    /// Allocations the library made through the host's `alloc`.
+    pub fn host_allocs(&self) -> u64 {
+        self.state.allocs()
+    }
+
+    /// Whether the library's heap is not seen: its manifest does not say
+    /// `allocator: host`, or it does and the library made no host allocation
+    /// by the time its first [`METERED_AFTER_CALLS`] calls returned. Metering is cooperative: a library
+    /// that allocates outside the global allocator is not seen either way.
+    pub fn unmetered(&self) -> bool {
+        !self.declares_host
+            || (self.calls.load(Ordering::SeqCst) >= METERED_AFTER_CALLS && self.host_allocs() == 0)
     }
 }
 
@@ -270,6 +308,14 @@ impl NativeInstance for LoadedLibrary {
         self.manifest_bytes.clone()
     }
 
+    fn metering(&self) -> Option<Metering> {
+        Some(Metering {
+            host_allocs: self.host_allocs(),
+            held_bytes: self.allocated(),
+            unmetered: self.unmetered(),
+        })
+    }
+
     fn call(&self, point: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, CallError> {
         self.call_host(point, input, max_out, &oss_ext::host::NoHost)
     }
@@ -310,7 +356,10 @@ impl NativeInstance for LoadedLibrary {
         match bridge::run_bounded(host, self.deadline, move || {
             invoke(call, instance, index, &owned, cap)
         }) {
-            Bounded::Done(result) => result,
+            Bounded::Done(result) => {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                result
+            }
             Bounded::Panicked => Err(CallError::trap("the library panicked")),
             Bounded::Late => {
                 self.stuck.fetch_add(1, Ordering::SeqCst);

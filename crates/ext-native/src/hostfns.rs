@@ -7,6 +7,7 @@ use std::alloc::Layout;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use oss_ext::c_abi::{OssBuf, OssSlice};
@@ -21,19 +22,47 @@ pub const MAX_HOST_BYTES: usize = 4 * 1024 * 1024;
 /// Largest alignment `alloc` grants.
 pub const MAX_ALIGN: usize = 4096;
 
+/// Where the bytes a library takes through the host's allocator are charged:
+/// the node's memory pool for plugins.
+pub trait Meter: Send + Sync {
+    /// Charges `bytes`; false when the pool cannot hold them.
+    fn take(&self, bytes: u64) -> bool;
+    /// Gives back `bytes` charged before.
+    fn give(&self, bytes: u64);
+}
+
 /// What `alloc` and `free` count for one library.
-#[derive(Debug)]
 pub struct HostState {
     held: AtomicU64,
+    allocs: AtomicU64,
     limit: u64,
+    meter: Option<Arc<dyn Meter>>,
+}
+
+impl std::fmt::Debug for HostState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostState")
+            .field("held", &self.held())
+            .field("allocs", &self.allocs())
+            .field("limit", &self.limit)
+            .field("metered", &self.meter.is_some())
+            .finish()
+    }
 }
 
 impl HostState {
     /// A library that may hold `limit` bytes through the host's allocator.
     pub fn new(limit: u64) -> Self {
+        Self::metered(limit, None)
+    }
+
+    /// A library that may hold `limit` bytes, each also charged to `meter`.
+    pub fn metered(limit: u64, meter: Option<Arc<dyn Meter>>) -> Self {
         Self {
             held: AtomicU64::new(0),
+            allocs: AtomicU64::new(0),
             limit,
+            meter,
         }
     }
 
@@ -42,7 +71,33 @@ impl HostState {
         self.held.load(Ordering::SeqCst)
     }
 
+    /// Allocations the host's `alloc` granted the library so far.
+    pub fn allocs(&self) -> u64 {
+        self.allocs.load(Ordering::SeqCst)
+    }
+
+    /// Charges `size` to the library's limit and to the meter, or to neither.
     fn take(&self, size: u64) -> bool {
+        if !self.take_local(size) {
+            return false;
+        }
+        if let Some(meter) = &self.meter
+            && !meter.take(size)
+        {
+            self.give_local(size);
+            return false;
+        }
+        true
+    }
+
+    fn give(&self, size: u64) {
+        self.give_local(size);
+        if let Some(meter) = &self.meter {
+            meter.give(size);
+        }
+    }
+
+    fn take_local(&self, size: u64) -> bool {
         let mut cur = self.held.load(Ordering::SeqCst);
         loop {
             let next = cur.saturating_add(size);
@@ -59,7 +114,7 @@ impl HostState {
         }
     }
 
-    fn give(&self, size: u64) {
+    fn give_local(&self, size: u64) {
         let _ = self
             .held
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |h| {
@@ -174,6 +229,8 @@ pub extern "C" fn host_alloc(ctx: *mut c_void, size: usize, align: usize) -> *mu
         let ptr = unsafe { std::alloc::alloc(layout) };
         if ptr.is_null() {
             state.give(size as u64);
+        } else {
+            state.allocs.fetch_add(1, Ordering::SeqCst);
         }
         ptr
     }))

@@ -37,6 +37,41 @@ fn fixture() -> PathBuf {
     profile.join("liboss_plugin_echo.so")
 }
 
+/// The fixture built with its `host` feature: it says `allocator: host` and
+/// declares `memory_bytes` of 4096.
+fn fixture_host() -> PathBuf {
+    static BUILD: Once = Once::new();
+    let exe = std::env::current_exe().expect("test exe");
+    let profile = exe
+        .ancestors()
+        .nth(2)
+        .expect("target/<profile>")
+        .to_path_buf();
+    let target = profile
+        .parent()
+        .expect("target dir")
+        .join("fixture-node-host");
+    BUILD.call_once(|| {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let status = std::process::Command::new(cargo)
+            .args([
+                "build",
+                "-p",
+                "oss-plugin-echo",
+                "--features",
+                "host",
+                "--target-dir",
+            ])
+            .arg(&target)
+            .status()
+            .expect("cargo runs");
+        assert!(status.success(), "the host fixture builds");
+    });
+    target
+        .join(profile.file_name().expect("profile"))
+        .join("liboss_plugin_echo.so")
+}
+
 fn hash_of(path: &std::path::Path) -> String {
     oss_ext_native::trust::hash_reader(std::fs::File::open(path).expect("open")).expect("hash")
 }
@@ -74,7 +109,7 @@ fn status(policy_text: &str, dir: &std::path::Path) -> (serde_json::Value, Serve
 
 fn entry(id: &str, path: &std::path::Path, hash: &str) -> String {
     format!(
-        r#"{{"plugins":[{{"id":"{id}","tier":"native","library":"{}","sha256":"{hash}"}}]}}"#,
+        r#"{{"plugins":[{{"id":"{id}","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"allow_unmetered":true}}]}}"#,
         path.display()
     )
 }
@@ -128,7 +163,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn signed_entry(id: &str, path: &std::path::Path, signer: &str, signature: &str) -> String {
     format!(
-        r#"{{"plugins":[{{"id":"{id}","tier":"native","library":"{}","signer":"{signer}","signature":"{signature}"}}]}}"#,
+        r#"{{"plugins":[{{"id":"{id}","tier":"native","library":"{}","signer":"{signer}","signature":"{signature}","allow_unmetered":true}}]}}"#,
         path.display()
     )
 }
@@ -176,7 +211,7 @@ fn a_library_call_past_the_policys_deadline_marks_it_stuck() {
     let hash = hash_of(&path);
     let dir = scratch("stuck");
     let text = format!(
-        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","deadline_ms":150}}]}}"#,
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"allow_unmetered":true,"deadline_ms":150}}]}}"#,
         path.display()
     );
     let linked = load_libraries(&Policy::parse(&text).expect("policy"), &dir);
@@ -212,8 +247,14 @@ fn a_library_active_at_two_unclean_exits_is_refused_as_crashed_twice() {
         oss_node::plugins::NativeStuck::default(),
         || {},
     ));
-    let load_guarded =
-        |p: &Policy, d: &std::path::Path, g: &CrashGuard| load_guarded(p, d, g, &stuck);
+    let load_guarded = |p: &Policy, d: &std::path::Path, g: &CrashGuard| {
+        let host = oss_node::plugins::NativeHost {
+            guard: g,
+            stuck: &stuck,
+            budget: None,
+        };
+        load_guarded(p, d, &host)
+    };
     let policy = Policy::parse(&entry("echolib", &path, &hash)).expect("policy");
     let markers = || {
         std::fs::read_dir(guard.dir()).map_or(0, |d| {
@@ -238,7 +279,7 @@ fn a_library_active_at_two_unclean_exits_is_refused_as_crashed_twice() {
     assert_eq!(markers(), 0, "a refused library is not marked");
     // A changed entry (here its deadline) clears the refusal.
     let changed = Policy::parse(&format!(
-        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","deadline_ms":2000}}]}}"#,
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"allow_unmetered":true,"deadline_ms":2000}}]}}"#,
         path.display()
     ))
     .expect("policy");
@@ -263,7 +304,7 @@ fn stuck_calls_reach_the_stuck_policy_and_max_stuck_asks_for_exit_once() {
     let hash = hash_of(&path);
     let dir = scratch("max-stuck");
     let text = format!(
-        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","deadline_ms":150}}]}}"#,
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"allow_unmetered":true,"deadline_ms":150}}]}}"#,
         path.display()
     );
     let exits = Arc::new(AtomicU32::new(0));
@@ -277,12 +318,12 @@ fn stuck_calls_reach_the_stuck_policy_and_max_stuck_asks_for_exit_once() {
             seen.fetch_add(1, Ordering::SeqCst);
         },
     ));
-    let linked = load_guarded(
-        &Policy::parse(&text).expect("policy"),
-        &dir,
-        &CrashGuard::new(dir.join("guard")),
-        &stuck,
-    );
+    let host = oss_node::plugins::NativeHost {
+        guard: &CrashGuard::new(dir.join("guard")),
+        stuck: &stuck,
+        budget: None,
+    };
+    let linked = load_guarded(&Policy::parse(&text).expect("policy"), &dir, &host);
     let plugin = Arc::clone(linked.get("echolib").expect("registered"));
     // Two calls in flight at once on a concurrent library: both outlive the deadline.
     let calls: Vec<_> = (0..2)
@@ -303,4 +344,117 @@ fn stuck_calls_reach_the_stuck_policy_and_max_stuck_asks_for_exit_once() {
     // A refused call leaks nothing more.
     assert!(plugin.call("rest", b"echo:x", 64).is_err());
     assert_eq!(stuck.leaked(), 2);
+}
+
+// docs/specs/plugin-system AC-31: a library whose manifest does not say
+// `allocator: host` is refused unless its entry names `allow_unmetered`; the
+// status route shows `host_allocs` and the flag; host allocations are charged
+// to the `Extensions` pool and one past the pool is refused.
+#[test]
+fn an_unmetered_library_is_refused_unless_allowed_and_host_allocations_draw_on_the_pool() {
+    use oss_ext_native::guard::CrashGuard;
+    use oss_mem::{BudgetConfig, Pool};
+    use oss_node::plugins::{NativeHost, NativeStuck, StuckPolicy, load_guarded};
+    let path = fixture();
+    let hash = hash_of(&path);
+    let strict = format!(
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}"}}]}}"#,
+        path.display()
+    );
+    let (v, server) = status(&strict, &scratch("unmetered"));
+    server.shutdown();
+    assert_eq!(v["plugins"][0]["state"], "refused", "{v}");
+    assert!(
+        v["plugins"][0]["reason"]
+            .as_str()
+            .expect("reason")
+            .contains("is unmetered"),
+        "{v}"
+    );
+    let (v, server) = status(&entry("echolib", &path, &hash), &scratch("allowed"));
+    server.shutdown();
+    assert_eq!(v["plugins"][0]["state"], "ready", "{v}");
+    assert_eq!(v["plugins"][0]["unmetered"], true, "{v}");
+    assert_eq!(v["plugins"][0]["host_allocs"], 0, "{v}");
+    // With a pool of 8 KiB: what the library holds is charged to it.
+    let config = BudgetConfig::new(64 << 20)
+        .with_pool(Pool::Extensions, 8 << 10)
+        .expect("fits");
+    let budget = MemoryBudget::new(&config);
+    let dir = scratch("pool");
+    let stuck = Arc::new(StuckPolicy::new(NativeStuck::default(), || {}));
+    let host = NativeHost {
+        guard: &CrashGuard::new(dir.join("guard")),
+        stuck: &stuck,
+        budget: Some(&budget),
+    };
+    let policy = Policy::parse(&entry("echolib", &path, &hash)).expect("policy");
+    let linked = load_guarded(&policy, &dir, &host);
+    let plugin = linked.get("echolib").expect("registered");
+    assert_eq!(plugin.call("rest", b"hold:4096", 64).expect("held"), b"ok");
+    assert_eq!(budget.in_use(Pool::Extensions), 4096);
+    assert_eq!(
+        plugin.call("rest", b"alloc:8192", 64).expect("refused"),
+        b"null"
+    );
+    assert_eq!(
+        budget.in_use(Pool::Extensions),
+        4096,
+        "a refusal keeps nothing"
+    );
+    let m = plugin.metering().expect("a library is metered");
+    assert_eq!((m.host_allocs, m.held_bytes, m.unmetered), (1, 4096, true));
+}
+
+// docs/specs/plugin-system AC-31: a library's declared memory_bytes is
+// reserved at load, or refuses it; one that says `allocator: host` and makes
+// no host allocation in its first calls is flagged unmetered and refused.
+#[test]
+fn the_declared_working_set_is_reserved_and_a_host_library_that_never_allocates_is_flagged() {
+    use oss_ext_native::guard::CrashGuard;
+    use oss_mem::{BudgetConfig, Pool};
+    use oss_node::plugins::{NativeHost, NativeStuck, StuckPolicy, load_guarded};
+    let path = fixture_host();
+    let hash = hash_of(&path);
+    let text = format!(
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}"}}]}}"#,
+        path.display()
+    );
+    let policy = Policy::parse(&text).expect("policy");
+    let stuck = Arc::new(StuckPolicy::new(NativeStuck::default(), || {}));
+    let load = |pool: usize, tag: &str| {
+        let config = BudgetConfig::new(64 << 20)
+            .with_pool(Pool::Extensions, pool)
+            .expect("fits");
+        let budget = MemoryBudget::new(&config);
+        let dir = scratch(tag);
+        let host = NativeHost {
+            guard: &CrashGuard::new(dir.join("guard")),
+            stuck: &stuck,
+            budget: Some(&budget),
+        };
+        let linked = load_guarded(&policy, &dir, &host);
+        let in_use = budget.in_use(Pool::Extensions);
+        (linked, in_use, budget)
+    };
+    let (small, _, _) = load(2048, "ws-small");
+    let e = small["echolib"].read_manifest().unwrap_err();
+    assert!(format!("{e:?}").contains("declared memory_bytes"), "{e:?}");
+    let (linked, in_use, budget) = load(8192, "ws-fits");
+    assert_eq!(in_use, 4096, "the working set is held from load");
+    let plugin = linked.get("echolib").expect("registered");
+    let n = oss_ext_native::library::METERED_AFTER_CALLS;
+    for _ in 0..n {
+        assert_eq!(plugin.call("rest", b"echo:x", 8).expect("served"), b"x");
+    }
+    let e = plugin.call("rest", b"echo:x", 8).unwrap_err();
+    assert_eq!(e.http_status(), 503, "{e:?}");
+    assert!(e.detail().contains("is unmetered"), "{e:?}");
+    assert!(plugin.metering().expect("metered").unmetered);
+    drop(linked);
+    assert_eq!(
+        budget.in_use(Pool::Extensions),
+        0,
+        "dropped with the plugin"
+    );
 }

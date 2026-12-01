@@ -566,3 +566,4 @@ tests/ip2geo_memory.rs	new		the memory a three-million-range table is built in
 src/ip2geo/reclaim.rs	new		the retired versions of a datasource, kept for a grace and deleted by derived keys
 tests/ip2geo_reclaim.rs	new		tests of the retired versions reclaim
 src/plugins/native_optout_tests.rs	new		tests: the native opt-out reads no library file
+src/plugins/native_meter.rs	new		a native library's host allocations charged to the Extensions pool, its declared working set reserved

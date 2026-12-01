@@ -46,6 +46,7 @@ fn status(registry: &Registry, events: &Dispatcher) -> Value {
                 State::Ready => ("ready", None),
                 State::Refused(why) => ("refused", Some(why.as_str())),
             };
+            let metering = p.instance().and_then(|i| i.metering());
             let counts = events
                 .counts(p.id())
                 .map(|c| json!({ "delivered": c.delivered, "dropped": c.dropped }));
@@ -56,6 +57,8 @@ fn status(registry: &Registry, events: &Dispatcher) -> Value {
                 "reason": reason,
                 "breaker": format!("{:?}", p.guard().state()).to_ascii_lowercase(),
                 "events": counts,
+                "host_allocs": metering.map(|m| m.host_allocs),
+                "unmetered": metering.map(|m| m.unmetered),
             })
         })
         .collect();
@@ -203,11 +206,16 @@ pub(crate) fn configured_modules(
             );
         }
     } else if let Ok(policy) = Policy::parse(policy_text) {
+        let stuck = Arc::new(super::StuckPolicy::new(native_stuck, super::request_exit));
+        let host = super::NativeHost {
+            guard: &crash_guard(),
+            stuck: &stuck,
+            budget: Some(budget),
+        };
         modules.extend(super::native_load::load_guarded(
             &policy,
             &native_dir(),
-            &crash_guard(),
-            &Arc::new(super::StuckPolicy::new(native_stuck, super::request_exit)),
+            &host,
         ));
     }
     #[cfg(feature = "plugins-grpc")]

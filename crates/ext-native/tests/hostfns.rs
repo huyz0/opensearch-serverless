@@ -246,3 +246,63 @@ fn the_ceilings_are_the_documented_sizes() {
     assert_eq!(MAX_HOST_BYTES, 4 * 1024 * 1024);
     assert_eq!(MAX_HOST_BYTES, 4_194_304);
 }
+
+/// A meter of `cap` bytes that records what is charged.
+struct Pool {
+    cap: u64,
+    used: std::sync::atomic::AtomicU64,
+}
+
+impl oss_ext_native::hostfns::Meter for Pool {
+    fn take(&self, bytes: u64) -> bool {
+        use std::sync::atomic::Ordering;
+        let now = self.used.load(Ordering::SeqCst);
+        if now.saturating_add(bytes) > self.cap {
+            return false;
+        }
+        self.used.store(now.saturating_add(bytes), Ordering::SeqCst);
+        true
+    }
+
+    fn give(&self, bytes: u64) {
+        self.used
+            .fetch_sub(bytes, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_metered_allocation_is_charged_to_the_pool_and_refused_past_it() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let pool = Arc::new(Pool {
+        cap: 64,
+        used: AtomicU64::new(0),
+    });
+    let s: &'static HostState = Box::leak(Box::new(HostState::metered(
+        1 << 20,
+        Some(Arc::clone(&pool) as Arc<dyn oss_ext_native::hostfns::Meter>),
+    )));
+    let a = host_alloc(ctx(s), 48, 8);
+    assert!(!a.is_null());
+    assert_eq!(
+        (pool.used.load(Ordering::SeqCst), s.held(), s.allocs()),
+        (48, 48, 1)
+    );
+    // Inside the library's own limit, past the pool: refused, and nothing is kept.
+    assert!(host_alloc(ctx(s), 17, 8).is_null());
+    assert_eq!(
+        (pool.used.load(Ordering::SeqCst), s.held(), s.allocs()),
+        (48, 48, 1)
+    );
+    host_free(ctx(s), a, 48, 8);
+    assert_eq!((pool.used.load(Ordering::SeqCst), s.held()), (0, 0));
+    assert_eq!(s.allocs(), 1, "a count of allocations, not of live ones");
+    assert!(format!("{s:?}").contains("metered: true"));
+    // Past the library's own limit: refused before the pool is asked.
+    let small: &'static HostState = Box::leak(Box::new(HostState::metered(
+        8,
+        Some(Arc::clone(&pool) as Arc<dyn oss_ext_native::hostfns::Meter>),
+    )));
+    assert!(host_alloc(ctx(small), 9, 8).is_null());
+    assert_eq!(pool.used.load(Ordering::SeqCst), 0);
+}
