@@ -23,6 +23,23 @@ impl IndexService {
         index: &str,
         field: &str,
     ) -> Result<bool, RestError> {
+        let body = json!({"mappings": {"properties": {field: {"type": "geo_point"}}}});
+        self.ensure_index(req, index, &body)
+    }
+
+    /// Creates `index` as `body` says (mappings and settings, as a create takes them) when
+    /// no index or alias has that name; true when it was created. An existing index is left
+    /// as it is.
+    ///
+    /// # Errors
+    ///
+    /// A name that is not valid, a lookup that fails, or the create's own refusal.
+    pub(crate) fn ensure_index(
+        &self,
+        req: &mut Request<'_>,
+        index: &str,
+        body: &serde_json::Value,
+    ) -> Result<bool, RestError> {
         check_name(index, true).map_err(refusal)?;
         // ALLOC: one read buffer a request, the descriptor budget.
         let mut buf = vec![0u8; self.buffer_bytes];
@@ -33,7 +50,6 @@ impl IndexService {
         if !matches!(held.target, Target::Absent) {
             return Ok(false);
         }
-        let body = json!({"mappings": {"properties": {field: {"type": "geo_point"}}}});
         let asked = parse(1, Some(body.to_string().as_bytes())).map_err(refusal)?;
         self.create_asked(req, index, asked)?;
         Ok(true)

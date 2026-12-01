@@ -122,12 +122,27 @@ impl BulkService {
         defaults: &Defaults,
         body: &[u8],
     ) -> Result<Vec<oss_writer::bulk::Item>, RestError> {
+        self.apply_refreshing(defaults, body, false)
+    }
+
+    /// As [`BulkService::apply`], with `refresh` saying whether the shards written are
+    /// refreshed before it answers, as `?refresh=true` says.
+    ///
+    /// # Errors
+    ///
+    /// What `_bulk` refuses for the same bytes.
+    pub(crate) fn apply_refreshing(
+        &self,
+        defaults: &Defaults,
+        body: &[u8],
+        refresh: bool,
+    ) -> Result<Vec<oss_writer::bulk::Item>, RestError> {
         let mut buffer = vec![0u8; body.len().clamp(4096, 1 << 20)];
         let mut target = RoleTarget::new(&self.role);
         let mut ids = self.ids.generator();
         let mut updates = RoleUpdates::new(&self.role, self.scripts.as_deref());
         let mut run =
-            Bulk::new(&mut target, &mut ids, now_millis(), false).with_updates(&mut updates);
+            Bulk::new(&mut target, &mut ids, now_millis(), refresh).with_updates(&mut updates);
         let mut reader = body;
         stream(
             &mut reader,
