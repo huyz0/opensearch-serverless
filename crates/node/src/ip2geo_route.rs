@@ -1,0 +1,358 @@
+//! `/_plugins/geospatial/ip2geo/datasource`: create, read, change, list and
+//! delete the datasources, and run their refreshes.
+//!
+//! A refresh downloads a file, so it never runs inside a request: a create or
+//! a change of the endpoint starts it on its own thread, at most one a
+//! datasource at a time, and a datasource that has no table yet reads as
+//! `CREATING`, or `CREATE_FAILED` with the reason once the refresh failed.
+//! Nothing here runs without a datasource: no timer, no poll.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use oss_blob::BlobStore;
+use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
+use serde_json::{Map, Value, json};
+
+use crate::ip2geo::{Datasources, Definition, PutError, Refresher, StoreError, TableStore};
+use crate::ml_route::Outbound;
+use crate::route_util::{read_body_or, refuse};
+
+/// The most bytes of a request's body.
+const MAX_BODY: usize = 16 * 1024;
+
+/// The most bytes of file a refresh downloads unless the node says otherwise.
+pub const DEFAULT_MAX_DOWNLOAD: u64 = 512 << 20;
+
+/// The query parameters these routes accept.
+const PARAMS: &[&str] = &["timeout", "master_timeout", "cluster_manager_timeout"];
+
+/// The routes' patterns.
+const ALL: &str = "/_plugins/geospatial/ip2geo/datasource";
+const ONE: &str = "/_plugins/geospatial/ip2geo/datasource/{name}";
+const SETTINGS: &str = "/_plugins/geospatial/ip2geo/datasource/{name}/_settings";
+
+/// What the refresh of one datasource needs, shared with its thread.
+struct Shared {
+    outbound: Outbound,
+    allowed: Vec<String>,
+    max_download: u64,
+    spool: PathBuf,
+    tables: TableStore,
+    failed: Mutex<HashMap<String, String>>,
+    running: Mutex<HashSet<String>>,
+}
+
+/// Serves the datasource routes.
+pub struct Ip2Geo {
+    sources: Datasources,
+    shared: Arc<Shared>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn bad(reason: impl Into<String>) -> RestError {
+    refuse(400, "illegal_argument_exception", reason)
+}
+
+fn failed(e: &StoreError) -> RestError {
+    match e {
+        StoreError::Name(why) => bad(why.clone()),
+        other => refuse(500, "exception", other.to_string()),
+    }
+}
+
+fn not_found(name: &str) -> RestError {
+    refuse(
+        404,
+        "resource_not_found_exception",
+        format!("datasource [{name}] does not exist"),
+    )
+}
+
+impl Ip2Geo {
+    /// A service over the datasources under `base` in `store`, downloading
+    /// through `outbound` from `allowed` hosts, at most `max_download` bytes
+    /// a refresh, spooling in `spool`.
+    ///
+    /// # Errors
+    ///
+    /// A base that is not empty and does not end in `/`.
+    pub fn new(
+        store: &Arc<dyn BlobStore>,
+        base: &str,
+        outbound: Outbound,
+        allowed: Vec<String>,
+        max_download: u64,
+        spool: PathBuf,
+    ) -> Result<Self, StoreError> {
+        Ok(Self {
+            sources: Datasources::new(store, base)?,
+            shared: Arc::new(Shared {
+                outbound,
+                allowed,
+                max_download,
+                spool,
+                tables: TableStore::new(store, base)?,
+                failed: Mutex::new(HashMap::new()),
+                running: Mutex::new(HashSet::new()),
+            }),
+        })
+    }
+
+    fn name(req: &Request<'_>) -> Result<String, RestError> {
+        req.path_param("name")
+            .map(|n| n.into_owned())
+            .ok_or_else(|| bad("a datasource name is required"))
+    }
+
+    /// The fields a body may carry: `endpoint` and `update_interval_in_days`.
+    fn fields(req: &mut Request<'_>) -> Result<Map<String, Value>, RestError> {
+        let body = read_body_or(req, MAX_BODY, &|| bad("the body is over 16 KiB"))?;
+        if body.iter().all(u8::is_ascii_whitespace) {
+            return Ok(Map::new());
+        }
+        let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&body) else {
+            return Err(bad("the body is a JSON object"));
+        };
+        if let Some(key) = map
+            .keys()
+            .find(|k| !matches!(k.as_str(), "endpoint" | "update_interval_in_days"))
+        {
+            return Err(bad(format!("unknown field [{key}]")));
+        }
+        Ok(map)
+    }
+
+    fn apply(map: &Map<String, Value>, mut def: Definition) -> Result<Definition, RestError> {
+        if let Some(v) = map.get("endpoint") {
+            v.as_str()
+                .ok_or_else(|| bad("endpoint is a string"))?
+                .clone_into(&mut def.endpoint);
+        }
+        if let Some(v) = map.get("update_interval_in_days") {
+            def.update_interval_in_days = v
+                .as_u64()
+                .ok_or_else(|| bad("update_interval_in_days is a whole number"))?;
+        }
+        Ok(def)
+    }
+
+    fn create(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let name = Self::name(req)?;
+        let def = Self::apply(&Self::fields(req)?, Definition::default())?;
+        match self.sources.get(&name) {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                return Err(refuse(
+                    400,
+                    "resource_already_exists_exception",
+                    format!("datasource [{name}] already exists"),
+                ));
+            }
+            Err(e) => return Err(failed(&e)),
+        }
+        self.sources.put(&name, &def).map_err(|e| match e {
+            PutError::Store(e) => failed(&e),
+            other => bad(other.to_string()),
+        })?;
+        self.start(&name, &def.endpoint);
+        acknowledged(resp)
+    }
+
+    fn change(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let name = Self::name(req)?;
+        let map = Self::fields(req)?;
+        let current = self
+            .sources
+            .get(&name)
+            .map_err(|e| failed(&e))?
+            .ok_or_else(|| not_found(&name))?;
+        let def = Self::apply(&map, current.clone())?;
+        self.sources.put(&name, &def).map_err(|e| match e {
+            PutError::Store(e) => failed(&e),
+            other => bad(other.to_string()),
+        })?;
+        if def.endpoint != current.endpoint {
+            self.start(&name, &def.endpoint);
+        }
+        acknowledged(resp)
+    }
+
+    fn delete(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let name = Self::name(req)?;
+        if !self.sources.delete(&name).map_err(|e| failed(&e))? {
+            return Err(not_found(&name));
+        }
+        lock(&self.shared.failed).remove(&name);
+        acknowledged(resp)
+    }
+
+    fn describe(&self, name: &str, def: &Definition) -> Result<Value, StoreError> {
+        let mut out = json!({
+            "name": name,
+            "endpoint": def.endpoint,
+            "update_interval_in_days": def.update_interval_in_days,
+        });
+        if let Some(marker) = self.shared.tables.marker(name)? {
+            out["state"] = json!("AVAILABLE");
+            out["database"] = json!({
+                "version": marker.version,
+                "fields": marker.schema.columns(),
+                "ipv4_ranges": marker.v4_ranges,
+                "ipv6_ranges": marker.v6_ranges,
+            });
+        } else if let Some(why) = lock(&self.shared.failed).get(name) {
+            out["state"] = json!("CREATE_FAILED");
+            out["error"] = json!(why);
+        } else {
+            out["state"] = json!("CREATING");
+        }
+        Ok(out)
+    }
+
+    fn get_one(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let name = Self::name(req)?;
+        let def = self
+            .sources
+            .get(&name)
+            .map_err(|e| failed(&e))?
+            .ok_or_else(|| not_found(&name))?;
+        let one = self.describe(&name, &def).map_err(|e| failed(&e))?;
+        resp.send(
+            200,
+            JSON,
+            json!({"datasources": [one]}).to_string().as_bytes(),
+        )
+    }
+
+    fn list(&self, _req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let mut all = Vec::new();
+        for name in self.sources.names().map_err(|e| failed(&e))? {
+            if let Some(def) = self.sources.get(&name).map_err(|e| failed(&e))? {
+                all.push(self.describe(&name, &def).map_err(|e| failed(&e))?);
+            }
+        }
+        resp.send(
+            200,
+            JSON,
+            json!({"datasources": all}).to_string().as_bytes(),
+        )
+    }
+
+    /// Starts a refresh of `name` unless one is running.
+    fn start(&self, name: &str, endpoint: &str) {
+        if !lock(&self.shared.running).insert(name.to_owned()) {
+            return;
+        }
+        lock(&self.shared.failed).remove(name);
+        let shared = Arc::clone(&self.shared);
+        let (name, endpoint) = (name.to_owned(), endpoint.to_owned());
+        let done = Arc::clone(&shared);
+        let spawned = std::thread::Builder::new()
+            .name("ip2geo-refresh".to_owned())
+            .spawn(move || {
+                let _ = std::fs::create_dir_all(&shared.spool);
+                let result = Refresher {
+                    outbound: &shared.outbound,
+                    allowed: &shared.allowed,
+                    max_download_bytes: shared.max_download,
+                    max_csv_bytes: shared.max_download.saturating_mul(8),
+                    spool_dir: &shared.spool,
+                    tables: &shared.tables,
+                }
+                .refresh(&name, &endpoint);
+                if let Err(e) = result {
+                    lock(&shared.failed).insert(name.clone(), e.to_string());
+                }
+                lock(&shared.running).remove(&name);
+            });
+        if spawned.is_err() {
+            // The thread never ran: nothing holds the name.
+            lock(&done.running).clear();
+        }
+    }
+}
+
+fn acknowledged(resp: &mut Response<'_>) -> Result<(), RestError> {
+    resp.send(200, JSON, br#"{"acknowledged":true}"#)
+}
+
+/// Mounts the datasource routes.
+///
+/// # Errors
+///
+/// A route the router already holds.
+pub fn routes(router: Router, service: Arc<Ip2Geo>) -> Result<Router, RouteError> {
+    let s = |f: fn(&Ip2Geo, &mut Request<'_>, &mut Response<'_>) -> Result<(), RestError>| {
+        let service = Arc::clone(&service);
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| f(&service, req, resp)
+    };
+    router
+        .route(Method::Put, ONE, PARAMS, s(Ip2Geo::create))?
+        .route(Method::Put, SETTINGS, PARAMS, s(Ip2Geo::change))?
+        .route(Method::Get, ONE, PARAMS, s(Ip2Geo::get_one))?
+        .route(Method::Get, ALL, PARAMS, s(Ip2Geo::list))?
+        .route(Method::Delete, ONE, PARAMS, s(Ip2Geo::delete))
+}
+
+/// The host the stock manifest and its files are on.
+const STOCK_HOST: &str = "geoip.maps.opensearch.org";
+
+/// The hosts datasources may fetch from: `OSS_GEOSPATIAL_HOSTS`, a comma
+/// separated list, or the stock host.
+fn hosts_from_env() -> Vec<String> {
+    let listed: Vec<String> = std::env::var("OSS_GEOSPATIAL_HOSTS")
+        .ok()
+        .map(|v| {
+            v.split(',')
+                .map(|h| h.trim().to_ascii_lowercase())
+                .filter(|h| !h.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if listed.is_empty() {
+        // ALLOC: one host, once.
+        vec![STOCK_HOST.to_owned()]
+    } else {
+        listed
+    }
+}
+
+/// Mounts the datasource routes for the node's environment: hosts from
+/// `OSS_GEOSPATIAL_HOSTS`, the download bound from
+/// `OSS_GEOSPATIAL_MAX_DOWNLOAD_BYTES`, the outbound rules the connectors use.
+///
+/// # Errors
+///
+/// A base the store refuses or a route the router already holds.
+pub fn mount(
+    router: Router,
+    store: &Arc<dyn BlobStore>,
+    base: &str,
+) -> Result<Router, crate::assemble::AssembleError> {
+    use crate::assemble::AssembleError;
+    let max = std::env::var("OSS_GEOSPATIAL_MAX_DOWNLOAD_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(DEFAULT_MAX_DOWNLOAD);
+    let outbound = Outbound::new(
+        crate::notifications_route::system_lookup(),
+        crate::ml_route::Policy::from_env(),
+        crate::ml_route::Limits::default(),
+    );
+    let service = Ip2Geo::new(
+        store,
+        base,
+        outbound,
+        hosts_from_env(),
+        max,
+        std::env::temp_dir().join("oss-ip2geo"),
+    )
+    .map_err(|e| AssembleError::Store(e.to_string()))?;
+    routes(router, Arc::new(service)).map_err(AssembleError::Route)
+}
