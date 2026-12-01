@@ -11,8 +11,6 @@ mod params;
 mod plan;
 mod reindex;
 mod response;
-#[cfg(feature = "reader")]
-mod search;
 mod task_forward;
 mod tasks;
 mod tasks_route;
@@ -25,9 +23,10 @@ use oss_coordinator::docs::by_query::{Hit, Source};
 use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 use oss_writer::bulk::{BulkBudget, Grant};
 
-pub use change::DeleteChange;
 #[cfg(feature = "reader")]
-pub use search::SearchMatches;
+pub use crate::shard_matches::SearchMatches;
+pub use crate::shard_matches::ShardMatches;
+pub use change::DeleteChange;
 pub use task_forward::{TASK_TIMEOUT, TaskForwarder, TaskHandler, TaskSend};
 pub use tasks::Tasks;
 
@@ -35,33 +34,6 @@ use crate::writer::WriterRole;
 
 /// How long a page waits for the write budget.
 const ADMIT_WAIT: Duration = Duration::from_secs(30);
-
-/// The search half of a by-query walk: which documents of a shard match a
-/// query, in sequence-number order.
-pub trait ShardMatches: Send + Sync {
-    /// The newest sequence number matching `query` on `shard` of `index`.
-    ///
-    /// # Errors
-    ///
-    /// The search's refusal.
-    fn newest(&self, index: &str, shard: u32, query: &str) -> Result<Option<i64>, RestError>;
-
-    /// At most `size` matches of `query` on `shard` of `index` with a
-    /// sequence number up to `up_to`, after `after` when given, ascending.
-    ///
-    /// # Errors
-    ///
-    /// The search's refusal.
-    fn page(
-        &self,
-        index: &str,
-        shard: u32,
-        query: &str,
-        up_to: i64,
-        after: Option<i64>,
-        size: usize,
-    ) -> Result<Vec<Hit>, RestError>;
-}
 
 /// The walk's [`Source`]: one query over one index.
 struct QuerySource<'a> {

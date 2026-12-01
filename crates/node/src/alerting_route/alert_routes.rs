@@ -21,11 +21,11 @@ const HISTORY_INDEX: &str = ".opendistro-alerting-alert-history-write";
 /// The most alerts one answer holds.
 const MAX_PAGE: usize = 10_000;
 
-fn param(req: &Request<'_>, name: &str) -> Option<String> {
+pub(super) fn param(req: &Request<'_>, name: &str) -> Option<String> {
     req.param(name).map(std::borrow::Cow::into_owned)
 }
 
-fn number(req: &Request<'_>, name: &str, default: usize) -> Result<usize, RestError> {
+pub(super) fn number(req: &Request<'_>, name: &str, default: usize) -> Result<usize, RestError> {
     param(req, name).map_or(Ok(default), |v| {
         v.parse::<usize>()
             .map_err(|_| bad(format!("[{name}] must be a non-negative integer")))
@@ -109,7 +109,7 @@ impl AlertingService {
                 (Vec::new(), false)
             };
             sends = due;
-            Ok((moved.is_some() || stamped).then(|| alert::write(next)))
+            Ok((moved.is_some() || stamped).then(|| alert::write(current, next)))
         })
         .map(|_| ())
         .map_err(|e| failed(&e))?;
@@ -145,7 +145,7 @@ impl AlertingService {
             for (send, why) in &bad {
                 any |= notify::failed(&mut alerts, send, why, now);
             }
-            Ok(any.then(|| alert::write(alerts)))
+            Ok(any.then(|| alert::write(current, alerts)))
         })
         .map(|_| ())
         .map_err(|e| failed(&e))
@@ -237,7 +237,9 @@ impl AlertingService {
                 let alerts = alert::parse(current)
                     .map_err(|_| MetaError::InvalidArgument("a stored alert set is unreadable"))?;
                 let done = alert::acknowledge(&alerts, &ids, now);
-                let write = done.changed.then(|| alert::write(done.alerts.clone()));
+                let write = done
+                    .changed
+                    .then(|| alert::write(current, done.alerts.clone()));
                 result = Some(done);
                 Ok(write)
             })

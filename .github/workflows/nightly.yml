@@ -30,7 +30,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        job: [coverage, slow-tests, clippy-aarch64, fuzz]
+        job: [coverage, slow-tests, clippy-aarch64, fuzz, miri]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -59,10 +59,17 @@ jobs:
             # The prebuilt cargo-fuzz defaults to its own musl target, which
             # cannot link a sanitizer: name the gnu target.
             fuzz)           rustup toolchain install nightly-2026-11-13 --profile minimal &&
-                            cd crates/chunkjson/fuzz &&
-                            for t in oracle feed; do
-                              cargo +nightly-2026-11-13 fuzz run --target x86_64-unknown-linux-gnu "$t" -- -max_total_time=600 || exit 1
-                            done ;;
+                            (cd crates/chunkjson/fuzz &&
+                             for t in oracle feed; do
+                               cargo +nightly-2026-11-13 fuzz run --target x86_64-unknown-linux-gnu "$t" -- -max_total_time=600 || exit 1
+                             done) &&
+                            (cd crates/ext-native/fuzz &&
+                             cargo +nightly-2026-11-13 fuzz run --target x86_64-unknown-linux-gnu hostfns -- -max_total_time=600) ;;
+            # The host table's pointer code under Miri. The tests that load a
+            # library need dlopen, which Miri cannot run; HostState is leaked on
+            # purpose (it lives for the process), so leaks are not errors.
+            miri)           rustup toolchain install nightly-2026-11-13 --profile minimal -c miri,rust-src &&
+                            MIRIFLAGS=-Zmiri-ignore-leaks cargo +nightly-2026-11-13 miri test -p oss-ext-native --test hostfns --test bridge ;;
             # ring's and zstd's build scripts need an aarch64 C compiler, its libc
             # headers, and a linker.
             clippy-aarch64) sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross &&
@@ -76,7 +83,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fuzz-artifacts
-          path: crates/chunkjson/fuzz/artifacts
+          path: |
+            crates/chunkjson/fuzz/artifacts
+            crates/ext-native/fuzz/artifacts
           if-no-files-found: ignore
       - name: report failure
         if: failure()

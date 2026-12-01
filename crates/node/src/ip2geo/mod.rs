@@ -8,10 +8,16 @@
 //! address in a span it has cached.
 
 mod builder;
+mod cidr;
+mod csv;
 mod index;
+mod load;
+mod schema;
 
 pub use builder::TableBuilder;
 pub use index::{Index, Span};
+pub use load::{LoadError, Loaded, build, scan};
+pub use schema::Schema;
 
 /// The address family of a table; a datasource holds one table a family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

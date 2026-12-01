@@ -3,11 +3,16 @@
 //! its condition failed), a trigger that clears completes it, an acknowledge
 //! moves ACTIVE to ACKNOWLEDGED.
 
+use std::collections::BTreeMap;
+
 use oss_meta::new_id;
 use serde_json::{Value, json};
 
 /// The alert document's schema version, as the plugin writes it.
 const SCHEMA_VERSION: i64 = 6;
+
+/// The most alerts a monitor's set holds before new document alerts wait.
+const MAX_DOC_ALERTS: usize = 1000;
 
 /// One trigger's outcome in a run.
 pub(super) struct Outcome<'a> {
@@ -19,6 +24,9 @@ pub(super) struct Outcome<'a> {
     /// The bucket a bucket-level trigger's alert is for: its key name and
     /// the `agg_alert_content` shown with the alert.
     pub(super) bucket: Option<(&'a str, Value)>,
+    /// The document a document-level trigger's alert is for: its id and the
+    /// id of its finding.
+    pub(super) doc: Option<(&'a str, String)>,
     /// The run could not decide this trigger: its alerts stay as they are.
     pub(super) keep: bool,
 }
@@ -42,9 +50,32 @@ pub(super) fn parse(set: &[u8]) -> Result<Vec<Value>, String> {
     }
 }
 
-/// The set's stored form.
-pub(super) fn write(alerts: Vec<Value>) -> Vec<u8> {
-    json!({"alerts": alerts}).to_string().into_bytes()
+/// The highest `_seq_no` a document-level monitor has matched, by
+/// `index/shard`, as the set holds it.
+pub(super) fn checkpoint(set: &[u8]) -> BTreeMap<String, i64> {
+    serde_json::from_slice::<Value>(set)
+        .ok()
+        .and_then(|doc| doc["checkpoint"].as_object().cloned())
+        .map(|m| {
+            m.into_iter()
+                .filter_map(|(k, v)| v.as_i64().map(|n| (k, n)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The set's stored form, keeping the checkpoint `current` holds.
+pub(super) fn write(current: &[u8], alerts: Vec<Value>) -> Vec<u8> {
+    write_with(alerts, &checkpoint(current))
+}
+
+/// The set's stored form with `checkpoint`.
+pub(super) fn write_with(alerts: Vec<Value>, checkpoint: &BTreeMap<String, i64>) -> Vec<u8> {
+    let mut doc = json!({"alerts": alerts});
+    if !checkpoint.is_empty() {
+        doc["checkpoint"] = json!(checkpoint);
+    }
+    doc.to_string().into_bytes()
 }
 
 fn opened(subject: &Subject<'_>, t: &Outcome<'_>, now: i64, execution: &str) -> Value {
@@ -76,6 +107,10 @@ fn opened(subject: &Subject<'_>, t: &Outcome<'_>, now: i64, execution: &str) -> 
     if let Some((_, content)) = &t.bucket {
         alert["agg_alert_content"] = content.clone();
     }
+    if let Some((doc, finding)) = &t.doc {
+        alert["related_doc_ids"] = json!([doc]);
+        alert["finding_ids"] = json!([finding]);
+    }
     alert
 }
 
@@ -83,6 +118,9 @@ fn opened(subject: &Subject<'_>, t: &Outcome<'_>, now: i64, execution: &str) -> 
 /// the trigger is a bucket-level one.
 fn is_for(alert: &Value, t: &Outcome<'_>) -> bool {
     alert["trigger_id"] == t.id
+        && t.doc
+            .as_ref()
+            .is_none_or(|(doc, _)| alert["related_doc_ids"][0] == *doc)
         && t.bucket
             .as_ref()
             .is_none_or(|(key, _)| alert["agg_alert_content"]["bucket_keys"][0] == *key)
@@ -107,6 +145,15 @@ pub(super) fn after_run(
     }
     for t in outcomes.iter().filter(|t| !t.keep) {
         let existing = current.iter().find(|a| is_for(a, t));
+        if t.doc.is_some() {
+            // A document is judged once: its alert stays until acknowledged
+            // and is already carried by the trigger's `keep` outcome.
+            if existing.is_none() && t.triggered && next.len() < MAX_DOC_ALERTS {
+                next.push(opened(subject, t, now, execution));
+                changed = true;
+            }
+            continue;
+        }
         match (existing, t.triggered) {
             (None, true) => {
                 next.push(opened(subject, t, now, execution));

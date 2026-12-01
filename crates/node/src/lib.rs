@@ -258,6 +258,8 @@ pub mod settings;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod settings_route;
 #[cfg(feature = "writer")]
+pub mod shard_matches;
+#[cfg(feature = "writer")]
 pub(crate) mod snapshot_global_capture;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 mod snapshot_restore_aliases;

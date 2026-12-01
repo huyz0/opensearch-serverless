@@ -304,7 +304,15 @@ impl AlertingService {
                 (stored, Some((id, entry.version)))
             }
         };
-        let answer = self.run_monitor(&monitor, end, dryrun)?;
+        let tenant = req
+            .header("securitytenant")
+            .unwrap_or(super::DEFAULT_TENANT);
+        let answer = if monitor["monitor_type"] == "doc_level_monitor" {
+            let id = stored.as_ref().map(|(id, _)| id.as_str());
+            self.run_doc_monitor((tenant, id), &monitor, end, dryrun)?
+        } else {
+            self.run_monitor(&monitor, end, dryrun)?
+        };
         if let (false, Some((id, version))) = (dryrun, &stored) {
             let tenant = req
                 .header("securitytenant")
@@ -325,6 +333,10 @@ impl AlertingService {
         let results = answer["trigger_results"].as_object();
         let mut outcomes = Vec::new();
         for trigger in monitor["triggers"].as_array().into_iter().flatten() {
+            if let Some(body) = trigger.get("document_level_trigger") {
+                doc_outcomes(&mut outcomes, body, results, id);
+                continue;
+            }
             let (body, bucket_level) = match (
                 trigger.get("query_level_trigger"),
                 trigger.get("bucket_level_trigger"),
@@ -351,6 +363,7 @@ impl AlertingService {
                         triggered: false,
                         error: None,
                         bucket: None,
+                        doc: None,
                         keep: true,
                     });
                 } else {
@@ -362,6 +375,7 @@ impl AlertingService {
                             triggered: true,
                             error: None,
                             bucket: Some((key, hit["agg_alert_content"].clone())),
+                            doc: None,
                             keep: false,
                         });
                     }
@@ -375,6 +389,7 @@ impl AlertingService {
                 triggered: run["triggered"].as_bool().unwrap_or(false),
                 error: run["error"].as_str(),
                 bucket: None,
+                doc: None,
                 keep: false,
             });
         }
@@ -421,5 +436,48 @@ impl AlertingService {
         let checked = Checked::from_put(&body, now_millis(), self.min_interval_secs, false)
             .map_err(refused)?;
         self.execute_with(req, resp, Some(checked.stored), &body)
+    }
+}
+
+/// The outcomes of a document-level trigger: one that keeps the alerts it
+/// already has, and one for each document the run found it triggered on.
+fn doc_outcomes<'a>(
+    outcomes: &mut Vec<Outcome<'a>>,
+    body: &'a Value,
+    results: Option<&'a serde_json::Map<String, Value>>,
+    monitor_id: &str,
+) {
+    let tid = body["id"].as_str().unwrap_or_default();
+    let Some(run) = results.and_then(|r| r.get(tid)) else {
+        return;
+    };
+    let (name, severity) = (
+        body["name"].as_str().unwrap_or_default(),
+        body["severity"].as_str().unwrap_or("1"),
+    );
+    outcomes.push(Outcome {
+        id: tid,
+        name,
+        severity,
+        triggered: false,
+        error: None,
+        bucket: None,
+        doc: None,
+        keep: true,
+    });
+    for key in run["triggeredDocs"].as_array().into_iter().flatten() {
+        let Some(key) = key.as_str() else { continue };
+        let (doc, index) = key.rsplit_once('|').unwrap_or((key, ""));
+        outcomes.push(Outcome {
+            id: tid,
+            name,
+            severity,
+            triggered: true,
+            error: None,
+            bucket: None,
+            // ALLOC: one id a triggered document, at most the run's document bound.
+            doc: Some((doc, format!("{monitor_id}_{index}_{doc}"))),
+            keep: false,
+        });
     }
 }
