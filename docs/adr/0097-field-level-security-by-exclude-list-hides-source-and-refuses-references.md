@@ -1,6 +1,6 @@
 # 0097: Field-level security by exclude list hides the source and refuses references
 
-**Status:** Proposed (needs an independent review before it is accepted)
+**Status:** Accepted after independent review, 2026-12-01
 
 ## Context
 
@@ -22,3 +22,10 @@ Stock field-level security removes fields from what a role can see: hits, querie
 
 - A visible-field search works; a search that mentions a hidden field name anywhere is refused rather than answered as "no such field".
 - Cost: no store request; one pass over the recorded body, at most the body limit.
+
+
+## Review additions
+
+- Queries that can search every field (`query_string`, `simple_query_string`, `multi_match`, `more_like_this`, `wrapper`, `template`) and the URL parameter `q` are refused while any field is hidden.
+- An exclude entry containing `*` or `?` grants nothing; the wildcard check on requests is iterative, bounded by pattern times text.
+- Limit: `copy_to` targets and field aliases that point at a hidden field are not resolved; an index using them should not rely on exclude lists (an include-list and mapping-aware design is 8c).

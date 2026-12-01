@@ -68,8 +68,6 @@ fn a_request_that_names_a_hidden_field_is_refused() {
         r#"{"sort":[{"secret":"asc"}]}"#,
         r#"{"size":0,"aggs":{"t":{"terms":{"field":"secret"}}}}"#,
         r#"{"query":{"wildcard":{"sec*":"s1"}}}"#,
-        r#"{"query":{"query_string":{"query":"secret:s1"}}}"#,
-        r#"{"query":{"match":{"owner":{"query":"secret"}}}}"#,
     ] {
         let r = search(&n, body);
         assert_eq!(r.0, 403, "{body}: {r:?}");
@@ -77,6 +75,8 @@ fn a_request_that_names_a_hidden_field_is_refused() {
     }
     for target in [
         "/docs/_search?q=secret:s1",
+        "/docs/_search?q=s1",
+        "/docs/_search?q=s1&df=owner",
         "/docs/_search?sort=secret:asc",
         "/docs/_search?_source_includes=secret",
     ] {
@@ -168,4 +168,48 @@ fn an_identity_without_fls_is_unchanged() {
     assert_eq!(r.0, 200, "{r:?}");
     assert_eq!(total(&r.1), 1, "{r:?}");
     assert!(r.1.contains(r#""secret":"s1""#), "{r:?}");
+}
+
+// docs/specs/security-complete AC-44
+#[test]
+fn a_query_that_can_search_every_field_is_refused() {
+    let dir = TempDir::new("boot-fls-all-fields");
+    let n = node_with(&dir, HIDE_SECRET);
+    for body in [
+        r#"{"query":{"query_string":{"query":"s1"}}}"#,
+        r#"{"query":{"query_string":{"query":"s\\ecret:s1"}}}"#,
+        r#"{"query":{"query_string":{"query":"sec*:s1"}}}"#,
+        r#"{"query":{"simple_query_string":{"query":"s1"}}}"#,
+        r#"{"query":{"multi_match":{"query":"s1"}}}"#,
+        r#"{"query":{"more_like_this":{"like":"s1"}}}"#,
+        r#"{"query":{"wrapper":{"query":"eyJ0ZXJtIjp7InNlY3JldCI6InMxIn19"}}}"#,
+    ] {
+        let r = search(&n, body);
+        assert_eq!(r.0, 403, "{body}: {r:?}");
+    }
+    // A match whose text merely contains the name is a visible-field search.
+    let ok = search(
+        &n,
+        r#"{"query":{"match":{"owner":{"query":"the secret"}}}}"#,
+    );
+    assert_eq!(ok.0, 200, "{ok:?}");
+}
+
+// docs/specs/security-complete AC-44
+#[test]
+fn a_hostile_wildcard_is_refused_quickly() {
+    let dir = TempDir::new("boot-fls-glob");
+    let n = node_with(&dir, HIDE_SECRET);
+    let stars = format!("{}z", "*".repeat(100_000));
+    let body = format!(r#"{{"query":{{"wildcard":{{"{stars}":"x"}}}}}}"#);
+    let started = std::time::Instant::now();
+    let r = search(&n, &body);
+    // Refused either by the field check or by the JSON name-length bound.
+    assert!(matches!(r.0, 400 | 403), "{}", &r.1[..r.1.len().min(200)]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    let interleaved = format!("{}z", "*a".repeat(5_000));
+    let body = format!(r#"{{"query":{{"wildcard":{{"{interleaved}":"x"}}}}}}"#);
+    let r = search(&n, &body);
+    assert_ne!(r.0, 500, "{}", &r.1[..r.1.len().min(200)]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }

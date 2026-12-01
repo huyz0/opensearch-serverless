@@ -96,6 +96,9 @@ fn include_lists_mixed_lists_and_masked_fields_grant_nothing() {
         r#","fls":["visible","~secret"]"#,
         r#","masked_fields":["ssn"]"#,
         r#","fls":["~secret"],"masked_fields":["ssn"]"#,
+        r#","fls":["~sec*"]"#,
+        r#","fls":["~s?cret"]"#,
+        r#","fls":["~"]"#,
     ] {
         let c = config(&[("r", &role(extra))]);
         assert_eq!(scope(&c, &["docs1"]), None, "{extra}");

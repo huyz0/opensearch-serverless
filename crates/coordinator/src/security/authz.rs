@@ -108,7 +108,9 @@ fn role_of(doc: &Json) -> Role {
                 // Only an array of `~field` entries is an exclude list; any other
                 // non-empty `fls` (an include entry, a string) grants nothing.
                 let exclude_list = matches!(p.get("fls"), Some(Json::Arr(a)) if a.len() == fls.len())
-                    && fls.iter().all(|f| f.starts_with('~') && f.len() > 1);
+                    && fls
+                        .iter()
+                        .all(|f| f.starts_with('~') && f.len() > 1 && !f.contains(['*', '?']));
                 let field_rules = (present("fls") && !exclude_list)
                     || present("masked_fields")
                     || (dls.is_none() && present("dls"));

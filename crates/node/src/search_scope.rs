@@ -30,7 +30,13 @@ pub trait ReadScope: Send + Sync {
 }
 
 /// The keys that return field values by a route other than `_source`.
-const RETURNING: [&str; 7] = [
+const RETURNING: [&str; 13] = [
+    "query_string",
+    "simple_query_string",
+    "multi_match",
+    "more_like_this",
+    "wrapper",
+    "template",
     "fields",
     "docvalue_fields",
     "stored_fields",
@@ -63,12 +69,30 @@ fn refused() -> Answer {
 // ARITH: indices into the two slices, each stepped by one and bounded by their lengths.
 #[allow(clippy::arithmetic_side_effects)]
 fn glob(pattern: &[u8], text: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => text.is_empty(),
-        Some((b'*', rest)) => (0..=text.len()).any(|n| glob(rest, &text[n..])),
-        Some((b'?', rest)) => !text.is_empty() && glob(rest, &text[1..]),
-        Some((c, rest)) => text.first() == Some(c) && glob(rest, &text[1..]),
+    // Iterative two-pointer match: at most pattern x text steps, no recursion.
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                star = Some((p, t));
+                p += 1;
+            }
+            Some(&c) if c == b'?' || c == text[t] => {
+                p += 1;
+                t += 1;
+            }
+            _ => match star {
+                Some((sp, st)) => {
+                    p = sp + 1;
+                    t = st + 1;
+                    star = Some((sp, st + 1));
+                }
+                None => return false,
+            },
+        }
     }
+    pattern[p..].iter().all(|&c| c == b'*')
 }
 
 impl ReadView {
@@ -88,11 +112,6 @@ impl ReadView {
         })
     }
 
-    /// Whether `text` mentions a hidden field's name anywhere in it.
-    fn mentions(&self, text: &str) -> bool {
-        self.hidden.iter().any(|h| text.contains(h.as_str()))
-    }
-
     /// Refuses a request that names a hidden field, or asks for a value by a
     /// route that does not go through `_source`: any key or string of the
     /// body, and the URL parameters that carry fields.
@@ -100,9 +119,16 @@ impl ReadView {
         if self.hidden.is_empty() {
             return Ok(());
         }
+        // `q` searches every field by default, so it is refused outright.
+        if req.param("q").is_some() {
+            return Err(refused());
+        }
         for name in FIELD_PARAMS {
+            // Each comma-separated item, without a `:asc` style suffix.
             if let Some(value) = req.param(name)
-                && (self.names(&value) || self.mentions(&value))
+                && value
+                    .split(',')
+                    .any(|item| self.names(item.split(':').next().unwrap_or(item)))
             {
                 return Err(refused());
             }
@@ -117,7 +143,6 @@ impl ReadView {
                 Kind::String => {
                     let value = parser.text();
                     self.names(value)
-                        || (parser.current_name() == Some("query") && self.mentions(value))
                 }
                 _ => false,
             };
