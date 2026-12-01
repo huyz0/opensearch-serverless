@@ -10,7 +10,7 @@ const MAGIC: &[u8; 4] = b"IP2G";
 const VERSION: u8 = 1;
 const HEADER: usize = 16;
 /// Bytes of a serialized index: the header and one offset per prefix, and the end.
-pub const INDEX_BYTES: usize = HEADER + (BUCKETS + 1) * 4;
+pub(super) const INDEX_BYTES: usize = HEADER + (BUCKETS + 1) * 4;
 
 /// A run of records, `first..first + len`, by position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

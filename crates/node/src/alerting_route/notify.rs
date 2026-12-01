@@ -89,43 +89,123 @@ fn throttle_ms(action: &Value) -> Option<i64> {
     Some(value.saturating_mul(unit))
 }
 
-/// The actions due on the ACTIVE alerts of `alerts`: each alert's
-/// `action_execution_results` is stamped with `now` for the actions that
-/// run. Returns the messages to send and whether any alert changed.
+/// Which kind of alert an action is for: opened in this run, still active
+/// from an earlier one, or completed by this run.
+const NEW: &str = "NEW";
+const DEDUPED: &str = "DEDUPED";
+const COMPLETED: &str = "COMPLETED";
+
+/// The kinds of alert a per-alert action acts on: its policy's list, or new
+/// and still-active ones.
+fn actionable(action: &Value) -> Vec<&str> {
+    action["action_execution_policy"]["action_execution_scope"]["per_alert"]["actionable_alerts"]
+        .as_array()
+        .map_or_else(
+            || vec![DEDUPED, NEW],
+            |kinds| kinds.iter().filter_map(Value::as_str).collect(),
+        )
+}
+
+/// Whether `action` is one message a run rather than one an alert.
+fn per_execution(action: &Value) -> bool {
+    action["action_execution_policy"]["action_execution_scope"]
+        .get("per_execution")
+        .is_some()
+}
+
+/// One action's message for a run, or for one alert of it.
+fn dispatch(alert_id: &str, action: &Value, text: String) -> Dispatch {
+    Dispatch {
+        alert_id: alert_id.to_owned(),
+        action_id: action["id"].as_str().unwrap_or_default().to_owned(),
+        action_name: action["name"].as_str().unwrap_or_default().to_owned(),
+        destination: action["destination_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        text,
+    }
+}
+
+/// What a run changed for the actions: the alerts it holds, `completed` ones
+/// it ended, and `execution`, the id the alerts it opened carry.
+pub(super) struct Run<'a> {
+    pub(super) completed: &'a [Value],
+    pub(super) execution: &'a str,
+}
+
+/// The trigger of `monitor` with `id`, of any level.
+fn trigger_of<'a>(monitor: &'a Value, id: &Value) -> Option<&'a Value> {
+    monitor["triggers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            t.get("query_level_trigger")
+                .or_else(|| t.get("bucket_level_trigger"))
+                .or_else(|| t.get("document_level_trigger"))
+        })
+        .find(|t| t["id"] == *id)
+}
+
+/// The actions due: each alert's `action_execution_results` is stamped with
+/// `now` for the per-alert actions that run on an ACTIVE alert. Returns the
+/// messages to send and whether any alert changed.
+///
+/// A per-alert action acts on the kinds of alert its policy lists (new and
+/// still-active by default), once the throttle allows; a per-execution one
+/// sends a single message a run, with `newAlerts`, `dedupedAlerts`,
+/// `completedAlerts` and `currentAlerts` in its context.
 pub(super) fn due(
     alerts: &mut [Value],
     monitor: &Value,
     ctx: &Value,
-    now: i64,
+    (now, run): (i64, &Run<'_>),
 ) -> (Vec<Dispatch>, bool) {
     let mut sends = Vec::new();
     let mut changed = false;
+    // Per trigger and action: the alerts of each kind a per-execution action sees.
+    let mut grouped: Vec<(Value, [Vec<Value>; 3])> = Vec::new();
+    let mut place = |trigger: &Value, kind: usize, alert: &Value| {
+        let at = grouped.iter().position(|(t, _)| t == trigger);
+        let at = at.unwrap_or_else(|| {
+            grouped.push((trigger.clone(), Default::default()));
+            grouped.len().saturating_sub(1)
+        });
+        if let Some((_, kinds)) = grouped.get_mut(at) {
+            kinds[kind].push(alert.clone());
+        }
+    };
+    for alert in run.completed {
+        if let Some(trigger) = trigger_of(monitor, &alert["trigger_id"]) {
+            place(trigger, 2, alert);
+        }
+    }
     for alert in alerts.iter_mut() {
         if alert["state"] != "ACTIVE" {
             continue;
         }
-        let trigger = monitor["triggers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|t| {
-                t.get("query_level_trigger")
-                    .or_else(|| t.get("bucket_level_trigger"))
-                    .or_else(|| t.get("document_level_trigger"))
-            })
-            .find(|t| t["id"] == alert["trigger_id"]);
-        let Some(trigger) = trigger else { continue };
+        let Some(trigger) = trigger_of(monitor, &alert["trigger_id"]) else {
+            continue;
+        };
+        let kind = if alert["execution_id"] == run.execution {
+            NEW
+        } else {
+            DEDUPED
+        };
+        place(trigger, usize::from(kind == DEDUPED), alert);
         let mut local = ctx.clone();
         local["alert"] = alert.clone();
         local["trigger"] = trigger.clone();
         for action in trigger["actions"].as_array().into_iter().flatten() {
+            if per_execution(action) || !actionable(action).contains(&kind) {
+                continue;
+            }
             let action_id = action["id"].as_str().unwrap_or_default();
-            let results = alert["action_execution_results"].as_array_mut();
-            let last = results.as_ref().and_then(|r| {
-                r.iter()
-                    .find(|e| e["action_id"] == action_id)
-                    .and_then(|e| e["last_execution_time"].as_i64())
-            });
+            let last = alert["action_execution_results"]
+                .as_array()
+                .and_then(|r| r.iter().find(|e| e["action_id"] == action_id))
+                .and_then(|e| e["last_execution_time"].as_i64());
             // A document's alert acts once, when it opens.
             let for_document = alert["related_doc_ids"]
                 .as_array()
@@ -139,18 +219,51 @@ pub(super) fn due(
             let source = action["message_template"]["source"]
                 .as_str()
                 .unwrap_or_default();
-            sends.push(Dispatch {
-                alert_id: alert["id"].as_str().unwrap_or_default().to_owned(),
-                action_id: action_id.to_owned(),
-                action_name: action["name"].as_str().unwrap_or_default().to_owned(),
-                destination: action["destination_id"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-                text: render(source, &local),
-            });
+            sends.push(dispatch(
+                alert["id"].as_str().unwrap_or_default(),
+                action,
+                render(source, &local),
+            ));
             stamp(alert, action_id, Some(now));
             changed = true;
+        }
+    }
+    for alert in run.completed {
+        let Some(trigger) = trigger_of(monitor, &alert["trigger_id"]) else {
+            continue;
+        };
+        let mut local = ctx.clone();
+        local["alert"] = alert.clone();
+        local["trigger"] = trigger.clone();
+        for action in trigger["actions"].as_array().into_iter().flatten() {
+            if !per_execution(action) && actionable(action).contains(&COMPLETED) {
+                let source = action["message_template"]["source"]
+                    .as_str()
+                    .unwrap_or_default();
+                sends.push(dispatch("", action, render(source, &local)));
+            }
+        }
+    }
+    for (trigger, [new, deduped, completed]) in &grouped {
+        for action in trigger["actions"].as_array().into_iter().flatten() {
+            if !per_execution(action) {
+                continue;
+            }
+            let current: Vec<&Value> = new.iter().chain(deduped).collect();
+            let mut local = ctx.clone();
+            local["trigger"] = trigger.clone();
+            local["newAlerts"] = json!(new);
+            local["dedupedAlerts"] = json!(deduped);
+            local["completedAlerts"] = json!(completed);
+            local["currentAlerts"] = json!(current);
+            let source = action["message_template"]["source"]
+                .as_str()
+                .unwrap_or_default();
+            let first = current
+                .first()
+                .and_then(|a| a["id"].as_str())
+                .unwrap_or_default();
+            sends.push(dispatch(first, action, render(source, &local)));
         }
     }
     (sends, changed)

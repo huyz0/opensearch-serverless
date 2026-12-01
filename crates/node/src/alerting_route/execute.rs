@@ -49,7 +49,16 @@ pub(super) fn instant(millis: i64) -> String {
 
 /// The length of a monitor's period in milliseconds: its interval, or a
 /// minute for a cron schedule, whose previous fire the node does not track.
-pub(super) fn period_millis(monitor: &Value) -> i64 {
+pub(super) fn period_millis(monitor: &Value, end: i64) -> i64 {
+    if let Some(cron) = monitor["schedule"].get("cron") {
+        // The window of a cron run reaches back as far as the gap to the next match.
+        let after = crate::ism_run::cron::next_after(
+            cron["expression"].as_str().unwrap_or_default(),
+            cron["timezone"].as_str().unwrap_or("UTC"),
+            end,
+        );
+        return after.map_or(60_000, |n| n.saturating_sub(end).max(60_000));
+    }
     let period = &monitor["schedule"]["period"];
     let interval = period["interval"].as_i64().unwrap_or(1);
     let unit = match period["unit"].as_str() {
@@ -220,7 +229,7 @@ impl AlertingService {
                 None,
             ));
         }
-        let start = end.saturating_sub(period_millis(monitor));
+        let start = end.saturating_sub(period_millis(monitor, end));
         let results = self.input_results(monitor, start, end)?;
         let mut triggers = Map::new();
         for trigger in monitor["triggers"].as_array().into_iter().flatten() {

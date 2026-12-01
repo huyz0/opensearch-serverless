@@ -13,11 +13,15 @@ mod csv;
 mod index;
 mod load;
 mod schema;
+#[cfg(feature = "coordinator")]
+mod store;
 
 pub use builder::TableBuilder;
 pub use index::{Index, Span};
 pub use load::{LoadError, Loaded, build, scan};
 pub use schema::Schema;
+#[cfg(feature = "coordinator")]
+pub use store::{Marker, StoreError, Table, TableStore};
 
 /// The address family of a table; a datasource holds one table a family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,7 +87,23 @@ pub struct Layout {
     pub payload: usize,
 }
 
+/// About how many bytes of records one chunk (and one stored object) holds.
+pub const CHUNK_BYTES: usize = 1 << 20;
+
 impl Layout {
+    /// Records in one chunk: as many as fit [`CHUNK_BYTES`], at least one.
+    pub fn records_per_chunk(&self) -> usize {
+        CHUNK_BYTES
+            .checked_div(self.record_len())
+            .unwrap_or(1)
+            .max(1)
+    }
+
+    /// Bytes of a full chunk.
+    pub fn chunk_bytes(&self) -> usize {
+        self.records_per_chunk().saturating_mul(self.record_len())
+    }
+
     /// Bytes of one record: start, end and payload.
     pub fn record_len(&self) -> usize {
         self.family
