@@ -91,20 +91,29 @@ impl AlertingService {
                 .map_err(|_| MetaError::InvalidArgument("a stored alert set is unreadable"))?;
             let moved = alert::after_run(&alerts, subject, outcomes, now, execution);
             let mut next = moved.clone().unwrap_or_else(|| alerts.clone());
-            if let Some(sink) = &self.history {
-                let done = alert::completed(&alerts, &next, now, tenant);
-                if !done.is_empty() {
-                    let docs: Vec<Doc> = done.iter().map(history_doc).collect();
-                    let results = sink
-                        .index(HISTORY_INDEX, &docs)
-                        .map_err(|_| MetaError::InvalidArgument("alert history is not writable"))?;
-                    if results.iter().any(|r| r.status >= 300) {
-                        return Err(MetaError::InvalidArgument("alert history is not writable"));
-                    }
+            let done = alert::completed(&alerts, &next, now, tenant);
+            if let (Some(sink), false) = (&self.history, done.is_empty()) {
+                let docs: Vec<Doc> = done.iter().map(history_doc).collect();
+                let results = sink
+                    .index(HISTORY_INDEX, &docs)
+                    .map_err(|_| MetaError::InvalidArgument("alert history is not writable"))?;
+                if results.iter().any(|r| r.status >= 300) {
+                    return Err(MetaError::InvalidArgument("alert history is not writable"));
                 }
             }
             let (due, stamped) = if self.sender.is_some() {
-                notify::due(&mut next, monitor, ctx, at)
+                notify::due(
+                    &mut next,
+                    monitor,
+                    ctx,
+                    (
+                        at,
+                        &notify::Run {
+                            completed: &done,
+                            execution,
+                        },
+                    ),
+                )
             } else {
                 (Vec::new(), false)
             };
