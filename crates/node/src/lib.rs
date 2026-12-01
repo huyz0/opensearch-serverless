@@ -34,6 +34,7 @@ pub mod boot;
 mod bulk_extra;
 #[cfg(feature = "writer")]
 pub mod bulk_handler;
+#[cfg(feature = "writer")]
 pub mod bulk_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod bulk_sink;
