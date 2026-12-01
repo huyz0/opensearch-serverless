@@ -76,3 +76,8 @@ required-features = ["emulator"]
 
 [lints]
 workspace = true
+
+# Wall-clock bench of request signing; no external harness.
+[[bench]]
+name = "sign"
+harness = false
