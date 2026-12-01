@@ -28,3 +28,5 @@ src/container/tests.rs	new		the unit tests of container
 src/container/container.json	new		the mapping of the container index
 src/container/working.json	new		the mapping of working memories
 src/container/sessions.json	new		the mapping of sessions
+src/mcp.rs	new		MCP messages, replies and tool selection (MlMcp)
+src/mcp/tests.rs	new		the unit tests of mcp

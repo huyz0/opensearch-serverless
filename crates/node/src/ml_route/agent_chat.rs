@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 
 use super::agent_run::Run;
 use super::agent_turn::Turn;
+use super::mcp::Found;
 use super::memory::MESSAGE;
 use super::{MlService, bad, refuse};
 
@@ -40,6 +41,16 @@ struct Chat<'a> {
     specs: Vec<(String, &'a Map<String, Value>)>,
     interactions: String,
     turn: Option<Turn>,
+    /// The tools taken from the agent's MCP connectors.
+    mcp: Found,
+}
+
+impl Chat<'_> {
+    /// Whether the agent has a tool of this name, its own or an MCP server's.
+    fn has(&self, name: &str) -> bool {
+        self.specs.iter().any(|(n, _)| n == name)
+            || self.mcp.tools.iter().any(|(_, t)| t.name == name)
+    }
 }
 
 fn read_params(into: &mut Params, from: Option<&Value>) {
@@ -112,7 +123,14 @@ impl MlService {
             specs,
             interactions: String::new(),
             turn: None,
+            mcp: Found {
+                tools: Vec::new(),
+                sessions: Vec::new(),
+            },
         };
+        if let Some(raw) = chat.params.get("mcp_connectors").cloned() {
+            chat.mcp = self.mcp_resolve(&raw, marker, doc);
+        }
         let history = if agent.get("memory").is_some_and(Value::is_object) {
             self.begin_memory(&mut chat, req)?
         } else {
@@ -181,7 +199,7 @@ impl MlService {
                 Reply::Tool(call) => {
                     let raw = data.to_string();
                     self.trace(chat, &chat.question.clone(), &raw, "LLM")?;
-                    if !chat.specs.iter().any(|(n, _)| *n == call.name) {
+                    if !chat.has(&call.name) {
                         return self.finish(chat, &raw);
                     }
                     if round >= chat.max.saturating_sub(1) {
@@ -284,6 +302,12 @@ impl MlService {
                         .unwrap_or(false),
                 }
             })
+            .chain(chat.mcp.tools.iter().map(|(_, t)| ToolEntry {
+                name: t.name.clone(),
+                description: t.description.clone(),
+                schema: Some(t.input_schema.clone()),
+                strict: false,
+            }))
             .collect();
         tool_configs(chat.style, &entries)
     }
@@ -298,6 +322,10 @@ impl MlService {
         req: &mut Request<'_>,
         (marker, doc): (&mut [u8], &mut [u8]),
     ) -> Result<(), RestError> {
+        if let Some((connector, _)) = chat.mcp.tools.iter().find(|(_, t)| t.name == call.name) {
+            let connector = connector.clone();
+            return self.use_mcp(chat, call, &connector, run);
+        }
         let Some((_, spec)) = chat.specs.iter().find(|(n, _)| *n == call.name) else {
             return Ok(());
         };
@@ -345,6 +373,48 @@ impl MlService {
         self.trace(chat, &call.arguments, &shown, &call.name)?;
         chat.interactions.push_str(&format!(
             ", {assistant}, {}",
+            tool_result(chat.style, &call.id, &call.name, &told, failed)
+        ));
+        Ok(())
+    }
+
+    /// Runs the MCP tool the model asked for, as `use_tool` runs the others.
+    fn use_mcp(
+        &self,
+        chat: &mut Chat<'_>,
+        call: &ToolCall,
+        connector: &str,
+        run: &mut Run,
+    ) -> Result<(), RestError> {
+        run.call()?;
+        run.spend([call.arguments.as_str()])?;
+        let (answer, failed) =
+            match self.mcp_call(&mut chat.mcp, connector, &call.name, &call.arguments) {
+                Ok(a) => (a, false),
+                Err(e) => {
+                    let reason = e
+                        .as_exception()
+                        .map(|x| x.reason().to_owned())
+                        .unwrap_or_default();
+                    (reason, true)
+                }
+            };
+        run.spend([answer.as_str()])?;
+        let (shown, told) = if failed {
+            (
+                format!(
+                    "Failed to run the tool {} with the error message {answer}.",
+                    call.name
+                ),
+                format!("Tool {} failed: {answer}", call.name),
+            )
+        } else {
+            (answer.clone(), answer)
+        };
+        self.trace(chat, &call.arguments, &shown, &call.name)?;
+        chat.interactions.push_str(&format!(
+            ", {}, {}",
+            call.message,
             tool_result(chat.style, &call.id, &call.name, &told, failed)
         ));
         Ok(())

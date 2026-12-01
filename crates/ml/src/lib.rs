@@ -10,6 +10,7 @@ pub mod container;
 pub mod credentials;
 pub mod flow;
 pub mod local;
+pub mod mcp;
 pub mod memory;
 pub mod plan;
 pub mod predict;

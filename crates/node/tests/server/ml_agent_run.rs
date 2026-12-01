@@ -52,12 +52,22 @@ pub(super) fn rig_with(
     search: bool,
     memory: Option<Arc<dyn MemoryStore>>,
 ) -> Rig {
+    rig_ports(vec![port], limits, search, memory)
+}
+
+/// A rig whose outbound calls may reach any of `ports`.
+pub(super) fn rig_ports(
+    ports: Vec<u16>,
+    limits: AgentLimits,
+    search: bool,
+    memory: Option<Arc<dyn MemoryStore>>,
+) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let policy = Policy {
         egress: EgressPolicy {
             allow_private: true,
-            ports: vec![port],
+            ports,
             deny_hosts: Vec::new(),
         },
         allow_http: true,

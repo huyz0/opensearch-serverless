@@ -122,6 +122,7 @@ mod ltr_routes;
 mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ml_agent_chat;
+mod ml_agent_mcp;
 mod ml_agent_plan;
 mod ml_agent_run;
 mod ml_agents;

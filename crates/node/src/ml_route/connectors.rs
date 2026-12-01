@@ -106,7 +106,7 @@ impl MlService {
         Ok(self.master_key.get_or_init(|| key))
     }
 
-    fn connector_id(req: &Request<'_>) -> Result<String, RestError> {
+    pub(super) fn connector_id(req: &Request<'_>) -> Result<String, RestError> {
         req.path_param("connector_id")
             .map(std::borrow::Cow::into_owned)
             .ok_or_else(|| bad("a connector id is required"))
