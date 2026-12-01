@@ -11,7 +11,7 @@ fn a_route_with_no_row_and_a_prefix_route_need_all_access() {
     assert_eq!(rule_of(true, None, "/_plugins/_ml"), Rule::AllAccess);
     assert_eq!(
         rule_of(false, Some(Method::Get), "/{index}/_search"),
-        Rule::Index("indices:data/read/search")
+        Rule::Filtered("indices:data/read/search")
     );
     assert_eq!(
         rule_of(false, Some(Method::Delete), "/{index}/_search"),

@@ -147,6 +147,48 @@ fn a_policy_that_is_not_exactly_that_is_refused() {
     ] {
         assert!(Policy::parse(&bad).is_err(), "{bad}");
     }
+    // A library is trusted by a signature instead of a hash: a key and its
+    // signature together, and not both ways at once.
+    let key = "cd".repeat(32);
+    let sig = "ef".repeat(64);
+    let signed = Policy::parse(&format!(
+        r#"{{"plugins":[{{"id":"a","tier":"native","library":"/opt/a.so","signer":"{key}","signature":"{sig}"}}]}}"#
+    ))
+    .expect("a native entry may be signed");
+    assert_eq!(signed.entries()[0].signer.as_deref(), Some(key.as_str()));
+    assert_eq!(signed.entries()[0].signature.as_deref(), Some(sig.as_str()));
+    assert_eq!(signed.entries()[0].sha256, None);
+    for bad in [
+        // A key without its signature, and a signature without its key.
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"native","library":"/a.so","signer":"{key}"}}]}}"#
+        ),
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"native","library":"/a.so","signature":"{sig}"}}]}}"#
+        ),
+        // Both ways at once.
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"native","library":"/a.so","sha256":"{hash}","signer":"{key}","signature":"{sig}"}}]}}"#
+        ),
+        // Not hex, not the right length, in capitals.
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"native","library":"/a.so","signer":"zz","signature":"{sig}"}}]}}"#
+        ),
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"native","library":"/a.so","signer":"{key}","signature":"{}"}}]}}"#,
+            "ef".repeat(63)
+        ),
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"native","library":"/a.so","signer":"{}","signature":"{sig}"}}]}}"#,
+            "CD".repeat(32)
+        ),
+        // Only a library is signed.
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"wasm","signer":"{key}","signature":"{sig}"}}]}}"#
+        ),
+    ] {
+        assert!(Policy::parse(&bad).is_err(), "{bad}");
+    }
     let longest = Policy::parse(&format!(
         r#"{{"plugins":[{{"id":"a","tier":"native","library":"{}","sha256":"{hash}"}}]}}"#,
         "a".repeat(1024)

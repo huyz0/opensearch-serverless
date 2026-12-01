@@ -14,13 +14,7 @@ use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
 /// Statements this slice refuses, each served by a later slice or by the node.
-const LATER: &[&str] = &[
-    "ppl-describe",
-    "ppl-expand",
-    "ppl-join",
-    "ppl-lookup",
-    "ppl-patterns",
-];
+const LATER: &[&str] = &["ppl-expand", "ppl-patterns"];
 
 /// Statements about index names: the node resolves the names, so they are checked there.
 const NODE: &[&str] = &["ppl-multi-source", "ppl-unknown-index"];
@@ -57,17 +51,8 @@ fn corpus() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Our schema and rows for a statement over the recorded documents.
-fn run(
-    stmt: &str,
-    docs: &[Value],
-    mapping: &Value,
-) -> Result<(Value, Vec<Value>), oss_query::Error> {
-    let m = Mapping::from_json(mapping).unwrap();
-    // The recorded statements name `compat-sql`; the planner takes the field part only.
-    let sel = parse_ppl(stmt, &Limits::default())?;
-    let p = plan(&sel, &m, 10_000)?;
-    let body = p.body();
+/// What a search of `body` answers over `docs`, by the test evaluator.
+fn answer_of(body: &Value, docs: &[Value], mapping: &Value, stmt: &str) -> Value {
     let text = |f: &str| mapping["properties"][f.split('.').next().unwrap()]["type"] == "text";
     let mut hits: Vec<Value> = Vec::new();
     for (i, d) in docs.iter().enumerate() {
@@ -92,7 +77,7 @@ fn run(
         });
         hits = order.into_iter().map(|i| hits[i].clone()).collect();
     }
-    let answer = if let Some(aggs) = body.get("aggregations") {
+    if let Some(aggs) = body.get("aggregations") {
         let srcs: Vec<Value> = hits.iter().map(|h| h["_source"].clone()).collect();
         json!({"hits": {"total": {"value": srcs.len()}, "hits": []}, "aggregations": eval::aggregate(&srcs, aggs)})
     } else {
@@ -100,7 +85,48 @@ fn run(
         let size = body.get("size").and_then(Value::as_u64).unwrap_or(10) as usize;
         let page: Vec<Value> = hits.into_iter().skip(from).take(size).collect();
         json!({"hits": {"total": {"value": page.len(), "relation": "eq"}, "hits": page}})
-    };
+    }
+}
+
+/// Our schema and rows for a statement over the recorded documents.
+fn run(
+    stmt: &str,
+    docs: &[Value],
+    mapping: &Value,
+) -> Result<(Value, Vec<Value>), oss_query::Error> {
+    let m = Mapping::from_json(mapping).unwrap();
+    if let Some(table) = oss_query::ppl_describe_target(stmt, &Limits::default()) {
+        let out = oss_query::ppl_describe("opensearch", &table, &m, 10_000)?;
+        let v: Value = serde_json::from_str(&out).unwrap();
+        return Ok((
+            v["schema"].clone(),
+            v["datarows"].as_array().cloned().unwrap_or_default(),
+        ));
+    }
+    // The recorded statements name `compat-sql`; the planner takes the field part only.
+    let sel = parse_ppl(stmt, &Limits::default())?;
+    if let Some(index) = sel.join_index() {
+        let data = read(dir().join("data.json"));
+        let other = &data["indices"][index];
+        let rm = Mapping::from_json(&other["mappings"]).unwrap();
+        let jp = oss_query::plan_join(&sel, &m, &rm, 10_000)?;
+        let left = answer_of(jp.left_body(), docs, mapping, stmt);
+        let right = answer_of(
+            jp.right_body(),
+            other["docs"].as_array().unwrap(),
+            &other["mappings"],
+            stmt,
+        );
+        let r = jp.rows(&left, &right)?;
+        let out = write(Format::Jdbc, jp.plan(), &r, 1 << 20).unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        return Ok((
+            v["schema"].clone(),
+            v["datarows"].as_array().cloned().unwrap_or_default(),
+        ));
+    }
+    let p = plan(&sel, &m, 10_000)?;
+    let answer = answer_of(p.body(), docs, mapping, stmt);
     let r = p.finish(rows(&p, &answer).unwrap());
     let out = write(Format::Jdbc, &p, &r, 1 << 20).unwrap();
     let v: Value = serde_json::from_str(&out).unwrap();

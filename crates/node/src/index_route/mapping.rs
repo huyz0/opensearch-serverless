@@ -141,6 +141,8 @@ impl IndexService {
                 return Err(not_found(index));
             };
             let options = ParseOptions {
+                knn: self.knn.then_some(true),
+                knn_models: self.knn && self.model_refs.is_some(),
                 geo: self.geo,
                 ..ParseOptions::default()
             };
@@ -150,6 +152,12 @@ impl IndexService {
                 MappingPlan::Replace(text) => text,
             };
             between(attempt);
+            // The models the merged mapping names are recorded before the
+            // descriptor that names them is written, as a create does.
+            let models = Mapping::from_descriptor(Some(&merged))
+                .map_err(|e| RestError::exception(400, mapping_failure(&e)))?
+                .model_ids();
+            self.name_models(index, &models)?;
             let mut updated = record.clone();
             let slack = 8 << 10;
             updated.mapping = Some(Cow::Owned(merged));

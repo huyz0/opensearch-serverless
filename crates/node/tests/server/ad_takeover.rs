@@ -12,7 +12,9 @@ use oss_ext::doc_sink::{Doc, DocResult, DocSink};
 use oss_ext::host::HostError;
 use oss_format::Marker;
 use oss_meta::CheckpointStore;
-use oss_node::ad_route::{Outcome, Runner, Timing, WindowSearch};
+use std::time::Duration;
+
+use oss_node::ad_route::{Flushed, Outcome, Runner, Timing, WindowSearch};
 use oss_rest::RestError;
 use serde_json::{Value, json};
 
@@ -251,4 +253,81 @@ fn deleting_a_detector_tombstones_its_checkpoint_and_removes_the_chunks() {
         None,
     );
     assert_eq!(again.status, 404);
+}
+
+#[test]
+fn a_flush_writes_what_was_fed_since_the_last_checkpoint_and_a_takeover_reads_it() {
+    let control = fixture();
+    let (stay, _) = runner(&control, "node-a", 1);
+    run_to(&stay, &control, 150, 200);
+    let want = stay
+        .run(&control.id, &control.detector, due(SPIKE))
+        .unwrap();
+
+    // An interval of 1,000 slots: the cadence writes nothing; the stop does.
+    let f = fixture();
+    let (owner, _) = runner(&f, "node-a", 1_000);
+    run_to(&owner, &f, 150, 200);
+    assert!(marker(&f).is_none(), "the cadence has written nothing yet");
+    let flushed = owner.flush(Duration::from_secs(5));
+    assert_eq!(
+        flushed,
+        Flushed {
+            written: 1,
+            failed: 0,
+            dropped: 0
+        }
+    );
+    let Some(Marker::Live { last_fed_slot, .. }) = marker(&f) else {
+        panic!("the stop's checkpoint");
+    };
+    assert_eq!(last_fed_slot, 199);
+    // nothing is dirty now: a second flush writes nothing
+    assert_eq!(owner.flush(Duration::from_secs(5)), Flushed::default());
+
+    let (next, searches) = runner(&f, "node-b", 1_000);
+    let got = next.run(&f.id, &f.detector, due(SPIKE)).unwrap();
+    assert_eq!(got, want, "the model the stop wrote scores the spike alike");
+    assert_eq!(*searches.searches.lock().unwrap(), 1, "no history search");
+}
+
+#[test]
+fn a_flush_out_of_time_drops_what_it_did_not_write_and_says_so() {
+    let f = fixture();
+    let (owner, _) = runner(&f, "node-a", 1_000);
+    run_to(&owner, &f, 150, 200);
+    let flushed = owner.flush(Duration::ZERO);
+    assert_eq!(
+        flushed,
+        Flushed {
+            written: 0,
+            failed: 0,
+            dropped: 1
+        }
+    );
+}
+
+#[test]
+fn a_flush_that_lost_the_marker_counts_a_failure_and_leaves_the_newer_checkpoint() {
+    let f = fixture();
+    let (a, _) = runner(&f, "node-a", 1_000);
+    run_to(&a, &f, 150, 160);
+    let store: Arc<dyn BlobStore> = Arc::clone(&f.rig.store) as Arc<dyn BlobStore>;
+    let marks = CheckpointStore::new(store, "", "ad").unwrap();
+    let now = marks.read_marker("_default_", &f.id).unwrap().generation;
+    marks
+        .write("_default_", &f.id, now, 190, "node-b", 77, &[b"newer"])
+        .unwrap();
+    assert_eq!(
+        a.flush(Duration::from_secs(5)),
+        Flushed {
+            written: 0,
+            failed: 1,
+            dropped: 0
+        }
+    );
+    let Some(Marker::Live { node, .. }) = marker(&f) else {
+        panic!("a checkpoint");
+    };
+    assert_eq!(node, "node-b");
 }

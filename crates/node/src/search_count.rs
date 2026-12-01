@@ -160,6 +160,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
         source.min_score = min_score_param(req)?;
         source.size = 0;
         source.track_total_hits = Some(u64::from(i32::MAX.cast_unsigned()));
+        match self.scope_source(req, &mut source) {
+            Ok(()) => {}
+            Err(Answer::Rest(e)) => return Err(e),
+            Err(Answer::Search(e)) => return send(resp, &e),
+        }
         if matches!(targets, Targets::Nothing) {
             return resp.send(200, JSON, NO_COUNT);
         }

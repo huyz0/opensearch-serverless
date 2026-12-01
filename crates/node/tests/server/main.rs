@@ -55,6 +55,7 @@ mod boot_roles;
 mod boot_rollover_count;
 mod boot_search_queue;
 mod boot_search_slots;
+mod boot_security_dls;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_snapshots;
 mod boot_templates_ingest;
@@ -118,6 +119,8 @@ mod ml_local;
 mod ml_models;
 mod ml_predict;
 mod ml_routes;
+mod ml_stats;
+mod ml_tools;
 mod ml_url;
 #[cfg(feature = "reader")]
 mod newest_ask;

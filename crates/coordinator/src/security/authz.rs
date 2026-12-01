@@ -21,7 +21,29 @@ pub struct IndexPermission {
     /// security or masked fields, none of which this node enforces: such a
     /// permission grants nothing, so a role is never looser than the plugin's.
     pub restricted: bool,
+    /// The document-level security query, as stored (`${user.name}` and
+    /// `${user.roles}` unsubstituted); a permission with one grants only
+    /// what a filtered read can carry, see [`Authz::index_filter`].
+    pub dls: Option<String>,
+    /// Whether the permission carries field-level security or masked
+    /// fields, or a `dls` of a shape this node does not read: it grants
+    /// nothing at all.
+    pub field_rules: bool,
 }
+
+/// The filter a read of some indices carries for a user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Filter {
+    /// The roles grant the read with no filter.
+    None,
+    /// The read must also match this query (a JSON object).
+    Query(String),
+    /// The read is not granted, or a filter could not be made safely.
+    Refused,
+}
+
+/// The longest filter a read carries.
+pub const MAX_FILTER_BYTES: usize = 64 * 1024;
 
 /// A role's permissions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,17 +80,26 @@ fn role_of(doc: &Json) -> Role {
     let indices = match doc.get("index_permissions") {
         Some(Json::Arr(items)) => items
             .iter()
-            .map(|p| IndexPermission {
-                patterns: strings(p, "index_patterns"),
-                actions: strings(p, "allowed_actions"),
-                restricted: ["dls", "fls", "masked_fields"]
-                    .iter()
-                    .any(|k| match p.get(k) {
-                        Some(Json::Str(s)) => !s.is_empty(),
-                        Some(Json::Arr(a)) => !a.is_empty(),
-                        Some(Json::Null) | None => false,
-                        Some(_) => true,
-                    }),
+            .map(|p| {
+                let present = |k: &str| match p.get(k) {
+                    Some(Json::Str(s)) => !s.is_empty(),
+                    Some(Json::Arr(a)) => !a.is_empty(),
+                    Some(Json::Null) | None => false,
+                    Some(_) => true,
+                };
+                let dls = match p.get("dls") {
+                    Some(Json::Str(s)) if !s.is_empty() => Some(s.clone()),
+                    _ => None,
+                };
+                let field_rules =
+                    present("fls") || present("masked_fields") || (dls.is_none() && present("dls"));
+                IndexPermission {
+                    patterns: strings(p, "index_patterns"),
+                    actions: strings(p, "allowed_actions"),
+                    restricted: field_rules || dls.is_some(),
+                    dls,
+                    field_rules,
+                }
             })
             // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
             .collect(),
@@ -314,14 +345,93 @@ impl Authz {
                 .flat_map(|r| r.indices.iter())
                 .filter(|p| !p.restricted && self.grants(&p.actions, action))
                 .flat_map(|p| p.patterns.iter())
-                .any(|pattern| {
-                    if pattern.contains("${user.name}") {
-                        !user.contains(['*', '?'])
-                            && covers(&pattern.replace("${user.name}", user), index)
-                    } else {
-                        covers(pattern, index)
-                    }
-                })
+                .any(|pattern| covers_for(pattern, user, index))
         })
+    }
+
+    /// The filter a read of `indices` carries for `roles`: each index must be
+    /// covered by a permission granting `action`; an index with a granting
+    /// permission that has no `dls` is unfiltered, otherwise its filter is
+    /// the OR of its granting permissions' queries, each made by `substitute`
+    /// (which refuses a query it cannot make safely). Every index must
+    /// agree on one filter, since the read carries one. Permissions with
+    /// field-level security or masked fields never count.
+    pub fn index_filter(
+        &self,
+        roles: &[String],
+        user: &str,
+        action: &str,
+        indices: &[&str],
+        substitute: &dyn Fn(&str) -> Option<String>,
+    ) -> Filter {
+        let all = ["*"];
+        let wanted: &[&str] = if indices.is_empty() { &all } else { indices };
+        // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
+        let mut agreed: Option<BTreeSet<String>> = None;
+        // Each distinct query is made once, however many indices name it.
+        // ALLOC: one request's queries, at most the roles' permissions.
+        let mut made: BTreeMap<&str, Option<String>> = BTreeMap::new();
+        for index in wanted {
+            let granting: Vec<&IndexPermission> = roles
+                .iter()
+                .filter_map(|r| self.roles.get(r))
+                .flat_map(|r| r.indices.iter())
+                .filter(|p| !p.field_rules && self.grants(&p.actions, action))
+                .filter(|p| p.patterns.iter().any(|pat| covers_for(pat, user, index)))
+                // ALLOC: one request's permissions, at most the roles' permissions.
+                .collect();
+            if granting.is_empty() {
+                return Filter::Refused;
+            }
+            // ALLOC: one request's queries, at most the roles' permissions.
+            let mut queries = BTreeSet::new();
+            if granting.iter().all(|p| p.dls.is_some()) {
+                for p in &granting {
+                    let Some(template) = p.dls.as_deref() else {
+                        return Filter::Refused;
+                    };
+                    let made = made.entry(template).or_insert_with(|| substitute(template));
+                    match made.clone() {
+                        Some(q) => {
+                            queries.insert(q);
+                        }
+                        None => return Filter::Refused,
+                    }
+                }
+            }
+            match &agreed {
+                None => agreed = Some(queries),
+                Some(prev) if *prev == queries => {}
+                Some(_) => return Filter::Refused,
+            }
+        }
+        let queries = agreed.unwrap_or_default();
+        let joined = match queries.len() {
+            0 => return Filter::None,
+            1 => queries.into_iter().next().unwrap_or_default(),
+            _ => {
+                // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
+                let list: Vec<String> = queries.into_iter().collect();
+                format!(
+                    r#"{{"bool":{{"should":[{}],"minimum_should_match":1}}}}"#,
+                    list.join(",")
+                )
+            }
+        };
+        if joined.len() > MAX_FILTER_BYTES {
+            Filter::Refused
+        } else {
+            Filter::Query(joined)
+        }
+    }
+}
+
+/// Whether `pattern` covers `index` for `user`: `${user.name}` becomes the
+/// name, and a name holding a wildcard voids the pattern.
+fn covers_for(pattern: &str, user: &str, index: &str) -> bool {
+    if pattern.contains("${user.name}") {
+        !user.contains(['*', '?']) && covers(&pattern.replace("${user.name}", user), index)
+    } else {
+        covers(pattern, index)
     }
 }

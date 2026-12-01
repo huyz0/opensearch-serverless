@@ -231,6 +231,7 @@ impl Parser {
                 flatten: Vec::new(),
                 windows: Vec::new(),
                 after: None,
+                join: None,
             });
         }
         self.expect_word("from")?;
@@ -265,6 +266,7 @@ impl Parser {
             flatten: Vec::new(),
             windows: Vec::new(),
             after: None,
+            join: None,
         };
         if self.eat_word("where") {
             sel.filter = Some(self.or(alias.as_deref())?);

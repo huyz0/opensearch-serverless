@@ -370,6 +370,10 @@ pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 #[cfg(test)]
+#[path = "date_edges_tests.rs"]
+mod edges;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

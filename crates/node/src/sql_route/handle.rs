@@ -142,7 +142,16 @@ impl SqlService {
             Ok(f) => f,
             Err(e) => return send_error(resp, &e),
         };
-        let parsed = statement_of(&bytes).and_then(|text| {
+        let text = statement_of(&bytes);
+        if let Some(table) = ppl
+            .then(|| text.as_ref().ok())
+            .flatten()
+            .and_then(|t| oss_query::ppl_describe_target(t, &Limits::default()))
+        {
+            drop(bytes);
+            return self.ppl_describe(req, resp, &table);
+        }
+        let parsed = text.and_then(|text| {
             if ppl {
                 oss_query::parse_ppl(&text, &Limits::default())
                     .map(|s| Statement::Select(Box::new(s)))
@@ -165,6 +174,104 @@ impl SqlService {
         let json = self.backend.mapping(name)?;
         Mapping::from_json(&json)
             .map_err(|e| SqlFailure::Body(e.status(), e.to_json().to_string().into_bytes()))
+    }
+
+    /// A PPL `join` or `lookup`: one search of each index, joined in memory.
+    fn join(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        sel: &Select,
+        format: Format,
+        explain: bool,
+    ) -> Result<(), RestError> {
+        let left = sel.index_names().to_vec();
+        let right = sel.join_index().unwrap_or_default().to_owned();
+        let mut refs: Vec<&str> = left.iter().map(String::as_str).collect();
+        refs.push(&right);
+        if let Err(body) = self.permit(req, &refs) {
+            return resp.send(403, JSON, body.as_bytes());
+        }
+        let maps = (
+            self.mapping_of(left.first().map_or("", String::as_str)),
+            self.mapping_of(&right),
+        );
+        let (lm, rm) = match maps {
+            (Ok(l), Ok(r)) => (l, r),
+            (Err(f), _) | (_, Err(f)) => return failure(resp, f),
+        };
+        let plan = match oss_query::plan_join(sel, &lm, &rm, self.limits.size_limit) {
+            Ok(p) => p,
+            Err(e) => return send_error(resp, &e),
+        };
+        if explain {
+            let out = json!({"root": {"name": "HashJoin", "description": {
+                "left": {"index": left, "sourceBuilder": plan.left_body()},
+                "right": {"index": right, "sourceBuilder": plan.right_body()}}}});
+            return resp.send(200, JSON, out.to_string().as_bytes());
+        }
+        if plan.uses_script() && !oss_reader::painless_switch::native_compile() {
+            return send_error(
+                resp,
+                &Error::unsupported(
+                    "a function in WHERE runs as a Painless script; enable serverless.scripting.painless.native_compile",
+                ),
+            );
+        }
+        let mut answers = Vec::new();
+        for (names, body) in [
+            (left.clone(), plan.left_body()),
+            (vec![right.clone()], plan.right_body()),
+        ] {
+            let answer = match self.backend.search(&names, body) {
+                Ok(a) => a,
+                Err(f) => return failure(resp, f),
+            };
+            req.body().reserve(answer.len().saturating_mul(2))?;
+            let Ok(parsed) = serde_json::from_slice::<Value>(&answer) else {
+                return Err(RestError::illegal_argument(
+                    "a search answer of this node could not be read back",
+                ));
+            };
+            answers.push(parsed);
+        }
+        let rows = match plan.rows(&answers[0], &answers[1]) {
+            Ok(r) => r,
+            Err(e) => return send_error(resp, &e),
+        };
+        let max = req.body().reserved().max(1 << 20);
+        match oss_query::write(format, plan.plan(), &rows, max) {
+            Ok(t) => resp.send(
+                200,
+                if matches!(format, Format::Jdbc) {
+                    JSON
+                } else {
+                    TEXT
+                },
+                t.as_bytes(),
+            ),
+            Err(e) => send_error(resp, &e),
+        }
+    }
+
+    /// PPL `describe <index>`: the index's columns, read from its mapping.
+    fn ppl_describe(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        table: &str,
+    ) -> Result<(), RestError> {
+        if let Err(body) = self.permit(req, &[table]) {
+            return resp.send(403, JSON, body.as_bytes());
+        }
+        let mapping = match self.mapping_of(table) {
+            Ok(m) => m,
+            Err(f) => return failure(resp, f),
+        };
+        match oss_query::ppl_describe("serverless", table, &mapping, self.limits.size_limit) {
+            Ok(text) => resp.send(200, JSON, text.as_bytes()),
+            Err(e) => send_error(resp, &e),
+        }
     }
 
     fn describe(
@@ -238,6 +345,9 @@ impl SqlService {
         format: Format,
         explain: bool,
     ) -> Result<(), RestError> {
+        if sel.join_index().is_some() {
+            return self.join(req, resp, sel, format, explain);
+        }
         let names: Vec<String> = sel.index_names().to_vec();
         if names.is_empty() {
             return Self::constant(resp, sel, format, explain, self.limits.size_limit);

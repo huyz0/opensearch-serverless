@@ -353,3 +353,32 @@ fn a_select_with_no_from_answers_one_row_and_makes_no_call() {
     assert_eq!(r.backend.mappings.load(Ordering::SeqCst), 0);
     assert_eq!(r.backend.searches.load(Ordering::SeqCst), 0);
 }
+
+// docs/specs/ppl-join AC-2: a join costs one search of each index and a mapping read of each.
+#[test]
+fn a_ppl_join_costs_one_search_a_side_and_answers_the_joined_rows() {
+    let r = rig(true);
+    let reply = post(
+        &r,
+        "/_plugins/_ppl",
+        "source=accounts | join left=a right=b on a.city = b.city other | fields a.age, b.age",
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(json_of(&reply)["datarows"], json!([[32, 32]]));
+    assert_eq!(r.backend.searches.load(Ordering::SeqCst), 2);
+    assert_eq!(r.backend.mappings.load(Ordering::SeqCst), 2);
+}
+
+// docs/specs/ppl-join AC-2: a join of an index the caller may not read searches nothing.
+#[test]
+fn a_ppl_join_of_a_denied_index_runs_nothing() {
+    let r = rig(true);
+    let reply = post(
+        &r,
+        "/_plugins/_ppl",
+        "source=accounts | join left=a right=b on a.city = b.city secret | fields a.age",
+    );
+    assert_eq!(reply.status, 403, "{}", reply.text());
+    assert_eq!(r.backend.searches.load(Ordering::SeqCst), 0);
+    assert_eq!(r.backend.mappings.load(Ordering::SeqCst), 0);
+}

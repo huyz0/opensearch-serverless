@@ -52,7 +52,7 @@ const SHOW: [(&str, &str); 10] = [
     ("REF_GENERATION", "keyword"),
 ];
 
-const DESCRIBE: [(&str, &str); 24] = [
+pub(crate) const DESCRIBE: [(&str, &str); 24] = [
     ("TABLE_CAT", "keyword"),
     ("TABLE_SCHEM", "keyword"),
     ("TABLE_NAME", "keyword"),
@@ -79,7 +79,7 @@ const DESCRIBE: [(&str, &str); 24] = [
     ("IS_GENERATEDCOLUMN", "keyword"),
 ];
 
-fn schema(cols: &[(&str, &str)]) -> Vec<Value> {
+pub(crate) fn schema(cols: &[(&str, &str)]) -> Vec<Value> {
     cols.iter()
         .map(|(n, t)| json!({"name": n, "type": t}))
         .collect()
@@ -161,7 +161,13 @@ pub fn describe_many(
 
 /// One `DESCRIBE` row, as the plugin answers it: the type is the mapping's own name, and the
 /// sizes and the JDBC code are null.
-fn column_row(cluster: &str, table: &str, name: &str, ty: &str, ordinal: i64) -> Vec<Value> {
+pub(crate) fn column_row(
+    cluster: &str,
+    table: &str,
+    name: &str,
+    ty: &str,
+    ordinal: i64,
+) -> Vec<Value> {
     vec![
         json!(cluster),
         Value::Null,

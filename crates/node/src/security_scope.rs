@@ -1,0 +1,59 @@
+//! What a role's document-level security puts on a read: the bridge between
+//! the security snapshot and the search service
+//! ([ADR 0095](../../../docs/adr/0095-document-level-security-filters-at-the-route-fail-closed.md)).
+
+use std::sync::Arc;
+
+use oss_coordinator::security::Filter;
+use oss_rest::{Request, RestError};
+
+use crate::search::scope::ReadScope;
+use crate::security_authz::elements;
+use crate::security_state::SecurityState;
+use crate::security_who::who;
+
+/// The action a filtered read is granted under.
+const READ: &str = "indices:data/read/search";
+
+/// A [`ReadScope`] over the security snapshot.
+pub struct SecurityScope {
+    state: Arc<SecurityState>,
+}
+
+impl SecurityScope {
+    /// A scope reading roles from `state`.
+    pub fn new(state: Arc<SecurityState>) -> Self {
+        Self { state }
+    }
+}
+
+fn refused() -> RestError {
+    RestError::simple(
+        403,
+        format!("no permissions for [{READ}] with the document-level security applied"),
+    )
+}
+
+impl ReadScope for SecurityScope {
+    fn scope(&self, req: &Request<'_>) -> Result<Option<String>, RestError> {
+        let Some(identity) = req.identity() else {
+            return Err(refused());
+        };
+        let Ok(config) = self.state.config() else {
+            return Err(refused());
+        };
+        // The route's own check already named what it allowed; this is the
+        // same names again, so a route never rests on one check.
+        let Some(expression) = req.path_param("index") else {
+            return Err(refused());
+        };
+        let Some(names) = elements(&expression) else {
+            return Err(refused());
+        };
+        match config.index_filter(who(identity), READ, &names) {
+            Filter::None => Ok(None),
+            Filter::Query(q) => Ok(Some(q)),
+            Filter::Refused => Err(refused()),
+        }
+    }
+}
