@@ -327,6 +327,14 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .transpose()?;
     node_config.trusted_secret.clone_from(&edge_secret);
     support::apply_janitor_and_hibernation(&mut node_config, config);
+    // The members the dead-log thread last saw: the reclaim drain, the orphan
+    // sweep and the tombstone sweep each run on one node of them.
+    let live_members = Arc::new(crate::writer::LiveLeases::default());
+    node_config.reclaim_gate = Some(crate::index_delete::DrainGate::new({
+        let live = Arc::clone(&live_members);
+        let node_id = config.node_id.clone();
+        move || live.designated("reclaim-drain", &node_id)
+    }));
     let health = Arc::new(StoreHealth::new(
         Arc::clone(&membership),
         oracle,
@@ -450,13 +458,14 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         },
     );
     let dry_run = node_config.sweep.dry_run;
-    let (orphan_sweep, live_members) = support::orphan_sweep(
+    let orphan_sweep = support::orphan_sweep(
         config,
         &store,
         &budget,
         Arc::clone(&clock),
         dry_run,
         buckets.clone(),
+        Arc::clone(&live_members),
     );
     let tombstones = support::tombstone_pass(config, &store, &budget, Arc::clone(&clock));
     let dead_logs = Renewal::spawn_named("dead-log-pass", node_config.janitor_every, move || {

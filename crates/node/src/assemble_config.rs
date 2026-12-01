@@ -179,6 +179,9 @@ pub struct Config {
     pub inline_purge_max_shards: u32,
     /// How often this node drains the reclaim queue.
     pub reclaim_every: Duration,
+    /// Which ticks this node drains the reclaim queue on; none drains on
+    /// every tick.
+    pub reclaim_gate: Option<crate::index_delete::DrainGate>,
     /// The most points in time that may be live for a janitor pass to run.
     pub janitor_max_views: usize,
     /// A disk tier for the page cache: its directory and the most bytes of
@@ -284,6 +287,7 @@ impl Config {
             },
             inline_purge_max_shards: 16,
             reclaim_every: Duration::from_secs(60),
+            reclaim_gate: None,
             janitor_max_views: 10_000,
             page_cache_disk: None,
             resident_page_bytes: 0,

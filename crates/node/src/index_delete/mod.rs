@@ -25,7 +25,7 @@ use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError
 
 pub use heads::NodeHeads;
 pub use pins::{NoSnapshots, NodePins, SnapshotPins, StoreSnapshotPins};
-pub use timer::DrainTimer;
+pub use timer::{DrainGate, DrainTimer};
 
 /// The lifetime of an alias reservation a delete's detach takes.
 const ALIAS_TTL_MILLIS: i64 = 30_000;
