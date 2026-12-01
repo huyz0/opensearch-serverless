@@ -17,7 +17,7 @@ Each slice is one PR with its own acceptance criteria below (added when the slic
 | 5 | JWT authentication with a static key (HS, RS and ES), subject and roles keys, the `Authorization` header; `jwks_uri` is slice 6's fetcher ([ADR 0091](../../adr/0091-jwt-authentication-carries-an-identity-with-backend-roles.md)) | this change |
 | 6 | OIDC (discovery document and JWKS fetched by the node, cached, bounded) ([ADR 0093](../../adr/0093-oidc-keys-come-from-a-background-fetch-never-the-request-path.md)) | this change |
 | 7a | LDAP authentication of basic credentials (a native LDAP v3 client in the node; [ADR 0094](../../adr/0094-ldap-authentication-is-a-bounded-native-bind-and-search.md)) | |
-| 7b | Client-certificate authentication (mTLS at the edge, the identity handed to the server over a channel a client cannot forge) | |
+| 7b | Client-certificate authentication on the edge TLS listener; the verified subject reaches the server in a header only the edge can set (this change, spec and ADR 0099 first) | |
 | 8a | Document-level security on search and count; every other data route refused for dls roles (this change, spec and ADR 0095 first) | |
 | 8b | Field-level security by exclude list on search and count (this change, spec and ADR 0097 first); include lists and masked fields stay refused (8c) | |
 | 9 | Audit log: REST categories to a JSON-lines sink through a bounded queue, `GET /audit` (this change, spec and ADR 0098 first) | |
@@ -98,6 +98,14 @@ Events go into a bounded queue and a single task writes them to the sink: standa
 
 Cost: no store request; one bounded allocation per audited event; an idle node writes nothing.
 
+## Slice 7b: client-certificate authentication
+
+With `edge.tls.client_ca` (a PEM of CA certificates) set, the edge's `tls` listener (and the TLS `grpc` listener) asks every client for a certificate and verifies a presented one against that CA; a client with none still connects, so a basic or bearer request keeps working. The edge puts the verified certificate's subject in the header `x-oss-client-dn` and the node's per-process secret in `x-oss-client-secret` on the request it bridges to the server, and first drops both headers if the client sent them. The server ([ADR 0099](../../adr/0099-a-verified-client-certificate-reaches-the-server-in-a-header-only-the-edge-can-set.md)) accepts `x-oss-client-dn` only on a request whose secret header matches (constant-time compare) and removes both headers from every other request before anything reads them; both headers are never forwarded to a handler.
+
+With a verified subject present, the node authenticates the request as the user named by the subject's attribute `OSS_SECURITY_CLIENTCERT_USERNAME_ATTRIBUTE` (`CN`, default), with no backend roles: the role mappings map that name (`users`). A certificate wins over an `Authorization` header on the same request. A subject with no such attribute, a name that is a stored user or the administrator, and a request that arrives at the main listener directly with the header are all `401`. HTTP/3 does not read client certificates in this slice (the QUIC listener sends no subject, so a request over it authenticates as before).
+
+Cost: no store request; one constant-time compare and one header read a request when the edge is on, none when it is off.
+
 ## Acceptance criteria
 
 - AC-1: A list of an empty kind is `200 {}`; a list of stored documents has each document's by-name rendering under its name, in name order, and no hash. Tests: `a_list_holds_every_document_as_a_read_renders_it`, `an_empty_kind_lists_as_an_empty_object`.
@@ -174,3 +182,6 @@ A bulk patch is not atomic across documents: a crash after the first write leave
 - AC-48: A route refused to an identity writes `MISSING_PRIVILEGES` with the user, roles and route; with `GRANTED_PRIVILEGES` and `AUTHENTICATED` enabled, an allowed request writes both; by default it writes neither. Tests: `a_refused_route_is_audited`, `allowed_requests_are_audited_only_when_enabled`.
 - AC-49: A full queue drops the event, counts it, and never blocks or fails the request; the count shows in `GET /audit`. Tests: `a_full_queue_drops_and_counts_without_blocking`.
 - AC-50: `GET /audit` answers the effective configuration to an administrator and 403 to anyone else; `PUT` and `PATCH` answer `403 Access denied`; `NONE` disables audit and writes nothing. Tests: `audit_config_is_readable_by_administrators_only`, `audit_none_writes_nothing`.
+- AC-51: A request carrying `x-oss-client-dn` without the right `x-oss-client-secret` authenticates as nobody from the header: it is `401` without credentials, and with valid basic credentials it acts as that user, never as the subject; neither header reaches a handler. Tests: `a_subject_header_without_the_secret_is_ignored_and_stripped`.
+- AC-52: A request with the right secret and a subject authenticates as the subject's `CN`, gets the roles its name is mapped to, and an `Authorization` header on it is ignored; a subject with no `CN`, or naming a stored user or the administrator, is `401`. Tests: `a_verified_subject_acts_as_its_name`, `a_subject_naming_a_stored_user_or_without_a_name_is_refused`.
+- AC-53: The edge drops `x-oss-client-dn` and `x-oss-client-secret` a client sends, and adds them only for a verified certificate; over TLS with `client_ca`, a client certificate signed by the CA reaches the server as its `CN`, one signed by another CA fails the handshake, and a client with no certificate still connects and sends no subject. Tests: `the_edge_forwards_a_verified_subject_and_drops_a_forged_one`, `a_certificate_from_another_ca_fails_the_handshake`.
