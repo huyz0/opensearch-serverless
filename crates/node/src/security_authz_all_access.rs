@@ -64,6 +64,7 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_prometheus/metrics",
     "/_plugins/_geospatial/geojson/_upload",
     "/_plugins/_geospatial/_stats",
+    "/_plugins/geospatial/ip2geo/_stats",
     "/_plugins/geospatial/ip2geo/datasource",
     "/_plugins/geospatial/ip2geo/datasource/{name}",
     "/_plugins/geospatial/ip2geo/datasource/{name}/_settings",

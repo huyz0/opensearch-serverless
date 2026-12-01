@@ -129,3 +129,27 @@ fn an_eleventh_datasource_is_refused() {
         "{v}"
     );
 }
+
+// docs/specs/geospatial slice 8e
+#[test]
+fn the_stats_route_counts_datasources_by_state() {
+    let cluster = cluster();
+    let stats = "/_plugins/geospatial/ip2geo/_stats";
+    let (status, v) = json(&cluster, "GET", stats, None);
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["datasources"]["count"], 0, "{v}");
+
+    let url = r#"{"endpoint":"https://not-allowed.example/m.json"}"#;
+    assert_eq!(
+        json(&cluster, "PUT", &format!("{BASE}/geo"), Some(url)).0,
+        200
+    );
+    wait_for("the refresh fails", 30, || {
+        let (_, v) = json(&cluster, "GET", stats, None);
+        v["datasources"]["create_failed"] == 1
+    });
+    let (_, v) = json(&cluster, "GET", stats, None);
+    assert_eq!(v["datasources"]["count"], 1, "{v}");
+    assert_eq!(v["datasources"]["available"], 0, "{v}");
+    assert_eq!(v["datasources"]["creating"], 0, "{v}");
+}

@@ -31,6 +31,7 @@ const PARAMS: &[&str] = &["timeout", "master_timeout", "cluster_manager_timeout"
 /// The routes' patterns.
 const ALL: &str = "/_plugins/geospatial/ip2geo/datasource";
 const ONE: &str = "/_plugins/geospatial/ip2geo/datasource/{name}";
+const STATS: &str = "/_plugins/geospatial/ip2geo/_stats";
 const SETTINGS: &str = "/_plugins/geospatial/ip2geo/datasource/{name}/_settings";
 
 /// What the refresh of one datasource needs, shared with its thread.
@@ -243,6 +244,34 @@ impl Ip2Geo {
         )
     }
 
+    /// How many datasources there are, by state, and the ranges the available
+    /// ones hold. One GET a datasource, no LIST beyond the name listing.
+    fn stats(&self, _req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let (mut count, mut available, mut creating, mut create_failed) = (0u64, 0u64, 0u64, 0u64);
+        let (mut v4, mut v6) = (0u64, 0u64);
+        for name in self.sources.names().map_err(|e| failed(&e))? {
+            count += 1;
+            if let Some(marker) = self.shared.tables.marker(&name).map_err(|e| failed(&e))? {
+                available += 1;
+                v4 = v4.saturating_add(marker.v4_ranges);
+                v6 = v6.saturating_add(marker.v6_ranges);
+            } else if lock(&self.shared.failed).contains_key(&name) {
+                create_failed += 1;
+            } else {
+                creating += 1;
+            }
+        }
+        let answer = json!({"datasources": {
+            "count": count,
+            "available": available,
+            "creating": creating,
+            "create_failed": create_failed,
+            "ipv4_ranges": v4,
+            "ipv6_ranges": v6,
+        }});
+        resp.send(200, JSON, answer.to_string().as_bytes())
+    }
+
     /// Starts a refresh of `name` unless one is running.
     fn start(&self, name: &str, endpoint: &str) {
         if !lock(&self.shared.running).insert(name.to_owned()) {
@@ -296,6 +325,7 @@ pub fn routes(router: Router, service: Arc<Ip2Geo>) -> Result<Router, RouteError
         .route(Method::Put, SETTINGS, PARAMS, s(Ip2Geo::change))?
         .route(Method::Get, ONE, PARAMS, s(Ip2Geo::get_one))?
         .route(Method::Get, ALL, PARAMS, s(Ip2Geo::list))?
+        .route(Method::Get, STATS, PARAMS, s(Ip2Geo::stats))?
         .route(Method::Delete, ONE, PARAMS, s(Ip2Geo::delete))
 }
 
