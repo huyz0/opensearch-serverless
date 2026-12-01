@@ -16,6 +16,7 @@ mod index_admin;
 mod index_create;
 mod index_create_inherit;
 mod ingest;
+mod ingest_geo;
 mod keyword_terms_reduce;
 mod mapping_update;
 mod pipeline_admin;

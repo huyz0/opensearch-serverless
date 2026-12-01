@@ -68,3 +68,4 @@ src/security/builtin.json	port	security/src/main/resources/static_config/static_
 src/security/info.rs	new		securityconfig, permissionsinfo and the closed-route answers
 src/security/account.rs	new		the account API answers: the caller's account and its own password change
 src/security/jwt.rs	new		the header and claim rules of a JSON Web Token
+tests/it/ingest_geo.rs	new		tests of the ip2geo ingest processor over a supplied lookup
