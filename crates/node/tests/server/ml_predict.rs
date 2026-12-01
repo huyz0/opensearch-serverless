@@ -50,7 +50,7 @@ impl Fixture {
         Self { port, seen }
     }
 
-    fn requests(&self) -> Vec<Seen> {
+    pub(super) fn requests(&self) -> Vec<Seen> {
         self.seen.lock().unwrap().clone()
     }
 }

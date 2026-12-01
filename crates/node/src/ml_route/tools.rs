@@ -11,7 +11,7 @@ use super::{MlService, bad, refuse};
 /// The tools, as stock 3.10 lists them (the recording's order and wording).
 const TOOLS: &str = include_str!("tools.json");
 
-fn tools() -> &'static [Value] {
+pub(super) fn registry() -> &'static [Value] {
     static PARSED: OnceLock<Vec<Value>> = OnceLock::new();
     PARSED.get_or_init(|| serde_json::from_str(TOOLS).unwrap_or_default())
 }
@@ -35,7 +35,7 @@ impl MlService {
         let name = req
             .path_param("tool_name")
             .ok_or_else(|| bad("a tool name is required"))?;
-        let mut tool = tools()
+        let mut tool = registry()
             .iter()
             .find(|t| t.get("name").and_then(Value::as_str) == Some(name.as_ref()))
             .cloned()

@@ -17,3 +17,5 @@ src/flow.rs	new		a flow agent's parameter layering, answer passing and search in
 src/flow/tests.rs	new		the unit tests of flow
 src/memory.rs	new		conversational memory's documents, views and checks (MlMemory)
 src/memory/tests.rs	new		the unit tests of memory
+src/chat.rs	new		the chat model's function-calling forms and replies (MlChatRunner)
+src/chat/tests.rs	new		the unit tests of chat
