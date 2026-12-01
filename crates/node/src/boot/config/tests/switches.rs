@@ -42,10 +42,10 @@ fn nested_is_on_by_default_and_turned_off_by_its_variable() {
 #[test]
 fn geo_fields_are_on_by_default_and_turned_off_by_their_variable() {
     let c = NodeConfig::from_lookup(lookup(&with(&[]))).expect("valid");
-    assert!(c.geo);
+    assert!(c.geo.fields);
     let c = NodeConfig::from_lookup(lookup(&with(&[("OSS_GEOSPATIAL_FIELDS", "false")])))
         .expect("valid");
-    assert!(!c.geo);
+    assert!(!c.geo.fields);
     assert!(NodeConfig::from_lookup(lookup(&with(&[("OSS_GEOSPATIAL_FIELDS", "yes")]))).is_err());
 }
 
@@ -53,10 +53,10 @@ fn geo_fields_are_on_by_default_and_turned_off_by_their_variable() {
 #[test]
 fn geo_bucket_bound_defaults_to_64_and_is_read_in_its_range() {
     let c = NodeConfig::from_lookup(lookup(&with(&[]))).expect("valid");
-    assert_eq!(c.geo_max_buckets, 64);
+    assert_eq!(c.geo.max_buckets, 64);
     let c = NodeConfig::from_lookup(lookup(&with(&[("OSS_GEOSPATIAL_MAX_BUCKETS", "7")])))
         .expect("valid");
-    assert_eq!(c.geo_max_buckets, 7);
+    assert_eq!(c.geo.max_buckets, 7);
     for bad in ["0", "4097", "many"] {
         assert!(
             NodeConfig::from_lookup(lookup(&with(&[("OSS_GEOSPATIAL_MAX_BUCKETS", bad)]))).is_err(),
