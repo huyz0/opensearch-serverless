@@ -13,8 +13,8 @@ pub fn write_str(out: &mut dyn Write, s: &str) -> io::Result<()> {
     out.write_all(b"\"")?;
     let bytes = s.as_bytes();
     let mut start = 0;
-    for (i, &b) in bytes.iter().enumerate() {
-        let escape: &[u8] = match b {
+    while let Some(i) = next_escape(bytes, start) {
+        let escape: &[u8] = match bytes[i] {
             b'"' => b"\\\"",
             b'\\' => b"\\\\",
             b'\n' => b"\\n",
@@ -22,12 +22,11 @@ pub fn write_str(out: &mut dyn Write, s: &str) -> io::Result<()> {
             b'\t' => b"\\t",
             0x08 => b"\\b",
             0x0c => b"\\f",
-            0..=0x1f => b"",
-            _ => continue,
+            _ => b"",
         };
         out.write_all(&bytes[start..i])?;
         if escape.is_empty() {
-            out.write_all(&unicode_escape(b))?;
+            out.write_all(&unicode_escape(bytes[i]))?;
         } else {
             out.write_all(escape)?;
         }
@@ -39,6 +38,41 @@ pub fn write_str(out: &mut dyn Write, s: &str) -> io::Result<()> {
     }
     out.write_all(&bytes[start..])?;
     out.write_all(b"\"")
+}
+
+/// Whether a byte is one `write_str` escapes: `"`, `\` or below U+0020.
+const fn needs_escape(b: u8) -> bool {
+    b < 0x20 || b == b'"' || b == b'\\'
+}
+
+/// The index of the first byte at or after `from` that needs an escape.
+/// Eight bytes are tested at once (SWAR, safe code): a word with no byte
+/// below 0x20 and none equal to `"` or `\` is skipped whole.
+fn next_escape(bytes: &[u8], from: usize) -> Option<usize> {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let mut at = from;
+    // Short remainders are cheaper byte by byte than set up for a word.
+    while let Some(chunk) = bytes
+        .get(at..)
+        .filter(|r| r.len() >= 16)
+        .and_then(|r| r.first_chunk::<8>())
+    {
+        let w = u64::from_le_bytes(*chunk);
+        let below = w.wrapping_sub(ONES.wrapping_mul(0x20)) & !w;
+        let quote = w ^ ONES.wrapping_mul(u64::from(b'"'));
+        let slash = w ^ ONES.wrapping_mul(u64::from(b'\\'));
+        let hit = below | (quote.wrapping_sub(ONES) & !quote) | (slash.wrapping_sub(ONES) & !slash);
+        if hit & HIGH != 0 {
+            break;
+        }
+        at = at.saturating_add(8);
+    }
+    bytes
+        .get(at..)?
+        .iter()
+        .position(|&b| needs_escape(b))
+        .map(|p| p.saturating_add(at))
 }
 
 /// `\u00XX` for a control byte.
@@ -84,6 +118,47 @@ mod tests {
         let mut out = Vec::new();
         f(&mut out).expect("vec writes never fail");
         String::from_utf8(out).expect("utf-8")
+    }
+
+    /// `cargo test -p oss-rest --release --lib write_str_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing only"]
+    fn write_str_bench() {
+        for len in [12usize, 40, 200, 4096] {
+            let text: String = (0..len).map(|i| (b'a' + (i % 26) as u8) as char).collect();
+            let dirty = format!("{}\n{}", &text[..len / 2], &text[len / 2..]);
+            for (name, t) in [("clean", &text), ("one escape", &dirty)] {
+                let mut out = Vec::with_capacity(len * 2 + 16);
+                let n = 2_000_000 / (len / 8 + 1);
+                let start = std::time::Instant::now();
+                for _ in 0..n {
+                    out.clear();
+                    write_str(&mut out, std::hint::black_box(t)).expect("writes");
+                }
+                let ns = start.elapsed().as_nanos() as f64 / n as f64;
+                println!("len={len} {name}: {ns:.1} ns, {:.2} B/ns", len as f64 / ns);
+            }
+        }
+    }
+
+    #[test]
+    fn the_word_scan_finds_every_escape_at_every_offset() {
+        let specials = [b'"', b'\\', 0, 0x1f, b'\n', 0x7f, 0x80, 0xff, b'a', b' '];
+        for len in 0..40usize {
+            for pos in 0..len {
+                for &sp in &specials {
+                    let mut v = vec![b'x'; len];
+                    v[pos] = sp;
+                    for from in 0..=len {
+                        let want = v[from..]
+                            .iter()
+                            .position(|&b| needs_escape(b))
+                            .map(|p| p + from);
+                        assert_eq!(next_escape(&v, from), want, "{len} {pos} {sp} {from}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
