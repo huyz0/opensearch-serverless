@@ -1,6 +1,7 @@
 //! The switches and timings of the plugins ported natively, read from the environment.
 
 mod ad;
+mod native;
 
 pub use ad::Bounds as AdBounds;
 
@@ -25,12 +26,15 @@ pub struct Switches {
     pub reports: bool,
     /// `serverless.plugins.grpc.enabled` (`OSS_PLUGINS_GRPC`): load the gRPC plugins the policy names.
     pub grpc: bool,
+    /// `serverless.plugins.native.stuck_action` and `max_stuck`: what a native call past its deadline leads to.
+    pub native_stuck: crate::plugins::NativeStuck,
 }
 
 /// Reads each switch.
 pub(super) fn read(
     flag: &impl Fn(&str, &str) -> Result<bool, String>,
     bounded: &impl Fn(&str, &str, u64, u64) -> Result<u64, String>,
+    or: &impl Fn(&str, &str) -> String,
 ) -> Result<Switches, String> {
     Ok(Switches {
         ism: flag("OSS_ISM", "true")?,
@@ -42,5 +46,6 @@ pub(super) fn read(
         observability: flag("OSS_OBSERVABILITY", "true")?,
         reports: flag("OSS_REPORTS", "true")?,
         grpc: flag("OSS_PLUGINS_GRPC", "true")?,
+        native_stuck: native::read(or)?,
     })
 }

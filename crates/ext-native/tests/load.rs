@@ -303,3 +303,22 @@ fn the_deadline_is_five_seconds_unless_set() {
         Duration::from_millis(7)
     );
 }
+
+#[test]
+fn a_serial_call_waiting_on_one_that_goes_stuck_is_refused_not_entered() {
+    use std::time::Duration;
+    let path = built("serial", &["serial"]);
+    let lib = std::sync::Arc::new(
+        loaded_from("serial-stuck", &path).with_deadline(Duration::from_millis(200)),
+    );
+    let first = {
+        let lib = std::sync::Arc::clone(&lib);
+        std::thread::spawn(move || lib.call("rest", b"sleep:3000", 16))
+    };
+    // The second call arrives while the first holds the serial gate.
+    std::thread::sleep(Duration::from_millis(50));
+    let second = lib.call("rest", b"sleep:3000", 16).expect_err("refused");
+    assert!(first.join().expect("joins").is_err());
+    assert!(second.detail().contains("stuck"), "{second:?}");
+    assert_eq!(lib.stuck_calls(), 1, "the waiter never entered the library");
+}

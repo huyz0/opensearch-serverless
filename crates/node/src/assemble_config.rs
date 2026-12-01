@@ -62,6 +62,8 @@ pub struct Config {
     pub plugin_policy: String,
     /// `serverless.plugins.grpc.enabled`: load the gRPC plugins the policy names.
     pub plugins_grpc: bool,
+    /// `serverless.plugins.native.stuck_action` and `max_stuck`.
+    pub plugins_native_stuck: crate::plugins::NativeStuck,
     /// `serverless.ltr.max_window`: the most hits an `sltr` rescore scores.
     pub ltr_max_window: usize,
     /// `serverless.ltr.cache_ttl`, in seconds.
@@ -214,6 +216,7 @@ impl Config {
             reports: false,
             plugin_policy: String::new(),
             plugins_grpc: true,
+            plugins_native_stuck: crate::plugins::NativeStuck::default(),
             ltr_max_window: 1_000,
             ltr_cache_ttl_secs: 30,
             ltr_cache_bytes: 64 << 20,

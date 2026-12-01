@@ -297,6 +297,13 @@ impl NativeInstance for LoadedLibrary {
             .gate
             .as_ref()
             .map(|g| g.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        // A serial call that waited on the gate while the call holding it
+        // went stuck must not enter: the stuck call's thread still runs.
+        if self.stuck_calls() > 0 {
+            return Err(CallError::unavailable(
+                "the plugin is stuck: a call outlived its deadline",
+            ));
+        }
         // The call's thread may outlive this frame, so it owns its input.
         let owned = input.to_vec(); // ALLOC: the request body, already bounded and reserved by the route.
         let (call, instance) = (self.call, self.instance);

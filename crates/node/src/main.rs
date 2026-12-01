@@ -20,7 +20,11 @@ fn main() -> std::process::ExitCode {
         Ok(node) => node,
         Err(why) => {
             eprintln!("opensearch-serverless node: {why}");
-            return std::process::ExitCode::FAILURE;
+            return if oss_node::plugins::stuck_exit_requested() {
+                std::process::ExitCode::from(oss_node::plugins::STUCK_EXIT_STATUS)
+            } else {
+                std::process::ExitCode::FAILURE
+            };
         }
     };
     println!(
@@ -60,6 +64,11 @@ fn main() -> std::process::ExitCode {
     }
     // 0: retired, or left to the lease (busy shards, a timeout of 0); 1: a
     // shard failed to publish or the deadline passed first.
+    if oss_node::plugins::stuck_exit_requested() {
+        // A native plugin's stuck calls ended the node: a status of its own
+        // tells the supervisor why it restarts.
+        return std::process::ExitCode::from(oss_node::plugins::STUCK_EXIT_STATUS);
+    }
     if report.failed.is_empty() && report.unfinished == 0 {
         std::process::ExitCode::SUCCESS
     } else {

@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Once};
 
 use oss_ext::host::Host;
@@ -21,6 +22,7 @@ use oss_ext_native::trust::{
 };
 
 use super::policy::{Entry, Policy, PolicyTier};
+use super::stuck::{NativeStuck, StuckAction, StuckPolicy};
 
 /// A library that could not be loaded: it holds the reason the registry shows.
 struct Unloaded(&'static str);
@@ -40,13 +42,16 @@ impl NativeInstance for Unloaded {
 }
 
 /// A loaded library that marks itself active with the crash-loop guard
-/// before its first call, so a crash from then on counts against it.
+/// before its first call, so a crash from then on counts against it, and
+/// reports each call it leaves stuck to the node's stuck policy.
 struct Guarded {
     lib: LoadedLibrary,
     guard: CrashGuard,
     id: String,
     entry: String,
     marked: Once,
+    stuck: Arc<StuckPolicy>,
+    reported: AtomicUsize,
 }
 
 impl NativeInstance for Guarded {
@@ -67,7 +72,13 @@ impl NativeInstance for Guarded {
     ) -> Result<Vec<u8>, CallError> {
         self.marked
             .call_once(|| self.guard.mark(&self.id, &self.entry));
-        self.lib.call_host(point, input, max_out, host)
+        let result = self.lib.call_host(point, input, max_out, host);
+        let now = self.lib.stuck_calls();
+        let before = self.reported.fetch_max(now, Ordering::SeqCst);
+        for _ in before..now {
+            self.stuck.stuck();
+        }
+        result
     }
 }
 
@@ -126,16 +137,23 @@ fn load(path: &str, trust: &Trust, id: &str, dir: &Path) -> Result<LoadedLibrary
 
 /// Loads every native library `policy` names into `dir`, and answers the
 /// plugins to register under each entry's name; the crash-loop guard keeps
-/// its files in `dir/state`.
+/// its files in `dir/state`, and a stuck call is counted, never acted on.
 pub fn load_libraries(policy: &Policy, dir: &Path) -> HashMap<String, Arc<dyn NativeInstance>> {
-    load_guarded(policy, dir, &CrashGuard::new(dir.join("state")))
+    let count_only = NativeStuck {
+        action: StuckAction::Quarantine,
+        max_stuck: u32::MAX,
+    };
+    let stuck = Arc::new(StuckPolicy::new(count_only, || {}));
+    load_guarded(policy, dir, &CrashGuard::new(dir.join("state")), &stuck)
 }
 
-/// [`load_libraries`] with the crash-loop guard's files kept by `guard`.
+/// [`load_libraries`] with the crash-loop guard's files kept by `guard`, and
+/// each stuck call reported to `stuck`.
 pub fn load_guarded(
     policy: &Policy,
     dir: &Path,
     guard: &CrashGuard,
+    stuck: &Arc<StuckPolicy>,
 ) -> HashMap<String, Arc<dyn NativeInstance>> {
     let mut out: HashMap<String, Arc<dyn NativeInstance>> = HashMap::new();
     for entry in policy.entries() {
@@ -166,6 +184,8 @@ pub fn load_guarded(
                     id: entry.id.clone(),
                     entry: key,
                     marked: Once::new(),
+                    stuck: Arc::clone(stuck),
+                    reported: AtomicUsize::new(0),
                 }),
                 Err(reason) => Arc::new(Unloaded(reason)),
             }

@@ -409,6 +409,7 @@ pub fn assemble(
         &config.base,
         budget,
         config.plugins_grpc,
+        config.plugins_native_stuck,
     );
     // The plugins' own job registry, reserved from the plugin pool.
     let plugin_jobs = Arc::new(crate::plugins::PluginJobs::new(

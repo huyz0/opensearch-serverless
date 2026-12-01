@@ -30,6 +30,7 @@ mod search_tests;
 mod state;
 #[cfg(test)]
 mod state_tests;
+mod stuck;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "extensions")]
@@ -56,6 +57,9 @@ pub use routes::mount;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use search::NodeSearch;
 pub use state::StateBackend;
+pub use stuck::{
+    NativeStuck, STUCK_EXIT_STATUS, StuckAction, StuckPolicy, request_exit, stuck_exit_requested,
+};
 #[cfg(feature = "extensions")]
 pub use wasm::WasmPlugin;
 #[cfg(feature = "extensions")]

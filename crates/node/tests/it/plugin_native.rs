@@ -208,6 +208,12 @@ fn a_library_active_at_two_unclean_exits_is_refused_as_crashed_twice() {
     let hash = hash_of(&path);
     let dir = scratch("crash");
     let guard = CrashGuard::new(dir.join("guard"));
+    let stuck = std::sync::Arc::new(oss_node::plugins::StuckPolicy::new(
+        oss_node::plugins::NativeStuck::default(),
+        || {},
+    ));
+    let load_guarded =
+        |p: &Policy, d: &std::path::Path, g: &CrashGuard| load_guarded(p, d, g, &stuck);
     let policy = Policy::parse(&entry("echolib", &path, &hash)).expect("policy");
     let markers = || {
         std::fs::read_dir(guard.dir()).map_or(0, |d| {
@@ -241,4 +247,60 @@ fn a_library_active_at_two_unclean_exits_is_refused_as_crashed_twice() {
     assert_eq!(markers(), 1);
     assert_eq!(guard.release(), 1, "a clean shutdown removes the marker");
     assert_eq!(markers(), 0);
+}
+
+// docs/specs/plugin-system AC-29: each stuck call is reported to the node's
+// stuck policy; quarantine counts the leaked threads and, at `max_stuck`,
+// asks the node to exit once.
+#[test]
+fn stuck_calls_reach_the_stuck_policy_and_max_stuck_asks_for_exit_once() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use oss_ext_native::guard::CrashGuard;
+    use oss_node::plugins::{NativeStuck, StuckAction, StuckPolicy, load_guarded};
+    let path = fixture();
+    let hash = hash_of(&path);
+    let dir = scratch("max-stuck");
+    let text = format!(
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","deadline_ms":150}}]}}"#,
+        path.display()
+    );
+    let exits = Arc::new(AtomicU32::new(0));
+    let seen = Arc::clone(&exits);
+    let stuck = Arc::new(StuckPolicy::new(
+        NativeStuck {
+            action: StuckAction::Quarantine,
+            max_stuck: 2,
+        },
+        move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        },
+    ));
+    let linked = load_guarded(
+        &Policy::parse(&text).expect("policy"),
+        &dir,
+        &CrashGuard::new(dir.join("guard")),
+        &stuck,
+    );
+    let plugin = Arc::clone(linked.get("echolib").expect("registered"));
+    // Two calls in flight at once on a concurrent library: both outlive the deadline.
+    let calls: Vec<_> = (0..2)
+        .map(|_| {
+            let plugin = Arc::clone(&plugin);
+            std::thread::spawn(move || plugin.call("rest", b"sleep:3000", 64))
+        })
+        .collect();
+    for c in calls {
+        assert_eq!(c.join().expect("joins").unwrap_err().http_status(), 503);
+    }
+    assert_eq!(stuck.leaked(), 2);
+    assert_eq!(
+        exits.load(Ordering::SeqCst),
+        1,
+        "max_stuck reached: exit once"
+    );
+    // A refused call leaks nothing more.
+    assert!(plugin.call("rest", b"echo:x", 64).is_err());
+    assert_eq!(stuck.leaked(), 2);
 }

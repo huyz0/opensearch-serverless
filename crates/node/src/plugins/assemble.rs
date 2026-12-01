@@ -180,13 +180,17 @@ pub(crate) fn install_configured(
 /// modules, read from the store, and its native libraries, read from the
 /// paths it names. Empty when the policy is empty or names none.
 #[cfg(feature = "writer")]
-#[cfg_attr(not(feature = "plugins-grpc"), allow(unused_variables))]
+#[cfg_attr(
+    not(all(feature = "plugins-grpc", feature = "plugins-native")),
+    allow(unused_variables)
+)]
 pub(crate) fn configured_modules(
     policy_text: &str,
     store: &dyn oss_blob::BlobStore,
     base: &str,
     budget: &oss_mem::MemoryBudget,
     grpc: bool,
+    native_stuck: super::NativeStuck,
 ) -> HashMap<String, Arc<dyn NativeInstance>> {
     #[allow(unused_mut)]
     let mut modules = wasm_modules(policy_text, store, base, budget);
@@ -196,6 +200,7 @@ pub(crate) fn configured_modules(
             &policy,
             &native_dir(),
             &crash_guard(),
+            &Arc::new(super::StuckPolicy::new(native_stuck, super::request_exit)),
         ));
     }
     #[cfg(feature = "plugins-grpc")]

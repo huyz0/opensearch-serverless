@@ -128,6 +128,40 @@ fn grpc_plugins_are_on_by_default_and_set_by_their_variable() {
     assert!(NodeConfig::from_lookup(lookup(&with(&[("OSS_PLUGINS_GRPC", "maybe")]))).is_err());
 }
 
+// docs/specs/plugin-system AC-29: a stuck native call quarantines up to four by default; both variables are read and bounded
+#[test]
+fn native_stuck_action_is_quarantine_up_to_four_unless_set() {
+    use crate::plugins::{NativeStuck, StuckAction};
+    let d = NodeConfig::from_lookup(lookup(FS)).expect("valid");
+    assert_eq!(d.plugins.native_stuck, NativeStuck::default());
+    let set = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_PLUGINS_NATIVE_STUCK_ACTION", "exit"),
+        ("OSS_PLUGINS_NATIVE_MAX_STUCK", "9"),
+    ])))
+    .expect("valid");
+    assert_eq!(
+        set.plugins.native_stuck,
+        NativeStuck {
+            action: StuckAction::Exit,
+            max_stuck: 9
+        }
+    );
+    let q = NodeConfig::from_lookup(lookup(&with(&[(
+        "OSS_PLUGINS_NATIVE_STUCK_ACTION",
+        "quarantine",
+    )])))
+    .expect("valid");
+    assert_eq!(q.plugins.native_stuck.action, StuckAction::Quarantine);
+    for (key, bad) in [
+        ("OSS_PLUGINS_NATIVE_STUCK_ACTION", "kill"),
+        ("OSS_PLUGINS_NATIVE_MAX_STUCK", "0"),
+        ("OSS_PLUGINS_NATIVE_MAX_STUCK", "1025"),
+    ] {
+        let e = NodeConfig::from_lookup(lookup(&with(&[(key, bad)]))).unwrap_err();
+        assert!(e.contains(key), "{e}");
+    }
+}
+
 // docs/specs/anomaly-detection: no plugin needs a flag to be on; the variable only turns it off
 #[test]
 fn anomaly_detection_is_on_by_default_and_set_by_its_variable() {
