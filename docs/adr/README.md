@@ -103,4 +103,5 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0094](0094-ldap-authentication-is-a-bounded-native-bind-and-search.md) | LDAP authentication is a bounded native bind and search | Accepted |
 | [0095](0095-document-level-security-filters-at-the-route-fail-closed.md) | Document-level security filters at the route and fails closed | Accepted |
 | [0096](0096-torchscript-models-run-in-a-worker-process.md) | TorchScript models run in a worker process | Accepted |
-| [0097](0097-field-level-security-by-exclude-list-hides-source-and-refuses-references.md) | Field-level security by exclude list hides the source and refuses references | Proposed |
+| [0097](0097-field-level-security-by-exclude-list-hides-source-and-refuses-references.md) | Field-level security by exclude list hides the source and refuses references | Accepted |
+| [0098](0098-audit-events-go-to-a-bounded-queue-and-a-local-sink.md) | Audit events go to a bounded queue and a local sink | Proposed |
