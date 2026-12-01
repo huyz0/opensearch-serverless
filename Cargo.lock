@@ -2081,6 +2081,7 @@ dependencies = [
  "ureq",
  "wat",
  "webpki-roots",
+ "zip",
 ]
 
 [[package]]

@@ -521,3 +521,5 @@ src/ml_route/torch/tests.rs	new		unit tests of the worker over scripts that answ
 src/ip2geo/source.rs	new		the manifest and the verified download of a datasource file through the outbound client
 src/ad_route/tasks_route.rs	new		POST|GET /detectors/tasks/_search: a search of the task index through the node search, empty when nothing wrote it (steps 52 to 55 of ad-results.json; step 56 needs the reader to parse the query against an existing index)
 src/alerting_route/bucket_path.rs	new		the value a bucket trigger buckets_path names in a bucket, and its gap_policy
+src/ip2geo/unpack.rs	new		spools a downloaded datasource zip and reads its one CSV twice
+tests/ip2geo_unpack.rs	new		tests of the ip2geo archive spool
