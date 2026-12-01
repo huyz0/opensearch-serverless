@@ -14,6 +14,8 @@ mod csv;
 mod datasource;
 mod index;
 mod load;
+#[cfg(feature = "coordinator")]
+mod reclaim;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 mod refresh;
 #[cfg(feature = "coordinator")]

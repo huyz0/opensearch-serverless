@@ -80,7 +80,7 @@ pub struct Marker {
 }
 
 impl Marker {
-    fn encode(&self) -> Vec<u8> {
+    pub(super) fn encode(&self) -> Vec<u8> {
         json!({
             "version": self.version,
             "columns": self.schema.columns(),
@@ -92,7 +92,7 @@ impl Marker {
         .into_bytes()
     }
 
-    fn decode(bytes: &[u8]) -> Result<Self, StoreError> {
+    pub(super) fn decode(bytes: &[u8]) -> Result<Self, StoreError> {
         let bad = || {
             StoreError::Table(TableError::Corrupt(
                 "the datasource marker is damaged".into(),
@@ -149,8 +149,8 @@ pub(super) fn check_segment(text: &str, what: &str) -> Result<(), StoreError> {
 
 /// The ip2geo datasources of one deployment.
 pub struct TableStore {
-    store: Arc<dyn BlobStore>,
-    base: String,
+    pub(super) store: Arc<dyn BlobStore>,
+    pub(super) base: String,
 }
 
 impl TableStore {
@@ -170,36 +170,14 @@ impl TableStore {
         })
     }
 
-    fn marker_key(&self, name: &str) -> String {
+    pub(super) fn marker_key(&self, name: &str) -> String {
         // ALLOC: one key.
         format!("{}geospatial/ip2geo/{name}/marker", self.base)
     }
 
-    fn key(&self, name: &str, version: &str, leaf: &str) -> String {
+    pub(super) fn key(&self, name: &str, version: &str, leaf: &str) -> String {
         // ALLOC: one key.
         format!("{}geospatial/ip2geo/{name}/{version}/{leaf}", self.base)
-    }
-
-    /// Removes a datasource's marker, so it has no table in use: one GET and
-    /// one conditional DELETE. Its version objects stay for the reclaim.
-    ///
-    /// # Errors
-    ///
-    /// A name that is not valid, a store failure, or a marker swapped between
-    /// the read and the delete.
-    pub fn forget(&self, name: &str) -> Result<bool, StoreError> {
-        check_segment(name, "name")?;
-        let key = self.marker_key(name);
-        // ALLOC: the marker's read buffer, at most 32 KiB.
-        let mut buf = vec![0u8; MARKER_BYTES];
-        let Some(read) = self.store.read_register(&key, &mut buf)? else {
-            return Ok(false);
-        };
-        if self.store.delete_register(&key, read.generation)? {
-            Ok(true)
-        } else {
-            Err(StoreError::Conflict)
-        }
     }
 
     /// Reads a datasource's marker: one GET. None when it has none.
@@ -286,21 +264,33 @@ impl TableStore {
             v4_ranges: loaded.v4_ranges,
             v6_ranges: loaded.v6_ranges,
         };
-        self.swap(name, &marker)?;
+        let previous = self.swap(name, &marker)?;
+        // The table is in use. A version it replaced is kept for a grace and
+        // deleted by a later reclaim; a failure here leaves it for the next.
+        if let Some(old) = previous.filter(|old| old.version != marker.version) {
+            let now = super::reclaim::now_millis();
+            let _ = self.retire(name, &old, now);
+            let _ = self.reclaim(name, now, super::reclaim::GRACE_MILLIS);
+        }
         Ok(marker)
     }
 
-    fn swap(&self, name: &str, marker: &Marker) -> Result<(), StoreError> {
+    /// Swaps the marker to `marker`, answering the one it replaced.
+    fn swap(&self, name: &str, marker: &Marker) -> Result<Option<Marker>, StoreError> {
         let key = self.marker_key(name);
         // ALLOC: the marker's read buffer, at most 32 KiB.
         let mut buf = vec![0u8; MARKER_BYTES];
         let value = marker.encode();
-        let outcome = match self.store.read_register(&key, &mut buf)? {
+        let read = self.store.read_register(&key, &mut buf)?;
+        let previous = read
+            .as_ref()
+            .and_then(|r| Marker::decode(buf.get(..r.len).unwrap_or_default()).ok());
+        let outcome = match read {
             None => self.store.create_register(&key, &value)?,
             Some(read) => self.store.swap_register(&key, read.generation, &value)?,
         };
         match outcome {
-            SwapOutcome::Applied(_) => Ok(()),
+            SwapOutcome::Applied(_) => Ok(previous),
             SwapOutcome::Conflict(_) => Err(StoreError::Conflict),
         }
     }
