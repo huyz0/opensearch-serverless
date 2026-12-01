@@ -12,6 +12,7 @@ use std::borrow::Cow;
 
 use crate::error::FormatError;
 
+mod escape;
 pub(crate) mod out;
 mod strings;
 

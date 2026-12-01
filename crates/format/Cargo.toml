@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 oss-types = { workspace = true }
 crc32fast = { version = "=1.5.5", default-features = false, features = ["std"] }
+memchr = { version = "=2.8.3", default-features = false, features = ["std"] }
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 sha2 = "=0.11.1"
 zstd-safe = { version = "=7.4.1", default-features = false, features = ["std"] }
@@ -28,3 +29,8 @@ name = "skip_copies_nothing"
 
 [[test]]
 name = "node_log_alloc"
+
+# Wall-clock bench of the write path's byte work; no external harness.
+[[bench]]
+name = "write_path"
+harness = false

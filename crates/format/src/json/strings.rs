@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use super::Reader;
+use super::{Reader, escape};
 use crate::error::FormatError;
 
 impl<'a> Reader<'a> {
@@ -12,6 +12,7 @@ impl<'a> Reader<'a> {
     pub(super) fn string(&mut self) -> Result<Cow<'a, str>, FormatError> {
         let start = self.at;
         loop {
+            self.at = escape::plain_end(self.bytes, self.at);
             match self.bytes.get(self.at) {
                 None => return Err(self.truncated()),
                 Some(b'"') => {
@@ -35,6 +36,7 @@ impl<'a> Reader<'a> {
     /// checks it, and returned raw, escapes undecoded, without a copy.
     fn scan_escaped(&mut self, start: usize) -> Result<Cow<'a, str>, FormatError> {
         loop {
+            self.at = escape::plain_end(self.bytes, self.at);
             match self.bytes.get(self.at) {
                 None => return Err(self.truncated()),
                 Some(b'"') => {
@@ -56,34 +58,47 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The rest of a string that holds an escape, decoded into a new string.
+    /// The rest of a string that holds an escape, decoded into a new string
+    /// in one pass: plain runs are copied whole, the common escapes are
+    /// decoded in place, `\u` goes through [`Reader::escape`], and the UTF-8
+    /// of the result is checked once at the end.
     fn escaped(&mut self, start: usize) -> Result<String, FormatError> {
         let plain = self.bytes.get(start..self.at).unwrap_or_default();
-        let plain =
-            std::str::from_utf8(plain).map_err(|_| self.corrupt("a string is not UTF-8"))?;
         // ALLOC: one string per escaped JSON string, no longer than the record the caller bounded.
-        let mut out = String::with_capacity(plain.len().saturating_add(16));
-        out.push_str(plain);
+        let mut out: Vec<u8> = Vec::with_capacity(plain.len().saturating_add(16));
+        out.extend_from_slice(plain);
         loop {
-            let run = self.at;
-            while matches!(self.bytes.get(self.at), Some(b) if *b != b'"' && *b != b'\\' && *b >= 0x20)
-            {
-                self.bump();
-            }
-            let text = self.bytes.get(run..self.at).unwrap_or_default();
-            out.push_str(
-                std::str::from_utf8(text).map_err(|_| self.corrupt("a string is not UTF-8"))?,
-            );
-            match self.bytes.get(self.at) {
+            let end = escape::plain_end(self.bytes, self.at);
+            out.extend_from_slice(self.bytes.get(self.at..end).unwrap_or_default());
+            self.at = end;
+            match self.bytes.get(end) {
                 None => return Err(self.truncated()),
                 Some(b'"') => {
                     self.bump();
-                    return Ok(out);
+                    return String::from_utf8(out)
+                        .map_err(|_| self.corrupt("a string is not UTF-8"));
                 }
                 Some(b'\\') => {
                     self.bump();
-                    let decoded = self.escape()?;
-                    out.push(decoded);
+                    match self.bytes.get(self.at).copied() {
+                        Some(b @ (b'"' | b'\\' | b'/')) => {
+                            out.push(b);
+                            self.bump();
+                        }
+                        Some(b'n') => {
+                            out.push(b'\n');
+                            self.bump();
+                        }
+                        Some(b't') => {
+                            out.push(b'\t');
+                            self.bump();
+                        }
+                        _ => {
+                            let decoded = self.escape()?;
+                            let mut utf8 = [0u8; 4];
+                            out.extend_from_slice(decoded.encode_utf8(&mut utf8).as_bytes());
+                        }
+                    }
                 }
                 Some(_) => return Err(self.corrupt("a string holds a control character")),
             }
@@ -146,5 +161,60 @@ impl<'a> Reader<'a> {
         }
         self.at = end;
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::Token;
+
+    fn read(json: &[u8]) -> Result<String, FormatError> {
+        match Reader::new(json, "test").expect_token()? {
+            Token::Str(s) => Ok(s.into_owned()),
+            other => panic!("not a string: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_escape_decodes() {
+        let cases: [(&str, &str); 10] = [
+            (r#""a\"b""#, "a\"b"),
+            (r#""a\\b""#, "a\\b"),
+            (r#""a\/b""#, "a/b"),
+            (r#""\n\t\r\b\f""#, "\n\t\r\u{8}\u{c}"),
+            (r#""café""#, "caf\u{e9}"),
+            (r#""\u0001x""#, "\u{1}x"),
+            (r#""😀!""#, "\u{1F600}!"),
+            (
+                r#""plain run of text then \n and more plain text""#,
+                "plain run of text then \n and more plain text",
+            ),
+            (
+                "\"h\u{e9}llo \\\"w\u{f6}rld\\\"\"",
+                "h\u{e9}llo \"w\u{f6}rld\"",
+            ),
+            (r#""\"\"\"\"\"\"\"\"\"\"\"\"""#, "\"\"\"\"\"\"\"\"\"\"\"\""),
+        ];
+        for (json, want) in cases {
+            assert_eq!(read(json.as_bytes()).unwrap(), want, "{json}");
+        }
+    }
+
+    #[test]
+    fn a_bad_string_is_refused() {
+        for json in [
+            &br#""a\ud83dz""#[..],
+            br#""a\ude00""#,
+            br#""a\q""#,
+            br#""a\u12""#,
+            br#""a\u12zz""#,
+            b"\"a\\n\x01\"",
+            b"\"a\x01\"",
+            br#""unterminated \n"#,
+            b"\"a\\n\xff\"",
+        ] {
+            assert!(read(json).is_err(), "{}", String::from_utf8_lossy(json));
+        }
     }
 }
