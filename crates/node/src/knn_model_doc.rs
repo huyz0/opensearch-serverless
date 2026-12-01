@@ -235,7 +235,7 @@ pub(crate) fn base64_decode(text: &[u8]) -> Option<Vec<u8>> {
 /// `now` as `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 // ARITH: `days` is at most 2^64 / 86.4e6 and every step is bounded by the era's length.
 #[allow(clippy::arithmetic_side_effects)]
-fn iso(now: u64) -> String {
+pub(crate) fn iso(now: u64) -> String {
     let millis = now % 1000;
     let secs = now / 1000;
     let days = i64::try_from(secs / 86_400).unwrap_or(0);

@@ -18,6 +18,8 @@ mod connectors;
 mod local;
 mod local_predict;
 mod local_torch;
+mod memory;
+mod memory_store;
 mod models;
 mod outbound;
 mod predict;
@@ -41,6 +43,7 @@ use serde_json::{Map, Value, json};
 use crate::route_util::{read_body, refuse};
 pub use agent_run::AgentLimits;
 pub use local::{Local, Torch};
+pub use memory_store::MemoryStore;
 pub use outbound::{Limits, Outbound, Policy};
 pub(crate) use routes::mount;
 pub use routes::routes;
@@ -73,6 +76,7 @@ pub struct MlService {
     outbound: outbound::Outbound,
     local: Option<local::Local>,
     search: Option<Arc<dyn crate::ad_route::WindowSearch>>,
+    memory: Option<Arc<dyn MemoryStore>>,
     agent_limits: agent_run::AgentLimits,
 }
 
@@ -199,6 +203,7 @@ impl MlService {
             cache_ttl: predict::CACHE_TTL,
             local: None,
             search: None,
+            memory: None,
             agent_limits: agent_run::AgentLimits::default(),
             outbound: outbound::Outbound::new(
                 crate::notifications_route::system_lookup(),

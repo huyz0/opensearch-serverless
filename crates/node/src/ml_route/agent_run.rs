@@ -168,15 +168,18 @@ impl MlService {
                 format!("Running {kind} agents is not served by this node yet"),
             ));
         }
-        if kind == "conversational_flow"
-            && agent.get("memory").is_some_and(Value::is_object)
-            && given.contains_key("memory_id")
-        {
-            return Err(refuse(
-                501,
-                "not_implemented",
-                "conversational memory is not served by this node yet",
-            ));
+        // A conversational flow with a memory records the turn it answers.
+        let memory = (kind == "conversational_flow"
+            && agent.get("memory").is_some_and(Value::is_object))
+        .then(|| given.get("memory_id"))
+        .flatten();
+        if let Some(memory_id) = memory {
+            if !given.contains_key("question") {
+                return Err(bad(
+                    "the parameter [question] is required for an agent with memory",
+                ));
+            }
+            self.memory_doc(memory_id)?;
         }
         let tools: Vec<&Map<String, Value>> = match agent.get("tools") {
             Some(Value::Array(t)) => t.iter().filter_map(Value::as_object).collect(),
@@ -195,7 +198,11 @@ impl MlService {
         run.chain.push(id.to_owned());
         let out = self.flow(&tools, &kind, given, run, marker, doc);
         run.chain.pop();
-        out
+        let (out, last) = out?;
+        if let Some(memory_id) = memory {
+            self.record_turn(memory_id, given, &last)?;
+        }
+        Ok(out)
     }
 
     fn flow(
@@ -206,10 +213,11 @@ impl MlService {
         run: &mut Run,
         marker: &mut [u8],
         doc: &mut [u8],
-    ) -> Result<Value, RestError> {
+    ) -> Result<(Value, (String, String)), RestError> {
         let named = kind == "conversational_flow" || tools.len() > 1;
         let mut shared = BTreeMap::new();
         let mut outputs = Vec::new();
+        let mut last_answer = (String::new(), String::new());
         for (at, tool) in tools.iter().enumerate() {
             let name = tool_name(tool);
             let params = tool_params(tool, &shared, given);
@@ -220,7 +228,37 @@ impl MlService {
                 outputs.push(json!({"name": label, "result": answer}));
             }
             shared.insert(format!("{name}.output"), escape(&answer));
+            last_answer = (name, answer);
         }
-        Ok(json!({"inference_results": [{"output": outputs}]}))
+        Ok((
+            json!({"inference_results": [{"output": outputs}]}),
+            last_answer,
+        ))
+    }
+
+    /// Adds the turn just answered to memory `memory_id`: the question, and the last tool's
+    /// answer under `<tool>.output`.
+    fn record_turn(
+        &self,
+        memory_id: &str,
+        given: &BTreeMap<String, String>,
+        (name, answer): &(String, String),
+    ) -> Result<(), RestError> {
+        let mut info = Map::new();
+        info.insert(format!("{name}.output"), Value::String(answer.clone()));
+        let mut body = Map::new();
+        body.insert(
+            "input".into(),
+            Value::String(given.get("question").cloned().unwrap_or_default()),
+        );
+        body.insert("additional_info".into(), Value::Object(info));
+        let now = crate::knn_model_doc::iso(super::now_millis());
+        let message = oss_ml::memory::new_message(memory_id, &body, &now).map_err(|r| bad(r.0))?;
+        let store = self.memory_store()?;
+        store.put(super::memory::MESSAGE, None, &Value::Object(message))?;
+        let mut memory = self.memory_doc(memory_id)?;
+        memory.insert("updated_time".into(), Value::String(now));
+        store.put(super::memory::META, Some(memory_id), &Value::Object(memory))?;
+        Ok(())
     }
 }

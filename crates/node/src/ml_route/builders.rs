@@ -5,6 +5,13 @@ use std::sync::Arc;
 use super::{AgentLimits, MlService, local, outbound};
 
 impl MlService {
+    /// Keeps conversational memory in `store`.
+    #[must_use]
+    pub fn with_memory(mut self, store: Arc<dyn super::MemoryStore>) -> Self {
+        self.memory = Some(store);
+        self
+    }
+
     /// Lets this node deploy local models within `local`'s memory.
     #[must_use]
     pub fn with_local(mut self, local: local::Local) -> Self {

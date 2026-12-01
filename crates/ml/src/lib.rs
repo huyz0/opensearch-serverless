@@ -8,6 +8,7 @@ pub mod connector;
 pub mod credentials;
 pub mod flow;
 pub mod local;
+pub mod memory;
 pub mod predict;
 pub mod torch;
 pub mod torch_proto;

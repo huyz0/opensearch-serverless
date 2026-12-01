@@ -196,20 +196,35 @@ fn a_query_that_can_search_every_field_is_refused() {
 }
 
 // docs/specs/security-complete AC-44
+//
+// "Quickly" is measured against a request of the same size that has no wildcard, taken on the
+// same node at the same moment: a wall-clock bound failed under a loaded CI runner (15 s for a
+// request that takes 0.7 s alone), while a pattern that backtracks costs minutes, which no
+// load explains.
 #[test]
 fn a_hostile_wildcard_is_refused_quickly() {
     let dir = TempDir::new("boot-fls-glob");
     let n = node_with(&dir, HIDE_SECRET);
+    let timed = |body: &str| {
+        let started = std::time::Instant::now();
+        let r = search(&n, body);
+        (r, started.elapsed())
+    };
+    let plain = format!(
+        r#"{{"query":{{"term":{{"{}z":"x"}}}}}}"#,
+        "a".repeat(100_000)
+    );
+    let (_, baseline) = timed(&plain);
+    let slack = baseline * 20 + std::time::Duration::from_secs(2);
     let stars = format!("{}z", "*".repeat(100_000));
     let body = format!(r#"{{"query":{{"wildcard":{{"{stars}":"x"}}}}}}"#);
-    let started = std::time::Instant::now();
-    let r = search(&n, &body);
+    let (r, took) = timed(&body);
     // Refused either by the field check or by the JSON name-length bound.
     assert!(matches!(r.0, 400 | 403), "{}", &r.1[..r.1.len().min(200)]);
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert!(took < slack, "{took:?} against a baseline of {baseline:?}");
     let interleaved = format!("{}z", "*a".repeat(5_000));
     let body = format!(r#"{{"query":{{"wildcard":{{"{interleaved}":"x"}}}}}}"#);
-    let r = search(&n, &body);
+    let (r, took) = timed(&body);
     assert_ne!(r.0, 500, "{}", &r.1[..r.1.len().min(200)]);
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert!(took < slack, "{took:?} against a baseline of {baseline:?}");
 }
