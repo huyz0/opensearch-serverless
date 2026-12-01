@@ -18,6 +18,8 @@ pub(super) enum Value<'a> {
     Object(Vec<(&'a str, Value<'a>)>),
     Array(Vec<Value<'a>>),
     Str(&'a str),
+    /// A masked scalar: the digest that replaces it.
+    Masked(String),
     /// A number's text as written.
     Num(&'a str),
     Bool(bool),
@@ -185,6 +187,7 @@ pub(super) fn write_value(
             out.write_all(b"]")
         }
         Value::Str(s) => write_json_str(out, s),
+        Value::Masked(s) => write_json_str(out, s),
         Value::Num(text) => write_number(out, text),
         Value::Bool(true) => out.write_all(b"true"),
         Value::Bool(false) => out.write_all(b"false"),

@@ -9,6 +9,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+blake2 = "0.10"
 oss-types = { workspace = true }
 oss-blob = { workspace = true }
 oss-format = { workspace = true }
