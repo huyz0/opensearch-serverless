@@ -76,6 +76,15 @@ impl Tasks {
         kept.len() != before
     }
 
+    /// The tasks running now, by id.
+    pub(super) fn running(&self) -> Map<String, Value> {
+        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.iter()
+            .filter(|(_, t)| t.get("state").and_then(Value::as_str) == Some("RUNNING"))
+            .map(|(k, t)| (k.clone(), Value::Object(t.clone())))
+            .collect()
+    }
+
     fn newest(&self, size: usize) -> (usize, Vec<Task>) {
         let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         (kept.len(), kept.iter().rev().take(size).cloned().collect())

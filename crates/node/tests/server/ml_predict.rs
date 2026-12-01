@@ -21,21 +21,21 @@ const BUF: usize = 1 << 16;
 
 /// What the fixture server saw of one request.
 #[derive(Clone, Debug)]
-struct Seen {
-    request_line: String,
-    headers: Vec<(String, String)>,
-    body: String,
+pub(super) struct Seen {
+    pub(super) request_line: String,
+    pub(super) headers: Vec<(String, String)>,
+    pub(super) body: String,
 }
 
 type Answer = Box<dyn Fn(&Seen) -> (u16, String) + Send + Sync>;
 
-struct Fixture {
-    port: u16,
+pub(super) struct Fixture {
+    pub(super) port: u16,
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Fixture {
-    fn start(answer: Answer) -> Self {
+    pub(super) fn start(answer: Answer) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -111,12 +111,12 @@ fn serve(
     let _ = stream.write_all(reply.as_bytes());
 }
 
-struct Rig {
+pub(super) struct Rig {
     server: Server,
     store: Arc<Emulator>,
 }
 
-fn rig(port: u16, limits: Limits, ttl: Duration, private: bool) -> Rig {
+pub(super) fn rig(port: u16, limits: Limits, ttl: Duration, private: bool) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let policy = Policy {
@@ -139,7 +139,7 @@ fn rig(port: u16, limits: Limits, ttl: Duration, private: bool) -> Rig {
     Rig { server, store }
 }
 
-fn call(r: &Rig, method: &str, path: &str, body: Option<&Value>) -> support::Reply {
+pub(super) fn call(r: &Rig, method: &str, path: &str, body: Option<&Value>) -> support::Reply {
     let bytes = body.map(Value::to_string);
     support::request(
         r.server.local_addr(),
@@ -149,17 +149,17 @@ fn call(r: &Rig, method: &str, path: &str, body: Option<&Value>) -> support::Rep
     )
 }
 
-fn ok(reply: &support::Reply) -> Value {
+pub(super) fn ok(reply: &support::Reply) -> Value {
     assert_eq!(reply.status, 200, "{}", reply.text());
     serde_json::from_str(&reply.text()).unwrap()
 }
 
-fn total(r: &Rig, op: S3Op) -> u64 {
+pub(super) fn total(r: &Rig, op: S3Op) -> u64 {
     r.store.meter().count(op)
 }
 
 /// A remote model over a connector that calls the fixture; returns the model id.
-fn model(r: &Rig, port: u16) -> String {
+pub(super) fn model(r: &Rig, port: u16) -> String {
     let connector = json!({"name": "c", "description": "d", "version": "1", "protocol": "http",
         "parameters": {"endpoint": format!("127.0.0.1:{port}")},
         "credential": {"api_key": "sk-plaintext-secret"},
@@ -184,7 +184,7 @@ fn echo() -> Answer {
     Box::new(|_| (200, r#"{"out":[1,2,3],"echo":"ok"}"#.to_owned()))
 }
 
-fn predict(r: &Rig, m: &str, params: Value) -> support::Reply {
+pub(super) fn predict(r: &Rig, m: &str, params: Value) -> support::Reply {
     call(
         r,
         "POST",
@@ -193,7 +193,7 @@ fn predict(r: &Rig, m: &str, params: Value) -> support::Reply {
     )
 }
 
-fn refused(reply: &support::Reply, status: u16, reason: &str) {
+pub(super) fn refused(reply: &support::Reply, status: u16, reason: &str) {
     assert_eq!(reply.status, status, "{}", reply.text());
     let e: Value = serde_json::from_str(&reply.text()).unwrap();
     assert_eq!(e["error"]["reason"], reason, "{e}");

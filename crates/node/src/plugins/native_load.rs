@@ -12,7 +12,7 @@ use oss_ext::native::NativeInstance;
 use oss_ext::{CallError, DescriptorError, Status};
 use oss_ext_native::library::{LoadError, LoadedLibrary};
 use oss_ext_native::private::{CopyError, PrivateCopy};
-use oss_ext_native::trust::{TrustError, read_library, verified_hash};
+use oss_ext_native::trust::{TrustError, read_library, verified_hash, verified_signature};
 
 use super::policy::{Policy, PolicyTier};
 
@@ -44,13 +44,25 @@ fn why(e: &LoadError) -> &'static str {
     }
 }
 
-fn load(path: &str, hash: &str, id: &str, dir: &Path) -> Result<LoadedLibrary, &'static str> {
+/// What the policy trusts a library by.
+enum Trust<'a> {
+    /// Its SHA-256.
+    Hash(&'a str),
+    /// A signature of its id and hash by this public key.
+    Signed { signer: &'a str, signature: &'a str },
+}
+
+fn load(path: &str, trust: &Trust, id: &str, dir: &Path) -> Result<LoadedLibrary, &'static str> {
     let bytes = read_library(Path::new(path)).map_err(|_| "could not be read")?;
-    let hash =
-        verified_hash(&bytes, std::slice::from_ref(&hash.to_owned())).map_err(|e| match e {
-            TrustError::TooLarge => "is larger than a library may be",
-            TrustError::NotAllowed(_) => "does not hash to the policy's sha256",
-        })?;
+    let judged = match trust {
+        Trust::Hash(hash) => verified_hash(&bytes, std::slice::from_ref(&(*hash).to_owned())),
+        Trust::Signed { signer, signature } => verified_signature(&bytes, id, signer, signature),
+    };
+    let hash = judged.map_err(|e| match e {
+        TrustError::TooLarge => "is larger than a library may be",
+        TrustError::NotAllowed(_) => "does not hash to the policy's sha256",
+        TrustError::BadSignature => "is not signed by the policy's key for this plugin",
+    })?;
     let copy = PrivateCopy::write(dir, &hash, &bytes).map_err(|e| match e {
         CopyError::Open(_) => "the plugin directory is open to other users",
         CopyError::Changed(_) => "the private copy is not what was verified",
@@ -64,14 +76,19 @@ fn load(path: &str, hash: &str, id: &str, dir: &Path) -> Result<LoadedLibrary, &
 pub fn load_libraries(policy: &Policy, dir: &Path) -> HashMap<String, Arc<dyn NativeInstance>> {
     let mut out: HashMap<String, Arc<dyn NativeInstance>> = HashMap::new();
     for entry in policy.entries() {
-        let (PolicyTier::Native, Some(path), Some(hash)) = (
-            entry.tier,
-            entry.library.as_deref(),
-            entry.sha256.as_deref(),
-        ) else {
+        let (PolicyTier::Native, Some(path)) = (entry.tier, entry.library.as_deref()) else {
             continue;
         };
-        let instance: Arc<dyn NativeInstance> = match load(path, hash, &entry.id, dir) {
+        let trust = match (
+            entry.sha256.as_deref(),
+            entry.signer.as_deref(),
+            entry.signature.as_deref(),
+        ) {
+            (Some(hash), _, _) => Trust::Hash(hash),
+            (None, Some(signer), Some(signature)) => Trust::Signed { signer, signature },
+            _ => continue,
+        };
+        let instance: Arc<dyn NativeInstance> = match load(path, &trust, &entry.id, dir) {
             Ok(lib) => Arc::new(lib),
             Err(reason) => Arc::new(Unloaded(reason)),
         };

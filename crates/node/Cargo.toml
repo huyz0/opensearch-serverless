@@ -116,6 +116,7 @@ webpki-roots = { version = "1", optional = true }
 signal-hook = "=0.3.18"
 
 [dev-dependencies]
+ring = { workspace = true }
 # The gRPC differential tests: a client of the front and the protobuf schema it serves.
 oss-edge = { workspace = true }
 h2 = "0.4"

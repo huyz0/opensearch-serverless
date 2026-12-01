@@ -114,7 +114,20 @@ impl MlService {
         Ok(remote)
     }
 
+    /// A predict, counted for `profile`: its latency, and whether it answered.
     fn predict(
+        &self,
+        id: &str,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let start = std::time::Instant::now();
+        let out = self.predict_counted(id, req, resp);
+        self.stats.record(id, start.elapsed(), out.is_ok());
+        out
+    }
+
+    fn predict_counted(
         &self,
         id: &str,
         req: &mut Request<'_>,
