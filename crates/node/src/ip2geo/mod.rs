@@ -16,6 +16,8 @@ mod index;
 mod load;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 mod refresh;
+#[cfg(feature = "coordinator")]
+mod request;
 mod schema;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod source;
@@ -31,11 +33,13 @@ pub use index::{Index, Span};
 pub use load::{LoadError, Loaded, build, scan};
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 pub use refresh::{RefreshError, Refreshed, Refresher};
+#[cfg(feature = "coordinator")]
+pub use request::{DEFAULT_BUDGET_BYTES, DEFAULT_MAX_BUCKETS, RequestGeo};
 pub use schema::Schema;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use source::{Manifest, SourceError, Verified, download, fetch_manifest};
 #[cfg(feature = "coordinator")]
-pub use store::{Marker, StoreError, Table, TableStore};
+pub use store::{Bucket, Marker, StoreError, Table, TableStore};
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use unpack::{Spool, UnpackError};
 

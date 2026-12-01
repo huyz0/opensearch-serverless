@@ -6,12 +6,48 @@
 //! pipeline is compiled, so a stored pipeline never silently ignores part of
 //! itself. Fields are dotted paths into nested objects.
 
+use std::net::IpAddr;
+
 use oss_doc::mapping::json::{Json, parse};
+
+/// What a lookup knew of an address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GeoAnswer {
+    /// The `(field, value)` pairs of the range holding the address.
+    Found(Vec<(String, String)>),
+    /// No range holds it.
+    NotFound,
+    /// The request had already looked up all it may; the document gets nothing.
+    Skipped,
+}
+
+/// The address lookup the `ip2geo` processor runs against; the node
+/// supplies the one that reads the datasources.
+pub trait GeoLookup {
+    /// Looks `addr` up in the datasource named `datasource`.
+    ///
+    /// # Errors
+    ///
+    /// The reason it cannot be answered: the datasource does not exist, or
+    /// its table could not be read.
+    fn lookup(&self, datasource: &str, addr: IpAddr) -> Result<GeoAnswer, String>;
+}
+
+/// The lookup of a run that has none: every datasource is missing.
+struct NoGeo;
+
+impl GeoLookup for NoGeo {
+    fn lookup(&self, datasource: &str, _addr: IpAddr) -> Result<GeoAnswer, String> {
+        // ALLOC: error path; one message.
+        Err(format!("datasource [{datasource}] does not exist"))
+    }
+}
 
 /// The processors a pipeline may name.
 pub const PROCESSORS: &[&str] = &[
     "append",
     "convert",
+    "ip2geo",
     "lowercase",
     "remove",
     "rename",
@@ -79,6 +115,13 @@ pub(super) enum Step {
         to: Type,
     },
     Script(script::Script),
+    Ip2Geo {
+        field: String,
+        target: String,
+        datasource: String,
+        properties: Option<Vec<String>>,
+        ignore_missing: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -136,15 +179,25 @@ impl Pipeline {
     /// processor that failed with no `on_failure` or `ignore_failure` to
     /// take it.
     pub fn run(&self, source: &[u8]) -> Result<Vec<u8>, String> {
+        self.run_with(source, &NoGeo)
+    }
+
+    /// Runs the pipeline as [`Pipeline::run`] does, with `geo` answering the
+    /// `ip2geo` processors.
+    ///
+    /// # Errors
+    ///
+    /// As [`Pipeline::run`].
+    pub fn run_with(&self, source: &[u8], geo: &dyn GeoLookup) -> Result<Vec<u8>, String> {
         let Ok(mut doc @ Json::Obj(_)) = parse(source) else {
             // ALLOC: compiled once a pipeline a bulk; bounded by the definition (at most 1 MiB).
             return Err("the document source is not a JSON object".to_owned());
         };
-        if let Err(reason) = run::run_all(&self.processors, &mut doc) {
+        if let Err(reason) = run::run_all(&self.processors, &mut doc, geo) {
             if self.on_failure.is_empty() {
                 return Err(reason);
             }
-            run::run_all(&self.on_failure, &mut doc)?;
+            run::run_all(&self.on_failure, &mut doc, geo)?;
         }
         Ok(doc.to_json().into_bytes())
     }

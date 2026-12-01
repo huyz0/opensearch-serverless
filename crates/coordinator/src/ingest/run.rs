@@ -1,12 +1,16 @@
 use oss_doc::mapping::json::{Json, java_double};
 
-use super::{Processor, Step, TextOp, Type};
+use super::{GeoAnswer, GeoLookup, Processor, Step, TextOp, Type};
 
-pub(super) fn run_all(processors: &[Processor], doc: &mut Json) -> Result<(), String> {
+pub(super) fn run_all(
+    processors: &[Processor],
+    doc: &mut Json,
+    geo: &dyn GeoLookup,
+) -> Result<(), String> {
     for p in processors {
-        if let Err(reason) = step(&p.step, doc) {
+        if let Err(reason) = step(&p.step, doc, geo) {
             if !p.on_failure.is_empty() {
-                run_all(&p.on_failure, doc)?;
+                run_all(&p.on_failure, doc, geo)?;
             } else if !p.ignore_failure {
                 return Err(reason);
             }
@@ -98,8 +102,23 @@ fn kind(v: &Json) -> &'static str {
     }
 }
 
-fn step(s: &Step, doc: &mut Json) -> Result<(), String> {
+fn step(s: &Step, doc: &mut Json, geo: &dyn GeoLookup) -> Result<(), String> {
     match s {
+        Step::Ip2Geo {
+            field,
+            target,
+            datasource,
+            properties,
+            ignore_missing,
+        } => ip2geo(
+            doc,
+            geo,
+            field,
+            target,
+            datasource,
+            properties.as_deref(),
+            *ignore_missing,
+        ),
         Step::Script(script) => super::script::run_script(script, doc),
         Step::Set {
             field,
@@ -265,4 +284,43 @@ fn convert(value: &Json, to: Type) -> Result<Json, String> {
         },
         Type::Text => Json::Str(said),
     })
+}
+
+/// The `ip2geo` processor: the address in `field`, looked up, written as an
+/// object of the datasource's fields under `target`.
+fn ip2geo(
+    doc: &mut Json,
+    geo: &dyn GeoLookup,
+    field: &str,
+    target: &str,
+    datasource: &str,
+    properties: Option<&[String]>,
+    ignore_missing: bool,
+) -> Result<(), String> {
+    let value = match find(doc, field) {
+        Some(Json::Null) | None if ignore_missing => return Ok(()),
+        None => return Err(missing(field)),
+        Some(v) => v,
+    };
+    let Json::Str(text) = value else {
+        // ALLOC: one document's working copy or one message; bounded by the source (at most the body limit).
+        return Err(format!(
+            "field [{field}] of type [{}] cannot be cast to [java.lang.String]",
+            kind(value)
+        ));
+    };
+    let Ok(addr) = text.trim().parse::<std::net::IpAddr>() else {
+        // ALLOC: error path; one message.
+        return Err(format!("'{text}' is not an IP string literal."));
+    };
+    let GeoAnswer::Found(pairs) = geo.lookup(datasource, addr)? else {
+        return Ok(());
+    };
+    let members = pairs
+        .into_iter()
+        .filter(|(k, _)| properties.is_none_or(|want| want.contains(k)))
+        .map(|(k, v)| (k, Json::Str(v)))
+        // ALLOC: one entry a field of one datasource record; bounded by its schema (payload at most 4 KiB).
+        .collect();
+    put(doc, target, Json::Obj(members))
 }
