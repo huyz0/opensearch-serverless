@@ -35,6 +35,8 @@ pub use load::{LoadError, Loaded, build, scan};
 pub use refresh::{RefreshError, Refreshed, Refresher};
 #[cfg(feature = "coordinator")]
 pub use request::{DEFAULT_BUDGET_BYTES, DEFAULT_MAX_BUCKETS, RequestGeo};
+#[cfg(all(feature = "coordinator", feature = "writer"))]
+pub use request::{GeoTables, open_ingest};
 pub use schema::Schema;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use source::{Manifest, SourceError, Verified, download, fetch_manifest};

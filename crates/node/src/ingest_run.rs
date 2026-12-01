@@ -10,16 +10,29 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
-use oss_coordinator::ingest::Pipeline;
+use oss_coordinator::ingest::{GeoLookup, Pipeline};
 use oss_format::DocKind;
 use oss_meta::{DocSet, DocSetCache, DocSnapshot, MetaError};
 use oss_writer::bulk::{Ingest, IngestError};
+
+/// One request's address lookups for the `ip2geo` processor.
+pub trait RequestLookup: GeoLookup {
+    /// The lookups it answered with nothing, for a bound.
+    fn skipped(&self) -> u64;
+}
+
+/// Makes the lookups of each request.
+pub trait GeoSource: Send + Sync {
+    /// The lookups of one request.
+    fn request(&self) -> Box<dyn RequestLookup>;
+}
 
 /// The ingest pipeline set and what the node keeps of it.
 pub struct IngestPipelines {
     docs: DocSet,
     cache: DocSetCache,
     buffer_bytes: usize,
+    geo: Option<Arc<dyn GeoSource>>,
 }
 
 impl IngestPipelines {
@@ -39,7 +52,52 @@ impl IngestPipelines {
             docs: DocSet::new(Arc::clone(store), base, DocKind::IngestPipeline)?,
             cache: DocSetCache::new(),
             buffer_bytes,
+            geo: None,
         }))
+    }
+
+    /// The same set whose `ip2geo` processors look addresses up in `geo`.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError`] for a base that is not empty and does not end in `/`.
+    pub fn open_with_geo(
+        store: &Arc<dyn BlobStore>,
+        base: &str,
+        buffer_bytes: usize,
+        geo: Arc<dyn GeoSource>,
+    ) -> Result<Arc<Self>, MetaError> {
+        // ALLOC: one holder, once, at boot.
+        Ok(Arc::new(Self {
+            docs: DocSet::new(Arc::clone(store), base, DocKind::IngestPipeline)?,
+            cache: DocSetCache::new(),
+            buffer_bytes,
+            geo: Some(geo),
+        }))
+    }
+
+    /// The set the node's configuration asks for: none when pipelines are
+    /// off, and with `ip2geo` lookups where the node has them.
+    pub(crate) fn configured(
+        config: &crate::assemble::Config,
+        store: &Arc<dyn BlobStore>,
+    ) -> Result<Option<Arc<Self>>, crate::assemble::AssembleError> {
+        if !config.ingest_pipelines {
+            return Ok(None);
+        }
+        #[cfg(feature = "coordinator")]
+        let opened = crate::ip2geo::open_ingest(
+            store,
+            &config.base,
+            config.pit_buffer_bytes,
+            config.geo_max_buckets,
+        );
+        #[cfg(not(feature = "coordinator"))]
+        let opened =
+            Self::open(store, &config.base, config.pit_buffer_bytes).map_err(|e| e.to_string());
+        opened
+            .map(Some)
+            .map_err(crate::assemble::AssembleError::Store)
     }
 
     /// What a run holds while it reads: its two buffers.
@@ -54,6 +112,7 @@ impl IngestPipelines {
             snapshot: None,
             // ALLOC: one entry a pipeline the request names.
             compiled: HashMap::new(),
+            geo: self.geo.as_ref().map(|g| g.request()),
         }
     }
 }
@@ -63,9 +122,15 @@ pub struct Run<'a> {
     set: &'a IngestPipelines,
     snapshot: Option<Arc<DocSnapshot>>,
     compiled: HashMap<String, Option<Result<Pipeline, String>>>,
+    geo: Option<Box<dyn RequestLookup>>,
 }
 
 impl Run<'_> {
+    /// How many addresses of this request the ip2geo bound skipped.
+    pub fn geo_skipped(&self) -> u64 {
+        self.geo.as_ref().map_or(0, |g| g.skipped())
+    }
+
     fn snapshot(&mut self) -> Result<Arc<DocSnapshot>, MetaError> {
         if let Some(held) = &self.snapshot {
             return Ok(Arc::clone(held));
@@ -95,7 +160,11 @@ impl Ingest for Run<'_> {
             self.compiled.insert(id.to_owned(), made);
         }
         match self.compiled.get(id) {
-            Some(Some(Ok(pipeline))) => pipeline.run(source).map_err(IngestError::Failed),
+            Some(Some(Ok(pipeline))) => match &self.geo {
+                Some(geo) => pipeline.run_with(source, geo.as_ref()),
+                None => pipeline.run(source),
+            }
+            .map_err(IngestError::Failed),
             Some(Some(Err(reason))) => Err(IngestError::Failed(reason.clone())),
             _ => Err(IngestError::Missing),
         }

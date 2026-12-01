@@ -557,3 +557,4 @@ src/security_guard.rs	new		the guard in front of every route: certificate, token
 src/security_tenant.rs	new		the requested tenant checked against the caller, and the writes a read-only tenant refuses
 src/security_tenant/tests.rs	new		tests of the tenant check
 tests/server/boot_security_tenants.rs	new		tests of tenant selection and read-only tenants on a booted node
+tests/server/pipeline_geo.rs	new		tests of a bulk running the ip2geo processor through a node

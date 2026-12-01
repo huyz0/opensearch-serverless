@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
-use oss_writer::bulk::{Bulk, BulkBudget, Defaults, StreamConfig, stream, write_response};
+use oss_writer::bulk::{
+    Bulk, BulkBudget, Defaults, StreamConfig, stream, write_response, write_response_with,
+};
 
 use crate::id_lanes::IdLanes;
 use crate::ingest_run::IngestPipelines;
@@ -215,9 +217,16 @@ impl BulkService {
         }
         streamed?;
         let items = run.finish()?;
+        let skipped = pipelines
+            .as_ref()
+            .map_or(0, crate::ingest_run::Run::geo_skipped);
         let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
-        write_response(&mut out, took, &items)?;
+        if skipped == 0 {
+            write_response(&mut out, took, &items)?;
+        } else {
+            write_response_with(&mut out, took, &items, &[("ip2geo_skipped", skipped)])?;
+        }
         out.flush()?;
         out.finish()
     }

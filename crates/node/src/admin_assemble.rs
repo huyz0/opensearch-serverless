@@ -258,12 +258,7 @@ pub(crate) fn ingest_pipelines(
     config: &crate::assemble::Config,
     store: &Arc<dyn BlobStore>,
 ) -> Result<Option<Arc<IngestPipelines>>, crate::assemble::AssembleError> {
-    if !config.ingest_pipelines {
-        return Ok(None);
-    }
-    IngestPipelines::open(store, &config.base, config.pit_buffer_bytes)
-        .map(Some)
-        .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))
+    IngestPipelines::configured(config, store)
 }
 
 /// The security routes, the authinfo route, and the guard that authenticates

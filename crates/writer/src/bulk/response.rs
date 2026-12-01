@@ -142,8 +142,26 @@ fn status_of(outcome: Outcome) -> u16 {
 ///
 /// The writer's.
 pub fn write(out: &mut dyn Write, took: u64, items: &[Item]) -> io::Result<()> {
+    write_with(out, took, items, &[])
+}
+
+/// As [`write`], with `extra` counts written after `errors`.
+///
+/// # Errors
+///
+/// The writer's.
+pub fn write_with(
+    out: &mut dyn Write,
+    took: u64,
+    items: &[Item],
+    extra: &[(&str, u64)],
+) -> io::Result<()> {
     let errors = items.iter().any(Item::failed);
-    write!(out, "{{\"took\":{took},\"errors\":{errors},\"items\":[")?;
+    write!(out, "{{\"took\":{took},\"errors\":{errors},")?;
+    for (name, count) in extra {
+        write!(out, "\"{name}\":{count},")?;
+    }
+    write!(out, "\"items\":[")?;
     for (i, item) in items.iter().enumerate() {
         if i > 0 {
             out.write_all(b",")?;
