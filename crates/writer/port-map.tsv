@@ -103,3 +103,4 @@ src/boot_clock.rs	new		the boot-time clock the swap deadline is read on
 src/pack/seed.rs	new		the resumable one-time walk of packs/ that names the departed nodes with a live ledger epoch in the index (ADR 0025); Rust only
 src/pack/sync.rs	new		builds the collector sidecar from the writer ledger each pass and advances the ledger over collected ordinals (ADR 0025); the Java NodePackCollector advances its ledger the same way
 src/pack/retire.rs	new		lists a departed node's packs once and records them (ADR 0025, spec pack-retirement); Rust only
+src/bulk/target.rs	new		the target trait a node implements to apply a slice's groups, and the shapes it is handed; split out of run.rs

@@ -10,13 +10,14 @@ use oss_rest::{Exception, Meta, RestError};
 
 use super::block::WriteBlock;
 
-use crate::index::{Refused, Written, validation_failed};
+use crate::index::validation_failed;
 
 use super::action::{Action, Kind};
 use super::ids::IdGenerator;
 use super::ingest::{Ingest, IngestError};
 use super::reader::Op;
-use super::response::{Item, ItemResult, item_result};
+use super::response::{Item, ItemResult};
+use super::target::{GroupJob, Owner, Planned, Target};
 use super::update::Updates;
 use super::validate;
 
@@ -43,81 +44,6 @@ pub struct IndexInfo {
     pub final_pipeline: Option<String>,
     /// The write block its settings name.
     pub write_block: WriteBlock,
-}
-
-/// Who applies a shard's group.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Owner {
-    /// This node.
-    Local,
-    /// Another node, by id.
-    Node(String),
-}
-
-/// One item bound for a shard, with its place in the request.
-#[derive(Clone, Copy, Debug)]
-pub struct Planned<'o> {
-    /// Its position in the request.
-    pub position: usize,
-    /// The operation.
-    pub op: &'o Op,
-    /// Its id, generated when the action gave none.
-    pub id: &'o str,
-}
-
-/// Where a bulk's items go: the indexes, their owners and their shards.
-pub trait Target {
-    /// The index called `name`, if there is one.
-    fn index(&mut self, name: &str) -> Option<IndexInfo>;
-
-    /// Who owns `shard` of `index`.
-    fn owner(&mut self, index: &IndexInfo, shard: u32) -> Owner;
-
-    /// Applies one item to a shard this node owns.
-    ///
-    /// # Errors
-    ///
-    /// The engine's refusal, which fails that item alone.
-    fn apply(
-        &mut self,
-        index: &IndexInfo,
-        shard: u32,
-        item: &Planned<'_>,
-    ) -> Result<Written, Refused>;
-
-    /// Applies a group of items to a shard this node owns and answers each
-    /// item's outcome in the group's order. The default applies them one at
-    /// a time; a target that makes writes durable overrides it to do that
-    /// once for the group.
-    fn apply_group(
-        &mut self,
-        index: &IndexInfo,
-        shard: u32,
-        group: &[Planned<'_>],
-    ) -> Vec<ItemResult> {
-        group
-            .iter()
-            .map(|p| item_result(self.apply(index, shard, p), index, shard))
-            // ALLOC: one result an item of the group.
-            .collect()
-    }
-
-    /// Refreshes a shard this node owns.
-    ///
-    /// # Errors
-    ///
-    /// The engine's, which fails the request.
-    fn refresh(&mut self, index: &IndexInfo, shard: u32) -> Result<(), String>;
-
-    /// Sends a group to the node that owns its shard, once, and answers each
-    /// item's outcome in the group's order.
-    fn forward(
-        &mut self,
-        node: &str,
-        index: &IndexInfo,
-        shard: u32,
-        group: &[Planned<'_>],
-    ) -> Vec<ItemResult>;
 }
 
 /// A bulk request in progress.
@@ -230,6 +156,9 @@ impl<'t, T: Target> Bulk<'t, T> {
             ids.push(item.id.clone());
             self.items.push(item);
         }
+        // ALLOC: one entry a shard the slice writes.
+        let mut prepared: Vec<(String, u32, IndexInfo, Owner, Vec<Planned<'_>>)> =
+            Vec::with_capacity(groups.len());
         for ((name, shard), members) in groups {
             let Some(Some(info)) = self.indexes.get(&name).cloned() else {
                 continue;
@@ -249,10 +178,23 @@ impl<'t, T: Target> Bulk<'t, T> {
                 })
                 // ALLOC: one entry an item of the group.
                 .collect();
-            let results = match self.target.owner(&info, shard) {
-                Owner::Local => self.target.apply_group(&info, shard, &group),
-                Owner::Node(node) => self.target.forward(&node, &info, shard, &group),
-            };
+            let owner = self.target.owner(&info, shard);
+            prepared.push((name, shard, info, owner, group));
+        }
+        // ALLOC: one job a group of the slice.
+        let jobs: Vec<GroupJob<'_>> = prepared
+            .iter()
+            .map(|(_, shard, info, owner, group)| GroupJob {
+                index: info,
+                shard: *shard,
+                owner: owner.clone(),
+                group,
+            })
+            // ALLOC: as above.
+            .collect();
+        let answers = self.target.dispatch(&jobs);
+        drop(jobs);
+        for ((name, shard, _, _, group), results) in prepared.into_iter().zip(answers) {
             let mut wrote = false;
             for (p, result) in group.iter().zip(results) {
                 wrote |= matches!(result, ItemResult::Written { .. });

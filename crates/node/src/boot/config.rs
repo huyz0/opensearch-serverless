@@ -13,6 +13,7 @@ pub(super) mod apply;
 pub(super) mod authoring;
 pub(super) mod commits;
 pub(super) mod edge;
+pub(super) mod geo;
 pub(super) mod ltr;
 mod packs;
 pub(super) mod page_cache;
@@ -141,8 +142,8 @@ pub struct NodeConfig {
     pub knn: bool,
     /// `serverless.nested.enabled`.
     pub nested: bool,
-    /// `serverless.geospatial.index_fields`.
-    pub geo: bool,
+    /// `serverless.geospatial.index_fields` and `.max_buckets_per_request`.
+    pub geo: geo::Geo,
     /// `serverless.reader.vector_warm.at_open`.
     pub vector_warm_at_open: bool,
     /// `OSS_READER_RAMP_MAX_SECS` and `OSS_READER_RAMP_MIN_SECS`: a joining reader's slow start.
@@ -463,7 +464,7 @@ impl NodeConfig {
             security_refresh_millis,
             knn,
             nested: flag("OSS_NESTED", "true")?,
-            geo: flag("OSS_GEOSPATIAL_FIELDS", "true")?,
+            geo: geo::read(&flag, &bounded)?,
             vector_warm_at_open: flag("OSS_VECTOR_WARM_AT_OPEN", "false")?,
             reader_ramp: reader_ramp::read(&get)?,
             painless_native_compile: flag("OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE", "false")?,
