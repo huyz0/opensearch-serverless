@@ -250,15 +250,15 @@ impl Ip2Geo {
         let (mut count, mut available, mut creating, mut create_failed) = (0u64, 0u64, 0u64, 0u64);
         let (mut v4, mut v6) = (0u64, 0u64);
         for name in self.sources.names().map_err(|e| failed(&e))? {
-            count += 1;
+            count = count.saturating_add(1);
             if let Some(marker) = self.shared.tables.marker(&name).map_err(|e| failed(&e))? {
-                available += 1;
+                available = available.saturating_add(1);
                 v4 = v4.saturating_add(marker.v4_ranges);
                 v6 = v6.saturating_add(marker.v6_ranges);
             } else if lock(&self.shared.failed).contains_key(&name) {
-                create_failed += 1;
+                create_failed = create_failed.saturating_add(1);
             } else {
-                creating += 1;
+                creating = creating.saturating_add(1);
             }
         }
         let answer = json!({"datasources": {
