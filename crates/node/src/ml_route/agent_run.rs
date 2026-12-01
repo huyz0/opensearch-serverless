@@ -76,6 +76,11 @@ impl Run {
         }
     }
 
+    /// The most tools one agent may list.
+    pub(super) fn max_steps(&self) -> usize {
+        self.limits.max_steps
+    }
+
     /// Counts one call; refuses the one past the bound.
     pub(super) fn call(&mut self) -> Result<(), RestError> {
         if self.calls >= self.limits.max_calls {
@@ -142,7 +147,7 @@ impl MlService {
         let mut marker = self.marker(req)?;
         let mut doc = Self::doc_buffer(req)?;
         let mut run = Run::new(self.agent_limits);
-        let out = self.run_agent(&id, &given, &mut run, &mut marker, &mut doc)?;
+        let out = self.run_agent(&id, &given, &mut run, req, (&mut marker, &mut doc))?;
         resp.send(200, JSON, out.to_string().as_bytes())
     }
 
@@ -153,13 +158,19 @@ impl MlService {
         id: &str,
         given: &BTreeMap<String, String>,
         run: &mut Run,
-        marker: &mut [u8],
-        doc: &mut [u8],
+        req: &mut Request<'_>,
+        (marker, doc): (&mut [u8], &mut [u8]),
     ) -> Result<Value, RestError> {
         let agent = self
             .stored_in(DocKind::MlAgents, id, marker, doc)?
             .ok_or_else(|| not_found(id))?;
         let kind = agent.get("type").map(text).unwrap_or_default();
+        if kind == "conversational" {
+            run.chain.push(id.to_owned());
+            let out = self.chat(&agent, given, run, req, marker, doc);
+            run.chain.pop();
+            return out;
+        }
         if kind != "flow" && kind != "conversational_flow" {
             return Err(refuse(
                 501,
@@ -196,7 +207,7 @@ impl MlService {
             )));
         }
         run.chain.push(id.to_owned());
-        let out = self.flow(&tools, &kind, given, run, marker, doc);
+        let out = self.flow(&tools, &kind, given, run, req, (marker, doc));
         run.chain.pop();
         let (out, last) = out?;
         if let Some(memory_id) = memory {
@@ -211,8 +222,8 @@ impl MlService {
         kind: &str,
         given: &BTreeMap<String, String>,
         run: &mut Run,
-        marker: &mut [u8],
-        doc: &mut [u8],
+        req: &mut Request<'_>,
+        (marker, doc): (&mut [u8], &mut [u8]),
     ) -> Result<(Value, (String, String)), RestError> {
         let named = kind == "conversational_flow" || tools.len() > 1;
         let mut shared = BTreeMap::new();
@@ -221,7 +232,7 @@ impl MlService {
         for (at, tool) in tools.iter().enumerate() {
             let name = tool_name(tool);
             let params = tool_params(tool, &shared, given);
-            let answer = self.run_tool(&type_of(tool), &params, run, marker, doc)?;
+            let answer = self.run_tool(&type_of(tool), &params, run, req, (marker, doc))?;
             let last = at.saturating_add(1) == tools.len();
             if last || tool.get("include_output_in_agent_response") == Some(&Value::Bool(true)) {
                 let label = if named { name.as_str() } else { "response" };

@@ -48,7 +48,7 @@ fn mappings(index: &str) -> Value {
     json!({"mappings": {"properties": properties}})
 }
 
-fn refused(r: Refused) -> RestError {
+pub(super) fn refused(r: Refused) -> RestError {
     bad(r.0)
 }
 
@@ -56,7 +56,7 @@ fn not_found(reason: String) -> RestError {
     refuse(404, "resource_not_found_exception", reason)
 }
 
-fn stamp() -> String {
+pub(super) fn stamp() -> String {
     crate::knn_model_doc::iso(now_millis())
 }
 
@@ -147,6 +147,13 @@ impl MlService {
         let store = self.memory_store()?;
         store.ensure(req, index, &mappings(index))?;
         store.put(index, id, &Value::Object(doc))
+    }
+
+    /// Makes sure both memory indexes exist, creating them the first time a node needs them.
+    pub(super) fn ensure_memory(&self, req: &mut Request<'_>) -> Result<(), RestError> {
+        let store = self.memory_store()?;
+        store.ensure(req, MESSAGE, &mappings(MESSAGE))?;
+        store.ensure(req, META, &mappings(META))
     }
 
     /// `POST /memory`.

@@ -11,7 +11,7 @@ use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_mem::MemoryBudget;
 use oss_ml::connector::Trusted;
 use oss_node::ad_route::WindowSearch;
-use oss_node::ml_route::{AgentLimits, Limits, MlService, Outbound, Policy, routes};
+use oss_node::ml_route::{AgentLimits, Limits, MemoryStore, MlService, Outbound, Policy, routes};
 use oss_node::notifications_route::{EgressPolicy, system_lookup};
 use oss_rest::{RestError, Router, Server};
 use serde_json::{Value, json};
@@ -36,13 +36,22 @@ impl WindowSearch for Canned {
     }
 }
 
-struct Rig {
+pub(super) struct Rig {
     server: Server,
     store: Arc<Emulator>,
     asked: Arc<Canned>,
 }
 
 fn rig(port: u16, limits: AgentLimits, search: bool) -> Rig {
+    rig_with(port, limits, search, None)
+}
+
+pub(super) fn rig_with(
+    port: u16,
+    limits: AgentLimits,
+    search: bool,
+    memory: Option<Arc<dyn MemoryStore>>,
+) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let policy = Policy {
@@ -59,6 +68,9 @@ fn rig(port: u16, limits: AgentLimits, search: bool) -> Rig {
         .with_outbound(Outbound::new(system_lookup(), policy, Limits::default()))
         .with_cache_ttl(Duration::from_secs(30))
         .with_agent_limits(limits);
+    if let Some(memory) = memory {
+        service = service.with_memory(memory);
+    }
     if search {
         service = service.with_search(Arc::clone(&asked) as _);
     }
@@ -74,7 +86,7 @@ fn rig(port: u16, limits: AgentLimits, search: bool) -> Rig {
     }
 }
 
-fn call(r: &Rig, method: &str, path: &str, body: Option<&Value>) -> support::Reply {
+pub(super) fn call(r: &Rig, method: &str, path: &str, body: Option<&Value>) -> support::Reply {
     let bytes = body.map(Value::to_string);
     support::request(
         r.server.local_addr(),
@@ -84,12 +96,12 @@ fn call(r: &Rig, method: &str, path: &str, body: Option<&Value>) -> support::Rep
     )
 }
 
-fn ok(reply: &support::Reply) -> Value {
+pub(super) fn ok(reply: &support::Reply) -> Value {
     assert_eq!(reply.status, 200, "{}", reply.text());
     serde_json::from_str(&reply.text()).unwrap()
 }
 
-fn refused(reply: &support::Reply, status: u16, reason: &str) {
+pub(super) fn refused(reply: &support::Reply, status: u16, reason: &str) {
     assert_eq!(reply.status, status, "{}", reply.text());
     let e: Value = serde_json::from_str(&reply.text()).unwrap();
     assert_eq!(e["error"]["reason"], reason, "{e}");
@@ -119,7 +131,14 @@ fn model(r: &Rig, port: u16) -> String {
         .to_owned()
 }
 
-fn agent(r: &Rig, tools: &Value) -> String {
+pub(super) fn agent_of(r: &Rig, def: &Value) -> String {
+    ok(&call(r, "POST", "agents/_register", Some(def)))["agent_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+pub(super) fn agent(r: &Rig, tools: &Value) -> String {
     let made = call(
         r,
         "POST",
@@ -129,7 +148,7 @@ fn agent(r: &Rig, tools: &Value) -> String {
     ok(&made)["agent_id"].as_str().unwrap().to_owned()
 }
 
-fn run(r: &Rig, id: &str, params: &Value) -> support::Reply {
+pub(super) fn run(r: &Rig, id: &str, params: &Value) -> support::Reply {
     call(
         r,
         "POST",

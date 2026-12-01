@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use oss_ml::flow::{search_input, text};
-use oss_rest::RestError;
+use oss_rest::{Request, RestError};
 use serde_json::{Map, Value};
 
 use super::agent_run::{MAX_DEPTH, Run};
@@ -30,13 +30,13 @@ impl MlService {
         kind: &str,
         params: &Params,
         run: &mut Run,
-        marker: &mut [u8],
-        doc: &mut [u8],
+        req: &mut Request<'_>,
+        (marker, doc): (&mut [u8], &mut [u8]),
     ) -> Result<String, RestError> {
         match kind {
             "MLModelTool" => self.model_tool(params, run, marker, doc),
             "SearchIndexTool" => self.search_tool(params, run),
-            "AgentTool" => self.agent_tool(params, run, marker, doc),
+            "AgentTool" => self.agent_tool(params, run, req, (marker, doc)),
             "WriteToScratchPadTool" => {
                 let notes = params.get("notes").ok_or_else(|| {
                     bad("Parameter 'notes' is required for WriteToScratchPadTool.")
@@ -145,8 +145,8 @@ impl MlService {
         &self,
         params: &Params,
         run: &mut Run,
-        marker: &mut [u8],
-        doc: &mut [u8],
+        req: &mut Request<'_>,
+        (marker, doc): (&mut [u8], &mut [u8]),
     ) -> Result<String, RestError> {
         let id = required(params, "agent_id", "Agent ID cannot be null or empty")?;
         if run.chain.iter().any(|c| c == id) || run.chain.len() >= MAX_DEPTH {
@@ -154,7 +154,7 @@ impl MlService {
                 "Agent [{id}] is called by itself or through more than {MAX_DEPTH} agents"
             )));
         }
-        let out = self.run_agent(id, params, run, marker, doc)?;
+        let out = self.run_agent(id, params, run, req, (marker, doc))?;
         let first = out.pointer("/inference_results/0/output/0");
         Ok(match first.and_then(|f| f.get("result")) {
             Some(r) => text(r),
