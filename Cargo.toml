@@ -44,6 +44,8 @@ publish = false
 repository = "https://github.com/huyz0/opensearch-serverless"
 
 [workspace.dependencies]
+# The newline scan of a body or head (SIMD, safe API; MIT/Unlicense): already in the tree.
+memchr = { version = "=2.8.3", default-features = false, features = ["std"] }
 # A cron transition condition's time zone (docs/specs/ism): already in the tree through lucene-rust, now with the bundled zone database.
 jiff = { version = "=0.2.46", default-features = false, features = ["std", "tzdb-bundle-always"] }
 # The restore's rename pattern (docs/specs/snapshot-restore): already in the tree through lucene-rust.

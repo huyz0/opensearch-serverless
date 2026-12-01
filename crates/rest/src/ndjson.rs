@@ -50,7 +50,7 @@ impl Splitter {
     /// Feeds the next chunk of the body.
     pub fn feed<S: LineSink>(&mut self, mut chunk: &[u8], sink: &mut S) -> Result<(), S::Error> {
         while !chunk.is_empty() {
-            match chunk.iter().position(|&b| b == b'\n') {
+            match memchr::memchr(b'\n', chunk) {
                 Some(nl) => {
                     let mut part = &chunk[..nl];
                     if part.is_empty() {
@@ -128,6 +128,42 @@ mod tests {
             let s = String::from_utf8(std::mem::take(&mut self.current)).expect("utf-8");
             self.lines.push((line, s));
             Ok(())
+        }
+    }
+
+    /// `cargo test -p oss-rest --release --lib split_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing only"]
+    fn split_bench() {
+        struct Count(u64);
+        impl LineSink for Count {
+            type Error = RestError;
+            fn part(&mut self, b: &[u8]) -> Result<(), RestError> {
+                self.0 += b.len() as u64;
+                Ok(())
+            }
+            fn end_line(&mut self, _: u64) -> Result<(), RestError> {
+                Ok(())
+            }
+        }
+        for line in [100usize, 1000] {
+            let mut body = Vec::new();
+            while body.len() < 16 << 20 {
+                body.extend(std::iter::repeat_n(b'x', line));
+                body.push(b'\n');
+            }
+            let start = std::time::Instant::now();
+            let mut total = 0;
+            for _ in 0..5 {
+                let mut s = Splitter::new();
+                let mut c = Count(0);
+                for chunk in body.chunks(64 << 10) {
+                    s.feed(std::hint::black_box(chunk), &mut c).expect("splits");
+                }
+                total += c.0;
+            }
+            let gbs = (5 * body.len()) as f64 / start.elapsed().as_secs_f64() / 1e9;
+            println!("line={line}: {gbs:.2} GB/s ({total})");
         }
     }
 

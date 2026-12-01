@@ -311,7 +311,7 @@ impl<'a> Body<'a> {
     fn line(&mut self, max: usize) -> Result<usize, RestError> {
         loop {
             let buffered = self.src.buffered();
-            if let Some(nl) = buffered.iter().position(|&b| b == b'\n') {
+            if let Some(nl) = memchr::memchr(b'\n', buffered) {
                 let len = if nl > 0 && buffered[nl.saturating_sub(1)] == b'\r' {
                     nl.saturating_sub(1)
                 } else {
@@ -340,12 +340,7 @@ impl<'a> Body<'a> {
 
     /// Consumes the line `line` measured, with its line ending.
     fn consume_line(&mut self) {
-        let nl = self
-            .src
-            .buffered()
-            .iter()
-            .position(|&b| b == b'\n')
-            .unwrap_or(0);
+        let nl = memchr::memchr(b'\n', self.src.buffered()).unwrap_or(0);
         self.src.consume(nl.saturating_add(1));
     }
 

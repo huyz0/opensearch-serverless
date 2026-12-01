@@ -2277,6 +2277,7 @@ name = "oss-rest"
 version = "0.1.0"
 dependencies = [
  "chunkjson",
+ "memchr",
  "oss-mem",
  "oss-testkit",
  "proptest",
