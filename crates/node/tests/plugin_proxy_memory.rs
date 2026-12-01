@@ -143,7 +143,7 @@ fn a_gibibyte_streams_through_the_proxy_within_the_pool() {
         let block = Arc::clone(&block);
         thread::spawn(move || {
             let head = format!(
-                "POST /_plugins/_ml/models/_upload HTTP/1.1\r\nHost: client.example\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {BODY}\r\n\r\n"
+                "POST /_plugins/_alerting/models/_upload HTTP/1.1\r\nHost: client.example\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {BODY}\r\n\r\n"
             );
             out.write_all(head.as_bytes()).expect("head");
             for _ in 0..(BODY / BLOCK as u64) {

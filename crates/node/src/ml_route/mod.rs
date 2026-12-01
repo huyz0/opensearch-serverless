@@ -14,6 +14,7 @@ mod agent_run;
 mod agent_tools;
 mod agent_turn;
 mod agents;
+mod algorithms;
 mod artifacts;
 mod builders;
 mod claims;

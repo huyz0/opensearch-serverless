@@ -126,6 +126,7 @@ mod ml_agent_mcp;
 mod ml_agent_plan;
 mod ml_agent_run;
 mod ml_agents;
+mod ml_algorithms;
 mod ml_connectors;
 mod ml_local;
 mod ml_models;

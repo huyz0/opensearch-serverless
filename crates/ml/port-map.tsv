@@ -30,3 +30,4 @@ src/container/working.json	new		the mapping of working memories
 src/container/sessions.json	new		the mapping of sessions
 src/mcp.rs	new		MCP messages, replies and tool selection (MlMcp)
 src/mcp/tests.rs	new		the unit tests of mcp
+src/algorithm.rs	new		the classic algorithms' names and the sample calculator (MlActions)

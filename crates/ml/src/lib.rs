@@ -4,6 +4,7 @@
 //! runners join it in later slices.
 
 pub mod agent;
+pub mod algorithm;
 pub mod chat;
 pub mod connector;
 pub mod container;
