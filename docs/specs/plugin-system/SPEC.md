@@ -101,6 +101,13 @@ No request scales with documents, indexes, plugins loaded or elapsed time. A cal
 
 There is no `serverless.plugins.enabled`: with no downside to hide behind a switch, the policy is the opt-in. `serverless.plugins.native.enabled` and `serverless.plugins.grpc.enabled` stay only as opt-outs, each default true (owner's decision: plugins are on by default). A deployer who does not want foreign code in the node's process, or outbound plugin connections, sets one false; the policy still has to name the plugin before anything loads.
 
+**Default record (slice 7).** What is on by default, and what each rests on:
+
+- The plugin system: on, with no flag. An empty or absent policy loads nothing and adds only the status route (`an_empty_policy_loads_nothing_and_a_bad_one_is_refused`); an idle node whose policy names a gRPC plugin makes no blob request and no request to the plugin after the one `Describe` at start (`plugins_idle`, emulator numbers, provisional).
+- The native, WASM and gRPC tiers: on (owner's decision), each refused per plugin with its reason rather than failing the node.
+- The `Extensions` pool: stays at 0 by default (`OSS_EXTENSIONS_PERCENT`, ADR 0052), so a policy that names a WASM or gRPC plugin needs it set above 0; with it at 0 those plugins are refused and the status route says why. Raising the default would take memory from the page cache on every node, including the many whose policy names no such plugin, for no measured gain; the native tier does not need the pool.
+- The conformance suite holds the tiers to the same answers (`plugin_conformance`).
+
 ## Risks
 
 - **A loaded library is the node's own fault domain, and loading it is `unsafe` that no guarantee covers.** The allow-list or signature, the verified private copy, the watchdog and the crash-loop guard limit what a fault costs and who can introduce one; a segfault still ends the process. The exception to ADR 0009 is the owner's to accept, and a second independent review of the amended ADR is open.
