@@ -207,6 +207,7 @@ fn search_scoped<T: Shards>(
             .enumerate()
             .map(|(at, hit)| ShardHit {
                 score: hit.score,
+                // ALLOC: one copy a merged hit, at most MAX_SORT_KEYS values.
                 sort: hit.sort.to_vec(),
                 payload: (shard, at),
             })
