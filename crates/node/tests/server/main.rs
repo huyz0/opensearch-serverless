@@ -18,6 +18,7 @@ mod ad_takeover;
 mod ad_top;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod alerting_actions;
+mod alerting_docs;
 mod alerting_execute;
 mod alerting_routes;
 mod alerting_run;

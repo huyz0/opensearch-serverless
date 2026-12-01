@@ -11,6 +11,7 @@ mod alert;
 mod alert_routes;
 mod execute;
 mod execute_bucket;
+mod execute_docs;
 mod misc;
 mod monitor;
 mod notify;
@@ -47,7 +48,11 @@ impl AlertingService {
         monitor: &Value,
         period_end_ms: i64,
     ) -> Result<(), RestError> {
-        let answer = self.run_monitor(monitor, period_end_ms, false)?;
+        let answer = if monitor["monitor_type"] == "doc_level_monitor" {
+            self.run_doc_monitor((tenant, Some(id)), monitor, period_end_ms, false)?
+        } else {
+            self.run_monitor(monitor, period_end_ms, false)?
+        };
         self.record(tenant, monitor, &answer, (id, version))
     }
 }
@@ -68,6 +73,7 @@ pub struct AlertingService {
     buffer_bytes: usize,
     search: Option<Arc<dyn crate::ad_route::WindowSearch>>,
     sender: Option<Arc<dyn ActionSender>>,
+    matches: Option<Arc<dyn crate::by_query::ShardMatches>>,
     history: Option<Arc<dyn oss_ext::doc_sink::DocSink>>,
 }
 
@@ -137,8 +143,16 @@ impl AlertingService {
             buffer_bytes: 0,
             search: None,
             sender: None,
+            matches: None,
             history: None,
         }
+    }
+
+    /// Finds the documents a document-level monitor matches through `matches`.
+    #[must_use]
+    pub fn with_matches(mut self, matches: Arc<dyn crate::by_query::ShardMatches>) -> Self {
+        self.matches = Some(matches);
+        self
     }
 
     /// Sends the actions of an ACTIVE alert through `sender`.
