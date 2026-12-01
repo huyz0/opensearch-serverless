@@ -7,6 +7,7 @@ use crate::guard::{Denial, Identity};
 use crate::method::Method;
 use crate::query::decode_component;
 use crate::router::PathParam;
+use crate::tenant::RequestedTenant;
 
 /// What an authorizer sees of a request that found its route.
 #[derive(Debug, Clone, Copy)]
@@ -17,6 +18,7 @@ pub struct Authorization<'a> {
     pub(crate) prefix: bool,
     pub(crate) path: &'a str,
     pub(crate) params: &'a [PathParam],
+    pub(crate) tenant: RequestedTenant<'a>,
 }
 
 impl<'a> Authorization<'a> {
@@ -28,6 +30,11 @@ impl<'a> Authorization<'a> {
     /// Who the request acts as, with the roles a token carried.
     pub fn identity(&self) -> Option<&'a Identity> {
         self.identity
+    }
+
+    /// The tenant the request names with its `securitytenant` header.
+    pub fn tenant(&self) -> RequestedTenant<'a> {
+        self.tenant
     }
 
     /// The request path, without the query.

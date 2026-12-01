@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_coordinator::security::{
-    ALL_ACCESS, Answer, Config, Kind, Who, authinfo, builtin, deleted, missing, needs_credentials,
-    password_ok, protection, read_builtin, render, saved, validate, weak_password, with_hash,
+    ALL_ACCESS, Answer, Config, Kind, Who, authinfo_in, builtin, deleted, missing,
+    needs_credentials, password_ok, protection, read_builtin, render, saved, validate,
+    weak_password, with_hash,
 };
 use oss_doc::mapping::json::{Json, parse};
 use oss_format::{DocKind, MAX_DOC_BYTES};
@@ -453,7 +454,7 @@ pub fn authinfo_route(router: Router, state: &Arc<SecurityState>) -> Result<Rout
                     "the security configuration is unavailable",
                 )
             })?;
-            let body = authinfo(&config, who_of(req));
+            let body = authinfo_in(&config, who_of(req), req.header("securitytenant"));
             resp.send(200, JSON, body.as_bytes())
         },
     )

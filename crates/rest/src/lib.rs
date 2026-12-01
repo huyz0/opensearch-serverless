@@ -35,6 +35,7 @@ mod response;
 mod router;
 mod server;
 mod shared;
+mod tenant;
 mod timed;
 mod trusted;
 
@@ -54,4 +55,5 @@ pub use request::Request;
 pub use response::{BodyWriter, JSON, Length, Response};
 pub use router::{Handler, MAX_SEGMENTS, RouteError, Router};
 pub use server::{Server, StartError};
+pub use tenant::{MAX_TENANT_BYTES, RequestedTenant};
 pub use trusted::{SECRET_HEADER, SUBJECT_HEADER, TrustedSecret};

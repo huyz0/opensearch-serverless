@@ -300,6 +300,26 @@ impl Config {
         tenants.dedup();
         tenants
     }
+
+    /// The tenants `who` may work in, each with whether it is writable,
+    /// sorted by name: the administrator holds every stored tenant and the
+    /// global and admin ones, writable; everyone holds their own private
+    /// tenant, writable, and what their roles' tenant permissions grant.
+    pub fn tenant_access<'a>(&self, who: impl Into<Who<'a>>) -> Vec<(String, bool)> {
+        let who = who.into();
+        // ALLOC: one request's candidates, at most the stored tenants.
+        let mut names: Vec<&str> = self.tenants.iter().map(String::as_str).collect();
+        names.extend(["global_tenant", "admin_tenant"]);
+        let mut access: BTreeMap<String, bool> = if self.is_admin(who) {
+            // ALLOC: one request's tenant set, at most the stored tenants.
+            names.iter().map(|n| ((*n).to_owned(), true)).collect()
+        } else {
+            self.authz.tenants_granted(&self.roles_of(who), &names)
+        };
+        // ALLOC: one request's tenant name.
+        access.insert(who.name.to_owned(), true);
+        access.into_iter().collect()
+    }
 }
 
 /// A JSON string's content: `text` with what a string cannot hold escaped.

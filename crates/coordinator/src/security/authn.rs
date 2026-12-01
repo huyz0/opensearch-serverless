@@ -62,6 +62,15 @@ pub fn basic(header: &str) -> Option<(String, String)> {
 
 /// The body `GET /_plugins/_security/authinfo` answers for `name`.
 pub fn authinfo<'a>(config: &'a Config, who: impl Into<Who<'a>>) -> String {
+    authinfo_in(config, who, None)
+}
+
+/// [`authinfo`] for a request that named the tenant `requested`, as written.
+pub fn authinfo_in<'a>(
+    config: &'a Config,
+    who: impl Into<Who<'a>>,
+    requested: Option<&str>,
+) -> String {
     let who = who.into();
     let name = who.name;
     let user = config.user(name).filter(|_| who.token.is_none());
@@ -73,15 +82,21 @@ pub fn authinfo<'a>(config: &'a Config, who: impl Into<Who<'a>>) -> String {
         &mut label,
         // ALLOC: one answer a request, bounded by the 1 KiB header or the stored document.
         &format!(
-            "User [name={name}, backend_roles=[{}], requestedTenant=null]",
-            backend.join(", ")
+            "User [name={name}, backend_roles=[{}], requestedTenant={}]",
+            backend.join(", "),
+            requested.unwrap_or("null")
         ),
     );
     out.push_str("{\"user\":");
     out.push_str(&label);
     out.push_str(",\"user_name\":");
     write_str(&mut out, name);
-    out.push_str(",\"user_requested_tenant\":null,\"remote_address\":null,\"backend_roles\":");
+    out.push_str(",\"user_requested_tenant\":");
+    match requested {
+        Some(tenant) => write_str(&mut out, tenant),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"remote_address\":null,\"backend_roles\":");
     array(&mut out, backend.iter().map(String::as_str));
     out.push_str(",\"custom_attribute_names\":");
     let attributes: Vec<String> = user

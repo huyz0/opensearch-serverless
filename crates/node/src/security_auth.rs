@@ -122,6 +122,15 @@ impl Authenticator {
         }
     }
 
+    /// The current security configuration.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::Unavailable`] when it cannot be read.
+    pub fn config(&self) -> Result<Arc<oss_coordinator::security::Config>, Refusal> {
+        self.state.config().map_err(|_| Refusal::Unavailable)
+    }
+
     /// Whether a JSON Web Token domain is configured.
     pub fn has_jwt(&self) -> bool {
         self.jwt.is_some()

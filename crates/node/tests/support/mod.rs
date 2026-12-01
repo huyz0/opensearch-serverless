@@ -251,6 +251,18 @@ pub fn request_as(
     body: Option<&[u8]>,
     auth: Option<&str>,
 ) -> Reply {
+    request_with(addr, method, target, body, auth, &[])
+}
+
+/// [`request_as`] with more headers, each sent as written.
+pub fn request_with(
+    addr: SocketAddr,
+    method: &str,
+    target: &str,
+    body: Option<&[u8]>,
+    auth: Option<&str>,
+    headers: &[(&str, &str)],
+) -> Reply {
     let mut s = TcpStream::connect(addr).expect("connects");
     s.set_read_timeout(Some(Duration::from_secs(30)))
         .expect("timeout");
@@ -263,6 +275,9 @@ pub fn request_as(
                 base64(a.as_bytes())
             )),
         }
+    }
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
     }
     if let Some(b) = body {
         head.push_str(&format!(

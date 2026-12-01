@@ -7,6 +7,9 @@ use std::sync::OnceLock;
 
 use oss_doc::mapping::json::{Json, parse};
 
+mod tenants;
+pub use tenants::TenantPermission;
+
 /// The stock plugin's built-in action groups and roles, as shipped.
 const STATIC: &str = include_str!("static_config.json");
 
@@ -65,6 +68,8 @@ pub struct Role {
     pub cluster: Vec<String>,
     /// Index-level permissions.
     pub indices: Vec<IndexPermission>,
+    /// Tenant permissions: the tenant patterns and the actions granted.
+    pub tenants: Vec<TenantPermission>,
 }
 
 /// The roles and action groups of one snapshot, built-ins included.
@@ -137,9 +142,11 @@ fn role_of(doc: &Json) -> Role {
         // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
         _ => Vec::new(),
     };
+    let tenants = tenants::permissions(doc);
     Role {
         cluster: strings(doc, "cluster_permissions"),
         indices,
+        tenants,
     }
 }
 

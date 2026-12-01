@@ -21,7 +21,7 @@ Each slice is one PR with its own acceptance criteria below (added when the slic
 | 8a | Document-level security on search and count; every other data route refused for dls roles (this change, spec and ADR 0095 first) | |
 | 8b | Field-level security by exclude list on search and count (this change, spec and ADR 0097 first); include lists and masked fields stay refused (8c) | |
 | 9 | Audit log: REST categories to a JSON-lines sink through a bounded queue, `GET /audit` (this change, spec and ADR 0098 first) | |
-| 10 | Dashboards multi-tenancy (tenant selection, `securitytenant` header) | |
+| 10 | Dashboards multi-tenancy, selection and permissions only: the requested tenant (`securitytenant` header or `securitytenant_` parameter) is checked against the caller's tenants, echoed by `authinfo`, and a read-only tenant refuses saved-object writes (this change, spec and ADR 0100 first); per-tenant saved-object indices are not rewritten | |
 
 SAML is not planned: it needs a browser redirect flow only Dashboards drives. Raise it if wanted.
 
@@ -107,6 +107,27 @@ The edge reads the verified leaf certificate's subject once a connection, takes 
 With a subject, the node authenticates the request as the identity `cert:<value>` holding the one backend role `cert:<value>`: role mappings reference it as a backend role (`"backend_roles":["cert:alice"]`), and its name can never equal a stored, administrator or directory name. (A token whose roles claim names `cert:alice` gets that role too; the token issuer is trusted to assign roles.) A certificate wins over an `Authorization` header on the request, and the audit line names the source. A request with no usable subject authenticates as before. Revocation is by expiry or by changing the CA file and restarting.
 
 Cost: no store request; one constant-time compare and two header scans a request, none when the edge is off.
+
+## Slice 10: tenant selection and permissions
+
+Dashboards names the tenant a request works in by the `securitytenant` header. The `securitytenant_` URL parameter is not read: it stays an unrecognised parameter, refused as before. This slice checks it and enforces read-only tenants; it does not move saved objects between per-tenant indices ([ADR 0100](../../adr/0100-the-requested-tenant-is-checked-at-the-guard-and-read-only-tenants-refuse-writes.md)).
+
+**Tenant access.** `Config::tenant_access(who)` returns tenant name to writable. It is the union over the identity's roles of every stored tenant a `tenant_patterns` glob matches (`*`, `?`), writable when the role's `allowed_actions` hold a write action (`kibana_all_write`, `*`, or an action group that expands to either) and read-only for `kibana_all_read` alone; a tenant granted twice is writable if either grant is. Administrators (the existing `tenants_of` rule) hold every stored tenant writable. The private tenant, the caller's own name, is always writable. `global_tenant` is granted by roles like any other tenant, as on stock (`kibana_user` and `all_access` grant it); nothing grants it unconditionally. `tenants_of` is unchanged, so `authinfo` and `account` answer as before. Identities from a token (JWT, OIDC, LDAP, certificate) take their roles from their backend roles, so they get the same set as a stored user with those roles.
+
+**The requested tenant.** Read once, in the one place that builds `Admission`, so every route, including an unrouted path, is checked after authentication and before any handler runs; h2 and h3 reach the node through the same path. Two `securitytenant` headers, a value that is not UTF-8, a value over 256 bytes or one with a control character: 400, never first-wins or truncation. The header name matches case-insensitively. No trimming. Aliases (`""`, `global`, `__global__` for `global_tenant`; `private`, `__user__` for the private tenant) are exact and case-sensitive and resolve before the check. A tenant outside the set, or one that was deleted, is 403, audited as `MISSING_PRIVILEGES` naming the tenant.
+
+**Read-only.** A tenant held read-only refuses a write on the Dashboards indices (names starting `.kibana`; fixed, not a setting). "Write" is the route's action as the authorizer classifies it, not the HTTP verb, so `_search`, `_count` and `_mget` stay reads under `POST`. On a route with an `{index}` in the path, a write is refused when the expression may name such an index (a name with the prefix, `_all`, or a wildcard whose fixed start is compatible), and served otherwise. A write whose indices the node cannot know before the body is read (`_bulk`, the SQL routes) and an all-access write are refused outright. An alias is not followed, as in the index-permission checks. Every rule of the route table is classified (an exhaustive match, so a new rule fails to compile until it is).
+
+**Alerting.** The alerting service keeps reading the raw header as its partition; the guard refuses a tenant outside the caller's set first, so a caller who sent an arbitrary name now gets 403, and header-less traffic is unchanged. Alias spellings still partition apart inside the permitted set (no bypass); aligning them is left.
+
+**Cost.** No store request. One set computation per request from the cached configuration, only when a tenant is named; its allocation is bounded by the 1,000-tenant cap (`// ALLOC:`). No switch: the check refuses only what stock refuses, and a request with no tenant is untouched.
+
+- AC-54: `tenant_access` unions role patterns, marks a tenant writable if any grant is, and leaves `tenants_of` output unchanged. Tests: `a_role_pattern_grants_matching_tenants_and_the_write_flag`, `a_token_identity_gets_its_roles_tenants`, `authinfo_tenants_are_unchanged`.
+- AC-55: A permitted global, private and named tenant are served; a tenant outside the set or deleted is 403 before any handler, on a security route, a data route and an unrouted path, and is audited. Tests: `global_private_and_named_tenants_are_served`, `a_tenant_outside_the_set_is_refused_everywhere` (including the alerting routes).
+- AC-56: A repeated, over-long or control-character `securitytenant` header is 400, and a failed login is 401 whatever the tenant; the unit tests cover non-UTF-8 and the length bound. Tests: `malformed_tenant_requests_are_refused`, `anything_else_is_malformed`, `one_clean_value_is_the_tenant`.
+- AC-57: `authinfo` echoes the requested tenant in `user_requested_tenant` and null without one; a request with no tenant is unchanged. Tests: `authinfo_echoes_the_requested_tenant`, `a_request_without_a_tenant_is_unchanged`.
+- AC-58: A read-only tenant refuses writes by path, wildcard, comma list, bulk and delete-by-query on the Dashboards indices and serves reads under `POST`; a writable tenant serves both. Tests: `a_read_only_tenant_refuses_saved_object_writes`, `a_read_only_tenant_refuses_writes_it_cannot_place`, `dashboards_indices_are_recognised_by_name_and_wildcard`, `writes_are_by_action_not_verb`.
+- AC-59: A token identity with the same backend roles gets the same tenants as a stored user (`a_token_identity_gets_its_roles_tenants`); a request naming a foreign tenant is 403 on the alerting routes too (`a_tenant_outside_the_set_is_refused_everywhere`).
 
 ## Acceptance criteria
 
