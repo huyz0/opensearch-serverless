@@ -283,12 +283,41 @@ pub(crate) fn elements(expression: &str) -> Option<Vec<&str>> {
 /// The authorizer a node with security on puts on its router.
 pub struct RouteAuthorizer {
     state: Arc<SecurityState>,
+    audit: Option<Arc<crate::security_audit::Audit>>,
 }
 
 impl RouteAuthorizer {
     /// An authorizer over `state`.
     pub fn new(state: Arc<SecurityState>) -> Self {
-        Self { state }
+        Self { state, audit: None }
+    }
+
+    /// The same authorizer, recording its decisions in `audit`.
+    #[must_use]
+    pub fn with_audit(mut self, audit: Arc<crate::security_audit::Audit>) -> Self {
+        self.audit = Some(audit);
+        self
+    }
+
+    fn record(&self, req: &Authorization<'_>, denial: Option<&Denial>) {
+        use crate::security_setting::Category;
+        let category = if denial.is_some() {
+            Category::MissingPrivileges
+        } else {
+            Category::GrantedPrivileges
+        };
+        let Some(audit) = self.audit.as_ref().filter(|a| a.enabled(category)) else {
+            return;
+        };
+        audit.record(&crate::security_audit::Event {
+            category,
+            user: req.principal(),
+            roles: req.identity().and_then(|i| i.token_roles()),
+            method: req.method().map_or("?", |m| m.as_str()),
+            path: req.path(),
+            pattern: Some(req.pattern()),
+            status: denial.map(|d| d.status),
+        });
     }
 }
 
@@ -358,6 +387,14 @@ fn allowed(
 
 impl Authorizer for RouteAuthorizer {
     fn authorize(&self, req: &Authorization<'_>) -> Option<Denial> {
+        let denial = self.decide(req);
+        self.record(req, denial.as_ref());
+        denial
+    }
+}
+
+impl RouteAuthorizer {
+    fn decide(&self, req: &Authorization<'_>) -> Option<Denial> {
         let Ok(config) = self.state.config() else {
             return Some(Denial {
                 status: 503,

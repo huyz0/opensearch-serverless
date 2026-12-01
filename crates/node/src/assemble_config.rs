@@ -76,6 +76,8 @@ pub struct Config {
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
     /// The LDAP domain, when configured.
     pub security_ldap: Option<crate::security_ldap::LdapSettings>,
+    /// The audit log.
+    pub security_audit: crate::security_setting::AuditSettings,
     /// How long a snapshot of the security configuration is used.
     pub security_refresh_millis: u64,
     /// The bcrypt cost an internal user's password is hashed at.
@@ -215,6 +217,7 @@ impl Config {
             security_admin: None,
             security_jwt: None,
             security_ldap: None,
+            security_audit: crate::security_setting::AuditSettings::default(),
             security_refresh_millis: 10_000,
             security_bcrypt_cost: crate::security_route::DEFAULT_COST,
             knn: false,

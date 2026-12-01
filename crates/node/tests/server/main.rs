@@ -58,6 +58,7 @@ mod boot_roles;
 mod boot_rollover_count;
 mod boot_search_queue;
 mod boot_search_slots;
+mod boot_security_audit;
 mod boot_security_dls;
 mod boot_security_fls;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]

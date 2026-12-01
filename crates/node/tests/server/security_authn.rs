@@ -124,7 +124,7 @@ pub fn rig_full(
     let router = account_routes(router, &service, &state).expect("account routes");
     let router = authinfo_route(router, &state)
         .expect("authinfo")
-        .with_guard(Arc::new(AuthGuard(Arc::clone(&auth))));
+        .with_guard(Arc::new(AuthGuard(Arc::clone(&auth), None)));
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let server =
         Server::start(listener, support::server_config(), router, &budget).expect("starts");

@@ -1,6 +1,4 @@
-//! The cluster settings and index table routes a node always serves, and the
-//! template routes when templates are on: they
-//! read the registers under the deployment's base and need nothing else.
+//! The cluster settings and index table routes a node always serves, and the template routes when templates are on: they read the registers under the deployment's base and need nothing else.
 
 use std::sync::Arc;
 
@@ -326,7 +324,11 @@ fn security(
         other => service.with_jwt_rules(other.as_ref().map(|j| j.rules.clone())),
     });
     let router = security_route::all(router, &service, &state).map_err(AssembleError::Route)?;
-    let authorizer = RouteAuthorizer::new(Arc::clone(&state));
+    let audit = crate::security_audit::Audit::for_node(config.security_audit.clone())
+        .map_err(AssembleError::Security)?;
+    let router = crate::security_route::audit_routes(router, &service, &audit)
+        .map_err(AssembleError::Route)?;
+    let authorizer = RouteAuthorizer::new(Arc::clone(&state)).with_audit(Arc::clone(&audit));
     let mut authenticator =
         Authenticator::new(Arc::clone(&state), clock).with_domain(config.security_jwt.as_ref());
     if let Some(settings) = &config.security_ldap {
@@ -334,7 +336,7 @@ fn security(
             crate::security_ldap::Ldap::new(settings.clone()).map_err(AssembleError::Security)?;
         authenticator = authenticator.with_directory(directory);
     }
-    let guard = AuthGuard(Arc::new(authenticator));
+    let guard = AuthGuard(Arc::new(authenticator), Some(audit));
     let router = router
         .with_guard(Arc::new(guard))
         .with_authorizer(Arc::new(authorizer));
