@@ -229,3 +229,35 @@ fn what_sits_exactly_on_a_bound_is_accepted_and_one_past_is_refused() {
         "an output tensor is too long"
     );
 }
+
+#[test]
+fn a_frame_of_exactly_the_bound_is_sent_and_one_byte_more_is_refused() {
+    // The payload is 24 + 4 * dimensions + 4 * values bytes with a two-byte name.
+    let values = MAX_FRAME / 4 - 6 - 1;
+    let out = |name: &str| {
+        Response::Outputs(vec![Out {
+            name: name.into(),
+            group: 0,
+            shape: vec![1],
+            data: Data::F32(vec![0.0; values]),
+        }])
+    };
+    let mut sink = Vec::new();
+    write_response(&mut sink, &out("ab")).unwrap();
+    assert_eq!(sink.len(), MAX_FRAME + 4);
+    sink.clear();
+    assert_eq!(
+        reason(write_response(&mut sink, &out("abc"))),
+        "a frame is too big"
+    );
+}
+
+#[test]
+fn an_error_prints_its_reason() {
+    assert_eq!(
+        ProtoError::Bad("a count is past its bound").to_string(),
+        "worker frame: a count is past its bound"
+    );
+    let io = ProtoError::Io(std::io::Error::other("pipe closed"));
+    assert_eq!(io.to_string(), "worker stream: pipe closed");
+}
