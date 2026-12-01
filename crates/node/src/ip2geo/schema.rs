@@ -31,7 +31,7 @@ impl Schema {
     ///
     /// # Errors
     ///
-    /// A value over [`MAX_VALUE_BYTES`], or a payload over [`MAX_PAYLOAD_BYTES`].
+    /// A value over 255 bytes, or a payload over 4,096 bytes.
     pub fn widen(&mut self, values: &[String]) -> Result<(), TableError> {
         for (width, value) in self.widths.iter_mut().zip(values) {
             if value.len() > MAX_VALUE_BYTES {
