@@ -29,6 +29,19 @@ pub struct IndexPermission {
     /// fields, or a `dls` of a shape this node does not read: it grants
     /// nothing at all.
     pub field_rules: bool,
+    /// The fields an exclude-list `fls` (every entry `~field`) hides, sorted.
+    pub hidden: Vec<String>,
+}
+
+/// What a read of some indices carries for a user: the query it must also
+/// match and the fields it must not return or mention.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scope {
+    /// The document-level security query (a JSON object); none when the
+    /// roles grant every document.
+    pub query: Option<String>,
+    /// The fields field-level security hides, sorted; none when it hides none.
+    pub hidden: Vec<String>,
 }
 
 /// The filter a read of some indices carries for a user.
@@ -91,14 +104,30 @@ fn role_of(doc: &Json) -> Role {
                     Some(Json::Str(s)) if !s.is_empty() => Some(s.clone()),
                     _ => None,
                 };
-                let field_rules =
-                    present("fls") || present("masked_fields") || (dls.is_none() && present("dls"));
+                let fls = strings(p, "fls");
+                // Only an array of `~field` entries is an exclude list; any other
+                // non-empty `fls` (an include entry, a string) grants nothing.
+                let exclude_list = matches!(p.get("fls"), Some(Json::Arr(a)) if a.len() == fls.len())
+                    && fls.iter().all(|f| f.starts_with('~') && f.len() > 1);
+                let field_rules = (present("fls") && !exclude_list)
+                    || present("masked_fields")
+                    || (dls.is_none() && present("dls"));
+                let mut hidden: Vec<String> = if exclude_list {
+                    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
+                    fls.iter().map(|f| f[1..].to_owned()).collect()
+                } else {
+                    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
+                    Vec::new()
+                };
+                hidden.sort();
+                hidden.dedup();
                 IndexPermission {
                     patterns: strings(p, "index_patterns"),
                     actions: strings(p, "allowed_actions"),
-                    restricted: field_rules || dls.is_some(),
+                    restricted: field_rules || dls.is_some() || !hidden.is_empty(),
                     dls,
                     field_rules,
+                    hidden,
                 }
             })
             // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
@@ -349,25 +378,27 @@ impl Authz {
         })
     }
 
-    /// The filter a read of `indices` carries for `roles`: each index must be
-    /// covered by a permission granting `action`; an index with a granting
-    /// permission that has no `dls` is unfiltered, otherwise its filter is
-    /// the OR of its granting permissions' queries, each made by `substitute`
-    /// (which refuses a query it cannot make safely). Every index must
-    /// agree on one filter, since the read carries one. Permissions with
-    /// field-level security or masked fields never count.
-    pub fn index_filter(
+    /// What a read of `indices` carries for `roles`, or `None` when it is not
+    /// granted: each index must be covered by a permission granting
+    /// `action`; an index with a granting permission that has no `dls` is
+    /// unfiltered, otherwise its query is the OR of its granting
+    /// permissions' queries, each made by `substitute` (which refuses a
+    /// query it cannot make safely). The granting permissions must agree on
+    /// the fields they hide, and every index on one query and one hidden
+    /// set, since the read carries one. Permissions with an include-list
+    /// `fls` or masked fields never count.
+    pub fn index_scope(
         &self,
         roles: &[String],
         user: &str,
         action: &str,
         indices: &[&str],
         substitute: &dyn Fn(&str) -> Option<String>,
-    ) -> Filter {
+    ) -> Option<Scope> {
         let all = ["*"];
         let wanted: &[&str] = if indices.is_empty() { &all } else { indices };
         // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
-        let mut agreed: Option<BTreeSet<String>> = None;
+        let mut agreed: Option<(BTreeSet<String>, Vec<String>)> = None;
         // Each distinct query is made once, however many indices name it.
         // ALLOC: one request's queries, at most the roles' permissions.
         let mut made: BTreeMap<&str, Option<String>> = BTreeMap::new();
@@ -380,48 +411,60 @@ impl Authz {
                 .filter(|p| p.patterns.iter().any(|pat| covers_for(pat, user, index)))
                 // ALLOC: one request's permissions, at most the roles' permissions.
                 .collect();
-            if granting.is_empty() {
-                return Filter::Refused;
+            let first = granting.first()?;
+            if granting.iter().any(|p| p.hidden != first.hidden) {
+                return None;
             }
             // ALLOC: one request's queries, at most the roles' permissions.
             let mut queries = BTreeSet::new();
             if granting.iter().all(|p| p.dls.is_some()) {
                 for p in &granting {
-                    let Some(template) = p.dls.as_deref() else {
-                        return Filter::Refused;
-                    };
+                    let template = p.dls.as_deref()?;
                     let made = made.entry(template).or_insert_with(|| substitute(template));
-                    match made.clone() {
-                        Some(q) => {
-                            queries.insert(q);
-                        }
-                        None => return Filter::Refused,
-                    }
+                    queries.insert(made.clone()?);
                 }
             }
+            let here = (queries, first.hidden.clone());
             match &agreed {
-                None => agreed = Some(queries),
-                Some(prev) if *prev == queries => {}
-                Some(_) => return Filter::Refused,
+                None => agreed = Some(here),
+                Some(prev) if *prev == here => {}
+                Some(_) => return None,
             }
         }
-        let queries = agreed.unwrap_or_default();
-        let joined = match queries.len() {
-            0 => return Filter::None,
-            1 => queries.into_iter().next().unwrap_or_default(),
+        let (queries, hidden) = agreed.unwrap_or_default();
+        let query = match queries.len() {
+            0 => None,
+            1 => queries.into_iter().next(),
             _ => {
                 // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
                 let list: Vec<String> = queries.into_iter().collect();
-                format!(
+                Some(format!(
                     r#"{{"bool":{{"should":[{}],"minimum_should_match":1}}}}"#,
                     list.join(",")
-                )
+                ))
             }
         };
-        if joined.len() > MAX_FILTER_BYTES {
-            Filter::Refused
-        } else {
-            Filter::Query(joined)
+        if query.as_ref().is_some_and(|q| q.len() > MAX_FILTER_BYTES) {
+            return None;
+        }
+        Some(Scope { query, hidden })
+    }
+
+    /// The query alone ([`Self::index_scope`]): refused when the read would
+    /// also hide fields, which a query cannot carry.
+    pub fn index_filter(
+        &self,
+        roles: &[String],
+        user: &str,
+        action: &str,
+        indices: &[&str],
+        substitute: &dyn Fn(&str) -> Option<String>,
+    ) -> Filter {
+        match self.index_scope(roles, user, action, indices, substitute) {
+            Some(Scope { query, hidden }) if hidden.is_empty() => {
+                query.map_or(Filter::None, Filter::Query)
+            }
+            _ => Filter::Refused,
         }
     }
 }

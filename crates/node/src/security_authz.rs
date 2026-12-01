@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use oss_coordinator::security::{Config, Filter, Who, forbidden};
+use oss_coordinator::security::{Config, Who, forbidden};
 use oss_rest::{Authorization, Authorizer, Denial, Method};
 
 use crate::security_authz_all_access::ALL_ACCESS;
@@ -339,7 +339,7 @@ fn allowed(
             // ALLOC: one request's index names, at most the path's length.
             let refs: Vec<&str> = names.iter().map(String::as_str).collect();
             let granted = if matches!(rule, Rule::Filtered(_)) {
-                config.index_filter(user, action, &refs) != Filter::Refused
+                config.index_scope(user, action, &refs).is_some()
             } else {
                 config.indices_allow(user, action, &refs)
             };

@@ -97,17 +97,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
         source: &mut SearchSource,
         index: Option<&str>,
     ) -> Result<(), Answer> {
-        self.run_named_pipeline(req, source, index)?;
-        // Last, so no processor can widen what a role's filter narrowed.
-        self.scope_source(req, source)
-    }
-
-    fn run_named_pipeline(
-        &self,
-        req: &mut Request<'_>,
-        source: &mut SearchSource,
-        index: Option<&str>,
-    ) -> Result<(), Answer> {
         let param = req.param("search_pipeline").map(|id| id.into_owned());
         let Some(id) = self.pipeline_id(param, source, index)? else {
             return Ok(());
