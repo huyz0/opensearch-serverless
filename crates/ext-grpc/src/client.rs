@@ -1,7 +1,8 @@
 //! The client of one plugin process: a worker thread that owns a small
 //! runtime and the connection, started at the first call and not before.
 
-use std::path::{Path, PathBuf};
+use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
@@ -9,11 +10,13 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use h2::client::SendRequest;
 use oss_ext::CallError;
-use tokio::net::UnixStream;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::call::{failure_of, unary};
+use crate::tls::Tls;
 use crate::wire::{
     CALL_PATH, DESCRIBE_PATH, MAX_MANIFEST_BYTES, RESPONSE_OVERHEAD, encode_call, frame,
     parse_call_response, parse_describe_response,
@@ -34,10 +37,21 @@ struct Job {
     reply: SyncSender<Result<Vec<u8>, CallError>>,
 }
 
-/// A plugin process reached over a Unix socket. Making one opens nothing:
-/// the worker thread and the connection come with the first call.
+/// Where a plugin process listens.
+#[derive(Clone, Debug)]
+enum Endpoint {
+    /// A Unix socket on this machine.
+    Unix(PathBuf),
+    /// An IP address and port, reached over mutual TLS. An address, never a
+    /// host name: nothing is resolved, so nothing can be re-resolved.
+    Tcp(SocketAddr, Tls),
+}
+
+/// A plugin process reached over a Unix socket, or over TCP with mutual TLS.
+/// Making one opens nothing: the worker thread and the connection come with
+/// the first call.
 pub struct GrpcClient {
-    path: PathBuf,
+    endpoint: Endpoint,
     deadline: Duration,
     worker: Mutex<Option<Sender<Job>>>,
 }
@@ -45,7 +59,7 @@ pub struct GrpcClient {
 impl std::fmt::Debug for GrpcClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GrpcClient")
-            .field("path", &self.path)
+            .field("endpoint", &self.endpoint)
             .finish_non_exhaustive()
     }
 }
@@ -55,7 +69,17 @@ impl GrpcClient {
     /// calls end at `deadline`.
     pub fn new(path: impl Into<PathBuf>, deadline: Duration) -> Self {
         Self {
-            path: path.into(),
+            endpoint: Endpoint::Unix(path.into()),
+            deadline,
+            worker: Mutex::new(None),
+        }
+    }
+
+    /// A client of the plugin listening on `addr`, reached over mutual TLS
+    /// with `tls`, whose calls end at `deadline`.
+    pub fn tcp(addr: SocketAddr, tls: Tls, deadline: Duration) -> Self {
+        Self {
+            endpoint: Endpoint::Tcp(addr, tls),
             deadline,
             worker: Mutex::new(None),
         }
@@ -119,7 +143,7 @@ impl GrpcClient {
             let tx = match worker.as_ref() {
                 Some(tx) => tx.clone(),
                 None => {
-                    let tx = start(self.path.clone(), self.deadline)?;
+                    let tx = start(self.endpoint.clone(), self.deadline)?;
                     *worker = Some(tx.clone());
                     tx
                 }
@@ -143,7 +167,7 @@ impl GrpcClient {
     }
 }
 
-fn start(path: PathBuf, deadline: Duration) -> Result<Sender<Job>, CallError> {
+fn start(endpoint: Endpoint, deadline: Duration) -> Result<Sender<Job>, CallError> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
@@ -152,16 +176,50 @@ fn start(path: PathBuf, deadline: Duration) -> Result<Sender<Job>, CallError> {
     let (tx, rx) = channel(QUEUE);
     std::thread::Builder::new()
         .name("oss-ext-grpc".to_owned())
-        .spawn(move || runtime.block_on(work(rx, path, deadline)))
+        .spawn(move || runtime.block_on(work(rx, endpoint, deadline)))
         .map_err(|e| CallError::unavailable(&e.to_string()))?;
     Ok(tx)
 }
 
-async fn connect(path: &Path, deadline: Duration) -> Result<SendRequest<Bytes>, CallError> {
+fn unreachable(e: &impl ToString) -> CallError {
+    CallError::unavailable(&e.to_string())
+}
+
+async fn connect(endpoint: &Endpoint, deadline: Duration) -> Result<SendRequest<Bytes>, CallError> {
     let attempt = async {
-        let stream = UnixStream::connect(path)
-            .await
-            .map_err(|e| CallError::unavailable(&e.to_string()))?;
+        match endpoint {
+            Endpoint::Unix(path) => {
+                handshake(
+                    UnixStream::connect(path)
+                        .await
+                        .map_err(|e| unreachable(&e))?,
+                )
+                .await
+            }
+            Endpoint::Tcp(addr, tls) => {
+                let tcp = TcpStream::connect(addr)
+                    .await
+                    .map_err(|e| unreachable(&e))?;
+                let _ = tcp.set_nodelay(true);
+                let stream = tls
+                    .connector
+                    .connect(tls.server_name.clone(), tcp)
+                    .await
+                    .map_err(|e| unreachable(&e))?;
+                handshake(stream).await
+            }
+        }
+    };
+    tokio::time::timeout(deadline, attempt)
+        .await
+        .unwrap_or_else(|_| Err(CallError::timeout()))
+}
+
+async fn handshake<S>(stream: S) -> Result<SendRequest<Bytes>, CallError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    {
         let (send, connection) = h2::client::Builder::new()
             .max_header_list_size(MAX_HEADER_BYTES)
             .handshake::<_, Bytes>(stream)
@@ -173,17 +231,14 @@ async fn connect(path: &Path, deadline: Duration) -> Result<SendRequest<Bytes>, 
             let _ = connection.await;
         });
         Ok(send)
-    };
-    tokio::time::timeout(deadline, attempt)
-        .await
-        .unwrap_or_else(|_| Err(CallError::timeout()))
+    }
 }
 
 /// A connection ready for a request: the one held, or a new one when it is
 /// gone. Only a call gets here, so nothing reconnects by itself.
 async fn ready(
     held: &mut Option<SendRequest<Bytes>>,
-    path: &Path,
+    endpoint: &Endpoint,
     deadline: Duration,
 ) -> Result<SendRequest<Bytes>, CallError> {
     if let Some(send) = held.take()
@@ -192,7 +247,7 @@ async fn ready(
         *held = Some(send.clone());
         return Ok(send);
     }
-    let send = connect(path, deadline).await?;
+    let send = connect(endpoint, deadline).await?;
     let send = send
         .ready()
         .await
@@ -201,7 +256,7 @@ async fn ready(
     Ok(send)
 }
 
-async fn work(mut rx: Receiver<Job>, path: PathBuf, deadline: Duration) {
+async fn work(mut rx: Receiver<Job>, endpoint: Endpoint, deadline: Duration) {
     let mut held = None;
     while let Some(job) = rx.recv().await {
         let now = Instant::now();
@@ -209,7 +264,7 @@ async fn work(mut rx: Receiver<Job>, path: PathBuf, deadline: Duration) {
             continue; // the caller has given up
         }
         let left = job.expires.saturating_duration_since(now);
-        match ready(&mut held, &path, left).await {
+        match ready(&mut held, &endpoint, left).await {
             Err(e) => {
                 let _ = job.reply.send(Err(e));
             }

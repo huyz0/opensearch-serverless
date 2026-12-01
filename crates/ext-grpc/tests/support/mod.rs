@@ -82,7 +82,10 @@ impl TestServer {
     }
 }
 
-async fn serve(stream: tokio::net::UnixStream, behaviour: Behaviour, nth: usize) {
+async fn serve<S>(stream: S, behaviour: Behaviour, nth: usize)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     let mut conn = match h2::server::handshake(stream).await {
         Ok(c) => c,
         Err(_) => return,
@@ -172,4 +175,124 @@ fn reply(path: &str, message: &[u8], status: u32) -> Vec<u8> {
     let mut out = format!("{}:", r.point).into_bytes();
     out.extend_from_slice(r.input);
     encode_call_response(status, &out, b"")
+}
+
+/// A CA and the certificates it signed, as PEM.
+pub struct Pki {
+    pub ca: String,
+    /// The plugin's certificate and key, for the name `plugin.test`.
+    pub server_cert: String,
+    pub server_key: String,
+    /// The node's certificate and key.
+    pub client_cert: String,
+    pub client_key: String,
+}
+
+impl Pki {
+    pub fn new() -> Self {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+        let ca_key = KeyPair::generate().expect("key");
+        let mut params = CertificateParams::new(Vec::<String>::new()).expect("params");
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let ca = params.self_signed(&ca_key).expect("ca");
+        let leaf = |name: &str| {
+            let key = KeyPair::generate().expect("key");
+            let cert = CertificateParams::new(vec![name.to_owned()])
+                .expect("params")
+                .signed_by(&key, &ca, &ca_key)
+                .expect("signed");
+            (cert.pem(), key.serialize_pem())
+        };
+        let (server_cert, server_key) = leaf("plugin.test");
+        let (client_cert, client_key) = leaf("node.test");
+        Self {
+            ca: ca.pem(),
+            server_cert,
+            server_key,
+            client_cert,
+            client_key,
+        }
+    }
+
+    /// The node's settings: trusts this CA, presents its client certificate.
+    pub fn client(&self, server_name: &str) -> oss_ext_grpc::Tls {
+        oss_ext_grpc::Tls::from_pem(
+            self.ca.as_bytes(),
+            self.client_cert.as_bytes(),
+            self.client_key.as_bytes(),
+            server_name,
+        )
+        .expect("client settings")
+    }
+}
+
+pub struct TlsServer {
+    pub addr: std::net::SocketAddr,
+    pub connections: Arc<AtomicUsize>,
+    /// Handshakes the server refused.
+    pub refused: Arc<AtomicUsize>,
+}
+
+impl TlsServer {
+    /// A server on loopback presenting `pki`'s plugin certificate and
+    /// requiring a client certificate signed by `pki`'s CA.
+    pub fn start(behaviour: Behaviour, pki: &Pki) -> Self {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(pki.ca.as_bytes()).expect("ca"))
+            .expect("root");
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+            Arc::new(roots),
+            provider.clone(),
+        )
+        .build()
+        .expect("verifier");
+        let mut config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("versions")
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(
+                vec![CertificateDer::from_pem_slice(pki.server_cert.as_bytes()).expect("cert")],
+                PrivateKeyDer::from_pem_slice(pki.server_key.as_bytes()).expect("key"),
+            )
+            .expect("server settings");
+        config.alpn_protocols = vec![b"h2".to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let addr = listener.local_addr().expect("addr");
+        let connections = Arc::new(AtomicUsize::new(0));
+        let refused = Arc::new(AtomicUsize::new(0));
+        let (c, f) = (connections.clone(), refused.clone());
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).expect("listener");
+                loop {
+                    let (tcp, _) = listener.accept().await.expect("accept");
+                    let nth = c.fetch_add(1, Ordering::SeqCst);
+                    let (acceptor, f) = (acceptor.clone(), f.clone());
+                    tokio::spawn(async move {
+                        match acceptor.accept(tcp).await {
+                            Ok(stream) => serve(stream, behaviour, nth).await,
+                            Err(_) => {
+                                f.fetch_add(1, Ordering::SeqCst);
+                            }
+                        }
+                    });
+                }
+            });
+        });
+        Self {
+            addr,
+            connections,
+            refused,
+        }
+    }
 }

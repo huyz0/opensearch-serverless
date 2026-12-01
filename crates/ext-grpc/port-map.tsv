@@ -4,3 +4,5 @@ src/wire.rs	new		the Describe and Call messages and the gRPC frame, read under a
 src/call.rs	new		one unary gRPC call under a deadline and a response bound
 src/client.rs	new		the worker thread and the connection, started by the first call
 src/plugin.rs	new		a gRPC plugin as a NativeInstance of the grpc tier
+src/tls.rs	new		mutual TLS settings for a plugin reached over TCP, read from PEM under a bound
+tests/tls.rs	new		tests of a plugin over TCP with mutual TLS

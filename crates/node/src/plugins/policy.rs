@@ -5,6 +5,8 @@
 use oss_ext::Capability;
 use serde_json::Value;
 
+pub use super::policy_grpc::{GrpcKeys, TlsPaths};
+
 /// The most bytes a policy may be.
 pub const MAX_POLICY_BYTES: usize = 256 * 1024;
 /// The most plugins one policy may name.
@@ -48,11 +50,8 @@ pub struct Entry {
     /// For a native plugin loaded from a shared library, the path of the file
     /// (its `sha256` is the allow-list); none for a linked-in one.
     pub library: Option<String>,
-    /// For a gRPC plugin, the Unix socket it listens on.
-    pub socket: Option<String>,
-    /// For a gRPC plugin, the deadline of each call in milliseconds, when the
-    /// policy states one.
-    pub deadline_ms: Option<u64>,
+    /// For a gRPC plugin, where it listens and how long a call may take.
+    pub grpc: GrpcKeys,
     /// For a signed native library, the Ed25519 public key (64 lowercase hex
     /// digits) whose signature trusts it instead of a `sha256`.
     pub signer: Option<String>,
@@ -72,7 +71,7 @@ pub struct Policy {
 pub struct PolicyError(String);
 
 impl PolicyError {
-    fn at(key: &str, why: &str) -> Self {
+    pub(super) fn at(key: &str, why: &str) -> Self {
         Self(format!("{key}: {why}"))
     }
 }
@@ -85,7 +84,7 @@ impl std::fmt::Display for PolicyError {
 
 impl std::error::Error for PolicyError {}
 
-fn only_keys(
+pub(super) fn only_keys(
     obj: &serde_json::Map<String, Value>,
     at: &str,
     keys: &[&str],
@@ -138,43 +137,6 @@ fn hex_key(
         })
 }
 
-/// The longest deadline a policy may give a gRPC plugin's calls.
-const MAX_DEADLINE_MS: u64 = 60_000;
-
-/// The `socket` and `deadline_ms` of a gRPC entry; no other tier has them.
-fn grpc_keys(
-    obj: &serde_json::Map<String, Value>,
-    at: &str,
-    tier: PolicyTier,
-) -> Result<(Option<String>, Option<u64>), PolicyError> {
-    let socket = match obj.get("socket") {
-        None => None,
-        Some(v) => Some(
-            v.as_str()
-                .filter(|p| !p.is_empty() && p.len() <= MAX_PATH)
-                .ok_or_else(|| PolicyError::at(&format!("{at}.socket"), "not a path"))?
-                .to_owned(),
-        ),
-    };
-    let deadline = match obj.get("deadline_ms") {
-        None => None,
-        Some(v) => Some(
-            v.as_u64()
-                .filter(|d| (1..=MAX_DEADLINE_MS).contains(d))
-                .ok_or_else(|| {
-                    PolicyError::at(&format!("{at}.deadline_ms"), "not 1 to 60000 milliseconds")
-                })?,
-        ),
-    };
-    if tier != PolicyTier::Grpc && (socket.is_some() || deadline.is_some()) {
-        return Err(PolicyError::at(
-            at,
-            "only a grpc plugin has a socket and a deadline",
-        ));
-    }
-    Ok((socket, deadline))
-}
-
 /// The `signer` and `signature` of a native entry: both or neither, and not
 /// next to a `sha256`.
 fn signing(
@@ -219,6 +181,8 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
             "signer",
             "signature",
             "socket",
+            "endpoint",
+            "tls",
             "deadline_ms",
         ],
     )?;
@@ -301,7 +265,7 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
         }
     };
     let (signer, signature) = signing(obj, at, tier, sha256.is_some())?;
-    let (socket, deadline_ms) = grpc_keys(obj, at, tier)?;
+    let grpc = super::policy_grpc::grpc_keys(obj, at, tier)?;
     let library = match obj.get("library") {
         None => None,
         Some(l) => {
@@ -333,8 +297,7 @@ fn entry(v: &Value, at: &str) -> Result<Entry, PolicyError> {
         actions,
         sha256,
         library,
-        socket,
-        deadline_ms,
+        grpc,
         signer,
         signature,
     })

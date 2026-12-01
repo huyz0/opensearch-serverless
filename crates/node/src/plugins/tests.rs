@@ -152,11 +152,11 @@ fn a_policy_that_is_not_exactly_that_is_refused() {
         r#"{"plugins":[{"id":"a","tier":"grpc","socket":"/run/a.sock","deadline_ms":250}]}"#,
     )
     .expect("a grpc entry names its socket and its deadline");
-    assert_eq!(g.entries()[0].socket.as_deref(), Some("/run/a.sock"));
-    assert_eq!(g.entries()[0].deadline_ms, Some(250));
+    assert_eq!(g.entries()[0].grpc.socket.as_deref(), Some("/run/a.sock"));
+    assert_eq!(g.entries()[0].grpc.deadline_ms, Some(250));
     let bare =
         Policy::parse(r#"{"plugins":[{"id":"a","tier":"grpc","socket":"/s"}]}"#).expect("ok");
-    assert_eq!(bare.entries()[0].deadline_ms, None);
+    assert_eq!(bare.entries()[0].grpc.deadline_ms, None);
     for bad in [
         r#"{"plugins":[{"id":"a","tier":"native","socket":"/s"}]}"#.to_owned(),
         r#"{"plugins":[{"id":"a","tier":"wasm","socket":"/s"}]}"#.to_owned(),
@@ -178,6 +178,79 @@ fn a_policy_that_is_not_exactly_that_is_refused() {
             r#"{{"plugins":[{{"id":"a","tier":"grpc","socket":"/s","deadline_ms":{ok}}}]}}"#
         );
         assert!(Policy::parse(&text).is_ok(), "{ok}");
+    }
+    // A gRPC plugin on TCP names an IP address and port and its mutual TLS
+    // files; a socket and an endpoint never come together, and only an
+    // endpoint has tls.
+    let tls = r#"{"ca":"/c.pem","cert":"/n.pem","key":"/n.key","server_name":"plugin.test"}"#;
+    let tcp = Policy::parse(&format!(
+        r#"{{"plugins":[{{"id":"a","tier":"grpc","endpoint":"10.0.0.7:7443","tls":{tls}}}]}}"#
+    ))
+    .expect("a grpc entry names its endpoint and tls");
+    let keys = &tcp.entries()[0].grpc;
+    assert_eq!(keys.endpoint, Some("10.0.0.7:7443".parse().expect("addr")));
+    assert_eq!(
+        keys.tls,
+        Some(super::policy::TlsPaths {
+            ca: "/c.pem".into(),
+            cert: "/n.pem".into(),
+            key: "/n.key".into(),
+            server_name: "plugin.test".into(),
+        })
+    );
+    assert_eq!(keys.socket, None);
+    let ok_v6 = format!(
+        r#"{{"plugins":[{{"id":"a","tier":"grpc","endpoint":"[::1]:7443","tls":{tls}}}]}}"#
+    );
+    assert!(Policy::parse(&ok_v6).is_ok());
+    let long_name = format!(
+        r#"{{"ca":"/c","cert":"/n","key":"/k","server_name":"{}"}}"#,
+        "a".repeat(254)
+    );
+    let max_name = format!(
+        r#"{{"ca":"/c","cert":"/n","key":"/k","server_name":"{}"}}"#,
+        "a".repeat(253)
+    );
+    let tcp_with = |t: &str| {
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"grpc","endpoint":"10.0.0.7:7443","tls":{t}}}]}}"#
+        )
+    };
+    assert!(
+        Policy::parse(&tcp_with(&max_name)).is_ok(),
+        "a name of 253 bytes is taken"
+    );
+    for bad in [
+        // a host name: nothing is resolved
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"grpc","endpoint":"plugin.local:7443","tls":{tls}}}]}}"#
+        ),
+        format!(r#"{{"plugins":[{{"id":"a","tier":"grpc","endpoint":"10.0.0.7","tls":{tls}}}]}}"#),
+        format!(r#"{{"plugins":[{{"id":"a","tier":"grpc","endpoint":7443,"tls":{tls}}}]}}"#),
+        // no tls, or tls without an endpoint
+        r#"{"plugins":[{"id":"a","tier":"grpc","endpoint":"10.0.0.7:7443"}]}"#.to_owned(),
+        format!(r#"{{"plugins":[{{"id":"a","tier":"grpc","socket":"/s","tls":{tls}}}]}}"#),
+        // both a socket and an endpoint
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"grpc","socket":"/s","endpoint":"10.0.0.7:7443","tls":{tls}}}]}}"#
+        ),
+        // another tier
+        format!(
+            r#"{{"plugins":[{{"id":"a","tier":"native","endpoint":"10.0.0.7:7443","tls":{tls}}}]}}"#
+        ),
+        format!(r#"{{"plugins":[{{"id":"a","tier":"wasm","tls":{tls}}}]}}"#),
+        // tls that is incomplete or not an object
+        tcp_with(r#""/c.pem""#),
+        tcp_with(r#"{"ca":"/c","cert":"/n","key":"/k"}"#),
+        tcp_with(r#"{"ca":"/c","cert":"/n","server_name":"p"}"#),
+        tcp_with(r#"{"cert":"/n","key":"/k","server_name":"p"}"#),
+        tcp_with(r#"{"ca":"/c","key":"/k","server_name":"p"}"#),
+        tcp_with(r#"{"ca":"","cert":"/n","key":"/k","server_name":"p"}"#),
+        tcp_with(r#"{"ca":"/c","cert":"/n","key":"/k","server_name":""}"#),
+        tcp_with(r#"{"ca":"/c","cert":"/n","key":"/k","server_name":"p","extra":1}"#),
+        tcp_with(&long_name),
+    ] {
+        assert!(Policy::parse(&bad).is_err(), "{bad}");
     }
     // A library is trusted by a signature instead of a hash: a key and its
     // signature together, and not both ways at once.

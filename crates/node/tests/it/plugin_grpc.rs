@@ -1,5 +1,6 @@
 //! A gRPC plugin named by the policy (docs/specs/plugin-system slice 6):
-//! described once at start over its Unix socket, served calls, and shown in
+//! described once at start over its Unix socket or over TCP with mutual TLS,
+//! served calls, and shown in
 //! the status route as ready, or as refused with the reason when it cannot be
 //! reached.
 
@@ -43,42 +44,153 @@ fn serve(path: &std::path::Path) {
             up_tx.send(()).expect("up");
             loop {
                 let (stream, _) = listener.accept().await.expect("accept");
+                tokio::spawn(answer(stream));
+            }
+        });
+    });
+    up_rx.recv().expect("server up");
+}
+
+/// Answers one connection: `Describe` with the manifest, `Call` with its input.
+async fn answer<S>(stream: S)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let mut conn = h2::server::handshake(stream).await.expect("h2");
+    while let Some(Ok((request, mut respond))) = conn.accept().await {
+        tokio::spawn(async move {
+            let path = request.uri().path().to_owned();
+            let mut body = request.into_body();
+            let mut got = Vec::new();
+            while let Some(Ok(chunk)) = body.data().await {
+                let _ = body.flow_control().release_capacity(chunk.len());
+                got.extend_from_slice(&chunk);
+            }
+            let answer = if path == DESCRIBE_PATH {
+                encode_describe_response(MANIFEST)
+            } else {
+                assert_eq!(path, CALL_PATH);
+                let r = parse_call_request(&got[5..], usize::MAX).expect("request");
+                encode_call_response(0, r.input, b"")
+            };
+            let response = http::Response::builder()
+                .status(200)
+                .header("content-type", "application/grpc")
+                .body(())
+                .expect("response");
+            let mut send = respond.send_response(response, false).expect("send");
+            send.send_data(Bytes::from(frame(&answer)), false)
+                .expect("data");
+            let mut trailers = http::HeaderMap::new();
+            trailers.insert("grpc-status", "0".parse().expect("value"));
+            send.send_trailers(trailers).expect("trailers");
+        });
+    }
+}
+
+/// PEM files of a CA, a plugin certificate for `plugin.test` and a node
+/// certificate, written to a fresh directory.
+struct Pki {
+    dir: PathBuf,
+    server_cert: String,
+    server_key: String,
+    ca: String,
+}
+
+impl Pki {
+    fn new(tag: &str) -> Self {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+        let ca_key = KeyPair::generate().expect("key");
+        let mut params = CertificateParams::new(Vec::<String>::new()).expect("params");
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let ca = params.self_signed(&ca_key).expect("ca");
+        let leaf = |name: &str| {
+            let key = KeyPair::generate().expect("key");
+            let cert = CertificateParams::new(vec![name.to_owned()])
+                .expect("params")
+                .signed_by(&key, &ca, &ca_key)
+                .expect("signed");
+            (cert.pem(), key.serialize_pem())
+        };
+        let (server_cert, server_key) = leaf("plugin.test");
+        let (client_cert, client_key) = leaf("node.test");
+        let dir =
+            std::env::temp_dir().join(format!("oss-node-grpc-tls-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        for (name, text) in [
+            ("ca.pem", ca.pem()),
+            ("node.pem", client_cert),
+            ("node.key", client_key),
+        ] {
+            std::fs::write(dir.join(name), text).expect("write");
+        }
+        Self {
+            dir,
+            server_cert,
+            server_key,
+            ca: ca.pem(),
+        }
+    }
+
+    fn tls_json(&self, key_file: &str) -> String {
+        format!(
+            r#"{{"ca":"{}","cert":"{}","key":"{}","server_name":"plugin.test"}}"#,
+            self.dir.join("ca.pem").display(),
+            self.dir.join("node.pem").display(),
+            self.dir.join(key_file).display()
+        )
+    }
+}
+
+/// A plugin process on loopback TCP that requires a node certificate signed
+/// by `pki`'s CA.
+fn serve_tls(pki: &Pki) -> std::net::SocketAddr {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_slice(pki.ca.as_bytes()).expect("ca"))
+        .expect("root");
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        provider.clone(),
+    )
+    .build()
+    .expect("verifier");
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .expect("versions")
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(
+            vec![CertificateDer::from_pem_slice(pki.server_cert.as_bytes()).expect("cert")],
+            PrivateKeyDer::from_pem_slice(pki.server_key.as_bytes()).expect("key"),
+        )
+        .expect("server settings");
+    config.alpn_protocols = vec![b"h2".to_vec()];
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let addr = listener.local_addr().expect("addr");
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).expect("listener");
+            loop {
+                let (tcp, _) = listener.accept().await.expect("accept");
+                let acceptor = acceptor.clone();
                 tokio::spawn(async move {
-                    let mut conn = h2::server::handshake(stream).await.expect("h2");
-                    while let Some(Ok((request, mut respond))) = conn.accept().await {
-                        tokio::spawn(async move {
-                            let path = request.uri().path().to_owned();
-                            let mut body = request.into_body();
-                            let mut got = Vec::new();
-                            while let Some(Ok(chunk)) = body.data().await {
-                                let _ = body.flow_control().release_capacity(chunk.len());
-                                got.extend_from_slice(&chunk);
-                            }
-                            let answer = if path == DESCRIBE_PATH {
-                                encode_describe_response(MANIFEST)
-                            } else {
-                                assert_eq!(path, CALL_PATH);
-                                let r = parse_call_request(&got[5..], usize::MAX).expect("request");
-                                encode_call_response(0, r.input, b"")
-                            };
-                            let response = http::Response::builder()
-                                .status(200)
-                                .header("content-type", "application/grpc")
-                                .body(())
-                                .expect("response");
-                            let mut send = respond.send_response(response, false).expect("send");
-                            send.send_data(Bytes::from(frame(&answer)), false)
-                                .expect("data");
-                            let mut trailers = http::HeaderMap::new();
-                            trailers.insert("grpc-status", "0".parse().expect("value"));
-                            send.send_trailers(trailers).expect("trailers");
-                        });
+                    if let Ok(stream) = acceptor.accept(tcp).await {
+                        answer(stream).await;
                     }
                 });
             }
         });
     });
-    up_rx.recv().expect("server up");
+    addr
 }
 
 fn policy(path: &std::path::Path, extra: &str) -> String {
@@ -142,7 +254,56 @@ fn a_plugin_that_cannot_be_reached_is_refused_alone_and_says_why() {
             .to_owned()
     };
     let absent = policy(&socket("absent"), r#","deadline_ms":500"#);
-    assert!(reason(absent).contains("could not be reached on its socket"));
+    assert!(reason(absent).contains("could not be reached where the policy says it listens"));
     let bare = r#"{"plugins":[{"id":"grpcecho","tier":"grpc"}]}"#.to_owned();
-    assert!(reason(bare).contains("names no socket"));
+    assert!(reason(bare).contains("names no socket and no endpoint"));
+}
+
+fn tcp_policy(addr: std::net::SocketAddr, tls: &str) -> String {
+    format!(
+        r#"{{"plugins":[{{"id":"grpcecho","tier":"grpc","endpoint":"{addr}","tls":{tls},"deadline_ms":2000}}]}}"#
+    )
+}
+
+// docs/specs/plugin-system slice 6: a plugin on TCP with mutual TLS is described at start, ready, and answers calls.
+#[test]
+fn a_plugin_over_mutual_tls_is_described_at_start_and_serves_calls() {
+    let pki = Pki::new("ok");
+    let addr = serve_tls(&pki);
+    let text = tcp_policy(addr, &pki.tls_json("node.key"));
+    let loaded = load_grpc(&Policy::parse(&text).expect("policy"));
+    let plugin = loaded.get("grpcecho").expect("registered");
+    assert_eq!(plugin.call("rest", b"hi", 64).expect("call"), b"hi");
+    let (v, server) = status(&text);
+    server.shutdown();
+    assert_eq!(v["plugins"][0]["state"], "ready", "{v}");
+}
+
+// docs/specs/plugin-system slice 6: TLS files that are missing, too large or unusable refuse that plugin alone, saying why.
+#[test]
+fn a_plugin_whose_tls_files_cannot_be_used_is_refused_and_says_why() {
+    let pki = Pki::new("bad");
+    let addr = serve_tls(&pki);
+    std::fs::write(
+        pki.dir.join("big.key"),
+        vec![b'k'; oss_ext_grpc::MAX_PEM_BYTES + 1],
+    )
+    .expect("write");
+    std::fs::write(pki.dir.join("junk.key"), b"not a key").expect("write");
+    for (file, why) in [
+        ("absent.key", "names a tls file that cannot be read"),
+        ("big.key", "names a tls file over 64 KiB"),
+        ("junk.key", "the key is not a PEM private key"),
+    ] {
+        let (v, server) = status(&tcp_policy(addr, &pki.tls_json(file)));
+        server.shutdown();
+        assert_eq!(v["plugins"][0]["state"], "refused", "{v}");
+        assert!(
+            v["plugins"][0]["reason"]
+                .as_str()
+                .expect("reason")
+                .contains(why),
+            "{v}"
+        );
+    }
 }

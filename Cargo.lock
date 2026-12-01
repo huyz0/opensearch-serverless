@@ -1959,7 +1959,10 @@ dependencies = [
  "h2",
  "http",
  "oss-ext",
+ "rcgen",
+ "rustls",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -2090,6 +2093,7 @@ dependencies = [
  "sha2 0.11.1",
  "signal-hook",
  "tokio",
+ "tokio-rustls",
  "ureq",
  "wat",
  "webpki-roots",

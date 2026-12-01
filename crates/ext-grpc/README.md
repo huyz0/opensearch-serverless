@@ -1,6 +1,6 @@
 # oss-ext-grpc
 
-The client of out-of-process plugins over gRPC (a plugin in another process or language, reached over a Unix socket). It carries the same bytes as the other tiers: `Describe` returns the manifest, `Call` runs a point.
+The client of out-of-process plugins over gRPC (a plugin in another process or language, reached over a Unix socket, or over TCP with mutual TLS: `GrpcClient::tcp` with `Tls::from_pem`). It carries the same bytes as the other tiers: `Describe` returns the manifest, `Call` runs a point.
 
 ## Owns
 `wire` (the `Describe` and `Call` messages and the gRPC frame, read under a bound), `call` (one unary call under a deadline and a response bound), `client` (the worker thread and connection, started by the first call), `plugin` (a `NativeInstance` whose tier is `grpc`).
