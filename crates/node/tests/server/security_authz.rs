@@ -206,8 +206,8 @@ fn routes_whose_indices_are_in_the_body_or_that_are_proxied_need_all_access() {
         ("PUT", "/_index_template/t"),
         ("GET", "/_cat/indices"),
         ("GET", "/_snapshot"),
-        ("POST", "/_plugins/_ml/models"),
-        ("DELETE", "/_plugins/_ml/models/x"),
+        ("POST", "/_plugins/_alerting/monitors"),
+        ("DELETE", "/_plugins/_alerting/monitors/x"),
         ("PUT", "/_plugins/_alerting/monitors"),
     ] {
         let reply = send(&r, USER, m, t, Some("{}"));
