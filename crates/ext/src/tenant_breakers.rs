@@ -45,13 +45,9 @@ impl TenantBreakers {
             {
                 self.table.remove(&oldest);
             }
-            let seed = self.seed
-                ^ tenant.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-                    (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-                });
             self.table.insert(
                 tenant.to_owned(), // ALLOC: one tenant id, bounded by MAX_TENANTS entries.
-                (Breaker::new(self.config, seed), tick),
+                (Breaker::new(self.config, self.seed), tick),
             );
         }
         match self.table.get_mut(tenant) {

@@ -470,3 +470,9 @@ fn a_tenant_probe_refused_by_the_plugins_breaker_is_released() {
     assert_eq!(g.state(), BreakerState::Closed);
     assert_eq!(g.tenant_state("a"), BreakerState::Closed);
 }
+
+// Only a loaded library is metered; any other plugin answers no metering.
+#[test]
+fn a_plugin_that_is_not_a_library_has_no_metering() {
+    assert_eq!(scripted().metering(), None);
+}

@@ -333,18 +333,14 @@ impl NativeInstance for LoadedLibrary {
             .position(|p| p == point)
             .and_then(|i| u32::try_from(i).ok())
             .ok_or_else(|| CallError::from_status(Status::Unsupported, b""))?;
-        if self.stuck_calls() > 0 {
-            return Err(CallError::unavailable(
-                "the plugin is stuck: a call outlived its deadline",
-            ));
-        }
         let cap = max_out.min(MAX_IO_BYTES as usize);
         let _one = self
             .gate
             .as_ref()
             .map(|g| g.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        // A serial call that waited on the gate while the call holding it
-        // went stuck must not enter: the stuck call's thread still runs.
+        // Checked after the gate, so a serial call that waited on it while
+        // the call holding it went stuck does not enter either: the stuck
+        // call's thread still runs.
         if self.stuck_calls() > 0 {
             return Err(CallError::unavailable(
                 "the plugin is stuck: a call outlived its deadline",
