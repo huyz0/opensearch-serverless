@@ -515,5 +515,6 @@ src/boot/config/plugins/ad.rs	new		the anomaly detection checkpoint interval, sk
 src/alerting_route/execute_docs.rs	new		a document-level monitor run: walk each shard above a sequence-number checkpoint, match stored queries, write findings
 src/ip2geo/store.rs	new		the ip2geo tables as objects: chunked records, family indexes and a version register
 src/alerting_route/findings.rs	new		the findings search over what document monitors wrote
+src/ip2geo/source.rs	new		the manifest and the verified download of a datasource file through the outbound client
 src/ad_route/tasks_route.rs	new		POST|GET /detectors/tasks/_search: a search of the task index through the node search, empty when nothing wrote it (steps 52 to 55 of ad-results.json; step 56 needs the reader to parse the query against an existing index)
 src/alerting_route/bucket_path.rs	new		the value a bucket trigger buckets_path names in a bucket, and its gap_policy
