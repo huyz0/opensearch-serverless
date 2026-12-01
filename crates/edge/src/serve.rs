@@ -71,14 +71,22 @@ async fn connection(
     let _ = socket.set_nodelay(true);
     let handshake = shared.config.handshake_timeout;
     let Some(acceptor) = tls else {
-        h2_connection(socket, kind, alt_svc, shared).await;
+        h2_connection(socket, kind, alt_svc, shared, None).await;
         return;
     };
     let Ok(Ok(secured)) = timeout(handshake, acceptor.accept(socket)).await else {
         return;
     };
+    // The name the verified client certificate carries, read once for the connection.
+    let subject: Option<Arc<str>> = secured
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(<[_]>::first)
+        .and_then(|leaf| crate::subject::name_of(leaf.as_ref(), &shared.config.subject_attribute))
+        .map(Arc::from);
     if secured.get_ref().1.alpn_protocol() == Some(b"h2".as_slice()) {
-        h2_connection(secured, kind, alt_svc, shared).await;
+        h2_connection(secured, kind, alt_svc, shared, subject).await;
     } else if kind == Kind::Http {
         passthrough(secured, shared).await;
     }
@@ -113,6 +121,7 @@ async fn h2_connection<IO: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     kind: Kind,
     alt_svc: Option<HeaderValue>,
     shared: Arc<Shared>,
+    subject: Option<Arc<str>>,
 ) {
     let window = u32::try_from(shared.config.stream_buffer).unwrap_or(u32::MAX);
     let streams = u32::try_from(STREAMS_PER_CONNECTION).unwrap_or(16);
@@ -143,10 +152,11 @@ async fn h2_connection<IO: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         let guard = Active(Arc::clone(&active));
         let shared = Arc::clone(&shared);
         let alt_svc = alt_svc.clone();
+        let subject = subject.clone();
         tokio::spawn(async move {
             let _guard = guard;
             match kind {
-                Kind::Http => stream::serve(request, respond, alt_svc, shared).await,
+                Kind::Http => stream::serve(request, respond, alt_svc, shared, subject).await,
                 Kind::Grpc => grpc::serve(request, respond, shared).await,
             }
         });

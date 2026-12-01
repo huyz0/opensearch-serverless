@@ -36,6 +36,7 @@ mod router;
 mod server;
 mod shared;
 mod timed;
+mod trusted;
 
 pub use admission::{Decision, Permit, QueueEvent, SearchAdmission};
 pub use authorizer::{Authorization, Authorizer};
@@ -53,3 +54,4 @@ pub use request::Request;
 pub use response::{BodyWriter, JSON, Length, Response};
 pub use router::{Handler, MAX_SEGMENTS, RouteError, Router};
 pub use server::{Server, StartError};
+pub use trusted::{SECRET_HEADER, SUBJECT_HEADER, TrustedSecret};

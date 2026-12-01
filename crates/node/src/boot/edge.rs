@@ -38,6 +38,17 @@ impl super::Node {
 }
 
 impl super::Node {
+    /// The address the TLS listener bound, when the `edge` feature is built and one is set.
+    #[must_use]
+    pub fn tls_addr(&self) -> Option<SocketAddr> {
+        #[cfg(feature = "edge")]
+        return self.edge.edge.as_ref().and_then(oss_edge::Edge::tls_addr);
+        #[cfg(not(feature = "edge"))]
+        None
+    }
+}
+
+impl super::Node {
     /// The address the clear-text HTTP/2 listener bound, when the `edge` feature is built and one is set.
     #[must_use]
     pub fn h2c_addr(&self) -> Option<SocketAddr> {
@@ -73,6 +84,7 @@ pub(super) fn start(
     config: &NodeConfig,
     running: &Running,
     budget: &MemoryBudget,
+    secret: Option<&str>,
 ) -> Result<Front, BootError> {
     use std::time::Duration;
     let s = &config.edge;
@@ -91,6 +103,9 @@ pub(super) fn start(
         .min(usize::try_from(config.rest_config().max_content_length).unwrap_or(usize::MAX));
     edge.cert.clone_from(&s.cert);
     edge.key.clone_from(&s.key);
+    edge.client_ca.clone_from(&s.client_ca);
+    edge.subject_attribute.clone_from(&s.subject_attribute);
+    edge.trusted_secret = secret.map(oss_edge::Secret::new);
     if let Some(n) = s.max_streams {
         edge.max_streams = n;
     }
@@ -111,6 +126,7 @@ pub(super) fn start(
     config: &NodeConfig,
     _running: &Running,
     _budget: &MemoryBudget,
+    _secret: Option<&str>,
 ) -> Result<Front, BootError> {
     let _ = upstream_of;
     if config.edge.enabled() {
@@ -119,7 +135,22 @@ pub(super) fn start(
                 .into(),
         ));
     }
+    if config.edge.client_ca.is_some() {
+        return Err(BootError::Config(
+            "OSS_EDGE_TLS_CLIENT_CA is set, and this build has no `edge` feature".into(),
+        ));
+    }
     Ok(Front {})
+}
+
+/// A fresh per-process secret for the server and the front to share: 32 random bytes, in hex.
+pub(super) fn fresh_secret() -> Result<String, BootError> {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut bytes = [0u8; 32];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| BootError::Config("no random bytes for the edge secret".into()))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(test)]

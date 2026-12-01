@@ -6,9 +6,8 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use crate::security_setting::Category;
 use oss_coordinator::security::{admissible, basic};
-use oss_rest::{Admission, Denial, Guard, Identity, Verdict};
+use oss_rest::Identity;
 
 use crate::security_jwt::Jwt;
 use crate::security_state::{Clock, SecurityState};
@@ -27,7 +26,7 @@ const MAX_TRACKED: usize = 4096;
 /// treated as a wrong password without being run.
 const MAX_COST: u32 = 15;
 
-const TEXT: &str = "text/plain; charset=UTF-8";
+pub use crate::security_guard::{AuthGuard, trust};
 
 /// Why a request is not admitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -382,85 +381,6 @@ impl Authenticator {
     pub fn admit(&self, header: Option<&str>) -> Result<Arc<str>, Refusal> {
         let (user, password) = header.and_then(basic).ok_or(Refusal::Unauthorized)?;
         self.authenticate(&user, &password)
-    }
-}
-
-/// The guard that puts an [`Authenticator`] in front of every route, and the
-/// audit log that records its refusals and, when enabled, its admissions.
-pub struct AuthGuard(
-    pub Arc<Authenticator>,
-    pub Option<Arc<crate::security_audit::Audit>>,
-);
-
-impl AuthGuard {
-    fn audit(
-        &self,
-        req: &Admission<'_>,
-        category: Category,
-        identity: Option<&Identity>,
-        status: Option<u16>,
-    ) {
-        let Some(audit) = self.1.as_ref().filter(|a| a.enabled(category)) else {
-            return;
-        };
-        // A refused login names the user it tried, never the password.
-        let tried = req
-            .authorization()
-            .and_then(basic)
-            .map(|(user, _password)| user);
-        let user = identity.map(Identity::name).or(tried.as_deref());
-        audit.record(&crate::security_audit::Event {
-            category,
-            user,
-            roles: identity.and_then(Identity::token_roles),
-            method: req.method().map_or("?", |m| m.as_str()),
-            path: req.path(),
-            pattern: None,
-            status,
-        });
-    }
-}
-
-impl Guard for AuthGuard {
-    fn admit(&self, req: &Admission<'_>) -> Verdict {
-        match self.0.admit_identity(req.authorization()) {
-            Ok(identity) => {
-                self.audit(req, Category::Authenticated, Some(&identity), None);
-                Verdict::Allow(Some(identity))
-            }
-            Err(refusal) => {
-                let denial = refused(&self.0, refusal);
-                self.audit(req, Category::FailedLogin, None, Some(denial.status));
-                Verdict::Deny(denial)
-            }
-        }
-    }
-}
-
-fn refused(auth: &Authenticator, refusal: Refusal) -> Denial {
-    match refusal {
-        Refusal::Unauthorized => Denial {
-            status: 401,
-            content_type: TEXT,
-            body: "Unauthorized".to_owned(),
-            challenge: Some(if auth.has_jwt() {
-                "Basic realm=\"OpenSearch Security\", Bearer"
-            } else {
-                "Basic realm=\"OpenSearch Security\""
-            }),
-        },
-        Refusal::Throttled => Denial {
-            status: 429,
-            content_type: TEXT,
-            body: "Too many authentication attempts".to_owned(),
-            challenge: None,
-        },
-        Refusal::Unavailable => Denial {
-            status: 503,
-            content_type: TEXT,
-            body: "The security configuration is unavailable".to_owned(),
-            challenge: None,
-        },
     }
 }
 

@@ -23,3 +23,6 @@ src/grpc/query.rs	new		gRPC front; Java serves gRPC through its own Netty transp
 src/grpc/streaming.rs	new		gRPC front; Java serves gRPC through its own Netty transport
 src/quic.rs	new		HTTP/3 front; Java serves HTTP/3 through its own Netty QUIC transport
 src/h3stream.rs	new		HTTP/3 front; Java serves HTTP/3 through its own Netty QUIC transport
+src/subject.rs	new		the name a verified client certificate carries
+src/subject/tests.rs	new		tests of the certificate name
+tests/client_cert.rs	new		tests of client certificates through the edge

@@ -45,6 +45,8 @@ pub struct Event<'a> {
     pub pattern: Option<&'a str>,
     /// The refusal's status, when the request was refused.
     pub status: Option<u16>,
+    /// How the caller was authenticated, when the event says it (`certificate`).
+    pub source: Option<&'a str>,
 }
 
 fn cut(text: &str) -> &str {
@@ -182,6 +184,10 @@ impl Audit {
         if let Some(pattern) = event.pattern {
             line.push_str(",\"audit_request_route\":");
             quoted(&mut line, pattern);
+        }
+        if let Some(source) = event.source {
+            line.push_str(",\"audit_request_auth_source\":");
+            quoted(&mut line, source);
         }
         if let Some(status) = event.status {
             line.push_str(",\"audit_request_status\":");

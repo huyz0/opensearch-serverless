@@ -25,6 +25,28 @@ pub const H3_ENDPOINT_BYTES: usize = 4 << 20;
 /// body made from it, and the answer.
 const GRPC_CALL_FACTOR: usize = 4;
 
+/// A secret shared with the server. It has no `Debug` output of its value.
+#[derive(Clone)]
+pub struct Secret(std::sync::Arc<str>);
+
+impl Secret {
+    /// A secret of `value`.
+    #[must_use]
+    pub fn new(value: &str) -> Self {
+        Self(value.into())
+    }
+
+    pub(crate) fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}
+
 /// What the front serves and how much of it.
 #[derive(Debug, Clone)]
 pub struct EdgeConfig {
@@ -42,6 +64,12 @@ pub struct EdgeConfig {
     pub cert: Option<PathBuf>,
     /// PEM private key, required with `tls`.
     pub key: Option<PathBuf>,
+    /// PEM CA certificates a client certificate is verified against on the `tls` and TLS `grpc` listeners; none asks for none.
+    pub client_ca: Option<PathBuf>,
+    /// The subject attribute (`CN`, `O`, `OU`, `C`, `L` or `ST`) a verified certificate's name is read from.
+    pub subject_attribute: String,
+    /// The per-process secret the server needs to accept the name; required with `client_ca`.
+    pub trusted_secret: Option<Secret>,
     /// The node's own HTTP/1.1 listener every stream is bridged to.
     pub upstream: SocketAddr,
     /// The HTTP/1.1 server's worker count; `max_streams` is held under a quarter of it.
@@ -80,6 +108,10 @@ impl EdgeConfig {
             grpc_max_message: DEFAULT_GRPC_MESSAGE,
             cert: None,
             key: None,
+            client_ca: None,
+            // ALLOC: a default attribute name, once at start.
+            subject_attribute: "CN".to_owned(),
+            trusted_secret: None,
             upstream,
             workers,
             max_streams: (workers / 4).max(1),
@@ -168,6 +200,22 @@ impl EdgeConfig {
         }
         if self.h3.is_some() && (self.cert.is_none() || self.key.is_none()) {
             return Err("the edge h3 listener needs both a certificate and a key".into());
+        }
+        if self.client_ca.is_some() {
+            if self.tls.is_none() && self.grpc.is_none() {
+                return Err("edge client_ca needs a tls or grpc listener".into());
+            }
+            if self.trusted_secret.is_none() {
+                return Err("edge client_ca needs the trusted secret the server shares".into());
+            }
+            if !self.upstream.ip().is_loopback() {
+                return Err(
+                    "edge client_ca needs a loopback upstream: the secret crosses it".into(),
+                );
+            }
+            if !crate::subject::known(&self.subject_attribute) {
+                return Err("edge subject_attribute is one of CN, O, OU, C, L, ST".into());
+            }
         }
         Ok(())
     }

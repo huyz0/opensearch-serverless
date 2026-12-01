@@ -316,6 +316,7 @@ impl RouteAuthorizer {
             path: req.path(),
             pattern: Some(req.pattern()),
             status: denial.map(|d| d.status),
+            source: None,
         });
     }
 }

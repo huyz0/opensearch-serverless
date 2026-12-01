@@ -35,6 +35,40 @@ pub(crate) struct Head {
     max_headers: usize,
 }
 
+impl Head {
+    /// Removes the subject and secret headers from the head, so nothing
+    /// that reads headers sees them, and returns the subject's value when
+    /// `secret` is set, each header appeared once, and the secret matches.
+    pub(crate) fn take_trusted(
+        &mut self,
+        buf: &[u8],
+        secret: Option<&crate::trusted::TrustedSecret>,
+    ) -> Option<Range<usize>> {
+        let named =
+            |r: &Range<usize>, name: &str| buf[r.clone()].eq_ignore_ascii_case(name.as_bytes());
+        let mut subject = (0usize, None);
+        let mut given = (0usize, None);
+        for (n, v) in &self.headers {
+            if named(n, crate::trusted::SUBJECT_HEADER) {
+                subject = (subject.0.saturating_add(1), Some(v.clone()));
+            } else if named(n, crate::trusted::SECRET_HEADER) {
+                given = (given.0.saturating_add(1), Some(v.clone()));
+            }
+        }
+        if subject.0 == 0 && given.0 == 0 {
+            return None;
+        }
+        self.headers.retain(|(n, _)| {
+            !named(n, crate::trusted::SUBJECT_HEADER) && !named(n, crate::trusted::SECRET_HEADER)
+        });
+        let (secret, (1, Some(s)), (1, Some(g))) = (secret?, subject, given) else {
+            return None;
+        };
+        let text = std::str::from_utf8(&buf[g]).ok()?;
+        (secret.matches(text) && std::str::from_utf8(&buf[s.clone()]).is_ok()).then_some(s)
+    }
+}
+
 /// The head's limits.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HeadLimits {
@@ -392,6 +426,66 @@ mod tests {
             let e = Head::new(4).parse(raw, end).expect_err("malformed");
             assert_eq!(e.status(), 400, "{raw:?}");
             assert!(e.closes_connection());
+        }
+    }
+
+    fn trusted(raw: &[u8], secret: Option<&str>) -> (Head, Option<String>) {
+        let wide = HeadLimits {
+            max_initial_line: 64,
+            max_header_bytes: 512,
+        };
+        let Ok(Scan::Complete(end)) = scan(raw, &wide) else {
+            panic!("complete head");
+        };
+        let mut h = Head::new(8);
+        h.parse(raw, end).expect("parses");
+        let secret = secret.map(crate::trusted::TrustedSecret::new);
+        let got = h
+            .take_trusted(raw, secret.as_ref())
+            .map(|r| String::from_utf8(raw[r].to_vec()).unwrap());
+        (h, got)
+    }
+
+    // docs/specs/security-complete AC-51
+    #[test]
+    fn the_subject_needs_one_of_each_header_and_the_secret() {
+        let ok = b"GET / HTTP/1.1\r\nX-Oss-Client-Dn: alice\r\nx-oss-client-secret: s3\r\nHost: a\r\n\r\n";
+        let (h, got) = trusted(ok, Some("s3"));
+        assert_eq!(got.as_deref(), Some("alice"));
+        assert_eq!(h.header_count(), 1, "both headers are gone");
+        assert!(h.header(ok, "x-oss-client-dn").is_none());
+        assert!(h.header(ok, "x-oss-client-secret").is_none());
+        // Wrong secret, no secret configured, a missing half: no subject, headers gone.
+        for (raw, secret) in [
+            (&ok[..], Some("other")),
+            (&ok[..], Some("s3x")),
+            (&ok[..], None),
+            (
+                &b"GET / HTTP/1.1\r\nx-oss-client-dn: alice\r\nHost: a\r\n\r\n"[..],
+                Some("s3"),
+            ),
+            (
+                &b"GET / HTTP/1.1\r\nx-oss-client-secret: s3\r\nHost: a\r\n\r\n"[..],
+                Some("s3"),
+            ),
+        ] {
+            let (h, got) = trusted(raw, secret);
+            assert_eq!(got, None, "{}", String::from_utf8_lossy(raw));
+            assert_eq!(h.header_count(), 1);
+        }
+    }
+
+    // docs/specs/security-complete AC-51
+    #[test]
+    fn duplicate_subject_or_secret_headers_give_no_subject() {
+        for raw in [
+            &b"GET / HTTP/1.1\r\nx-oss-client-dn: bob\r\nx-oss-client-dn: alice\r\nx-oss-client-secret: s3\r\nHost: a\r\n\r\n"[..],
+            &b"GET / HTTP/1.1\r\nx-oss-client-dn: alice\r\nx-oss-client-secret: x\r\nx-oss-client-secret: s3\r\nHost: a\r\n\r\n"[..],
+            &b"GET / HTTP/1.1\r\nx-oss-client-secret: s3\r\nx-oss-client-dn: alice\r\nX-OSS-CLIENT-DN: bob\r\nHost: a\r\n\r\n"[..],
+        ] {
+            let (h, got) = trusted(raw, Some("s3"));
+            assert_eq!(got, None, "{}", String::from_utf8_lossy(raw));
+            assert_eq!(h.header_count(), 1, "every copy is removed");
         }
     }
 }

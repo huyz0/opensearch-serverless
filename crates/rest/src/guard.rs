@@ -12,6 +12,7 @@ pub struct Admission<'a> {
     pub(crate) method: Option<Method>,
     pub(crate) path: &'a str,
     pub(crate) authorization: Option<&'a str>,
+    pub(crate) subject: Option<&'a str>,
 }
 
 impl<'a> Admission<'a> {
@@ -23,6 +24,11 @@ impl<'a> Admission<'a> {
     /// The raw path, without the query.
     pub fn path(&self) -> &'a str {
         self.path
+    }
+
+    /// The verified client-certificate subject a trusted front vouched for.
+    pub fn subject(&self) -> Option<&'a str> {
+        self.subject
     }
 
     /// The `Authorization` header, if any.

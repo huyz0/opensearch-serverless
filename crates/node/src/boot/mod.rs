@@ -318,6 +318,14 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         address_bytes(&config.node_id),
     );
     config::apply::apply(config, &mut node_config);
+    // The secret the front and the server share when client certificates are verified.
+    let edge_secret = config
+        .edge
+        .client_ca
+        .is_some()
+        .then(edge::fresh_secret)
+        .transpose()?;
+    node_config.trusted_secret.clone_from(&edge_secret);
     support::apply_janitor_and_hibernation(&mut node_config, config);
     let health = Arc::new(StoreHealth::new(
         Arc::clone(&membership),
@@ -394,7 +402,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let running = assembled
         .start(listener, config.rest_config(), &budget)
         .map_err(BootError::Assemble)?;
-    let edge = edge::start(config, &running, &budget)?;
+    let edge = edge::start(config, &running, &budget, edge_secret.as_deref())?;
     // Dead nodes naming log epochs come from each renewal's refresh; a thread of its own collects them.
     let mailbox = Arc::new(DeadMailbox::default());
     let posting = Arc::clone(&mailbox);

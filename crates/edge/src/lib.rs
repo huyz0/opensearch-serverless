@@ -12,6 +12,7 @@ mod h3stream;
 mod quic;
 mod serve;
 mod stream;
+mod subject;
 mod tls;
 mod translate;
 mod upstream;
@@ -27,7 +28,7 @@ use tokio::sync::{Semaphore, watch};
 
 pub use config::{
     DEFAULT_GRPC_MESSAGE, DEFAULT_H3_OVERHEAD, EdgeConfig, H3_ENDPOINT_BYTES, MIN_STREAM_BUFFER,
-    STREAMS_PER_CONNECTION,
+    STREAMS_PER_CONNECTION, Secret,
 };
 /// The query types the gRPC front maps, for the node's own tests.
 #[doc(hidden)]
@@ -77,9 +78,9 @@ impl Edge {
     pub fn start(config: EdgeConfig, budget: &MemoryBudget) -> Result<Self, EdgeError> {
         config.validate().map_err(EdgeError::Config)?;
         let acceptor = match (&config.cert, &config.key) {
-            (Some(cert), Some(key)) if config.tls.is_some() || config.grpc.is_some() => {
-                Some(tls::acceptor(cert, key).map_err(EdgeError::Tls)?)
-            }
+            (Some(cert), Some(key)) if config.tls.is_some() || config.grpc.is_some() => Some(
+                tls::acceptor(cert, key, config.client_ca.as_deref()).map_err(EdgeError::Tls)?,
+            ),
             _ => None,
         };
         let quic_crypto = match (&config.cert, &config.key, config.h3) {
