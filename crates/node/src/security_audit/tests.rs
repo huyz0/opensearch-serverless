@@ -22,6 +22,7 @@ fn event<'a>(category: Category) -> Event<'a> {
         path: "/x",
         pattern: Some("/x"),
         status: Some(403),
+        source: None,
     }
 }
 

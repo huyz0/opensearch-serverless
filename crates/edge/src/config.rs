@@ -109,6 +109,7 @@ impl EdgeConfig {
             cert: None,
             key: None,
             client_ca: None,
+            // ALLOC: a default attribute name, once at start.
             subject_attribute: "CN".to_owned(),
             trusted_secret: None,
             upstream,

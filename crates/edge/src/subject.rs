@@ -43,6 +43,7 @@ pub(crate) fn name_of(der: &[u8], attribute: &str) -> Option<String> {
                 if found.is_some() {
                     return None;
                 }
+                // ALLOC: one name per connection, at most the certificate's subject value.
                 found = Some(atv.as_str().ok()?.to_owned());
             }
         }

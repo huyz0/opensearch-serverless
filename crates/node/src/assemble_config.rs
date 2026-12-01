@@ -78,6 +78,8 @@ pub struct Config {
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
     /// The LDAP domain, when configured.
     pub security_ldap: Option<crate::security_ldap::LdapSettings>,
+    /// The secret a front presents with a verified client-certificate name; none without a front that verifies certificates.
+    pub trusted_secret: Option<String>,
     /// The audit log.
     pub security_audit: crate::security_setting::AuditSettings,
     /// How long a snapshot of the security configuration is used.
@@ -220,6 +222,7 @@ impl Config {
             security_admin: None,
             security_jwt: None,
             security_ldap: None,
+            trusted_secret: None,
             security_audit: crate::security_setting::AuditSettings::default(),
             security_refresh_millis: 10_000,
             security_bcrypt_cost: crate::security_route::DEFAULT_COST,

@@ -9,6 +9,7 @@ fn cert(subject: &[(DnType, &str)]) -> Vec<u8> {
     }
     params.distinguished_name = dn;
     let key = KeyPair::generate().unwrap();
+    // ALLOC: a test certificate.
     params.self_signed(&key).unwrap().der().to_vec()
 }
 
@@ -31,6 +32,7 @@ fn the_one_attribute_is_the_name() {
 fn an_unacceptable_subject_sends_no_name() {
     let two = cert(&[
         (DnType::CommonName, "a"),
+        // ALLOC: a test attribute type.
         (DnType::CustomDnType(vec![2, 5, 4, 3]), "b"),
     ]);
     assert_eq!(name_of(&two, "CN"), None, "two CNs");

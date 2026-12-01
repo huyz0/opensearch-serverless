@@ -1,6 +1,6 @@
 # 0099: a verified client certificate reaches the server in a header only the edge can set
 
-**Status:** Proposed (needs an independent review before it is accepted)
+**Status:** Accepted after independent review, 2026-12-01 (the review's blocking findings are folded in above)
 
 ## Context
 
@@ -12,7 +12,7 @@ The node generates a random 32-byte secret at start and gives it to the edge and
 
 The server, in `conn.rs::handle` after the head is parsed and before the guard, the router or `plan()`, takes both headers out of the head on every request (parked and replayed ones too): the subject is kept only when each header appears once and the secret matches by constant-time compare over equal-length hashes. The headers are never visible to a handler or the plugin proxy, and the secret never enters `Admission`, which derives `Debug`. With no secret configured (no edge) the headers are always dropped.
 
-A subject becomes the identity `cert:<value>` with no backend roles; role mappings reference that name, so it cannot collide with a stored, administrator, directory or token name by construction, and the byte-exact name is matched with no normalisation. A certificate wins over an `Authorization` header on the same request (it cannot be downgraded); the audit line names the source and carries the name escaped as every audit field is.
+A subject becomes the identity `cert:<value>` holding the one backend role `cert:<value>` (token identities take roles only from their backend roles, ADR 0091); role mappings reference that backend role, and the name cannot collide with a stored, administrator or directory name by construction. A JWT whose roles claim names the same string gets the same role, which is the issuer's to grant. The byte-exact name is matched with no normalisation. A certificate wins over an `Authorization` header on the same request (it cannot be downgraded); the audit line names the source and carries the name escaped as every audit field is.
 
 ## Alternatives rejected
 

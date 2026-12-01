@@ -552,3 +552,5 @@ src/ml_route/mcp.rs	new		MCP sessions over the outbound client and the connector
 src/ml_route/algorithms.rs	new		the _train, _train_predict and _execute routes (MlRestHandlers)
 src/ip2geo/request.rs	new		one request's ip2geo lookups: tables opened once, buckets read once, bounded
 tests/ip2geo_request.rs	new		tests of the request lookups and their bounds
+tests/server/boot_security_cert.rs	new		tests of client-certificate authentication on a booted node
+src/security_guard.rs	new		the guard in front of every route: certificate, token or basic identity, audited

@@ -25,6 +25,10 @@ pub struct EdgeSettings {
     pub cert: Option<PathBuf>,
     /// `OSS_EDGE_TLS_KEY`: the PEM private key.
     pub key: Option<PathBuf>,
+    /// `OSS_EDGE_TLS_CLIENT_CA`: PEM CA certificates a client certificate must chain to; none asks for none.
+    pub client_ca: Option<PathBuf>,
+    /// `OSS_SECURITY_CLIENTCERT_USERNAME_ATTRIBUTE`: the subject attribute a verified certificate's name is read from (`CN`).
+    pub subject_attribute: String,
     /// `OSS_EDGE_MAX_STREAMS`; unset is a quarter of the HTTP workers.
     pub max_streams: Option<usize>,
     /// `OSS_EDGE_MAX_CONNECTIONS`.
@@ -77,6 +81,10 @@ pub(in crate::boot) fn read(
         grpc_max_message: count(bounded("OSS_EDGE_GRPC_MAX_MESSAGE", "1048576", 1, 1 << 30)?),
         cert: path("OSS_EDGE_TLS_CERT"),
         key: path("OSS_EDGE_TLS_KEY"),
+        client_ca: path("OSS_EDGE_TLS_CLIENT_CA"),
+        subject_attribute: get("OSS_SECURITY_CLIENTCERT_USERNAME_ATTRIBUTE")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "CN".to_owned()),
         max_streams,
         max_connections: count(bounded("OSS_EDGE_MAX_CONNECTIONS", "256", 1, 1_000_000)?),
         handshake_millis: bounded("OSS_EDGE_HANDSHAKE_TIMEOUT_MS", "10000", 1, 600_000)?,
