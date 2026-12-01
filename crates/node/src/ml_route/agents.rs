@@ -46,7 +46,7 @@ fn not_found(reason: String) -> RestError {
 }
 
 impl MlService {
-    fn agent_id(req: &Request<'_>) -> Result<String, RestError> {
+    pub(super) fn agent_id(req: &Request<'_>) -> Result<String, RestError> {
         req.path_param("agent_id")
             .map(std::borrow::Cow::into_owned)
             .ok_or_else(|| bad("an agent id is required"))

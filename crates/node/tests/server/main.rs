@@ -118,6 +118,7 @@ mod ltr_routes;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod ml_agent_run;
 mod ml_agents;
 mod ml_connectors;
 mod ml_local;

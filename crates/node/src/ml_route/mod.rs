@@ -8,8 +8,11 @@
 //! marker's read, the content's write and the marker's swap (1 GET and 3 PUTs);
 //! a read the marker's read and the content's; nothing lists.
 
+mod agent_run;
+mod agent_tools;
 mod agents;
 mod artifacts;
+mod builders;
 mod claims;
 mod connectors;
 mod local;
@@ -36,6 +39,7 @@ use oss_rest::{JSON, Request, Response, RestError};
 use serde_json::{Map, Value, json};
 
 use crate::route_util::{read_body, refuse};
+pub use agent_run::AgentLimits;
 pub use local::{Local, Torch};
 pub use outbound::{Limits, Outbound, Policy};
 pub(crate) use routes::mount;
@@ -68,6 +72,8 @@ pub struct MlService {
     cache_ttl: std::time::Duration,
     outbound: outbound::Outbound,
     local: Option<local::Local>,
+    search: Option<Arc<dyn crate::ad_route::WindowSearch>>,
+    agent_limits: agent_run::AgentLimits,
 }
 
 fn bad(reason: impl Into<String>) -> RestError {
@@ -192,63 +198,14 @@ impl MlService {
             stats: stats::Stats::default(),
             cache_ttl: predict::CACHE_TTL,
             local: None,
+            search: None,
+            agent_limits: agent_run::AgentLimits::default(),
             outbound: outbound::Outbound::new(
                 crate::notifications_route::system_lookup(),
                 outbound::Policy::from_env(),
                 outbound::Limits::default(),
             ),
         }
-    }
-
-    /// Lets this node deploy local models within `local`'s memory.
-    #[must_use]
-    pub fn with_local(mut self, local: local::Local) -> Self {
-        self.local = Some(local);
-        self
-    }
-
-    /// Replaces the client connectors call through.
-    #[must_use]
-    pub fn with_outbound(mut self, outbound: outbound::Outbound) -> Self {
-        self.outbound = outbound;
-        self
-    }
-
-    /// How long an opened connector is kept between predicts.
-    #[must_use]
-    pub fn with_cache_ttl(mut self, ttl: std::time::Duration) -> Self {
-        self.cache_ttl = ttl;
-        self
-    }
-
-    /// The id this node shows as a model's worker node.
-    #[must_use]
-    pub fn with_node_id(mut self, node_id: &str) -> Self {
-        // ALLOC: one copy of the node id, once.
-        node_id.clone_into(&mut self.node_id);
-        self
-    }
-
-    /// The endpoints a connector may name; with none set, none is trusted.
-    #[must_use]
-    pub fn with_trusted(mut self, trusted: oss_ml::connector::Trusted) -> Self {
-        self.trusted = trusted;
-        self
-    }
-
-    /// The URLs a local model may be fetched from; with none set, none is trusted.
-    #[must_use]
-    pub fn with_trusted_url(mut self, trusted: oss_ml::connector::Trusted) -> Self {
-        self.trusted_url = trusted;
-        self
-    }
-
-    /// As [`MlService::new`], with the age a claim must reach before a register may take
-    /// it over from a group that never came to be.
-    #[must_use]
-    pub fn with_stale_claim_millis(mut self, millis: u64) -> Self {
-        self.stale_millis = millis;
-        self
     }
 
     fn set(&self) -> Result<DocSet, RestError> {
