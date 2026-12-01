@@ -7,10 +7,9 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
-use oss_writer::bulk::{
-    Bulk, BulkBudget, Defaults, StreamConfig, stream, write_response, write_response_with,
-};
+use oss_writer::bulk::{Bulk, BulkBudget, Defaults, StreamConfig, stream, write_response};
 
+use crate::bulk_extra::BeforeItems;
 use crate::id_lanes::IdLanes;
 use crate::ingest_run::IngestPipelines;
 use crate::update_bulk::RoleUpdates;
@@ -225,7 +224,9 @@ impl BulkService {
         if skipped == 0 {
             write_response(&mut out, took, &items)?;
         } else {
-            write_response_with(&mut out, took, &items, &[("ip2geo_skipped", skipped)])?;
+            let mut extra = BeforeItems::new(&mut out, &[("ip2geo_skipped", skipped)]);
+            write_response(&mut extra, took, &items)?;
+            extra.flush()?;
         }
         out.flush()?;
         out.finish()

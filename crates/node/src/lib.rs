@@ -31,8 +31,9 @@ pub mod async_search_setting;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod boot;
 #[cfg(feature = "writer")]
-pub mod bulk_handler;
+mod bulk_extra;
 #[cfg(feature = "writer")]
+pub mod bulk_handler;
 pub mod bulk_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod bulk_sink;
