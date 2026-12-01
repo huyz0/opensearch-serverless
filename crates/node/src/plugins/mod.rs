@@ -19,6 +19,7 @@ mod jobs_tests;
 #[cfg(feature = "plugins-native")]
 mod native_load;
 mod policy;
+mod policy_grpc;
 mod registry;
 mod routes;
 #[cfg(all(feature = "reader", feature = "writer"))]
