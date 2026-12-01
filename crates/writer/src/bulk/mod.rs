@@ -11,6 +11,7 @@ mod ingest;
 mod reader;
 mod response;
 mod run;
+mod target;
 mod update;
 mod validate;
 
@@ -26,7 +27,8 @@ pub use ids::IdGenerator;
 pub use ingest::{Ingest, IngestError};
 pub use reader::{BodyReader, Op};
 pub use response::{Item, ItemResult, doc_status, item_result, write as write_response, write_doc};
-pub use run::{Bulk, IndexInfo, Owner, Planned, Target};
+pub use run::{Bulk, IndexInfo};
+pub use target::{GroupJob, Owner, Planned, Target};
 pub use update::{Resolved, UpdateFailure, Updates};
 pub use validate::MAX_ID_BYTES;
 

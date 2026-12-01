@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::sigv4::{Scope, hmac};
 
 /// The last scope's signing key, shared by every clone of the credentials.
+/// It is keyed by scope alone, which is sound because it lives inside the
+/// one `Credentials` whose secret never changes: a rotated secret is a new
+/// `Credentials` with an empty cache.
 #[derive(Clone, Default)]
 pub(super) struct SigningCache(Arc<Mutex<Option<Held>>>);
 
