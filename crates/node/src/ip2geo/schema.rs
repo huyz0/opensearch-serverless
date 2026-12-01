@@ -27,6 +27,29 @@ impl Schema {
         &self.columns
     }
 
+    /// The room each field has, in bytes.
+    pub fn widths(&self) -> &[usize] {
+        &self.widths
+    }
+
+    /// A schema with the room `widths` gives each of `columns`, as one that
+    /// was stored.
+    ///
+    /// # Errors
+    ///
+    /// A different number of widths and columns, a width over 255 bytes or a
+    /// payload over 4,096 bytes.
+    pub fn from_parts(columns: Vec<String>, widths: Vec<usize>) -> Result<Self, TableError> {
+        let schema = Self { columns, widths };
+        if schema.columns.len() != schema.widths.len()
+            || schema.widths.iter().any(|w| *w > MAX_VALUE_BYTES)
+            || schema.payload_len() > MAX_PAYLOAD_BYTES
+        {
+            return Err(TableError::Corrupt("a stored schema is not valid".into()));
+        }
+        Ok(schema)
+    }
+
     /// Makes room for `values`, one a column.
     ///
     /// # Errors

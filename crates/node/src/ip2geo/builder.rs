@@ -3,9 +3,6 @@
 use super::index::Index;
 use super::{BUCKETS, Layout, TableError};
 
-/// Records are handed to the sink once this many bytes are held.
-const CHUNK: usize = 1 << 20;
-
 /// Builds one table. Memory held is one chunk of records and the 64 Ki
 /// bucket counts, whatever the number of ranges.
 pub struct TableBuilder {
@@ -25,7 +22,7 @@ impl TableBuilder {
             starts: vec![0; BUCKETS],
             count: 0,
             last_end: None,
-            // ALLOC: one chunk of records, at most CHUNK plus one record.
+            // ALLOC: one chunk of records, at most `chunk_bytes`.
             chunk: Vec::new(),
         }
     }
@@ -80,7 +77,7 @@ impl TableBuilder {
         }
         self.chunk.extend_from_slice(payload);
         self.last_end = Some(end);
-        if self.chunk.len() >= CHUNK {
+        if self.chunk.len() >= self.layout.chunk_bytes() {
             sink(&self.chunk);
             self.chunk.clear();
         }
