@@ -57,8 +57,7 @@ pub struct NodeConfig {
     pub lease_ttl_millis: i64,
     /// How often the node reads the fleet's leases again; unset, as often as a lease is renewed (a third of its lifetime).
     pub lease_refresh_millis: Option<u64>,
-    /// How long a writer trusts an index it read before confirming it by
-    /// the change stripes; zero reads the descriptor on every lookup.
+    /// How long a writer trusts an index it read before confirming it by the change stripes; zero reads every lookup.
     pub index_confirm_millis: u64,
     /// How often the janitor sweeps and the dead-log pass runs; also the first wait before a dead node's log is tried again.
     pub janitor_every_millis: u64,
@@ -134,6 +133,8 @@ pub struct NodeConfig {
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
     /// The LDAP domain (`OSS_SECURITY_LDAP_*`), when a URL is set.
     pub security_ldap: Option<crate::security_ldap::LdapSettings>,
+    /// The audit log (`OSS_SECURITY_AUDIT_*`).
+    pub security_audit: crate::security_setting::AuditSettings,
     /// `OSS_SECURITY_REFRESH_MS`: how long a snapshot of the security configuration is used.
     pub security_refresh_millis: u64,
     /// `serverless.knn.enabled`.
@@ -160,16 +161,13 @@ pub struct NodeConfig {
     /// on, each tenant's cost is judged against its budget and the level is
     /// reported at `GET /_serverless/usage`. Only `enforce` slows a tenant.
     pub tenant_levels: &'static str,
-    /// `OSS_TENANT_BUDGET_PER_MINUTE`: the cost units a minute a tenant may
-    /// use before its level rises (the large tier).
+    /// `OSS_TENANT_BUDGET_PER_MINUTE`: the cost units a minute a tenant may use before its level rises (large tier).
     pub tenant_budget_per_minute: u64,
     /// `OSS_TENANT_BUDGET_SMALL`: the small tier's budget.
     pub tenant_budget_small: u64,
     /// `OSS_TENANT_BUDGET_STANDARD`: the standard tier's budget.
     pub tenant_budget_standard: u64,
-    /// `OSS_TENANT_DEFAULT_TIER`: the tier of an index that sets none,
-    /// `small`, `standard`, `large` or empty for the mode's (large in
-    /// observe, standard in enforce).
+    /// `OSS_TENANT_DEFAULT_TIER`: the tier of an index that sets none: `small`, `standard`, `large` or empty for the mode's.
     pub tenant_default_tier: &'static str,
     /// `OSS_TENANT_TICK_MS`: how often tenant levels are stepped.
     pub tenant_tick_millis: u64,
@@ -461,6 +459,7 @@ impl NodeConfig {
             security_admin,
             security_jwt,
             security_ldap: crate::security_setting::read_ldap(&get)?,
+            security_audit: crate::security_setting::read_audit(&get)?,
             security_refresh_millis,
             knn,
             nested: flag("OSS_NESTED", "true")?,

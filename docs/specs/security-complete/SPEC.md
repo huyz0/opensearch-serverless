@@ -20,7 +20,7 @@ Each slice is one PR with its own acceptance criteria below (added when the slic
 | 7b | Client-certificate authentication (mTLS at the edge, the identity handed to the server over a channel a client cannot forge) | |
 | 8a | Document-level security on search and count; every other data route refused for dls roles (this change, spec and ADR 0095 first) | |
 | 8b | Field-level security by exclude list on search and count (this change, spec and ADR 0097 first); include lists and masked fields stay refused (8c) | |
-| 9 | Audit log (categories, sinks, bounded queue, no request on the request path) | |
+| 9 | Audit log: REST categories to a JSON-lines sink through a bounded queue, `GET /audit` (this change, spec and ADR 0098 first) | |
 | 10 | Dashboards multi-tenancy (tenant selection, `securitytenant` header) | |
 
 SAML is not planned: it needs a browser redirect flow only Dashboards drives. Raise it if wanted.
@@ -89,6 +89,14 @@ A role's `fls` that lists only `~field` entries hides those fields (and their su
 Several permissions that grant a read must agree: their exclude lists are identical (none counts as an empty list), else the read is refused; `dls` and `fls` on one permission compose. An `fls` with an include entry (no `~`), a mix of both, and `masked_fields` still grant nothing (8c).
 
 Cost: no store request; one pass over the recorded body, bounded by the body limit.
+
+## Slice 9: audit log
+
+The node records one JSON line per audited event: `FAILED_LOGIN` (a request that presented credentials the node refused, or none where a user is required), `AUTHENTICATED` (a request admitted), `MISSING_PRIVILEGES` (a route refused to an identity) and `GRANTED_PRIVILEGES` (a route allowed). Defaults follow stock: `FAILED_LOGIN` and `MISSING_PRIVILEGES` on, the other two off, because they cost a line per request ([ADR 0098](../../adr/0098-audit-events-go-to-a-bounded-queue-and-a-local-sink.md)). Each line carries the category, time, user name, token roles when present, method, path, route pattern and the refusal status; never a header value, a body or a password.
+
+Events go into a bounded queue and a single task writes them to the sink: standard error, or the file named by `OSS_SECURITY_AUDIT_FILE` (append). A full queue drops the event and counts it; the request is never delayed, and nothing reaches the object store. Settings: `OSS_SECURITY_AUDIT_CATEGORIES` (comma list, replaces the defaults, `NONE` turns audit off), `OSS_SECURITY_AUDIT_QUEUE` (events, default 4096, at most 16,384). `GET /_plugins/_security/api/audit` answers the effective configuration (enabled categories, sink, queue size, dropped count so far); administrators only; `PUT` and `PATCH` answer the same `403 Access denied` as `securityconfig`, because the configuration is code and environment, not a stored document.
+
+Cost: no store request; one bounded allocation per audited event; an idle node writes nothing.
 
 ## Acceptance criteria
 
@@ -162,3 +170,7 @@ None new: the routes exist whenever `serverless.security.enabled` does, which is
 ## Risks
 
 A bulk patch is not atomic across documents: a crash after the first write leaves the earlier documents changed. The plugin applies one configuration index write. Each document is still a single compare-and-swap, and every operation is validated first, so only a store failure can leave a partial result. The list's 4 MiB bound is ours; the plugin has none.
+- AC-47: A refused login writes one `FAILED_LOGIN` line carrying the user name tried and the route, and no password or header; a request with no credentials writes one too. Tests: `a_refused_login_is_audited_without_secrets`.
+- AC-48: A route refused to an identity writes `MISSING_PRIVILEGES` with the user, roles and route; with `GRANTED_PRIVILEGES` and `AUTHENTICATED` enabled, an allowed request writes both; by default it writes neither. Tests: `a_refused_route_is_audited`, `allowed_requests_are_audited_only_when_enabled`.
+- AC-49: A full queue drops the event, counts it, and never blocks or fails the request; the count shows in `GET /audit`. Tests: `a_full_queue_drops_and_counts_without_blocking`.
+- AC-50: `GET /audit` answers the effective configuration to an administrator and 403 to anyone else; `PUT` and `PATCH` answer `403 Access denied`; `NONE` disables audit and writes nothing. Tests: `audit_config_is_readable_by_administrators_only`, `audit_none_writes_nothing`.

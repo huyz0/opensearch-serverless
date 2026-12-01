@@ -19,10 +19,12 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 mod account;
 mod admin;
+mod audit;
 mod patch;
 
 pub use account::account_routes;
 pub use admin::config_routes;
+pub use audit::audit_routes;
 
 use crate::route_util::{read_body, refuse};
 use crate::security_state::SecurityState;

@@ -527,6 +527,11 @@ src/plugins/grpc_load.rs	new		the gRPC plugins a policy names: described once at
 src/ml_route/agents.rs	new		the agent registry: register, read, update, delete and search over the ml/agents set
 src/ip2geo/refresh.rs	new		one refresh of a datasource: manifest, download, unpack, publish
 tests/ip2geo_refresh.rs	new		tests of a datasource refresh
+src/security_audit.rs	new		the audit log: a bounded queue and one writer thread, JSON lines
+src/security_audit/tests.rs	new		tests of the audit log
+src/security_route/audit.rs	new		GET /audit and the closed PUT and PATCH
+src/security_setting/audit.rs	new		the audit categories and queue settings
+tests/server/boot_security_audit.rs	new		tests of the audit log on a booted node
 src/ip2geo/datasource.rs	new		the stored definition of an ip2geo datasource and the most a deployment holds
 tests/ip2geo_datasource.rs	new		tests of the datasource definitions
 src/plugins_grpc_setting.rs	new		the serverless.plugins.grpc.enabled setting, on by default

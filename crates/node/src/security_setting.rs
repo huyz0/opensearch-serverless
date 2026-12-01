@@ -33,9 +33,13 @@ pub fn admin_pair(
 }
 
 #[cfg(feature = "writer")]
+mod audit;
+#[cfg(feature = "writer")]
 mod jwt;
 #[cfg(feature = "writer")]
 mod ldap;
+#[cfg(feature = "writer")]
+pub use audit::{AuditSettings, Category, read_audit};
 #[cfg(feature = "writer")]
 pub use jwt::{JwtSettings, Keys, Settings, read};
 #[cfg(feature = "writer")]

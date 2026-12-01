@@ -219,6 +219,8 @@ pub const HANDLER: &[&str] = &[
     "/_plugins/_security/api/actiongroups",
     "/_plugins/_security/api/actiongroups/{name}",
     "/_plugins/_security/api/allowlist",
+    "/_plugins/_security/api/audit",
+    "/_plugins/_security/api/audit/config",
     "/_plugins/_security/api/cache",
     "/_plugins/_security/api/permissionsinfo",
     "/_plugins/_security/api/securityconfig",
@@ -283,12 +285,50 @@ pub(crate) fn elements(expression: &str) -> Option<Vec<&str>> {
 /// The authorizer a node with security on puts on its router.
 pub struct RouteAuthorizer {
     state: Arc<SecurityState>,
+    audit: Option<Arc<crate::security_audit::Audit>>,
 }
 
 impl RouteAuthorizer {
     /// An authorizer over `state`.
     pub fn new(state: Arc<SecurityState>) -> Self {
-        Self { state }
+        Self { state, audit: None }
+    }
+
+    /// The same authorizer, recording its decisions in `audit`.
+    #[must_use]
+    pub fn with_audit(mut self, audit: Arc<crate::security_audit::Audit>) -> Self {
+        self.audit = Some(audit);
+        self
+    }
+
+    fn record(&self, req: &Authorization<'_>, denial: Option<&Denial>) {
+        let Some(category) = decision_category(denial.map(|d| d.status)) else {
+            return;
+        };
+        let Some(audit) = self.audit.as_ref().filter(|a| a.enabled(category)) else {
+            return;
+        };
+        audit.record(&crate::security_audit::Event {
+            category,
+            user: req.principal(),
+            roles: req.identity().and_then(|i| i.token_roles()),
+            method: req.method().map_or("?", |m| m.as_str()),
+            path: req.path(),
+            pattern: Some(req.pattern()),
+            status: denial.map(|d| d.status),
+        });
+    }
+}
+
+/// The audit category of a decision: granted when none refused it,
+/// missing privileges for a 403, and none for an outage (a 5xx is not a
+/// privilege decision).
+fn decision_category(refusal: Option<u16>) -> Option<crate::security_setting::Category> {
+    use crate::security_setting::Category;
+    match refusal {
+        None => Some(Category::GrantedPrivileges),
+        Some(403) => Some(Category::MissingPrivileges),
+        Some(_) => None,
     }
 }
 
@@ -358,6 +398,14 @@ fn allowed(
 
 impl Authorizer for RouteAuthorizer {
     fn authorize(&self, req: &Authorization<'_>) -> Option<Denial> {
+        let denial = self.decide(req);
+        self.record(req, denial.as_ref());
+        denial
+    }
+}
+
+impl RouteAuthorizer {
+    fn decide(&self, req: &Authorization<'_>) -> Option<Denial> {
         let Ok(config) = self.state.config() else {
             return Some(Denial {
                 status: 503,

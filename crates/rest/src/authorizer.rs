@@ -30,6 +30,11 @@ impl<'a> Authorization<'a> {
         self.identity
     }
 
+    /// The request path, without the query.
+    pub fn path(&self) -> &'a str {
+        self.path
+    }
+
     /// The method, or `None` for one this server does not know.
     pub fn method(&self) -> Option<Method> {
         self.method

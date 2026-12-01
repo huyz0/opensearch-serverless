@@ -236,6 +236,8 @@ pub mod search_shard_action;
 #[cfg(feature = "reader")]
 pub mod search_slots;
 #[cfg(feature = "writer")]
+pub mod security_audit;
+#[cfg(feature = "writer")]
 pub mod security_auth;
 #[cfg(feature = "writer")]
 pub mod security_authz;
