@@ -7,12 +7,16 @@
 
 use oss_plugin_sdk::{Failure, Host, Plugin, Status, export_plugin};
 
+/// The plugin's heap comes from the host's allocator, charged to its pool.
+#[global_allocator]
+static ALLOCATOR: oss_plugin_sdk::HostAllocator = oss_plugin_sdk::HostAllocator::new();
+
 struct SdkEcho {
     host: Host,
 }
 
 impl Plugin for SdkEcho {
-    const MANIFEST: &'static str = r#"{"plugin":{"id":"sdkecho","version":"1.0.0","api":"1.0","threading":"concurrent"},"points":[{"name":"rest","version":1},{"name":"lifecycle","version":1}]}"#;
+    const MANIFEST: &'static str = r#"{"plugin":{"id":"sdkecho","version":"1.0.0","api":"1.0","threading":"concurrent","allocator":"host"},"points":[{"name":"rest","version":1},{"name":"lifecycle","version":1}]}"#;
 
     fn start(host: Host) -> Result<Self, Failure> {
         Ok(Self { host })

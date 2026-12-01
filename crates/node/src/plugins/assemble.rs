@@ -46,6 +46,7 @@ fn status(registry: &Registry, events: &Dispatcher) -> Value {
                 State::Ready => ("ready", None),
                 State::Refused(why) => ("refused", Some(why.as_str())),
             };
+            let metering = p.instance().and_then(|i| i.metering());
             let counts = events
                 .counts(p.id())
                 .map(|c| json!({ "delivered": c.delivered, "dropped": c.dropped }));
@@ -56,6 +57,8 @@ fn status(registry: &Registry, events: &Dispatcher) -> Value {
                 "reason": reason,
                 "breaker": format!("{:?}", p.guard().state()).to_ascii_lowercase(),
                 "events": counts,
+                "host_allocs": metering.map(|m| m.host_allocs),
+                "unmetered": metering.map(|m| m.unmetered),
             })
         })
         .collect();
@@ -190,17 +193,29 @@ pub(crate) fn configured_modules(
     base: &str,
     budget: &oss_mem::MemoryBudget,
     grpc: bool,
+    native: bool,
     native_stuck: super::NativeStuck,
 ) -> HashMap<String, Arc<dyn NativeInstance>> {
     #[allow(unused_mut)]
     let mut modules = wasm_modules(policy_text, store, base, budget);
     #[cfg(feature = "plugins-native")]
-    if let Ok(policy) = Policy::parse(policy_text) {
+    if !native && let Ok(policy) = Policy::parse(policy_text) {
+        for name in native_ignored(&policy) {
+            eprintln!(
+                "plugin {name}: serverless.plugins.native.enabled is false; its library is not read"
+            );
+        }
+    } else if let Ok(policy) = Policy::parse(policy_text) {
+        let stuck = Arc::new(super::StuckPolicy::new(native_stuck, super::request_exit));
+        let host = super::NativeHost {
+            guard: &crash_guard(),
+            stuck: &stuck,
+            budget: Some(budget),
+        };
         modules.extend(super::native_load::load_guarded(
             &policy,
             &native_dir(),
-            &crash_guard(),
-            &Arc::new(super::StuckPolicy::new(native_stuck, super::request_exit)),
+            &host,
         ));
     }
     #[cfg(feature = "plugins-grpc")]
@@ -208,6 +223,18 @@ pub(crate) fn configured_modules(
         modules.extend(super::grpc_load::load_grpc(&policy, budget));
     }
     modules
+}
+
+/// The names of the policy's entries that load a native library, which the
+/// node ignores while `serverless.plugins.native.enabled` is false.
+#[cfg(feature = "plugins-native")]
+pub(super) fn native_ignored(policy: &Policy) -> Vec<&str> {
+    policy
+        .entries()
+        .iter()
+        .filter(|e| e.tier == PolicyTier::Native && e.library.is_some())
+        .map(|e| e.name.as_str())
+        .collect() // ALLOC: start-time, one name per policy entry.
 }
 
 /// Where verified private copies of native libraries are written:

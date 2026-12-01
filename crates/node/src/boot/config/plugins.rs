@@ -26,6 +26,8 @@ pub struct Switches {
     pub reports: bool,
     /// `serverless.plugins.grpc.enabled` (`OSS_PLUGINS_GRPC`): load the gRPC plugins the policy names.
     pub grpc: bool,
+    /// `serverless.plugins.native.enabled` (`OSS_PLUGINS_NATIVE`): load the native libraries the policy names.
+    pub native: bool,
     /// `serverless.plugins.native.stuck_action` and `max_stuck`: what a native call past its deadline leads to.
     pub native_stuck: crate::plugins::NativeStuck,
 }
@@ -46,6 +48,7 @@ pub(super) fn read(
         observability: flag("OSS_OBSERVABILITY", "true")?,
         reports: flag("OSS_REPORTS", "true")?,
         grpc: flag("OSS_PLUGINS_GRPC", "true")?,
+        native: flag("OSS_PLUGINS_NATIVE", "true")?,
         native_stuck: native::read(or)?,
     })
 }

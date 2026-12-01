@@ -30,3 +30,4 @@ src/egress.rs	new		the egress seam: the EgressSink trait, its bytes and the back
 tests/egress.rs	new		egress: codec bounds, the host rule and the routing
 src/c_abi.rs	new		the C ABI of a native plugin library: slices, buffers, host table, symbol names
 src/manifest_native.rs	new		the manifest keys only a native library states: threading, panic and allocator
+src/tenant_breakers.rs	new		one breaker for each tenant of a plugin, for the failures a caller's input can cause, at most 1,024 (ADR 0080)

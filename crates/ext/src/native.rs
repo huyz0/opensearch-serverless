@@ -15,11 +15,25 @@ use crate::catalogue::Tier;
 use crate::error::{CallError, FailureKind};
 use crate::host::{Host, NoHost};
 use crate::manifest::{Manifest, ManifestError};
+pub use crate::tenant_breakers::MAX_TENANTS;
+use crate::tenant_breakers::TenantBreakers;
 
 /// The most calls to one plugin at once.
 pub const MAX_CONCURRENT: usize = 8;
 /// The most calls for one tenant at once.
 pub const MAX_PER_TENANT: usize = 2;
+
+/// How a loaded library's heap is metered, as the status route shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Metering {
+    /// Allocations the library made through the host's `alloc`.
+    pub host_allocs: u64,
+    /// Bytes it holds through the host's allocator now.
+    pub held_bytes: u64,
+    /// Its heap is not seen: its manifest does not say `allocator: host`, or
+    /// it says so and made no host allocation in its first calls.
+    pub unmetered: bool,
+}
 
 /// A plugin that runs in this process.
 pub trait NativeInstance: Send + Sync {
@@ -65,6 +79,12 @@ pub trait NativeInstance: Send + Sync {
     ) -> Result<Vec<u8>, CallError> {
         self.call(point, input, max_out)
     }
+
+    /// How this plugin's heap is metered; none for one that is not a loaded
+    /// library (linked in, WASM, gRPC), whose memory the node bounds itself.
+    fn metering(&self) -> Option<Metering> {
+        None
+    }
 }
 
 /// Why a guarded call did not return the plugin's bytes.
@@ -106,7 +126,9 @@ impl GuardError {
                 FailureKind::Busy => "plugin_busy",
                 FailureKind::Timeout => "plugin_timeout",
                 FailureKind::Unavailable => "plugin_unavailable",
-                FailureKind::ModuleFailed | FailureKind::Trap => "plugin_failed",
+                FailureKind::ModuleFailed | FailureKind::Trap | FailureKind::Limit => {
+                    "plugin_failed"
+                }
                 _ => "plugin_rejected",
             },
         }
@@ -114,7 +136,10 @@ impl GuardError {
 }
 
 struct Gate {
+    /// The plugin's own failures: a timeout, an unreachable plugin.
     breaker: Breaker,
+    /// The failures a caller's input can cause, one breaker for each tenant.
+    tenant_breakers: TenantBreakers,
     running: usize,
     tenants: HashMap<String, usize>,
 }
@@ -146,21 +171,33 @@ impl Drop for Place<'_> {
     }
 }
 
-fn outcome_of(error: &GuardError) -> Outcome {
+/// Which breaker a failure counts toward.
+enum Counted {
+    /// The plugin's: it timed out, could not be reached or was cancelled.
+    Plugin,
+    /// The calling tenant's: a caller's input can cause it (a trap, a limit,
+    /// a malformed or oversized answer, a panic).
+    Input,
+    /// Neither: the caller's own error, or capacity.
+    Neither,
+}
+
+fn outcome_of(error: &GuardError) -> Counted {
     match error {
-        GuardError::Panicked => Outcome::Failure,
+        GuardError::Panicked => Counted::Input,
         GuardError::Failed(e) => match e.kind() {
             FailureKind::ModuleFailed
             | FailureKind::Trap
+            | FailureKind::Limit
             | FailureKind::Malformed
             | FailureKind::NotInitialized
-            | FailureKind::OutputTooLarge
-            | FailureKind::Timeout
-            | FailureKind::Unavailable
-            | FailureKind::Cancelled => Outcome::Failure,
-            _ => Outcome::Neutral,
+            | FailureKind::OutputTooLarge => Counted::Input,
+            FailureKind::Timeout | FailureKind::Unavailable | FailureKind::Cancelled => {
+                Counted::Plugin
+            }
+            _ => Counted::Neither,
         },
-        _ => Outcome::Neutral,
+        _ => Counted::Neither,
     }
 }
 
@@ -170,6 +207,7 @@ impl Guard {
         Self {
             gate: Mutex::new(Gate {
                 breaker: Breaker::new(config, seed),
+                tenant_breakers: TenantBreakers::new(config, seed),
                 running: 0,
                 // ALLOC: at most MAX_CONCURRENT entries, each removed at zero.
                 tenants: HashMap::new(),
@@ -185,9 +223,19 @@ impl Guard {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Where the breaker is.
+    /// Where the plugin's breaker is: the one its own failures open.
     pub fn state(&self) -> BreakerState {
         self.lock().breaker.state()
+    }
+
+    /// Where `tenant`'s breaker is: the one that tenant's input failures open.
+    pub fn tenant_state(&self, tenant: &str) -> BreakerState {
+        self.lock().tenant_breakers.state(tenant)
+    }
+
+    /// How many tenants' breakers are remembered, at most [`MAX_TENANTS`].
+    pub fn tenant_breakers(&self) -> usize {
+        self.lock().tenant_breakers.len()
     }
 
     /// How many tenants have a call running now.
@@ -230,7 +278,7 @@ impl Guard {
         host: &dyn Host,
         now_ms: impl Fn() -> u64,
     ) -> Result<Vec<u8>, GuardError> {
-        let decision = {
+        let (decision, mine) = {
             let mut g = self.lock();
             if g.running >= MAX_CONCURRENT {
                 return Err(GuardError::PluginBusy);
@@ -239,8 +287,21 @@ impl Guard {
             if !tenant.is_empty() && g.tenants.get(tenant).copied().unwrap_or(0) >= MAX_PER_TENANT {
                 return Err(GuardError::TenantBusy);
             }
+            // A call with no tenant answers to the plugin's breaker for
+            // every failure.
+            let mine = if tenant.is_empty() {
+                Decision::Call
+            } else {
+                g.tenant_breakers.allow(tenant, now_ms())
+            };
+            if mine == Decision::Reject {
+                return Err(GuardError::BreakerOpen);
+            }
             let decision = g.breaker.allow(now_ms());
             if decision == Decision::Reject {
+                // The tenant's probe, if it was one, was not made.
+                g.tenant_breakers
+                    .record(tenant, mine, Outcome::Neutral, now_ms());
                 return Err(GuardError::BreakerOpen);
             }
             g.running = g.running.saturating_add(1);
@@ -249,7 +310,7 @@ impl Guard {
                 let n = g.tenants.entry(tenant.to_owned()).or_insert(0);
                 *n = n.saturating_add(1);
             }
-            decision
+            (decision, mine)
         };
         let _place = Place {
             guard: self,
@@ -265,11 +326,22 @@ impl Guard {
             )),
             Ok(Ok(out)) => Ok(out),
         };
-        let outcome = match &result {
-            Ok(_) => Outcome::Success,
-            Err(e) => outcome_of(e),
+        let (plugin, input) = match &result {
+            Ok(_) => (Outcome::Success, Outcome::Success),
+            Err(e) => match outcome_of(e) {
+                Counted::Plugin => (Outcome::Failure, Outcome::Neutral),
+                // With no tenant, the caller's input failures count against the plugin.
+                Counted::Input if tenant.is_empty() => (Outcome::Failure, Outcome::Neutral),
+                Counted::Input => (Outcome::Neutral, Outcome::Failure),
+                Counted::Neither => (Outcome::Neutral, Outcome::Neutral),
+            },
         };
-        self.lock().breaker.record(decision, outcome, now_ms());
+        let mut g = self.lock();
+        g.breaker.record(decision, plugin, now_ms());
+        if !tenant.is_empty() {
+            g.tenant_breakers.record(tenant, mine, input, now_ms());
+        }
+        drop(g);
         result
     }
 }

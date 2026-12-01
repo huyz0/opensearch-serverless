@@ -17,7 +17,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use oss_ext::ABI_VERSION;
 use oss_ext::c_abi::{HostAllocFn, HostCallFn, HostFreeFn, OssBuf, OssHost, OssSlice};
 
-#[cfg(not(feature = "serial"))]
+#[cfg(all(feature = "host", not(feature = "serial")))]
+const MANIFEST: &[u8] = br#"{"plugin":{"id":"echolib","version":"1.0.0","api":"1.0","threading":"concurrent","allocator":"host"},"points":[{"name":"rest","version":1}],"limits":{"memory_bytes":4096}}"#;
+#[cfg(not(any(feature = "serial", feature = "host")))]
 const MANIFEST: &[u8] = br#"{"plugin":{"id":"echolib","version":"1.0.0","api":"1.0","threading":"concurrent"},"points":[{"name":"rest","version":1}]}"#;
 #[cfg(feature = "serial")]
 const MANIFEST: &[u8] = br#"{"plugin":{"id":"echolib","version":"1.0.0","api":"1.0","threading":"serial"},"points":[{"name":"rest","version":1}]}"#;

@@ -452,6 +452,7 @@ src/ism_run/actions.rs	new		what each action asks of the backend and leaves in t
 src/ad_route/profile_route.rs	new		GET /detectors/{id}/_profile[/{type}]: the state from the stored job and the clock; no stock recording exists (AC-15 gap)
 src/ad_route/run/entity_run.rs	new		one run of a detector with category fields: a model for each entity, results with the entity; no stock recording exists (AC-15 gap)
 src/plugins/search.rs	new		the search host operation over the nodes own search
+src/plugins/search_guard.rs	new		a plugin's search allowed only on indexes the caller is granted whole, with no DLS query or hidden field
 src/plugins/search_tests.rs	new		the search operation: the index expression, the body and the refusals
 src/ad_route/top_route.rs	new		GET|POST /detectors/{id}/results/_topAnomalies: results of a range grouped by entity in one bounded search; messages from the stock recording (ad-results.json)
 src/knn_train_job.rs	new		a k-NN training run: its bound reserved from the training pool, a sample of every shard, then the trainer
@@ -556,7 +557,7 @@ tests/server/boot_security_cert.rs	new		tests of client-certificate authenticati
 src/security_guard.rs	new		the guard in front of every route: certificate, token or basic identity, audited
 src/boot/config/plugins/native.rs	new		what a native plugin call past its deadline leads to, read from the environment
 src/plugins/stuck.rs	new		the stuck native call policy: quarantine and count, exit after max_stuck
-src/plugins_native_setting.rs	new		the serverless.plugins.native.stuck_action and max_stuck settings
+src/plugins_native_setting.rs	new		the serverless.plugins.native.enabled, stuck_action and max_stuck settings
 src/security_tenant.rs	new		the requested tenant checked against the caller, and the writes a read-only tenant refuses
 src/security_tenant/tests.rs	new		tests of the tenant check
 tests/server/boot_security_tenants.rs	new		tests of tenant selection and read-only tenants on a booted node
@@ -565,3 +566,5 @@ src/bulk_extra.rs	new		inserts a count into the head of a bulk answer
 tests/ip2geo_memory.rs	new		the memory a three-million-range table is built in
 src/ip2geo/reclaim.rs	new		the retired versions of a datasource, kept for a grace and deleted by derived keys
 tests/ip2geo_reclaim.rs	new		tests of the retired versions reclaim
+src/plugins/native_optout_tests.rs	new		tests: the native opt-out reads no library file
+src/plugins/native_meter.rs	new		a native library's host allocations charged to the Extensions pool, its declared working set reserved

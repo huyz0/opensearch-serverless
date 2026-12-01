@@ -70,15 +70,17 @@ fn an_output_over_the_ceiling_is_malformed_not_returned() {
     assert_eq!((e.http_status(), e.code()), (502, "plugin_malformed"));
 }
 
+// A module failure and a panic are failures a caller's input can cause: they open the tenant's breaker.
 #[test]
 fn five_failures_open_the_breaker_and_an_open_breaker_calls_nothing() {
     let (g, p) = (guard(), scripted());
     for _ in 0..4 {
         let _ = g.call(&p, "t", "rest", &[2], 16, now);
     }
-    assert_eq!(g.state(), BreakerState::Closed);
+    assert_eq!(g.tenant_state("t"), BreakerState::Closed);
     let _ = g.call(&p, "t", "rest", &[1], 16, now);
-    assert_eq!(g.state(), BreakerState::Open);
+    assert_eq!(g.tenant_state("t"), BreakerState::Open);
+    assert_eq!(g.state(), BreakerState::Closed, "the plugin's own breaker");
     let before = p.calls.load(Ordering::SeqCst);
     let e = g.call(&p, "t", "rest", &[0], 16, now).expect_err("open");
     assert_eq!((e.http_status(), e.code()), (503, "plugin_unavailable"));
@@ -259,7 +261,7 @@ fn each_failure_has_its_status_and_error_type() {
             Status::Limit,
             b""
         ))),
-        (400, "plugin_rejected")
+        (400, "plugin_failed")
     );
     assert_eq!(status(GuardError::PluginBusy), (429, "plugin_busy"));
     assert_eq!(status(GuardError::TenantBusy), (429, "plugin_busy"));
@@ -324,4 +326,153 @@ fn a_timeout_is_a_504_and_an_unreachable_plugin_a_503_and_each_trips_the_breaker
     assert_eq!(u.detail(), "connection refused");
     assert_eq!(GuardError::Failed(t).code(), "plugin_timeout");
     assert_eq!(GuardError::Failed(u).code(), "plugin_unavailable");
+}
+
+/// Every call runs out of a sandbox limit, as a spinning module does.
+struct OverLimit;
+
+impl NativeInstance for OverLimit {
+    fn manifest(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn call(&self, _p: &str, _i: &[u8], _m: usize) -> Result<Vec<u8>, CallError> {
+        Err(CallError::from_status(Status::Limit, b"fuel exhausted"))
+    }
+}
+
+// ADR 0080 failure table: a fuel, memory, deadline or stack limit is
+// `plugin_failed` and counts toward the breaker, so a module that spins on
+// every call stops costing its fuel once the breaker opens.
+#[test]
+fn a_limit_is_plugin_failed_and_five_in_a_row_open_the_breaker() {
+    let g = guard();
+    for _ in 0..5 {
+        let e = g.call(&OverLimit, "t", "rest", b"", 16, now).unwrap_err();
+        assert_eq!((e.http_status(), e.code()), (400, "plugin_failed"));
+    }
+    assert_eq!(g.tenant_state("t"), BreakerState::Open);
+    assert_eq!(
+        g.call(&OverLimit, "t", "rest", b"", 16, now).unwrap_err(),
+        GuardError::BreakerOpen
+    );
+}
+
+/// Every call fails as the plugin's own fault would: it cannot be reached.
+struct Away;
+
+impl NativeInstance for Away {
+    fn manifest(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn call(&self, _p: &str, _i: &[u8], _m: usize) -> Result<Vec<u8>, CallError> {
+        Err(CallError::unavailable("connection refused"))
+    }
+}
+
+// docs/specs/plugin-system AC-25: one tenant's calls that trap open that
+// tenant's breaker only, and another tenant is served; a plugin that cannot
+// be reached opens the plugin's breaker, for every tenant.
+#[test]
+fn a_tenant_cannot_open_the_breaker_for_others_and_an_unreachable_plugin_opens_it_for_all() {
+    let (g, p) = (guard(), scripted());
+    for _ in 0..5 {
+        let _ = g.call(&p, "a", "rest", &[2], 16, now);
+    }
+    assert_eq!(g.tenant_state("a"), BreakerState::Open);
+    assert_eq!(
+        g.call(&p, "a", "rest", &[0], 16, now),
+        Err(GuardError::BreakerOpen)
+    );
+    assert_eq!(g.tenant_state("b"), BreakerState::Closed);
+    assert_eq!(g.call(&p, "b", "rest", &[0, 1], 16, now), Ok(vec![0, 1]));
+    assert_eq!(g.state(), BreakerState::Closed);
+    // With no tenant, a caller's input failure counts against the plugin.
+    let g = guard();
+    for _ in 0..5 {
+        let _ = g.call(&p, "", "rest", &[2], 16, now);
+    }
+    assert_eq!(g.state(), BreakerState::Open);
+    // The plugin's own failure opens its breaker for every tenant.
+    let g = guard();
+    for _ in 0..5 {
+        let _ = g.call(&Away, "a", "rest", b"", 16, now);
+    }
+    assert_eq!(g.state(), BreakerState::Open);
+    assert_eq!(g.tenant_state("a"), BreakerState::Closed);
+    assert_eq!(
+        g.call(&p, "b", "rest", &[0], 16, now),
+        Err(GuardError::BreakerOpen)
+    );
+}
+
+// The table of tenant breakers is bounded: past MAX_TENANTS the least recently used is dropped.
+#[test]
+fn the_tenant_breakers_are_bounded_and_drop_the_least_recently_used() {
+    use oss_ext::native::MAX_TENANTS;
+    assert_eq!(MAX_TENANTS, 1024);
+    let (g, p) = (guard(), scripted());
+    for _ in 0..5 {
+        let _ = g.call(&p, "first", "rest", &[2], 16, now);
+    }
+    assert_eq!(g.tenant_state("first"), BreakerState::Open);
+    for i in 0..MAX_TENANTS {
+        let _ = g.call(&p, &format!("t{i}"), "rest", &[0], 16, now);
+    }
+    assert_eq!(g.tenant_breakers(), MAX_TENANTS);
+    assert_eq!(
+        g.tenant_state("first"),
+        BreakerState::Closed,
+        "dropped, so closed again"
+    );
+    // A tenant used recently is kept when another arrives.
+    let _ = g.call(&p, "t0", "rest", &[0], 16, now);
+    let _ = g.call(&p, "newcomer", "rest", &[0], 16, now);
+    assert_eq!(g.tenant_breakers(), MAX_TENANTS);
+    for _ in 0..5 {
+        let _ = g.call(&p, "t0", "rest", &[2], 16, now);
+    }
+    assert_eq!(g.tenant_state("t0"), BreakerState::Open, "t0 was kept");
+}
+
+// A tenant whose breaker is half-open, refused by the plugin's open breaker, keeps no probe in flight.
+#[test]
+fn a_tenant_probe_refused_by_the_plugins_breaker_is_released() {
+    use std::sync::atomic::AtomicU64;
+    let g = guard();
+    let p = scripted();
+    let open_ms = BreakerConfig::default().open_ms;
+    let clock = AtomicU64::new(0);
+    let at = || clock.load(Ordering::SeqCst);
+    for _ in 0..5 {
+        let _ = g.call(&p, "a", "rest", &[2], 16, at);
+    }
+    assert_eq!(g.tenant_state("a"), BreakerState::Open);
+    // The plugin's breaker opens just before the tenant's opening ends.
+    clock.store(open_ms - 1, Ordering::SeqCst);
+    for _ in 0..5 {
+        let _ = g.call(&Away, "b", "rest", b"", 16, at);
+    }
+    assert_eq!(g.state(), BreakerState::Open);
+    // The tenant's probe is admitted, then refused by the plugin's breaker: twice, so it was released.
+    clock.store(open_ms, Ordering::SeqCst);
+    for _ in 0..2 {
+        assert_eq!(
+            g.call(&p, "a", "rest", &[0], 16, at),
+            Err(GuardError::BreakerOpen)
+        );
+        assert_eq!(g.tenant_state("a"), BreakerState::HalfOpen);
+    }
+    // Once the plugin's opening ends, the tenant's next probe is made and closes both.
+    clock.store(2 * open_ms, Ordering::SeqCst);
+    assert_eq!(g.call(&p, "a", "rest", &[0, 2], 16, at), Ok(vec![0, 2]));
+    assert_eq!(g.state(), BreakerState::Closed);
+    assert_eq!(g.tenant_state("a"), BreakerState::Closed);
+}
+
+// Only a loaded library is metered; any other plugin answers no metering.
+#[test]
+fn a_plugin_that_is_not_a_library_has_no_metering() {
+    assert_eq!(scripted().metering(), None);
 }

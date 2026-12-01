@@ -18,12 +18,20 @@ mod jobs;
 mod jobs_tests;
 #[cfg(feature = "plugins-native")]
 mod native_load;
+#[cfg(feature = "plugins-native")]
+mod native_meter;
+#[cfg(test)]
+#[cfg(feature = "plugins-native")]
+#[path = "native_optout_tests.rs"]
+mod native_optout_tests;
 mod policy;
 mod policy_grpc;
 mod registry;
 mod routes;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod search;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod search_guard;
 #[cfg(test)]
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod search_tests;
@@ -50,12 +58,14 @@ pub use events::{Counts, Dispatcher, QUEUE};
 pub use grpc_load::{GRPC_CONNECTION_BYTES, load_grpc};
 pub use jobs::PluginJobs;
 #[cfg(feature = "plugins-native")]
-pub use native_load::{load_guarded, load_libraries};
+pub use native_load::{NativeHost, load_guarded, load_libraries};
 pub use policy::{Entry, Policy, PolicyError, PolicyTier};
 pub use registry::{Plugin, Registry, State, Taken};
 pub use routes::mount;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use search::NodeSearch;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use search_guard::WholeIndexGuard;
 pub use state::StateBackend;
 pub use stuck::{
     NativeStuck, STUCK_EXIT_STATUS, StuckAction, StuckPolicy, request_exit, stuck_exit_requested,

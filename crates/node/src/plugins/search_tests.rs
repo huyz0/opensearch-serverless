@@ -8,7 +8,7 @@ use oss_ext::search::SearchSink;
 use serde_json::{Value, json};
 
 use super::NodeSearch;
-use crate::sql_route::{SqlBackend, SqlFailure};
+use crate::sql_route::{AllowAll, SqlBackend, SqlFailure, SqlGuard};
 
 struct Fake {
     seen: Mutex<Vec<(Vec<String>, Value)>>,
@@ -47,7 +47,7 @@ fn rig(status: Option<u16>) -> (Arc<Fake>, NodeSearch) {
     });
     (
         Arc::clone(&fake),
-        NodeSearch::new(fake as Arc<dyn SqlBackend>),
+        NodeSearch::new(fake as Arc<dyn SqlBackend>, Arc::new(AllowAll)),
     )
 }
 
@@ -89,5 +89,104 @@ fn a_refused_search_is_the_plugins_mistake_and_a_failed_one_the_nodes() {
     assert_eq!(
         rig(Some(500)).1.search(&who(), "x", b"{}"),
         Err(HostError::Failed)
+    );
+}
+
+/// One question a guard was asked: the principal, the action, the names.
+type Asked = (Option<String>, String, Vec<String>);
+
+/// A guard that lets `reader` search `open` alone, and records what it was asked.
+#[derive(Default)]
+struct Guard {
+    asked: Mutex<Vec<Asked>>,
+}
+
+impl SqlGuard for Guard {
+    fn allow(
+        &self,
+        principal: Option<&oss_rest::Identity>,
+        action: &str,
+        names: &[&str],
+    ) -> Result<(), String> {
+        self.asked.lock().expect("lock").push((
+            principal.map(|p| p.name().to_owned()),
+            action.to_owned(),
+            names.iter().map(|n| (*n).to_owned()).collect(),
+        ));
+        if principal.is_some_and(|p| p.name() == "reader" && p.token_roles().is_none())
+            && names == ["open"]
+        {
+            Ok(())
+        } else {
+            Err("{}".to_owned())
+        }
+    }
+}
+
+fn as_tenant(tenant: &'static str) -> Who<'static> {
+    Who {
+        plugin: "geo",
+        tenant,
+        grants: &[],
+    }
+}
+
+// A plugin's search runs as the caller: the indexes it names are judged
+// against the caller's permissions, as a SQL statement's are, before any search.
+#[test]
+fn a_search_is_judged_as_the_caller_and_a_refused_one_reaches_no_index() {
+    let fake = Arc::new(Fake {
+        seen: Mutex::new(Vec::new()),
+        status: None,
+    });
+    let guard = Arc::new(Guard::default());
+    let s = NodeSearch::new(
+        Arc::clone(&fake) as Arc<dyn SqlBackend>,
+        Arc::clone(&guard) as Arc<dyn SqlGuard>,
+    );
+    s.search(&as_tenant("reader"), "open", b"{}")
+        .expect("allowed");
+    assert_eq!(
+        s.search(&as_tenant("reader"), "secret", b"{}"),
+        Err(HostError::Denied)
+    );
+    assert_eq!(
+        s.search(&as_tenant("other"), "open", b"{}"),
+        Err(HostError::Denied)
+    );
+    assert_eq!(
+        s.search(&as_tenant(""), "open", b"{}"),
+        Err(HostError::Denied),
+        "a call with no caller is judged as no one"
+    );
+    assert_eq!(
+        *guard.asked.lock().expect("lock"),
+        [
+            (
+                Some("reader".to_owned()),
+                "indices:data/read/search".to_owned(),
+                vec!["open".to_owned()]
+            ),
+            (
+                Some("reader".to_owned()),
+                "indices:data/read/search".to_owned(),
+                vec!["secret".to_owned()]
+            ),
+            (
+                Some("other".to_owned()),
+                "indices:data/read/search".to_owned(),
+                vec!["open".to_owned()]
+            ),
+            (
+                None,
+                "indices:data/read/search".to_owned(),
+                vec!["open".to_owned()]
+            ),
+        ]
+    );
+    assert_eq!(
+        fake.seen.lock().expect("lock").len(),
+        1,
+        "only the allowed search ran"
     );
 }
