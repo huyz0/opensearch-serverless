@@ -17,6 +17,8 @@ mod schema;
 mod source;
 #[cfg(feature = "coordinator")]
 mod store;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod unpack;
 
 pub use builder::TableBuilder;
 pub use index::{Index, Span};
@@ -26,6 +28,8 @@ pub use schema::Schema;
 pub use source::{Manifest, SourceError, Verified, download, fetch_manifest};
 #[cfg(feature = "coordinator")]
 pub use store::{Marker, StoreError, Table, TableStore};
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use unpack::{Spool, UnpackError};
 
 /// The address family of a table; a datasource holds one table a family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
