@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use oss_format::NodeLease;
-use oss_node::index_delete::DrainGate;
+use oss_node::drain_gate::DrainGate;
 use oss_node::writer::LiveLeases;
 use oss_testkit::budget;
 

@@ -330,7 +330,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     // The members the dead-log thread last saw: the reclaim drain, the orphan
     // sweep and the tombstone sweep each run on one node of them.
     let live_members = Arc::new(crate::writer::LiveLeases::default());
-    node_config.reclaim_gate = Some(crate::index_delete::DrainGate::new({
+    node_config.reclaim_gate = Some(crate::drain_gate::DrainGate::new({
         let live = Arc::clone(&live_members);
         let node_id = config.node_id.clone();
         move || live.designated("reclaim-drain", &node_id)

@@ -181,7 +181,7 @@ pub struct Config {
     pub reclaim_every: Duration,
     /// Which ticks this node drains the reclaim queue on; none drains on
     /// every tick.
-    pub reclaim_gate: Option<crate::index_delete::DrainGate>,
+    pub reclaim_gate: Option<crate::drain_gate::DrainGate>,
     /// The most points in time that may be live for a janitor pass to run.
     pub janitor_max_views: usize,
     /// A disk tier for the page cache: its directory and the most bytes of
