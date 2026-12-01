@@ -1,10 +1,10 @@
 //! The role as a bulk target: items bound for a shard held here are applied
 //! and staged as a group, the rest are forwarded to their owner.
 
-use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, Target};
+use oss_writer::bulk::{GroupJob, IndexInfo, ItemResult, Owner, Planned, Target};
 use oss_writer::index::{Refused, Written};
 
-use super::{Failure, WriterRole};
+use super::{Failure, WriterRole, fanout};
 
 /// A bulk request's view of a [`WriterRole`].
 pub struct RoleTarget<'r> {
@@ -57,6 +57,26 @@ impl Target for RoleTarget<'_> {
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
         self.role.apply_group(index, shard, group)
+    }
+
+    /// Applies the slice's groups together, so their records share the log
+    /// window they wait for: a bulk over many shards takes one window, not
+    /// one a shard. As many at once as the limiter has room to admit, at
+    /// most [`fanout::SLICE_THREADS`] more threads a slice and
+    /// [`fanout::NODE_THREADS`] a node. Answers are kept in the order of
+    /// the jobs.
+    fn dispatch(&mut self, jobs: &[GroupJob<'_>]) -> Vec<Vec<ItemResult>> {
+        let role = self.role;
+        fanout::fan_out(
+            jobs,
+            fanout::width(jobs.len(), role.admission_room()),
+            &role.fanout_threads,
+            fanout::NODE_THREADS,
+            &|job| match &job.owner {
+                Owner::Local => role.apply_group(job.index, job.shard, job.group),
+                Owner::Node(node) => role.forward(node, job.index, job.shard, job.group),
+            },
+        )
     }
 
     fn refresh(&mut self, index: &IndexInfo, shard: u32) -> Result<(), String> {
