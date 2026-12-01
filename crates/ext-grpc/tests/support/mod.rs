@@ -32,6 +32,12 @@ pub enum Behaviour {
     Over(usize),
     /// Answers the plugin's own refusal of the input.
     Refuses,
+    /// Describes itself with a manifest of this many bytes.
+    Manifest(usize),
+    /// Answers a gRPC error with this status code and message, with no body.
+    GrpcError(u8, &'static str),
+    /// Answers a message exactly as long as the caller's bound allows.
+    ExactBound,
 }
 
 pub struct TestServer {
@@ -104,6 +110,17 @@ async fn handle(
         received.extend_from_slice(&chunk);
     }
     let message: &[u8] = received.get(5..).unwrap_or(&[]);
+    if let Behaviour::GrpcError(code, message) = behaviour {
+        let response = http::Response::builder()
+            .status(200)
+            .header("content-type", "application/grpc")
+            .header("grpc-status", code.to_string())
+            .header("grpc-message", message)
+            .body(())
+            .expect("response");
+        let _ = respond.send_response(response, true);
+        return;
+    }
     let answer = match (&path[..], behaviour) {
         (_, Behaviour::Hang) => std::future::pending().await,
         (_, Behaviour::Slow(d)) => {
@@ -114,6 +131,20 @@ async fn handle(
         (_, Behaviour::Over(extra)) => {
             let max = parse_call_request(message, usize::MAX).map_or(0, |r| r.max_out);
             encode_call_response(0, &vec![b'x'; max.saturating_add(extra)], b"")
+        }
+        (_, Behaviour::Manifest(n)) if path == DESCRIBE_PATH => {
+            encode_describe_response(&vec![b'm'; n])
+        }
+        (_, Behaviour::ExactBound) if path == CALL_PATH => {
+            let max = parse_call_request(message, usize::MAX).map_or(0, |r| r.max_out);
+            // A message of exactly `max_out + RESPONSE_OVERHEAD` bytes: a success
+            // whose detail is padding, sized so the encoded message is that long.
+            let want = max.saturating_add(oss_ext_grpc::wire::RESPONSE_OVERHEAD);
+            let pad = (0..=want)
+                .rev()
+                .find(|p| encode_call_response(0, b"", &vec![b'p'; *p]).len() == want)
+                .expect("a padding that makes the message exactly that long");
+            encode_call_response(0, b"", &vec![b'p'; pad])
         }
         (_, Behaviour::Refuses) => encode_call_response(2, b"", b"bad input"),
         _ => reply(&path, message, 0),

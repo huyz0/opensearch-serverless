@@ -130,3 +130,45 @@ fn a_loaded_plugin_is_a_grpc_tier_instance_with_its_described_manifest() {
     let absent = GrpcClient::new(socket_path("none"), DEADLINE);
     assert_eq!(GrpcPlugin::load(absent).unwrap_err().http_status(), 503);
 }
+
+#[test]
+fn a_manifest_is_read_up_to_its_bound_and_the_answer_up_to_the_frames() {
+    let describe = |n: usize| {
+        let server = TestServer::start(Behaviour::Manifest(n));
+        GrpcClient::new(&server.path, DEADLINE).describe()
+    };
+    assert_eq!(describe(16 * 1024).map(|m| m.len()), Ok(16 * 1024));
+    // One byte over the manifest's bound, inside the frame's: the manifest rule refuses it.
+    let e = describe(16 * 1024 + 1).unwrap_err();
+    assert_eq!(e.detail(), "manifest over its bound");
+    // Well over the frame's bound: refused as read, before it is held.
+    let e = describe(16 * 1024 + 2048).unwrap_err();
+    assert_eq!(e.detail(), "the answer is over its ceiling");
+}
+
+#[test]
+fn a_grpc_error_is_typed_by_its_status_code() {
+    let call = |code: u8| call(Behaviour::GrpcError(code, "why")).0.unwrap_err();
+    assert_eq!(call(4).http_status(), 504, "deadline exceeded");
+    let bad = call(3);
+    assert_eq!(
+        (bad.http_status(), bad.detail()),
+        (400, "why"),
+        "invalid argument"
+    );
+    assert_eq!(call(14).http_status(), 503, "unavailable");
+    assert_eq!(call(8).http_status(), 503, "resource exhausted");
+    assert_eq!(call(13).http_status(), 502, "internal");
+}
+
+#[test]
+fn an_answer_exactly_at_its_bound_is_read_and_one_byte_more_is_not() {
+    let (r, _) = call(Behaviour::ExactBound);
+    assert_eq!(r, Ok(Vec::new()));
+}
+
+#[test]
+fn a_client_prints_its_socket() {
+    let client = GrpcClient::new("/tmp/some.sock", DEADLINE);
+    assert!(format!("{client:?}").contains("/tmp/some.sock"));
+}

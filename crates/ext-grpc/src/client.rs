@@ -24,7 +24,7 @@ const QUEUE: usize = 64;
 /// How long the caller waits beyond the deadline for the worker's answer.
 const GRACE: Duration = Duration::from_millis(250);
 /// The most bytes of response headers the client accepts.
-const MAX_HEADER_BYTES: u32 = 16 * 1024;
+const MAX_HEADER_BYTES: u32 = 16_384;
 
 struct Job {
     path: &'static str,

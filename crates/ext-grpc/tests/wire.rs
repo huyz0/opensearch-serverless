@@ -2,8 +2,9 @@
 //! client reads from a peer it does not trust.
 
 use oss_ext_grpc::wire::{
-    CallResponse, WireError, encode_call, encode_call_response, encode_describe_response, frame,
-    parse_call_response, parse_describe_response, unframe,
+    CallRequest, CallResponse, WireError, encode_call, encode_call_response,
+    encode_describe_response, frame, parse_call_request, parse_call_response,
+    parse_describe_response, unframe,
 };
 
 #[test]
@@ -86,4 +87,98 @@ fn a_describe_answer_is_the_manifest_within_its_bound() {
     assert!(parse_describe_response(&big).is_err());
     let edge = encode_describe_response(&vec![b'x'; 16 * 1024]);
     assert!(parse_describe_response(&edge).is_ok());
+}
+
+#[test]
+fn a_value_over_127_is_written_with_its_continuation_bit() {
+    assert_eq!(&encode_call("", b"", 200)[4..], &[0x18, 0xc8, 0x01]);
+    assert_eq!(&encode_call("", b"", 127)[4..], &[0x18, 0x7f]);
+}
+
+#[test]
+fn unknown_fields_are_skipped_without_eating_the_known_ones_after_them() {
+    // Field 9 as a varint of 300, field 10 as three bytes that look like a status tag, then status 2 and output "o".
+    let m = [
+        vec![9 << 3, 0xac, 0x02],
+        vec![10 << 3 | 2, 3, 0x08, 0x05, 0x08],
+        encode_call_response(2, b"o", b""),
+    ]
+    .concat();
+    assert_eq!(
+        parse_call_response(&m, 8),
+        Ok(CallResponse {
+            status: 2,
+            output: b"o",
+            detail: b""
+        })
+    );
+}
+
+#[test]
+fn a_varint_may_use_all_64_bits_and_no_more() {
+    let max = [vec![9 << 3], vec![0xff; 9], vec![0x01]].concat();
+    assert!(parse_call_response(&max, 0).is_ok(), "u64::MAX");
+    let over = [vec![9 << 3], vec![0xff; 9], vec![0x02]].concat();
+    assert!(parse_call_response(&over, 0).is_err(), "65 bits");
+}
+
+#[test]
+fn a_known_field_twice_or_mistyped_is_refused_in_every_message() {
+    let twice = |field: u8| vec![field << 3 | 2, 0, field << 3 | 2, 0];
+    for field in [2, 3] {
+        assert!(
+            parse_call_response(&twice(field), 8).is_err(),
+            "response field {field}"
+        );
+    }
+    assert!(
+        parse_call_response(&[2 << 3, 1], 8).is_err(),
+        "output as a varint"
+    );
+    assert!(
+        parse_describe_response(&twice(1)).is_err(),
+        "manifest twice"
+    );
+    assert!(
+        parse_describe_response(&[1 << 3, 1]).is_err(),
+        "manifest as a varint"
+    );
+    // Each request field twice, with a point present, so only the repeat can be the fault.
+    let with_point = |rest: &[u8]| [&[1 << 3 | 2, 1, b'p'][..], rest].concat();
+    assert!(parse_call_request(&with_point(&[]), 8).is_ok());
+    assert!(
+        parse_call_request(&with_point(&[1 << 3 | 2, 1, b'q']), 8).is_err(),
+        "point twice"
+    );
+    assert!(
+        parse_call_request(&with_point(&twice(2)), 8).is_err(),
+        "input twice"
+    );
+    assert!(
+        parse_call_request(&with_point(&[3 << 3, 1, 3 << 3, 1]), 8).is_err(),
+        "max_out twice"
+    );
+    assert!(
+        parse_call_request(&with_point(&[3 << 3 | 2, 0]), 8).is_err(),
+        "max_out as bytes"
+    );
+}
+
+#[test]
+fn a_request_round_trips_within_its_input_bound() {
+    let m = encode_call("rest", b"abc", 300);
+    assert_eq!(
+        parse_call_request(&m, 3),
+        Ok(CallRequest {
+            point: "rest",
+            input: b"abc",
+            max_out: 300
+        })
+    );
+    assert!(parse_call_request(&m, 2).is_err(), "input over its bound");
+    assert!(parse_call_request(&[2 << 3 | 2, 0], 8).is_err(), "no point");
+    assert!(
+        parse_call_request(&[1 << 3 | 2, 1, 0xff], 8).is_err(),
+        "point not UTF-8"
+    );
 }

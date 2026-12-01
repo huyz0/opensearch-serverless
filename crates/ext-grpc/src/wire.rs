@@ -33,14 +33,14 @@ pub const RESPONSE_OVERHEAD: usize = 512;
 
 fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
-        out.push((v & 0x7f) as u8 | 0x80);
+        out.push(((v & 0x7f) as u8).wrapping_add(0x80));
         v >>= 7;
     }
     out.push(v as u8);
 }
 
 fn put_bytes(out: &mut Vec<u8>, field: u8, bytes: &[u8]) {
-    out.push(field << 3 | 2);
+    out.push(field.wrapping_shl(3).wrapping_add(2));
     put_varint(out, bytes.len() as u64);
     out.extend_from_slice(bytes);
 }

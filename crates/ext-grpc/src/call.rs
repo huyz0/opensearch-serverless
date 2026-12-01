@@ -79,18 +79,18 @@ async fn exchange(
         let _ = incoming.flow_control().release_capacity(chunk.len());
     }
     let trailers = incoming.trailers().await.map_err(|e| unavailable(&e))?;
-    let status = trailers
-        .as_ref()
-        .and_then(|t| t.get("grpc-status"))
-        .or_else(|| head.headers.get("grpc-status"))
-        .and_then(|v| v.to_str().ok())
+    // A trailers-only answer carries its status in the headers.
+    let field = |name: &str| {
+        trailers
+            .as_ref()
+            .and_then(|t| t.get(name))
+            .or_else(|| head.headers.get(name))
+            .and_then(|v| v.to_str().ok())
+    };
+    let status = field("grpc-status")
         .ok_or_else(|| CallError::malformed_because("the answer has no grpc-status"))?;
     if status != "0" {
-        let text = trailers
-            .as_ref()
-            .and_then(|t| t.get("grpc-message"))
-            .map_or("", |v| v.to_str().unwrap_or(""));
-        return Err(grpc_failure(status, text));
+        return Err(grpc_failure(status, field("grpc-message").unwrap_or("")));
     }
     unframe(&message, max_msg)
         .map(<[u8]>::to_vec)
