@@ -138,7 +138,11 @@ fn judge(
     entry: &Entry,
     linked: &HashMap<String, Arc<dyn NativeInstance>>,
     taken: &[Taken],
+    reserved: &[&str],
 ) -> Result<(Manifest, Arc<dyn NativeInstance>), String> {
+    if reserved.contains(&entry.id.as_str()) {
+        return refuse(format!("`{}` is the id of a built-in plugin", entry.id));
+    }
     let tier = match entry.tier {
         PolicyTier::Native => Tier::Native,
         PolicyTier::Wasm => Tier::Wasm,
@@ -259,12 +263,24 @@ impl Registry {
         builtin: &[Taken],
         backend: &Arc<dyn Backend>,
     ) -> Self {
+        Self::load_beside(policy, linked, builtin, &[], backend)
+    }
+
+    /// [`Registry::load_with`] beside the built-in plugins named `reserved`,
+    /// whose ids no entry may take.
+    pub fn load_beside(
+        policy: &Policy,
+        linked: &HashMap<String, Arc<dyn NativeInstance>>,
+        builtin: &[Taken],
+        reserved: &[&str],
+        backend: &Arc<dyn Backend>,
+    ) -> Self {
         // ALLOC: at most the policy's MAX_PLUGINS entries, once at start.
         let mut taken: Vec<Taken> = builtin.to_vec();
         let mut plugins = Vec::new();
         for entry in policy.entries() {
             let guard = Guard::new(BreakerConfig::default(), seed_of(&entry.id));
-            let (state, manifest, instance) = match judge(entry, linked, &taken) {
+            let (state, manifest, instance) = match judge(entry, linked, &taken, reserved) {
                 Ok((m, i)) => {
                     for r in m.routes() {
                         taken.push(Taken {

@@ -384,6 +384,7 @@ src/async_search/tests.rs	new		the service against the stock recording
 src/jobs/manage.rs	new		extending, deleting and counting jobs
 src/security_route/admin.rs	new		securityconfig, permissionsinfo, closed routes and the cache flush
 src/plugins/assemble.rs	new		reading the policy, loading the registry and mounting the plugins and the status route
+src/plugins/builtin.rs	new		the built-in plugins, core code served by its own handlers and listed beside the policy's plugins: learning to rank
 src/boot/config/plugin_policy.rs	new		the OSS_PLUGINS variable
 src/plugins/events.rs	new		delivering lifecycle events to subscribed plugins from bounded queues
 src/alerting_route/search.rs	new		the monitor search route over a tenant's monitors (ADR 0075)
