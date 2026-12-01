@@ -10,7 +10,7 @@ use oss_coordinator::docs::by_query::Hit;
 use oss_ext::doc_sink::{Doc, DocResult, DocSink};
 use oss_ext::host::HostError;
 use oss_node::alerting_route::AlertingService;
-use oss_node::by_query::ShardMatches;
+use oss_node::shard_matches::ShardMatches;
 use oss_rest::RestError;
 use serde_json::{Value, json};
 

@@ -73,7 +73,7 @@ pub struct AlertingService {
     buffer_bytes: usize,
     search: Option<Arc<dyn crate::ad_route::WindowSearch>>,
     sender: Option<Arc<dyn ActionSender>>,
-    matches: Option<Arc<dyn crate::by_query::ShardMatches>>,
+    matches: Option<Arc<dyn crate::shard_matches::ShardMatches>>,
     history: Option<Arc<dyn oss_ext::doc_sink::DocSink>>,
 }
 
@@ -150,7 +150,7 @@ impl AlertingService {
 
     /// Finds the documents a document-level monitor matches through `matches`.
     #[must_use]
-    pub fn with_matches(mut self, matches: Arc<dyn crate::by_query::ShardMatches>) -> Self {
+    pub fn with_matches(mut self, matches: Arc<dyn crate::shard_matches::ShardMatches>) -> Self {
         self.matches = Some(matches);
         self
     }
