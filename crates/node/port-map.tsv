@@ -503,6 +503,11 @@ src/ip2geo/builder.rs	new		builds the range table from ordered ranges, streaming
 src/ip2geo/index.rs	new		the table index and the lookup of an address in one record span
 tests/ip2geo_table.rs	new		tests of the ip2geo range table against a linear scan
 src/index_route/model_refs.rs	new		which k-NN models a created index names, recorded before its descriptor is written
+src/ip2geo/csv.rs	new		a streaming CSV record reader with a bound on one record
+src/ip2geo/cidr.rs	new		a CIDR block as the address range it covers
+src/ip2geo/schema.rs	new		the named fields of a datasource and their fixed-width payload
+src/ip2geo/load.rs	new		the two streaming passes that turn a datasource CSV into range tables
+tests/ip2geo_load.rs	new		tests of the ip2geo CSV load
 src/ml_route/stats.rs	new		this node's predict counters and latencies for profile, and the model and connector counts for stats
 src/ad_route/run/flush.rs	new		the checkpoints written when a node stops, for the models fed since their last; no Java counterpart (anomaly-detection ADR 0078)
 src/ml_route/tools.rs	new		the agent tool list and one tool, fixed by the build and read from memory
