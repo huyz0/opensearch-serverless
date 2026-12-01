@@ -25,7 +25,7 @@ impl Timing {
         visibility_lag_ms: 2_000,
     };
 
-    fn wait_ms(self) -> i64 {
+    pub(crate) fn wait_ms(self) -> i64 {
         self.max_skew_ms
             .max(0)
             .saturating_add(self.visibility_lag_ms.max(0))

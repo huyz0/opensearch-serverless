@@ -155,7 +155,7 @@ impl AlertingService {
         end: i64,
         dryrun: bool,
     ) -> Result<Value, RestError> {
-        let start = end.saturating_sub(period_millis(monitor));
+        let start = end.saturating_sub(period_millis(monitor, end));
         let input = &monitor["inputs"][0]["doc_level_input"];
         let indices: Vec<String> = input["indices"]
             .as_array()

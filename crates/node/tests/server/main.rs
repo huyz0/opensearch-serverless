@@ -15,6 +15,7 @@ mod ad_routes;
 mod ad_run;
 mod ad_stock;
 mod ad_takeover;
+mod ad_tasks;
 mod ad_top;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod alerting_actions;

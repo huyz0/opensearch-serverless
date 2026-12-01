@@ -511,9 +511,11 @@ tests/ip2geo_load.rs	new		tests of the ip2geo CSV load
 src/ml_route/stats.rs	new		this node's predict counters and latencies for profile, and the model and connector counts for stats
 src/ad_route/run/flush.rs	new		the checkpoints written when a node stops, for the models fed since their last; no Java counterpart (anomaly-detection ADR 0078)
 src/ml_route/tools.rs	new		the agent tool list and one tool, fixed by the build and read from memory
-src/alerting_route/execute_docs.rs	new		a document-level monitor run: walk each shard above a sequence-number checkpoint, match stored queries, write findings
 src/boot/config/plugins/ad.rs	new		the anomaly detection checkpoint interval, skew and visibility lag read from the environment
+src/alerting_route/execute_docs.rs	new		a document-level monitor run: walk each shard above a sequence-number checkpoint, match stored queries, write findings
+src/ip2geo/store.rs	new		the ip2geo tables as objects: chunked records, family indexes and a version register
 src/alerting_route/findings.rs	new		the findings search over what document monitors wrote
 src/ml_route/local_torch.rs	new		deploying and predicting a TorchScript sentence highlighter through a worker process
 src/ml_route/torch.rs	new		the model worker process: spawn, handshake, one pass at a time, timeout and kill
 src/ml_route/torch/tests.rs	new		unit tests of the worker over scripts that answer in canned frames
+src/ad_route/tasks_route.rs	new		POST|GET /detectors/tasks/_search: a search of the task index through the node search, empty when nothing wrote it (steps 52 to 55 of ad-results.json; step 56 needs the reader to parse the query against an existing index)

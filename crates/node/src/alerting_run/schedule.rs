@@ -44,8 +44,18 @@ struct Owned {
     /// The content key of the body held, to see a replacement.
     content: String,
     version: i64,
+    /// The period's length; zero for a cron schedule.
     period_ms: i64,
+    /// The cron schedule, when it has one.
+    cron: Option<Cron>,
     body: Value,
+}
+
+/// A cron schedule and the next time it matches that this node has not run.
+struct Cron {
+    expression: String,
+    timezone: String,
+    next: Option<i64>,
 }
 
 #[derive(Default)]
@@ -83,6 +93,12 @@ fn period_ms(schedule: &str) -> Option<i64> {
         _ => return None,
     };
     interval.parse::<i64>().ok()?.checked_mul(unit)
+}
+
+/// A cron schedule's expression and zone; a period schedule has none.
+fn cron_of(schedule: &str) -> Option<(String, String)> {
+    let (zone, expression) = schedule.strip_prefix("cron:")?.split_once(':')?;
+    Some((expression.to_owned(), zone.to_owned()))
 }
 
 impl Scheduler {
@@ -135,8 +151,21 @@ impl Scheduler {
             report.refreshed = true;
         }
         let State { owned, claims, .. } = &mut *state;
-        for m in owned.iter() {
-            let Some(slot) = latest_due(now_ms, m.period_ms, self.timing) else {
+        let ready = now_ms.saturating_sub(self.timing.wait_ms());
+        for m in owned.iter_mut() {
+            // A cron monitor's slot is the minute it matched; a period's is its number.
+            let (slot, end) = match &m.cron {
+                Some(cron) => match cron.next.filter(|at| *at <= ready) {
+                    Some(at) => (u64::try_from(at / 60_000).ok(), at),
+                    None => continue,
+                },
+                None => (
+                    latest_due(now_ms, m.period_ms, self.timing),
+                    // The period's end, set below once the slot is known.
+                    0,
+                ),
+            };
+            let Some(slot) = slot else {
                 continue;
             };
             let name = format!("{}/{}", m.tenant, m.id);
@@ -155,15 +184,24 @@ impl Scheduler {
                 }
             };
             claims.insert(name.clone(), (claim.generation, slot));
+            if let Some(cron) = &mut m.cron {
+                // Matches that came and went while this node was away are not run.
+                cron.next =
+                    crate::ism_run::cron::next_after(&cron.expression, &cron.timezone, ready);
+            }
             if !claim.won {
                 report.lost.push((name, slot));
                 continue;
             }
-            let end = i64::try_from(slot)
-                .ok()
-                .and_then(|s| s.checked_add(1))
-                .and_then(|s| s.checked_mul(m.period_ms))
-                .unwrap_or(now_ms);
+            let end = if m.cron.is_some() {
+                end
+            } else {
+                i64::try_from(slot)
+                    .ok()
+                    .and_then(|s| s.checked_add(1))
+                    .and_then(|s| s.checked_mul(m.period_ms))
+                    .unwrap_or(now_ms)
+            };
             match self
                 .service
                 .run_scheduled(&m.tenant, &m.id, m.version, &m.body, end)
@@ -213,7 +251,11 @@ impl Scheduler {
         for tenant in tenants {
             let monitors = Monitors::new(&self.store, &self.base, &tenant)?;
             for (id, entry) in monitors.index()?.iter() {
-                let Some(period) = period_ms(&entry.schedule).filter(|_| entry.enabled) else {
+                let cron = cron_of(&entry.schedule);
+                let Some(period) = period_ms(&entry.schedule)
+                    .or_else(|| cron.as_ref().map(|_| 0))
+                    .filter(|_| entry.enabled)
+                else {
                     continue;
                 };
                 if !self.tries(&format!("{tenant}/{id}"), live) {
@@ -242,6 +284,18 @@ impl Scheduler {
                             content: entry.content.clone(),
                             version: entry.version,
                             period_ms: period,
+                            cron: cron.map(|(expression, timezone)| {
+                                let next = crate::ism_run::cron::next_after(
+                                    &expression,
+                                    &timezone,
+                                    now_ms.saturating_sub(self.timing.wait_ms()),
+                                );
+                                Cron {
+                                    expression,
+                                    timezone,
+                                    next,
+                                }
+                            }),
                             body,
                         }
                     }

@@ -80,6 +80,15 @@ struct World {
 }
 
 fn world(throttle: bool) -> World {
+    world_with(json!({
+        "name": "tell", "destination_id": "cfg-1",
+        "message_template": {"source": "{{ctx.monitor.name}} found {{ctx.results.0.hits.total.value}} ({{ctx.trigger.name}})"},
+        "throttle_enabled": throttle,
+        "throttle": {"value": 60, "unit": "MINUTES"},
+    }))
+}
+
+fn world_with(action: Value) -> World {
     let r = rig();
     let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
     let hits = Arc::new(AtomicI64::new(4));
@@ -90,12 +99,7 @@ fn world(throttle: bool) -> World {
         .with_sender(Arc::clone(&sent) as _)
         .with_history(Arc::clone(&history) as _);
     let mut body = monitor("acts", true);
-    body["triggers"][0]["query_level_trigger"]["actions"] = json!([{
-        "name": "tell", "destination_id": "cfg-1",
-        "message_template": {"source": "{{ctx.monitor.name}} found {{ctx.results.0.hits.total.value}} ({{ctx.trigger.name}})"},
-        "throttle_enabled": throttle,
-        "throttle": {"value": 60, "unit": "MINUTES"},
-    }]);
+    body["triggers"][0]["query_level_trigger"]["actions"] = json!([action]);
     let (status, made) = call(&r, "POST", BASE, Some(&body));
     assert_eq!(status, 201, "{made}");
     World {
@@ -286,5 +290,61 @@ fn a_bucket_trigger_opens_an_alert_for_each_bucket_that_holds_and_completes_it_w
     assert_eq!(done.len(), 1);
     let doc: Value = serde_json::from_slice(&done[0].1.source).expect("json");
     assert_eq!(doc["agg_alert_content"]["bucket_keys"], json!(["y"]));
+    oss_reader::painless_switch::set_native_compile(false);
+}
+
+/// What the world's sender has been told, in order.
+fn told(w: &World) -> Vec<String> {
+    w.sent
+        .messages
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, text)| text.clone())
+        .collect()
+}
+
+fn policy(scope: Value) -> Value {
+    json!({
+        "name": "tell", "destination_id": "cfg-1",
+        "message_template": {"source": "n={{ctx.newAlerts.0.state}} d={{ctx.dedupedAlerts.0.state}} c={{ctx.completedAlerts.0.state}} a={{ctx.alert.state}}"},
+        "throttle_enabled": false,
+        "action_execution_policy": {"action_execution_scope": scope},
+    })
+}
+
+#[test]
+fn an_action_policy_picks_which_alerts_and_how_many_messages() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    // Only new alerts: the run that opens one, not the runs that find it again.
+    let w = world_with(policy(json!({"per_alert": {"actionable_alerts": ["NEW"]}})));
+    w.run(1_000_000);
+    w.run(1_060_000);
+    assert_eq!(told(&w), vec!["n= d= c= a=ACTIVE"]);
+    // Only completed alerts: nothing while it stays open, one when it clears.
+    let w = world_with(policy(
+        json!({"per_alert": {"actionable_alerts": ["COMPLETED"]}}),
+    ));
+    w.run(1_000_000);
+    w.run(1_060_000);
+    assert!(told(&w).is_empty());
+    w.hits.store(0, Ordering::SeqCst);
+    w.run(1_120_000);
+    assert_eq!(told(&w), vec!["n= d= c= a=COMPLETED"]);
+    // One message a run, however many alerts: new, then deduped, then completed.
+    let w = world_with(policy(json!({"per_execution": {}})));
+    w.run(1_000_000);
+    w.run(1_060_000);
+    w.hits.store(0, Ordering::SeqCst);
+    w.run(1_120_000);
+    assert_eq!(
+        told(&w),
+        vec![
+            "n=ACTIVE d= c= a=",
+            "n= d=ACTIVE c= a=",
+            "n= d= c=COMPLETED a=",
+        ]
+    );
     oss_reader::painless_switch::set_native_compile(false);
 }

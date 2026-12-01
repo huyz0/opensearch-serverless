@@ -110,7 +110,7 @@ impl AlertingService {
 
     /// One run of a bucket-level `monitor` over the period ending at `end`.
     pub(super) fn run_bucket_monitor(&self, monitor: &Value, end: i64) -> Result<Value, RestError> {
-        let start = end.saturating_sub(period_millis(monitor));
+        let start = end.saturating_sub(period_millis(monitor, end));
         let triggers: Vec<&Value> = monitor["triggers"]
             .as_array()
             .into_iter()
