@@ -143,7 +143,11 @@ fn dls_and_fls_on_one_permission_both_apply() {
 // docs/specs/security-complete AC-45
 #[test]
 fn include_lists_and_masked_fields_grant_nothing() {
-    for extra in [r#""fls":["owner"]"#, r#""masked_fields":["secret"]"#] {
+    for extra in [
+        r#""fls":["owner"]"#,
+        r#""masked_fields":["secret::SHA-256"]"#,
+        r#""masked_fields":["sec*"]"#,
+    ] {
         let dir = TempDir::new("boot-fls-include");
         let role = format!(
             r#"{{"index_permissions":[{{"index_patterns":["docs*"],"allowed_actions":["read"],{extra}}}]}}"#
@@ -246,4 +250,76 @@ fn inner_hits_and_top_hits_are_refused_while_a_field_is_hidden() {
         let r = search(&n, body);
         assert_eq!(r.0, 403, "{body}: {r:?}");
     }
+}
+
+const MASK_SECRET: &str = r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],"masked_fields":["secret"]}]}"#;
+
+// docs/specs/security-complete AC-60
+#[test]
+fn a_masked_field_is_returned_as_its_digest() {
+    let dir = TempDir::new("boot-mask");
+    let n = node_with(&dir, MASK_SECRET);
+    let r = search(&n, r#"{"track_total_hits":true,"sort":[{"n":"asc"}]}"#);
+    assert_eq!(r.0, 200, "{r:?}");
+    assert_eq!(total(&r.1), 3, "{r:?}");
+    let v: serde_json::Value = serde_json::from_str(&r.1).expect("json");
+    let hits = v["hits"]["hits"].as_array().expect("hits");
+    let digests: Vec<&str> = hits
+        .iter()
+        .map(|h| h["_source"]["secret"].as_str().expect("masked"))
+        .collect();
+    for d in &digests {
+        assert_eq!(d.len(), 64, "{d}");
+        assert!(d.bytes().all(|b| b.is_ascii_hexdigit()), "{d}");
+    }
+    assert!(!r.1.contains("\"s1\"") && !r.1.contains("\"s2\""), "{r:?}");
+    assert_eq!(hits[0]["_source"]["owner"], "u");
+    // A source filter naming the masked field is refused; one that does not is served.
+    let named = search(&n, r#"{"_source":["secret","owner"]}"#);
+    assert_eq!(named.0, 403, "{named:?}");
+    let only = search(&n, r#"{"_source":["owner"]}"#);
+    assert_eq!(only.0, 200, "{only:?}");
+    assert!(!only.1.contains("secret"), "{only:?}");
+    // The same value masks the same way on every request.
+    let again = search(&n, r#"{"sort":[{"n":"asc"}]}"#);
+    let w: serde_json::Value = serde_json::from_str(&again.1).expect("json");
+    assert_eq!(w["hits"]["hits"][0]["_source"]["secret"], digests[0]);
+    let admin_view = admin(&n, "POST", "/docs/_search", Some("{}"));
+    assert!(admin_view.1.contains(r#""secret":"s1""#), "{admin_view:?}");
+}
+
+// docs/specs/security-complete AC-61
+#[test]
+fn a_request_that_names_a_masked_field_is_refused() {
+    let dir = TempDir::new("boot-mask-names");
+    let n = node_with(&dir, MASK_SECRET);
+    for body in [
+        r#"{"query":{"term":{"secret":"s1"}}}"#,
+        r#"{"sort":[{"secret":"asc"}]}"#,
+        r#"{"size":0,"aggs":{"t":{"terms":{"field":"secret"}}}}"#,
+        r#"{"aggs":{"a":{"top_hits":{}}}}"#,
+        r#"{"docvalue_fields":["owner"]}"#,
+    ] {
+        let r = search(&n, body);
+        assert_eq!(r.0, 403, "{body}: {r:?}");
+    }
+    let r = send(&n, USER, "GET", "/docs/_search?q=secret:s1", None);
+    assert_eq!(r.0, 403, "{r:?}");
+}
+
+// docs/specs/security-complete AC-61
+#[test]
+fn a_masked_grant_is_refused_the_routes_that_cannot_mask() {
+    let dir = TempDir::new("boot-mask-routes");
+    let n = node_with(&dir, MASK_SECRET);
+    for (method, target, body) in [
+        ("GET", "/docs/_doc/1", None),
+        ("GET", "/docs/_source/1", None),
+        ("POST", "/_msearch", Some("{\"index\":\"docs\"}\n{}\n")),
+    ] {
+        let r = send(&n, USER, method, target, body);
+        assert_eq!(r.0, 403, "{method} {target}: {r:?}");
+    }
+    let count = send(&n, USER, "POST", "/docs/_count", Some("{}"));
+    assert_eq!(count.0, 200, "{count:?}");
 }

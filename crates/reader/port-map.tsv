@@ -409,3 +409,5 @@ src/knn/model_tests.rs	new		tests of a knn query over a model-mapped field
 src/mapping_error.rs	new		the reader mapping's error, split out of mapping.rs
 src/knn/model.rs	new		a knn query over a field that names a trained model (ADR 0087)
 src/knn/models.rs	new		loads the trained models a shard mapping names before its segments open
+src/fetch/source_mask.rs	new		field masking of a returned source: a keyed BLAKE2b-256 digest in place of each scalar under a masked path
+src/fetch/source_mask_tests.rs	new		tests of source masking

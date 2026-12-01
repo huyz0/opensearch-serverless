@@ -31,6 +31,8 @@ fn json(v: &Value<'_>) -> Json {
         Value::Array(items) => Json::Arr(items.iter().map(json).collect()),
         // ALLOC: one string, as above.
         Value::Str(s) => Json::Str((*s).to_owned()),
+        // ALLOC: one digest, as above.
+        Value::Masked(s) => Json::Str(s.clone()),
         // ALLOC: one number's text, as above.
         Value::Num(t) => Json::Num((*t).to_owned()),
         Value::Bool(b) => Json::Bool(*b),

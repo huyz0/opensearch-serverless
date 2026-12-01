@@ -19,6 +19,10 @@ pub struct ReadView {
     pub query: Option<String>,
     /// The fields the reads must not return or mention, sorted.
     pub hidden: Vec<String>,
+    /// The fields the reads return as a digest, sorted.
+    pub masked: Vec<String>,
+    /// The salt the digests are keyed with.
+    pub salt: std::sync::Arc<str>,
 }
 
 /// Where a request's security view comes from.
@@ -108,7 +112,7 @@ impl ReadView {
     /// of one, or a wildcard that could stand for any of those.
     fn names(&self, name: &str) -> bool {
         let wild = name.contains(['*', '?']);
-        self.hidden.iter().any(|h| {
+        self.hidden.iter().chain(&self.masked).any(|h| {
             name == h
                 || name
                     .strip_prefix(h.as_str())
@@ -124,7 +128,7 @@ impl ReadView {
     /// route that does not go through `_source`: any key or string of the
     /// body, and the URL parameters that carry fields.
     pub(super) fn check(&self, rec: &Recorder, req: &Request<'_>) -> Result<(), Answer> {
-        if self.hidden.is_empty() {
+        if self.hidden.is_empty() && self.masked.is_empty() {
             return Ok(());
         }
         // `q` searches every field by default, so it is refused outright.
@@ -173,6 +177,8 @@ pub(super) fn narrow(source: &mut SearchSource, view: Option<&ReadView>) -> Resu
         source.source.excludes.push(field.clone());
         source.source.excludes.push(format!("{field}.*"));
     }
+    source.source.masked.clone_from(&view.masked);
+    view.salt.as_ref().clone_into(&mut source.source.salt);
     let Some(filter) = &view.query else {
         return Ok(());
     };

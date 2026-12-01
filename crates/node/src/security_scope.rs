@@ -17,12 +17,28 @@ const READ: &str = "indices:data/read/search";
 /// A [`ReadScope`] over the security snapshot.
 pub struct SecurityScope {
     state: Arc<SecurityState>,
+    salt: Arc<str>,
 }
+
+/// The salt masked fields are keyed with when none is set: the stock plugin's default.
+const DEFAULT_SALT: &str = "e1ukloTsQlOgPquJ";
 
 impl SecurityScope {
     /// A scope reading roles from `state`.
     pub fn new(state: Arc<SecurityState>) -> Self {
-        Self { state }
+        let salt = std::env::var("OSS_SECURITY_COMPLIANCE_SALT")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| DEFAULT_SALT.to_owned());
+        Self::with_salt(state, &salt)
+    }
+
+    /// A scope masking with `salt`.
+    pub fn with_salt(state: Arc<SecurityState>, salt: &str) -> Self {
+        Self {
+            state,
+            salt: Arc::from(salt),
+        }
     }
 }
 
@@ -51,10 +67,16 @@ impl ReadScope for SecurityScope {
         };
         match config.index_scope(who(identity), READ, &names) {
             None => Err(refused()),
-            Some(scope) if scope.query.is_none() && scope.hidden.is_empty() => Ok(None),
+            Some(scope)
+                if scope.query.is_none() && scope.hidden.is_empty() && scope.masked.is_empty() =>
+            {
+                Ok(None)
+            }
             Some(scope) => Ok(Some(ReadView {
                 query: scope.query,
                 hidden: scope.hidden,
+                masked: scope.masked,
+                salt: Arc::clone(&self.salt),
             })),
         }
     }

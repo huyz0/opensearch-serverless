@@ -27,12 +27,16 @@ pub struct SourceFilter {
     pub excludes: Vec<String>,
     /// `stored_fields: _none_`: the hit has no `_id` either.
     pub no_id: bool,
+    /// The fields whose values a hit carries as a digest, by dotted path.
+    pub masked: Vec<String>,
+    /// The salt the digests are keyed with.
+    pub salt: String,
 }
 
 impl SourceFilter {
     /// Whether the stored source is written as stored.
     pub fn is_whole(&self) -> bool {
-        !self.skip && self.includes.is_empty() && self.excludes.is_empty()
+        !self.skip && self.includes.is_empty() && self.excludes.is_empty() && self.masked.is_empty()
     }
 }
 
@@ -380,6 +384,11 @@ pub fn write_filtered(out: &mut dyn Write, f: &SourceFilter, source: &[u8]) -> i
             exclude: Auto::Patterns(&f.excludes),
         };
         filter.object(entries, include, &include.start(), &filter.exclude.start())
+    };
+    let kept = if f.masked.is_empty() {
+        kept
+    } else {
+        super::source_mask::mask_object(kept, f, "")
     };
     // ALLOC: one entry a key of the widest object written.
     let mut order = Vec::new();

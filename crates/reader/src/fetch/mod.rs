@@ -12,5 +12,6 @@ pub mod source_fields;
 pub mod source_filter;
 mod source_geo;
 mod source_map;
+mod source_mask;
 mod source_values;
 pub mod stored_fields;

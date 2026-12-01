@@ -40,6 +40,7 @@ fn an_exclude_list_names_the_hidden_fields() {
         Some(Scope {
             query: None,
             hidden: vec!["address.zip".to_owned(), "secret".to_owned()],
+            masked: Vec::new(),
         })
     );
 }
@@ -52,7 +53,8 @@ fn an_identity_without_fls_hides_nothing() {
         scope(&c, &["docs1"]),
         Some(Scope {
             query: None,
-            hidden: Vec::new()
+            hidden: Vec::new(),
+            masked: Vec::new()
         })
     );
 }
@@ -84,6 +86,7 @@ fn dls_and_fls_on_one_permission_both_apply() {
         Some(Scope {
             query: Some(r#"{"term":{"o":1}}"#.to_owned()),
             hidden: vec!["secret".to_owned()],
+            masked: Vec::new(),
         })
     );
 }
@@ -94,8 +97,12 @@ fn include_lists_mixed_lists_and_masked_fields_grant_nothing() {
     for extra in [
         r#","fls":["visible"]"#,
         r#","fls":["visible","~secret"]"#,
-        r#","masked_fields":["ssn"]"#,
-        r#","fls":["~secret"],"masked_fields":["ssn"]"#,
+        r#","masked_fields":["ssn::/x/::y"]"#,
+        r#","masked_fields":["ssn::SHA-256"]"#,
+        r#","masked_fields":["s*"]"#,
+        r#","masked_fields":["s?n"]"#,
+        r#","masked_fields":[""]"#,
+        r#","fls":["~secret"],"masked_fields":["ssn","a::b"]"#,
         r#","fls":["~sec*"]"#,
         r#","fls":["~s?cret"]"#,
         r#","fls":["~"]"#,
@@ -125,4 +132,42 @@ fn indices_with_different_hidden_fields_are_refused_together() {
     assert_eq!(scope(&c, &["a1"]).expect("a").hidden, ["x"]);
     assert_eq!(scope(&c, &["b1"]).expect("b").hidden, ["y"]);
     assert_eq!(scope(&c, &["a1", "b1"]), None);
+}
+
+// docs/specs/security-complete AC-60
+#[test]
+fn plain_masked_names_grant_and_are_sorted() {
+    let c = config(&[(
+        "r",
+        &role(r#","masked_fields":["ssn","a.b"],"fls":["~secret"]"#),
+    )]);
+    let got = scope(&c, &["docs1"]).expect("plain names grant");
+    assert_eq!(got.masked, ["a.b", "ssn"]);
+    assert_eq!(got.hidden, ["secret"]);
+}
+
+// docs/specs/security-complete AC-61
+#[test]
+fn permissions_with_different_masked_fields_are_refused_together() {
+    let a = config(&[
+        ("ra", &role(r#","masked_fields":["a"]"#)),
+        ("rb", &role(r#","masked_fields":["b"]"#)),
+    ]);
+    assert_eq!(scope(&a, &["docs1"]), None);
+    let none = config(&[
+        ("ra", &role(r#","masked_fields":["a"]"#)),
+        ("rb", &role("")),
+    ]);
+    assert_eq!(scope(&none, &["docs1"]), None);
+    let same = config(&[
+        ("ra", &role(r#","masked_fields":["a","a"]"#)),
+        ("rb", &role(r#","masked_fields":["a"]"#)),
+    ]);
+    assert_eq!(scope(&same, &["docs1"]).expect("agree").masked, ["a"]);
+    // A plain filter cannot carry the masking.
+    let c = config(&[("r", &role(r#","masked_fields":["a"]"#))]);
+    assert_eq!(
+        c.index_filter(Who::stored("u"), SEARCH, &["docs1"]),
+        oss_coordinator::security::Filter::Refused
+    );
 }

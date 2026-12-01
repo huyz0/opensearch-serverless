@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use oss_doc::mapping::json::{Json, parse};
 
+mod permission;
 mod tenants;
 pub use tenants::TenantPermission;
 
@@ -34,6 +35,8 @@ pub struct IndexPermission {
     pub field_rules: bool,
     /// The fields an exclude-list `fls` (every entry `~field`) hides, sorted.
     pub hidden: Vec<String>,
+    /// The fields `masked_fields` (plain names only) returns as a digest, sorted.
+    pub masked: Vec<String>,
 }
 
 /// What a read of some indices carries for a user: the query it must also
@@ -45,6 +48,8 @@ pub struct Scope {
     pub query: Option<String>,
     /// The fields field-level security hides, sorted; none when it hides none.
     pub hidden: Vec<String>,
+    /// The fields a read returns as a digest, sorted; none when it masks none.
+    pub masked: Vec<String>,
 }
 
 /// The filter a read of some indices carries for a user.
@@ -98,45 +103,7 @@ fn role_of(doc: &Json) -> Role {
     let indices = match doc.get("index_permissions") {
         Some(Json::Arr(items)) => items
             .iter()
-            .map(|p| {
-                let present = |k: &str| match p.get(k) {
-                    Some(Json::Str(s)) => !s.is_empty(),
-                    Some(Json::Arr(a)) => !a.is_empty(),
-                    Some(Json::Null) | None => false,
-                    Some(_) => true,
-                };
-                let dls = match p.get("dls") {
-                    Some(Json::Str(s)) if !s.is_empty() => Some(s.clone()),
-                    _ => None,
-                };
-                let fls = strings(p, "fls");
-                // Only an array of `~field` entries is an exclude list; any other
-                // non-empty `fls` (an include entry, a string) grants nothing.
-                let exclude_list = matches!(p.get("fls"), Some(Json::Arr(a)) if a.len() == fls.len())
-                    && fls
-                        .iter()
-                        .all(|f| f.starts_with('~') && f.len() > 1 && !f.contains(['*', '?']));
-                let field_rules = (present("fls") && !exclude_list)
-                    || present("masked_fields")
-                    || (dls.is_none() && present("dls"));
-                let mut hidden: Vec<String> = if exclude_list {
-                    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-                    fls.iter().map(|f| f[1..].to_owned()).collect()
-                } else {
-                    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-                    Vec::new()
-                };
-                hidden.sort();
-                hidden.dedup();
-                IndexPermission {
-                    patterns: strings(p, "index_patterns"),
-                    actions: strings(p, "allowed_actions"),
-                    restricted: field_rules || dls.is_some() || !hidden.is_empty(),
-                    dls,
-                    field_rules,
-                    hidden,
-                }
-            })
+            .map(permission::index_permission)
             // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
             .collect(),
         // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
@@ -407,7 +374,7 @@ impl Authz {
         let all = ["*"];
         let wanted: &[&str] = if indices.is_empty() { &all } else { indices };
         // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
-        let mut agreed: Option<(BTreeSet<String>, Vec<String>)> = None;
+        let mut agreed: Option<(BTreeSet<String>, Vec<String>, Vec<String>)> = None;
         // Each distinct query is made once, however many indices name it.
         // ALLOC: one request's queries, at most the roles' permissions.
         let mut made: BTreeMap<&str, Option<String>> = BTreeMap::new();
@@ -421,7 +388,10 @@ impl Authz {
                 // ALLOC: one request's permissions, at most the roles' permissions.
                 .collect();
             let first = granting.first()?;
-            if granting.iter().any(|p| p.hidden != first.hidden) {
+            if granting
+                .iter()
+                .any(|p| p.hidden != first.hidden || p.masked != first.masked)
+            {
                 return None;
             }
             // ALLOC: one request's queries, at most the roles' permissions.
@@ -433,14 +403,14 @@ impl Authz {
                     queries.insert(made.clone()?);
                 }
             }
-            let here = (queries, first.hidden.clone());
+            let here = (queries, first.hidden.clone(), first.masked.clone());
             match &agreed {
                 None => agreed = Some(here),
                 Some(prev) if *prev == here => {}
                 Some(_) => return None,
             }
         }
-        let (queries, hidden) = agreed.unwrap_or_default();
+        let (queries, hidden, masked) = agreed.unwrap_or_default();
         let query = match queries.len() {
             0 => None,
             1 => queries.into_iter().next(),
@@ -456,7 +426,11 @@ impl Authz {
         if query.as_ref().is_some_and(|q| q.len() > MAX_FILTER_BYTES) {
             return None;
         }
-        Some(Scope { query, hidden })
+        Some(Scope {
+            query,
+            hidden,
+            masked,
+        })
     }
 
     /// The query alone ([`Self::index_scope`]): refused when the read would
@@ -470,7 +444,11 @@ impl Authz {
         substitute: &dyn Fn(&str) -> Option<String>,
     ) -> Filter {
         match self.index_scope(roles, user, action, indices, substitute) {
-            Some(Scope { query, hidden }) if hidden.is_empty() => {
+            Some(Scope {
+                query,
+                hidden,
+                masked,
+            }) if hidden.is_empty() && masked.is_empty() => {
                 query.map_or(Filter::None, Filter::Query)
             }
             _ => Filter::Refused,
