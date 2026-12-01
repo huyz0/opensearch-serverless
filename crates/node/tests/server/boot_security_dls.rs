@@ -8,7 +8,7 @@ use oss_node::boot::{Node, NodeConfig, start};
 use oss_testkit::TempDir;
 
 const ADMIN: &str = "admin:Adm1n!Password";
-const USER: &str = "u:Zz9!longEnough";
+pub(super) const USER: &str = "u:Zz9!longEnough";
 const API: &str = "/_plugins/_security/api";
 
 fn boot(root: &std::path::Path) -> Node {
@@ -26,18 +26,24 @@ fn boot(root: &std::path::Path) -> Node {
     start(&NodeConfig::from_lookup(lookup).expect("valid")).expect("starts")
 }
 
-fn send(n: &Node, who: &str, method: &str, target: &str, body: Option<&str>) -> (u16, String) {
+pub(super) fn send(
+    n: &Node,
+    who: &str,
+    method: &str,
+    target: &str,
+    body: Option<&str>,
+) -> (u16, String) {
     let r = support::request_as(n.addr(), method, target, body.map(str::as_bytes), Some(who));
     (r.status, r.text())
 }
 
-fn admin(n: &Node, method: &str, target: &str, body: Option<&str>) -> (u16, String) {
+pub(super) fn admin(n: &Node, method: &str, target: &str, body: Option<&str>) -> (u16, String) {
     send(n, ADMIN, method, target, body)
 }
 
 /// A node with index `docs` holding three documents (two owned by `u`, one
 /// by `v`), user `u`, and role `r` made from `role`.
-fn node_with(dir: &TempDir, role: &str) -> Node {
+pub(super) fn node_with(dir: &TempDir, role: &str) -> Node {
     let n = boot(dir.path());
     let put = |path: &str, body: &str| {
         let r = admin(&n, "PUT", &format!("{API}/{path}"), Some(body));
@@ -46,10 +52,10 @@ fn node_with(dir: &TempDir, role: &str) -> Node {
     put("internalusers/u", r#"{"password":"Zz9!longEnough"}"#);
     put("roles/r", role);
     put("rolesmapping/r", r#"{"users":["u"]}"#);
-    let mapping = r#"{"mappings":{"properties":{"owner":{"type":"keyword"},"kind":{"type":"keyword"},"n":{"type":"integer"}}}}"#;
+    let mapping = r#"{"mappings":{"properties":{"owner":{"type":"keyword"},"kind":{"type":"keyword"},"n":{"type":"integer"},"secret":{"type":"keyword"}}}}"#;
     assert_eq!(admin(&n, "PUT", "/docs", Some(mapping)).0, 200);
     for (id, owner, kind, count) in [("1", "u", "a", 1), ("2", "u", "b", 2), ("3", "v", "a", 4)] {
-        let body = format!(r#"{{"owner":"{owner}","kind":"{kind}","n":{count}}}"#);
+        let body = format!(r#"{{"owner":"{owner}","kind":"{kind}","n":{count},"secret":"s{id}"}}"#);
         let r = admin(
             &n,
             "PUT",
@@ -61,10 +67,10 @@ fn node_with(dir: &TempDir, role: &str) -> Node {
     n
 }
 
-const OWNED: &str = r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],
+pub(super) const OWNED: &str = r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],
     "dls":"{\"term\":{\"owner\":\"${user.name}\"}}"}]}"#;
 
-fn total(body: &str) -> u64 {
+pub(super) fn total(body: &str) -> u64 {
     let v: serde_json::Value = serde_json::from_str(body).expect("json");
     v["hits"]["total"]["value"].as_u64().expect("total")
 }
@@ -166,7 +172,7 @@ fn a_dls_identity_is_refused_the_routes_that_cannot_carry_the_filter() {
 
 // docs/specs/security-complete AC-41
 #[test]
-fn an_unrestricted_identity_is_unchanged_and_fls_still_grants_nothing() {
+fn an_unrestricted_identity_is_unchanged_and_an_include_list_still_grants_nothing() {
     let dir = TempDir::new("boot-dls-plain");
     let plain =
         r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"]}]}"#;
@@ -181,7 +187,7 @@ fn an_unrestricted_identity_is_unchanged_and_fls_still_grants_nothing() {
     assert_eq!(total(&r.1), 3, "{r:?}");
     assert_eq!(send(&n, USER, "GET", "/docs/_doc/3", None).0, 200);
     let fls = r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],
-        "dls":"{\"match_all\":{}}","fls":["~kind"]}]}"#;
+        "dls":"{\"match_all\":{}}","fls":["kind"]}]}"#;
     assert_eq!(
         admin(&n, "PUT", &format!("{API}/roles/r"), Some(fls)).0,
         200

@@ -9,6 +9,7 @@ use oss_reader::dsl::uri_query::UriQuery;
 use oss_reader::dsl::url_params::UrlParams;
 use oss_rest::Request;
 
+use super::scope::ReadView;
 use super::{Answer, bad_request, read_source};
 
 /// Sets the source's query from `q` when the request has one. `keep_body_query` leaves a query the
@@ -85,8 +86,11 @@ pub(super) const SEARCH_PARAMS: &[&str] = &[
 ];
 
 /// The body and URL parameters of a `_search`, a `q` replacing the body's query.
-pub(super) fn read_search_source(req: &mut Request<'_>) -> Result<SearchSource, Answer> {
-    let mut source = read_source(req)?;
+pub(super) fn read_search_source(
+    req: &mut Request<'_>,
+    view: Option<&ReadView>,
+) -> Result<SearchSource, Answer> {
+    let mut source = read_source(req, view)?;
     apply(req, &mut source, false)?;
     let track_total_hits = req.param("track_total_hits");
     let terminate_after = req.param("terminate_after");

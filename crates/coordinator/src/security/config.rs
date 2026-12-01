@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use oss_doc::mapping::json::{Json, parse};
 
 use super::Kind;
-use super::authz::{Authz, Filter, MAX_FILTER_BYTES};
+use super::authz::{Authz, Filter, MAX_FILTER_BYTES, Scope};
 
 /// The built-in role a static administrator holds.
 pub const ALL_ACCESS: &str = "all_access";
@@ -258,6 +258,25 @@ impl Config {
         let who = who.into();
         let backend = self.backend_roles_of(who);
         self.authz.index_filter(
+            &self.roles_of(who),
+            who.name,
+            action,
+            indices,
+            &|template| substitute(template, who.name, backend),
+        )
+    }
+
+    /// What a read of `indices` by `who` carries: the query to AND onto the
+    /// request's and the fields to hide, or `None` when it is refused.
+    pub fn index_scope<'a>(
+        &self,
+        who: impl Into<Who<'a>>,
+        action: &str,
+        indices: &[&str],
+    ) -> Option<Scope> {
+        let who = who.into();
+        let backend = self.backend_roles_of(who);
+        self.authz.index_scope(
             &self.roles_of(who),
             who.name,
             action,

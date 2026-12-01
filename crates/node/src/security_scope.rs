@@ -4,10 +4,9 @@
 
 use std::sync::Arc;
 
-use oss_coordinator::security::Filter;
 use oss_rest::{Request, RestError};
 
-use crate::search::scope::ReadScope;
+use crate::search::scope::{ReadScope, ReadView};
 use crate::security_authz::elements;
 use crate::security_state::SecurityState;
 use crate::security_who::who;
@@ -35,7 +34,7 @@ fn refused() -> RestError {
 }
 
 impl ReadScope for SecurityScope {
-    fn scope(&self, req: &Request<'_>) -> Result<Option<String>, RestError> {
+    fn scope(&self, req: &Request<'_>) -> Result<Option<ReadView>, RestError> {
         let Some(identity) = req.identity() else {
             return Err(refused());
         };
@@ -50,10 +49,13 @@ impl ReadScope for SecurityScope {
         let Some(names) = elements(&expression) else {
             return Err(refused());
         };
-        match config.index_filter(who(identity), READ, &names) {
-            Filter::None => Ok(None),
-            Filter::Query(q) => Ok(Some(q)),
-            Filter::Refused => Err(refused()),
+        match config.index_scope(who(identity), READ, &names) {
+            None => Err(refused()),
+            Some(scope) if scope.query.is_none() && scope.hidden.is_empty() => Ok(None),
+            Some(scope) => Ok(Some(ReadView {
+                query: scope.query,
+                hidden: scope.hidden,
+            })),
         }
     }
 }

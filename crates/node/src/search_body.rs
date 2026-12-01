@@ -4,6 +4,7 @@
 use oss_reader::dsl::{MAX_RECORDED_BYTES, Recorder, SearchSource, source};
 use oss_rest::Request;
 
+use super::scope::ReadView;
 use super::{Answer, bad_request};
 
 /// The body streamed through the recorder, its growth reserved first.
@@ -33,8 +34,14 @@ pub(super) fn record_body(req: &mut Request<'_>) -> Result<Recorder, Answer> {
 }
 
 /// The body, streamed through the recorder, and the URL parameters.
-pub(super) fn read_source(req: &mut Request<'_>) -> Result<SearchSource, Answer> {
+pub(super) fn read_source(
+    req: &mut Request<'_>,
+    view: Option<&ReadView>,
+) -> Result<SearchSource, Answer> {
     let rec = record_body(req)?;
+    if let Some(view) = view {
+        view.check(&rec, req)?;
+    }
     let mut source = SearchSource::parse(&rec).map_err(bad_request)?;
     let from = req.param("from");
     let size = req.param("size");

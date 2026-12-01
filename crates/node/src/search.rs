@@ -214,13 +214,23 @@ impl<S: BlobStore + 'static> SearchService<S> {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let started = Instant::now();
-        let mut source = match uri_query::read_search_source(req) {
+        let view = match self.security_view(req) {
+            Ok(view) => view,
+            Err(Answer::Rest(e)) => return Err(e),
+            Err(Answer::Search(e)) => return send(resp, &e),
+        };
+        let mut source = match uri_query::read_search_source(req, view.as_ref()) {
             Ok(source) => source,
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
         let named = req.path_param("index");
         match self.run_pipeline(req, &mut source, named.as_deref()) {
+            Ok(()) => {}
+            Err(Answer::Rest(e)) => return Err(e),
+            Err(Answer::Search(e)) => return send(resp, &e),
+        }
+        match scope::narrow(&mut source, view.as_ref()) {
             Ok(()) => {}
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),

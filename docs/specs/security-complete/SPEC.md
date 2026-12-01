@@ -19,7 +19,7 @@ Each slice is one PR with its own acceptance criteria below (added when the slic
 | 7a | LDAP authentication of basic credentials (a native LDAP v3 client in the node; [ADR 0094](../../adr/0094-ldap-authentication-is-a-bounded-native-bind-and-search.md)) | |
 | 7b | Client-certificate authentication (mTLS at the edge, the identity handed to the server over a channel a client cannot forge) | |
 | 8a | Document-level security on search and count; every other data route refused for dls roles (this change, spec and ADR 0095 first) | |
-| 8b | Field-level security and masked fields | |
+| 8b | Field-level security by exclude list on search and count (this change, spec and ADR 0097 first); include lists and masked fields stay refused (8c) | |
 | 9 | Audit log (categories, sinks, bounded queue, no request on the request path) | |
 | 10 | Dashboards multi-tenancy (tenant selection, `securitytenant` header) | |
 
@@ -82,6 +82,14 @@ Fail closed: any other data route (`/_search` with no index, `_msearch`, `_doc` 
 
 Cost: no store request; the filter is made from the security snapshot the route check already read, and parsed once a request, at most 64 KiB.
 
+## Slice 8b: field-level security by exclude list
+
+A role's `fls` that lists only `~field` entries hides those fields (and their subfields) from a caller on `/{index}/_search` and `/{index}/_count` ([ADR 0097](../../adr/0097-field-level-security-by-exclude-list-hides-source-and-refuses-references.md)). The node adds the hidden fields to the request's `_source` excludes, so no hit carries them, and refuses a request that could still reveal one: it names a hidden field (exactly, or as a parent or child path) in any object key or string of the body or in `q`, `df`, `sort`, `_source`, `_source_includes`, `_source_excludes`, `docvalue_fields`, `stored_fields`; it has a `query` string that mentions the field name; or it uses a feature that returns values by another route (`fields`, `docvalue_fields`, `stored_fields`, `script_fields`, `script`, `runtime_mappings`, `highlight`).
+
+Several permissions that grant a read must agree: their exclude lists are identical (none counts as an empty list), else the read is refused; `dls` and `fls` on one permission compose. An `fls` with an include entry (no `~`), a mix of both, and `masked_fields` still grant nothing (8c).
+
+Cost: no store request; one pass over the recorded body, bounded by the body limit.
+
 ## Acceptance criteria
 
 - AC-1: A list of an empty kind is `200 {}`; a list of stored documents has each document's by-name rendering under its name, in name order, and no hash. Tests: `a_list_holds_every_document_as_a_read_renders_it`, `an_empty_kind_lists_as_an_empty_object`.
@@ -125,8 +133,13 @@ Cost: no store request; the filter is made from the security snapshot the route 
 
 - AC-39: A role with a dls permission reads through `/{index}/_search` and `/{index}/_count` only the documents its query matches, and aggregations count only those; a second role with no dls on the same index lifts the filter; two dls permissions are OR-ed. Tests: `a_dls_role_sees_only_matching_documents_through_search_and_count`, `aggregations_see_only_allowed_documents`, `a_dls_role_filters_its_reads_by_its_query`, `an_unfiltered_role_lifts_the_filter`, `two_dls_queries_are_or_ed`.
 - AC-40: `${user.name}` and `${user.roles}` are substituted JSON-escaped, so a value with a quote cannot change the query; an unknown variable (including `${user.attrs.*}`) or an unparseable dls is `403`. Tests: `a_user_name_with_a_quote_cannot_change_the_filter`, `the_roles_variable_is_a_list_of_escaped_strings`, `an_unknown_variable_or_unparseable_dls_is_refused`, `an_unparseable_dls_refuses_the_read`.
-- AC-41: Every data route not filtered by AC-39 is `403` for an identity whose grant on the index is a dls permission, and unchanged for one with an unrestricted grant; FLS and masked-field permissions still grant nothing. Tests: `a_dls_grant_is_not_a_grant_for_the_routes_that_cannot_filter`, `a_dls_identity_is_refused_the_routes_that_cannot_carry_the_filter`, `an_unrestricted_identity_is_unchanged_and_fls_still_grants_nothing`, `fls_and_masking_still_grant_nothing`, `an_index_no_role_covers_is_refused`.
+- AC-41: Every data route not filtered by AC-39 is `403` for an identity whose grant on the index is a dls permission, and unchanged for one with an unrestricted grant; FLS and masked-field permissions still grant nothing. Tests: `a_dls_grant_is_not_a_grant_for_the_routes_that_cannot_filter`, `a_dls_identity_is_refused_the_routes_that_cannot_carry_the_filter`, `an_unrestricted_identity_is_unchanged_and_an_include_list_still_grants_nothing`, `fls_and_masking_still_grant_nothing`, `an_index_no_role_covers_is_refused`.
 - AC-42: One request carries one filter: indices with different filters named together are refused, and a filter, or a template that expands to more than 64 KiB, is refused as it is built. A variable is taken only where its value cannot restructure the query (`${user.name}` inside a JSON string, `${user.roles}` outside one). Tests: `a_template_that_expands_past_the_bound_is_refused`, `a_variable_is_only_taken_where_its_value_cannot_restructure_the_query`, `indices_with_different_filters_are_refused_together`, `an_oversized_filter_is_refused`.
+
+- AC-43: With an exclude-list `fls`, no hit's `_source` carries a hidden field or its subfields, whatever `_source` filter the caller asks for; visible fields are returned as before and a count is unchanged. Tests: `a_fls_role_gets_hits_without_its_hidden_fields`, `a_caller_source_filter_cannot_bring_a_hidden_field_back`, `a_fls_role_counts_all_its_documents`.
+- AC-44: A request that names a hidden field (exactly, as parent or as child path) in a body key or string or in `df`, `sort`, `_source*`, `docvalue_fields` or `stored_fields` (wildcards that could stand for one included), a request with `q`, or that uses `query_string`, `simple_query_string`, `multi_match`, `more_like_this`, `wrapper`, `template`, `fields`, `docvalue_fields`, `stored_fields`, `script_fields`, `script`, `runtime_mappings` or `highlight`, is `403` and reads nothing; a request over visible fields only is served. Tests: `a_request_that_names_a_hidden_field_is_refused`, `a_request_that_could_return_values_another_way_is_refused`, `a_request_over_visible_fields_is_served`, `a_query_that_can_search_every_field_is_refused`, `a_hostile_wildcard_is_refused_quickly`. An `fls` exclude entry holding `*` or `?` grants nothing.
+- AC-45: Permissions that grant a read must carry the same exclude list, else `403`; `dls` and `fls` on one permission both apply; an include-list `fls`, a mixed one and `masked_fields` grant nothing. Tests: `permissions_with_different_exclude_lists_are_refused_together`, `dls_and_fls_on_one_permission_both_apply`, `include_lists_mixed_lists_and_masked_fields_grant_nothing`, `indices_with_different_hidden_fields_are_refused_together`, `a_filter_alone_cannot_carry_hidden_fields`, `include_lists_and_masked_fields_grant_nothing`.
+- AC-46: An identity without `fls` is unchanged (no exclude added, nothing refused for naming a field). Tests: `an_identity_without_fls_hides_nothing`, `an_identity_without_fls_is_unchanged`.
 
 ## Test plan
 
