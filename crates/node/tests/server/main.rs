@@ -49,6 +49,7 @@ mod boot_knn_model_fields;
 mod boot_lease_load;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_limit;
+mod boot_ml_containers;
 mod boot_ml_memory;
 mod boot_page_cache;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]

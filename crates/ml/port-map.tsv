@@ -22,3 +22,9 @@ src/chat/tests.rs	new		the unit tests of chat
 src/plan.rs	new		the planner's prompts and plan reading (MlPlanRunner)
 src/plan/tests.rs	new		the unit tests of plan
 src/plan_prompts.json	new		the default prompts of plan_execute_and_reflect
+src/container.rs	new		agentic memory containers: documents, names and checks (MlMemoryContainers)
+src/container/memory.rs	new		the documents and views of working memories and sessions
+src/container/tests.rs	new		the unit tests of container
+src/container/container.json	new		the mapping of the container index
+src/container/working.json	new		the mapping of working memories
+src/container/sessions.json	new		the mapping of sessions

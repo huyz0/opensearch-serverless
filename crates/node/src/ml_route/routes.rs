@@ -24,7 +24,7 @@ type Handler = fn(&MlService, &mut Request<'_>, &mut Response<'_>) -> Result<(),
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteError> {
-    let table: [(Method, &'static str, Handler); 56] = [
+    let table: [(Method, &'static str, Handler); 68] = [
         (
             Method::Post,
             "/_plugins/_ml/model_groups/_register",
@@ -296,6 +296,66 @@ pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteE
             Method::Post,
             "/_plugins/_ml/_predict/{algorithm}/{model_id}",
             MlService::predict_algorithm,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/memory_containers/_create",
+            MlService::create_container,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory_containers/_search",
+            MlService::search_containers,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/memory_containers/_search",
+            MlService::search_containers,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory_containers/{memory_container_id}",
+            MlService::get_container,
+        ),
+        (
+            Method::Put,
+            "/_plugins/_ml/memory_containers/{memory_container_id}",
+            MlService::update_container,
+        ),
+        (
+            Method::Delete,
+            "/_plugins/_ml/memory_containers/{memory_container_id}",
+            MlService::delete_container,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/memory_containers/{memory_container_id}/memories",
+            MlService::add_agentic_memory,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory_containers/{memory_container_id}/memories/{memory_type}/_search",
+            MlService::search_agentic_memories,
+        ),
+        (
+            Method::Post,
+            "/_plugins/_ml/memory_containers/{memory_container_id}/memories/{memory_type}/_search",
+            MlService::search_agentic_memories,
+        ),
+        (
+            Method::Get,
+            "/_plugins/_ml/memory_containers/{memory_container_id}/memories/{memory_type}/{memory_id}",
+            MlService::get_agentic_memory,
+        ),
+        (
+            Method::Put,
+            "/_plugins/_ml/memory_containers/{memory_container_id}/memories/{memory_type}/{memory_id}",
+            MlService::update_agentic_memory,
+        ),
+        (
+            Method::Delete,
+            "/_plugins/_ml/memory_containers/{memory_container_id}/memories/{memory_type}/{memory_id}",
+            MlService::delete_agentic_memory,
         ),
     ];
     service.me.set(Arc::downgrade(service)).ok();

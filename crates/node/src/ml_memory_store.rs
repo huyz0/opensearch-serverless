@@ -127,6 +127,17 @@ impl MemoryStore for NodeMemory {
         Ok(())
     }
 
+    fn exists(&self, index: &str) -> Result<bool, RestError> {
+        match self.search.search(
+            &[index.to_owned()],
+            &json!({"size": 0, "query": {"match_none": {}}}),
+        ) {
+            Err(e) if e.status() == 404 => Ok(false),
+            Err(e) => Err(e),
+            Ok(_) => Ok(true),
+        }
+    }
+
     fn search(&self, index: &str, body: &Value) -> Result<Value, RestError> {
         match self.search.search(&[index.to_owned()], body) {
             Err(e) if e.status() == 404 => {

@@ -70,7 +70,7 @@ fn written(index: &str, id: &str) -> Value {
 }
 
 /// The documents of a search response: id and source.
-fn hits(found: &Value) -> Vec<(String, Map<String, Value>)> {
+pub(super) fn hits(found: &Value) -> Vec<(String, Map<String, Value>)> {
     found
         .pointer("/hits/hits")
         .and_then(Value::as_array)
@@ -105,7 +105,11 @@ impl MlService {
     }
 
     /// The source of document `id` of `index`, if there is one.
-    fn memory_get(&self, index: &str, id: &str) -> Result<Option<Map<String, Value>>, RestError> {
+    pub(super) fn memory_get(
+        &self,
+        index: &str,
+        id: &str,
+    ) -> Result<Option<Map<String, Value>>, RestError> {
         let found = self.memory_store()?.search(
             index,
             &json!({"query": {"ids": {"values": [id]}}, "size": 1}),
