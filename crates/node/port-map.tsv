@@ -523,6 +523,7 @@ src/ad_route/tasks_route.rs	new		POST|GET /detectors/tasks/_search: a search of 
 src/alerting_route/bucket_path.rs	new		the value a bucket trigger buckets_path names in a bucket, and its gap_policy
 src/ip2geo/unpack.rs	new		spools a downloaded datasource zip and reads its one CSV twice
 tests/ip2geo_unpack.rs	new		tests of the ip2geo archive spool
+src/plugins/grpc_load.rs	new		the gRPC plugins a policy names: described once at start over their Unix socket
 src/ml_route/agents.rs	new		the agent registry: register, read, update, delete and search over the ml/agents set
 src/ip2geo/refresh.rs	new		one refresh of a datasource: manifest, download, unpack, publish
 tests/ip2geo_refresh.rs	new		tests of a datasource refresh

@@ -28,6 +28,7 @@ mod never_written;
 mod open_prefetch;
 mod open_prefetch_layout;
 mod plugin_events;
+mod plugin_grpc;
 mod plugin_host;
 mod plugin_native;
 mod plugin_routes;
