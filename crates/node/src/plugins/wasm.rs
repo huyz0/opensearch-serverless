@@ -46,7 +46,7 @@ impl NativeInstance for WasmPlugin {
         &self,
         point: &str,
         input: &[u8],
-        _max_out: usize,
+        max_out: usize,
         host: &dyn Host,
     ) -> Result<Vec<u8>, CallError> {
         let index = self
@@ -56,7 +56,15 @@ impl NativeInstance for WasmPlugin {
             .iter()
             .position(|p| p.id() == point)
             .ok_or_else(|| CallError::from_status(oss_ext::Status::Unsupported, b""))?;
-        self.module
-            .call_with_host(host.tenant(), index, input, host)
+        let out = self
+            .module
+            .call_with_host(host.tenant(), index, input, host)?;
+        // The module writes into its own output region, which can be larger
+        // than the caller's ceiling; an answer over the ceiling fails as it
+        // does in every other tier.
+        if out.len() > max_out {
+            return Err(CallError::from_status(oss_ext::Status::BufferTooSmall, b""));
+        }
+        Ok(out)
     }
 }
