@@ -201,7 +201,7 @@ jobs:
       - name: torch worker (fmt, clippy, tests on libtorch)
         if: github.event_name == 'pull_request' && steps.changes.outputs.text_only == 'false'
         run: |
-          if grep -qE '^(tools/torch-worker/|crates/ml/src/torch_proto|fixtures/ml-torch/)' "$RUNNER_TEMP/changed.txt"; then
+          if grep -qE '^(tools/torch-worker/|crates/ml/src/torch|crates/node/src/ml_route/(torch|local_torch)|crates/node/tests/server/ml_torch|fixtures/ml-torch/)' "$RUNNER_TEMP/changed.txt"; then
             python3 -m pip install --quiet torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
             scripts/torch-worker.sh
           else

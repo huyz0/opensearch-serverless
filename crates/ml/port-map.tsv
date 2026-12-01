@@ -9,3 +9,5 @@ src/local.rs	new		the ONNX Runtime and a text-embedding model loaded from a stoc
 src/local/tests.rs	new		unit tests of the embedding loader against the recorded stock vectors
 src/torch_proto.rs	new		the frame codec between the node and the TorchScript worker process (ADR 0096)
 src/torch_proto/tests.rs	new		unit tests of the frame codec: round trips, pinned bytes, bounds
+src/torch.rs	new		the TorchScript sentence highlighter over a forward-pass trait the node implements with a worker process (ADR 0096)
+src/torch/tests.rs	new		unit tests of the highlighter over a recording fake pass

@@ -14,7 +14,7 @@ pub use lucene_ml::text_embedding::Tensor;
 /// The most a model's weights may expand to when extracted.
 const MAX_MODEL_BYTES: u64 = 4 << 30;
 /// The most a tokenizer file may expand to.
-const MAX_TOKENIZER_BYTES: u64 = 64 << 20;
+pub(crate) const MAX_TOKENIZER_BYTES: u64 = 64 << 20;
 
 /// Loads the ONNX Runtime library at `library`, once for the process.
 ///
@@ -86,7 +86,8 @@ fn with_model<T>(
         MAX_TOKENIZER_BYTES,
     )?;
     let weights = work.join("model.onnx");
-    let loaded = extract(&mut zip, &onnx, &weights).and_then(|()| load(&weights, &tokenizer_json));
+    let loaded = extract(&mut zip, &onnx, &weights, MAX_MODEL_BYTES)
+        .and_then(|()| load(&weights, &tokenizer_json));
     // The runtime has read the file by now, or failed to; either way it is not kept.
     std::fs::remove_file(&weights).ok();
     loaded
@@ -184,7 +185,7 @@ pub fn load_similarity(file: &Path, work: &Path) -> Result<Similarity, String> {
 }
 
 /// Reads `from` to its end in chunks, refusing one longer than `max` bytes.
-fn read_bounded(mut from: impl Read, max: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn read_bounded(mut from: impl Read, max: u64) -> Result<Vec<u8>, String> {
     let mut all = Vec::new();
     // ALLOC: one chunk buffer a read.
     let mut buf = vec![0u8; 1 << 16];
@@ -203,11 +204,16 @@ fn read_bounded(mut from: impl Read, max: u64) -> Result<Vec<u8>, String> {
 }
 
 /// Copies one zip entry to `to`, refusing one that expands past the bound.
-fn extract(zip: &mut zip::ZipArchive<File>, name: &str, to: &Path) -> Result<(), String> {
+pub(crate) fn extract(
+    zip: &mut zip::ZipArchive<File>,
+    name: &str,
+    to: &Path,
+    max: u64,
+) -> Result<(), String> {
     let mut from = zip
         .by_name(name)
         .map_err(|e| e.to_string())?
-        .take(MAX_MODEL_BYTES.saturating_add(1));
+        .take(max.saturating_add(1));
     let mut out = File::create(to).map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; 1 << 16];
     let mut total = 0_u64;
@@ -217,7 +223,7 @@ fn extract(zip: &mut zip::ZipArchive<File>, name: &str, to: &Path) -> Result<(),
             return Ok(());
         }
         total = total.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
-        if total > MAX_MODEL_BYTES {
+        if total > max {
             return Err("the model expands past its bound".into());
         }
         out.write_all(buf.get(..n).unwrap_or_default())

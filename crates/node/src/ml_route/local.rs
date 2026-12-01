@@ -12,6 +12,7 @@ use oss_ml::local::{
     Embedding, EmbeddingConfig, Similarity, Sparse, init_runtime, load_embedding, load_similarity,
     load_sparse,
 };
+use oss_ml::torch::Highlighter;
 use oss_rest::RestError;
 use serde_json::{Map, Value};
 
@@ -31,16 +32,29 @@ pub(super) enum Loaded {
     Sparse(Sparse),
     /// `TEXT_SIMILARITY`, a cross-encoder.
     Similarity(Similarity),
+    /// `QUESTION_ANSWERING`, a TorchScript sentence highlighter in a worker process.
+    Highlighter(Highlighter),
+}
+
+/// What a node runs TorchScript models with.
+#[derive(Clone, Debug)]
+pub struct Torch {
+    /// The worker program (`OSS_ML_TORCH_WORKER`).
+    pub worker: PathBuf,
+    /// The directory holding libtorch's libraries (`OSS_ML_LIBTORCH_PATH`), put on the
+    /// worker's loader path.
+    pub libtorch: Option<PathBuf>,
 }
 
 /// The node's local-model budget and what is charged against it.
 pub struct Local {
     budget: MemoryBudget,
     runtime: Option<PathBuf>,
+    pub(super) torch: Option<Torch>,
     max_models: usize,
-    held: Mutex<HashMap<String, Reservation>>,
-    loaded: Mutex<HashMap<String, Arc<Loaded>>>,
-    work: PathBuf,
+    pub(super) held: Mutex<HashMap<String, Reservation>>,
+    pub(super) loaded: Mutex<HashMap<String, Arc<Loaded>>>,
+    pub(super) work: PathBuf,
 }
 
 impl Local {
@@ -51,11 +65,19 @@ impl Local {
         Self {
             budget: budget.clone(),
             runtime,
+            torch: None,
             max_models: MAX_MODELS,
             held: Mutex::new(HashMap::new()),
             loaded: Mutex::new(HashMap::new()),
             work: std::env::temp_dir().join("oss-ml"),
         }
+    }
+
+    /// TorchScript models run in `torch`'s worker program.
+    #[must_use]
+    pub fn with_torch(mut self, torch: Torch) -> Self {
+        self.torch = Some(torch);
+        self
     }
 
     /// The most models this node holds at once.
@@ -77,7 +99,7 @@ impl MlService {
     /// Refuses local models on a node with no runtime for them.
     pub(super) fn require_runtime(&self) -> Result<(), RestError> {
         match &self.local {
-            Some(l) if l.runtime.is_some() => Ok(()),
+            Some(l) if l.runtime.is_some() || l.torch.is_some() => Ok(()),
             _ => Err(bad(
                 "local models need a model runtime, and this node has none: set OSS_ML_ONNX_RUNTIME_PATH",
             )),
@@ -105,12 +127,19 @@ impl MlService {
                 "This node holds the most models it may; undeploy one first",
             ));
         }
-        let bytes = Local::charge_of(
+        let mut bytes = Local::charge_of(
             model
                 .get("model_content_size_in_bytes")
                 .and_then(Value::as_u64)
                 .unwrap_or(0),
         );
+        if model
+            .get("model_format")
+            .and_then(Value::as_str)
+            .is_some_and(|f| f.eq_ignore_ascii_case("TORCH_SCRIPT"))
+        {
+            bytes = bytes.saturating_add(super::local_torch::WORKER_BASE);
+        }
         let reservation = local.budget.try_reserve(Pool::Models, bytes).map_err(|_| {
             refuse(
                 429,
@@ -161,6 +190,9 @@ impl MlService {
             .get("model_format")
             .and_then(Value::as_str)
             .unwrap_or("ONNX");
+        if function == "QUESTION_ANSWERING" && format.eq_ignore_ascii_case("TORCH_SCRIPT") {
+            return self.load_highlighter(local, id, model);
+        }
         if !matches!(
             function,
             "TEXT_EMBEDDING" | "SPARSE_ENCODING" | "TEXT_SIMILARITY"
@@ -228,7 +260,12 @@ impl MlService {
     }
 
     /// Streams chunks `0..total` of model `id` into one file under `dir`.
-    fn assemble(&self, id: &str, total: u64, dir: &std::path::Path) -> Result<PathBuf, String> {
+    pub(super) fn assemble(
+        &self,
+        id: &str,
+        total: u64,
+        dir: &std::path::Path,
+    ) -> Result<PathBuf, String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let file = dir.join("model.zip");
         let mut out = std::fs::File::create(&file).map_err(|e| e.to_string())?;

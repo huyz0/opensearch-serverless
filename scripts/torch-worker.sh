@@ -20,3 +20,10 @@ export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+
+# The node over the real worker: the server test that deploys the tiny highlighter and
+# asks it a question (it skips without these two variables).
+cargo build --locked
+export OSS_ML_TORCH_WORKER="$PWD/target/debug/oss-torch-worker" OSS_ML_LIBTORCH_PATH="$lib"
+cd ../..
+cargo test -p oss-node --all-features --test server ml_torch
