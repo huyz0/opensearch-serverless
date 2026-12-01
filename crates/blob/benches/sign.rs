@@ -17,7 +17,7 @@ fn main() {
         service: "s3",
     };
     let headers = [
-        ("host", "bucket.s3.amazonaws.com"),
+        ("host", "bucket.store.invalid"),
         ("x-amz-content-sha256", UNSIGNED_PAYLOAD),
         ("x-amz-date", "20261201T000000Z"),
     ];
