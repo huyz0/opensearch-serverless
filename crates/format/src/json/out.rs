@@ -11,9 +11,8 @@
 //! Writing past the buffer's end stops writing but keeps counting, so a
 //! caller told the buffer is short also learns how long one must be.
 
+use super::escape;
 use crate::error::{FormatError, len64};
-
-const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 /// A JSON writer over a fixed buffer.
 pub(crate) struct Out<'o> {
@@ -172,32 +171,20 @@ impl<'o> Out<'o> {
     }
 
     fn quoted(&mut self, text: &str) {
-        self.byte(b'"');
         let bytes = text.as_bytes();
-        let mut plain = 0;
-        for (i, &b) in bytes.iter().enumerate() {
-            let short = match b {
-                b'"' => b'"',
-                b'\\' => b'\\',
-                0x08 => b'b',
-                b'\t' => b't',
-                b'\n' => b'n',
-                0x0c => b'f',
-                b'\r' => b'r',
-                0..=0x1f => 0,
-                _ => continue,
-            };
-            self.raw(bytes.get(plain..i).unwrap_or_default());
-            plain = i.saturating_add(1);
-            if short == 0 {
-                let hex = |nibble: u8| HEX.get(usize::from(nibble)).copied().unwrap_or(b'0');
-                self.raw(&[b'\\', b'u', b'0', b'0', hex(b >> 4), hex(b & 0xf)]);
-            } else {
-                self.raw(&[b'\\', short]);
+        let body = bytes.len().saturating_add(escape::extra_len(bytes));
+        let end = self.len.saturating_add(body).saturating_add(2);
+        // A buffer too short is only counted, as `raw` does.
+        if let Some(room) = self.buf.get_mut(self.len..end)
+            && let Some((open, rest)) = room.split_first_mut()
+        {
+            *open = b'"';
+            let written = escape::write(rest, bytes);
+            if let Some(close) = rest.get_mut(written) {
+                *close = b'"';
             }
         }
-        self.raw(bytes.get(plain..).unwrap_or_default());
-        self.byte(b'"');
+        self.len = end;
     }
 
     /// The length written, or how long a buffer the document needs when it

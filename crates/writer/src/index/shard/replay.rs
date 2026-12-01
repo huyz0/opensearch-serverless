@@ -126,7 +126,7 @@ impl Shard<'_> {
                     "no document read",
                 )));
             }
-            self.write_block(&key, soft.is_some(), docs, vectors)?;
+            self.write_block(&key, soft.is_some(), false, docs, vectors)?;
         }
         self.max_seq_no = self.max_seq_no.max(seq_no);
         let now = (self.clock)();

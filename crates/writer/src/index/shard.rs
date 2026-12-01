@@ -272,16 +272,27 @@ impl<'d> Shard<'d> {
 
     /// Hands the engine one write's documents (a nested object's children,
     /// then the root): added, or replacing the live document with `key` when
-    /// `replaces`.
+    /// `replaces`. `trusted` documents are the fast path's own, which the
+    /// differential test (`fast_documents_pass_the_schema_check`) holds to
+    /// what the engine's schema check accepts: a release build skips that check
+    /// for them, a debug build runs it.
     pub(super) fn write_block(
         &mut self,
         key: &[u8],
         replaces: bool,
+        trusted: bool,
         docs: Vec<ExplicitDocument>,
         vectors: Vec<Vec<DocumentVector>>,
     ) -> Result<(), Refused> {
         let has_vectors = vectors.iter().any(|v| !v.is_empty());
         match (replaces, has_vectors) {
+            (false, false) if trusted => self.writer.add_explicit_documents_trusted(docs),
+            (true, false) if trusted => self.writer.soft_update_explicit_documents_trusted(
+                // ALLOC: one id term a write.
+                Term::new("_id", key.to_vec()),
+                docs,
+                &[soft_delete(key)],
+            ),
             (false, false) => self.writer.add_explicit_documents(docs),
             (false, true) => self
                 .writer
@@ -333,6 +344,7 @@ impl<'d> Shard<'d> {
             .ok()
             .filter(|_| routing.is_none())
             .and_then(|k| self.fast.prepare(&self.indexer, &self.mapping, source, &k));
+        let trusted = fast.is_some();
         let parsed = match fast {
             Some(_) => None,
             None => Some(document::parse(&self.mapping, id, source).map_err(Refused::Mapping)?),
@@ -391,7 +403,7 @@ impl<'d> Shard<'d> {
                 "no document read",
             )));
         }
-        self.write_block(&key, soft.is_some(), docs, vectors)?;
+        self.write_block(&key, soft.is_some(), trusted, docs, vectors)?;
         self.next_seq_no();
         let current = Current {
             version: p.version,

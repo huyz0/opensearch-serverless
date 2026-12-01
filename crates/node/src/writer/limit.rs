@@ -57,6 +57,15 @@ impl WriterRole {
         })
     }
 
+    /// How many more groups the limiter has room to admit now; none when
+    /// the role has no limiter.
+    pub(super) fn admission_room(&self) -> Option<usize> {
+        self.limiter.get().map(|l| {
+            let stats = l.stats();
+            stats.limit.saturating_sub(stats.in_flight)
+        })
+    }
+
     /// Tells the limiter a log append begun at `began` landed or failed.
     pub(super) fn appended(&self, began: u64, landed: bool) {
         if let Some(limiter) = self.limiter.get() {

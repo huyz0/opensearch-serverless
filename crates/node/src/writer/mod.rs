@@ -15,6 +15,7 @@ mod capacity;
 mod configure;
 mod dead_log_pass;
 mod dead_logs;
+mod fanout;
 mod gate;
 mod get;
 mod growth;
@@ -169,6 +170,8 @@ pub struct WriterRole {
     counters: capacity::Counters,
     /// How many groups of one shard may wait on the log together.
     pipeline_depth: AtomicUsize,
+    /// The threads bulk slices have added to apply their groups together.
+    fanout_threads: AtomicUsize,
     /// How a shard this role opens merges its segments, when it does.
     merging: OnceLock<(
         oss_writer::index::MergeSettings,
@@ -217,6 +220,7 @@ impl WriterRole {
             cap: OnceLock::new(),
             counters: capacity::Counters::default(),
             pipeline_depth: AtomicUsize::new(1),
+            fanout_threads: AtomicUsize::new(0),
             merging: OnceLock::new(),
         }
     }

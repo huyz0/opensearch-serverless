@@ -12,9 +12,13 @@
 //! - a path that matches routes of other methods only is answered 405 with
 //!   `Allow`, `OPTIONS` on it 200 with `Allow`; a path nothing matches, 400.
 //!
-//! The table is a list scanned in full, not a trie: a few hundred routes of a
-//! few segments each cost microseconds, and the scan allocates nothing. A
-//! trie is the change to make if a profile ever shows it.
+//! Ordinary routes are indexed in a segment trie, so a lookup costs the path's
+//! segments and the few branches that match, not the route count (600 routes:
+//! 8.5 us a scan before, see `router_bench`). A node holds its literal children
+//! sorted for binary search, one parameter child, and the routes that end
+//! there; the walk tries literals before the parameter, which is the
+//! "explicit beats pattern, earlier beats later" rule. Walking allocates
+//! nothing.
 
 use std::sync::Arc;
 
@@ -47,6 +51,17 @@ where
 enum Segment {
     Literal(&'static str),
     Param(&'static str),
+}
+
+/// One trie node: the routes ending here and the ways on.
+#[derive(Default)]
+struct Node {
+    /// Literal children, sorted by segment.
+    literals: Vec<(&'static str, usize)>,
+    /// The `{name}` child.
+    param: Option<usize>,
+    /// Indices into `Router::routes` of routes ending at this node.
+    ends: Vec<usize>,
 }
 
 /// One registered route.
@@ -117,6 +132,8 @@ pub const MAX_SEGMENTS: usize = 16;
 #[derive(Default)]
 pub struct Router {
     routes: Vec<Route>,
+    /// The ordinary routes by segment; node 0 is the root (built on first use).
+    trie: Vec<Node>,
     /// Prefix routes, tried only when no ordinary route has the path and method.
     prefixes: Vec<Route>,
     guard: Option<Arc<dyn Guard>>,
@@ -264,6 +281,41 @@ impl Router {
         if self.routes.iter().any(same_shape) {
             return Err(RouteError::Duplicate { method, pattern });
         }
+        if self.trie.is_empty() {
+            // ALLOC: startup only; the root.
+            self.trie.push(Node::default());
+        }
+        let mut at = 0usize;
+        for seg in &segments {
+            at = match seg {
+                Segment::Literal(lit) => {
+                    match self.trie[at]
+                        .literals
+                        .binary_search_by(|(l, _)| (*l).cmp(*lit))
+                    {
+                        Ok(i) => self.trie[at].literals[i].1,
+                        Err(i) => {
+                            let id = self.trie.len();
+                            // ALLOC: startup only; one node per distinct prefix.
+                            self.trie.push(Node::default());
+                            self.trie[at].literals.insert(i, (lit, id));
+                            id
+                        }
+                    }
+                }
+                Segment::Param(_) => match self.trie[at].param {
+                    Some(id) => id,
+                    None => {
+                        let id = self.trie.len();
+                        // ALLOC: startup only; one node per distinct prefix.
+                        self.trie.push(Node::default());
+                        self.trie[at].param = Some(id);
+                        id
+                    }
+                },
+            };
+        }
+        self.trie[at].ends.push(self.routes.len());
         self.routes.push(Route {
             method,
             pattern,
@@ -323,14 +375,18 @@ impl Router {
     ) -> Resolved<'r> {
         let mut best: Option<&Route> = None;
         let mut methods = MethodSet::EMPTY;
-        for route in &self.routes {
-            if !matches(route, path) {
-                continue;
-            }
-            methods.insert(route.method);
-            if Some(route.method) == method && best.is_none_or(|b| more_explicit(route, b)) {
-                best = Some(route);
-            }
+        let mut ranges: [std::ops::Range<usize>; MAX_SEGMENTS] = std::array::from_fn(|_| 0..0);
+        let mut n = 0usize;
+        let mut fits = true;
+        for (slot, r) in ranges.iter_mut().zip(split(path)) {
+            *slot = r;
+            n = n.saturating_add(1);
+        }
+        if split(path).nth(MAX_SEGMENTS).is_some() {
+            fits = false;
+        }
+        if fits && !self.trie.is_empty() {
+            self.walk(0, path, &ranges[..n], method, &mut best, &mut methods);
         }
         bound.clear();
         if best.is_none()
@@ -354,17 +410,37 @@ impl Router {
     }
 }
 
-/// Whether `a` is preferred over `b`: at the first position where one has a
-/// literal and the other a parameter, the literal wins.
-fn more_explicit(a: &Route, b: &Route) -> bool {
-    for (x, y) in a.segments.iter().zip(&b.segments) {
-        match (x, y) {
-            (Segment::Literal(_), Segment::Param(_)) => return true,
-            (Segment::Param(_), Segment::Literal(_)) => return false,
-            _ => {}
+impl Router {
+    /// Visits every route matching `segs` below `at`, literals before the
+    /// parameter, so the first one for `method` is the most explicit.
+    fn walk<'r>(
+        &'r self,
+        at: usize,
+        path: &str,
+        segs: &[std::ops::Range<usize>],
+        method: Option<Method>,
+        best: &mut Option<&'r Route>,
+        methods: &mut MethodSet,
+    ) {
+        let node = &self.trie[at];
+        let Some((first, rest)) = segs.split_first() else {
+            for &i in &node.ends {
+                let route = &self.routes[i];
+                methods.insert(route.method);
+                if best.is_none() && Some(route.method) == method {
+                    *best = Some(route);
+                }
+            }
+            return;
+        };
+        let seg = &path[first.clone()];
+        if let Ok(i) = node.literals.binary_search_by(|(l, _)| (*l).cmp(seg)) {
+            self.walk(node.literals[i].1, path, rest, method, best, methods);
+        }
+        if let Some(p) = node.param {
+            self.walk(p, path, rest, method, best, methods);
         }
     }
-    false
 }
 
 /// Whether `path` is the prefix route's path or under it, on whole segments.
@@ -374,21 +450,6 @@ fn under(route: &Route, path: &str) -> bool {
         (Segment::Literal(lit), Some(r)) => path[r] == **lit,
         _ => false,
     })
-}
-
-fn matches(route: &Route, path: &str) -> bool {
-    let mut segs = split(path);
-    for seg in &route.segments {
-        let Some(r) = segs.next() else {
-            return false;
-        };
-        if let Segment::Literal(lit) = seg
-            && path[r] != **lit
-        {
-            return false;
-        }
-    }
-    segs.next().is_none()
 }
 
 /// The segments of `path` as ranges, split as Java's `String#split("/")`

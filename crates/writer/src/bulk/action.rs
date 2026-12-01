@@ -2,6 +2,8 @@
 //! `BulkRequestParser.parse` reads it: the action name, then its
 //! parameters, with the Java's messages for a line that is none.
 
+use std::borrow::Cow;
+
 use oss_rest::RestError;
 use oss_rest::json::{Token, TokenSink};
 
@@ -88,7 +90,7 @@ pub(super) struct ActionReader<'d> {
     line: u64,
     defaults: &'d Defaults,
     at: At,
-    field: Option<String>,
+    field: Option<Cow<'static, str>>,
     text: String,
     action: Option<Action>,
 }
@@ -114,7 +116,20 @@ impl<'d> ActionReader<'d> {
 
     /// The action read, once its object has closed.
     pub(super) fn take(&mut self) -> Option<Action> {
-        self.action.take()
+        let mut action = self.action.take()?;
+        // The request's defaults fill what the line left unset, so a line
+        // that names its own index or routing never clones the default.
+        let d = self.defaults;
+        if action.index.is_none() {
+            action.index.clone_from(&d.index);
+        }
+        if action.routing.is_none() {
+            action.routing.clone_from(&d.routing);
+        }
+        if action.pipeline.is_none() {
+            action.pipeline.clone_from(&d.pipeline);
+        }
+        Some(action)
     }
 
     fn malformed(&self, expected: &str, found: &str) -> RestError {
@@ -142,9 +157,9 @@ impl<'d> ActionReader<'d> {
         let d = self.defaults;
         self.action = Some(Action {
             kind,
-            index: d.index.clone(),
+            index: None,
             id: None,
-            routing: d.routing.clone(),
+            routing: None,
             create: kind == Kind::Create,
             expect: Expect {
                 version: MATCH_ANY,
@@ -152,7 +167,7 @@ impl<'d> ActionReader<'d> {
                 if_seq_no: UNASSIGNED_SEQ_NO,
                 if_primary_term: 0,
             },
-            pipeline: d.pipeline.clone(),
+            pipeline: None,
             require_alias: d.require_alias,
         });
         Ok(())
@@ -215,6 +230,30 @@ impl<'d> ActionReader<'d> {
             self.field.as_deref().unwrap_or("null")
         ))
     }
+}
+
+/// A parameter name, borrowed where it is one the reader knows.
+fn key(name: &str) -> Cow<'static, str> {
+    for known in [
+        "_index",
+        "_id",
+        "routing",
+        "op_type",
+        "version",
+        "version_type",
+        "if_seq_no",
+        "if_primary_term",
+        "retry_on_conflict",
+        "pipeline",
+        "_source",
+        "require_alias",
+    ] {
+        if name == known {
+            return Cow::Borrowed(known);
+        }
+    }
+    // ALLOC: one unknown key, which the next scalar refuses; bounded by the tokenizer's key limit.
+    Cow::Owned(name.to_owned())
 }
 
 /// How a scalar was written.
@@ -311,14 +350,18 @@ impl TokenSink for ActionReader<'_> {
                 }
             },
             At::Inside => match token {
-                // ALLOC: one key a parameter, bounded by the tokenizer's key limit.
-                Token::Key(k) => self.field = Some(k.to_owned()),
+                Token::Key(k) => self.field = Some(key(k)),
                 Token::EndObject => self.at = At::Done,
                 Token::Str { text, last } => {
-                    self.text.push_str(text);
-                    if last {
-                        let value = std::mem::take(&mut self.text);
-                        self.value(&value, Scalar::Str)?;
+                    if last && self.text.is_empty() {
+                        // The whole value in one piece: no copy.
+                        self.value(text, Scalar::Str)?;
+                    } else {
+                        self.text.push_str(text);
+                        if last {
+                            let value = std::mem::take(&mut self.text);
+                            self.value(&value, Scalar::Str)?;
+                        }
                     }
                 }
                 Token::Number(n) => self.value(n, Scalar::Number)?,

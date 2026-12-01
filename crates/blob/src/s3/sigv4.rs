@@ -17,6 +17,8 @@ use std::fmt::{self, Write as _};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
+use super::signing::{SigningCache, derive_signing_key};
+
 type HmacSha256 = Hmac<Sha256>;
 
 /// The algorithm name every header and string to sign carries.
@@ -31,6 +33,9 @@ pub const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 pub struct Credentials {
     access_key: String,
     secret_key: String,
+    // The signing key of the last scope used: it depends on the day, the
+    // region and the service only, so a day's requests derive it once.
+    signing: SigningCache,
 }
 
 impl Credentials {
@@ -41,6 +46,7 @@ impl Credentials {
             access_key: access_key.to_owned(),
             // ALLOC: once per store, at construction.
             secret_key: secret_key.to_owned(),
+            signing: SigningCache::default(),
         }
     }
 
@@ -73,7 +79,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
     out
 }
 
-fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
+pub(super) fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
     // HMAC takes a key of any length, so this cannot fail.
     let mut mac =
         <HmacSha256 as KeyInit>::new_from_slice(key).expect("HMAC accepts a key of any length");
@@ -271,17 +277,14 @@ pub fn string_to_sign(amz_date: &str, scope: &Scope<'_>, canonical_request: &str
 /// The signature of `string_to_sign`, in lowercase hex, under the key
 /// derived from `secret_key` and `scope`.
 pub fn signature(secret_key: &str, scope: &Scope<'_>, string_to_sign: &str) -> String {
-    // ALLOC: the secret with a four-byte prefix.
-    let mut seed = String::with_capacity(secret_key.len().saturating_add(4));
-    seed.push_str("AWS4");
-    seed.push_str(secret_key);
-    let k_date = hmac(seed.as_bytes(), scope.date.as_bytes());
-    let k_region = hmac(&k_date, scope.region.as_bytes());
-    let k_service = hmac(&k_region, scope.service.as_bytes());
-    let k_signing = hmac(&k_service, b"aws4_request");
+    sign(&derive_signing_key(secret_key, scope), string_to_sign)
+}
+
+/// `string_to_sign` signed under `key`, in lowercase hex.
+pub(super) fn sign(key: &[u8; 32], string_to_sign: &str) -> String {
     // ALLOC: 64 bytes.
     let mut out = String::with_capacity(64);
-    hex_into(&hmac(&k_signing, string_to_sign.as_bytes()), &mut out);
+    hex_into(&hmac(key, string_to_sign.as_bytes()), &mut out);
     out
 }
 
@@ -293,7 +296,10 @@ pub fn authorization(
     canonical: &Canonical,
 ) -> String {
     let to_sign = string_to_sign(amz_date, scope, &canonical.request);
-    let sig = signature(&credentials.secret_key, scope, &to_sign);
+    let sig = sign(
+        &credentials.signing.key(&credentials.secret_key, scope),
+        &to_sign,
+    );
     // ALLOC: the key id, the scope, the signed header list and 64 bytes.
     let mut out = String::with_capacity(
         credentials

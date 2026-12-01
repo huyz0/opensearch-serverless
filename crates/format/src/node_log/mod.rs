@@ -251,7 +251,7 @@ impl<'a> Iterator for SliceRecords<'a> {
             if self.rest.is_empty() {
                 return None;
             }
-            let (line, rest) = match self.rest.iter().position(|b| *b == b'\n') {
+            let (line, rest) = match memchr::memchr(b'\n', self.rest) {
                 Some(at) => (
                     self.rest.get(..at).unwrap_or_default(),
                     self.rest.get(at.saturating_add(1)..).unwrap_or_default(),
