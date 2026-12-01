@@ -316,6 +316,7 @@ fn ip2geo(
     let GeoAnswer::Found(pairs) = geo.lookup(datasource, addr)? else {
         return Ok(());
     };
+    // ALLOC: one entry a field of one datasource record; bounded by the schema (fields at most 255 bytes, payload 4 KiB).
     let members = pairs
         .into_iter()
         .filter(|(k, _)| properties.is_none_or(|want| want.contains(k)))
