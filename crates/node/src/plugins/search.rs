@@ -3,7 +3,9 @@
 //!
 //! The search is the one the node's SQL endpoint and asynchronous search run,
 //! so it takes the reader path and its refusals; the plugin supplies data,
-//! never code.
+//! never code. It runs as the caller: the indexes it names are judged against
+//! the permissions of the call's principal, as a SQL statement's are, before
+//! any search.
 
 use std::sync::Arc;
 
@@ -11,18 +13,23 @@ use oss_ext::host::{HostError, Who};
 use oss_ext::search::SearchSink;
 use serde_json::Value;
 
-use crate::sql_route::{SqlBackend, SqlFailure};
+use crate::sql_route::{SqlBackend, SqlFailure, SqlGuard};
+
+/// The permission a plugin's search needs on each index it names.
+const ACTION: &str = "indices:data/read/search";
 
 /// Runs the searches plugins ask for on the node's reader.
 pub struct NodeSearch {
     backend: Arc<dyn SqlBackend>,
+    guard: Arc<dyn SqlGuard>,
 }
 
 impl NodeSearch {
-    /// A sink searching through `backend`, the node's search.
+    /// A sink searching through `backend`, the node's search, for callers
+    /// `guard` allows.
     #[must_use]
-    pub fn new(backend: Arc<dyn SqlBackend>) -> Self {
-        Self { backend }
+    pub fn new(backend: Arc<dyn SqlBackend>, guard: Arc<dyn SqlGuard>) -> Self {
+        Self { backend, guard }
     }
 }
 
@@ -37,7 +44,7 @@ fn refused(status: u16) -> HostError {
 }
 
 impl SearchSink for NodeSearch {
-    fn search(&self, _who: &Who<'_>, index: &str, body: &[u8]) -> Result<Vec<u8>, HostError> {
+    fn search(&self, who: &Who<'_>, index: &str, body: &[u8]) -> Result<Vec<u8>, HostError> {
         // A body that is not a JSON object is a match-all, as for a job.
         let body: Value = serde_json::from_slice(body)
             .ok()
@@ -49,6 +56,14 @@ impl SearchSink for NodeSearch {
         } else {
             index.split(',').map(str::to_owned).collect()
         };
+        // The call carries its principal's name only, so it is judged as the
+        // stored user of that name; a call with no principal as no one.
+        let principal =
+            (!who.tenant.is_empty()).then(|| oss_rest::Identity::stored(who.tenant.into()));
+        let judged: Vec<&str> = names.iter().map(String::as_str).collect(); // ALLOC: as `names`.
+        self.guard
+            .allow(principal.as_deref(), ACTION, &judged)
+            .map_err(|_| HostError::Denied)?;
         self.backend.search(&names, &body).map_err(|e| match e {
             SqlFailure::Body(status, _) => refused(status),
             SqlFailure::Rest(e) => refused(e.status()),

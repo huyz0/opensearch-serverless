@@ -326,6 +326,11 @@ pub fn assemble(
     let router = crate::alerting_route::install(router, &store, config, Arc::clone(&search) as _)?;
     let (router, notifier) = crate::notifications_assemble::mount(router, config, &store, budget)?;
     let router = crate::sql_route::mount(router, config, &search, &store, sec.as_ref())?;
+    // A plugin's search is judged as its caller, on indexes granted whole.
+    let plugin_search_guard: Arc<dyn crate::sql_route::SqlGuard> = match &sec {
+        Some(state) => Arc::new(crate::plugins::WholeIndexGuard::new(Arc::clone(state))),
+        None => Arc::new(crate::sql_route::AllowAll),
+    };
     let (router, async_search) =
         crate::async_search::mount(router, config, budget, Arc::clone(&search) as _)?;
     let bus = crate::lifecycle_bus::Bus::default();
@@ -436,7 +441,10 @@ pub fn assemble(
         &bulk,
         crate::plugins::HostSinks {
             jobs: plugin_jobs,
-            search: Arc::new(crate::plugins::NodeSearch::new(Arc::clone(&search) as _)),
+            search: Arc::new(crate::plugins::NodeSearch::new(
+                Arc::clone(&search) as _,
+                plugin_search_guard,
+            )),
             egress: Arc::new(crate::plugins::NodeEgress::new(Arc::new(
                 crate::notifications_route::Deliverer::new(
                     crate::notifications_route::system_lookup(),

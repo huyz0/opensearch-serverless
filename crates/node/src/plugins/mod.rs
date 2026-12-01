@@ -30,6 +30,8 @@ mod registry;
 mod routes;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod search;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod search_guard;
 #[cfg(test)]
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod search_tests;
@@ -62,6 +64,8 @@ pub use registry::{Plugin, Registry, State, Taken};
 pub use routes::mount;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use search::NodeSearch;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use search_guard::WholeIndexGuard;
 pub use state::StateBackend;
 pub use stuck::{
     NativeStuck, STUCK_EXIT_STATUS, StuckAction, StuckPolicy, request_exit, stuck_exit_requested,
