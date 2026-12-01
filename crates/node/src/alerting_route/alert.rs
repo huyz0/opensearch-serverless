@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 /// The alert document's schema version, as the plugin writes it.
 const SCHEMA_VERSION: i64 = 6;
 
+/// The most alerts a monitor's set holds before new document alerts wait.
+const MAX_DOC_ALERTS: usize = 1000;
+
 /// One trigger's outcome in a run.
 pub(super) struct Outcome<'a> {
     pub(super) id: &'a str,
@@ -21,6 +24,9 @@ pub(super) struct Outcome<'a> {
     /// The bucket a bucket-level trigger's alert is for: its key name and
     /// the `agg_alert_content` shown with the alert.
     pub(super) bucket: Option<(&'a str, Value)>,
+    /// The document a document-level trigger's alert is for: its id and the
+    /// id of its finding.
+    pub(super) doc: Option<(&'a str, String)>,
     /// The run could not decide this trigger: its alerts stay as they are.
     pub(super) keep: bool,
 }
@@ -101,6 +107,10 @@ fn opened(subject: &Subject<'_>, t: &Outcome<'_>, now: i64, execution: &str) -> 
     if let Some((_, content)) = &t.bucket {
         alert["agg_alert_content"] = content.clone();
     }
+    if let Some((doc, finding)) = &t.doc {
+        alert["related_doc_ids"] = json!([doc]);
+        alert["finding_ids"] = json!([finding]);
+    }
     alert
 }
 
@@ -108,6 +118,9 @@ fn opened(subject: &Subject<'_>, t: &Outcome<'_>, now: i64, execution: &str) -> 
 /// the trigger is a bucket-level one.
 fn is_for(alert: &Value, t: &Outcome<'_>) -> bool {
     alert["trigger_id"] == t.id
+        && t.doc
+            .as_ref()
+            .is_none_or(|(doc, _)| alert["related_doc_ids"][0] == *doc)
         && t.bucket
             .as_ref()
             .is_none_or(|(key, _)| alert["agg_alert_content"]["bucket_keys"][0] == *key)
@@ -132,6 +145,15 @@ pub(super) fn after_run(
     }
     for t in outcomes.iter().filter(|t| !t.keep) {
         let existing = current.iter().find(|a| is_for(a, t));
+        if t.doc.is_some() {
+            // A document is judged once: its alert stays until acknowledged
+            // and is already carried by the trigger's `keep` outcome.
+            if existing.is_none() && t.triggered && next.len() < MAX_DOC_ALERTS {
+                next.push(opened(subject, t, now, execution));
+                changed = true;
+            }
+            continue;
+        }
         match (existing, t.triggered) {
             (None, true) => {
                 next.push(opened(subject, t, now, execution));

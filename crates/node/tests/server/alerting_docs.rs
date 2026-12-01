@@ -9,7 +9,7 @@ use oss_blob::BlobStore;
 use oss_coordinator::docs::by_query::Hit;
 use oss_ext::doc_sink::{Doc, DocResult, DocSink};
 use oss_ext::host::HostError;
-use oss_node::alerting_route::AlertingService;
+use oss_node::alerting_route::{ActionSender, AlertingService};
 use oss_node::shard_matches::ShardMatches;
 use oss_rest::RestError;
 use serde_json::{Value, json};
@@ -88,13 +88,25 @@ impl DocSink for Findings {
     }
 }
 
+#[derive(Default)]
+struct Sent(Mutex<Vec<String>>);
+
+impl ActionSender for Sent {
+    fn send(&self, _: &str, text: &str) -> Result<(), String> {
+        self.0.lock().unwrap().push(text.to_owned());
+        Ok(())
+    }
+}
+
 #[test]
 fn a_document_monitor_reports_documents_written_after_it_starts_once_each() {
     let r = rig();
     let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
     let docs = Arc::new(Docs::default());
     let sink = Arc::new(Findings::default());
+    let sent = Arc::new(Sent::default());
     let service = AlertingService::new(&blobs, "")
+        .with_sender(Arc::clone(&sent) as _)
         .with_matches(Arc::clone(&docs) as _)
         .with_history(Arc::clone(&sink) as _);
     docs.add("old", 0, 1, "x");
@@ -104,7 +116,9 @@ fn a_document_monitor_reports_documents_written_after_it_starts_once_each() {
         "queries": [{"id": "q1", "name": "q1", "query": "city:x", "tags": []},
                     {"id": "q2", "name": "q2", "query": "city:y", "tags": ["t"]}]}}]);
     body["triggers"] = json!([{"document_level_trigger": {"id": "t", "name": "d1", "severity": "1",
-        "condition": {"script": {"source": "query[tag=\"\"]", "lang": "painless"}}, "actions": []}}]);
+        "condition": {"script": {"source": "query[tag=\"t\"]", "lang": "painless"}},
+        "actions": [{"name": "tell", "destination_id": "cfg-1",
+            "message_template": {"source": "{{ctx.alert.related_doc_ids.0}}"}}]}}]);
     let (status, made) = call(&r, "POST", BASE, Some(&body));
     assert_eq!(status, 201, "{made}");
     let id = made["_id"].as_str().expect("id").to_owned();
@@ -161,5 +175,22 @@ fn a_document_monitor_reports_documents_written_after_it_starts_once_each() {
     run(1_900_000);
     assert_eq!(sink.0.lock().unwrap().len(), 3);
     let (_, alerts) = call(&r, "GET", &format!("{BASE}/alerts?monitorId={id}"), None);
-    assert_eq!(alerts["totalAlerts"], 0, "{alerts}");
+    // The action ran once for d2, however many runs followed.
+    assert_eq!(*sent.0.lock().unwrap(), vec!["d2".to_owned()]);
+    // Only d2 matched a query the trigger names: one ACTIVE alert for it, kept
+    // as later runs find other documents.
+    assert_eq!(alerts["totalAlerts"], 1, "{alerts}");
+    let alert = &alerts["alerts"][0];
+    assert_eq!(
+        (
+            alert["state"].as_str(),
+            alert["related_doc_ids"][0].as_str(),
+            alert["finding_ids"][0].as_str(),
+        ),
+        (
+            Some("ACTIVE"),
+            Some("d2"),
+            Some(format!("{id}_compat-alert-src_d2").as_str())
+        )
+    );
 }
