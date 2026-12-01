@@ -30,6 +30,7 @@ pub mod rest;
 pub mod search;
 pub mod state;
 mod status;
+mod tenant_breakers;
 mod version;
 
 pub use capability::{Budget, Capability, MAX_BUDGET};

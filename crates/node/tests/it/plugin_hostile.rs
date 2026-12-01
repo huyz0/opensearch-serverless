@@ -31,8 +31,9 @@ const CALLS: u64 = 200;
 
 /// Calls `plugin` with `hostile` [`CALLS`] times through a fresh guard on a
 /// clock that moves 10 ms a call; answers the statuses seen, how long it
-/// took, and whether a good call is served after the breaker's longest opening.
-fn soak(plugin: &dyn NativeInstance, hostile: &[u8]) -> (BTreeMap<u16, u64>, Duration, bool) {
+/// took, whether another tenant's good call was served meanwhile, and whether
+/// a good call is served after the breaker's longest opening.
+fn soak(plugin: &dyn NativeInstance, hostile: &[u8]) -> (BTreeMap<u16, u64>, Duration, bool, bool) {
     let config = BreakerConfig::default();
     let guard = Guard::new(config, 7);
     let clock = AtomicU64::new(0);
@@ -46,6 +47,7 @@ fn soak(plugin: &dyn NativeInstance, hostile: &[u8]) -> (BTreeMap<u16, u64>, Dur
         *seen.entry(status).or_insert(0) += 1;
     }
     let took = started.elapsed();
+    let other = guard.call(plugin, "u", "rest", b"echo:ok", 64, now) == Ok(b"ok".to_vec());
     clock.fetch_add(config.max_open_ms.saturating_mul(2), Ordering::SeqCst);
     let mut served = false;
     for _ in 0..config.consecutive {
@@ -55,8 +57,9 @@ fn soak(plugin: &dyn NativeInstance, hostile: &[u8]) -> (BTreeMap<u16, u64>, Dur
             break;
         }
     }
-    let closed = guard.state() == BreakerState::Closed;
-    (seen, took, served && closed)
+    let closed =
+        guard.state() == BreakerState::Closed && guard.tenant_state("t") == BreakerState::Closed;
+    (seen, took, other, served && closed)
 }
 
 /// The hostile statuses of one tier: its own failure and the open breaker's.
@@ -208,7 +211,11 @@ fn panicking_library() -> Arc<dyn NativeInstance> {
 
 #[test]
 fn a_spinning_module_is_stopped_every_call_and_served_again_after_the_breaker() {
-    let (seen, took, recovered) = soak(&*spinning_module(), b"spin");
+    let (seen, took, other, recovered) = soak(&*spinning_module(), b"spin");
+    assert!(
+        other,
+        "AC-25: one tenant's spinning input leaves another tenant served"
+    );
     // Fuel exhausted is a limit: 400 `plugin_failed`, counted by the breaker.
     only(&seen, 400);
     assert!(took < Duration::from_secs(20), "{took:?}");
@@ -217,7 +224,11 @@ fn a_spinning_module_is_stopped_every_call_and_served_again_after_the_breaker() 
 
 #[test]
 fn a_process_that_never_answers_costs_its_deadline_until_the_breaker_opens() {
-    let (seen, took, recovered) = soak(&*hanging_process(), b"hang");
+    let (seen, took, other, recovered) = soak(&*hanging_process(), b"hang");
+    assert!(
+        !other,
+        "a process that does not answer is the plugin's own fault: closed to all"
+    );
     only(&seen, 504);
     // Each call that reaches the process waits its 200 ms; the open breaker answers the rest at once.
     let waited = seen[&504];
@@ -241,7 +252,11 @@ const CHILD: &str = "OSS_HOSTILE_PANIC_CHILD";
 #[test]
 fn a_library_that_panics_every_call_still_serves_after_the_breaker() {
     if std::env::var_os(CHILD).is_some() {
-        let (seen, took, recovered) = soak(&*panicking_library(), b"panic");
+        let (seen, took, other, recovered) = soak(&*panicking_library(), b"panic");
+        assert!(
+            other,
+            "AC-25: one tenant's panicking input leaves another tenant served"
+        );
         // The SDK catches the panic and answers the module-failure status: 400 `plugin_failed`.
         only(&seen, 400);
         assert!(took < Duration::from_secs(10), "{took:?}");
