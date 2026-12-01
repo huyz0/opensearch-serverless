@@ -515,3 +515,4 @@ src/alerting_route/execute_docs.rs	new		a document-level monitor run: walk each 
 src/boot/config/plugins/ad.rs	new		the anomaly detection checkpoint interval, skew and visibility lag read from the environment
 src/ip2geo/store.rs	new		the ip2geo tables as objects: chunked records, family indexes and a version register
 src/alerting_route/findings.rs	new		the findings search over what document monitors wrote
+src/ip2geo/source.rs	new		the manifest and the verified download of a datasource file through the outbound client

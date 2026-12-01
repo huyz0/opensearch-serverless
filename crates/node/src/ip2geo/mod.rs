@@ -13,6 +13,8 @@ mod csv;
 mod index;
 mod load;
 mod schema;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod source;
 #[cfg(feature = "coordinator")]
 mod store;
 
@@ -20,6 +22,8 @@ pub use builder::TableBuilder;
 pub use index::{Index, Span};
 pub use load::{LoadError, Loaded, build, scan};
 pub use schema::Schema;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use source::{Manifest, SourceError, Verified, download, fetch_manifest};
 #[cfg(feature = "coordinator")]
 pub use store::{Marker, StoreError, Table, TableStore};
 
