@@ -124,7 +124,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let targets = self.resolve_targets(req)?;
         #[cfg(feature = "coordinator")]
         let started = Instant::now();
-        let mut source = match read_source(req) {
+        let view = match self.security_view(req) {
+            Ok(view) => view,
+            Err(Answer::Rest(e)) => return Err(e),
+            Err(Answer::Search(e)) => return send(resp, &e),
+        };
+        let mut source = match read_source(req, view.as_ref()) {
             Ok(source) => source,
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
@@ -160,7 +165,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         source.min_score = min_score_param(req)?;
         source.size = 0;
         source.track_total_hits = Some(u64::from(i32::MAX.cast_unsigned()));
-        match self.scope_source(req, &mut source) {
+        match super::scope::narrow(&mut source, view.as_ref()) {
             Ok(()) => {}
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
