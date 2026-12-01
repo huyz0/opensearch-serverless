@@ -1,7 +1,9 @@
 //! docs/specs/plugin-system AC-12, AC-19: a booted node whose policy names a
 //! gRPC plugin makes one `Describe` call at start and then, idle, neither a
 //! blob request nor a request to the plugin, counted by the meter of an
-//! in-process S3 emulator and by the plugin's own counter.
+//! in-process S3 emulator and by the plugin's own counter; with a native and a
+//! WASM plugin loaded beside it, start reads the one module and idle adds
+//! nothing.
 
 #![cfg(all(
     feature = "reader",
@@ -20,6 +22,8 @@ use oss_blob::s3::sigv4::Credentials;
 use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_ext_grpc::wire::{DESCRIBE_PATH, encode_call_response, encode_describe_response, frame};
 use oss_node::boot::{Node, NodeConfig, start};
+
+use oss_testkit::budget;
 
 use super::boot_grpc::rest;
 
@@ -101,7 +105,7 @@ fn boot(endpoint: &str, policy: &str) -> Node {
                 // A lease renewal inside the measured window is two PUTs no plugin made.
                 "OSS_LEASE_TTL_MS" => "3600000",
                 "OSS_INDEX_CONFIRM_MS" => "3600000",
-                "OSS_EXTENSIONS_PERCENT" => "5",
+                "OSS_EXTENSIONS_PERCENT" => "20",
                 "OSS_PLUGINS" => policy,
                 "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
                 _ => return None,
@@ -176,5 +180,168 @@ fn an_idle_node_with_a_grpc_plugin_makes_no_request_of_any_kind() {
         1,
         "the one connection is kept, none reopened"
     );
+    drop(node);
+}
+
+/// The fixture library, built once with the profile this test was built with.
+#[cfg(feature = "plugins-native")]
+fn library() -> std::path::PathBuf {
+    let exe = std::env::current_exe().expect("test exe");
+    let profile = exe
+        .ancestors()
+        .nth(2)
+        .expect("target/<profile>")
+        .to_path_buf();
+    let target = profile.parent().expect("target dir").to_path_buf();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = std::process::Command::new(cargo)
+        .args(["build", "-p", "oss-plugin-echo", "--target-dir"])
+        .arg(&target)
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "the fixture library builds");
+    profile.join("liboss_plugin_echo.so")
+}
+
+/// A WASM module that declares one route and answers every call with nothing.
+#[cfg(feature = "plugins-native")]
+fn module() -> Vec<u8> {
+    let d = r#"{"name":"idlewasm","version":"1.0.0","abi":"1.0","io_bytes":4096,"max_concurrent_calls":4,"points":[{"id":"rest","version":"1.0.0"}],"plugin":{"api":"1.0","routes":[{"method":"POST","path":"/_plugins/idlewasm/{word}","action":"echo"}]}}"#;
+    let escaped: String = d.bytes().map(|b| format!("\\{b:02x}")).collect();
+    wat::parse_str(format!(
+        r#"(module
+  (memory (export "memory") 4)
+  (data (i32.const 0) "{escaped}")
+  (func (export "oss_abi_version") (result i32) (i32.const 65536))
+  (func (export "oss_describe") (result i32)
+    (memory.copy (i32.const 131072) (i32.const 0) (i32.const {n})) (i32.const {n}))
+  (func (export "oss_input_region") (result i32) (i32.const 65536))
+  (func (export "oss_output_region") (result i32) (i32.const 131072))
+  (func (export "oss_result_len") (result i32) (i32.const 0))
+  (func (export "oss_call") (param i32 i32 i32) (result i32) (i32.const 0)))"#,
+        n = d.len()
+    ))
+    .expect("valid WAT")
+}
+
+/// Every request a node booted with `policy` makes until it is quiet.
+#[cfg(feature = "plugins-native")]
+fn start_requests(policy: &str) -> Vec<u64> {
+    let server = S3Server::start(
+        Arc::new(Emulator::new(1 << 28, 9)),
+        BUCKET,
+        REGION,
+        Credentials::new(ACCESS, SECRET),
+    )
+    .expect("the S3 front end");
+    let before = counts(&server);
+    let node = boot(&server.endpoint(), policy);
+    let (status, body) = rest(&node, "GET", "/_plugins/_serverless/plugins", None);
+    assert_eq!(status, 200, "{body}");
+    quiet(&server, Duration::from_millis(250));
+    let after = counts(&server);
+    drop(node);
+    after
+        .iter()
+        .zip(before)
+        .map(|(a, b)| a.saturating_sub(b))
+        .collect()
+}
+
+// The empty registry: a node whose policy names no plugin makes the same
+// requests at start as one with a gRPC plugin, whose load is one Describe and
+// no blob request.
+#[cfg(feature = "plugins-native")]
+#[test]
+fn an_empty_policy_and_a_grpc_plugin_make_the_same_requests_at_start() {
+    let socket =
+        std::env::temp_dir().join(format!("oss-plugins-idle-one-{}.sock", std::process::id()));
+    let _seen = plugin(&socket);
+    let grpc = format!(
+        r#"{{"plugins":[{{"id":"idle","tier":"grpc","socket":"{}"}}]}}"#,
+        socket.display()
+    );
+    assert_eq!(start_requests(r#"{"plugins":[]}"#), start_requests(&grpc));
+}
+
+#[cfg(feature = "plugins-native")]
+fn get_op() -> usize {
+    S3Op::ALL
+        .iter()
+        .position(|op| *op == S3Op::Get)
+        .expect("GET is metered")
+}
+
+// AC-12: a native, a WASM and a gRPC plugin loaded; start reads the one module
+// and makes one Describe, and idle adds no blob request and no plugin request.
+#[cfg(feature = "plugins-native")]
+#[test]
+fn an_idle_node_with_a_plugin_of_every_tier_makes_no_request_of_any_kind() {
+    use oss_node::extension_store::{hash_of, write_once};
+    let emulator = Arc::new(Emulator::new(1 << 28, 9));
+    let wasm = module();
+    let wasm_hash = hash_of(&wasm);
+    write_once(&*emulator, "", &wasm_hash, &wasm).expect("the module is stored");
+    let server = S3Server::start(
+        Arc::clone(&emulator),
+        BUCKET,
+        REGION,
+        Credentials::new(ACCESS, SECRET),
+    )
+    .expect("the S3 front end");
+    let socket =
+        std::env::temp_dir().join(format!("oss-plugins-idle-all-{}.sock", std::process::id()));
+    let seen = plugin(&socket);
+    let lib = library();
+    let lib_hash =
+        oss_ext_native::trust::hash_reader(std::fs::File::open(&lib).expect("open")).expect("hash");
+    let policy = format!(
+        r#"{{"plugins":[{{"id":"idle","tier":"grpc","socket":"{}"}},{{"id":"idlewasm","tier":"wasm","sha256":"{wasm_hash}"}},{{"id":"echolib","tier":"native","library":"{}","sha256":"{lib_hash}","allow_unmetered":true}}]}}"#,
+        socket.display(),
+        lib.display()
+    );
+    let gets = |s: &S3Server| s.store().meter().count(S3Op::Get);
+    let before_start = gets(&server);
+    let node = boot(&server.endpoint(), &policy);
+    let (status, body) = rest(&node, "GET", "/_plugins/_serverless/plugins", None);
+    assert_eq!(status, 200, "{body}");
+    let states: Vec<_> = (0..3)
+        .map(|i| {
+            (
+                body["plugins"][i]["tier"].clone(),
+                body["plugins"][i]["state"].clone(),
+            )
+        })
+        .collect();
+    for (tier, state) in &states {
+        assert_eq!(state, "ready", "{tier}: {body}");
+    }
+    assert_eq!(seen.requests.load(Ordering::SeqCst), 1, "one Describe");
+    quiet(&server, Duration::from_millis(250));
+    let start_reads = gets(&server).saturating_sub(before_start);
+    let module_reads = start_reads.saturating_sub(start_requests(r#"{"plugins":[]}"#)[get_op()]);
+    budget::check(
+        "plugins.load.requests",
+        module_reads,
+        "the GETs a native, a WASM and a gRPC plugin add to a node's start",
+    );
+    let (blob_before, plugin_before) = (counts(&server), seen.requests.load(Ordering::SeqCst));
+    std::thread::sleep(Duration::from_millis(1500));
+    let idle: u64 = counts(&server)
+        .iter()
+        .zip(&blob_before)
+        .map(|(a, b)| a.saturating_sub(*b))
+        .sum();
+    budget::check(
+        "plugins.idle.requests",
+        idle,
+        "the blob requests of an idle node with a plugin of every tier",
+    );
+    assert_eq!(
+        seen.requests.load(Ordering::SeqCst),
+        plugin_before,
+        "no request to the gRPC plugin while idle"
+    );
+    assert_eq!(seen.connections.load(Ordering::SeqCst), 1, "no reconnect");
     drop(node);
 }

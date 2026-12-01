@@ -109,7 +109,7 @@ fn status(policy_text: &str, dir: &std::path::Path) -> (serde_json::Value, Serve
 
 fn entry(id: &str, path: &std::path::Path, hash: &str) -> String {
     format!(
-        r#"{{"plugins":[{{"id":"{id}","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"allow_unmetered":true}}]}}"#,
+        r#"{{"plugins":[{{"id":"{id}","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true}}]}}"#,
         path.display()
     )
 }
@@ -211,7 +211,7 @@ fn a_library_call_past_the_policys_deadline_marks_it_stuck() {
     let hash = hash_of(&path);
     let dir = scratch("stuck");
     let text = format!(
-        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"allow_unmetered":true,"deadline_ms":150}}]}}"#,
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"deadline_ms":150}}]}}"#,
         path.display()
     );
     let linked = load_libraries(&Policy::parse(&text).expect("policy"), &dir);
@@ -279,7 +279,7 @@ fn a_library_active_at_two_unclean_exits_is_refused_as_crashed_twice() {
     assert_eq!(markers(), 0, "a refused library is not marked");
     // A changed entry (here its deadline) clears the refusal.
     let changed = Policy::parse(&format!(
-        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"allow_unmetered":true,"deadline_ms":2000}}]}}"#,
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"deadline_ms":2000}}]}}"#,
         path.display()
     ))
     .expect("policy");
@@ -304,7 +304,7 @@ fn stuck_calls_reach_the_stuck_policy_and_max_stuck_asks_for_exit_once() {
     let hash = hash_of(&path);
     let dir = scratch("max-stuck");
     let text = format!(
-        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"allow_unmetered":true,"deadline_ms":150}}]}}"#,
+        r#"{{"plugins":[{{"id":"echolib","tier":"native","library":"{}","sha256":"{hash}","allow_unmetered":true,"deadline_ms":150}}]}}"#,
         path.display()
     );
     let exits = Arc::new(AtomicU32::new(0));

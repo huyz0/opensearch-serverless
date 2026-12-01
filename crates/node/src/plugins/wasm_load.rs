@@ -42,7 +42,7 @@ fn reason(e: &StoreError) -> &'static str {
         StoreError::Blob(_) => "could not be read from the store",
         StoreError::Mismatch => "does not hash to the policy's sha256",
         StoreError::Load(oss_ext_wasm::LoadError::Busy) => {
-            "no extensions memory to load it (OSS_EXTENSIONS_PERCENT is 0)"
+            "no extensions memory to load it (raise OSS_EXTENSIONS_PERCENT)"
         }
         StoreError::Load(_) => "was refused by the extension host",
     }
