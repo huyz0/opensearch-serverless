@@ -52,7 +52,7 @@ pub fn parse_chunks<'a>(
     chunks: impl IntoIterator<Item = &'a [u8]>,
 ) -> Result<SearchSource, DslError> {
     let mut rec = Recorder::new(MAX_RECORDED_BYTES);
-    let mut tokenizer = source::tokenizer();
+    let mut tokenizer = source::pooled_tokenizer();
     for chunk in chunks {
         tokenizer.feed(chunk, &mut rec)?;
     }
