@@ -14,8 +14,9 @@ exclude_re = [
     # that would do nothing.
     "crates/node/src/search_body.rs:.*replace > with >= in record_body",
     # The glob's backtrack retries from the star one step later or twice
-    # over: the same matches, only more work.
-    "crates/node/src/search_scope.rs:.*replace \\+ with \\* in glob",
+    # over: the same matches, only more work. Pinned by line: the third `+`,
+    # which advances the backtrack, is not equivalent.
+    "crates/node/src/search_scope.rs:(99|100):28: replace \\+ with \\* in glob",
     # At `pos == head.len()` the header loop reads an empty line and breaks,
     # which is what leaving the loop does.
     "crates/rest/src/head.rs:.*replace < with <= in Head::parse",
