@@ -9,7 +9,7 @@ use oss_transport::client::Client;
 use super::BootError;
 use super::support::Held;
 use crate::handlers::{Duplicate, Registry};
-use crate::lease_announce::{ANNOUNCE_GAP, AnnounceHandler, Announcer, Fleet};
+use crate::lease_announce::{ANNOUNCE_GAP, AnnounceHandler, Announcer, Fleet, ReadClock};
 
 /// When the joiner tells a peer again that did not answer: a peer still
 /// starting, a lost message, a slow call.
@@ -18,7 +18,8 @@ const ANNOUNCE_RETRIES: [std::time::Duration; 2] = [
     std::time::Duration::from_secs(3),
 ];
 
-/// Has the node answer a peer's announce.
+/// Has the node answer a peer's announce, and returns the clock of the reads
+/// it makes, which the membership provider's refreshes share.
 ///
 /// # Errors
 ///
@@ -26,11 +27,17 @@ const ANNOUNCE_RETRIES: [std::time::Duration; 2] = [
 pub(super) fn register(
     registry: &mut Registry,
     membership: &Arc<Membership>,
-) -> Result<(), Duplicate> {
-    registry.add(
-        AnnounceHandler::ACTION,
-        AnnounceHandler::new(Arc::clone(membership) as Arc<dyn Fleet>, ANNOUNCE_GAP),
-    )
+) -> Result<Arc<ReadClock>, BootError> {
+    let clock = Arc::new(ReadClock::default());
+    let handler = AnnounceHandler::sharing(
+        Arc::clone(membership) as Arc<dyn Fleet>,
+        ANNOUNCE_GAP,
+        Arc::clone(&clock),
+    );
+    registry
+        .add(AnnounceHandler::ACTION, handler)
+        .map_err(|e: Duplicate| BootError::Cluster(e.to_string()))?;
+    Ok(clock)
 }
 
 /// Reads the fleet's leases once, so the node knows its peers before the

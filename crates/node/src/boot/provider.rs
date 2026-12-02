@@ -14,7 +14,7 @@ use oss_cluster::provider::{
 };
 
 use super::{BootError, NodeConfig, renew::Renewal};
-use crate::lease_announce::ANNOUNCE_GAP;
+use crate::lease_announce::{ANNOUNCE_GAP, ReadClock};
 
 /// How often the thread looks at its clock; in memory only.
 const TICK: Duration = Duration::from_millis(500);
@@ -38,6 +38,8 @@ pub struct ProviderLoop {
     provider: Arc<dyn MembershipProvider>,
     target: Arc<dyn Target>,
     me: Candidate,
+    clock: Arc<ReadClock>,
+    seen: u64,
     trigger: Trigger,
     period: u64,
     token: Token,
@@ -53,12 +55,15 @@ impl ProviderLoop {
         target: Arc<dyn Target>,
         me: Candidate,
         max_members: usize,
+        clock: Arc<ReadClock>,
     ) -> Option<Self> {
         let period = provider.period()?.clamp(MIN_PERIOD, MAX_PERIOD);
         Some(Self {
             provider,
             target,
             me,
+            seen: clock.stamps(),
+            clock,
             trigger: Trigger::new(ANNOUNCE_GAP, max_members),
             period: u64::try_from(period.as_millis()).unwrap_or(u64::MAX),
             token: Token::default(),
@@ -85,7 +90,16 @@ impl ProviderLoop {
                 self.trigger.changed(now, &changed);
             }
         }
+        let stamps = self.clock.stamps();
+        if stamps != self.seen {
+            self.seen = stamps;
+            let ago = self.clock.since().unwrap_or_default();
+            let ago = u64::try_from(ago.as_millis()).unwrap_or(u64::MAX);
+            self.trigger.note_run(now.saturating_sub(ago));
+        }
         if let Some(named) = self.trigger.due(now) {
+            self.clock.stamp();
+            self.seen = self.clock.stamps();
             match self.target.refresh(&named) {
                 Some(live) => {
                     let found = |id: &str| live.iter().any(|l| l == id);
@@ -192,6 +206,7 @@ pub(super) fn start(
     config: &NodeConfig,
     advertise: &str,
     events: &crate::lifecycle_bus::Bus,
+    clock: &Arc<ReadClock>,
 ) -> Result<Option<Renewal>, BootError> {
     let Some(provider) = build(config, events)? else {
         return Ok(None);
@@ -201,7 +216,9 @@ pub(super) fn start(
         address: advertise.to_owned(),
     };
     let target: Arc<dyn Target> = Arc::clone(membership) as Arc<dyn Target>;
-    let Some(looping) = ProviderLoop::new(provider, target, me, super::MAX_MEMBERS) else {
+    let Some(looping) =
+        ProviderLoop::new(provider, target, me, super::MAX_MEMBERS, Arc::clone(clock))
+    else {
         return Ok(None);
     };
     let looping = Arc::new(Mutex::new(looping));
