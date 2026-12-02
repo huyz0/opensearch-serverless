@@ -100,7 +100,7 @@ fn a_peer_follows_the_switch_at_its_next_read() {
 
 fn served(node: &Node, method: &str, path: &str) -> bool {
     // Absent, a path is no handler (400), or 405 where another route takes
-    // its shape with other methods (`PUT /{index}` for `/_ltr`).
+    // its shape with other methods.
     let r = call(node, method, path, None);
     !(r.status == 405 || r.status == 400 && r.text().contains("no handler found"))
 }
@@ -121,7 +121,8 @@ const PLUGINS: [(&str, &str, &str); 4] = [
         "GET",
         "/_plugins/_anomaly_detection/detectors/d1",
     ),
-    ("serverless.ltr.enabled", "GET", "/_ltr"),
+    // `/_ltr/_model`, not `/_ltr`, which `GET /{index}` answers once LTR is off.
+    ("serverless.ltr.enabled", "GET", "/_ltr/_model"),
     ("serverless.knn.enabled", "GET", "/_plugins/_knn/models/m1"),
 ];
 
