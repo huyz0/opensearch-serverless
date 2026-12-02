@@ -14,7 +14,7 @@
 ## Acceptance criteria
 
 - AC-1: with the shared loop on, the requests a deployment makes for alerting and AD (counted by the meter) in every existing scheduler test equal the numbers they pin today; those tests pass unchanged apart from calling the kinds through the loop.
-- AC-2: a due item is claimed only when a worker is free; with all workers held, a due item is counted in `skipped_slots` and no claim request is made for it.
+- AC-2: a due item makes no claim request while it waits: the claim is made by the worker that runs it, so an item queued behind busy workers has cost nothing.
 - AC-3: no tenant has more than 2 items running at once, and a tenant with 100 due items does not delay another tenant's one due item past the first free worker (round-robin across tenants).
 - AC-4: a full waiting queue (64) skips further due items and counts them; memory held by queued items is reserved before it is queued and the reservation fails closed.
 - AC-5: a panicking run frees its worker and tenant slot (drop guard) and is reported as failed; the next slot runs.

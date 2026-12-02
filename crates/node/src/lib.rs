@@ -114,6 +114,7 @@ pub mod ip2geo_route;
 pub mod ism_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ism_run;
+pub mod job_loop;
 pub mod ism_setting;
 #[cfg(feature = "reader")]
 pub mod jobs;
