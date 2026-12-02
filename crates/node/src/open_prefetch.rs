@@ -14,7 +14,7 @@ use oss_blob::BlobStore;
 use oss_mem::{Pool, Reservation};
 use oss_reader::prefetch::{self, OpenPrefetch};
 use oss_reader::{IndexMeta, ShardFiles};
-use oss_types::settings::{BoolSetting, IntSetting, Layers, Live, Scope, Setting};
+use oss_types::settings::{BoolSetting, Layers, Live, Scope, Setting};
 
 use super::SearchService;
 
@@ -67,6 +67,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
 
     /// `setting` resolved outside any index: the cluster register's value,
     /// else the node's, else its default.
+    #[cfg(feature = "coordinator")]
     pub(crate) fn node_bool(&self, setting: &BoolSetting) -> bool {
         let none = BTreeMap::new();
         let (cluster, node) = match self.layers.get() {
@@ -86,7 +87,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     /// `setting` resolved outside any index, as [`Self::node_bool`].
-    pub(crate) fn node_int(&self, setting: &IntSetting) -> i32 {
+    #[cfg(feature = "coordinator")]
+    pub(crate) fn node_int(&self, setting: &oss_types::settings::IntSetting) -> i32 {
         let none = BTreeMap::new();
         let (cluster, node) = match self.layers.get() {
             Some(layers) => (layers.cluster.current(), &layers.node),
