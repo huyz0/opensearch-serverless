@@ -19,6 +19,7 @@ use lucene_store::page_cache::{PageCache, PageCacheConfig};
 use oss_blob::{Emulator, PooledStore, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
 use oss_reader::dsl::parse_chunks;
+use oss_reader::response::write_response;
 use oss_reader::search::search;
 use oss_reader::{OpenShard, open_shard};
 use oss_testkit::index::{Spec, blobs};
@@ -166,6 +167,79 @@ fn timings() {
         println!(
             "{name:24} median {:>9.2?}  p90 {:>9.2?}  {a:>5} allocs {b:>8} B",
             each[10], each[18]
+        );
+    }
+}
+
+const RESPONSES: &[(&str, &str)] = &[
+    (
+        "resp match_all 10",
+        r#"{"size":10,"query":{"match_all":{}}}"#,
+    ),
+    (
+        "resp match_all 100",
+        r#"{"size":100,"query":{"match_all":{}}}"#,
+    ),
+    (
+        "resp match_all 1000",
+        r#"{"size":1000,"query":{"match_all":{}}}"#,
+    ),
+    (
+        "resp sorted 100",
+        r#"{"size":100,"query":{"term":{"x0":"w3"}},"sort":[{"n":"desc"}]}"#,
+    ),
+    (
+        "resp _source filter 100",
+        r#"{"size":100,"_source":["tag","n"],"query":{"match_all":{}}}"#,
+    ),
+    (
+        "resp docvalue_fields 100",
+        r#"{"size":100,"_source":false,"docvalue_fields":["n","tag"],"query":{"match_all":{}}}"#,
+    ),
+];
+
+/// Search and write the response, the whole of what a shard does for a request.
+#[test]
+#[ignore = "a timing run; prints its numbers"]
+fn response_timings() {
+    let shard = shard();
+    let only = std::env::var("ONLY").ok();
+    let mut out: Vec<u8> = Vec::with_capacity(4 << 20);
+    for (name, body) in RESPONSES {
+        if only.as_deref().is_some_and(|o| !name.contains(o)) {
+            continue;
+        }
+        let once = |out: &mut Vec<u8>| {
+            out.clear();
+            let source = parse_chunks([body.as_bytes()]).expect("parses");
+            let hits = search(&shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
+            write_response(out, &shard, "idx", "node", &hits, 0, &mut |_| Ok(())).expect("writes");
+        };
+        for _ in 0..3 {
+            once(&mut out);
+        }
+        let mut each: Vec<Duration> = (0..21)
+            .map(|_| {
+                let t = Instant::now();
+                once(&mut out);
+                t.elapsed()
+            })
+            .collect();
+        each.sort();
+        let (a, b) = (
+            ALLOCS.load(Ordering::Relaxed),
+            BYTES.load(Ordering::Relaxed),
+        );
+        once(&mut out);
+        let (a, b) = (
+            ALLOCS.load(Ordering::Relaxed) - a,
+            BYTES.load(Ordering::Relaxed) - b,
+        );
+        println!(
+            "{name:26} median {:>9.2?}  p90 {:>9.2?}  {a:>6} allocs {b:>9} B  {} B out",
+            each[10],
+            each[18],
+            out.len()
         );
     }
 }

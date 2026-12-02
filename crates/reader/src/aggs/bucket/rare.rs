@@ -8,7 +8,7 @@ use crate::aggs::bucket::running;
 use crate::aggs::partial::Value;
 
 /// A term of a `rare_terms`: a keyword's text, or a number.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RareKey {
     /// `StringRareTerms`' key.
     Text(String),
@@ -113,7 +113,7 @@ pub fn reduce(parts: &[Value]) -> Option<Value> {
 pub fn reduce_results(parts: &[&RareResult]) -> RareResult {
     let spec = parts.first().map(|p| p.spec.clone()).unwrap_or_default();
     // ALLOC: one entry a distinct term of the shards' results.
-    let mut merged: std::collections::BTreeMap<&RareKey, u64> = std::collections::BTreeMap::new();
+    let mut merged: std::collections::HashMap<&RareKey, u64> = std::collections::HashMap::new();
     for part in parts {
         for (term, count) in &part.buckets {
             let slot = merged.entry(term).or_insert(0);

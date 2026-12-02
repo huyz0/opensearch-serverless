@@ -21,6 +21,7 @@ Parity plan R9.4 and the lease view's correctness: a node reads the other nodes'
 - AC-7: a node that receives an announce for a node it does not know reads the fleet's leases once and answers that it did; for a node it already holds live, it reads nothing and answers that it did not.
 - AC-8: announces are bounded: an unknown announce within `ANNOUNCE_GAP` of a read is answered without one and queues a single read for when the gap ends (which covers every announce in it), so a fleet starting together costs each node at most one read a gap and no join waits for the read period.
 - AC-9: a node announces itself once after it joins, to at most `MAX_ANNOUNCE` live peers other than itself, each call under `SEND_TIMEOUT`; a peer that is unreachable, or that does not know the action (a Java node), costs nothing but the call.
+- AC-12: a peer that did not answer an announce at all (not up yet, a lost message, a call past `SEND_TIMEOUT`) is told again 1 s and 3 s later, and a peer that answered is not told again, so one lost message leaves a join unseen for about a second, not the read period. Nothing is read from the store for it.
 - AC-10: the announce is signed as every transport call is; an unsigned one is refused before the handler reads anything.
 - AC-11: a booted node reads the fleet once at start-up, so it knows its peers before the first period passes, and a booted peer learns of a joiner within a second without the read period being shortened (the lease poll meter, join pickup, at the default period).
 

@@ -1,6 +1,6 @@
 # 0105: Discovery is a provider: S3 leases by default, Kubernetes built in, and a `membership` plugin point
 
-**Status:** Proposed, 2026-12-02. Two independent review rounds so far, both rejecting. Round 1 (a 5-minute lease renewal made live nodes look dead; takeover does not consult `is_live`; the lease carries load, drain and ramp state; the mixed-fleet guard was not checkable; the handshake cannot carry a proof to Java peers; a misquoted ADR 0080 amendment) cut the scope to discovery only. Round 2 (a 60 s backstop broke the digest's freshness and slowed dead-lease detection; "refresh at once" was unspecified; the ADR 0080 amendment missed the rule it collides with) removed the backstop and the proof action and tightened the amendments, in this text. Not built; nothing is built until it is accepted. A third review of this text is still to run; acceptance and the stage-two decision are Huy's.
+**Status:** Accepted by the owner (Huy), 2026-12-02, on the stage-one scope. Two independent review rounds rejected earlier texts and each was answered in this text; no third round ran, so the acceptance is the owner's, not the review's. Stage two (section 6) is not accepted and needs its own ADR. Not built.
 
 ## Context
 

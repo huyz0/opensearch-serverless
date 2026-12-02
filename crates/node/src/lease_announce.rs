@@ -141,6 +141,35 @@ impl Handler for AnnounceHandler {
     }
 }
 
+/// Sends to each peer, then again to the peers that did not answer after each
+/// of `retries`; gives how many answered that they read because of it.
+/// `send` gives `None` for no answer.
+fn send_rounds<T>(
+    peers: Vec<T>,
+    retries: &[Duration],
+    mut send: impl FnMut(&T) -> Option<bool>,
+    mut sleep: impl FnMut(Duration),
+) -> usize {
+    let mut refreshed = 0_usize;
+    let mut open = peers;
+    for wait in std::iter::once(None).chain(retries.iter().map(Some)) {
+        if let Some(wait) = wait {
+            if open.is_empty() {
+                break;
+            }
+            sleep(*wait);
+        }
+        open.retain(|peer| match send(peer) {
+            Some(read) => {
+                refreshed = refreshed.saturating_add(usize::from(read));
+                false
+            }
+            None => true,
+        });
+    }
+    refreshed
+}
+
 /// Sends the announce, signed as every transport call is.
 pub struct Announcer<L> {
     client: Arc<Client>,
@@ -171,15 +200,18 @@ impl<L: Leases> Announcer<L> {
     }
 
     /// Tells up to [`MAX_ANNOUNCE`] live peers, one after another; gives how
-    /// many answered that they read the fleet because of it.
-    pub fn announce(&self) -> usize {
+    /// many answered that they read the fleet because of it. A peer that did
+    /// not answer at all (not up yet, a lost message, a slow call) is told
+    /// again after each of `retries`, so one lost message does not leave the
+    /// join to the read period.
+    pub fn announce(&self, retries: &[Duration]) -> usize {
         let leases = self.leases.current();
-        leases
+        let peers: Vec<&oss_format::NodeLease> = leases
             .iter()
             .filter(|l| l.node_id != self.node_id && !l.revoked)
             .take(MAX_ANNOUNCE)
-            .filter(|l| self.tell(l).unwrap_or(false))
-            .count()
+            .collect();
+        send_rounds(peers, retries, |l| self.tell(l), std::thread::sleep)
     }
 
     fn tell(&self, lease: &oss_format::NodeLease) -> Option<bool> {
@@ -324,6 +356,46 @@ mod tests {
         // Past the gap the queued read has run, once.
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(fleet.reads.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_peer_that_did_not_answer_is_told_again_after_each_wait_and_no_other() {
+        let mut calls: Vec<(u32, usize)> = Vec::new();
+        let mut waits = Vec::new();
+        // Peer 1 answers at once, peer 2 on its second try, peer 3 never.
+        let mut tries = [0_usize; 4];
+        let read = send_rounds(
+            vec![1_u32, 2, 3],
+            &[Duration::from_secs(1), Duration::from_secs(3)],
+            |p| {
+                tries[*p as usize] += 1;
+                calls.push((*p, tries[*p as usize]));
+                match *p {
+                    1 => Some(true),
+                    2 if tries[2] >= 2 => Some(true),
+                    2 | 3 => None,
+                    _ => unreachable!(),
+                }
+            },
+            |d| waits.push(d),
+        );
+        assert_eq!(read, 2);
+        assert_eq!(tries[1], 1, "an answered peer is not told again");
+        assert_eq!(tries[2], 2);
+        assert_eq!(tries[3], 3, "an unanswering peer is told after each wait");
+        assert_eq!(waits, [Duration::from_secs(1), Duration::from_secs(3)]);
+    }
+
+    #[test]
+    fn no_wait_is_made_when_every_peer_answered() {
+        let mut waits = 0;
+        let read = send_rounds(
+            vec![1_u32, 2],
+            &[Duration::from_secs(1)],
+            |_| Some(false),
+            |_| waits += 1,
+        );
+        assert_eq!((read, waits), (0, 0));
     }
 
     #[test]

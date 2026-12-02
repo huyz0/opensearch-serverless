@@ -286,7 +286,7 @@ fn a_keyword_key_takes_the_value_s_text() {
     assert_eq!(terms(AfterValue::Bool(false)), [some("false"), None]);
     assert_eq!(terms(AfterValue::Null), [None, None]);
     let doc = after(&[text("a"), AfterValue::Int(7)], &keys).expect("builds");
-    assert_eq!((doc.doc, doc.values), (i32::MAX, vec![0, 7]));
+    assert_eq!((doc.doc, doc.values.to_vec()), (i32::MAX, vec![0, 7]));
     // Without a keyword key there are no term slots.
     let doc = after(&[AfterValue::Int(7)], &[AfterKey::Doc]).expect("builds");
     assert!(doc.terms.is_empty());

@@ -2,7 +2,9 @@
 //! store, concurrent clients, docs per second and the latency of a bulk.
 //! `cargo test -p oss-node --release --all-features --test write_load --
 //! --ignored --nocapture`. Knobs: `OSS_LOAD_DOCS` (documents a bulk, 500),
-//! `OSS_LOAD_BULKS` (bulks a client, 20), `OSS_LOAD_CLIENTS` (4), `OSS_LOAD_SHARDS` (4).
+//! `OSS_LOAD_BULKS` (bulks a client, 20), `OSS_LOAD_CLIENTS` (4), `OSS_LOAD_SHARDS` (4),
+//! `OSS_LOAD_INTERVAL_MS` (a bulk every so many ms a client; 0 re-writes on ack),
+//! and `OSS_LOG_WINDOW_MILLIS` passed to the node.
 #![cfg(feature = "writer")]
 // ARITH: counts and microseconds from a measurement; an overflow panics the
 // test, which fails it as it should.
@@ -53,6 +55,7 @@ fn bulk_writes_through_a_node() {
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
         "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        "OSS_LOG_WINDOW_MILLIS" => std::env::var(key).ok(),
         _ => None,
     };
     let node = start(&NodeConfig::from_lookup(lookup).expect("valid")).expect("starts");
@@ -71,7 +74,17 @@ fn bulk_writes_through_a_node() {
         for c in 0..clients {
             let latencies = &latencies;
             s.spawn(move || {
+                let every = knob("OSS_LOAD_INTERVAL_MS", 0) as u64;
+                let began = Instant::now();
                 for b in 0..bulks {
+                    if every > 0 {
+                        let due = std::time::Duration::from_millis(
+                            every * (b as u64) + c as u64 * every / clients as u64,
+                        );
+                        if let Some(wait) = due.checked_sub(began.elapsed()) {
+                            std::thread::sleep(wait);
+                        }
+                    }
                     let mut body = String::new();
                     for d in 0..docs {
                         let n = (c * bulks + b) * docs + d;
@@ -93,7 +106,25 @@ fn bulk_writes_through_a_node() {
     let secs = start_at.elapsed().as_secs_f64();
     let mut l = latencies.into_inner().unwrap();
     l.sort_unstable();
+    let rss = std::fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    println!("{rss}");
     let total = docs * bulks * clients;
+    let m = support::request(addr, "GET", "/_prometheus/metrics", None).text();
+    let puts: f64 = m
+        .lines()
+        .filter(|l| l.starts_with("oss_s3_requests_total{op=\"put\""))
+        .filter_map(|l| l.rsplit(' ').next()?.parse::<f64>().ok())
+        .sum();
+    println!(
+        "puts {puts} = {:.1}/s = {:.2} per 1000 docs",
+        puts / secs,
+        puts * 1000.0 / total as f64
+    );
     println!(
         "bulk load: {total} docs in {secs:.2}s = {:.0} docs/s; bulk p50 {} ms p99 {} ms",
         total as f64 / secs,

@@ -115,6 +115,7 @@ pub mod ism_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ism_run;
 pub mod ism_setting;
+pub mod job_loop;
 #[cfg(feature = "reader")]
 pub mod jobs;
 #[cfg(all(feature = "reader", feature = "writer"))]
