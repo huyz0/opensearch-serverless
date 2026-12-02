@@ -229,7 +229,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
     fn prepare_remote(
         &self,
         node: &str,
-        index: &IndexInfo,
+        (index_name, index_uuid): (&str, &str),
         shard: u32,
         term: i64,
         generation: i64,
@@ -241,8 +241,8 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
             parent: oss_transport::stream::TaskId::default(),
             shard: ShardRef {
                 // ALLOC: one request's strings.
-                index_name: index.name.clone(),
-                index_uuid: index.uuid.clone(),
+                index_name: index_name.to_owned(),
+                index_uuid: index_uuid.to_owned(),
                 shard: number,
             },
             // ALLOC: as above.

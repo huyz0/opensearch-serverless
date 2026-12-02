@@ -65,21 +65,6 @@ impl BulkSend for BulkOnly {
     }
 }
 
-fn info() -> IndexInfo {
-    IndexInfo {
-        name: "logs".into(),
-        uuid: "u1".into(),
-        shards: 4,
-        layout: None,
-        partition_size: 1,
-        routing_shards: 4,
-        routing_required: false,
-        write_block: Default::default(),
-        default_pipeline: None,
-        final_pipeline: None,
-    }
-}
-
 fn asked(
     answer: fn() -> Result<PrepareResponse, ForwardError>,
 ) -> (PrepareOutcome, Vec<(String, PrepareRequest)>) {
@@ -93,7 +78,7 @@ fn asked(
         },
         "node-1",
     );
-    let got = routes.prepare_remote("node-2", &info(), 3, 4, 9);
+    let got = routes.prepare_remote("node-2", ("logs", "u1"), 3, 4, 9);
     let seen = seen.lock().expect("lock").clone();
     (got, seen)
 }
@@ -167,7 +152,7 @@ fn a_shard_number_past_the_wires_range_asks_no_one() {
         },
         "node-1",
     );
-    let got = routes.prepare_remote("node-2", &info(), u32::MAX, 1, 1);
+    let got = routes.prepare_remote("node-2", ("logs", "u1"), u32::MAX, 1, 1);
     assert!(matches!(got, PrepareOutcome::Failed(_)), "{got:?}");
     assert!(seen.lock().expect("lock").is_empty());
 }
@@ -176,7 +161,7 @@ fn a_shard_number_past_the_wires_range_asks_no_one() {
 fn a_sender_without_a_transport_asks_no_one() {
     let routes = ClusterRoutes::new(NoIndexes, NoLeases, BulkOnly, "node-1");
     assert!(matches!(
-        routes.prepare_remote("node-2", &info(), 0, 1, 1),
+        routes.prepare_remote("node-2", ("logs", "u1"), 0, 1, 1),
         PrepareOutcome::Failed(_)
     ));
     assert!(matches!(
