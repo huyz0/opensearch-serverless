@@ -89,7 +89,10 @@ pub(super) fn spawn(service: &Arc<Ip2Geo>, period: Duration) {
         .spawn(move || {
             std::thread::sleep(period.saturating_add(jitter));
             while let Some(service) = weak.upgrade() {
-                service.tick(now_millis());
+                // The shared job loop owns the tick once it has adopted it.
+                if !service.adopted.load(std::sync::atomic::Ordering::Relaxed) {
+                    service.tick(now_millis());
+                }
                 drop(service);
                 std::thread::sleep(period);
             }
@@ -154,5 +157,77 @@ mod tests {
         a.schedule.register("ghost").expect("register");
         assert_eq!(a.tick(DAY), 0);
         assert!(a.schedule.names().expect("names").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod job_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use oss_blob::{BlobStore, Emulator};
+
+    use super::super::{Ip2Geo, RefreshKind};
+    use crate::ip2geo::Definition;
+    use crate::job_loop::JobKind;
+    use crate::ml_route::Outbound;
+
+    const DAY: i64 = 86_400_000;
+    const HOUR: i64 = 3_600_000;
+
+    fn service(store: &Arc<dyn BlobStore>) -> Arc<Ip2Geo> {
+        let outbound = Outbound::new(
+            crate::notifications_route::system_lookup(),
+            crate::ml_route::Policy::from_env(),
+            crate::ml_route::Limits::default(),
+        );
+        Arc::new(
+            Ip2Geo::new(
+                store,
+                "b/",
+                outbound,
+                vec!["geoip.example".to_owned()],
+                1 << 20,
+                std::env::temp_dir().join("oss-ip2geo-job-test"),
+            )
+            .expect("service"),
+        )
+    }
+
+    // docs/specs/job-framework slice 3
+    #[test]
+    fn the_kind_lists_once_a_period_and_a_slot_is_won_by_one_node() {
+        let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(64 << 20, 1));
+        let (a, b) = (service(&store), service(&store));
+        let def = Definition {
+            endpoint: "https://not-allowed.example/m.json".to_owned(),
+            update_interval_in_days: 3,
+        };
+        a.sources.put("geo", &def).expect("put");
+        a.track("geo", 3);
+        let (ka, kb) = (RefreshKind::adopt(&a, HOUR), RefreshKind::adopt(&b, HOUR));
+        assert!(a.adopted.load(Ordering::Relaxed), "the ticker stands down");
+        let t0 = i64::try_from(super::now_millis()).expect("fits");
+        // The first pass only starts the clock; a pass inside the period reads nothing.
+        assert!(ka.collect(t0, &[]).is_empty());
+        assert!(ka.collect(t0 + HOUR - 1, &[]).is_empty());
+        let (la, lb) = (ka.collect(t0 + HOUR, &[]), {
+            assert!(kb.collect(t0, &[]).is_empty());
+            kb.collect(t0 + HOUR, &[])
+        });
+        assert_eq!((la.len(), lb.len()), (1, 1));
+        assert_eq!(ka.tenant(&la[0]), "_default_");
+        // Both list it; only one wins the slot a few days on.
+        let next = t0 + 3 * DAY;
+        ka.execute(&la[0], next);
+        kb.execute(&lb[0], next);
+        let ran = [&a, &b]
+            .iter()
+            .filter(|s| s.shared.failed.lock().expect("lock").contains_key("geo"))
+            .count();
+        assert_eq!(
+            ran, 1,
+            "the refresh ran on exactly one node (and failed on the host)"
+        );
     }
 }

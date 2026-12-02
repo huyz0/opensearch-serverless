@@ -54,3 +54,10 @@ Serves ADR 0103 section 1. Each run a `Driver` queues registers with the node's 
 - AC-10: a scheduled run is listed, cancellable and ends with no kept entry, and does not count against the 32 running by-query tasks (`a_scheduled_run_is_listed_cancellable_uncounted_and_leaves_nothing`).
 - AC-11: a driver with tasks registers a run, ends it, does not execute a run cancelled while queued, and skips (releasing) a run whose registration is refused (three `kind_tests`).
 - Request budget: unchanged (no request). Switch: none; the node-level addition has no downside to measure (ADR 0103 section 6).
+
+## Slice 3: datasource refresh (ip2geo)
+
+The hourly refresh tick becomes a kind on the shared loop. `collect` lists the datasources at most once a period (`OSS_GEOSPATIAL_REFRESH_TICK_SECS`, default 3,600 s; the first pass only starts the clock), making the same reads the ticker made: one of the schedule and one of each definition. `execute` claims the slot with `Schedule::due` (one compare-and-swap) and, on a win, refreshes on the worker instead of on a thread of its own. A node's ticker thread stands down once the kind has adopted the tick; with `OSS_JOBS=false` nothing adopts it and the old ticker runs. The tenant is `_default_`. A refused item is listed again at the next period, still inside its slot, so `release` clears nothing.
+
+- AC-12: the kind lists once a period (none before the first period, none inside it), adopts the tick from the ticker, and of two nodes listing the same datasource at a slot exactly one runs the refresh (`the_kind_lists_once_a_period_and_a_slot_is_won_by_one_node`). The existing tick tests hold unchanged.
+- S3 cost: unchanged. Per node per period one read of the schedule register and one per datasource, and one compare-and-swap per datasource per listed pass; an idle minute makes none.

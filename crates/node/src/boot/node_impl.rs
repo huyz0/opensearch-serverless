@@ -46,9 +46,7 @@ impl Drop for Node {
         drop(self.dead_logs.take());
         drop(self.orphan_sweep.take());
         drop(self.pack_collect.take());
-        drop(self.ad_loop.take());
-        drop(self.alerting_loop.take());
-        drop(self.ism_loop.take());
+        self.loops.clear();
         drop(self.provider_loop.take());
         drop(self.following.take());
         drop(self.running.take());

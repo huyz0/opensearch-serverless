@@ -476,53 +476,6 @@ fn fit_response(body: String) -> String {
 #[cfg(test)]
 mod tests;
 
-/// Records a task as failed when its thread ends without a result, even by
-/// a panic, so its slot is never lost.
-pub(super) struct Slot {
-    tasks: Arc<Tasks>,
-    id: u64,
-    now: fn() -> u64,
-    done: bool,
-}
+mod slot;
 
-impl Slot {
-    pub(super) fn new(tasks: Arc<Tasks>, id: u64, now: fn() -> u64) -> Self {
-        Self {
-            tasks,
-            id,
-            now,
-            done: false,
-        }
-    }
-
-    pub(super) fn finish(mut self, result: Result<String, RestError>) {
-        self.done = true;
-        self.tasks.finish(self.id, result, (self.now)());
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        if !self.done {
-            self.tasks.finish(
-                self.id,
-                Err(RestError::simple(500, "the task ended without a result")),
-                (self.now)(),
-            );
-        }
-    }
-}
-
-/// Scheduled runs register here, so `/_tasks` lists and cancels them.
-impl crate::job_loop::RunTasks for Arc<Tasks> {
-    fn begin(&self, kind: &str, description: &str) -> Option<crate::job_loop::RunTask> {
-        let action = format!("cluster:scheduled/{kind}");
-        let (id, cancel) = self
-            .start_scheduled(&action, description, super::now_millis())
-            .ok()?;
-        let tasks = Arc::clone(self);
-        Some(crate::job_loop::RunTask::new(cancel, move || {
-            tasks.finish_scheduled(id);
-        }))
-    }
-}
+pub(in crate::by_query) use slot::Slot;

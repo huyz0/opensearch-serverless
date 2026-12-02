@@ -67,7 +67,7 @@ pub(super) fn run_detectors(
         // Due detectors run on the shared pool; the stop flushes through the kind's close.
         let driver = Arc::new(
             Driver::new(Arc::clone(&scheduler), Arc::clone(pool))
-                .with_tasks(Arc::new(Arc::clone(&assembled.tasks))),
+                .with_optional_tasks(super::loops::run_tasks(assembled)),
         );
         let stop = Arc::clone(&driver);
         return Renewal::spawn_closing(

@@ -97,6 +97,13 @@ impl<K: JobKind> Driver<K> {
         self
     }
 
+    /// As [`Self::with_tasks`], for a node that may hold no task registry.
+    #[must_use]
+    pub fn with_optional_tasks(mut self, tasks: Option<Arc<dyn RunTasks>>) -> Self {
+        self.tasks = tasks;
+        self
+    }
+
     /// One pass: lists what is due and queues it. Returns the items the full
     /// queue refused; each was released, so a later pass lists it again.
     pub fn pass(&self, now_ms: i64, live: &[&str]) -> usize {
