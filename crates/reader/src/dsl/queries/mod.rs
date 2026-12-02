@@ -46,6 +46,8 @@ pub mod simple_string_build;
 mod simple_string_leaf;
 pub mod single_field;
 pub mod sltr;
+pub mod spans;
+pub mod spans_build;
 pub mod term_level;
 pub mod terms_lookup;
 pub mod terms_set;
@@ -89,6 +91,16 @@ pub const NAMES: &[&str] = &[
     "distance_feature",
     "combined_fields",
     "intervals",
+    "span_term",
+    "span_near",
+    "span_or",
+    "span_not",
+    "span_first",
+    "span_containing",
+    "span_within",
+    "span_field_masking",
+    "field_masking_span",
+    "span_gap",
 ];
 
 /// `Fuzziness`: an edit distance, or `AUTO` with its two length bounds.
@@ -293,6 +305,8 @@ pub enum More {
     CombinedFields(Box<combined_fields::CombinedFields>, f32),
     /// `IntervalQueryBuilder`, and its boost.
     Intervals(Box<intervals::Intervals>, f32),
+    /// A span query, and its boost.
+    Span(Box<spans::Span>, f32),
 }
 
 impl More {
@@ -325,6 +339,7 @@ impl More {
             | More::DistanceFeature(_, boost)
             | More::CombinedFields(_, boost)
             | More::Intervals(_, boost)
+            | More::Span(_, boost)
             | More::MatchNone { boost } => *boost,
             More::Knn(q) => q.boost,
             More::GeoBoundingBox(q) => q.boost,
@@ -369,6 +384,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "distance_feature" => distance_feature::parse(p),
         "combined_fields" => combined_fields::parse(p),
         "intervals" => intervals::parse(p),
+        name if name.starts_with("span_") || name == "field_masking_span" => spans::parse(name, p),
         _ => compound::parse_match_none(p),
     }
 }

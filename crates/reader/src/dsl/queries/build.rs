@@ -23,8 +23,7 @@ use crate::dsl::queries::{Fuzziness, More, full_text_build, uid};
 use crate::dsl::values::Value;
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build, field_type, match_none, term, unsupported};
-use crate::mapping::FieldType;
-use crate::{numbers, numbers_decimal as decimal};
+use crate::{mapping::FieldType, numbers, numbers_decimal as decimal};
 
 /// `index.max_terms_count`'s default: the most values one `terms` query
 /// may hold.
@@ -143,6 +142,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::DistanceFeature(q, _) => super::distance_feature::build(cx, q),
         More::CombinedFields(q, _) => super::combined_fields::build(cx, q),
         More::Intervals(q, _) => super::intervals_build::build(cx, q),
+        More::Span(q, _) => super::spans_build::build(cx, q),
         // A logging query matches every document and adds nothing to a score.
         More::Sltr(q) if q.featureset.is_some() => {
             // ALLOC: one box a logging query.
