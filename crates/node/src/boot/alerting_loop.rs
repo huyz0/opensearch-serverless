@@ -69,7 +69,10 @@ pub(super) fn run_monitors(
     if let Some(pool) = pool {
         // Due monitors run on the shared pool, a tenant at a time up to its cap.
         let scheduler = Arc::new(scheduler);
-        let driver = Arc::new(Driver::new(Arc::clone(&scheduler), Arc::clone(pool)));
+        let driver = Arc::new(
+            Driver::new(Arc::clone(&scheduler), Arc::clone(pool))
+                .with_tasks(Arc::new(Arc::clone(&assembled.tasks))),
+        );
         let stop = Arc::clone(&driver);
         return Renewal::spawn_closing(
             "alerting-monitors",

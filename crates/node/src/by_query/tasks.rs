@@ -18,6 +18,10 @@ use crate::forward::ForwardError;
 pub(super) const MAX_RUNNING: usize = 32;
 /// The most finished tasks kept.
 pub(super) const MAX_KEPT: usize = 128;
+/// The most scheduled runs registered at once (queued or running).
+pub(super) const MAX_SCHEDULED: usize = 1_024;
+/// What a scheduled run holds from the budget: a name and a line of text.
+pub(super) const SCHEDULED_BYTES: usize = 1 << 10;
 /// What each task holds from the budget, and the most one stored entry is.
 pub(super) const ENTRY_BYTES: usize = 64 << 10;
 /// How long a finished task is kept, in milliseconds.
@@ -37,7 +41,9 @@ enum Outcome {
 
 struct Entry {
     id: u64,
-    action: &'static str,
+    /// A scheduled run: counted apart from by-query tasks and never kept.
+    scheduled: bool,
+    action: String,
     description: String,
     start: u64,
     end: u64,
@@ -137,7 +143,7 @@ impl Tasks {
     ) -> Result<(u64, Arc<AtomicBool>), RestError> {
         let mut state = self.lock();
         Self::expire(&mut state, now);
-        if state.running.len() >= MAX_RUNNING {
+        if state.running.iter().filter(|e| !e.scheduled).count() >= MAX_RUNNING {
             return Err(rejected("too many tasks are running on this node"));
         }
         let held = self
@@ -149,7 +155,8 @@ impl Tasks {
         // ALLOC: one entry a task, at most MAX_RUNNING running.
         state.running.push(Entry {
             id,
-            action,
+            scheduled: false,
+            action: action.to_owned(), // ALLOC: one action name a task, at most MAX_RUNNING.
             description: truncate(description),
             start: now,
             end: now,
@@ -158,6 +165,50 @@ impl Tasks {
             _held: held,
         });
         Ok((id, cancel))
+    }
+
+    /// Registers a scheduled run, queued or running. Counted apart from the
+    /// by-query tasks: the job pool bounds its workers and its queue, and a
+    /// finished run leaves nothing behind.
+    ///
+    /// # Errors
+    ///
+    /// 429 at [`MAX_SCHEDULED`] or when the budget cannot hold the entry.
+    pub(super) fn start_scheduled(
+        &self,
+        action: &str,
+        description: &str,
+        now: u64,
+    ) -> Result<(u64, Arc<AtomicBool>), RestError> {
+        let mut state = self.lock();
+        if state.running.iter().filter(|e| e.scheduled).count() >= MAX_SCHEDULED {
+            return Err(rejected("too many scheduled runs are registered"));
+        }
+        let held = self
+            .budget
+            .try_reserve(Pool::RequestBodies, SCHEDULED_BYTES)
+            .map_err(|_| rejected("this node's memory cannot hold another task"))?;
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        // ALLOC: one entry a scheduled run, at most MAX_SCHEDULED.
+        state.running.push(Entry {
+            id,
+            scheduled: true,
+            action: action.to_owned(), // ALLOC: one action name a run.
+            description: truncate(description),
+            start: now,
+            end: now,
+            cancel: Arc::clone(&cancel),
+            outcome: None,
+            _held: held,
+        });
+        Ok((id, cancel))
+    }
+
+    /// Drops scheduled run `id`; a run keeps no result.
+    pub(super) fn finish_scheduled(&self, id: u64) {
+        let mut state = self.lock();
+        state.running.retain(|e| e.id != id);
     }
 
     /// Records how task `id` ended and moves it to the kept tasks.
@@ -320,7 +371,7 @@ impl Tasks {
         out.push_str(r#","tasks":{"#);
         let mut first = true;
         for entry in &state.running {
-            if !matches_actions(actions, entry.action) {
+            if !matches_actions(actions, &entry.action) {
                 continue;
             }
             if !first {
@@ -459,5 +510,19 @@ impl Drop for Slot {
                 (self.now)(),
             );
         }
+    }
+}
+
+/// Scheduled runs register here, so `/_tasks` lists and cancels them.
+impl crate::job_loop::RunTasks for Arc<Tasks> {
+    fn begin(&self, kind: &str, description: &str) -> Option<crate::job_loop::RunTask> {
+        let action = format!("cluster:scheduled/{kind}");
+        let (id, cancel) = self
+            .start_scheduled(&action, description, super::now_millis())
+            .ok()?;
+        let tasks = Arc::clone(self);
+        Some(crate::job_loop::RunTask::new(cancel, move || {
+            tasks.finish_scheduled(id);
+        }))
     }
 }

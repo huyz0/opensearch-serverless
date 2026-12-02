@@ -1,6 +1,7 @@
 //! What a scheduler offers the shared loop, and the loop that drives it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::pool::{Pool, Submitted};
 
@@ -32,18 +33,68 @@ pub trait JobKind: Send + Sync + 'static {
     fn close(&self) {}
 }
 
+/// Where a scheduled run is registered so the node lists and cancels it.
+pub trait RunTasks: Send + Sync {
+    /// Registers a run of `kind` described by `description`; `None` when the
+    /// node cannot hold another (the run is then skipped and counted).
+    fn begin(&self, kind: &str, description: &str) -> Option<RunTask>;
+}
+
+/// A registered run. Dropping it ends the task.
+pub struct RunTask {
+    cancel: Arc<AtomicBool>,
+    done: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl RunTask {
+    /// A task cancelled by `cancel`, calling `done` when it ends.
+    pub fn new(cancel: Arc<AtomicBool>, done: impl FnOnce() + Send + 'static) -> Self {
+        Self {
+            cancel,
+            done: Some(Box::new(done)),
+        }
+    }
+
+    /// Whether a client cancelled the run before it started.
+    #[must_use]
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for RunTask {
+    fn drop(&mut self) {
+        if let Some(done) = self.done.take() {
+            done();
+        }
+    }
+}
+
 /// One kind and the pool it queues onto. Several drivers share one pool, so
 /// the tenant cap and the queue bound hold across kinds.
 pub struct Driver<K: JobKind> {
     kind: Arc<K>,
     pool: Arc<Pool>,
+    tasks: Option<Arc<dyn RunTasks>>,
 }
 
 impl<K: JobKind> Driver<K> {
     /// A driver queueing `kind`'s due items onto `pool`.
     #[must_use]
     pub fn new(kind: Arc<K>, pool: Arc<Pool>) -> Self {
-        Self { kind, pool }
+        Self {
+            kind,
+            pool,
+            tasks: None,
+        }
+    }
+
+    /// Registers each queued run with `tasks`, so it can be listed and a
+    /// queued one cancelled.
+    #[must_use]
+    pub fn with_tasks(mut self, tasks: Arc<dyn RunTasks>) -> Self {
+        self.tasks = Some(tasks);
+        self
     }
 
     /// One pass: lists what is due and queues it. Returns the items the full
@@ -52,8 +103,30 @@ impl<K: JobKind> Driver<K> {
         let mut skipped = 0_usize;
         for item in self.kind.collect(now_ms, live) {
             let tenant = self.kind.tenant(&item);
+            let task = match &self.tasks {
+                Some(tasks) => {
+                    let described = format!("{} {tenant}", self.kind.name());
+                    match tasks.begin(self.kind.name(), &described) {
+                        Some(task) => Some(task),
+                        None => {
+                            self.kind.release(&item);
+                            skipped = skipped.saturating_add(1);
+                            continue;
+                        }
+                    }
+                }
+                None => None,
+            };
             let (kind, run) = (Arc::clone(&self.kind), item.clone());
-            let work = Box::new(move || kind.execute(&run, now_ms));
+            let work = Box::new(move || {
+                // A run cancelled while queued is not claimed and its mark stays, so
+                // this node does not list the same slot again; the next slot is
+                // listed as usual.
+                if !task.as_ref().is_some_and(RunTask::cancelled) {
+                    kind.execute(&run, now_ms);
+                }
+                drop(task);
+            });
             if self.pool.submit(&tenant, work) == Submitted::Skipped {
                 self.kind.release(&item);
                 skipped = skipped.saturating_add(1);

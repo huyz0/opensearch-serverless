@@ -63,7 +63,8 @@ pub(super) fn run_policies(
     if let Some(pool) = pool {
         // Due evaluations run on the shared pool.
         let scheduler = Arc::new(scheduler);
-        let driver = crate::job_loop::Driver::new(Arc::clone(&scheduler), Arc::clone(pool));
+        let driver = crate::job_loop::Driver::new(Arc::clone(&scheduler), Arc::clone(pool))
+            .with_tasks(Arc::new(Arc::clone(&assembled.tasks)));
         return Renewal::spawn_named("ism-runner", EVERY, move || {
             let live: Vec<String> = members
                 .current()

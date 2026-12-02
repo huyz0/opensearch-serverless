@@ -177,3 +177,35 @@ fn a_call_answers_with_the_rest_status_and_body() {
         missing.body
     );
 }
+
+// docs/specs/job-framework AC-10
+#[test]
+fn a_scheduled_run_is_listed_cancellable_uncounted_and_leaves_nothing() {
+    use crate::job_loop::RunTasks;
+    let t = Arc::new(tasks());
+    // Fill the by-query bound: scheduled runs do not count against it.
+    let ids: Vec<u64> = (0..MAX_RUNNING)
+        .map(|_| t.start("a", "d", 0).expect("room").0)
+        .collect();
+    let run = t.begin("alerting", "alerting t1").expect("a scheduled run");
+    assert!(t.start("a", "d", 0).is_err(), "by-query is still full");
+    let listing = t.running_json(Some("cluster:scheduled/*"), 1);
+    assert!(listing.contains("cluster:scheduled/alerting"), "{listing}");
+    assert!(!run.cancelled());
+    // A cancel by id sets the run's flag.
+    let scheduled = t
+        .lock()
+        .running
+        .iter()
+        .find(|e| e.scheduled)
+        .map(|e| e.id)
+        .expect("listed");
+    t.cancel(scheduled, 2).expect("cancel");
+    assert!(run.cancelled());
+    drop(run);
+    assert!(!t.running_json(None, 3).contains("cluster:scheduled"));
+    assert!(t.lock().kept.is_empty(), "a scheduled run keeps no result");
+    for id in ids {
+        t.finish(id, Ok("{}".into()), 4);
+    }
+}

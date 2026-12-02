@@ -46,3 +46,11 @@ AD's scheduler splits the same way (`collect` lists owned detectors that `Runner
 ## Slice 1d: index state management
 
 ISM's scheduler splits the same way (`collect` lists owned managed indices whose `next_eval` is due and not held or in flight; `execute` claims and evaluates, re-reading the record as before), with the one tenant `_default_`; on a failed claim `tick` still stops at the first error and releases what it had listed. Its refresh stays at 60 s on the managed-set marker. AC-1 to AC-9 hold with the ISM scheduler tests; AC-9 for ISM is the new `a_listed_index_is_not_listed_again_and_claims_only_when_it_runs`.
+
+## Slice 4a: scheduled runs are node tasks
+
+Serves ADR 0103 section 1. Each run a `Driver` queues registers with the node's task registry (`RunTasks`, implemented by the by-query `Tasks`) as `cluster:scheduled/<kind>` when it is queued, and ends when the run ends. `GET /_tasks` lists it (`actions=cluster:scheduled/*` filters), `POST /_tasks/{id}/_cancel` sets its flag. A run cancelled while queued is not executed, not claimed, and its slot is not listed again by this node (its in-flight mark stays; the next slot is listed as usual); a run that already started is not interrupted. Scheduled runs are counted apart from the 32 by-query tasks (at most 1,024 registered, 1 KiB each from the request-body pool), keep no result and are not kept after they end. A refused registration skips the run like a full queue.
+
+- AC-10: a scheduled run is listed, cancellable and ends with no kept entry, and does not count against the 32 running by-query tasks (`a_scheduled_run_is_listed_cancellable_uncounted_and_leaves_nothing`).
+- AC-11: a driver with tasks registers a run, ends it, does not execute a run cancelled while queued, and skips (releasing) a run whose registration is refused (three `kind_tests`).
+- Request budget: unchanged (no request). Switch: none; the node-level addition has no downside to measure (ADR 0103 section 6).
