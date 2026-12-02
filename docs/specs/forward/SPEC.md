@@ -2,7 +2,7 @@
 
 ## Serves
 
-Parity plan R7.1 (routing) and the carry-over from the transport spec: the one call site of `EarlyRevoke::on_refused` (`serverless.lease.early_revoke`, off by default; [transport spec](../transport/SPEC.md), AC-14). Invariants: S3 requests are the bill (a refusal off the setting reads nothing); fencing is by conditional swap, never a lock ([principles](../../principles.md#write-path)).
+Parity plan R7.1 (routing) and the carry-over from the transport spec: the one call site of `EarlyRevoke::on_refused` (`serverless.lease.early_revoke`, on by default; [transport spec](../transport/SPEC.md), AC-14). Invariants: S3 requests are the bill (a refusal off the setting reads nothing); fencing is by conditional swap, never a lock ([principles](../../principles.md#write-path)).
 
 ## Change
 

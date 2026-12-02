@@ -41,7 +41,8 @@ impl WriterRole {
                 0
             };
             total.hibernated = total.hibernated.saturating_add(again.hibernated);
-            total.failed.extend(again.failed);
+            // The last pass names the shards still failing; an earlier one may have mended.
+            total.failed = again.failed;
             total.unfinished = again.unfinished;
             total.busy = again.busy;
         }

@@ -91,6 +91,7 @@ impl WriterRole {
         // long as the node needs to hand its shards over.
         let leaving = refused.first().is_some_and(refused_as_leaving);
         let until = std::time::Instant::now().checked_add(LEAVING_WAIT);
+        let mut reads = 0u32;
         loop {
             match self.slot_or_open(index, shard) {
                 Ok(slot) => {
@@ -108,7 +109,8 @@ impl WriterRole {
                 Err(OpenRefused {
                     holder: Some(_), ..
                 }) if leaving && until.is_none_or(|u| std::time::Instant::now() < u) => {
-                    std::thread::sleep(LEAVING_PAUSE);
+                    std::thread::sleep(leaving_pause(reads));
+                    reads = reads.saturating_add(1);
                 }
                 Err(_) => return refused,
             }
@@ -165,8 +167,20 @@ fn refused_as_leaving(result: &ItemResult) -> bool {
 /// The longest a group waits for a leaving node to give its shard back.
 const LEAVING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// How long it waits between two reads of the head.
+/// How long it waits before the second read of the head; each wait after it
+/// doubles, to [`LEAVING_PAUSE_MAX`], so a group reads the head about ten
+/// times in [`LEAVING_WAIT`] and not once every few milliseconds.
 const LEAVING_PAUSE: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// The longest wait between two reads of the head.
+const LEAVING_PAUSE_MAX: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The wait after the `read`th read of the head.
+fn leaving_pause(read: u32) -> std::time::Duration {
+    LEAVING_PAUSE
+        .saturating_mul(1u32.checked_shl(read).unwrap_or(u32::MAX))
+        .min(LEAVING_PAUSE_MAX)
+}
 
 /// Whether a forward found its owner gone before sending anything.
 fn refused_as_gone(result: &ItemResult) -> bool {
@@ -232,4 +246,22 @@ fn items_of(
             },
         })
         .collect()
+}
+
+#[cfg(test)]
+mod leaving_tests {
+    use super::*;
+
+    #[test]
+    fn a_group_waiting_for_a_leaver_reads_the_head_a_handful_of_times() {
+        let mut waited = std::time::Duration::ZERO;
+        let mut reads = 1u32;
+        while waited < LEAVING_WAIT {
+            waited = waited.saturating_add(leaving_pause(reads - 1));
+            reads += 1;
+        }
+        assert!(reads <= 12, "{reads} reads of the head in {LEAVING_WAIT:?}");
+        assert_eq!(leaving_pause(0), LEAVING_PAUSE);
+        assert_eq!(leaving_pause(40), LEAVING_PAUSE_MAX);
+    }
 }
