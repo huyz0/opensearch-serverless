@@ -201,8 +201,9 @@ impl WriterRole {
         let set = digest(&writers);
         // Placement is worked out again after a membership change, and every
         // RECHECK settle periods for shards that became busy or were opened
-        // since; at most once a settle period, since hashing a shard over
-        // 1,024 writers costs about 0.12 ms.
+        // since; at most once a settle period. A shard placed before is
+        // hashed over the joiners alone, the rest over every writer
+        // (45.5 ms for 1,000 shards over 1,024 writers, release build).
         let misplaced = {
             let mut last = lock(&self.hand_back.last);
             let since = |n: i64| last.at.is_none_or(|at| lease_now.saturating_sub(at) >= n);
