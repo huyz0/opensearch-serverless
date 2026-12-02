@@ -38,8 +38,6 @@ pub struct BulkService {
 struct BodyRead<'r, 'a> {
     body: &'r mut oss_rest::Body<'a>,
     failure: Option<RestError>,
-    /// The bytes reserved on the body for the items answered so far.
-    items_held: usize,
 }
 
 impl Read for BodyRead<'_, '_> {
@@ -65,13 +63,8 @@ impl Read for BodyRead<'_, '_> {
 /// a bulk of many small operations is refused by the memory pool rather
 /// than outgrowing it.
 impl ChargedBody for BodyRead<'_, '_> {
-    fn hold_items(&mut self, total: usize) -> Result<(), RestError> {
-        let more = total.saturating_sub(self.items_held);
-        if more > 0 {
-            self.body.reserve(more)?;
-            self.items_held = total;
-        }
-        Ok(())
+    fn hold_more(&mut self, bytes: usize) -> Result<(), RestError> {
+        self.body.reserve(bytes)
     }
 }
 
@@ -220,7 +213,6 @@ impl BulkService {
         let mut body = BodyRead {
             body: req.body(),
             failure: None,
-            items_held: 0,
         };
         let streamed = stream_charged(
             &mut body,
