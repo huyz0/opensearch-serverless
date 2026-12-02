@@ -61,10 +61,37 @@ impl Fleet for Membership {
     }
 }
 
-/// When the node last read the fleet because of an announce, and whether a
-/// read is already waiting for the gap to pass.
+/// When the node last read the fleet for a peer joining: an announce and a
+/// membership provider share it, so together they read at most once a gap.
+#[derive(Debug, Default)]
+pub struct ReadClock {
+    last: Mutex<Option<Instant>>,
+    stamps: std::sync::atomic::AtomicU64,
+}
+
+impl ReadClock {
+    /// Notes a read happening now.
+    pub fn stamp(&self) {
+        self.stamps
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+
+    /// How many reads have been noted; a reader that sees it move knows
+    /// someone else read.
+    pub fn stamps(&self) -> u64 {
+        self.stamps.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// How long ago the last read was, or `None` if there has been none.
+    pub fn since(&self) -> Option<Duration> {
+        let last = *self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        last.map(|at| at.elapsed())
+    }
+}
+
+/// Whether a read is already waiting for the gap to pass.
 struct Reads {
-    last: Option<Instant>,
     waiting: bool,
 }
 
@@ -72,6 +99,7 @@ struct Reads {
 pub struct AnnounceHandler {
     fleet: Arc<dyn Fleet>,
     gap: Duration,
+    clock: Arc<ReadClock>,
     reads: Arc<Mutex<Reads>>,
 }
 
@@ -88,13 +116,17 @@ impl AnnounceHandler {
     /// A handler reading through `fleet`, at most once a `gap`: an announce
     /// inside the gap queues one read for when it ends, however many come.
     pub fn new(fleet: Arc<dyn Fleet>, gap: Duration) -> Self {
+        Self::sharing(fleet, gap, Arc::new(ReadClock::default()))
+    }
+
+    /// As [`new`](Self::new), the gap counted from reads `clock` records, so
+    /// another reader of the fleet that stamps it shares the gap.
+    pub fn sharing(fleet: Arc<dyn Fleet>, gap: Duration, clock: Arc<ReadClock>) -> Self {
         Self {
             fleet,
             gap,
-            reads: Arc::new(Mutex::new(Reads {
-                last: None,
-                waiting: false,
-            })),
+            clock,
+            reads: Arc::new(Mutex::new(Reads { waiting: false })),
         }
     }
 
@@ -103,13 +135,13 @@ impl AnnounceHandler {
 
     fn due(&self) -> Due {
         let mut reads = self.reads.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = Instant::now();
-        let wait = reads
-            .last
-            .map(|at| self.gap.saturating_sub(now.duration_since(at)))
+        let wait = self
+            .clock
+            .since()
+            .map(|ago| self.gap.saturating_sub(ago))
             .filter(|wait| !wait.is_zero());
         let Some(wait) = wait else {
-            reads.last = Some(now);
+            self.clock.stamp();
             return Due::Now;
         };
         if reads.waiting {
@@ -118,13 +150,14 @@ impl AnnounceHandler {
         reads.waiting = true;
         let fleet = Arc::clone(&self.fleet);
         let shared = Arc::clone(&self.reads);
+        let clock = Arc::clone(&self.clock);
         let spawned = std::thread::Builder::new()
             .name("lease-announce-read".to_owned())
             .spawn(move || {
                 std::thread::sleep(wait);
                 fleet.read();
                 let mut reads = shared.lock().unwrap_or_else(PoisonError::into_inner);
-                reads.last = Some(Instant::now());
+                clock.stamp();
                 reads.waiting = false;
             });
         if spawned.is_err() {
@@ -309,6 +342,30 @@ mod tests {
         let handler = AnnounceHandler::new(fleet.clone(), Duration::ZERO);
         assert!(ask(&handler, "b", "e2"));
         assert_eq!(fleet.reads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_read_another_reader_just_made_defers_the_announce_read_to_the_gap() {
+        let fleet = fake(&[("a", "e")], true);
+        let clock = Arc::new(ReadClock::default());
+        let handler =
+            AnnounceHandler::sharing(fleet.clone(), Duration::from_millis(200), clock.clone());
+        clock.stamp();
+        assert!(!ask(&handler, "b", "e2"), "queued, not read now");
+        assert_eq!(
+            fleet.reads.load(Ordering::SeqCst),
+            0,
+            "inside the shared gap"
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while fleet.reads.load(Ordering::SeqCst) < 1 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            fleet.reads.load(Ordering::SeqCst),
+            1,
+            "one read when the gap ends"
+        );
     }
 
     #[test]

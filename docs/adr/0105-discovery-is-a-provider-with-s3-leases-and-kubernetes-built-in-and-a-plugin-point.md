@@ -1,6 +1,6 @@
 # 0105: Discovery is a provider: S3 leases by default, Kubernetes built in, and a `membership` plugin point
 
-**Status:** Accepted by the owner (Huy), 2026-12-02, on the stage-one scope. Two independent review rounds rejected earlier texts and each was answered in this text; no third round ran, so the acceptance is the owner's, not the review's. Stage two (section 6) is not accepted and needs its own ADR. Not built.
+**Status:** Accepted by the owner (Huy), 2026-12-02, on the stage-one scope. Two independent review rounds rejected earlier texts and each was answered in this text; no third round ran, so the acceptance is the owner's, not the review's. Stage two (section 6) is not accepted and needs its own ADR. Built: the provider trait with S3 leases as default and the coalesced refresh, the Kubernetes provider (off by default), and the plugin point on the native and gRPC tiers; the announce and the provider share one read gap. Not built: the default decision (Kubernetes on), parked until join latency is measured on a real or kind cluster, and stage two.
 
 ## Context
 
