@@ -14,17 +14,19 @@
 //! made unless a shard moves.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
-use oss_cluster::placement::{ROLE_INGEST, ShardKey, has_role, owner};
+use oss_cluster::placement::{ROLE_INGEST, has_role};
 use oss_format::NodeLease;
 use oss_types::settings::{BoolSetting, Scope, Setting};
 
 use oss_writer::bulk::{IndexInfo, Owner};
 
-use super::slot::ShardSlot;
 use super::{Key, WriterRole, lock, now_millis};
+
+mod place;
+use place::Placed;
 
 /// `serverless.placement.hand_back.enabled`: hand busy shards to the node
 /// placement now names. Default false.
@@ -53,6 +55,10 @@ pub const ACTIVE_MILLIS: u64 = 60_000;
 /// sender's remembered holder to be corrected by that answer.
 pub const HANDED_KEEP_MILLIS: u64 = 30_000;
 
+/// The least time a pass may spend moving shards: a twelfth of the settle
+/// period, but never less than this.
+pub const PASS_FLOOR_MILLIS: u64 = 50;
+
 /// How many settle periods pass before shards opened since the last
 /// membership change are placed again.
 pub const RECHECK: i64 = 10;
@@ -71,6 +77,8 @@ pub(super) struct HandBack {
     on: AtomicBool,
     /// How recently a shard must have been written to move.
     active_millis: AtomicU64,
+    /// The least time a pass may spend moving shards.
+    pass_floor_millis: AtomicU64,
     seen: Mutex<HashMap<String, (String, i64)>>,
     handed: Mutex<HashMap<Key, (String, u64)>>,
     moved: AtomicU64,
@@ -87,6 +95,7 @@ struct Last {
     /// The lease clock when it was worked out.
     at: Option<i64>,
     misplaced: Vec<Misplaced>,
+    placed: Placed,
 }
 
 /// A held shard whose placement owner is another writer.
@@ -113,6 +122,7 @@ impl Default for HandBack {
         Self {
             on: AtomicBool::new(false),
             active_millis: AtomicU64::new(ACTIVE_MILLIS),
+            pass_floor_millis: AtomicU64::new(PASS_FLOOR_MILLIS),
             seen: Mutex::default(),
             handed: Mutex::default(),
             moved: AtomicU64::new(0),
@@ -135,6 +145,14 @@ impl WriterRole {
     /// Whether busy shards are handed to the node placement names.
     pub fn set_hand_back(&self, on: bool) {
         self.hand_back.on.store(on, Ordering::Relaxed);
+    }
+
+    /// The least time one pass may spend moving shards, whatever the settle
+    /// period; 50 ms (`PASS_FLOOR_MILLIS`) unless set.
+    pub fn set_hand_back_pass_floor_millis(&self, millis: u64) {
+        self.hand_back
+            .pass_floor_millis
+            .store(millis, Ordering::Relaxed);
     }
 
     /// How recently a shard must have been written to be handed back;
@@ -183,8 +201,9 @@ impl WriterRole {
         let set = digest(&writers);
         // Placement is worked out again after a membership change, and every
         // RECHECK settle periods for shards that became busy or were opened
-        // since; at most once a settle period, since hashing a shard over
-        // 1,024 writers costs about 0.12 ms.
+        // since; at most once a settle period. A shard placed before is
+        // hashed over the joiners alone, the rest over every writer
+        // (45.5 ms for 1,000 shards over 1,024 writers, release build).
         let misplaced = {
             let mut last = lock(&self.hand_back.last);
             let since = |n: i64| last.at.is_none_or(|at| lease_now.saturating_sub(at) >= n);
@@ -193,7 +212,9 @@ impl WriterRole {
             if (last.digest != set || stale) && due {
                 last.digest = set;
                 last.at = Some(lease_now);
-                last.misplaced = self.misplaced(&writers, local);
+                let mut placed = std::mem::take(&mut last.placed);
+                last.misplaced = self.misplaced(&writers, local, &mut placed);
+                last.placed = placed;
             }
             if last.misplaced.is_empty() {
                 return 0;
@@ -202,7 +223,9 @@ impl WriterRole {
         };
         let settled = self.settled(&writers, lease_now, settle_millis, local);
         let budget = std::time::Duration::from_millis(
-            u64::try_from(settle_millis / 12).unwrap_or(0).max(50),
+            u64::try_from(settle_millis / 12)
+                .unwrap_or(0)
+                .max(self.hand_back.pass_floor_millis.load(Ordering::Relaxed)),
         );
         let now = now_millis();
         let active_millis = self.hand_back.active_millis.load(Ordering::Relaxed);
@@ -269,42 +292,6 @@ impl WriterRole {
             .moved
             .fetch_add(moved as u64, Ordering::Relaxed);
         moved
-    }
-
-    /// The held shards written lately, not pinned, whose placement owner
-    /// over `writers` is another node.
-    fn misplaced(&self, writers: &[&NodeLease], local: &str) -> Vec<Misplaced> {
-        let now = now_millis();
-        let active_millis = self.hand_back.active_millis.load(Ordering::Relaxed);
-        // The handles first, so no slot lock (held across a whole write on
-        // the depth-1 path) is waited on under the node-wide map lock.
-        // ALLOC: one handle a held shard, once a placement.
-        let slots: Vec<(Key, Arc<Mutex<ShardSlot>>)> = lock(&self.shards)
-            .iter()
-            .map(|(k, slot)| (k.clone(), Arc::clone(slot)))
-            .collect();
-        slots
-            .into_iter()
-            .filter(|(_, slot)| {
-                let s = lock(slot);
-                !s.asleep() && now.saturating_sub(s.used_at()) <= active_millis
-            })
-            .map(|(key, _)| key)
-            .filter(|key| !self.pinned(&key.0))
-            .filter_map(|key| {
-                let name = self.names.name_of(&key.0)?;
-                let shard = ShardKey::new(&name, i32::try_from(key.1).unwrap_or(i32::MAX));
-                let placed = owner(shard, writers.iter().map(|l| l.node_id.as_str()))?;
-                // ALLOC: one name and id a misplaced shard.
-                (placed != local).then(|| Misplaced {
-                    key,
-                    name: name.to_string(),
-                    to: placed.to_owned(),
-                    failures: 0,
-                    retry_at: i64::MIN,
-                })
-            })
-            .collect()
     }
 
     /// The writers first seen at least `settle_millis` before `lease_now`,
