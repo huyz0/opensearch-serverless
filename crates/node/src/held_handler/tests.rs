@@ -27,6 +27,10 @@ impl HoldsReaders for Kept {
             .expect("lock")
             .push((index.to_owned(), shard, reader.to_owned()));
     }
+
+    fn reminds(&self, index: &str, shard: u32, reader: &str) {
+        self.holds(index, shard, &format!("{reader} (reminded)"));
+    }
 }
 
 fn shard(n: i32) -> ShardRef {
@@ -112,5 +116,8 @@ fn a_reminder_keeps_its_reader_and_carries_no_commit() {
         commits: false,
     });
     assert_eq!(answer.commits, [None]);
-    assert_eq!(kept.0.lock().expect("lock").len(), 1);
+    assert_eq!(
+        *kept.0.lock().expect("lock"),
+        [("logs".to_owned(), 0, "reader-2 (reminded)".to_owned())]
+    );
 }

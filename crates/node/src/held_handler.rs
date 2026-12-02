@@ -69,7 +69,12 @@ impl HeldHandler {
             };
             // This node's own reader takes its writer's commits directly.
             if request.from != self.self_id {
-                self.readers.holds(&shard.index_name, number, &request.from);
+                if request.commits {
+                    self.readers.holds(&shard.index_name, number, &request.from);
+                } else {
+                    self.readers
+                        .reminds(&shard.index_name, number, &request.from);
+                }
             }
             let commit = request
                 .commits

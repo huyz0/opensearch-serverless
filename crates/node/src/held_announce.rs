@@ -155,8 +155,9 @@ struct State {
     told: BTreeMap<(String, i32), Told>,
     /// The writers a send failed to.
     waiting: BTreeMap<String, Waiting>,
-    /// Whether a shard is left to tell.
-    pending: bool,
+    /// When a shard left untold, its writer waiting after a failure, may
+    /// be told: until then a pass with nothing else changed does nothing.
+    retry_at: Option<Instant>,
     /// When the writers were last reminded.
     reminded: Option<Instant>,
 }
@@ -250,6 +251,11 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
                 .iter()
                 .map(|l| (l.node_id.clone(), l.ephemeral_id.clone()))
                 .collect();
+            let state = &mut *state;
+            let live = &state.writers;
+            state
+                .waiting
+                .retain(|node, w| live.iter().any(|(n, e)| n == node && *e == w.ephemeral));
         }
         let reminded = *state.reminded.get_or_insert(now);
         let remind = now.saturating_duration_since(reminded) >= REMIND_EVERY;
@@ -259,7 +265,7 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
         let generation = self.open.generation();
         let same_open = state.generation == Some(generation);
         state.generation = Some(generation);
-        if same_writers && same_open && !remind && !state.pending {
+        if same_writers && same_open && !remind && state.retry_at.is_none_or(|at| now < at) {
             return Vec::new();
         }
         let open = self.open.open();
@@ -273,7 +279,7 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
                 .told
                 .retain(|(index, shard), _| keys.contains(&(index.as_str(), *shard)));
         }
-        state.pending = false;
+        state.retry_at = None;
         let mut due: BTreeMap<(String, bool), Vec<ShardRef>> = BTreeMap::new();
         for shard in open {
             // ALLOC: one key an open shard looked at.
@@ -300,12 +306,13 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
             if same && !remind {
                 continue;
             }
-            if state
+            if let Some(until) = state
                 .waiting
                 .get(&writer.node)
-                .is_some_and(|w| w.ephemeral == writer.ephemeral && now < w.until)
+                .filter(|w| w.ephemeral == writer.ephemeral && now < w.until)
+                .map(|w| w.until)
             {
-                state.pending = true;
+                state.retry_at = Some(state.retry_at.map_or(until, |at| at.min(until)));
                 continue;
             }
             if !same {
@@ -355,7 +362,6 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
     fn settle(&self, lease: &NodeLease, shards: &[ShardRef], answer: Answer, now: Instant) {
         let Ok(answer) = answer else {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            state.pending = true;
             let failures = state
                 .waiting
                 .get(&lease.node_id)
@@ -364,13 +370,15 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
             let wait = FIRST_WAIT
                 .saturating_mul(2_u32.saturating_pow(failures))
                 .min(MAX_WAIT);
+            let until = now.checked_add(wait).unwrap_or(now);
+            state.retry_at = Some(state.retry_at.map_or(until, |at| at.min(until)));
             // ALLOC: one entry a writer a send failed to, at most the fleet.
             state.waiting.insert(
                 lease.node_id.clone(),
                 Waiting {
                     ephemeral: lease.ephemeral_id.clone(),
                     failures: failures.saturating_add(1),
-                    until: now.checked_add(wait).unwrap_or(now),
+                    until,
                 },
             );
             return;

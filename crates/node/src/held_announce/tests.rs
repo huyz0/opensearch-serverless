@@ -480,3 +480,16 @@ fn no_writer_means_nothing_is_sent_and_more_shards_than_a_request_takes_are_spli
     sizes.sort_unstable();
     assert_eq!(sizes, [1, MAX_HELD_SHARDS]);
 }
+
+#[test]
+fn while_a_writer_waits_a_pass_with_nothing_else_changed_reads_nothing() {
+    let rig = rig(&[writer("w1", "a")], 4);
+    rig.link.set(Reply::Lost);
+    assert_eq!(rig.pass(0), 1);
+    let reads = rig.open.reads.load(Ordering::Relaxed);
+    for millis in [100, 500, 900] {
+        assert_eq!(rig.pass(millis), 0);
+    }
+    assert_eq!(rig.open.reads.load(Ordering::Relaxed), reads);
+    assert_eq!(rig.pass(1_000), 1, "due again");
+}

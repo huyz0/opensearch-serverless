@@ -41,3 +41,21 @@ fn a_forgotten_reader_leaves_every_shard_and_its_empty_shards_go() {
     assert_eq!(open.readers("logs", 1), ["r2"]);
     assert_eq!((open.len(), open.by_use.len()), (1, 1));
 }
+
+#[test]
+fn a_reminder_adds_its_reader_and_keeps_the_shards_place() {
+    let mut open = OpenReaders::default();
+    for shard in 0..u32::try_from(MAX_SHARDS).expect("fits") {
+        open.note("logs", shard, "r", true);
+    }
+    open.remind("logs", 0, "r2");
+    assert_eq!(open.readers("logs", 0), ["r", "r2"]);
+    open.note("other", 0, "r", true);
+    assert!(
+        open.readers("logs", 0).is_empty(),
+        "still the oldest: it went"
+    );
+    open.remind("logs", 0, "r3");
+    assert_eq!(open.readers("logs", 0), ["r3"], "not kept: kept as new");
+    assert_eq!((open.len(), open.by_use.len()), (MAX_SHARDS, MAX_SHARDS));
+}

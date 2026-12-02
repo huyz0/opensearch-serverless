@@ -65,11 +65,25 @@ pub trait HoldsReaders: Send + Sync {
     /// Counts `reader` as having shard `shard` of `index` open, so the
     /// shard's next commits are pushed to it.
     fn holds(&self, index: &str, shard: u32, reader: &str);
+
+    /// As [`HoldsReaders::holds`] for a reader reminding the writer of what
+    /// it told before: the shard does not count as used any later, so the
+    /// reminders of cold shards do not push out the shards being pushed.
+    fn reminds(&self, index: &str, shard: u32, reader: &str) {
+        self.holds(index, shard, reader);
+    }
 }
 
 impl<T: PushTargets + Send, L: PushLink + Send> HoldsReaders for PushSender<T, L> {
     fn holds(&self, index: &str, shard: u32, reader: &str) {
         self.note(index, shard, reader, true);
+    }
+
+    fn reminds(&self, index: &str, shard: u32, reader: &str) {
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remind(index, shard, reader);
     }
 }
 

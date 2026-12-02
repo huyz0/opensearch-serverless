@@ -63,6 +63,21 @@ impl OpenReaders {
         self.shards.insert(key, (tick, readers));
     }
 
+    /// Counts `reader` as having the shard open without counting the shard
+    /// as used: a shard already kept keeps its place in the order.
+    pub(crate) fn remind(&mut self, index: &str, shard: u32, reader: &str) {
+        // ALLOC: one key a shard a reminder names.
+        match self.shards.get_mut(&(index.to_owned(), shard)) {
+            Some((_, readers)) => {
+                if !readers.contains(reader) {
+                    // ALLOC: one name a reader that has the shard open.
+                    readers.insert(reader.to_owned());
+                }
+            }
+            None => self.note(index, shard, reader, true),
+        }
+    }
+
     /// Counts `reader` as having no shard open.
     pub(crate) fn forget(&mut self, reader: &str) {
         let by_use = &mut self.by_use;
