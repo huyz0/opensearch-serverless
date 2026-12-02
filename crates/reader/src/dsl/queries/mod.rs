@@ -28,6 +28,7 @@ pub mod geo_polygon;
 pub mod inner_hits;
 pub mod knn;
 mod leaf_common;
+pub mod more_like_this;
 pub mod nested;
 pub mod nested_build;
 pub mod phrase_prefix;
@@ -79,6 +80,7 @@ pub const NAMES: &[&str] = &[
     "nested",
     "sltr",
     "terms_set",
+    "more_like_this",
 ];
 
 /// `Fuzziness`: an edit distance, or `AUTO` with its two length bounds.
@@ -275,6 +277,8 @@ pub enum More {
     Sltr(Box<sltr::Sltr>),
     /// `TermsSetQueryBuilder`, and its boost.
     TermsSet(Box<terms_set::TermsSet>, f32),
+    /// `MoreLikeThisQueryBuilder` over like texts, and its boost.
+    MoreLikeThis(Box<more_like_this::MoreLikeThis>, f32),
 }
 
 impl More {
@@ -303,6 +307,7 @@ impl More {
             | More::Nested(_, boost)
             | More::Script(_, boost)
             | More::TermsSet(_, boost)
+            | More::MoreLikeThis(_, boost)
             | More::MatchNone { boost } => *boost,
             More::Knn(q) => q.boost,
             More::GeoBoundingBox(q) => q.boost,
@@ -343,6 +348,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "sltr" => sltr::parse_sltr(p),
         "nested" => nested::parse_nested(p),
         "terms_set" => terms_set::parse(p),
+        "more_like_this" => more_like_this::parse(p),
         _ => compound::parse_match_none(p),
     }
 }
