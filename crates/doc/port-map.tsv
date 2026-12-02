@@ -48,3 +48,4 @@ src/document/nested.rs	new		nested_object, split out of document/walk.rs
 src/mapping/copy_to.rs	port	server/src/main/java/org/opensearch/index/mapper/FieldMapper.java@3.10.0	CopyTo: the copy_to parameter, read as a string or list and written as a list
 src/document/copy.rs	port	server/src/main/java/org/opensearch/index/mapper/DocumentParser.java@3.10.0	parseCopyFields: a value indexed again in the fields copy_to names
 src/lucene/uid_decode.rs	port	server/src/main/java/org/opensearch/index/mapper/Uid.java@3.10.0	decodeId: numeric, UTF-8 and base64 ids back to text
+src/lucene/term_vectors.rs	port	server/src/main/java/org/opensearch/index/termvectors/TermVectorsService.java@3.10.0	generateTermVectors for fields that store none: the source parsed and each indexed field inverted with positions and offsets

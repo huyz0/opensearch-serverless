@@ -20,7 +20,7 @@ pub struct HitMeta {
 }
 
 /// The first value of the numeric doc values `field` of `doc`, if it has one.
-fn first(segment: &SegmentReader, field: &str, doc: i32) -> io::Result<Option<i64>> {
+pub(crate) fn first(segment: &SegmentReader, field: &str, doc: i32) -> io::Result<Option<i64>> {
     let mut values = get_sorted_numeric(segment, field).map_err(io::Error::other)?;
     if !values.advance_exact(doc).map_err(io::Error::other)? {
         return Ok(None);

@@ -89,11 +89,20 @@ impl Inverted {
 
     /// An untokenized value: one term (`KeywordField`, a boolean, a
     /// metadata field).
+    /// Its offsets, recorded only where the field indexes them (term vectors
+    /// computed from a source), span the value in UTF-16 units, after the
+    /// offset gap when it is not the field's first.
     pub fn keyword(&mut self, term: &[u8]) {
+        if self.seen {
+            self.offset = self.offset.saturating_add(OFFSET_GAP);
+        }
         self.seen = true;
         self.position = self.position.saturating_add(1);
         self.length = self.length.saturating_add(1);
-        self.add(term, None);
+        let units = std::str::from_utf8(term).map_or(term.len(), |s| s.encode_utf16().count());
+        let start = self.offset;
+        self.offset = start.saturating_add(i32::try_from(units).unwrap_or(i32::MAX));
+        self.add(term, Some((start, self.offset)));
     }
 
     /// An analyzed value, after the gap when it is not the field's first.

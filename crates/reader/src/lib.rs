@@ -73,6 +73,7 @@ pub mod shard_files;
 pub mod shard_ref;
 mod shared_mapping;
 pub mod template;
+pub mod termvectors_api;
 pub mod vector_warm;
 
 use std::sync::Arc;

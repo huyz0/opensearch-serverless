@@ -21,6 +21,9 @@ use oss_rest::{
 };
 
 use super::multi::Targets;
+
+#[path = "search_termvectors.rs"]
+pub(super) mod termvectors;
 use super::{Answer, SearchService, read_source, send, uri_query};
 
 /// The URL parameters `_explain` takes.

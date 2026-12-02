@@ -136,6 +136,17 @@ fn a_dls_role_sees_only_matching_documents_through_search_and_count() {
         (404, r#"{"_index":"docs","_id":"3","matched":false}"#),
         "{hidden:?}"
     );
+    // `_termvectors` likewise: a hidden document is not found, and an index
+    // off the grant is refused.
+    let seen = send(&n, USER, "GET", "/docs/_termvectors/1", None);
+    assert_eq!(seen.0, 200, "{seen:?}");
+    assert!(seen.1.contains(r#""found":true"#), "{seen:?}");
+    let hidden = send(&n, USER, "GET", "/docs/_termvectors/3", None);
+    assert_eq!(hidden.0, 200, "{hidden:?}");
+    assert!(hidden.1.contains(r#""found":false"#), "{hidden:?}");
+    assert!(!hidden.1.contains("term_vectors"), "{hidden:?}");
+    let ungranted = send(&n, USER, "GET", "/other/_termvectors/1", None);
+    assert_eq!(ungranted.0, 403, "{ungranted:?}");
     // Nobody else's view changes.
     let admin_all = admin(
         &n,

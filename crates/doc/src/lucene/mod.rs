@@ -18,6 +18,7 @@ mod metered;
 mod model;
 mod numbers;
 mod parts;
+pub mod term_vectors;
 mod uid_decode;
 
 use std::collections::HashMap;
@@ -64,6 +65,8 @@ pub struct Indexer {
     modules: HashMap<String, Arc<dyn Analyze>>,
     /// Where a field's `model_id` becomes a model, when the node serves them.
     pub(super) models: Option<Arc<dyn ModelLookup>>,
+    /// Whether positions come with offsets, for term vectors.
+    offsets: bool,
 }
 
 impl Default for Indexer {
@@ -84,6 +87,7 @@ impl Indexer {
             // ALLOC: one entry a pin, at most four.
             modules: HashMap::new(),
             models: None,
+            offsets: false,
         }
     }
 
@@ -299,6 +303,7 @@ impl Indexer {
     ) -> Result<(ExplicitDocument, Vec<DocumentVector>), MappingError> {
         // ALLOC: one document's Lucene fields, bounded by the document's bytes (the HTTP body bound).
         let mut out = Builder::default();
+        out.offsets = self.offsets;
         let id = encode_id(meta.id)?;
         let n = self.meta(numbers, MetaField::Id)?;
         out.term(n, &id);

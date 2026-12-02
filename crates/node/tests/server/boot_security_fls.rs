@@ -109,6 +109,9 @@ fn a_request_that_could_return_values_another_way_is_refused() {
         let r = search(&n, body);
         assert_eq!(r.0, 403, "{body}: {r:?}");
     }
+    // Term vectors would answer a hidden field's terms.
+    let vectors = send(&n, USER, "GET", "/docs/_termvectors/1", None);
+    assert_eq!(vectors.0, 403, "{vectors:?}");
 }
 
 // docs/specs/security-complete AC-44
