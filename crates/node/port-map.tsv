@@ -594,3 +594,5 @@ src/plugins/membership.rs	new		a plugin that serves the membership point as the 
 src/plugins/membership/tests.rs	new		the plugin provider over a linked-in plugin and the real guard
 src/plugins/topics.rs	new		a plugin's change-hint topics filed in the core registry, each end held to one run a gap
 src/plugins/topics_tests.rs	new		a plugin's topics: the event, the per-plugin bound, the gap
+src/plugins/topic_route.rs	new		the route a plugin with no host call names a change through, and the registration of its declared topics
+tests/it/plugin_topics.rs	new		the declared topics and the announce route through a real server

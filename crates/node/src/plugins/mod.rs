@@ -45,6 +45,8 @@ mod stuck;
 #[cfg(test)]
 mod tests;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod topic_route;
+#[cfg(all(feature = "reader", feature = "writer"))]
 mod topics;
 #[cfg(test)]
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -81,7 +83,9 @@ pub use stuck::{
     NativeStuck, STUCK_EXIT_STATUS, StuckAction, StuckPolicy, request_exit, stuck_exit_requested,
 };
 #[cfg(all(feature = "reader", feature = "writer"))]
-pub use topics::{PluginTopics, topic_backend};
+pub use topic_route::mount_topics;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use topics::PluginTopics;
 #[cfg(feature = "extensions")]
 pub use wasm::WasmPlugin;
 #[cfg(feature = "extensions")]

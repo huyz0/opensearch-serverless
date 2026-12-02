@@ -107,3 +107,61 @@ fn every_other_operation_goes_to_the_backend_behind() {
     let host = CallHost::new(who(&grants), Budget::default(), &backend);
     assert_eq!(host.call("log", b"x", 8), Ok(b"log".to_vec()));
 }
+
+// A manifest names the topics the host registers for it: the way a plugin
+// with no host call (an out-of-process one) takes part.
+mod manifest_topics {
+    use oss_ext::manifest::{Manifest, ManifestError};
+
+    const BASE: &str = r#"{"plugin":{"id":"remote","version":"1.0.0","api":"1.0"},
+"points":[{"name":"lifecycle","version":1}],
+"events":["meta.changed"],
+"topics":["schedules","policies"]}"#;
+
+    fn key_of(text: &str) -> String {
+        match Manifest::parse(text.as_bytes()).expect_err("refused") {
+            ManifestError::Invalid(e) => e.key().to_owned(),
+            other => panic!("not a structural refusal: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn topics_are_read_in_order_and_default_to_none() {
+        let m = Manifest::parse(BASE.as_bytes()).expect("parses");
+        assert_eq!(m.topics(), ["schedules", "policies"]);
+        let none = BASE.replace(",\n\"topics\":[\"schedules\",\"policies\"]", "");
+        assert!(
+            Manifest::parse(none.as_bytes())
+                .expect("parses")
+                .topics()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_topic_needs_the_event_that_delivers_it_and_a_plain_unrepeated_name() {
+        let no_event = BASE.replace(r#""events":["meta.changed"],"#, "");
+        assert_eq!(key_of(&no_event), "topics");
+        assert_eq!(key_of(&BASE.replace("policies", "a/b")), "topics[1]");
+        assert_eq!(key_of(&BASE.replace("policies", "schedules")), "topics[1]");
+        assert_eq!(
+            key_of(&BASE.replace(r#""schedules","policies""#, "1")),
+            "topics[0]"
+        );
+    }
+
+    #[test]
+    fn a_plugin_names_at_most_eight_topics() {
+        let nine: Vec<String> = (0..9).map(|i| format!("\"t{i}\"")).collect();
+        let text = BASE.replace(r#""schedules","policies""#, &nine.join(","));
+        assert_eq!(key_of(&text), "topics");
+        let eight = BASE.replace(r#""schedules","policies""#, &nine[..8].join(","));
+        assert_eq!(
+            Manifest::parse(eight.as_bytes())
+                .expect("eight")
+                .topics()
+                .len(),
+            8
+        );
+    }
+}

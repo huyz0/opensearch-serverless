@@ -129,16 +129,3 @@ impl TopicSink for PluginTopics {
         Ok(())
     }
 }
-
-/// The backend that serves `meta.register` and `meta.changed` for the node,
-/// and every other operation from `rest`.
-pub fn topic_backend(
-    topics: Topics,
-    bus: &Bus,
-    rest: Arc<dyn oss_ext::host::Backend>,
-) -> Arc<dyn oss_ext::host::Backend> {
-    Arc::new(oss_ext::meta_topics::TopicBackend::new(
-        Arc::new(PluginTopics::for_node(topics, bus.clone())),
-        rest,
-    ))
-}

@@ -456,12 +456,12 @@ pub fn assemble(
                     crate::notifications_route::Limits::default(),
                 ),
             ))),
-            behind: crate::plugins::topic_backend(config.plugin_topics.clone(), &bus, state),
+            behind: state,
         },
         &bus,
         &modules,
+        config.plugin_topics.clone(),
     )?;
-
     let timer = PublishTimer::spawn(Arc::clone(&role), config.publish_every);
     let pass = Arc::new(JanitorPass::new(
         Arc::clone(&store),

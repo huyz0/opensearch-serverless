@@ -177,6 +177,7 @@ pub(crate) fn install_configured(
     sinks: HostSinks,
     bus: &crate::lifecycle_bus::Bus,
     modules: &HashMap<String, Arc<dyn NativeInstance>>,
+    topics: crate::meta_hint::Topics,
 ) -> Result<Router, crate::assemble_error::AssembleError> {
     use crate::assemble_error::AssembleError;
     use oss_ext::doc_sink::{DocSink, DocSinkBackend};
@@ -189,7 +190,12 @@ pub(crate) fn install_configured(
         egress,
         behind,
     } = sinks;
-    install(
+    let hints = Arc::new(super::PluginTopics::for_node(topics, bus.clone()));
+    let behind: Arc<dyn Backend> = Arc::new(oss_ext::meta_topics::TopicBackend::new(
+        Arc::clone(&hints) as Arc<dyn oss_ext::meta_topics::TopicSink>,
+        behind,
+    ));
+    let router = install(
         router,
         policy_text,
         modules,
@@ -212,7 +218,13 @@ pub(crate) fn install_configured(
     .map_err(|e| match e {
         InstallError::Route(r) => AssembleError::Route(r),
         InstallError::Policy(why) => AssembleError::Plugins(why),
-    })
+    })?;
+    match bus.registry() {
+        Some(registry) => {
+            super::mount_topics(router, &registry, hints).map_err(AssembleError::Route)
+        }
+        None => Ok(router),
+    }
 }
 
 /// The plugins the node's policy loads from outside the binary: its WASM

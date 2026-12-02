@@ -105,6 +105,7 @@ pub struct Manifest {
     points: Vec<ManifestPoint>,
     routes: Vec<Route>,
     events: Vec<String>,
+    topics: Vec<String>,
     capabilities: Vec<Capability>,
     budget: Budget,
     limits: Limits,
@@ -153,6 +154,7 @@ impl Manifest {
                 "points",
                 "routes",
                 "events",
+                "topics",
                 "capabilities",
                 "budget",
                 "limits",
@@ -170,6 +172,7 @@ impl Manifest {
         let points = points(&top)?;
         let routes = crate::manifest_routes::routes(&top, &points)?;
         let events = events(&top, &points)?;
+        let topics = crate::manifest_topics::topics(&top, &points, &events)?;
         Ok(Self {
             id,
             version,
@@ -177,6 +180,7 @@ impl Manifest {
             points,
             routes,
             events,
+            topics,
             capabilities: capabilities(&top)?,
             budget: budget(&top)?,
             limits: limits(&top)?,
@@ -252,6 +256,11 @@ impl Manifest {
     /// The events it subscribes to.
     pub fn events(&self) -> &[String] {
         &self.events
+    }
+
+    /// The change-hint topics the host registers for it at load.
+    pub fn topics(&self) -> &[String] {
+        &self.topics
     }
 
     /// The capabilities it asks for.
