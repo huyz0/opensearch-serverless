@@ -60,7 +60,7 @@ mod cost_header;
 pub(crate) mod create_settings;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod data_stream_route;
-#[cfg(all(feature = "reader", feature = "writer"))]
+#[cfg(feature = "writer")]
 pub mod departed;
 #[cfg(feature = "writer")]
 pub mod descriptor_routes;
