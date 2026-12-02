@@ -231,3 +231,213 @@ fn a_dropped_adoption_builds_on_the_register_as_it_is() {
     let (_, bytes) = register(&store);
     assert_eq!(CommitManifest::parse(&bytes).expect("parses").term, 4);
 }
+
+/// node-1 at term 3 with `a` published; node-2 adopts that commit for a
+/// hand-over, and node-1 then publishes `c` over it, against the move's
+/// order. Returns node-2's publisher and node-1's register.
+fn handed_then_moved(
+    store: &Arc<Emulator>,
+    dir: &ByteBuffersDirectory,
+    s: &mut Shard<'_>,
+) -> (ShardPublisher, (u64, Vec<u8>)) {
+    let mut one = publisher(store, false);
+    let a = commit(s, "a");
+    one.publish(dir, &a, 3, "node-1", 1, 1).expect("a");
+    let (generation, bytes) = register(store);
+    let mut two = publisher(store, false);
+    two.adopt_handed(&bytes, generation).expect("adopts");
+    let c = commit(s, "c");
+    one.publish(dir, &c, 3, "node-1", 2, 2).expect("c");
+    (two, register(store))
+}
+
+#[test]
+fn a_handed_over_commit_lost_once_is_lost_for_every_later_publish() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let (mut two, moved) = handed_then_moved(&store, &dir, &mut s);
+    let files = commit(&mut s, "d");
+    for round in 0..3 {
+        let lost = two.publish(&dir, &files, 4, "node-2", -1, 3 + round);
+        assert!(
+            matches!(lost, Err(PublishError::AdoptionLost)),
+            "{round}: {lost:?}"
+        );
+        assert!(two.adoption_lost());
+        assert_eq!(register(&store), moved, "never overwritten");
+    }
+    assert!(matches!(
+        two.flush_staged(),
+        Err(PublishError::AdoptionLost)
+    ));
+}
+
+#[test]
+fn a_routine_publish_after_a_hand_over_never_stages_and_is_lost_when_the_register_moved() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let mut one = publisher(&store, false);
+    let a = commit(&mut s, "a");
+    one.publish(&dir, &a, 3, "node-1", 1, 1).expect("a");
+    let (generation, bytes) = register(&store);
+    let mut two = publisher(&store, true);
+    two.adopt_handed(&bytes, generation).expect("adopts");
+    // The adopted commit names the holder's term and node: nothing stages
+    // over it, so the first publish is the register write that checks it.
+    let c = commit(&mut s, "c");
+    one.publish(&dir, &c, 3, "node-1", 2, 2).expect("c");
+    let moved = register(&store);
+    let files = commit(&mut s, "d");
+    let lost = two.publish_routine(&dir, &files, 4, "node-2", -1, 3);
+    assert!(matches!(lost, Err(PublishError::AdoptionLost)), "{lost:?}");
+    assert!(matches!(
+        two.flush_staged(),
+        Err(PublishError::AdoptionLost)
+    ));
+    let again = two.publish_routine(&dir, &files, 4, "node-2", -1, 4);
+    assert!(
+        matches!(again, Err(PublishError::AdoptionLost)),
+        "{again:?}"
+    );
+    assert_eq!(register(&store), moved, "never overwritten");
+}
+
+#[test]
+fn a_handed_over_commit_swapped_in_once_lets_later_publishes_run_as_usual() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let mut one = publisher(&store, false);
+    let a = commit(&mut s, "a");
+    one.publish(&dir, &a, 3, "node-1", 1, 1).expect("a");
+    let (generation, bytes) = register(&store);
+    let mut two = publisher(&store, false);
+    two.adopt_handed(&bytes, generation).expect("adopts");
+    let b = commit(&mut s, "b");
+    two.publish(&dir, &b, 4, "node-2", -1, 2)
+        .expect("swaps over it");
+    assert!(!two.adoption_lost());
+    let c = commit(&mut s, "c");
+    two.publish(&dir, &c, 4, "node-2", -1, 3).expect("as usual");
+}
+
+#[test]
+fn a_handed_over_commit_survives_a_failed_upload_and_the_retry_swaps_over_it() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let mut one = publisher(&store, false);
+    let a = commit(&mut s, "a");
+    one.publish(&dir, &a, 3, "node-1", 1, 1).expect("a");
+    let (generation, bytes) = register(&store);
+    let mut two = publisher(&store, false);
+    two.adopt_handed(&bytes, generation).expect("adopts");
+    let b = commit(&mut s, "b");
+    store.fail_next(S3Op::Put, 64);
+    assert!(
+        two.publish(&dir, &b, 4, "node-2", -1, 2).is_err(),
+        "the upload fails"
+    );
+    assert!(!two.adoption_lost(), "an upload error loses nothing");
+    store.fail_next(S3Op::Put, 0);
+    two.publish(&dir, &b, 4, "node-2", -1, 3).expect("retried");
+    let (now, _) = register(&store);
+    assert_eq!(now, generation + 1, "swapped over the adopted generation");
+}
+
+#[test]
+fn a_handed_over_commit_first_published_past_the_swap_deadline_still_swaps_over_it() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let mut one = publisher(&store, false);
+    let a = commit(&mut s, "a");
+    one.publish(&dir, &a, 3, "node-1", 1, 1).expect("a");
+    let (generation, bytes) = register(&store);
+    let mut two = publisher(&store, false);
+    two.set_swap_deadline(Duration::from_millis(1));
+    two.adopt_handed(&bytes, generation).expect("adopts");
+    std::thread::sleep(Duration::from_millis(20));
+    let b = commit(&mut s, "b");
+    two.publish(&dir, &b, 4, "node-2", -1, 2)
+        .expect("an idle shard publishes");
+    assert_eq!(register(&store).0, generation + 1);
+}
+
+#[test]
+fn a_takeover_with_nothing_to_replay_swaps_the_adopted_commit_in_without_a_new_commit_point() {
+    use oss_writer::takeover::{Engine, ShardEngine};
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let left = predecessor(&store, &dir, &mut s);
+    let (generation, _) = register(&store);
+    let mut two = publisher(&store, false);
+    two.adopt_commit(&left.staged, generation, BootInstant::now())
+        .expect("adopts");
+    let puts_before = puts(&store);
+    let mut engine = ShardEngine::new(&mut s, &dir, &mut two, "node-2", 2);
+    let done = engine.publish(4).expect("publishes");
+    assert!(
+        done.blobs.is_empty(),
+        "no commit point uploaded: {:?}",
+        done.blobs
+    );
+    assert_eq!(puts(&store) - puts_before, 1, "the swap alone");
+    let (_, bytes) = register(&store);
+    let manifest = CommitManifest::parse(&bytes).expect("parses");
+    assert_eq!(manifest.term, 4);
+    for f in &left.files {
+        assert!(manifest.file(f).is_some(), "{f}");
+    }
+}
+
+#[test]
+fn a_record_replayed_over_an_adopted_commit_is_published_with_it() {
+    use oss_format::WalRecord;
+    use oss_writer::takeover::{Engine, ShardEngine};
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let left = predecessor(&store, &dir, &mut s);
+    let (generation, _) = register(&store);
+    let mut two = publisher(&store, false);
+    two.adopt_commit(&left.staged, generation, BootInstant::now())
+        .expect("adopts");
+    let mut engine = ShardEngine::new(&mut s, &dir, &mut two, "node-2", 2);
+    let record = WalRecord::index("c".to_owned(), r#"{"n":3}"#.to_owned(), 9, 3, 1);
+    assert!(engine.replay(&record).expect("applies"));
+    let done = engine.publish(4).expect("publishes");
+    assert!(
+        !done.blobs.is_empty(),
+        "the replayed record's segment is uploaded"
+    );
+    let (_, bytes) = register(&store);
+    let manifest = CommitManifest::parse(&bytes).expect("parses");
+    assert!(
+        manifest
+            .files()
+            .iter()
+            .any(|f| !left.files.iter().any(|n| n == f.name.as_ref())),
+        "the register names a file the adopted commit did not"
+    );
+}
+
+#[test]
+fn a_publish_with_no_adopted_commit_commits_what_the_shard_holds() {
+    use oss_writer::takeover::{Engine, ShardEngine};
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let mut p = publisher(&store, false);
+    s.index("a", br#"{"n":1}"#, false, &Expect::default())
+        .expect("indexed");
+    let mut engine = ShardEngine::new(&mut s, &dir, &mut p, "node-2", 2);
+    let done = engine.publish(4).expect("publishes");
+    assert!(
+        !done.blobs.is_empty(),
+        "the indexed document's segment is uploaded"
+    );
+}

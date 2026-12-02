@@ -83,7 +83,10 @@ use oss_blob::{BlobStore, PooledStore};
 pub use engine_store::EngineStore;
 pub use error::ReaderError;
 pub use prefetch::OpenPrefetch;
-pub use shard_files::{FileRange, IndexMeta, MAX_REGISTER_BYTES, ShardFiles};
+pub use shard_files::{
+    FileRange, IndexMeta, MAX_REGISTER_BYTES, ReadAhead, RegisterAhead, ShardFiles,
+    read_commit_register, read_descriptor, register_key,
+};
 pub use shared_mapping::SharedMapping;
 
 /// One shard's latest published commit, open for search.

@@ -267,8 +267,9 @@ pub fn assemble(
     };
     let router = bulk_route::routes(router, Arc::clone(&bulk)).map_err(AssembleError::Route)?;
     let router = doc_route::routes(router, docs).map_err(AssembleError::Route)?;
-    let router = get_route::routes(router, Arc::new(GetService::new(Arc::clone(&role))))
-        .map_err(AssembleError::Route)?;
+    let gets = Arc::new(GetService::new(Arc::clone(&role)));
+    search.set_doc_source(Arc::clone(&gets) as _);
+    let router = get_route::routes(router, gets).map_err(AssembleError::Route)?;
     let router = update_route::routes(
         router,
         Arc::new(

@@ -142,12 +142,13 @@ impl<S: BlobStore + 'static> SearchService<S> {
     ) -> Result<Vec<u8>, Answer> {
         #[cfg(feature = "coordinator")]
         {
-            let members = self.members_of(indexes, routing)?;
+            let (members, reads) = self.members_of(indexes, routing)?;
             let visit = Visit {
                 shards: members.len(),
                 only: None,
                 members: Some(&members),
                 stop,
+                reads: Some(&reads),
             };
             let first = indexes.first().map_or("", String::as_str);
             self.coordinate_bytes(first, visit, source, Instant::now())
@@ -162,17 +163,22 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     /// The (index, shard) pairs a search over `indexes` visits, `routing`
-    /// narrowing each index.
+    /// narrowing each index, with the descriptors read to plan them, every
+    /// index's at once.
     #[cfg(feature = "coordinator")]
     pub(super) fn members_of(
         &self,
         indexes: &[String],
         routing: Option<&str>,
-    ) -> Result<Vec<(String, u32)>, Answer> {
+    ) -> Result<(Vec<(String, u32)>, super::plan::PlanReads), Answer> {
+        let mut reads = super::plan::PlanReads::default();
+        // ALLOC: one reference an index, at most MAX_INDEXES.
+        let names: Vec<&str> = indexes.iter().map(String::as_str).collect();
+        let planned = self.plan_indexes(&names, &mut reads)?;
         // ALLOC: one entry per shard of every index searched, at most MAX_SHARDS.
         let mut members: Vec<(String, u32)> = Vec::new();
-        for index in indexes {
-            let (count, only) = self.shard_plan(index, routing)?;
+        for (index, plan) in indexes.iter().zip(&planned) {
+            let (count, only) = super::coordinate::routed(&plan.shape, routing);
             if members
                 .len()
                 .saturating_add(only.as_ref().map_or(count, Vec::len))
@@ -189,7 +195,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 })),
             }
         }
-        Ok(members)
+        Ok((members, reads))
     }
 
     /// Answers a `_search` of what `targets` resolved to.
@@ -226,7 +232,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
-        let mut source = match uri_query::read_search_source(req, view.as_ref()) {
+        let mut source = match uri_query::read_search_source(req, view.as_ref(), self.lookup_docs())
+        {
             Ok(source) => source,
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
@@ -255,8 +262,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
         #[cfg(feature = "coordinator")]
         {
             let routing = req.param("routing");
-            let members = match self.members_of(indexes, routing.as_deref()) {
-                Ok(members) => members,
+            let (members, reads) = match self.members_of(indexes, routing.as_deref()) {
+                Ok(planned) => planned,
                 Err(Answer::Rest(e)) => return Err(e),
                 Err(Answer::Search(e)) => return send(resp, &e),
             };
@@ -265,6 +272,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 only: None,
                 members: Some(&members),
                 stop: None,
+                reads: Some(&reads),
             };
             // The coordinator names each shard's index from `members`; this
             // one only labels the call.

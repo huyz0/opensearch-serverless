@@ -98,8 +98,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
         started: Instant,
     ) -> Result<(), RestError> {
         let routing = req.param("routing");
-        let members = match self.members_of(indexes, routing.as_deref()) {
-            Ok(members) => members,
+        let (members, reads) = match self.members_of(indexes, routing.as_deref()) {
+            Ok(planned) => planned,
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
@@ -108,6 +108,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             only: None,
             members: Some(&members),
             stop: None,
+            reads: Some(&reads),
         };
         let first = indexes.first().map_or("", String::as_str);
         self.handle_sharded_with(resp, first, visit, source, started, &|bytes| {
@@ -129,7 +130,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
-        let mut source = match read_source(req, view.as_ref()) {
+        let mut source = match read_source(req, view.as_ref(), self.lookup_docs()) {
             Ok(source) => source,
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
@@ -185,7 +186,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
             }
         }
         #[cfg(feature = "coordinator")]
-        match self.shard_plan(&index, req.param("routing").as_deref()) {
+        let mut reads = super::plan::PlanReads::default();
+        #[cfg(feature = "coordinator")]
+        match self.shard_plan(&index, req.param("routing").as_deref(), &mut reads) {
             Ok((shards, only)) if shards > 1 || only.is_some() => {
                 return self.handle_sharded_with(
                     resp,
@@ -195,6 +198,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         only: only.as_deref(),
                         members: None,
                         stop: None,
+                        reads: Some(&reads),
                     },
                     &source,
                     started,

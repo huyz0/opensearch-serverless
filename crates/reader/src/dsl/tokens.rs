@@ -164,16 +164,16 @@ impl Recorder {
             pos: None,
             open: 0,
             name: RefCell::new(None),
-            reserve: None,
+            host: None,
         }
     }
 
-    /// A parser over what was recorded that charges `reserve` for the
-    /// bodies a query decodes from it (a `wrapper`'s source), before it
-    /// records them.
-    pub fn parser_reserving<'r>(&'r self, reserve: &'r RefCell<dyn Reserve + 'r>) -> Parser<'r> {
+    /// A parser over what was recorded that leans on `host` for what the
+    /// request lends its parse: the memory a query decodes into (a
+    /// `wrapper`'s source) and the documents a `terms` lookup reads.
+    pub fn parser_hosted<'r>(&'r self, host: Host<'r>) -> Parser<'r> {
         Parser {
-            reserve: Some(Reserver(reserve)),
+            host: Some(host),
             ..self.parser()
         }
     }
@@ -255,9 +255,11 @@ impl TokenSink for Recorder {
     }
 }
 
-/// What a request charges the memory a body decoded during its parse takes
-/// (a `wrapper` query's held source): the caller's memory reservation.
-pub trait Reserve {
+/// What a request lends its parse: its memory reservation, charged for
+/// what a query decodes or reads while it is parsed (a `wrapper` query's
+/// held source, a `terms` lookup's document), and the document reads a
+/// `terms` lookup makes.
+pub trait ParseHost {
     /// Reserves `bytes` more, or refuses with the failure to answer.
     ///
     /// # Errors
@@ -265,18 +267,56 @@ pub trait Reserve {
     /// The reservation's refusal, as the request answers it.
     fn reserve(&mut self, bytes: usize) -> Result<(), DslError>;
 
-    /// Gives back `bytes` of what [`Reserve::reserve`] took.
+    /// Gives back `bytes` of what [`ParseHost::reserve`] took.
     fn release(&mut self, bytes: usize);
+
+    /// The `_source` of document `id` of `index`, read as a realtime get
+    /// with `routing` reads it; `None` when there is no such document. A
+    /// host that reads no documents refuses.
+    ///
+    /// # Errors
+    ///
+    /// The get's failure, or the refusal of a host that reads none.
+    fn fetch_source(
+        &mut self,
+        index: &str,
+        id: &str,
+        routing: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, DslError> {
+        let _ = (index, id, routing);
+        Err(DslError::unsupported("the [terms] lookup here"))
+    }
 }
 
-/// A parser's [`Reserve`], shared by the parsers of the bodies decoded
-/// from its recording.
+/// A parser's [`ParseHost`] and the `terms` lookups of its parse, shared
+/// by the parsers of the bodies decoded from its recording.
 #[derive(Clone, Copy)]
-pub struct Reserver<'r>(pub &'r RefCell<dyn Reserve + 'r>);
+pub struct Host<'r> {
+    /// What the request lends the parse.
+    pub host: &'r RefCell<dyn ParseHost + 'r>,
+    /// The lookups the parse asks for, or answers from.
+    pub lookups: &'r RefCell<crate::dsl::queries::terms_lookup::Lookups>,
+}
 
-impl std::fmt::Debug for Reserver<'_> {
+impl Host<'_> {
+    /// [`ParseHost::reserve`].
+    ///
+    /// # Errors
+    ///
+    /// The reservation's refusal.
+    pub fn reserve(&self, bytes: usize) -> Result<(), DslError> {
+        self.host.borrow_mut().reserve(bytes)
+    }
+
+    /// [`ParseHost::release`].
+    pub fn release(&self, bytes: usize) {
+        self.host.borrow_mut().release(bytes);
+    }
+}
+
+impl std::fmt::Debug for Host<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Reserver")
+        f.write_str("Host")
     }
 }
 
@@ -290,8 +330,9 @@ pub struct Parser<'r> {
     open: usize,
     /// The `_name` the query just parsed carried, taken by `parse_inner`.
     name: RefCell<Option<String>>,
-    /// What decoded bodies are charged to; none where they are refused.
-    reserve: Option<Reserver<'r>>,
+    /// What the request lends the parse; none where a query that needs it
+    /// is refused.
+    host: Option<Host<'r>>,
 }
 
 impl<'r> Parser<'r> {
@@ -325,9 +366,9 @@ impl<'r> Parser<'r> {
         self.current_token()
     }
 
-    /// What bodies decoded from this recording are charged to, if any.
-    pub fn reserver(&self) -> Option<Reserver<'r>> {
-        self.reserve
+    /// What the request lends this parse, if anything.
+    pub fn host(&self) -> Option<Host<'r>> {
+        self.host
     }
 
     /// `currentToken()`.

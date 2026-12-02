@@ -12,7 +12,7 @@ use oss_format::{ManifestEntry, ShardRef, encode_manifest_with_digest};
 use super::PublishError;
 use super::commit_register::{CommitRegister, OwnRegister};
 use super::names::segment_name;
-use super::packed::{PackPlacement, Packable};
+use super::packed::{PackPlacement, Packable, expired};
 use super::register::{Known, Last, fence};
 use super::staging::{Staged, due};
 use crate::boot_clock::BootInstant;
@@ -57,6 +57,10 @@ pub struct ShardPublisher {
     /// [`Self::set_digest`]; taken by that publish, so a publish nobody gave
     /// one to writes none.
     pub(super) digest: Option<oss_format::PruningDigest>,
+    /// A commit adopted for a hand-over: until one swap lands, no publish
+    /// reads the register to build on, so a register that moved is never
+    /// overwritten.
+    pub(super) strict: bool,
 }
 
 impl std::fmt::Debug for ShardPublisher {
@@ -95,6 +99,7 @@ impl ShardPublisher {
             staged: None,
             sequence: -1,
             adopted: None,
+            strict: false,
             digest: None,
         })
     }
@@ -149,7 +154,15 @@ impl ShardPublisher {
         wal_ordinal: i64,
         now_millis: u64,
     ) -> Result<Published, PublishError> {
-        self.publish_with(dir, files, term, writer, wal_ordinal, now_millis, false)
+        self.publish_with(
+            dir,
+            files,
+            term,
+            Some(writer),
+            wal_ordinal,
+            now_millis,
+            false,
+        )
     }
 
     /// [`Self::publish`] for a routine publish: with staging on, it keeps the
@@ -169,16 +182,24 @@ impl ShardPublisher {
         wal_ordinal: i64,
         now_millis: u64,
     ) -> Result<Published, PublishError> {
-        self.publish_with(dir, files, term, writer, wal_ordinal, now_millis, true)
+        self.publish_with(
+            dir,
+            files,
+            term,
+            Some(writer),
+            wal_ordinal,
+            now_millis,
+            true,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn publish_with(
+    pub(super) fn publish_with(
         &mut self,
         dir: &dyn Directory,
         files: &[String],
         term: u64,
-        writer: &str,
+        writer: Option<&str>,
         wal_ordinal: i64,
         now_millis: u64,
         routine: bool,
@@ -200,11 +221,14 @@ impl ShardPublisher {
         dir: &dyn Directory,
         files: &[String],
         term: u64,
-        writer: &str,
+        writer: Option<&str>,
         wal_ordinal: i64,
         now_millis: u64,
         routine: bool,
     ) -> Result<Published, PublishError> {
+        if self.adoption_lost() {
+            return Err(PublishError::AdoptionLost);
+        }
         // A staged commit whose packs may be judged unreferenced is dropped:
         // its files are uploaded again.
         if self
@@ -272,7 +296,7 @@ impl ShardPublisher {
             };
             let manifest = encode_manifest_with_digest(
                 term,
-                Some(writer),
+                writer,
                 &refs,
                 wal_ordinal,
                 stage_sequence,
@@ -291,7 +315,7 @@ impl ShardPublisher {
             let stage_now = routine
                 && remembered
                 && base.term == term
-                && base.writer.as_deref() == Some(writer)
+                && base.writer.as_deref() == writer
                 && self.staging.is_some_and(|age| {
                     !due(
                         self.staged
@@ -312,7 +336,7 @@ impl ShardPublisher {
                     files: entries,
                     term,
                     // ALLOC: one name a shard with a staged commit.
-                    writer: writer.to_owned(),
+                    writer: writer.unwrap_or_default().to_owned(),
                     oldest,
                 });
                 return Ok(Published {
@@ -326,11 +350,12 @@ impl ShardPublisher {
             match self.register.swap(generation, &manifest)? {
                 SwapOutcome::Applied(now) => {
                     self.staged = None;
+                    self.strict = false;
                     self.last = Some(Last {
                         generation: now,
                         term,
                         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-                        writer: Some(writer.to_owned()),
+                        writer: writer.map(str::to_owned),
                         files: entries,
                         stage_seq: stage_sequence,
                     });
@@ -345,7 +370,7 @@ impl ShardPublisher {
                 SwapOutcome::Conflict(_) => {
                     self.last = None;
                     self.staged = None;
-                    if adopted.is_some() {
+                    if adopted.is_some() || self.strict {
                         return Err(PublishError::AdoptionLost);
                     }
                     if remembered && round == 0 {
@@ -358,32 +383,6 @@ impl ShardPublisher {
             }
         }
         Err(PublishError::Stale { term, found: None })
-    }
-
-    /// The register holds another manifest than the one this publish swapped
-    /// in: this writer's own concurrent publish, whose manifest is then the
-    /// answer, or the fence a newer term is.
-    pub(super) fn after_lost_swap(
-        &mut self,
-        term: u64,
-        writer: &str,
-        blobs: Vec<String>,
-    ) -> Result<Published, PublishError> {
-        let (current, generation, bytes) = self.read_register_bytes()?;
-        if current.term == term && current.writer.as_deref() == Some(writer) {
-            self.last = Some(current);
-            return Ok(Published {
-                manifest: bytes,
-                generation,
-                blobs,
-                superseded: true,
-                staged: false,
-            });
-        }
-        Err(PublishError::Stale {
-            term,
-            found: Some(current.term),
-        })
     }
 
     /// Uploads what `known` does not hold, returning every file of the
@@ -476,24 +475,5 @@ impl ShardPublisher {
         }
         self.put_packed(packable, packed_at, uploaded, &mut entries)?;
         Ok(entries)
-    }
-}
-
-/// Whether a pack put `elapsed` ago is past the swap deadline: at exactly
-/// the deadline it is not.
-pub(super) fn expired(elapsed: Duration, deadline: Duration) -> bool {
-    elapsed > deadline
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_pack_is_expired_only_past_the_deadline() {
-        let deadline = Duration::from_secs(5);
-        assert!(!expired(Duration::from_secs(4), deadline));
-        assert!(!expired(deadline, deadline));
-        assert!(expired(deadline + Duration::from_nanos(1), deadline));
     }
 }

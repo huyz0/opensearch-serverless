@@ -35,6 +35,7 @@ impl PublishTimer {
                     drop(stopped);
                     role.publish_due();
                     role.hibernate_due(super::now_millis());
+                    role.drop_expired_prepares();
                 }
             })
             .ok();

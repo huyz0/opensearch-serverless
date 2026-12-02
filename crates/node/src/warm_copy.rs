@@ -8,7 +8,6 @@
 //! batch the copy pauses long enough that the bytes taken never exceed the
 //! byte rate, and it stops at once when `expired` says the wait is over.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -290,10 +289,6 @@ pub fn copy_from_peer(
         else {
             break Outcome::Unreachable;
         };
-        let asked: HashSet<(&str, u64)> = batch
-            .iter()
-            .map(|(ask, _)| (ask.key.as_str(), ask.page))
-            .collect();
         let mut bytes_in = 0u64;
         let mut bad = false;
         for page in &answer.pages {
@@ -301,9 +296,9 @@ pub fn copy_from_peer(
                 .iter()
                 .position(|(ask, _)| ask.key == page.key && ask.page == page.page)
                 .and_then(|at| owners.get(index.saturating_add(at)));
-            let accepted = asked.contains(&(page.key.as_str(), page.page))
-                && owner
-                    .is_some_and(|o| accepts[*o].accepts(&page.key, page.page, page.bytes.len()));
+            // A page nobody asked for has no owner in the batch.
+            let accepted =
+                owner.is_some_and(|o| accepts[*o].accepts(&page.key, page.page, page.bytes.len()));
             if !accepted {
                 bad = true;
                 break;

@@ -119,6 +119,22 @@ impl WriterRole {
         fill: impl FnOnce(&ByteBuffersDirectory) -> Result<(), String>,
         settle: impl FnOnce(&mut ShardSlot) -> Result<Option<Published>, String>,
     ) -> Result<Option<Published>, String> {
+        self.open_shard_adopting(index, shard, (term, None), opening, fill, settle)
+    }
+
+    /// As [`WriterRole::open_shard_from`], and with `adopt` (a commit's
+    /// manifest and the register generation it was read at) made the commit
+    /// the shard's publisher builds on before any write can reach the shard:
+    /// its first publish swaps over exactly that generation, or fails.
+    pub(super) fn open_shard_adopting(
+        &self,
+        index: &IndexInfo,
+        shard: u32,
+        (term, adopt): (i64, Option<(&[u8], u64)>),
+        opening: Opening<'_>,
+        fill: impl FnOnce(&ByteBuffersDirectory) -> Result<(), String>,
+        settle: impl FnOnce(&mut ShardSlot) -> Result<Option<Published>, String>,
+    ) -> Result<Option<Published>, String> {
         let key = ShardKey::new(index.uuid.as_str(), shard, Some(index.name.as_str()));
         let models = self.models.get().cloned();
         if let Some(models) = &models {
@@ -153,6 +169,18 @@ impl WriterRole {
             p.forget(&key);
             if done.is_some() {
                 p.published(&key, max_seq_no);
+            }
+            if let Some((manifest, generation)) = adopt {
+                let adopted = p.with_publisher(&key, &index.name, |publisher, _, _| {
+                    publisher
+                        .adopt_handed(manifest, generation)
+                        .map_err(|e| e.to_string())
+                });
+                if let Err(e) = adopted {
+                    // Not held: the shard was never reachable without it.
+                    shards.remove(&key);
+                    return Err(e);
+                }
             }
         }
         drop(shards);

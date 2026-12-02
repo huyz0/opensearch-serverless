@@ -106,6 +106,8 @@ struct Shared {
     handlers: Handlers,
     reader: FrameReader,
     channels: AtomicUsize,
+    /// Requests taken off a channel and not yet answered: queued or running.
+    in_flight: AtomicUsize,
     stopping: AtomicBool,
     /// A handle on every open channel's socket, so stopping closes them.
     open: Mutex<HashMap<u64, TcpStream>>,
@@ -181,6 +183,7 @@ impl Server {
             handlers,
             reader,
             channels: AtomicUsize::new(0),
+            in_flight: AtomicUsize::new(0),
             stopping: AtomicBool::new(false),
             // ALLOC: one entry per open channel, at most the channel cap.
             open: Mutex::new(HashMap::new()),
@@ -214,6 +217,12 @@ impl Server {
     /// Inbound channels open now.
     pub fn channels(&self) -> usize {
         self.shared.channels.load(Ordering::Acquire)
+    }
+
+    /// Requests taken off a channel and not yet answered: waiting for a
+    /// worker or running on one.
+    pub fn in_flight(&self) -> usize {
+        self.shared.in_flight.load(Ordering::Acquire)
     }
 }
 
@@ -352,7 +361,13 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &SyncSender<
                     frame,
                     writer: Arc::clone(&writer),
                 };
-                match jobs.try_send(job) {
+                // Counted before it can reach a worker, which uncounts it.
+                shared.in_flight.fetch_add(1, Ordering::AcqRel);
+                let sent = jobs.try_send(job);
+                if sent.is_err() {
+                    shared.in_flight.fetch_sub(1, Ordering::AcqRel);
+                }
+                match sent {
                     Ok(()) => {}
                     Err(TrySendError::Full(job)) => {
                         drop(job);

@@ -62,6 +62,7 @@ pub fn parse_terms(p: &mut Parser<'_>) -> Result<More, DslError> {
     // ALLOC: none until a value is read; bounded by the body's recording.
     let mut values = Vec::new();
     let mut boost = 1.0;
+    let mut lookup = None;
     let mut current = "";
     loop {
         match p.next_token() {
@@ -88,7 +89,8 @@ pub fn parse_terms(p: &mut Parser<'_>) -> Result<More, DslError> {
                         ),
                     ));
                 }
-                return Err(DslError::unsupported("the [terms] lookup"));
+                field = Some(current);
+                lookup = Some(super::terms_lookup::parse(p)?);
             }
             // A value: inside an object nothing else follows a name.
             Some(_) => match current {
@@ -110,6 +112,9 @@ pub fn parse_terms(p: &mut Parser<'_>) -> Result<More, DslError> {
              lookup specification",
         ));
     };
+    if let Some(parsed) = lookup {
+        values = super::terms_lookup::values(p, parsed)?;
+    }
     Ok(More::Terms {
         field: owned(field),
         values,

@@ -24,7 +24,10 @@ use crate::commit_push::{NewestSource, Stage, newer_commit};
 use crate::error::ReaderError;
 use crate::shared_mapping::SharedMapping;
 
+mod ahead;
 mod unpublished;
+
+pub use ahead::{ReadAhead, RegisterAhead, read_commit_register, read_descriptor, register_key};
 
 /// The largest register blob (descriptor or commit manifest) the reader
 /// reads. The shell's manifests list at most 16,384 files of about 100
@@ -90,7 +93,7 @@ impl ShardFiles {
         index: &str,
         shard: u32,
     ) -> Result<(Self, IndexMeta), ReaderError> {
-        Self::open_from(store, base, index, shard, None, None)
+        Self::open_from(store, base, index, shard, None, None, ReadAhead::default())
     }
 
     /// [`Self::open_with_meta`] for a commit the shard's writer pushed:
@@ -103,7 +106,28 @@ impl ShardFiles {
         shard: u32,
         pushed: &[u8],
     ) -> Result<(Self, IndexMeta), ReaderError> {
-        Self::open_from(store, base, index, shard, Some(pushed), None)
+        Self::open_pushed_ahead_with_meta(store, base, index, shard, pushed, None)
+    }
+
+    /// [`Self::open_pushed_with_meta`] with the index's descriptor register
+    /// already read when `descriptor` holds it: then no GET.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_with_meta`].
+    pub fn open_pushed_ahead_with_meta<S: BlobStore>(
+        store: &PooledStore<S>,
+        base: &str,
+        index: &str,
+        shard: u32,
+        pushed: &[u8],
+        descriptor: Option<&[u8]>,
+    ) -> Result<(Self, IndexMeta), ReaderError> {
+        let ahead = ReadAhead {
+            descriptor,
+            register: None,
+        };
+        Self::open_from(store, base, index, shard, Some(pushed), None, ahead)
     }
 
     /// [`Self::open_with_meta`], on the newer of the register's commit and
@@ -115,9 +139,36 @@ impl ShardFiles {
         shard: u32,
         newest: &dyn NewestSource,
     ) -> Result<(Self, IndexMeta), ReaderError> {
-        Self::open_from(store, base, index, shard, None, Some(newest))
+        Self::open_from(
+            store,
+            base,
+            index,
+            shard,
+            None,
+            Some(newest),
+            ReadAhead::default(),
+        )
     }
 
+    /// [`Self::open_with_meta`] over what `ahead` already read: a GET for
+    /// each part it lacks, none for the parts it holds. With `newest`, on
+    /// the newer of the register's commit and the one its writer staged.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_with_meta`].
+    pub fn open_ahead_with_meta<S: BlobStore>(
+        store: &PooledStore<S>,
+        base: &str,
+        index: &str,
+        shard: u32,
+        ahead: ReadAhead<'_>,
+        newest: Option<&dyn NewestSource>,
+    ) -> Result<(Self, IndexMeta), ReaderError> {
+        Self::open_from(store, base, index, shard, None, newest, ahead)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn open_from<S: BlobStore>(
         store: &PooledStore<S>,
         base: &str,
@@ -125,10 +176,17 @@ impl ShardFiles {
         shard: u32,
         pushed: Option<&[u8]>,
         newest: Option<&dyn NewestSource>,
+        ahead: ReadAhead<'_>,
     ) -> Result<(Self, IndexMeta), ReaderError> {
-        let descriptor_bytes =
-            read_register(store, &descriptor_key(base, index)?, MAX_REGISTER_BYTES)?;
-        let descriptor = index_of(&descriptor_bytes)?;
+        let read;
+        let descriptor_bytes = match ahead.descriptor {
+            Some(bytes) => bytes,
+            None => {
+                read = read_register(store, &descriptor_key(base, index)?, MAX_REGISTER_BYTES)?;
+                read.as_slice()
+            }
+        };
+        let descriptor = index_of(descriptor_bytes)?;
         let meta = meta_of(&descriptor)?;
         let bucket = descriptor.bucket.as_deref();
         let shard_ref = match bucket {
@@ -153,7 +211,17 @@ impl ShardFiles {
                 held.as_slice()
             }
             (None, None) => {
-                match read_register(store, &shard_ref.manifest_key(base)?, MAX_REGISTER_BYTES) {
+                let found = match ahead.register {
+                    // ALLOC: one register read ahead, at most MAX_REGISTER_BYTES.
+                    Some(RegisterAhead::Value(bytes)) => Ok(bytes.to_vec()),
+                    Some(RegisterAhead::Absent) => {
+                        Err(ReaderError::Blob(oss_blob::BlobError::NotFound))
+                    }
+                    None => {
+                        read_register(store, &shard_ref.manifest_key(base)?, MAX_REGISTER_BYTES)
+                    }
+                };
+                match found {
                     Ok(bytes) => register_bytes = bytes,
                     // The index was created and nothing was published.
                     Err(ReaderError::Blob(oss_blob::BlobError::NotFound))
@@ -400,92 +468,4 @@ pub(crate) fn read_register<S: BlobStore>(
 }
 
 #[cfg(test)]
-mod tests {
-    use oss_blob::{Emulator, SliceSource};
-    use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool};
-
-    use super::*;
-
-    fn store_with(key: &str, len: usize) -> PooledStore<Emulator> {
-        let config = BudgetConfig::new(1 << 20)
-            .with_pool(Pool::Transport, 1 << 20)
-            .expect("fits");
-        let budget = MemoryBudget::new(&config);
-        let buffers = BufferPool::new(&budget, Pool::Transport, 16, 1).expect("fits");
-        let store = PooledStore::new(Emulator::new(1 << 20, 1), buffers);
-        store
-            .put(key, &mut SliceSource::new(&vec![7u8; len]))
-            .expect("put");
-        store
-    }
-
-    #[test]
-    fn a_register_at_its_limit_is_read_and_one_byte_more_is_refused() {
-        let store = store_with("r", 100);
-        assert_eq!(
-            read_register(&store, "r", 100).expect("at the limit").len(),
-            100
-        );
-        assert!(matches!(
-            read_register(&store, "r", 99),
-            Err(ReaderError::RegisterTooLarge)
-        ));
-        assert!(matches!(
-            read_register(&store, "missing", 100),
-            Err(ReaderError::Blob(oss_blob::BlobError::NotFound))
-        ));
-    }
-
-    #[test]
-    fn an_empty_commit_is_empty() {
-        let files = ShardFiles::of(1, BTreeMap::new());
-        assert!(files.is_empty());
-        assert_eq!(files.len(), 0);
-        let mut one = files.clone();
-        one.files.insert(
-            "segments_1".into(),
-            FileRange {
-                key: "k".into(),
-                offset: 0,
-                length: 1,
-            },
-        );
-        assert!(!one.is_empty());
-    }
-
-    fn descriptor<'a>(mapping: &'a [u8], settings: &'a [u8]) -> IndexDescriptor<'a> {
-        IndexDescriptor {
-            name: "i".into(),
-            uuid: "u".into(),
-            number_of_shards: 1,
-            bucket: None,
-            has_unit_layout: false,
-            unit_layout: None,
-            mapping_escaped: Some(mapping),
-            settings: Some(settings),
-        }
-    }
-
-    // docs/specs/extension-analyzer AC-13
-    #[test]
-    fn an_index_that_pins_reads_its_mapping_with_the_pin_and_one_that_does_not_cannot() {
-        let mapping = br#"{\"properties\":{\"t\":{\"type\":\"text\",\"analyzer\":\"ext_a\"}}}"#;
-        let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        let pinned = format!(
-            r#"{{"index.analysis.analyzer.ext_a.type":"serverless_module",
-            "index.analysis.analyzer.ext_a.module":"{hash}",
-            "index.analysis.analyzer.ext_a.version":"1",
-            "index.analysis.analyzer.ext_a.limits.fuel":"500",
-            "index.analysis.analyzer.ext_a.limits.memory_bytes":"1048576",
-            "index.analysis.analyzer.ext_a.limits.deadline_ms":"50"}}"#
-        );
-        let meta = meta_of(&descriptor(mapping, pinned.as_bytes())).expect("reads");
-        let field = meta.mapping.get("t").expect("field");
-        assert_eq!(field.analyzer.as_deref(), Some("ext_a"));
-        let plain = meta_of(&descriptor(mapping, b"{}")).expect("reads");
-        assert!(matches!(
-            plain.mapping.get("t").expect("field").ty,
-            crate::mapping::FieldType::Unsupported(_)
-        ));
-    }
-}
+mod tests;

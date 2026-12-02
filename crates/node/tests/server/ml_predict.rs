@@ -407,7 +407,7 @@ fn a_remote_error_a_slow_remote_a_big_response_and_a_full_queue_are_each_bounded
             r#"{"input":"boom"}"# => (500, "boom".to_owned()),
             r#"{"input":"big"}"# => (200, format!("{{\"v\":\"{}\"}}", "x".repeat(4096))),
             r#"{"input":"slow"}"# => {
-                std::thread::sleep(Duration::from_millis(1500));
+                std::thread::sleep(Duration::from_secs(5));
                 (200, r#"{"ok":1}"#.to_owned())
             }
             _ => (200, r#"{"ok":1}"#.to_owned()),
@@ -417,7 +417,7 @@ fn a_remote_error_a_slow_remote_a_big_response_and_a_full_queue_are_each_bounded
         running: 1,
         waiting: 0,
         max_response: 1024,
-        total: Duration::from_millis(600),
+        total: Duration::from_secs(2),
         connect: Duration::from_secs(2),
     };
     let r = Arc::new(rig(fx.port, limits, Duration::from_secs(60), true));
@@ -441,8 +441,17 @@ fn a_remote_error_a_slow_remote_a_big_response_and_a_full_queue_are_each_bounded
 
     // One call in flight and no queue: a second at the same time is 429.
     let (r2, m2) = (Arc::clone(&r), m.clone());
+    let before = calls.load(Ordering::SeqCst);
     let held = std::thread::spawn(move || predict(&r2, &m2, json!({"input": "slow"})).status);
-    std::thread::sleep(Duration::from_millis(200));
+    // The remote has the slow call, so its slot is held until the timeout.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while calls.load(Ordering::SeqCst) == before {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the slow call never reached the remote"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
     refused(
         &predict(&r, &m, json!({"input": "fine"})),
         429,

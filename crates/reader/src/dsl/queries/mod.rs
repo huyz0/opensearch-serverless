@@ -41,6 +41,7 @@ mod simple_string_leaf;
 pub mod single_field;
 pub mod sltr;
 pub mod term_level;
+pub mod terms_lookup;
 pub mod terms_set;
 pub mod uid;
 pub mod wrapper;

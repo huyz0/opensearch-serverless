@@ -373,3 +373,45 @@ fn a_token_round_trips_and_anything_else_is_tainted() {
         }))
     );
 }
+
+#[test]
+fn a_size_reads_as_stock_draws_it_and_its_columns_only_when_asked() {
+    for (bytes, drawn) in [
+        (0, "0b"),
+        (1023, "1023b"),
+        (1024, "1kb"),
+        (1126, "1kb"),
+        (1536, "1.5kb"),
+        (3048, "2.9kb"),
+        (5 << 20, "5mb"),
+        ((3 << 30) + (1 << 29), "3.5gb"),
+        (1 << 40, "1tb"),
+        (2 << 50, "2pb"),
+    ] {
+        assert_eq!(indices::size_cell(bytes, None), drawn, "{bytes}");
+    }
+    for (unit, divisor) in [
+        ("b", 1),
+        ("kb", 1024),
+        ("k", 1024),
+        ("mb", 1 << 20),
+        ("gb", 1 << 30),
+    ] {
+        assert_eq!(indices::byte_unit(Some(unit)), Ok(Some(divisor)), "{unit}");
+    }
+    assert_eq!(indices::byte_unit(None), Ok(None));
+    assert!(indices::byte_unit(Some("kib")).is_err());
+    assert_eq!(indices::size_cell(3048, Some(1024)), "2");
+    let mut t = indices::table();
+    indices::row(&mut t, "logs", "u-1", 4, 9);
+    assert!(!indices::draws_size(&t), "not drawn unless asked");
+    t.shape(Some("index,ss"), None).expect("shaped");
+    assert!(indices::draws_size(&t));
+    t.fill("store.size", |row| Some(format!("{}!", row[2])));
+    assert_eq!(t.text(true, None), "index ss\nlogs  logs!\n");
+    t.fill("store.size", |_| None);
+    assert_eq!(t.text(false, None), "logs null\n");
+    let mut all = indices::table();
+    all.shape(Some("*"), None).expect("shaped");
+    assert!(indices::draws_size(&all), "a glob asks for every column");
+}
