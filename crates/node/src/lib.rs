@@ -128,6 +128,7 @@ pub mod ism_setting;
 pub mod job_loop;
 #[cfg(feature = "reader")]
 pub mod jobs;
+pub mod jobs_setting;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod knn_model_blob;
 #[cfg(all(feature = "reader", feature = "writer"))]

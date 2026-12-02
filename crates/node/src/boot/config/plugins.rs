@@ -28,6 +28,10 @@ pub struct Switches {
     pub job_per_tenant: u64,
     /// `OSS_JOBS_QUEUE`: the most due items waiting; a further one is skipped and counted.
     pub job_queue: u64,
+    /// `serverless.jobs.placement`: how plugin job kinds are listed across nodes.
+    pub job_placement: JobPlacement,
+    /// `serverless.jobs.claimers`: the nodes that list each registry shard in shard placement, 1 to 4.
+    pub job_claimers: u64,
     /// `OSS_REGISTRY_REVS`: registries keep a change counter a tenant, bumped before its shard moves, so a scheduler re-reads only tenants that changed. Off: a change costs two requests more and a refresh reads every tenant.
     pub registry_revs: bool,
     /// `OSS_REGISTRY_ACTIVE_SHARDS`: registries keep a bitmap of the shards that hold a tenant.
@@ -48,6 +52,31 @@ pub struct Switches {
     pub native_stuck: crate::plugins::NativeStuck,
 }
 
+/// Whether the cluster overrides what each plugin job kind declared for how its jobs are listed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JobPlacement {
+    /// Each kind's own discovery.
+    #[default]
+    Manifest,
+    /// Every node lists every tenant.
+    Tenant,
+    /// A node lists the registry shards it claims.
+    Shard,
+}
+
+impl JobPlacement {
+    fn parse(text: &str) -> Result<Self, String> {
+        match text {
+            "manifest" => Ok(Self::Manifest),
+            "tenant" => Ok(Self::Tenant),
+            "shard" => Ok(Self::Shard),
+            other => Err(format!(
+                "OSS_JOBS_PLACEMENT [{other}] is not manifest, tenant or shard"
+            )),
+        }
+    }
+}
+
 /// Reads each switch.
 pub(super) fn read(
     flag: &impl Fn(&str, &str) -> Result<bool, String>,
@@ -65,6 +94,11 @@ pub(super) fn read(
         job_workers: bounded("OSS_JOBS_WORKERS", "8", 1, 256)?,
         job_per_tenant: bounded("OSS_JOBS_PER_TENANT", "2", 1, 64)?,
         job_queue: bounded("OSS_JOBS_QUEUE", "64", 1, 100_000)?,
+        job_placement: JobPlacement::parse(&or(
+            "OSS_JOBS_PLACEMENT",
+            crate::jobs_setting::JOBS_PLACEMENT.default(),
+        ))?,
+        job_claimers: bounded("OSS_JOBS_CLAIMERS", "2", 1, 4)?,
         registry_revs: flag("OSS_REGISTRY_REVS", "false")?,
         registry_active_shards: flag("OSS_REGISTRY_ACTIVE_SHARDS", "true")?,
         ml: flag("OSS_ML", "true")?,

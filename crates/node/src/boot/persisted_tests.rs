@@ -188,3 +188,24 @@ fn a_lease_lifetime_under_three_seconds_is_refused_from_the_register() {
         "{named:?}"
     );
 }
+
+#[test]
+fn the_job_placement_and_claimers_come_from_the_register_and_default_to_the_manifest_and_two() {
+    use crate::boot::config::plugins::JobPlacement;
+    let none = held(&[]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &none)).expect("valid");
+    assert_eq!(c.plugins.job_placement, JobPlacement::Manifest);
+    assert_eq!(c.plugins.job_claimers, 2);
+    let set = held(&[
+        ("serverless.jobs.placement", "shard"),
+        ("serverless.jobs.claimers", "1"),
+    ]);
+    let pairs = [("OSS_JOBS_PLACEMENT", "tenant")];
+    let c = NodeConfig::from_lookup(over(env(&pairs), &set)).expect("valid");
+    assert_eq!(c.plugins.job_placement, JobPlacement::Shard);
+    assert_eq!(c.plugins.job_claimers, 1);
+    // A value the setting refuses takes the default.
+    let bad = held(&[("serverless.jobs.placement", "everywhere")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &bad)).expect("valid");
+    assert_eq!(c.plugins.job_placement, JobPlacement::Manifest);
+}

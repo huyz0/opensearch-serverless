@@ -56,6 +56,14 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             crate::plugins_native_setting::NATIVE_ENABLED.setting(),
         ),
         (
+            "OSS_JOBS_PLACEMENT",
+            crate::jobs_setting::JOBS_PLACEMENT.setting(),
+        ),
+        (
+            "OSS_JOBS_CLAIMERS",
+            crate::jobs_setting::JOBS_CLAIMERS.setting(),
+        ),
+        (
             "OSS_LEASE_TTL_MS",
             oss_cluster::early_revoke::LEASE_TTL.setting(),
         ),

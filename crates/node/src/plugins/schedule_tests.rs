@@ -340,3 +340,81 @@ fn shard_discovery_reads_only_the_shards_a_node_owns_and_every_shard_is_owned() 
     k.collect(25_000, &[]);
     assert_eq!(k.collect(31_000, &[]).len(), 60);
 }
+
+/// The cluster's placement overrides a kind's declared discovery, and fewer
+/// claimers list fewer shards without leaving one unread.
+#[test]
+fn the_cluster_policy_overrides_discovery_and_one_claimer_lists_each_shard_once() {
+    let r = rig();
+    for i in 0..60 {
+        r.sink
+            .put(&who("mon", &format!("tenant-{i}")), "monitor", "m", 10)
+            .expect("put");
+    }
+    let nodes: Vec<String> = (0..16).map(|i| format!("node-{i:03}")).collect();
+    let live: Vec<&str> = nodes.iter().map(String::as_str).collect();
+    let listed = |node: &str, discovery: Discovery, policy: (Option<bool>, usize)| -> usize {
+        let k = kind_on(&r, node, discovery).with_policy(policy.0, policy.1);
+        k.collect(25_000, &live);
+        k.collect(31_000, &live).len()
+    };
+    // `tenant` placement reads everything though the kind declared shards.
+    assert_eq!(listed("node-000", Discovery::Shard, (Some(false), 2)), 60);
+    // `shard` placement narrows a kind that declared tenants.
+    assert!(listed("node-000", Discovery::Tenant, (Some(true), 2)) < 60);
+    // `manifest` keeps what the kind declared.
+    assert_eq!(listed("node-000", Discovery::Tenant, (None, 2)), 60);
+    assert!(listed("node-000", Discovery::Shard, (None, 2)) < 60);
+    // One claimer: every tenant is listed exactly once across the fleet; two
+    // claimers list each twice.
+    let total = |claimers: usize| -> usize {
+        nodes
+            .iter()
+            .map(|n| listed(n, Discovery::Shard, (None, claimers)))
+            .sum()
+    };
+    assert_eq!(total(1), 60);
+    assert_eq!(total(2), 120);
+    // Out-of-range counts are clamped, never zero.
+    assert_eq!(total(0), 60);
+}
+
+/// A fleet of sixteen nodes in `shard` placement over one store: one slot of
+/// sixty jobs runs each job exactly once, with two claimers or one, and with
+/// one node gone from the fleet's view the second claimer still runs its jobs.
+#[test]
+fn a_fleet_in_shard_placement_runs_every_job_once_per_slot() {
+    let r = rig();
+    for i in 0..60 {
+        r.sink
+            .put(&who("mon", &format!("tenant-{i}")), "monitor", "m", 10)
+            .expect("put");
+    }
+    let nodes: Vec<String> = (0..16).map(|i| format!("node-{i:03}")).collect();
+    let run_slot = |claimers: usize, gone: Option<&str>, (first, second): (i64, i64)| -> usize {
+        let live: Vec<&str> = nodes
+            .iter()
+            .map(String::as_str)
+            .filter(|n| Some(*n) != gone)
+            .collect();
+        let kinds: Vec<PluginJobKind> = live
+            .iter()
+            .map(|n| kind_on(&r, n, Discovery::Shard).with_policy(None, claimers))
+            .collect();
+        for k in &kinds {
+            k.collect(first, &live);
+        }
+        let before = calls(&r).len();
+        for k in &kinds {
+            for due in k.collect(second, &live) {
+                k.execute(&due, second);
+            }
+        }
+        calls(&r).len() - before
+    };
+    assert_eq!(run_slot(2, None, (25_000, 31_000)), 60);
+    assert_eq!(run_slot(1, None, (35_000, 41_000)), 60);
+    // The fleet's view lost a node that still holds the claims it made: its
+    // shards are read by the other claimers, so the slot still runs.
+    assert_eq!(run_slot(2, Some("node-003"), (45_000, 51_000)), 60);
+}
