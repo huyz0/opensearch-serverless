@@ -25,4 +25,4 @@ Parity plan R7.6, node assembly: the HTTP route that takes a `_bulk` body, strea
 The writes stage in the node's one log as for any bulk; the route adds no request.
 
 - AC-6: an item without an id gets a time-based id made at the request's time, and `?require_alias=true` is passed to the bulk so an index that is not an alias is refused.
-- AC-7: the items a bulk answers are held in the request-body pool as each slice applies (ADR 0004): a bulk whose answers the pool cannot hold is refused with 429 `circuit_breaking_exception`, and the pool and the bulk budget are given back after it. No request is added.
+- AC-7: the items a bulk answers are held in the request-body pool as each slice applies (ADR 0004): a bulk whose first slice's answers the pool cannot hold is refused with 429 `circuit_breaking_exception`; one refused after a slice applied answers 200 with `errors: true`, the applied items, and a 429 `circuit_breaking_exception` item for each operation left in request order, so retrying the failed items writes nothing twice; the pool and the bulk budget are given back after either. No request is added.

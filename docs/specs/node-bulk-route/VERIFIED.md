@@ -6,4 +6,4 @@
 - AC-4: `a_bad_body_and_an_unknown_index_are_answered` in crates/node/tests/server/bulk_route.rs
 - AC-5: `a_body_of_several_slices_is_applied_whole` in crates/node/tests/server/bulk_route.rs
 - AC-6: `an_item_without_an_id_gets_a_time_based_one` and `require_alias_refuses_an_index_that_is_not_one` in crates/node/tests/server/bulk_route.rs
-- AC-7: `a_bulk_whose_answers_outgrow_the_body_pool_is_refused` in crates/node/tests/server/bulk_route.rs
+- AC-7: `a_bulk_whose_answers_outgrow_the_body_pool_is_refused` in crates/node/tests/server/bulk_route.rs; `a_body_that_cannot_hold_the_first_slice_ends_the_request`, `a_hold_refused_after_a_slice_applied_answers_it_and_fails_the_rest`, `a_hold_refused_for_a_slice_s_texts_fails_only_what_follows` and `a_hold_refused_for_the_last_slice_s_texts_answers_whole` in crates/writer/tests/it/bulk_items.rs

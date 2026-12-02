@@ -220,6 +220,12 @@ impl<'t, T: Target> Bulk<'t, T> {
         Ok(())
     }
 
+    /// Whether any item has been answered: once one has, its write may
+    /// already be applied, so refusing the whole request would hide it.
+    pub fn applied_any(&self) -> bool {
+        !self.items.is_empty()
+    }
+
     /// [`Bulk::items_bytes`] once `more` items are added: the list grown to
     /// hold them, as a `Vec` grows, before their texts exist.
     pub fn items_bytes_with(&self, more: usize) -> usize {

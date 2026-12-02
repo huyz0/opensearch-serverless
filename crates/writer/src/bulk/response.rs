@@ -155,7 +155,24 @@ fn status_of(outcome: Outcome) -> u16 {
 ///
 /// The writer's.
 pub fn write(out: &mut dyn Write, took: u64, items: &[Item]) -> io::Result<()> {
-    let errors = items.iter().any(Item::failed);
+    write_open(out, took, items, false)?;
+    out.write_all(b"]}")
+}
+
+/// Writes the response body for `items` up to the end of the item list,
+/// which the caller closes with `]}` after any items it adds;
+/// `more_failed` says those will include a failure.
+///
+/// # Errors
+///
+/// The writer's.
+pub fn write_open(
+    out: &mut dyn Write,
+    took: u64,
+    items: &[Item],
+    more_failed: bool,
+) -> io::Result<()> {
+    let errors = more_failed || items.iter().any(Item::failed);
     write!(out, "{{\"took\":{took},\"errors\":{errors},\"items\":[")?;
     for (i, item) in items.iter().enumerate() {
         if i > 0 {
@@ -163,7 +180,36 @@ pub fn write(out: &mut dyn Write, took: u64, items: &[Item]) -> io::Result<()> {
         }
         write_item(out, item)?;
     }
-    out.write_all(b"]}")
+    Ok(())
+}
+
+/// Writes, each after a comma, a failed item with `status` and `error` for
+/// each of `ops`: operations a bulk did not apply. An item without an id
+/// answers an empty one: none was given to it.
+pub(super) fn write_unapplied(
+    out: &mut dyn Write,
+    ops: &[super::Op],
+    status: u16,
+    error: &Exception,
+) -> io::Result<()> {
+    for op in ops {
+        let a = &op.action;
+        let action = if a.kind == super::Kind::Index && a.create {
+            "create"
+        } else {
+            a.kind.name()
+        };
+        out.write_all(b",{")?;
+        write_json_str(out, action)?;
+        out.write_all(b":{\"_index\":")?;
+        write_json_str(out, a.index.as_deref().unwrap_or_default())?;
+        out.write_all(b",\"_id\":")?;
+        write_json_str(out, a.id.as_deref().unwrap_or_default())?;
+        write!(out, ",\"status\":{status},\"error\":{{")?;
+        error.write_members(out, true)?;
+        out.write_all(b"}}}")?;
+    }
+    Ok(())
 }
 
 /// The HTTP status of the single-document answer for `item`.

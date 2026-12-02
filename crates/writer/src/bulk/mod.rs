@@ -26,7 +26,9 @@ pub use budget::{BulkBudget, Grant};
 pub use ids::IdGenerator;
 pub use ingest::{Ingest, IngestError};
 pub use reader::{BodyReader, Op};
-pub use response::{Item, ItemResult, doc_status, item_result, write as write_response, write_doc};
+pub use response::{
+    Item, ItemResult, doc_status, item_result, write as write_response, write_doc, write_open,
+};
 pub use run::{Bulk, IndexInfo};
 pub use target::{GroupJob, Owner, Planned, Target};
 pub use update::{Resolved, UpdateFailure, Updates};
@@ -99,7 +101,8 @@ pub fn stream<T: Target>(
     config: StreamConfig,
     bulk: &mut Bulk<'_, T>,
 ) -> Result<(), RestError> {
-    stream_charged(&mut Uncharged(body), buffer, defaults, budget, config, bulk)
+    // An uncharged body never refuses a hold, so nothing is left unapplied.
+    stream_charged(&mut Uncharged(body), buffer, defaults, budget, config, bulk).map(|_| ())
 }
 
 /// As [`stream`], and holds the bytes the items keep until the answer
@@ -108,17 +111,23 @@ pub fn stream<T: Target>(
 /// slice's item texts (indices, ids, failures) are the only part held after
 /// they are made.
 ///
+/// A refused hold before anything applied ends the request with the
+/// refusal, as a breaker refuses a request whole. One after a slice applied
+/// stops applying and returns the rest as [`Unapplied`]: the answer then
+/// lists what applied and fails each operation left, so a client retrying
+/// the failed items writes nothing twice.
+///
 /// # Errors
 ///
-/// As [`stream`], and the body's refusal to hold the items.
-pub fn stream_charged<T: Target>(
+/// As [`stream`], and the body's refusal to hold the first slice's items.
+pub fn stream_charged<'d, T: Target>(
     body: &mut dyn ChargedBody,
     buffer: &mut [u8],
-    defaults: &Defaults,
+    defaults: &'d Defaults,
     budget: &BulkBudget,
     config: StreamConfig,
     bulk: &mut Bulk<'_, T>,
-) -> Result<(), RestError> {
+) -> Result<Option<Unapplied<'d>>, RestError> {
     let mut reader = BodyReader::new(defaults);
     let mut grant = budget.acquire(config.slice_bytes, config.max_wait)?;
     // The bytes held for the items so far; each hold adds what is missing.
@@ -130,40 +139,143 @@ pub fn stream_charged<T: Target>(
         }
         Ok(())
     };
+    let mut ended = false;
     loop {
-        let n = match body.read(buffer) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => {
-                // ALLOC: error path; one message.
-                return Err(RestError::simple(
-                    400,
-                    format!("the bulk body could not be read: {e}"),
-                ));
+        if !ended {
+            let n = match body.read(buffer) {
+                Ok(0) => 0,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(unreadable(&e)),
+            };
+            if n == 0 {
+                reader.finish()?;
+                ended = true;
+            } else {
+                reader.feed(buffer.get(..n).unwrap_or_default())?;
             }
-        };
-        reader.feed(buffer.get(..n).unwrap_or_default())?;
-        if reader.held() >= grant.bytes() {
-            let ops = reader.take();
-            hold(body, bulk.items_bytes_with(ops.len()))?;
-            bulk.slice(&ops)?;
-            drop(ops);
-            hold(body, bulk.items_bytes())?;
-            // Back in line for the next slice, behind whoever waits.
-            drop(grant);
-            grant = budget.acquire(config.slice_bytes, config.max_wait)?;
         }
-    }
-    reader.finish()?;
-    let ops = reader.take();
-    if !ops.is_empty() {
-        hold(body, bulk.items_bytes_with(ops.len()))?;
+        if !ended && reader.held() < grant.bytes() {
+            continue;
+        }
+        let ops = reader.take();
+        if ops.is_empty() {
+            break;
+        }
+        if let Err(error) = hold(body, bulk.items_bytes_with(ops.len())) {
+            if !bulk.applied_any() {
+                return Err(error);
+            }
+            return Ok(Some(Unapplied {
+                reader,
+                pending: ops,
+                error,
+                ended,
+            }));
+        }
         bulk.slice(&ops)?;
-        hold(body, bulk.items_bytes())?;
+        drop(ops);
+        if let Err(error) = hold(body, bulk.items_bytes()) {
+            if ended {
+                // Every operation applied: the answer is whole, and its
+                // texts are freed once written.
+                break;
+            }
+            return Ok(Some(Unapplied {
+                reader,
+                // ALLOC: none; an empty list.
+                pending: Vec::new(),
+                error,
+                ended,
+            }));
+        }
+        if ended {
+            break;
+        }
+        // Back in line for the next slice, behind whoever waits.
+        drop(grant);
+        grant = budget.acquire(config.slice_bytes, config.max_wait)?;
     }
     drop(grant);
-    Ok(())
+    Ok(None)
+}
+
+fn unreadable(e: &std::io::Error) -> RestError {
+    // ALLOC: error path; one message.
+    RestError::simple(400, format!("the bulk body could not be read: {e}"))
+}
+
+/// The operations a charged bulk did not apply once its body refused to
+/// hold more items: those of the slice in hand and the rest of the body.
+pub struct Unapplied<'d> {
+    reader: BodyReader<'d>,
+    pending: Vec<Op>,
+    error: RestError,
+    ended: bool,
+}
+
+impl Unapplied<'_> {
+    /// The refusal each operation left fails with.
+    pub fn error(&self) -> &RestError {
+        &self.error
+    }
+
+    /// Writes a failed item, carrying the refusal, for each operation not
+    /// applied, reading the rest of `body` a slice at a time; each item
+    /// starts with a comma, to follow the applied ones. Nothing is held per
+    /// item beyond the slice in hand.
+    ///
+    /// # Errors
+    ///
+    /// The rest of the body refused as the Java refuses it, a slice that
+    /// waited past its time for the budget, or the body's or `out`'s
+    /// failure. The answer has started, so the caller can only end it.
+    pub fn write_rest(
+        mut self,
+        body: &mut dyn Read,
+        buffer: &mut [u8],
+        budget: &BulkBudget,
+        config: StreamConfig,
+        out: &mut dyn std::io::Write,
+    ) -> Result<(), RestError> {
+        let status = self.error.status();
+        let error = self.error.as_exception().cloned().unwrap_or_else(|| {
+            oss_rest::Exception::new(
+                "circuit_breaking_exception",
+                "the request could not be held",
+            )
+        });
+        // ALLOC: error path; one message.
+        let written = |e: std::io::Error| RestError::simple(500, e.to_string());
+        let pending = std::mem::take(&mut self.pending);
+        response::write_unapplied(out, &pending, status, &error).map_err(written)?;
+        drop(pending);
+        if self.ended {
+            return Ok(());
+        }
+        let mut grant = budget.acquire(config.slice_bytes, config.max_wait)?;
+        loop {
+            let n = match body.read(buffer) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(unreadable(&e)),
+            };
+            self.reader.feed(buffer.get(..n).unwrap_or_default())?;
+            if self.reader.held() >= grant.bytes() {
+                let ops = self.reader.take();
+                response::write_unapplied(out, &ops, status, &error).map_err(written)?;
+                drop(ops);
+                drop(grant);
+                grant = budget.acquire(config.slice_bytes, config.max_wait)?;
+            }
+        }
+        self.reader.finish()?;
+        let ops = self.reader.take();
+        response::write_unapplied(out, &ops, status, &error).map_err(written)?;
+        drop(grant);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
