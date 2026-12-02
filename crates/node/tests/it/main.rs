@@ -64,6 +64,7 @@ mod search_stored_fields;
 mod search_template;
 mod search_template_stored;
 mod search_url_params;
+mod search_wrapper_terms_set;
 mod shards;
 #[cfg(feature = "writer")]
 mod sql_budgets;

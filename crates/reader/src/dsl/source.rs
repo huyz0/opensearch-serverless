@@ -149,26 +149,6 @@ pub struct SearchSource {
 }
 
 impl SearchSource {
-    /// Sets the instant `now` means in the request's date math, and reads
-    /// each aggregation's date math bounds at it, so every shard reads the
-    /// same instant.
-    pub fn set_now(&mut self, now: i64) {
-        self.now_millis = Some(now);
-        resolve_now(&mut self.aggs, now);
-    }
-}
-
-/// Reads the date math bounds of `aggs` and their sub-aggregations at `now`.
-fn resolve_now(aggs: &mut [MetricAgg], now: i64) {
-    for agg in aggs {
-        if let Some(range) = agg.range.as_deref_mut() {
-            range.resolve_now(now);
-        }
-        resolve_now(&mut agg.subs, now);
-    }
-}
-
-impl SearchSource {
     /// This source, or the refusal a body gets where no search pipeline runs
     /// (a by-query search, a rendered template).
     ///
@@ -302,13 +282,26 @@ impl SearchSource {
     }
 
     /// `SearchSourceBuilder.parseXContent(parser, true)` over a recorded
-    /// body; an empty body is the default source.
+    /// body; an empty body is the default source. A `wrapper` query is
+    /// refused: its source would be recorded uncharged.
     pub fn parse(rec: &Recorder) -> Result<Self, DslError> {
+        Self::parse_from(rec, rec.parser())
+    }
+
+    /// [`SearchSource::parse`], charging `reserve` for what a `wrapper`
+    /// query's held source takes while it is parsed.
+    pub fn parse_reserving<'r>(
+        rec: &'r Recorder,
+        reserve: &'r std::cell::RefCell<dyn crate::dsl::tokens::Reserve + 'r>,
+    ) -> Result<Self, DslError> {
+        Self::parse_from(rec, rec.parser_reserving(reserve))
+    }
+
+    fn parse_from<'r>(rec: &'r Recorder, mut p: Parser<'r>) -> Result<Self, DslError> {
         let mut source = SearchSource::default();
         if rec.is_empty() {
             return Ok(source);
         }
-        let mut p = rec.parser();
         let token = p.next_token();
         if token != Some(Kind::StartObject) {
             return Err(DslError::parsing(
@@ -492,6 +485,9 @@ pub fn tokenizer() -> Tokenizer {
         ..Limits::default()
     })
 }
+
+#[path = "source_now.rs"]
+mod now;
 
 #[cfg(test)]
 #[path = "source_tests.rs"]
