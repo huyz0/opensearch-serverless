@@ -431,6 +431,11 @@ fn a_hung_directory_does_not_take_the_slots_of_stored_users() {
         }
         // A fifth directory login is refused at once, and a stored user still gets in.
         assert_eq!(admit("fifth", "pw").err(), Some(Refusal::Throttled));
+        assert_eq!(
+            r.dir.connections.load(Ordering::SeqCst),
+            4,
+            "refused before connecting"
+        );
         assert!(admit("admin", "Adm1n!Password").is_ok());
     });
 }
