@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use oss_blob::SwapOutcome;
 use oss_blob::register::ABSENT_GENERATION;
-use oss_format::{MAX_LEASE_BYTES, NodeLease, decode_digest, encode_digest, java_order};
+use oss_format::{MAX_LEASE_BYTES, NodeLease, decode_digest, encode_digest, java_order, lease_key};
 
 use super::membership::{Membership, index_bytes};
 use super::{DEAD_LEASE_PRUNE_TTLS, LeaseConfig, MembershipDelta, lock, same_member};
@@ -133,6 +133,19 @@ impl Membership {
     /// [`ClusterError::Blob`] when the index cannot be read;
     /// [`ClusterError::Format`] for an index that does not parse.
     pub fn refresh(&self) -> Result<Refreshed, ClusterError> {
+        self.refresh_naming(&[])
+    }
+
+    /// [`Membership::refresh`], and also the leases of `named` that the
+    /// index does not list yet, one read each: a joiner a provider names is
+    /// seen before the index does. A name that is not a node id is dropped
+    /// unread, and a named lease that is missing is neither pruned nor
+    /// marked. At most `max_members` leases are read in all.
+    ///
+    /// # Errors
+    ///
+    /// As [`Membership::refresh`].
+    pub fn refresh_naming(&self, named: &[String]) -> Result<Refreshed, ClusterError> {
         let mut view = lock(&self.view);
         let view = &mut *view;
         let now = self.clock.now_millis();
@@ -149,13 +162,22 @@ impl Membership {
         if !writing_digest {
             self.merge_digest(view, &ids, now);
         }
+        let listed = ids.len();
+        let mut ids = ids;
+        for id in named {
+            if ids.len() < self.config.max_members && !ids.contains(id) && lease_key("", id).is_ok()
+            {
+                // ALLOC: one id a named lease, at most max_members.
+                ids.push(id.clone());
+            }
+        }
         // ALLOC: one lease a live member, at most max_members.
         let mut live: Vec<NodeLease> = Vec::new();
         // ALLOC: one entry a lease pruned, at most max_members.
         let mut prunable: Vec<(String, u64)> = Vec::new();
         // ALLOC: the dead members that name epochs, at most max_members.
         let mut dead: Vec<NodeLease> = Vec::new();
-        for id in &ids {
+        for (at, id) in ids.iter().enumerate() {
             if !writing_digest
                 && let Some(known) = view.last_read.get(id)
                 && !self.run_down(known, now)
@@ -163,7 +185,7 @@ impl Membership {
                 live.push(known.clone());
                 continue;
             }
-            match self.read_member(view, id, now, index.is_some()) {
+            match self.read_member(view, id, now, index.is_some() && at < listed) {
                 Ok(Member::Live(lease)) => {
                     let lease = *lease;
                     // ALLOC: one entry a member, at most max_members.

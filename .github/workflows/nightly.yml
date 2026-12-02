@@ -48,7 +48,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         if: matrix.job == 'coverage' || matrix.job == 'mutants' || matrix.job == 'fuzz'
         with:
-          tool: ${{ matrix.job == 'coverage' && 'cargo-llvm-cov' || matrix.job == 'mutants' && 'cargo-mutants' || 'cargo-fuzz' }}
+          tool: ${{ matrix.job == 'coverage' && 'cargo-llvm-cov,cargo-nextest' || matrix.job == 'mutants' && 'cargo-mutants' || 'cargo-fuzz' }}
       - name: run
         env:
           JOB: ${{ matrix.job }}

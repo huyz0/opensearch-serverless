@@ -19,6 +19,7 @@ mod limits;
 mod loops;
 mod node_impl;
 mod pack_collect;
+mod provider;
 mod renew;
 mod retire;
 mod search_shard;
@@ -89,6 +90,7 @@ pub struct Node {
     ad_loop: Option<Renewal>,
     alerting_loop: Option<Renewal>,
     ism_loop: Option<Renewal>,
+    provider_loop: Option<Renewal>,
     following: Option<follow::Following>,
     membership: Arc<Membership>,
     node_id: String,
@@ -128,7 +130,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .map_err(cluster)?,
     );
     let ephemeral = format!("{:x}-{:x}", clock.now_millis(), std::process::id());
-
     // The epochs an earlier process of this node left, read from its own
     // lease register whether or not it is still listed or has expired: this
     // process writes above them and names them in every lease, so a
@@ -194,7 +195,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .clone()
         .unwrap_or_else(|| transport_server.address().to_string());
     let lease = support::own_lease(config, &ephemeral, &advertise, &inherited);
-
     let oracle = Arc::new(LivenessOracle::new(Arc::clone(&membership)));
     let descriptors = Arc::new(
         DescriptorStore::new(Arc::clone(&store), &config.base, DeleteMode::Tombstone)
@@ -489,6 +489,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         ad_loop,
         alerting_loop,
         ism_loop,
+        provider_loop: provider::start(&membership, config, &advertise)?,
         pack_collect: collect_packs(&node_config, config, &store, &membership, &clock, &budget),
         following,
         membership,

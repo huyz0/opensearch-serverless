@@ -42,6 +42,7 @@ impl Drop for Node {
         drop(self.ad_loop.take());
         drop(self.alerting_loop.take());
         drop(self.ism_loop.take());
+        drop(self.provider_loop.take());
         drop(self.following.take());
         drop(self.running.take());
         drop(self.transport.take());

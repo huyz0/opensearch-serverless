@@ -14,6 +14,7 @@ mod early_bounds;
 mod head_registers;
 mod heads;
 mod java;
+mod provider;
 mod refresh;
 mod renew;
 mod revoke;
