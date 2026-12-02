@@ -15,7 +15,8 @@ use oss_blob::{Emulator, PooledStore, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
 use oss_testkit::index::{Spec, blobs};
 
-use super::auto_date::{AutoDateResult, AutoDateSpec, reduce_results};
+use super::BUCKET_LIMIT;
+use super::auto_date::{AutoDateResult, AutoDateSpec, add_empty, reduce_results};
 use super::auto_date_render::write_auto_date;
 use crate::aggs::partial::{Format, Value};
 use crate::date_pattern::DatePattern;
@@ -283,4 +284,22 @@ fn a_sub_aggregation_is_refused() {
         "{}",
         failure.reason
     );
+}
+
+#[test]
+fn empty_buckets_stop_one_past_the_bucket_limit() {
+    // 70,001 seconds apart at a target whose capacity holds them all at the
+    // second rounding, so the gap is longer than the limit: the gap stops once
+    // the list passes the limit, then the last bucket is added.
+    let first = T0;
+    let last = T0 + 70_000 * 1_000;
+    let (out, fit) = add_empty(&spec(None, 10_000), vec![(first, 1), (last, 2)], 0);
+    assert_eq!(fit, 0);
+    assert_eq!(out.len(), BUCKET_LIMIT + 2);
+    assert_eq!(out.first(), Some(&(first, 1)));
+    assert_eq!(
+        out.get(BUCKET_LIMIT),
+        Some(&(first + BUCKET_LIMIT as i64 * 1_000, 0))
+    );
+    assert_eq!(out.last(), Some(&(last, 2)));
 }

@@ -118,3 +118,15 @@ fn a_sort_value_that_is_not_finite_is_a_string() {
         r#","sort":["Infinity",1.5,"-Infinity","NaN",3]"#
     );
 }
+
+#[test]
+fn matched_queries_are_a_list_or_a_map_of_scores() {
+    let matched = [("a".to_owned(), 1.5f32), ("b".to_owned(), f32::INFINITY)];
+    let text = |scores| {
+        let mut out = Vec::new();
+        super::values::write_matched(&mut out, &matched, scores).expect("writes");
+        String::from_utf8(out).expect("utf8")
+    };
+    assert_eq!(text(false), r#","matched_queries":["a","b"]"#);
+    assert_eq!(text(true), r#","matched_queries":{"a":1.5,"b":"Infinity"}"#);
+}
