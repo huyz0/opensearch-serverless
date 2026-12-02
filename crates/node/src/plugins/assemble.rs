@@ -127,6 +127,7 @@ pub fn install(
         &policy, linked, &builtin, &reserved, backend,
     ));
     let router = mount(router, &registry, now).map_err(InstallError::Route)?;
+    bus.set_registry(Arc::clone(&registry));
     let events = Arc::new(Dispatcher::start(&registry, now));
     bus.set(Arc::clone(&events) as Arc<dyn crate::lifecycle_bus::Events>);
     bus.publish("node.started", "", "", now());

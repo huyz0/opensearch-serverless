@@ -113,6 +113,13 @@ pub struct CommitterConfig {
     pub max_bytes: u64,
     /// The most records in one window; at least 1.
     pub max_records: u64,
+    /// The longest a window may stay open to hold the log to
+    /// `put_interval`; never below `window`.
+    pub max_window: Duration,
+    /// The least time between the starts of two log PUTs a window may be
+    /// lengthened to (up to `max_window`); zero keeps every window at
+    /// `window`. A node writing lightly never reaches it.
+    pub put_interval: Duration,
 }
 
 impl Default for CommitterConfig {
@@ -121,6 +128,8 @@ impl Default for CommitterConfig {
             window: Duration::from_millis(250),
             max_bytes: 8 * 1024 * 1024,
             max_records: 50_000,
+            max_window: Duration::from_millis(250),
+            put_interval: Duration::ZERO,
         }
     }
 }

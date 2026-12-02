@@ -55,7 +55,7 @@ fn bulk_writes_through_a_node() {
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
         "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
-        "OSS_LOG_WINDOW_MILLIS" => std::env::var(key).ok(),
+        "OSS_LOG_WINDOW_MILLIS" | "OSS_LOG_MAX_PUTS_PER_SECOND" => std::env::var(key).ok(),
         _ => None,
     };
     let node = start(&NodeConfig::from_lookup(lookup).expect("valid")).expect("starts");

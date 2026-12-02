@@ -126,7 +126,7 @@ mod tests {
                 oss_blob::settings::SETTINGS.len()
                     + plugins
                     + 10 * usize::from(reader)
-                    + if writer { 51 + usize::from(reader) } else { 0 }
+                    + if writer { 52 + usize::from(reader) } else { 0 }
                     + usize::from(reader && writer)
                     + 2 * usize::from(writer && cfg!(feature = "coordinator"))
                     + usize::from(cfg!(feature = "extensions"))
