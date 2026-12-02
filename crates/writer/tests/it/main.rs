@@ -13,6 +13,7 @@ mod bulk_default_pipelines;
 mod bulk_doc;
 mod bulk_fixtures;
 mod bulk_forward;
+mod bulk_indexes;
 mod bulk_ingest;
 mod bulk_items;
 mod bulk_parse;
