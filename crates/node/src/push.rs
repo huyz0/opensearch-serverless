@@ -39,15 +39,19 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 // this one is kept, under the set's lock so no open can end
                 // or start between the look and the keep. The open under way
                 // is not kept if this is newer than what it read. Answered
-                // as open while one is under way: the writer remembers this
-                // reader, and its next push corrects that if the open fails.
+                // as open while one is under way or a commit waits: the
+                // writer remembers this reader, and once the wait lapses
+                // with no search, its next push answers not open.
                 let opening = set.is_opening(&key);
                 let shard_key = ShardKey::new(index, shard);
                 let mut pushed = lock_pushed(&self.pushed);
-                if opening || pushed.holds(&shard_key, self.now_millis()) {
+                let waits = pushed.holds(&shard_key, self.now_millis());
+                if opening || waits {
                     let _ = pushed.push(&shard_key, uuid, commit, self.now_millis());
                 }
-                return opening;
+                // A waiting commit is what the next search opens on: the
+                // shard is still open here, between a push and that search.
+                return opening || waits;
             }
             open
         };

@@ -657,3 +657,9 @@ src/writer/split/forward.rs	port	serverless/shell/src/main/java/org/opensearch/s
 src/writer/split/context.rs	new		the store, descriptors (recording changes in their stripe) and forward window a split needs that the writer role does not hold; the Java's mover is built with them
 src/split_route.rs	new		POST /_serverless/split/{index}/{unit} asks the node to split a unit it writes; the Java shell starts a split from its size trigger only
 src/writer/split/trigger.rs	new		splits a unit of an adaptive index whose published bytes pass the size its index or the cluster names, while splits are on, one at a time a node, from the manifest a publish just wrote; the Java shell has the mover but no trigger
+src/held_announce.rs	new		the shell learns which readers have a shard open only from push answers, lost when the writer changes; a reader here names its open shards to the new writer
+src/held_announce/tests.rs	new		the held-shards announcer's unit tests
+src/held_handler.rs	new		the writer side of the held-shards exchange: keeps the reader for each named shard and answers its newest commit from memory
+src/held_handler/tests.rs	new		the held-shards handler's unit tests
+src/push_open.rs	new		the writer's open readers, changed under one lock and bounded by a lookup; the shell keeps them in CommitPush's map
+src/push_open/tests.rs	new		the open readers' unit tests

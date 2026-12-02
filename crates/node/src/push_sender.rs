@@ -11,7 +11,7 @@
 //! A push a reader does not answer is sent again (`push_retry`): an open
 //! reader learns of a commit only from a push.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -19,10 +19,9 @@ use std::time::Instant;
 use oss_transport::actions::push::PushRequest;
 use oss_transport::stream::TaskId;
 
+pub use crate::push_open::MAX_SHARDS;
+use crate::push_open::OpenReaders;
 use crate::push_retry::{OwedKey, Owing};
-
-/// How many shards' open readers are remembered.
-pub const MAX_SHARDS: usize = 4096;
 
 /// The most sends in flight at once, each on its own thread.
 pub const MAX_PARALLEL: usize = 16;
@@ -61,6 +60,33 @@ pub trait PushTargets: Sync {
     }
 }
 
+/// Where a writer keeps the readers that told it they have a shard open.
+pub trait HoldsReaders: Send + Sync {
+    /// Counts `reader` as having shard `shard` of `index` open, so the
+    /// shard's next commits are pushed to it.
+    fn holds(&self, index: &str, shard: u32, reader: &str);
+
+    /// As [`HoldsReaders::holds`] for a reader reminding the writer of what
+    /// it told before: the shard does not count as used any later, so the
+    /// reminders of cold shards do not push out the shards being pushed.
+    fn reminds(&self, index: &str, shard: u32, reader: &str) {
+        self.holds(index, shard, reader);
+    }
+}
+
+impl<T: PushTargets + Send, L: PushLink + Send> HoldsReaders for PushSender<T, L> {
+    fn holds(&self, index: &str, shard: u32, reader: &str) {
+        self.note(index, shard, reader, true);
+    }
+
+    fn reminds(&self, index: &str, shard: u32, reader: &str) {
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remind(index, shard, reader);
+    }
+}
+
 /// How a push reaches one reader.
 pub trait PushLink: Sync {
     /// Sends `request` to `target` and gives whether it has the shard open.
@@ -90,22 +116,17 @@ pub struct Published<'a> {
     pub other_builds_only: bool,
 }
 
-/// A shard's open readers, with the tick it was last pushed at.
-type Remembered = (u64, BTreeSet<String>);
-
 /// Sends published commits to readers.
 pub struct PushSender<T, L> {
     targets: T,
     link: L,
     enabled: bool,
-    /// Each shard's open readers, with when they were last pushed to.
-    open: Mutex<BTreeMap<(String, u32), Remembered>>,
-    used: AtomicU64,
+    /// Each shard's open readers.
+    open: Mutex<OpenReaders>,
     owing: Mutex<Owing>,
     sent: AtomicU64,
     failed: AtomicU64,
     resent: AtomicU64,
-    evicted: AtomicU64,
 }
 
 impl<T: PushTargets, L: PushLink> PushSender<T, L> {
@@ -116,13 +137,11 @@ impl<T: PushTargets, L: PushLink> PushSender<T, L> {
             link,
             enabled,
             // ALLOC: empty; at most MAX_SHARDS shards, a few readers each.
-            open: Mutex::new(BTreeMap::new()),
-            used: AtomicU64::new(0),
+            open: Mutex::default(),
             owing: Mutex::new(Owing::default()),
             sent: AtomicU64::new(0),
             failed: AtomicU64::new(0),
             resent: AtomicU64::new(0),
-            evicted: AtomicU64::new(0),
         }
     }
 
@@ -234,16 +253,13 @@ impl<T: PushTargets, L: PushLink> PushSender<T, L> {
         answers
     }
 
-    /// Records whether a reader has a shard open, as it answered a push.
+    /// Records whether a reader has a shard open, as it answered a push or
+    /// told it held the shard.
     fn note(&self, index: &str, shard: u32, reader: &str, open: bool) {
-        let mut readers: BTreeSet<String> = self.open_readers(index, shard).into_iter().collect();
-        if open {
-            // ALLOC: one name a reader that has the shard open.
-            readers.insert(reader.to_owned());
-        } else {
-            readers.remove(reader);
-        }
-        self.remember(index, shard, readers);
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .note(index, shard, reader, open);
     }
 
     /// When the next probe of a silent reader is due.
@@ -350,45 +366,19 @@ impl<T: PushTargets, L: PushLink> PushSender<T, L> {
 
     /// Counts `reader` as having no shard open: it answered no probe.
     fn forget(&self, reader: &str) {
-        let mut map = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        map.retain(|_, (_, readers)| {
-            readers.remove(reader);
-            !readers.is_empty()
-        });
-    }
-
-    /// Keeps `open` as the readers of the shard that have it open. Past
-    /// [`MAX_SHARDS`] the shard pushed to longest ago is forgotten.
-    fn remember(&self, index: &str, shard: u32, open: BTreeSet<String>) {
-        let mut map = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        // ALLOC: one key a shard, at most MAX_SHARDS.
-        let key = (index.to_owned(), shard);
-        if open.is_empty() {
-            map.remove(&key);
-            return;
-        }
-        if map.len() >= MAX_SHARDS && !map.contains_key(&key) {
-            let oldest = map
-                .iter()
-                .min_by_key(|(_, (used, _))| *used)
-                .map(|(k, _)| k.clone());
-            if let Some(oldest) = oldest {
-                map.remove(&oldest);
-                self.evicted.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        let used = self.used.fetch_add(1, Ordering::Relaxed);
-        map.insert(key, (used, open));
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .forget(reader);
     }
 
     /// The readers that answered, at the last push of the shard, that they
     /// have it open.
     pub fn open_readers(&self, index: &str, shard: u32) -> Vec<String> {
-        let map = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        // ALLOC: one name a reader, a hot shard's few.
-        map.get(&(index.to_owned(), shard))
-            .map(|(_, open)| open.iter().cloned().collect())
-            .unwrap_or_default()
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .readers(index, shard)
     }
 
     /// How many shards have a remembered open reader.
@@ -425,7 +415,10 @@ impl<T: PushTargets, L: PushLink> PushSender<T, L> {
 
     /// Shards whose open readers were forgotten past [`MAX_SHARDS`].
     pub fn evicted(&self) -> u64 {
-        self.evicted.load(Ordering::Relaxed)
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .evicted()
     }
 
     /// Unanswered pushes given up on.

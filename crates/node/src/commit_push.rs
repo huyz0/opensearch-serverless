@@ -11,7 +11,7 @@ use std::time::Instant;
 use oss_blob::BlobStore;
 use oss_types::settings::{BoolSetting, Scope, Setting};
 
-use crate::push_sender::{Published, PushLink, PushSender, PushTargets};
+use crate::push_sender::{HoldsReaders, Published, PushLink, PushSender, PushTargets};
 use crate::search::SearchService;
 use crate::writer::CommitSink;
 
@@ -66,6 +66,7 @@ pub struct CommitPush {
     queue: Mutex<Option<SyncSender<Job>>>,
     worker: Mutex<Option<JoinHandle<()>>>,
     dropped: AtomicU64,
+    readers: Arc<dyn HoldsReaders>,
 }
 
 impl CommitPush {
@@ -85,15 +86,18 @@ impl CommitPush {
         L: PushLink + Send + 'static,
     {
         let (tx, rx) = sync_channel::<Job>(QUEUE);
+        let sender = Arc::new(sender);
+        let working = Arc::clone(&sender);
         let worker = std::thread::Builder::new()
             .name("commit-push".to_owned())
-            .spawn(move || Self::work(&sender, &rx))?;
+            .spawn(move || Self::work(&working, &rx))?;
         Ok(Arc::new(Self {
             local,
             remote,
             queue: Mutex::new(Some(tx)),
             worker: Mutex::new(Some(worker)),
             dropped: AtomicU64::new(0),
+            readers: sender,
         }))
     }
 
@@ -127,6 +131,11 @@ impl CommitPush {
             // A steady queue never times out: resends fall due between jobs too.
             sender.retry_due(Instant::now());
         }
+    }
+
+    /// Where readers that tell this writer they have a shard open are kept.
+    pub fn readers(&self) -> Arc<dyn HoldsReaders> {
+        Arc::clone(&self.readers)
     }
 
     /// How many commits were dropped because the queue was full.
