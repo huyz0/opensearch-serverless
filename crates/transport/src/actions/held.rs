@@ -33,6 +33,9 @@ pub struct HeldRequest {
     pub from: String,
     /// The shards, each with its index's uuid.
     pub shards: Vec<ShardRef>,
+    /// Whether the answer carries commits: a reader that only reminds the
+    /// writer of what it already told asks for none.
+    pub commits: bool,
 }
 
 impl HeldRequest {
@@ -47,7 +50,7 @@ impl HeldRequest {
         for shard in &self.shards {
             shard.write(out)?;
         }
-        Ok(())
+        out.bool(self.commits)
     }
 
     /// Reads a request.
@@ -67,12 +70,18 @@ impl HeldRequest {
         for _ in 0..count {
             shards.push(ShardRef::read(input, WHAT)?);
         }
-        Ok(Self { from, shards })
+        let commits = input.bool(WHAT)?;
+        Ok(Self {
+            from,
+            shards,
+            commits,
+        })
     }
 }
 
 /// The writer's answer: for each shard of the request, in order, the commit
-/// it last published when it holds the shard and the answer has room.
+/// it last published when it holds the shard, the request asks for commits
+/// and the answer has room.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HeldResponse {
     /// One entry a shard of the request.

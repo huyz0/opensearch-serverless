@@ -46,8 +46,8 @@ pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots
 
 /// Starts the commit push: this node's writer tells its own reader of each
 /// commit it publishes, and the readers of the shard through the transport.
-/// The reader answers pushes and tells each shard's new writer that it has
-/// the shard open, on the thread returned.
+/// The reader answers pushes and, with the push on, tells each shard's new
+/// writer that it has the shard open, on the thread returned.
 pub(super) fn wire_commit_push(
     assembled: &crate::assemble::Assembled,
     slots: &Slots,
@@ -58,7 +58,7 @@ pub(super) fn wire_commit_push(
     membership: &Arc<Membership>,
     config: &NodeConfig,
     departed: &Arc<crate::departed::Departed>,
-) -> Result<Renewal, BootError> {
+) -> Result<Option<Renewal>, BootError> {
     let push = crate::push::PushHandler::new(Arc::clone(&assembled.search));
     slots.push.set(Arc::new(push)).ok();
     use crate::push_link::{PlacementTargets, TransportPushLink};
@@ -92,8 +92,13 @@ pub(super) fn wire_commit_push(
         &config.node_id,
     )
     .with_departed(Arc::clone(departed));
+    if !config.commit_push {
+        // With nothing pushed to other nodes, telling a writer is moot.
+        return Ok(None);
+    }
     Renewal::spawn_named("held-readers", ANNOUNCE_EVERY, move || {
-        announcer.pass();
+        announcer.pass(std::time::Instant::now());
     })
+    .map(Some)
     .map_err(|e| BootError::Cluster(format!("held-readers thread: {e}")))
 }

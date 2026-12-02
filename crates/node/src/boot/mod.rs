@@ -409,7 +409,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         &hints.schedules,
     );
     loops.extend(probe);
-    loops.push(held_readers);
+    loops.extend(held_readers);
     let events = assembled.events.clone();
     let running = assembled
         .start(listener, config.rest_config(), &budget)

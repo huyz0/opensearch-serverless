@@ -45,6 +45,7 @@ fn a_held_request_and_its_answer_round_trip() {
     let request = HeldRequest {
         from: "reader-3".into(),
         shards: vec![shard(0), shard(7)],
+        commits: true,
     };
     let bytes = encode(|out| request.write(out));
     assert_eq!(read_whole(&bytes, HeldRequest::read), request);
@@ -62,6 +63,7 @@ fn more_shards_than_the_bound_are_refused_both_ways() {
         shards: (0..=i32::try_from(MAX_HELD_SHARDS).unwrap())
             .map(shard)
             .collect(),
+        commits: false,
     };
     let bytes = encode(|out| request.write(out));
     assert!(HeldRequest::read(&mut Input::new(&bytes)).is_err());

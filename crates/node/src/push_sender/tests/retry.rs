@@ -236,7 +236,7 @@ fn a_reader_silent_past_its_attempts_but_still_leased_hears_the_commit_when_back
         true,
     );
     // r1 has the shard open, then goes quiet for a minute and more.
-    sender.remember("logs", 0, ["r1".to_owned()].into());
+    sender.holds("logs", 0, "r1");
     sender.link.set("r1", None);
     let start = Instant::now();
     sender.published_at(with_commit(0, b"missed"), Some(start));
@@ -293,7 +293,7 @@ fn a_reader_that_fails_while_catching_up_is_owed_the_rest_without_sending_it() {
     let start = Instant::now();
     let shards = u32::try_from(MAX_PARALLEL * 4).expect("small");
     for shard in 0..shards {
-        sender.remember("logs", shard, ["r1".to_owned()].into());
+        sender.holds("logs", shard, "r1");
         sender.published_at(with_commit(shard, b"c"), Some(start));
     }
     assert_eq!(
@@ -330,7 +330,7 @@ fn a_round_catches_up_at_most_its_bound_and_the_next_probe_sends_the_rest() {
     let start = Instant::now();
     let shards = u32::try_from(MAX_CATCH_UP * 2 + 1).expect("small");
     for shard in 0..shards {
-        sender.remember("logs", shard, ["r1".to_owned()].into());
+        sender.holds("logs", shard, "r1");
         sender.published_at(with_commit(shard, b"c"), Some(start));
     }
     sender.link.answers.store(usize::MAX, Ordering::SeqCst);

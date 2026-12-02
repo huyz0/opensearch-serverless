@@ -1,7 +1,8 @@
 //! What a writer does when a reader names the shards it has open
 //! (`internal:serverless/commit/held`): counts the reader as having each one
-//! open, so the shard's next commits are pushed to it, and answers the commit
-//! each held shard last published, from memory.
+//! open, so the shard's next commits are pushed to it, and, unless the reader
+//! asks for none, answers the commit each held shard last published, from
+//! memory.
 //!
 //! A shard this node does not hold yet is counted all the same: the reader
 //! names the node placement routes the shard's writes to, which takes the
@@ -70,9 +71,10 @@ impl HeldHandler {
             if request.from != self.self_id {
                 self.readers.holds(&shard.index_name, number, &request.from);
             }
-            let commit = self
+            let commit = request
                 .commits
-                .newest(&shard.index_uuid, number)
+                .then(|| self.commits.newest(&shard.index_uuid, number))
+                .flatten()
                 .filter(|c| c.len() <= room);
             if let Some(c) = &commit {
                 room = room.saturating_sub(c.len());

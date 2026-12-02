@@ -54,6 +54,7 @@ fn each_named_shard_keeps_its_reader_and_a_held_one_answers_its_newest_commit() 
     let answer = handler.answer(&HeldRequest {
         from: "reader-2".into(),
         shards: vec![shard(0), shard(1)],
+        commits: true,
     });
     assert_eq!(answer.commits, [Some(b"c0".to_vec()), None]);
     assert_eq!(
@@ -74,6 +75,7 @@ fn the_answer_carries_commits_up_to_its_bound_and_empty_entries_past_it() {
     let answer = handler.answer(&HeldRequest {
         from: "reader-2".into(),
         shards: vec![shard(0), shard(1), shard(2), shard(-1)],
+        commits: true,
     });
     let sizes: Vec<Option<usize>> = answer
         .commits
@@ -95,6 +97,20 @@ fn this_nodes_own_reader_is_not_kept() {
     handler.answer(&HeldRequest {
         from: "writer-1".into(),
         shards: vec![shard(0)],
+        commits: true,
     });
     assert!(kept.0.lock().expect("lock").is_empty());
+}
+
+#[test]
+fn a_reminder_keeps_its_reader_and_carries_no_commit() {
+    let kept = Arc::new(Kept::default());
+    let handler = handler(&[(0, b"c0")], &kept);
+    let answer = handler.answer(&HeldRequest {
+        from: "reader-2".into(),
+        shards: vec![shard(0)],
+        commits: false,
+    });
+    assert_eq!(answer.commits, [None]);
+    assert_eq!(kept.0.lock().expect("lock").len(), 1);
 }

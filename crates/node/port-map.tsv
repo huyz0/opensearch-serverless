@@ -661,3 +661,5 @@ src/held_announce.rs	new		the shell learns which readers have a shard open only 
 src/held_announce/tests.rs	new		the held-shards announcer's unit tests
 src/held_handler.rs	new		the writer side of the held-shards exchange: keeps the reader for each named shard and answers its newest commit from memory
 src/held_handler/tests.rs	new		the held-shards handler's unit tests
+src/push_open.rs	new		the writer's open readers, changed under one lock and bounded by a lookup; the shell keeps them in CommitPush's map
+src/push_open/tests.rs	new		the open readers' unit tests
