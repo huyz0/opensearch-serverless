@@ -34,6 +34,14 @@ pub fn rig() -> Rig {
 }
 
 pub fn rig_sized(buffer_bytes: usize) -> Rig {
+    rig_routed(buffer_bytes, |router, _| router)
+}
+
+/// [`rig_sized`] with the routes `extra` adds beside the service's.
+pub fn rig_routed(
+    buffer_bytes: usize,
+    extra: impl FnOnce(Router, Arc<PitService>) -> Router,
+) -> Rig {
     let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 28, 5));
     let now = Arc::new(AtomicU64::new(1_000_000));
     let read = Arc::clone(&now);
@@ -44,7 +52,10 @@ pub fn rig_sized(buffer_bytes: usize) -> Rig {
         Arc::clone(&clock),
         buffer_bytes,
     ));
-    let router = routes(Router::new(), Arc::clone(&service)).expect("routes");
+    let router = extra(
+        routes(Router::new(), Arc::clone(&service)).expect("routes"),
+        Arc::clone(&service),
+    );
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let server = Server::start(
         listener,

@@ -103,6 +103,7 @@ pub(super) fn info(name: &str, shards: u32) -> IndexInfo {
         name: name.into(),
         uuid: format!("{name}-uuid"),
         shards,
+        layout: None,
         partition_size: 1,
         routing_shards: shards,
         routing_required: false,

@@ -57,7 +57,7 @@ impl ByQueryService {
             background: params.background,
             job: Box::new(move |cancel| {
                 let started = Instant::now();
-                let shards: Vec<u32> = (0..info.shards).collect();
+                let shards: Vec<u32> = info.live_shards();
                 let source = QuerySource {
                     matches: &*me.matches,
                     budget: &me.budget,
@@ -106,7 +106,7 @@ impl ByQueryService {
                 let Some(script) = params.script.as_ref() else {
                     return Err(RestError::illegal_argument("[script] is required"));
                 };
-                let shards: Vec<u32> = (0..info.shards).collect();
+                let shards: Vec<u32> = info.live_shards();
                 let source = QuerySource {
                     matches: &*me.matches,
                     budget: &me.budget,
@@ -168,7 +168,7 @@ impl ByQueryService {
                 let Some(target) = params.reindex.as_ref() else {
                     return Err(RestError::illegal_argument("a reindex names a source"));
                 };
-                let shards: Vec<u32> = (0..source_info.shards).collect();
+                let shards: Vec<u32> = source_info.live_shards();
                 let source = QuerySource {
                     matches: &*me.matches,
                     budget: &me.budget,

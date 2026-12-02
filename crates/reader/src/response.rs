@@ -142,8 +142,9 @@ pub fn write_response<S: BlobStore + 'static>(
     write_response_with(out, shard, index, node_id, hits, took_ms, None, reserve)
 }
 
-/// [`write_response`] for a search of a point in time, whose response names
-/// the view first as `pit_id`.
+/// [`write_response`] for a search of a point in time or a scroll, whose
+/// response names first, under `id`'s key, the view or the scroll to go on
+/// with: `("pit_id", id)` or `("_scroll_id", id)`.
 #[allow(clippy::too_many_arguments)]
 pub fn write_response_with<S: BlobStore + 'static>(
     out: &mut dyn Write,
@@ -152,11 +153,11 @@ pub fn write_response_with<S: BlobStore + 'static>(
     node_id: &str,
     hits: &Hits,
     took_ms: u64,
-    pit_id: Option<&str>,
+    id: Option<(&str, &str)>,
     reserve: &mut dyn FnMut(usize) -> io::Result<()>,
 ) -> io::Result<()> {
     hits_total::scoped(hits.total_as_int, || {
-        write_scoped(out, shard, index, node_id, hits, took_ms, pit_id, reserve)
+        write_scoped(out, shard, index, node_id, hits, took_ms, id, reserve)
     })
 }
 
@@ -169,12 +170,13 @@ fn write_scoped<S: BlobStore + 'static>(
     node_id: &str,
     hits: &Hits,
     took_ms: u64,
-    pit_id: Option<&str>,
+    id: Option<(&str, &str)>,
     reserve: &mut dyn FnMut(usize) -> io::Result<()>,
 ) -> io::Result<()> {
     out.write_all(b"{")?;
-    if let Some(id) = pit_id {
-        out.write_all(b"\"pit_id\":")?;
+    if let Some((key, id)) = id {
+        write_json_str(out, key)?;
+        out.write_all(b":")?;
         write_json_str(out, id)?;
         out.write_all(b",")?;
     }

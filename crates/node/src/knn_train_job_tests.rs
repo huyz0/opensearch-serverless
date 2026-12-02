@@ -20,8 +20,8 @@ struct Fake {
 }
 
 impl ShardVectors for Fake {
-    fn shards(&self) -> u32 {
-        u32::try_from(self.shards.len()).unwrap()
+    fn shards(&self) -> Vec<u32> {
+        (0..u32::try_from(self.shards.len()).unwrap()).collect()
     }
     fn sample(&self, shard: u32, reservoir: &mut Reservoir) -> Result<(), String> {
         let rows = self.shards.get(shard as usize).ok_or("no such shard")?;
@@ -104,7 +104,7 @@ fn a_pq_run_trains_codebooks() {
 fn a_pool_that_cannot_hold_the_run_refuses_it_before_reading() {
     struct Never;
     impl ShardVectors for Never {
-        fn shards(&self) -> u32 {
+        fn shards(&self) -> Vec<u32> {
             panic!("a refused run reads nothing");
         }
         fn sample(&self, _: u32, _: &mut Reservoir) -> Result<(), String> {
@@ -178,8 +178,8 @@ fn an_unsupported_space_a_failed_read_and_too_few_vectors_are_told_apart() {
     ));
     struct Broken;
     impl ShardVectors for Broken {
-        fn shards(&self) -> u32 {
-            1
+        fn shards(&self) -> Vec<u32> {
+            vec![0]
         }
         fn sample(&self, _: u32, _: &mut Reservoir) -> Result<(), String> {
             Err("boom".into())

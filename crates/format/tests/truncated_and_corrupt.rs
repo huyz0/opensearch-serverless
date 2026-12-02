@@ -382,6 +382,11 @@ fn descriptor_records_are_told_apart() {
         (d.bucket.as_deref(), d.has_unit_layout, d.number_of_shards),
         (Some("k1"), true, 2)
     );
+    assert_eq!(
+        d.unit_layout,
+        Some(&br#"{"units":4}"#[..]),
+        "the layout's bytes as written"
+    );
     assert_eq!(d.mapping_escaped, None, "a descriptor without a mapping");
     let mapped = br#"{"name":"m","uuid":"u","number_of_shards":1,"mapping":null}"#;
     let DescriptorRecord::Index(d) = DescriptorRecord::parse(mapped).unwrap() else {

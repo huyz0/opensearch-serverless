@@ -326,3 +326,17 @@ fn a_successor_under_two_barriers_fences_the_end_of_the_writers_blobs() {
     assert_eq!(log.fence(0, 0, "node-3", 5), Ok(8));
     assert_eq!(log.append(0, 8, &blob(8)), Err(LogError::Taken));
 }
+
+/// A fence left below `from`, in a slot whose writer blob was deleted once
+/// published, is not shared: the writer has passed it, so the new fence goes
+/// at the first free slot from `from`, where the writer must stop.
+#[test]
+fn a_fence_in_the_deleted_slots_below_from_is_not_shared() {
+    let (_inner, log) = laid_out(0, &[0]);
+    assert_eq!(log.fence(0, 1, "node-3", 5), Ok(1));
+    assert_eq!(
+        log.append(0, 1, &blob(1)),
+        Err(LogError::Taken),
+        "the writer stops at 1"
+    );
+}

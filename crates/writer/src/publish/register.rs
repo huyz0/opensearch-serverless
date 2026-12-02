@@ -7,7 +7,7 @@ use oss_blob::register::ABSENT_GENERATION;
 use oss_format::CommitManifest;
 
 use super::PublishError;
-use super::publisher::ShardPublisher;
+use super::publisher::{Published, ShardPublisher};
 
 /// A file the register already names: where it is and how long it is.
 #[derive(Clone, Debug)]
@@ -91,7 +91,7 @@ pub(super) fn last_of(bytes: &[u8], generation: u64) -> Result<Last, PublishErro
 
 /// The register's manifest against this publish: a newer term is a stale
 /// writer, and this term from another node is a second writer.
-pub(super) fn fence(base: &Last, term: u64, writer: &str) -> Result<(), PublishError> {
+pub(super) fn fence(base: &Last, term: u64, writer: Option<&str>) -> Result<(), PublishError> {
     if base.generation == ABSENT_GENERATION {
         return Ok(());
     }
@@ -103,14 +103,45 @@ pub(super) fn fence(base: &Last, term: u64, writer: &str) -> Result<(), PublishE
     }
     if base.term == term
         && let Some(existing) = &base.writer
-        && existing != writer
+        && Some(existing.as_str()) != writer
     {
         return Err(PublishError::Foreign {
             term,
             existing: existing.clone(),
             // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-            ours: writer.to_owned(),
+            ours: writer.unwrap_or_default().to_owned(),
         });
     }
     Ok(())
+}
+
+impl ShardPublisher {
+    /// The register holds another manifest than the one this publish swapped
+    /// in: this writer's own concurrent publish, whose manifest is then the
+    /// answer, or the fence a newer term is.
+    pub(super) fn after_lost_swap(
+        &mut self,
+        term: u64,
+        writer: Option<&str>,
+        blobs: Vec<String>,
+    ) -> Result<Published, PublishError> {
+        let (current, generation, bytes) = self.read_register_bytes()?;
+        // Only a named writer can recognise its own publish: an unowned one
+        // that lost is stale, as the Java's `writerId != null` check has it,
+        // since the commit it lost to may be another build's.
+        if current.term == term && writer.is_some() && current.writer.as_deref() == writer {
+            self.last = Some(current);
+            return Ok(Published {
+                manifest: bytes,
+                generation,
+                blobs,
+                superseded: true,
+                staged: false,
+            });
+        }
+        Err(PublishError::Stale {
+            term,
+            found: Some(current.term),
+        })
+    }
 }

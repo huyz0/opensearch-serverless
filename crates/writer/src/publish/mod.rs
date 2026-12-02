@@ -18,6 +18,7 @@ mod packed;
 mod publisher;
 mod register;
 pub mod staging;
+mod unowned;
 mod upload;
 
 pub use commit_register::{CommitRegister, RegisterValue};

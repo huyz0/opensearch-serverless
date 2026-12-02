@@ -344,7 +344,7 @@ fn a_point_in_time_search_names_its_view_first() {
         "node",
         &hits,
         0,
-        Some("a\"b"),
+        Some(("pit_id", "a\"b")),
         &mut |_| Ok(()),
     )
     .expect("writes");
@@ -358,4 +358,18 @@ fn a_point_in_time_search_names_its_view_first() {
     let without = String::from_utf8(without).expect("utf-8");
     assert!(without.starts_with(r#"{"took":0,"#), "{without}");
     assert_eq!(with.replacen(r#""pit_id":"a\"b","#, "", 1), without);
+    let mut scroll = Vec::new();
+    write_response_with(
+        &mut scroll,
+        &shard,
+        "idx",
+        "node",
+        &hits,
+        0,
+        Some(("_scroll_id", "s1")),
+        &mut |_| Ok(()),
+    )
+    .expect("writes");
+    let scroll = String::from_utf8(scroll).expect("utf-8");
+    assert_eq!(scroll.replacen(r#""_scroll_id":"s1","#, "", 1), without);
 }

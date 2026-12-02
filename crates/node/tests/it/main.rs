@@ -42,6 +42,7 @@ mod rank_eval;
 mod rescore;
 mod script_fields;
 mod script_sort;
+mod scroll;
 mod search;
 mod search_alias;
 mod search_auto_date;
@@ -65,6 +66,7 @@ mod search_template;
 mod search_template_stored;
 mod search_url_params;
 mod search_wrapper_terms_set;
+mod shard_mode_fanout;
 mod shards;
 #[cfg(feature = "writer")]
 mod sql_budgets;

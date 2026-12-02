@@ -15,7 +15,7 @@ pub trait DocCount: Send + Sync {
     /// # Errors
     ///
     /// The refusal a shard's open or search answers.
-    fn count(&self, index: &str, shards: u32) -> Result<u64, Refusal>;
+    fn count(&self, index: &str, shards: &[u32]) -> Result<u64, Refusal>;
 }
 
 #[cfg(feature = "reader")]
@@ -35,14 +35,14 @@ impl<S: BlobStore + 'static> SearchCount<S> {
 
 #[cfg(feature = "reader")]
 impl<S: BlobStore + 'static> DocCount for SearchCount<S> {
-    fn count(&self, index: &str, shards: u32) -> Result<u64, Refusal> {
+    fn count(&self, index: &str, shards: &[u32]) -> Result<u64, Refusal> {
         let source = SearchSource {
             size: 0,
             track_total_hits: Some(u64::from(i32::MAX.cast_unsigned())),
             ..SearchSource::default()
         };
         let mut total: u64 = 0;
-        for shard in 0..shards {
+        for &shard in shards {
             let found = self
                 .search
                 .query_shard(index, shard, &source)

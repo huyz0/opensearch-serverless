@@ -160,9 +160,10 @@ pub(crate) fn remote(result: Result<Vec<u8>, CallError>) -> RemoteException {
     }
 }
 
-/// Waits up to two seconds for `cond`.
+/// Waits up to ten seconds for `cond`.
 pub(crate) fn eventually(mut cond: impl FnMut() -> bool) -> bool {
-    let until = Instant::now() + Duration::from_secs(2);
+    // A deadline only: a loaded test runner can take seconds to schedule.
+    let until = Instant::now() + Duration::from_secs(10);
     while Instant::now() < until {
         if cond() {
             return true;

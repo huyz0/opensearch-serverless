@@ -28,7 +28,7 @@ impl RefreshService {
             .index_info(&name)
             .ok_or_else(|| index_not_found(&name))?;
         let mut successful: u32 = 0;
-        for shard in 0..index.shards {
+        for shard in index.live_shards() {
             let done = self.role.refresh_owned(&index, shard).is_ok();
             successful = successful.saturating_add(u32::from(done));
         }

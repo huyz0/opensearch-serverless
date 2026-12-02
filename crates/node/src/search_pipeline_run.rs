@@ -66,7 +66,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
 
     /// The pipeline a search runs: what `?search_pipeline=` names, else the
     /// body's, else the default of `index`. `None` when none, or `_none`.
-    fn pipeline_id(
+    pub(super) fn pipeline_id(
         &self,
         param: Option<String>,
         source: &SearchSource,

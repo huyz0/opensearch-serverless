@@ -17,6 +17,7 @@ pub mod log_commit;
 pub mod mapping_growth;
 pub mod pack;
 pub mod publish;
+pub mod split;
 pub mod takeover;
 
 pub use oss_doc::{document, fast, lucene, mapping};

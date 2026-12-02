@@ -149,7 +149,15 @@ impl ShardPublisher {
         wal_ordinal: i64,
         now_millis: u64,
     ) -> Result<Published, PublishError> {
-        self.publish_with(dir, files, term, writer, wal_ordinal, now_millis, false)
+        self.publish_with(
+            dir,
+            files,
+            term,
+            Some(writer),
+            wal_ordinal,
+            now_millis,
+            false,
+        )
     }
 
     /// [`Self::publish`] for a routine publish: with staging on, it keeps the
@@ -169,16 +177,24 @@ impl ShardPublisher {
         wal_ordinal: i64,
         now_millis: u64,
     ) -> Result<Published, PublishError> {
-        self.publish_with(dir, files, term, writer, wal_ordinal, now_millis, true)
+        self.publish_with(
+            dir,
+            files,
+            term,
+            Some(writer),
+            wal_ordinal,
+            now_millis,
+            true,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn publish_with(
+    pub(super) fn publish_with(
         &mut self,
         dir: &dyn Directory,
         files: &[String],
         term: u64,
-        writer: &str,
+        writer: Option<&str>,
         wal_ordinal: i64,
         now_millis: u64,
         routine: bool,
@@ -200,7 +216,7 @@ impl ShardPublisher {
         dir: &dyn Directory,
         files: &[String],
         term: u64,
-        writer: &str,
+        writer: Option<&str>,
         wal_ordinal: i64,
         now_millis: u64,
         routine: bool,
@@ -272,7 +288,7 @@ impl ShardPublisher {
             };
             let manifest = encode_manifest_with_digest(
                 term,
-                Some(writer),
+                writer,
                 &refs,
                 wal_ordinal,
                 stage_sequence,
@@ -291,7 +307,7 @@ impl ShardPublisher {
             let stage_now = routine
                 && remembered
                 && base.term == term
-                && base.writer.as_deref() == Some(writer)
+                && base.writer.as_deref() == writer
                 && self.staging.is_some_and(|age| {
                     !due(
                         self.staged
@@ -312,7 +328,7 @@ impl ShardPublisher {
                     files: entries,
                     term,
                     // ALLOC: one name a shard with a staged commit.
-                    writer: writer.to_owned(),
+                    writer: writer.unwrap_or_default().to_owned(),
                     oldest,
                 });
                 return Ok(Published {
@@ -330,7 +346,7 @@ impl ShardPublisher {
                         generation: now,
                         term,
                         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-                        writer: Some(writer.to_owned()),
+                        writer: writer.map(str::to_owned),
                         files: entries,
                         stage_seq: stage_sequence,
                     });
@@ -358,32 +374,6 @@ impl ShardPublisher {
             }
         }
         Err(PublishError::Stale { term, found: None })
-    }
-
-    /// The register holds another manifest than the one this publish swapped
-    /// in: this writer's own concurrent publish, whose manifest is then the
-    /// answer, or the fence a newer term is.
-    pub(super) fn after_lost_swap(
-        &mut self,
-        term: u64,
-        writer: &str,
-        blobs: Vec<String>,
-    ) -> Result<Published, PublishError> {
-        let (current, generation, bytes) = self.read_register_bytes()?;
-        if current.term == term && current.writer.as_deref() == Some(writer) {
-            self.last = Some(current);
-            return Ok(Published {
-                manifest: bytes,
-                generation,
-                blobs,
-                superseded: true,
-                staged: false,
-            });
-        }
-        Err(PublishError::Stale {
-            term,
-            found: Some(current.term),
-        })
     }
 
     /// Uploads what `known` does not hold, returning every file of the

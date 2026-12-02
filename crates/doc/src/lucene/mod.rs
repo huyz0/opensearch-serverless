@@ -18,6 +18,7 @@ mod metered;
 mod model;
 mod numbers;
 mod parts;
+mod uid_decode;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,6 +42,7 @@ pub use model::ModelLookup;
 pub use numbers::FieldNumbers;
 use parts::leaf;
 pub use parts::{Meta, uid};
+pub use uid_decode::decode_id;
 
 /// A field the engine has numbered and the spec it was registered with.
 #[derive(Clone, Copy, Debug)]

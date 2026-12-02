@@ -50,12 +50,20 @@ impl DocCount for Counted {
     fn count(
         &self,
         index: &str,
-        shards: u32,
+        shards: &[u32],
     ) -> Result<u64, oss_coordinator::route::resolve::Refusal> {
+        // The shards a count visits, by how many: an index without a mode
+        // visits each of its shards.
+        assert!(
+            shards
+                .iter()
+                .copied()
+                .eq(0..u32::try_from(shards.len()).expect("few"))
+        );
         self.asked
             .lock()
             .expect("lock")
-            .push((index.to_owned(), shards));
+            .push((index.to_owned(), u32::try_from(shards.len()).expect("few")));
         Ok(self.docs.load(Ordering::Relaxed))
     }
 }

@@ -8,12 +8,12 @@ use super::{FENCE_ATTEMPTS, LogError, MAX_FENCE_GAP, NodeLogStore};
 
 impl NodeLogStore {
     /// Puts a fence where the epoch's writer must stop, and returns the
-    /// lowest fence in the epoch: every slot below it holds one of the
-    /// writer's blobs.
+    /// lowest fence at or above `from`: every slot from `from` up to it
+    /// holds one of the writer's blobs.
     ///
-    /// `from` must not be past the first free slot; the landed hint the
-    /// node's lease records always qualifies, and a hint seconds old costs
-    /// a handful of HEADs.
+    /// `from` must not be past the first free slot, and every slot below it
+    /// must be one the writer used; the landed hint the node's lease records
+    /// always qualifies, and a hint seconds old costs a handful of HEADs.
     ///
     /// A writer appending back to back is always a request ahead of a
     /// fence aimed at the first free slot. So after a lost race the fence
@@ -45,10 +45,16 @@ impl NodeLogStore {
             // the search above only sees slots it probed, so the writer can
             // still land blobs under it: fill from the end of the writer's
             // blobs, sharing a fence already there.
+            //
+            // Only a fence at or above `from` is shared. The writer used
+            // every slot below `from`, so a fence below it took a slot whose
+            // blob was deleted once published: it sits in a hole the writer
+            // has passed and stops nothing.
             if let Some(below) = slot.checked_sub(1)
+                && below >= from
                 && self.holds_fence(epoch, below)?
             {
-                let start = self.writer_end_below(epoch, from.min(below), below)?;
+                let start = self.writer_end_below(epoch, from, below)?;
                 return self.fill_below(epoch, start, below, &fence);
             }
             let target = slot.checked_add(gap).ok_or(LogError::OutOfRange("slot"))?;

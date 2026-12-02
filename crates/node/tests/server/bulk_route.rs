@@ -42,6 +42,7 @@ fn info() -> IndexInfo {
         name: "docs".into(),
         uuid: "docs-uuid".into(),
         shards: 1,
+        layout: None,
         partition_size: 1,
         routing_shards: 1,
         routing_required: false,

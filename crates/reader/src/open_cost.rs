@@ -154,6 +154,7 @@ mod tests {
 
     fn meta(mapping: &str) -> IndexMeta {
         IndexMeta {
+            layout: None,
             uuid: "u".to_owned(),
             number_of_shards: 1,
             mapping: crate::shared_mapping::shared_of(Some(mapping.as_bytes())).expect("mapping"),

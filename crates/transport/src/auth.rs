@@ -15,7 +15,6 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
@@ -33,8 +32,9 @@ pub const TOKEN_HEADER: &str = "x-serverless-transport-token";
 /// The tag the MAC begins with.
 const TAG: &str = "serverless-transport-v2";
 
-/// The least time between two secret probes for an unseen generation.
-const PROBE_INTERVAL: Duration = Duration::from_secs(1);
+/// The least time between two secret probes for an unseen generation, in
+/// milliseconds of the plane's clock.
+const PROBE_INTERVAL_MS: i64 = 1_000;
 
 /// The transport secrets as the register holds them (`TransportSecrets`).
 #[derive(Clone, PartialEq, Eq)]
@@ -110,7 +110,8 @@ impl std::fmt::Debug for Authenticator {
 #[derive(Default)]
 struct Probe {
     running: bool,
-    last: Option<Instant>,
+    /// When the last probe began, by the plane's clock.
+    last: Option<i64>,
 }
 
 impl Authenticator {
@@ -260,10 +261,11 @@ impl Authenticator {
 
     fn begin_probe(&self) -> bool {
         let mut probe = self.probe.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = Instant::now();
+        let now = (self.clock)();
+        // A clock stepped back reads as long ago: at worst one probe early.
         let recent = probe
             .last
-            .is_some_and(|last| now.saturating_duration_since(last) < PROBE_INTERVAL);
+            .is_some_and(|last| (0..PROBE_INTERVAL_MS).contains(&now.saturating_sub(last)));
         if probe.running || recent {
             return false;
         }

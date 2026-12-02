@@ -45,6 +45,7 @@ fn an_index_created_without_settings_has_the_routing_defaults() {
             name: "logs".into(),
             uuid: "uuid-1".into(),
             shards: 3,
+            layout: None,
             partition_size: 1,
             routing_shards: 3,
             routing_required: false,

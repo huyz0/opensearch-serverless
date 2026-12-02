@@ -171,6 +171,14 @@ impl DescriptorRoutes {
             name: record.name.to_string(),
             uuid: record.uuid.to_string(),
             shards,
+            // A layout that does not read routes nothing: the index is
+            // treated as unknown rather than routed by core's function.
+            layout: match record.unit_layout {
+                Some(bytes) => Some(std::sync::Arc::new(
+                    oss_cluster::routing::UnitLayout::parse(bytes).ok()?,
+                )),
+                None => None,
+            },
             partition_size: number(&settings, "index.routing_partition_size").unwrap_or(1),
             routing_shards: number(&settings, "index.number_of_routing_shards").unwrap_or(shards),
             routing_required,

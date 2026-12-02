@@ -259,6 +259,7 @@ pub(crate) fn info() -> IndexInfo {
         name: "logs".into(),
         uuid: "u1".into(),
         shards: 1,
+        layout: None,
         partition_size: 1,
         routing_shards: 1,
         routing_required: false,

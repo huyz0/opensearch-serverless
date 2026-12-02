@@ -20,6 +20,7 @@ impl Target for Log {
             name: name.into(),
             uuid: "u".into(),
             shards: 1,
+            layout: None,
             partition_size: 1,
             routing_shards: 1,
             routing_required: false,
