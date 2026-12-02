@@ -124,3 +124,34 @@ fn an_hour_of_passes_after_four_indices_were_released_asks_for_nothing() {
     );
     assert_eq!(one.role.held_shards().len(), 0);
 }
+
+/// Every request the store has taken, of any kind.
+fn all_requests(c: &Cluster) -> u64 {
+    S3Op::ALL.iter().map(|op| c.store.meter().count(*op)).sum()
+}
+
+// docs/specs/idle-budgets AC-4
+#[test]
+fn a_refresh_with_nothing_new_since_the_last_publish_asks_for_nothing() {
+    let (c, one) = held();
+    let before = all_requests(&c);
+    for _ in 0..3 {
+        for shard in 0..SHARDS {
+            one.role.refresh(&info_n(SHARDS), shard).expect("refreshed");
+        }
+    }
+    assert_eq!(
+        all_requests(&c) - before,
+        0,
+        "three refreshes of four published shards with no new write"
+    );
+    // A write since the last publish is still published by the next refresh.
+    let ids = ids_by_shard(SHARDS, 2);
+    write_id(&one.role, &ids[0][1]);
+    let before = c.store.meter().count(S3Op::Put);
+    one.role.refresh(&info_n(SHARDS), 0).expect("published");
+    assert!(
+        c.store.meter().count(S3Op::Put) > before,
+        "a refresh after a write publishes it"
+    );
+}
