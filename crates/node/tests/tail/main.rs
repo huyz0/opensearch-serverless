@@ -1,6 +1,7 @@
 //! The tail overlay, push and refresh tests, built as one test binary: each file is a module, and every test still
 //! runs as its own process under nextest.
 mod newest_ask_transport;
+mod overlay_reopen;
 mod push_link;
 mod refresh_wait;
 mod tail_await;

@@ -450,3 +450,43 @@ fn a_transfer_whose_answer_is_lost_sleeps_the_shard_and_its_next_write_reaches_t
     assert_eq!(p.term(), term + 1, "nobody took it back");
     assert_eq!(p.two.role.transfer_opens(), (1, 0));
 }
+
+#[test]
+fn a_shard_handed_over_is_opened_at_a_readers_ask_with_no_write() {
+    let p = pair(Answer::Role);
+    let term = p.term();
+    assert_eq!(p.pass(), 1);
+    assert!(!p.two.role.held(&p.uuid(), 0), "nothing written to it yet");
+    let info = p.info();
+    let before = requests(&p.c);
+    assert!(p.two.role.hold_handed(&info, 0));
+    oss_testkit::budget::check(
+        "placement.hand_back.warm.ask.requests",
+        requests(&p.c) - before,
+        "the new owner's open from its standby at a reader's ask",
+    );
+    assert!(p.two.role.held(&p.uuid(), 0));
+    assert_eq!(p.two.role.transfer_opens(), (1, 0), "warm");
+    assert_eq!(p.term(), term + 1, "no swap at the open");
+}
+
+#[test]
+fn a_shard_prepared_but_not_handed_over_is_not_taken_at_a_readers_ask() {
+    let p = pair(Answer::Role);
+    let term = p.term();
+    let info = p.info();
+    // A shard never prepared here is not even read for.
+    let before = requests(&p.c);
+    assert!(!p.two.role.hold_handed(&info, 0));
+    assert_eq!(requests(&p.c), before);
+    p.two
+        .role
+        .prepare((&p.name, &p.uuid()), 0, term, 1)
+        .expect("prepared");
+    let before = requests(&p.c);
+    assert!(!p.two.role.hold_handed(&info, 0));
+    assert_eq!(requests(&p.c) - before, 1, "one head read");
+    assert!(!p.two.role.held(&p.uuid(), 0));
+    assert_eq!(head_owner(&p.c, &p.name).as_deref(), Some("node-1"));
+    assert_eq!(p.term(), term, "the head is not taken");
+}

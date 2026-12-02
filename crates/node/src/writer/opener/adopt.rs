@@ -15,6 +15,7 @@ use oss_writer::takeover::{FileAt, restore_files, restore_value};
 use super::super::hibernate::Slept;
 use super::super::prepare::standby::Standby;
 use super::super::takeover::Opening;
+use super::super::{OpenRefused, lock};
 use super::{HeadOpener, WriterRole};
 
 /// The most bytes a hand-over's open fetches beyond its standby; past it the
@@ -62,6 +63,33 @@ impl HeadOpener {
             && head.owner_ephemeral_id.as_deref() == Some(self.ephemeral_id.as_str())
             && head.index_uuid.as_deref().is_none_or(|u| u == index.uuid))
         .then_some(head)
+    }
+
+    /// [`super::ShardOpener::open_handed`]: the head read first, then the
+    /// shard admitted and opened only when it was handed here.
+    pub(super) fn open_handed_here(
+        &self,
+        role: &WriterRole,
+        index: &IndexInfo,
+        shard: u32,
+    ) -> Result<bool, OpenRefused> {
+        let Some(handed) = self.transferred(role, index, shard) else {
+            return Ok(false);
+        };
+        // Admitted only once the head is known handed here: a read never
+        // makes room for a shard it then does not open.
+        let _admitting = role
+            .cap
+            .get()
+            .filter(|c| c.max > 0)
+            .map(|_| lock(&role.opening.admitting));
+        role.admit_open(index, shard)?;
+        let opened = self.open_shard_with(role, index, shard, Some(handed));
+        if opened.is_err() {
+            // One try a prepare: a read does not repeat a failing open.
+            role.forget_prepared(&index.uuid, shard);
+        }
+        opened.map(|()| true)
     }
 
     /// The head of a shard prepared here, when it names this process (node

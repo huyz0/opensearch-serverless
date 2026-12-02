@@ -6,7 +6,6 @@
 
 use std::sync::Arc;
 
-use lucene_store::ByteBuffersDirectory;
 use oss_blob::BlobStore;
 use oss_cluster::heads::{Acquisition, ShardHeadStore};
 use oss_format::{ShardKey, ShardRef};
@@ -21,11 +20,11 @@ use oss_mem::MemoryBudget;
 
 mod adopt;
 mod locks;
+mod restore;
 use super::takeover::Opening;
 use super::{ModuleLoader, ShardSlot, Takeover, WriterRole, lock, publish_age_of};
 pub use adopt::WARM_FETCH_MAX_BYTES;
 pub(super) use locks::OpenLocks;
-use oss_writer::takeover::{restore, restore_value};
 
 /// Why a shard cannot be opened here.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +74,16 @@ pub trait ShardOpener: Send + Sync {
     /// heads, a bucket member, a head that no longer names this process).
     fn hand_over(&self, _at: (&str, &str, u32), _term: i64, _to: (&str, &str)) -> Option<bool> {
         None
+    }
+
+    /// Opens `shard` of `index` only when its head was handed to this
+    /// process: whether it did. It never takes a head that was not.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`], for a handed-over shard that cannot be opened.
+    fn open_handed(&self, _: &WriterRole, _: &IndexInfo, _: u32) -> Result<bool, OpenRefused> {
+        Ok(false)
     }
 
     /// The ephemeral id of the process this opener takes heads as; `None`
@@ -195,7 +204,7 @@ const TAKEOVER: &str = "takeover of a shard with a history is not supported by t
 
 impl ShardOpener for HeadOpener {
     fn open(&self, role: &WriterRole, index: &IndexInfo, shard: u32) -> Result<(), OpenRefused> {
-        self.open_shard(role, index, shard)
+        self.open_shard_with(role, index, shard, None)
     }
 
     fn ephemeral_id(&self) -> Option<&str> {
@@ -222,50 +231,26 @@ impl ShardOpener for HeadOpener {
     fn hand_over(&self, at: (&str, &str, u32), term: i64, to: (&str, &str)) -> Option<bool> {
         self.transfer_head(at, term, to)
     }
-}
 
-impl HeadOpener {
-    /// Restores into `dir` the commit a taken shard opens from: the logged
-    /// one `from`, a bucket member's, or the register's.
-    fn restore_into(
-        &self,
-        dir: &ByteBuffersDirectory,
-        at: &ShardRef<'_>,
-        bucketed: bool,
-        member: &Option<(Vec<u8>, u64)>,
-        from: Option<&super::open_logged::Adopting>,
-    ) -> Result<(), String> {
-        // ALLOC: one buffer a restore, buffer_bytes.
-        let mut buf = vec![0u8; self.buffer_bytes];
-        let store = self.store.as_ref();
-        match (bucketed, member, from) {
-            // The logged commit is the one restored, and the one the publish
-            // then swaps in over the register read.
-            (false, _, Some(a)) => restore_value(
-                store,
-                &self.base,
-                at,
-                &a.candidate.manifest,
-                a.candidate.generation,
-                dir,
-                &mut buf,
-            )
-            .map(|_| ()),
-            (true, Some((value, version)), _) => {
-                restore_value(store, &self.base, at, value, *version, dir, &mut buf).map(|_| ())
-            }
-            // A member with no commit yet restores nothing.
-            (true, None, _) => Ok(()),
-            (false, _, None) => restore(store, &self.base, at, dir, &mut buf).map(|_| ()),
-        }
-        .map_err(|e| e.to_string())
-    }
-
-    fn open_shard(
+    fn open_handed(
         &self,
         role: &WriterRole,
         index: &IndexInfo,
         shard: u32,
+    ) -> Result<bool, OpenRefused> {
+        self.open_handed_here(role, index, shard)
+    }
+}
+
+impl HeadOpener {
+    /// Opens the shard, under `handed` when its head was already read as
+    /// handed here.
+    pub(super) fn open_shard_with(
+        &self,
+        role: &WriterRole,
+        index: &IndexInfo,
+        shard: u32,
+        handed: Option<adopt::Transferred>,
     ) -> Result<(), OpenRefused> {
         // ALLOC: one buffer a shard opened, buffer_bytes.
         let mut buf = vec![0u8; self.buffer_bytes];
@@ -288,13 +273,19 @@ impl HeadOpener {
                 .map_err(OpenRefused::from)?,
             None => None,
         };
-        let slept = role.take_asleep(&index.uuid, shard);
-        let ours = self.still_ours(index, shard, slept);
+        let (ours, handed) = match handed {
+            Some(handed) => (None, Some(handed)),
+            None => {
+                let slept = role.take_asleep(&index.uuid, shard);
+                let ours = self.still_ours(index, shard, slept);
+                // A bucket member's head is never handed over.
+                let handed = (ours.is_none() && record.bucket.is_none())
+                    .then(|| self.transferred(role, index, shard))
+                    .flatten();
+                (ours, handed)
+            }
+        };
         let woke = ours.is_some();
-        // A bucket member's head is never handed over.
-        let handed = (!woke && record.bucket.is_none())
-            .then(|| self.transferred(role, index, shard))
-            .flatten();
         let won = match ours.or_else(|| handed.as_ref().map(|t| t.head.clone())) {
             Some(head) => Acquisition::Won {
                 head,

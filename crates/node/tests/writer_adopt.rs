@@ -363,3 +363,43 @@ fn a_prepared_shard_not_yet_handed_over_is_refused_and_keeps_its_standby() {
     assert!(two.role.standby_of("ua", 0).is_some());
     assert_eq!(two.role.transfer_opens(), (0, 0));
 }
+
+/// Records what the role tells readers of its commits.
+#[derive(Default)]
+struct Told(std::sync::Mutex<Vec<(String, bool)>>);
+
+impl oss_node::writer::CommitSink for Told {
+    fn published(&self, _: &str, uuid: &str, _: u32, _: &[u8], taken_over: bool) {
+        self.0
+            .lock()
+            .expect("told")
+            .push((uuid.to_owned(), taken_over));
+    }
+}
+
+#[test]
+fn a_handed_over_shard_tells_its_readers_it_was_taken_over_and_owes_no_publish() {
+    let pool = budget();
+    let (c, _one, two, info) = rig(Some(&pool));
+    let told = Arc::new(Told::default());
+    assert!(two.role.set_commit_sink(Arc::clone(&told) as _));
+    let (term, generation) = (head(&c).0.term, register(&c).1);
+    two.role
+        .prepare(("a", "ua"), 0, term, i64::try_from(generation).expect("g"))
+        .expect("prepared");
+    hand(&c, term);
+    two.role.hold(&info, 0).expect("opens");
+    assert_eq!(two.role.transfer_opens(), (1, 0));
+    // Readers hold the old holder's tail: the adopted commit is announced as
+    // a take, so they drop it and follow this node's.
+    assert_eq!(
+        told.0.lock().expect("told").as_slice(),
+        &[("ua".to_owned(), true)]
+    );
+    assert!(two.role.newest_commit("ua", 0).is_some());
+    // Everything the shard holds is in that commit: the publish timer's
+    // pass owes it nothing.
+    let before = counts(&c);
+    let _ = two.role.publish_due();
+    assert_eq!(spent(&c, &before, S3Op::Put), 0, "nothing owed");
+}

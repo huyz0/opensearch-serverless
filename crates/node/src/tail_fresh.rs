@@ -265,12 +265,14 @@ impl TailFresh {
             writer,
             commit_checkpoint,
             apply_pending,
-            true,
+            Asking::Stager,
         )
     }
 
-    /// [`Self::ensure_fresh`], with `may_redirect` when a writer that does not
-    /// answer may be replaced by the node the head names.
+    /// [`Self::ensure_fresh`], asking `writer` as `asking` says: the writer
+    /// that staged the commit may be replaced by the node the head names, and
+    /// that node, asked because the writer handed the shard on, is not taken
+    /// as dead when it does not answer.
     #[allow(clippy::too_many_arguments)]
     fn ensure_from(
         &self,
@@ -280,8 +282,9 @@ impl TailFresh {
         writer: &str,
         commit_checkpoint: i64,
         apply_pending: &dyn Fn(),
-        may_redirect: bool,
+        asking: Asking,
     ) -> bool {
+        let may_redirect = asking == Asking::Stager;
         let (grants, applies) = self.mode();
         if !grants {
             if applies {
@@ -350,8 +353,18 @@ impl TailFresh {
                 &owner,
                 commit_checkpoint,
                 apply_pending,
-                false,
+                Asking::DeadStagersOwner,
             );
+        }
+        // The node a live writer handed the shard to did not answer: the
+        // writes it acknowledged are not known, and the old writer's last
+        // commit may be newer than this one, so the search is refused.
+        let refuse = |this: &Self| {
+            this.refusals.fetch_add(1, Ordering::Relaxed);
+            false
+        };
+        if unanswered && asking == Asking::HandedOwner {
+            return refuse(self);
         }
         if unanswered {
             // The writer did not answer, or this node's leases show it gone:
@@ -365,6 +378,9 @@ impl TailFresh {
         if !asked {
             let Some(answer) = self.ask(index, uuid, shard, writer, commit_checkpoint, CHECK)
             else {
+                if asking == Asking::HandedOwner {
+                    return refuse(self);
+                }
                 self.unreachable.fetch_add(1, Ordering::Relaxed);
                 return true;
             };
@@ -375,16 +391,24 @@ impl TailFresh {
         }
         // "Not this node's to say" while the head names another node: the
         // writer that staged this commit handed the shard on, and the node
-        // that holds it now is the one that knows how far its writes went.
+        // that holds it now acknowledges the writes above it. A warm move
+        // publishes nothing on the way, so the commit stays open on readers
+        // until that node's next publish: they subscribe to it, as to the
+        // taker of a dead writer's shard, and hold its tail meanwhile.
         if claimed_through == i64::MAX
+            && may_redirect
             && let Some(owner) = self.current_owner(index, uuid, shard)
             && owner != writer
-            && let Some(answer) = self.ask(index, uuid, shard, &owner, commit_checkpoint, CHECK)
         {
-            claimed_through = answer.claimed_through;
-            if commit_checkpoint >= claimed_through {
-                return true;
-            }
+            return self.ensure_from(
+                index,
+                uuid,
+                shard,
+                &owner,
+                commit_checkpoint,
+                apply_pending,
+                Asking::HandedOwner,
+            );
         }
         // "Not this node's to say" with no node whose it is: the writer let
         // the shard go and its head is released, so nothing newer than the
@@ -392,7 +416,17 @@ impl TailFresh {
         if claimed_through == i64::MAX && self.is_unowned(index, uuid, shard) {
             return true;
         }
-        self.refusals.fetch_add(1, Ordering::Relaxed);
-        false
+        refuse(self)
     }
+}
+
+/// Which node a freshness check asks, and why.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    /// The writer that staged the open commit.
+    Stager,
+    /// The node the head names, the stager not answering.
+    DeadStagersOwner,
+    /// The node the head names, the stager saying it handed the shard on.
+    HandedOwner,
 }

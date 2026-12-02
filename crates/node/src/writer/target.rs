@@ -56,7 +56,7 @@ impl Target for RoleTarget<'_> {
         shard: u32,
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
-        self.role.apply_group(index, shard, group)
+        self.role.apply_entered(index, shard, group)
     }
 
     /// Applies the slice's groups together, so their records share the log
@@ -86,7 +86,7 @@ impl Target for RoleTarget<'_> {
             &|job| match &job.owner {
                 Owner::Local => {
                     let _pass = gate.enter();
-                    role.apply_group(job.index, job.shard, job.group)
+                    role.apply_entered(job.index, job.shard, job.group)
                 }
                 Owner::Node(node) => role.forward(node, job.index, job.shard, job.group),
             },

@@ -125,6 +125,28 @@ impl WriterRole {
         shard: u32,
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
+        self.apply_group_from(index, shard, group, false)
+    }
+
+    /// [`Self::apply_group`] for a group that entered at this node: one for a
+    /// shard handed back since it was found held here goes on to the new
+    /// holder, as a sender told so would send it.
+    pub(super) fn apply_entered(
+        &self,
+        index: &IndexInfo,
+        shard: u32,
+        group: &[Planned<'_>],
+    ) -> Vec<ItemResult> {
+        self.apply_group_from(index, shard, group, true)
+    }
+
+    fn apply_group_from(
+        &self,
+        index: &IndexInfo,
+        shard: u32,
+        group: &[Planned<'_>],
+        entered: bool,
+    ) -> Vec<ItemResult> {
         let outcomes = if self.held(&index.uuid, shard) {
             let outcomes = self.group(index, shard, group);
             // Handed back while this group waited: nothing of it was
@@ -138,6 +160,9 @@ impl WriterRole {
             }
             outcomes
         } else if let Some(to) = self.handed_to(index, shard) {
+            if entered {
+                return self.forward(&to, index, shard, group);
+            }
             super::moved(group.len(), &to)
         } else if let Some(holder) = self.redirect(&index.uuid, shard) {
             return self.forward(&holder, index, shard, group);

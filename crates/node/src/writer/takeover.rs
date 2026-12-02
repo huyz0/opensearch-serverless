@@ -181,11 +181,18 @@ impl WriterRole {
                     shards.remove(&key);
                     return Err(e);
                 }
+                // The shard holds nothing the adopted commit does not.
+                p.published(&key, max_seq_no);
             }
         }
         drop(shards);
         if let Some(done) = &done {
             self.staged_taken(&index.uuid, shard, &done.manifest);
+        } else if let Some((manifest, _)) = adopt {
+            // A handed-over shard publishes nothing at its open, as a take
+            // does: its readers, holding the old holder's tail, are told of
+            // the commit it adopted as of a take, and follow this node's.
+            self.staged_taken(&index.uuid, shard, manifest);
         }
         Ok(done)
     }
