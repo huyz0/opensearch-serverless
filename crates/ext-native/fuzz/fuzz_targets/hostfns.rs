@@ -73,8 +73,12 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(out.len, usize::try_from(code).unwrap());
         }
     } else {
-        let state = Box::leak(Box::new(HostState::new(1 << 20)));
-        let ctx = std::ptr::from_mut(state).cast::<c_void>();
+        // Owned by this iteration and dropped at its end: a leaked state per
+        // input is what LeakSanitizer reported. The library's real state is
+        // leaked once on purpose, so the fuzz run must not copy that here.
+        let state = HostState::new(1 << 20);
+        // The host functions only ever read it through a shared reference.
+        let ctx = (&raw const state).cast_mut().cast::<c_void>();
         let mut held: Vec<(*mut u8, usize, usize)> = Vec::new();
         for chunk in rest.chunks(3) {
             let size = usize::from(chunk[0]) * 17;
