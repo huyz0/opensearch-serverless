@@ -13,7 +13,7 @@ use lucene_util::half_float::half_float_to_sortable_short;
 use super::encode::{
     double_to_sortable_long, float_to_sortable_int, int_point, long_point, short_point,
 };
-use super::fields::{Shape, Spec};
+use super::fields::Spec;
 use super::invert::Inverted;
 use crate::mapping::MappingError;
 use crate::mapping::json::java_double;
@@ -161,16 +161,20 @@ impl Builder {
 
     /// A metadata field's one untokenized term.
     pub(super) fn term(&mut self, number: i32, term: &[u8]) {
+        self.inverted(number, &Spec::meta_term()).keyword(term);
+    }
+
+    /// A `rank_feature` value of the field `name`: the term `name` of the
+    /// `_feature` field `number`, at `FeatureField`'s frequency of `value`
+    /// (`floatToIntBits(value) >>> 15`, positive for the normal floats the
+    /// value was checked to be).
+    pub(super) fn feature(&mut self, number: i32, name: &str, value: f32) {
         let spec = Spec {
-            shape: Shape::Keyword,
-            index_options: IndexOptions::Docs,
-            points: false,
-            norms: false,
-            doc_values: false,
-            store: false,
-            vector: None,
+            index_options: IndexOptions::DocsAndFreqs,
+            ..Spec::meta_term()
         };
-        self.inverted(number, &spec).keyword(term);
+        let freq = i32::try_from(value.to_bits() >> 15).unwrap_or(i32::MAX);
+        self.inverted(number, &spec).feature(name.as_bytes(), freq);
     }
 
     pub(super) fn finish(self) -> (ExplicitDocument, Vec<DocumentVector>) {

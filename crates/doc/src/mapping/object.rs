@@ -196,6 +196,13 @@ impl Object {
         props: &[(String, Json)],
     ) -> Result<(), MappingError> {
         for (field, value) in props {
+            if parent.is_empty() && field == "_feature" {
+                // `MappingLookup.checkFieldUniqueness`: mapper-extras maps
+                // `_feature` (`RankFeatureMetaFieldMapper`).
+                return Err(MappingError::illegal_argument(
+                    "Field [_feature] is defined more than once",
+                ));
+            }
             let Json::Obj(node) = value else {
                 if matches!(value, Json::Arr(a) if a.is_empty()) {
                     continue;

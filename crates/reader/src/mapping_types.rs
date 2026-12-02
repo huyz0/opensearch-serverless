@@ -32,6 +32,48 @@ impl FieldType {
     }
 }
 
+impl FieldType {
+    /// The type a mapping's `type` names, with the first option set that
+    /// this reader does not search (`normalizer`, `format`, an analyzer)
+    /// and a `scaled_float`'s `scaling_factor`.
+    pub(crate) fn of(ty: &str, options: Option<&str>, scaling: Option<f64>) -> Self {
+        match (ty, options) {
+            (other, Some(option)) => {
+                // ALLOC: one description a field this reader does not search.
+                FieldType::Unsupported(format!("a [{other}] field with [{option}]"))
+            }
+            ("text", None) => FieldType::Text,
+            ("keyword", None) => FieldType::Keyword,
+            ("byte", None) => FieldType::Int {
+                name: "byte",
+                min: i64::from(i8::MIN),
+                max: i64::from(i8::MAX),
+            },
+            ("short", None) => FieldType::Int {
+                name: "short",
+                min: i64::from(i16::MIN),
+                max: i64::from(i16::MAX),
+            },
+            ("integer", None) => FieldType::Int {
+                name: "integer",
+                min: i64::from(i32::MIN),
+                max: i64::from(i32::MAX),
+            },
+            ("long", None) => FieldType::Long,
+            ("date", None) => FieldType::Date,
+            ("float", None) => FieldType::Float,
+            ("double", None) => FieldType::Double,
+            ("half_float", None) => FieldType::HalfFloat,
+            ("geo_point", None) => FieldType::GeoPoint,
+            ("scaled_float", None) if scaling.is_some_and(|f| f.is_finite() && f > 0.0) => {
+                FieldType::Scaled(scaling.unwrap_or(1.0).to_bits())
+            }
+            // ALLOC: one description a field this reader does not search.
+            (other, None) => FieldType::Unsupported(format!("a [{other}] field")),
+        }
+    }
+}
+
 /// The space a `knn_vector` field scores in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Space {

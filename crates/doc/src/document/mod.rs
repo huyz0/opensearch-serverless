@@ -8,6 +8,7 @@
 
 mod copy;
 mod dynamic;
+mod feature;
 pub mod geo;
 mod lookup;
 mod nested;

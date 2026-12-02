@@ -105,6 +105,19 @@ impl Inverted {
         self.add(term, Some((start, self.offset)));
     }
 
+    /// A `FeatureField`'s value: its one term at position 0
+    /// (`FeatureTokenStream`, which sets no offsets: a field inverted with
+    /// offsets records `0..0`), and the frequency `freq` that encodes the
+    /// value in place of a count.
+    pub fn feature(&mut self, term: &[u8], freq: i32) {
+        self.position = 0;
+        self.length = self.length.saturating_add(1);
+        self.add(term, Some((0, 0)));
+        if let Some(t) = self.at.get(term).and_then(|i| self.terms.get_mut(*i)) {
+            t.freq = freq;
+        }
+    }
+
     /// An analyzed value, after the gap when it is not the field's first.
     ///
     /// # Errors

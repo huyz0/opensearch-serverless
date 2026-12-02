@@ -5,10 +5,8 @@
 //! (server/src/main/java/org/opensearch/index/mapper/), and
 //! `ExistsQueryBuilder.newFilter`, at OpenSearch 3.10.0.
 //!
-//! The multi-term queries are constant-scored, as their default rewrite
-//! (`CONSTANT_SCORE_BLENDED_REWRITE`) scores them; a keyword field's
-//! index-or-doc-values form is searched by its index alone, which matches
-//! the same documents.
+//! Multi-term queries are constant-scored, as `CONSTANT_SCORE_BLENDED_REWRITE` scores them; a
+//! keyword field's index-or-doc-values form is searched by its index alone: the same documents.
 
 use lucene_search::extended_query::{ExtendedQuery, PointInSetQuery};
 use lucene_search::function::FunctionScoreQuery;
@@ -25,12 +23,10 @@ use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build, field_type, match_none, term, unsupported};
 use crate::{mapping::FieldType, numbers, numbers_decimal as decimal};
 
-/// `index.max_terms_count`'s default: the most values one `terms` query
-/// may hold.
+/// `index.max_terms_count`'s default: the most values one `terms` query may hold.
 pub const MAX_TERMS_COUNT: usize = 65_536;
 
-/// `index.max_regex_length`'s default: the most characters a `regexp`
-/// query's pattern may hold.
+/// `index.max_regex_length`'s default: the most characters a `regexp` pattern may hold.
 pub const MAX_REGEX_LENGTH: usize = 1000;
 
 /// The query `m` builds, before its boost.
@@ -140,6 +136,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::TermsSet(q, _) => super::terms_set::build(cx, q),
         More::MoreLikeThis(q, _) => super::more_like_this::build(cx, q),
         More::DistanceFeature(q, _) => super::distance_feature::build(cx, q),
+        More::RankFeature(q, _) => super::rank_feature::build(cx, q),
         More::CombinedFields(q, _) => super::combined_fields::build(cx, q),
         More::Common(q, _) => super::common::build(cx, q),
         More::Intervals(q, _) => super::intervals_build::build(cx, q),
@@ -420,6 +417,9 @@ fn exists_one(cx: &QueryContext<'_>, field: &str) -> Result<Clause, Failure> {
     let Some(f) = cx.mapping.get(field) else {
         return Ok(match_none());
     };
+    if f.rank_feature.is_some() {
+        return Ok(constant(super::rank_feature::exists(field)));
+    }
     if let FieldType::Unsupported(what) = &f.ty {
         // ALLOC: error path; one message.
         return Err(unsupported(&format!("an exists query on {what} [{field}]")));

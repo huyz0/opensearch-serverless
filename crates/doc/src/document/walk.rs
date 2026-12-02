@@ -10,14 +10,14 @@ use crate::mapping::{
 use super::lookup::{contains_disabled, get_mapper};
 use super::preview::preview;
 use super::reader::{Reader, Tok};
-use super::values::{Taken, take};
+use super::values::{FieldValue, Taken, take};
 use super::{ParsedDocument, dynamic_object, split_path};
 
 /// `index.mapping.depth.limit`'s default, for objects and for arrays.
 const DEPTH_LIMIT: usize = 20;
 
 /// Metadata fields a document body may not hold.
-const METADATA_FIELDS: [&str; 10] = [
+const METADATA_FIELDS: [&str; 11] = [
     "_id",
     "_index",
     "_routing",
@@ -28,6 +28,7 @@ const METADATA_FIELDS: [&str; 10] = [
     "_field_names",
     "_ignored",
     "_nested_path",
+    "_feature",
 ];
 
 /// The metadata field a document may set: `DocCountFieldMapper`.
@@ -326,7 +327,13 @@ impl<'m, 'a> Parser<'m, 'a> {
             return self.geo_value(leaf, full, tok);
         }
         let at = self.reader.at();
-        match take(leaf, &tok, at) {
+        let taken = take(leaf, &tok, at).and_then(|t| match t {
+            Taken::Value(FieldValue::Feature(v)) => {
+                super::feature::rank_feature(leaf, full, v, &self.out.fields)
+            }
+            t => Ok(t),
+        });
+        match taken {
             // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
             Ok(Taken::Value(v)) => self.out.fields.push((full.to_owned(), v)),
             Ok(Taken::Nothing) => {}
