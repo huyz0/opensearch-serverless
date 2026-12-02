@@ -339,7 +339,7 @@ fn number_message(text: &str) -> String {
 }
 
 /// `Float.parseFloat`: `Double.parseDouble`'s syntax, read as a float.
-fn java_float(text: &str) -> Result<f32, String> {
+pub(crate) fn java_float(text: &str) -> Result<f32, String> {
     if java_double(text).is_err() {
         return Err(number_message(text));
     }

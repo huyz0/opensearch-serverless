@@ -11,6 +11,7 @@
 pub mod bool_prefix;
 pub mod build;
 pub mod case_insensitive;
+pub mod combined_fields;
 pub mod compound;
 pub mod cross_fields;
 pub mod distance_feature;
@@ -83,6 +84,7 @@ pub const NAMES: &[&str] = &[
     "terms_set",
     "more_like_this",
     "distance_feature",
+    "combined_fields",
 ];
 
 /// `Fuzziness`: an edit distance, or `AUTO` with its two length bounds.
@@ -283,6 +285,8 @@ pub enum More {
     MoreLikeThis(Box<more_like_this::MoreLikeThis>, f32),
     /// `DistanceFeatureQueryBuilder`, and its boost.
     DistanceFeature(Box<distance_feature::DistanceFeature>, f32),
+    /// `CombinedFieldsQueryBuilder`, and its boost.
+    CombinedFields(Box<combined_fields::CombinedFields>, f32),
 }
 
 impl More {
@@ -313,6 +317,7 @@ impl More {
             | More::TermsSet(_, boost)
             | More::MoreLikeThis(_, boost)
             | More::DistanceFeature(_, boost)
+            | More::CombinedFields(_, boost)
             | More::MatchNone { boost } => *boost,
             More::Knn(q) => q.boost,
             More::GeoBoundingBox(q) => q.boost,
@@ -355,6 +360,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "terms_set" => terms_set::parse(p),
         "more_like_this" => more_like_this::parse(p),
         "distance_feature" => distance_feature::parse(p),
+        "combined_fields" => combined_fields::parse(p),
         _ => compound::parse_match_none(p),
     }
 }
