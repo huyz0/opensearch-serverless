@@ -53,6 +53,8 @@ struct Held {
     items: Result<Vec<Item>, oss_rest::RestError>,
     answer: Option<Value>,
     holds: Vec<usize>,
+    /// The bytes the indexes the request named were held at, as it finished.
+    indexes: usize,
 }
 
 fn held(body: &str, slice_bytes: usize, limit: usize) -> Held {
@@ -84,6 +86,7 @@ fn held_from(body: &str, slice_bytes: usize, limit: usize, broken: bool) -> Held
         config,
         &mut bulk,
     );
+    let indexes = bulk.indexes_bytes();
     let (items, unapplied) = match streamed {
         Ok(unapplied) => (bulk.finish(), unapplied),
         Err(e) => (Err(e), None),
@@ -101,6 +104,7 @@ fn held_from(body: &str, slice_bytes: usize, limit: usize, broken: bool) -> Held
         items,
         answer,
         holds: source.holds,
+        indexes,
     }
 }
 
@@ -116,7 +120,12 @@ fn the_items_are_held_at_their_list_and_texts_and_the_list_before_it_grows() {
             )
         })
         .collect();
-    let Held { items, holds, .. } = held(&body, 256, usize::MAX);
+    let Held {
+        items,
+        holds,
+        indexes,
+        ..
+    } = held(&body, 256, usize::MAX);
     let items = items.unwrap();
     let size = std::mem::size_of::<Item>();
     let texts: usize = items.iter().map(Item::held_bytes).sum();
@@ -135,8 +144,8 @@ fn the_items_are_held_at_their_list_and_texts_and_the_list_before_it_grows() {
     );
     assert_eq!(
         holds.last().copied(),
-        Some(items.capacity() * size + texts),
-        "the last hold is the list and every item's texts"
+        Some(items.capacity() * size + texts + indexes),
+        "the last hold is the list, every item's texts and the indexes named"
     );
     assert!(
         holds.windows(2).all(|w| w[0] < w[1]),
@@ -147,6 +156,30 @@ fn the_items_are_held_at_their_list_and_texts_and_the_list_before_it_grows() {
     assert!(
         holds.len() >= 4,
         "a hold before and after each slice: {holds:?}"
+    );
+}
+
+#[test]
+fn each_index_a_request_names_is_held_with_its_items() {
+    // Every operation names another missing index: the lookups remembered
+    // grow with the request, as its items do.
+    let names: Vec<String> = (0..200)
+        .map(|n| format!("{}{n}", "m".repeat(200)))
+        .collect();
+    let body: String = names.iter().map(|name| doc(name, "1")).collect();
+    let Held {
+        items,
+        holds,
+        indexes,
+        ..
+    } = held(&body, 4096, usize::MAX);
+    let items = items.unwrap();
+    let named: usize = names.iter().map(String::len).sum();
+    assert!(indexes >= named, "{indexes} < {named}");
+    let texts: usize = items.iter().map(Item::held_bytes).sum();
+    assert_eq!(
+        holds.last().copied(),
+        Some(items.capacity() * std::mem::size_of::<Item>() + texts + indexes)
     );
 }
 
@@ -168,6 +201,7 @@ fn a_hold_refused_after_a_slice_applied_answers_it_and_fails_the_rest() {
         items,
         answer,
         holds,
+        ..
     } = held(&body, 128, limit);
     let applied = items.unwrap().len();
     assert!(
@@ -206,6 +240,7 @@ fn a_hold_refused_for_a_slice_s_texts_fails_only_what_follows() {
         items,
         answer,
         holds,
+        ..
     } = held(&body, 64, limit);
     assert_eq!(items.unwrap().len(), 1, "the first slice applied");
     assert_eq!(holds, vec![std::mem::size_of::<Item>()]);

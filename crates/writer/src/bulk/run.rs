@@ -37,6 +37,8 @@ pub struct Bulk<'t, T: Target> {
     /// The heap bytes the items hold beyond the list itself.
     items_held: usize,
     indexes: HashMap<String, Option<IndexInfo>>,
+    /// The heap bytes the remembered indexes hold beyond the map itself.
+    indexes_held: usize,
     written: Vec<(String, u32)>,
 }
 
@@ -63,6 +65,7 @@ impl<'t, T: Target> Bulk<'t, T> {
             items_held: 0,
             // ALLOC: one entry an index the request names.
             indexes: HashMap::new(),
+            indexes_held: 0,
             // ALLOC: one entry a shard written.
             written: Vec::new(),
         }
@@ -215,15 +218,29 @@ impl<'t, T: Target> Bulk<'t, T> {
         capacity
             .saturating_mul(std::mem::size_of::<Item>())
             .saturating_add(self.items_held)
+            .saturating_add(self.indexes_bytes())
+    }
+
+    /// About how many bytes the indexes the request named are remembered at.
+    /// The map's slots, each an entry and a control byte, and the names and
+    /// texts the entries hold.
+    pub fn indexes_bytes(&self) -> usize {
+        let slot = std::mem::size_of::<(String, Option<IndexInfo>)>().saturating_add(1);
+        self.indexes
+            .capacity()
+            .saturating_mul(slot)
+            .saturating_add(self.indexes_held)
     }
 
     /// About how many bytes the items answered so far hold, the list's
-    /// capacity included: what the request keeps until it answers.
+    /// capacity and the indexes named included: what the request keeps until
+    /// it answers.
     pub fn items_bytes(&self) -> usize {
         self.items
             .capacity()
             .saturating_mul(std::mem::size_of::<Item>())
             .saturating_add(self.items_held)
+            .saturating_add(self.indexes_bytes())
     }
 
     /// Refreshes the shards written when the request asked, and answers its
@@ -321,6 +338,13 @@ impl<'t, T: Target> Bulk<'t, T> {
             Some(known) => known.clone(),
             None => {
                 let found = self.target.index(&item.index);
+                let info = found
+                    .as_ref()
+                    .map_or(0, |i| i.name.capacity().saturating_add(i.uuid.capacity()));
+                self.indexes_held = self
+                    .indexes_held
+                    .saturating_add(item.index.len())
+                    .saturating_add(info);
                 self.indexes.insert(item.index.clone(), found.clone());
                 found
             }
