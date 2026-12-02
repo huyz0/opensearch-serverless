@@ -11,6 +11,7 @@ impl WriterRole {
     pub(crate) fn configure(&mut self, config: &Config, budget: &MemoryBudget) {
         self.set_write_limiter(config.write_limit.build());
         self.set_hand_off(config.hand_off);
+        self.set_hand_back(config.hand_back);
         self.set_evict_headroom_percent(config.evict_headroom_percent);
         self.set_pinned_indexes(config.pinned_indexes.iter().cloned());
         self.set_shard_cap(ShardCap {

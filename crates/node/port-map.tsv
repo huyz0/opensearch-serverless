@@ -592,3 +592,5 @@ src/membership_k8s/api.rs	new		the endpoint slice requests and what an answer sa
 src/membership_k8s/tests.rs	new		the provider against a fake API server on a loopback socket
 src/plugins/membership.rs	new		a plugin that serves the membership point as the node provider
 src/plugins/membership/tests.rs	new		the plugin provider over a linked-in plugin and the real guard
+src/writer/hand_back.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
+src/boot/config/activation.rs	new		the pinned indexes setting parsed beside the rest of the configuration

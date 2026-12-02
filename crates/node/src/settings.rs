@@ -68,6 +68,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         #[cfg(feature = "writer")]
         crate::writer::CAPACITY_SETTINGS,
         #[cfg(feature = "writer")]
+        crate::writer::HAND_BACK_SETTINGS,
+        #[cfg(feature = "writer")]
         crate::writer::MERGE_SETTINGS,
         #[cfg(feature = "writer")]
         crate::writer::PACK_SETTINGS,
@@ -126,7 +128,7 @@ mod tests {
                 oss_blob::settings::SETTINGS.len()
                     + plugins
                     + 10 * usize::from(reader)
-                    + if writer { 52 + usize::from(reader) } else { 0 }
+                    + if writer { 53 + usize::from(reader) } else { 0 }
                     + usize::from(reader && writer)
                     + 2 * usize::from(writer && cfg!(feature = "coordinator"))
                     + usize::from(cfg!(feature = "extensions"))
@@ -182,6 +184,7 @@ mod tests {
                 "serverless.activation.evict_headroom_percent",
                 "serverless.activation.pinned_indexes",
                 "serverless.activation.hand_off.enabled",
+                "serverless.placement.hand_back.enabled",
                 "serverless.writer.merge.enabled",
                 "serverless.writer.merge.segments_per_tier",
                 "serverless.writer.merge.max_merge_at_once",

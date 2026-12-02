@@ -19,6 +19,7 @@ mod fanout;
 mod gate;
 mod get;
 mod growth;
+mod hand_back;
 mod heads;
 mod hibernate;
 mod incarnation;
@@ -83,6 +84,10 @@ pub use dead_log_pass::{
     DeadLogParts, DeadLogPass, DeadLogReport, DeadMailbox, DeadSnapshot, REAPERS,
 };
 pub use dead_logs::{StoreCommits, StoreNodeLogs};
+pub use hand_back::{
+    ACTIVE_MILLIS as HAND_BACK_ACTIVE_MILLIS, HAND_BACK_ENABLED, PER_PASS as HAND_BACK_PER_PASS,
+    SETTINGS as HAND_BACK_SETTINGS,
+};
 pub use heads::{HeadAdmission, ShardNames};
 pub use hibernate::{
     GIVE_BACK_PER_PASS, HIBERNATE_AFTER_MILLIS, HibernatePass, KEEP_ASLEEP_MILLIS,
@@ -118,6 +123,18 @@ enum Failure {
     Unavailable(String),
     /// The node's write limiter refused it before anything was applied.
     Throttled(String),
+    /// Nothing was applied: the shard was handed back to this node, which
+    /// takes the write instead.
+    Moved(String),
+}
+
+/// A group refused before anything was applied because the shard went to
+/// `node`.
+fn moved(n: usize, node: &str) -> Vec<Result<Written, Failure>> {
+    // ALLOC: one outcome an item of the group, on a group racing a hand-back.
+    (0..n)
+        .map(|_| Err(Failure::Moved(node.to_owned())))
+        .collect()
 }
 
 /// The shards held, by index uuid and shard number.
@@ -165,6 +182,8 @@ pub struct WriterRole {
     /// The live node whose head holds a shard this node was asked to write.
     redirects: Mutex<Redirects>,
     hibernation: hibernate::Hibernation,
+    /// Shards handed back to the node placement names.
+    hand_back: hand_back::HandBack,
     /// The most shards held, when set.
     cap: OnceLock<ShardCap>,
     counters: capacity::Counters,
@@ -217,6 +236,7 @@ impl WriterRole {
             // ALLOC: one entry a shard another node holds that this node was asked to write.
             redirects: Mutex::new(HashMap::new()),
             hibernation: hibernate::Hibernation::default(),
+            hand_back: hand_back::HandBack::default(),
             cap: OnceLock::new(),
             counters: capacity::Counters::default(),
             pipeline_depth: AtomicUsize::new(1),
@@ -409,11 +429,25 @@ impl WriterRole {
             return self.group_pipelined(&slot, index, shard, group);
         }
         let held = Arc::clone(&slot);
-        let mut slot = lock(&slot);
+        // A caller that wants the shard quiet (a move, a sleep, a refresh)
+        // goes first: this path holds the slot lock for the whole write, so
+        // without stepping aside a busy shard would never let it in.
+        let mut slot = loop {
+            let guard = lock(&slot);
+            let pipe = guard.pipeline();
+            if !pipe.must_wait(usize::MAX) {
+                break guard;
+            }
+            drop(guard);
+            pipe.wait_ready(usize::MAX);
+        };
         if slot.asleep() {
             // Slept after this write took the slot: wake the shard.
             drop(slot);
             return self.group(index, shard, group);
+        }
+        if let Some(to) = slot.moved_to() {
+            return moved(group.len(), to);
         }
         if slot.released() {
             return unavailable(group.len(), || {
