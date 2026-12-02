@@ -72,6 +72,12 @@ pub enum SettingsRefused {
         /// Its flat size.
         actual: usize,
     },
+    /// The result holds values that cannot stand together, in the caller's
+    /// words.
+    Invalid {
+        /// Why.
+        reason: String,
+    },
 }
 
 /// The register as a settings source: a scalar reads as its text, and a
@@ -102,6 +108,7 @@ impl fmt::Display for SettingsRefused {
                 f,
                 "cluster settings too large: {actual}, limit {MAX_CLUSTER_SETTINGS_BYTES}"
             ),
+            Self::Invalid { reason } => f.write_str(reason),
         }
     }
 }

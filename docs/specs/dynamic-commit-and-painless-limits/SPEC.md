@@ -37,10 +37,13 @@ Moving the three commit switches had its own two reviews; both chose a read at s
 - AC-6: the commit cost soak's staged runs set their 10 s checkpoint age through the cluster setting, written before the node starts, and its bounds hold as before.
 - AC-7: a node reads staging, logging and opening from logged commits from the register at start, each `true` when not set; the three variables are ignored and each named in a warning.
 - AC-8: with staging off, logging and opening are off; with logging off, opening is off; neither combination stops a node from starting, and each switch turned off this way is named in a warning.
+- AC-9: a checked register update judges the settings as the update leaves them, read in the attempt that writes them, and writes nothing it refuses.
+- AC-10: `PUT /_cluster/settings` refuses (400) an update that names a commit switch and leaves logging on with staging off, or opening on with logging off, judged against what the register already holds, naming every switch to turn off in one message; an update that names no commit switch is not refused for a combination the register already holds; a node's start still derives such a register off (AC-8), for a register written another way.
+- AC-11: the in-process test rig starts its nodes with the knobs that moved to the register read from it when the register sets them, so a test sets the commit switches with a register write; where the register does not, the rig keeps its own variable.
 
 ## Test plan
 
-AC-1: `crates/node/src/writer/publishing/checkpoint_age.rs`. AC-2: `crates/node/src/boot/config/commit_tests.rs`. AC-3: `crates/node/src/painless_setting.rs` and `crates/reader/src/painless_switch.rs`. AC-4, AC-5: `crates/node/tests/follow_settings.rs`, a process of its own since the limits are process-wide. AC-6: `crates/node/tests/commit_cost.rs`. AC-7, AC-8: `crates/node/src/boot/persisted_tests.rs` and `crates/node/src/boot/config/commit_tests.rs`.
+AC-1: `crates/node/src/writer/publishing/checkpoint_age.rs`. AC-2: `crates/node/src/boot/config/commit_tests.rs`. AC-3: `crates/node/src/painless_setting.rs` and `crates/reader/src/painless_switch.rs`. AC-4, AC-5: `crates/node/tests/follow_settings.rs`, a process of its own since the limits are process-wide. AC-6: `crates/node/tests/commit_cost.rs`. AC-7, AC-8: `crates/node/src/boot/persisted_tests.rs` and `crates/node/src/boot/config/commit_tests.rs`. AC-9: `crates/meta/tests/descriptors/cluster_config.rs`. AC-10: `crates/writer/src/publish/staging.rs` and `crates/node/tests/cluster_commit_switches.rs`. AC-11: `crates/node/tests/commit_cost.rs` over `crates/node/tests/suite_rig/mod.rs`.
 
 ## S3 request budget
 
@@ -54,3 +57,4 @@ None: the defaults are the values a node used before, and a cluster with nothing
 
 - The coordinator's checkpoint bounds and the writer's (`staging::check`) are separate constants with the same values; the node's `PUT` route checks both.
 - Lowering a Painless limit on a live cluster can fail scripts that ran before; raising above the default needs a code change, on purpose.
+- Turning staging off now takes logging and opening off in the same update: an operator who sends staging alone gets a 400 naming what to add. The refusal is judged in the compare-and-swap attempt that writes, so two updates cannot together leave what one alone would be refused.

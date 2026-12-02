@@ -149,6 +149,42 @@ fn an_update_the_java_would_refuse_writes_nothing() {
     }
 }
 
+// docs/specs/dynamic-commit-and-painless-limits AC-9
+#[test]
+fn a_checked_update_judges_the_merged_result_and_writes_nothing_it_refuses() {
+    for b in all() {
+        let c = config(&b);
+        let mut buf = [0u8; 1024];
+        c.update(&[("a", Some("1"))], &mut buf).unwrap();
+        let before = c.read(&mut buf).unwrap();
+        // The check sees what the register holds as well as what changes.
+        let both = |s: &ClusterSettings| {
+            if s.get("a").is_some() && s.get("b").is_some() {
+                Err("a and b do not stand together".to_owned())
+            } else {
+                Ok(())
+            }
+        };
+        let (got, sent) = counted(b.meter(), || {
+            c.update_checked(&[("b", Some("2"))], &mut buf, &both)
+        });
+        match &got {
+            Err(MetaError::SettingsRefused(SettingsRefused::Invalid { reason })) => {
+                assert_eq!(reason, "a and b do not stand together");
+                assert_eq!(got.as_ref().unwrap_err().to_string(), *reason);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(sent, [(Get, 1)], "{:?}", b.kind);
+        assert_eq!(c.read(&mut buf).unwrap(), before);
+        let written = c
+            .update_checked(&[("a", None), ("b", Some("2"))], &mut buf, &both)
+            .unwrap();
+        assert_eq!(written.get("b"), Some(&value("2")));
+        assert_eq!(written.get("a"), None);
+    }
+}
+
 #[test]
 fn a_value_too_long_for_the_buffer_is_refused() {
     for b in all() {

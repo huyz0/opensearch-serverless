@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting};
+use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting, Source};
 
 use super::register::Known;
 use crate::boot_clock::BootInstant;
@@ -128,6 +128,79 @@ pub(super) struct Staged {
     pub(super) oldest: BootInstant,
 }
 
+/// The commit switches `source` leaves on that their companion turns off:
+/// logging logs staged commits only, and opening opens logged ones only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unmatched {
+    /// Logging is on and staging is off.
+    pub logged: bool,
+    /// Opening from logged commits is on and commits are not logged.
+    pub open: bool,
+}
+
+/// Which commit switches `source` leaves on without their companion, a
+/// switch it does not set or sets to a value its setting refuses taking its
+/// default.
+#[must_use]
+pub fn unmatched(source: &dyn Source) -> Unmatched {
+    let on = |setting: &BoolSetting| setting.get(source).unwrap_or(setting.default());
+    let staging = on(&STAGING);
+    let logged = on(&LOGGED);
+    Unmatched {
+        logged: logged && !staging,
+        open: on(&OPEN_FROM_LOGGED) && !(staging && logged),
+    }
+}
+
+/// Whether `key` is one of the commit switches [`check_switches`] judges.
+#[must_use]
+pub fn is_switch(key: &str) -> bool {
+    [&STAGING, &LOGGED, &OPEN_FROM_LOGGED]
+        .iter()
+        .any(|s| s.setting().key == key)
+}
+
+/// Refuses settings that leave a commit switch on without its companion, as
+/// a settings update would leave them.
+///
+/// # Errors
+///
+/// Every switch to turn off with the update, for logging left on without
+/// staging or opening left on without logging.
+pub fn check_switches(source: &dyn Source) -> Result<(), String> {
+    let unmatched = unmatched(source);
+    let key = |s: &BoolSetting| s.setting().key;
+    let reason = match (unmatched.logged, unmatched.open) {
+        (false, false) => return Ok(()),
+        // ALLOC: one message, once, on a refused update.
+        (true, true) => format!(
+            "[{}] and [{}] need [{}]: logging logs staged commits only, and opening opens \
+             logged ones only; set [{}] and [{}] to false in the same update",
+            key(&LOGGED),
+            key(&OPEN_FROM_LOGGED),
+            key(&STAGING),
+            key(&LOGGED),
+            key(&OPEN_FROM_LOGGED)
+        ),
+        // ALLOC: one message, once, on a refused update.
+        (true, false) => format!(
+            "[{}] needs [{}]: it logs staged commits only; set [{}] to false in the same update",
+            key(&LOGGED),
+            key(&STAGING),
+            key(&LOGGED)
+        ),
+        // ALLOC: one message, once, on a refused update.
+        (false, true) => format!(
+            "[{}] needs [{}]: it opens from logged commits only; set [{}] to false in the same \
+             update",
+            key(&OPEN_FROM_LOGGED),
+            key(&LOGGED),
+            key(&OPEN_FROM_LOGGED)
+        ),
+    };
+    Err(reason)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,5 +230,64 @@ mod tests {
         assert!(STAGING.default() && LOGGED.default() && OPEN_FROM_LOGGED.default());
         assert_eq!(CHECKPOINT_MILLIS.default(), 60_000);
         assert!(check(60_000, 5_000).is_ok());
+    }
+
+    // docs/specs/dynamic-commit-and-painless-limits AC-10
+    #[test]
+    fn a_switch_left_on_without_its_companion_is_refused() {
+        let key = |s: &BoolSetting| s.setting().key;
+        let refused = |pairs: &[(&str, &str)]| check_switches(&pairs).err();
+        assert_eq!(refused(&[]), None, "the defaults stand together");
+        let staging_off = refused(&[(key(&STAGING), "false")]).expect("refused");
+        assert!(
+            staging_off.starts_with(
+                "[serverless.wal.node_log.commits.logged] and \
+                 [serverless.wal.node_log.commits.open_from_logged] need"
+            ),
+            "both named at once: {staging_off}"
+        );
+        let staging_and_logged_off =
+            refused(&[(key(&STAGING), "false"), (key(&LOGGED), "false")]).expect("refused");
+        assert!(
+            staging_and_logged_off
+                .starts_with("[serverless.wal.node_log.commits.open_from_logged] needs"),
+            "{staging_and_logged_off}"
+        );
+        assert!(is_switch(key(&STAGING)) && is_switch(key(&OPEN_FROM_LOGGED)));
+        assert!(!is_switch(CHECKPOINT_MILLIS.setting().key));
+        let logged_off = refused(&[(key(&LOGGED), "false")]).expect("refused");
+        assert!(
+            logged_off.starts_with("[serverless.wal.node_log.commits.open_from_logged] needs"),
+            "{logged_off}"
+        );
+        assert_eq!(
+            refused(&[
+                (key(&STAGING), "true"),
+                (key(&LOGGED), "false"),
+                (key(&OPEN_FROM_LOGGED), "false")
+            ]),
+            None
+        );
+        assert_eq!(
+            refused(&[
+                (key(&STAGING), "false"),
+                (key(&LOGGED), "false"),
+                (key(&OPEN_FROM_LOGGED), "false")
+            ]),
+            None,
+            "all three off"
+        );
+        assert_eq!(
+            unmatched(&[(key(&STAGING), "false")].as_slice()),
+            Unmatched {
+                logged: true,
+                open: true
+            }
+        );
+        assert_eq!(
+            unmatched(&[(key(&STAGING), "nope")].as_slice()),
+            Unmatched::default(),
+            "a refused value takes its default"
+        );
     }
 }

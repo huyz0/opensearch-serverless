@@ -8,3 +8,6 @@
 - AC-6: `the_commit_switches_cost_no_more_than_the_defaults` in crates/node/tests/commit_cost.rs
 - AC-7: `the_commit_switches_are_read_from_the_register_and_their_variables_ignored` and `each_moved_knob_is_registered_and_its_default_is_the_environments` in crates/node/src/boot/persisted_tests.rs
 - AC-8: `commit_logging_and_opening_are_on_by_default_and_logging_needs_staging` and `opening_from_logged_commits_needs_logging` in crates/node/src/boot/config/commit_tests.rs; the register case in `the_commit_switches_are_read_from_the_register_and_their_variables_ignored`
+- AC-9: `a_checked_update_judges_the_merged_result_and_writes_nothing_it_refuses` in crates/meta/tests/descriptors/cluster_config.rs
+- AC-10: `a_switch_left_on_without_its_companion_is_refused` in crates/writer/src/publish/staging.rs; `a_commit_switch_left_on_without_its_companion_is_400_and_writes_nothing` in crates/node/tests/cluster_commit_switches.rs (seen red, 200, with the route's check removed; and red, 400 on an unrelated key, with the check run on every update)
+- AC-11: `the_commit_switches_cost_no_more_than_the_defaults` in crates/node/tests/commit_cost.rs (seen red, the Off mode starting staged at 60 s, with the rig reading only its variables)

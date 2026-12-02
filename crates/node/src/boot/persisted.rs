@@ -154,20 +154,17 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
 /// because the switch it works with is: logging only logs staged commits,
 /// and opening only opens logged ones.
 fn derived_off(held: &dyn Source) -> Vec<String> {
-    let on =
-        |setting: &oss_types::settings::BoolSetting| setting.get(held).unwrap_or(setting.default());
-    let staging = on(&staging::STAGING);
-    let logged = on(&staging::LOGGED);
+    let unmatched = staging::unmatched(held);
     // ALLOC: at most two lines, at start.
     let mut out = Vec::new();
-    if logged && !staging {
+    if unmatched.logged {
         out.push(format!(
             "[{}] is off: it logs staged commits only, and [{}] is false",
             staging::LOGGED.setting().key,
             staging::STAGING.setting().key
         ));
     }
-    if on(&staging::OPEN_FROM_LOGGED) && !(staging && logged) {
+    if unmatched.open {
         out.push(format!(
             "[{}] is off: it opens from logged commits only, and commits are not logged",
             staging::OPEN_FROM_LOGGED.setting().key

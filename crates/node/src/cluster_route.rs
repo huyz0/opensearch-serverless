@@ -238,9 +238,21 @@ impl ClusterService {
             .map(|(key, value)| (key.as_str(), value.as_deref()))
             .collect();
         let mut buf = Self::buffer(req)?;
+        // An update that names a commit switch is judged as it leaves the
+        // register, in the attempt that writes it; one that names none is
+        // not refused for a combination already held.
+        let names_switch = changes
+            .iter()
+            .any(|(key, _)| oss_writer::publish::staging::is_switch(key));
         let written = self
             .config
-            .update(&changes, &mut buf)
+            .update_checked(&changes, &mut buf, &|merged| {
+                if names_switch {
+                    oss_writer::publish::staging::check_switches(merged)
+                } else {
+                    Ok(())
+                }
+            })
             .map_err(|e| failed(&e))?;
         if let Some(gates) = &self.gates {
             gates.apply(&written);
