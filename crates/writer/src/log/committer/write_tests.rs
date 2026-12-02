@@ -27,10 +27,12 @@ impl ShardAdmission for Admit {
 
 fn committer() -> NodeLogCommitter {
     let store = Arc::new(Emulator::new(1 << 30, 7));
+    // ALLOC: test rig, built once.
     let log = NodeLogStore::new(store as Arc<dyn BlobStore>, "", "node-1").expect("names");
     NodeLogCommitter::new(
         log,
         7,
+        // ALLOC: test rig, built once.
         Box::new(Lease),
         Box::new(Admit),
         CommitterConfig {
@@ -45,6 +47,7 @@ fn commit(c: &NodeLogCommitter, id: &str, seq: i64) -> Result<(), CommitError> {
     c.commit(
         &shard,
         1,
+        // ALLOC: one test record.
         &[WalRecord::index(
             id.to_owned(),
             format!("{{\"n\":{seq}}}"),
