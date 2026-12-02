@@ -670,3 +670,5 @@ src/boot/loops/plugin_jobs.rs	new		the threads that list the jobs plugins regist
 src/plugins/schedule.rs	new		the schedule.put, schedule.get and schedule.delete host operations over the job store (job framework, slice 5b)
 src/plugins/schedule_kind.rs	new		a plugin kind's due jobs as a kind on the shared job loop, calling job_run (job framework, slice 5b)
 src/plugins/schedule_tests.rs	new		a plugin registers jobs and the node calls job_run once per slot
+src/job_loop/placement.rs	new		which live nodes read a registry shard in shard placement (job framework, slice 6)
+src/job_loop/placement_tests.rs	new		the shard placement and its spread at 16, 64 and 128 nodes

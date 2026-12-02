@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use oss_blob::{BlobStore, Emulator};
 use oss_ext::CallError;
 use oss_ext::host::{HostError, Who};
+use oss_ext::manifest::Discovery;
 use oss_ext::native::NativeInstance;
 use oss_ext::schedule::{ScheduleSink, decode_run};
 use oss_meta::PluginJobStore;
@@ -77,7 +78,14 @@ fn who<'a>(plugin: &'a str, tenant: &'a str) -> Who<'a> {
 fn kind(r: &Rig) -> PluginJobKind {
     let plugin = Arc::clone(&r.registry.plugins()[0]);
     let store = r.sink.store("mon", "monitor").expect("declared");
-    PluginJobKind::new(plugin, "monitor", store, 10, || 0)
+    PluginJobKind::new(
+        plugin,
+        "monitor",
+        store,
+        (10, Discovery::Tenant),
+        "node-000",
+        || 0,
+    )
 }
 
 #[test]
@@ -283,4 +291,52 @@ fn a_plugin_registers_a_job_through_the_host_it_was_given() {
     // The job is in the store the loop reads.
     let jobs = PluginJobStore::new(store, "d/", "p-mon-monitor").expect("store");
     assert_eq!(jobs.get("acme", "from-host").expect("read"), Some(60));
+}
+
+fn kind_on(r: &Rig, node: &str, discovery: Discovery) -> PluginJobKind {
+    let plugin = Arc::clone(&r.registry.plugins()[0]);
+    let store = r.sink.store("mon", "monitor").expect("declared");
+    PluginJobKind::new(plugin, "monitor", store, (10, discovery), node, || 0)
+}
+
+/// `shard` discovery: a node lists the tenants of the registry shards it is
+/// one of the two claimers of, and the nodes together list them all.
+#[test]
+fn shard_discovery_reads_only_the_shards_a_node_owns_and_every_shard_is_owned() {
+    let r = rig();
+    // Tenants enough to land in many registry shards; no manifest limit
+    // applies below two jobs a tenant.
+    let tenants: Vec<String> = (0..60).map(|i| format!("tenant-{i}")).collect();
+    for t in &tenants {
+        r.sink.put(&who("mon", t), "monitor", "m", 10).expect("put");
+    }
+    let nodes: Vec<String> = (0..16).map(|i| format!("node-{i:03}")).collect();
+    let live: Vec<&str> = nodes.iter().map(String::as_str).collect();
+    let listed = |node: &str, discovery: Discovery| -> Vec<String> {
+        let k = kind_on(&r, node, discovery);
+        k.collect(25_000, &live);
+        let mut due: Vec<String> = k
+            .collect(31_000, &live)
+            .iter()
+            .map(|d| k.tenant(d))
+            .collect();
+        due.sort();
+        due
+    };
+    let all = listed("node-000", Discovery::Tenant);
+    assert_eq!(all.len(), 60);
+    let mine = listed("node-000", Discovery::Shard);
+    assert!(mine.len() < all.len(), "{} of {}", mine.len(), all.len());
+    let mut union: Vec<String> = nodes
+        .iter()
+        .flat_map(|n| listed(n, Discovery::Shard))
+        .collect();
+    union.sort();
+    union.dedup();
+    assert_eq!(union, all, "no tenant is left unread");
+    // With no live list a shard-placement node reads everything, as the loop
+    // does before it knows the fleet.
+    let k = kind_on(&r, "node-000", Discovery::Shard);
+    k.collect(25_000, &[]);
+    assert_eq!(k.collect(31_000, &[]).len(), 60);
 }
