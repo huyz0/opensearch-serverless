@@ -164,11 +164,6 @@ pub struct Target {
     pub target: String,
 }
 
-/// Resolves every target name before anything is written, as the shell does:
-/// each requested index must be captured, no two may become one name, and
-/// no target may be a reserved name (the node checks the rest of a name's
-/// rules against the metadata plane's).
-///
 /// The names a restore asks for, read as `IndexUtils.filterIndices` reads
 /// them: a `*` pattern stands for every captured index it matches, in
 /// captured order; a `-` name or pattern, applied after the rest, removes
@@ -217,6 +212,11 @@ fn expand<'a>(named: &'a [String], captured: &'a [String]) -> Result<Vec<&'a str
     Ok(out)
 }
 
+/// Resolves every target name before anything is written, as the shell does:
+/// each requested index must be captured, no two may become one name, and
+/// no target may be a reserved name (the node checks the rest of a name's
+/// rules against the metadata plane's).
+///
 /// # Errors
 ///
 /// 404 `index_not_found` for an index the snapshot did not capture; 400
