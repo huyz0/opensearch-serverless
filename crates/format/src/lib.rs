@@ -68,6 +68,7 @@ mod point_in_time;
 mod pruning_digest;
 mod reclaim_intent;
 mod register;
+mod registry_rev;
 mod repository_record;
 mod restore_mark;
 mod schedule_registry;
@@ -159,6 +160,7 @@ pub use reclaim_intent::{
     MAX_RECLAIM_INTENT_BYTES, ReclaimIntent, reclaim_bucket, reclaim_bucket_start,
 };
 pub use register::{GENERATION_BYTES, Register};
+pub use registry_rev::{MAX_REV_BYTES, RegistryRevs, registry_rev_key_in};
 pub use repository_record::{MAX_REPOSITORY_RECORD_BYTES, NATIVE_TYPE, RepositoryRecord};
 pub use restore_mark::{RESTORING_KEY, RESTORING_WHY, is_restoring, mark_restoring};
 pub use schedule_registry::{

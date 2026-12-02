@@ -30,6 +30,8 @@ use oss_format::{
     registry_shard_key_in, registry_shard_of, run_claim_key_in,
 };
 
+use crate::bitmap::{bit, set_bit};
+use crate::claim::Claim;
 use crate::error::MetaError;
 
 /// How many times a change reads a register and swaps before giving up to
@@ -37,7 +39,7 @@ use crate::error::MetaError;
 const ATTEMPTS: u32 = 8;
 
 /// The bytes of the active-shard bitmap.
-const ACTIVE_BYTES: usize = REGISTRY_SHARDS / 8;
+pub(crate) const ACTIVE_BYTES: usize = REGISTRY_SHARDS / 8;
 
 /// Every this many visits a reader scans all shards and adds any it finds
 /// that the bitmap lacks, so a tenant an older build registered without a bit
@@ -54,21 +56,13 @@ pub fn set_active_shards_default(on: bool) {
     ACTIVE_SHARDS_DEFAULT.store(on, Ordering::Relaxed);
 }
 
-/// What a claim found: whether this caller holds the slot, and the
-/// register's generation to hint the next claim of the monitor with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Claim {
-    /// Whether this caller holds the slot.
-    pub won: bool,
-    /// The generation after this claim, or as last read.
-    pub generation: u64,
-}
-
 /// The registry of one plugin in one deployment.
 pub struct ScheduleRegistry {
-    store: Arc<dyn BlobStore>,
-    base: String,
-    namespace: String,
+    pub(crate) store: Arc<dyn BlobStore>,
+    pub(crate) base: String,
+    pub(crate) namespace: String,
+    /// Whether changes keep the per-tenant counters.
+    pub(crate) revs: bool,
     /// Whether this process saw the in-use marker, so it asks no more.
     marked: AtomicBool,
     /// Whether a first registration writes the marker: a registry whose
@@ -121,6 +115,7 @@ impl ScheduleRegistry {
             // ALLOC: one copy of the base and of the namespace, once a registry.
             base: base.to_owned(),
             namespace: namespace.to_owned(),
+            revs: false,
             marked: AtomicBool::new(false),
             mark: false,
             active: None,
@@ -340,6 +335,8 @@ impl ScheduleRegistry {
     pub fn register(&self, tenant: &str) -> Result<(), MetaError> {
         check_tenant_id(tenant)?;
         let key = registry_shard_key_in(&self.base, &self.namespace, registry_shard_of(tenant))?;
+        // The counter moves before the shard does.
+        self.bump_rev(tenant)?;
         for _ in 0..ATTEMPTS {
             self.mark_active(registry_shard_of(tenant))?;
             let (mut shard, generation) = self.read(&key)?;
@@ -374,13 +371,18 @@ impl ScheduleRegistry {
     ) -> Result<bool, MetaError> {
         check_tenant_id(tenant)?;
         let key = registry_shard_key_in(&self.base, &self.namespace, registry_shard_of(tenant))?;
+        let mut bumped = false;
         for _ in 0..ATTEMPTS {
             let (mut shard, generation) = self.read(&key)?;
             if !shard.contains(tenant) || has_enabled()? {
                 return Ok(false);
             }
             shard.remove(tenant);
+            if !std::mem::replace(&mut bumped, true) {
+                self.bump_rev(tenant)?;
+            }
             if self.swap(&key, generation, &shard)? {
+                self.prune_rev(tenant);
                 return Ok(true);
             }
         }
@@ -462,7 +464,7 @@ impl ScheduleRegistry {
         Err(MetaError::Contended)
     }
 
-    fn read(&self, key: &str) -> Result<(RegistryShard, u64), MetaError> {
+    pub(crate) fn read(&self, key: &str) -> Result<(RegistryShard, u64), MetaError> {
         // ALLOC: one shard's worth, the most a register here holds, per read.
         let mut buf = vec![0u8; MAX_REGISTRY_SHARD_BYTES];
         match self.store.read_register(key, &mut buf)? {
@@ -474,7 +476,12 @@ impl ScheduleRegistry {
         }
     }
 
-    fn swap(&self, key: &str, generation: u64, shard: &RegistryShard) -> Result<bool, MetaError> {
+    pub(crate) fn swap(
+        &self,
+        key: &str,
+        generation: u64,
+        shard: &RegistryShard,
+    ) -> Result<bool, MetaError> {
         // ALLOC: one shard's worth, the most a register here holds, per swap.
         let mut buf = vec![0u8; MAX_REGISTRY_SHARD_BYTES];
         let len = shard.write(&mut buf)?;
@@ -485,16 +492,5 @@ impl ScheduleRegistry {
             self.store.swap_register(key, generation, value)?
         };
         Ok(matches!(outcome, SwapOutcome::Applied(_)))
-    }
-}
-
-fn bit(bits: &[u8; ACTIVE_BYTES], shard: usize) -> bool {
-    bits.get(shard / 8)
-        .is_some_and(|b| b & (1 << (shard % 8)) != 0)
-}
-
-fn set_bit(bits: &mut [u8; ACTIVE_BYTES], shard: usize) {
-    if let Some(b) = bits.get_mut(shard / 8) {
-        *b |= 1 << (shard % 8);
     }
 }
