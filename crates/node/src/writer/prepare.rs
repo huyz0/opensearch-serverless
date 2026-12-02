@@ -104,7 +104,7 @@ impl WriterRole {
     /// answers this process's ephemeral id, or why not (no opener that takes
     /// heads, the shard held here already, a name too long, a newer term
     /// prepared, too many prepared, or no memory for the standby). A commit
-    /// past [`STANDBY_MAX_BYTES`], or one that cannot be read, is prepared
+    /// past `STANDBY_MAX_BYTES`, or one that cannot be read, is prepared
     /// with no standby. Past
     /// [`PREPARED_KEPT`] standbys the prepare keeps none, and the open that
     /// follows restores the whole commit.
