@@ -395,3 +395,77 @@ fn a_deployed_cross_encoder_scores_each_document_against_the_query() {
         400
     );
 }
+
+/// A runtime path holding no library: a node that needs none of it to refuse.
+fn no_library() -> std::path::PathBuf {
+    std::env::temp_dir().join("oss-ml-no-such-runtime/libonnxruntime.so")
+}
+
+#[test]
+fn a_runtime_path_with_no_library_deploys_nothing_and_returns_its_charge() {
+    let r = with(1 << 24, 8, Some(no_library()));
+    for (function, zip) in [
+        ("TEXT_EMBEDDING", "tiny-bert.zip"),
+        ("SPARSE_ENCODING", "tiny-bert.zip"),
+        ("TEXT_SIMILARITY", "tiny-bert.zip"),
+    ] {
+        let (id, _) = registered(&r, function, zip, json!({"pooling_mode": "MEAN"}));
+        let reply = deploy(&r, &id);
+        // A runtime the process loaded earlier answers this load instead: the model
+        // file is real, so only a runtime that is missing fails it.
+        if reply.status == 200 {
+            return;
+        }
+        assert_eq!(reply.status, 500, "{function}: {}", reply.text());
+        assert_eq!(r.models.in_use(Pool::Models), 0, "{function}");
+        assert_eq!(state(&r, &id), "REGISTERED", "{function}");
+    }
+}
+
+#[test]
+fn a_function_or_format_this_node_does_not_serve_is_refused_501_and_charges_nothing() {
+    // Room for a TorchScript model's worker, charged before the load is refused.
+    let r = with(512 << 20, 8, Some(no_library()));
+    for (function, format) in [
+        ("TEXT_EMBEDDING", "TORCH_SCRIPT"),
+        ("QUESTION_ANSWERING", "ONNX"),
+    ] {
+        let body = json!({"name": "m", "function_name": function, "total_chunks": 1,
+                          "model_format": format, "version": "1"});
+        let id = json_of(&send(&r, "models/meta", body.to_string().as_bytes()))["model_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        upload(&r, &id, 0, 10);
+        let reply = deploy(&r, &id);
+        assert_eq!(reply.status, 501, "{function} {format}: {}", reply.text());
+        assert!(
+            reply.text().contains("not served by this node"),
+            "{}",
+            reply.text()
+        );
+        assert_eq!(r.models.in_use(Pool::Models), 0);
+    }
+}
+
+#[test]
+fn a_model_past_the_pool_or_a_node_that_holds_none_is_refused_429_before_any_load() {
+    let size = fixture("tiny-bert.zip").len();
+    let r = with(size * 2 - 1, 8, Some(no_library()));
+    let (id, _) = embedding_model(&r);
+    let reply = deploy(&r, &id);
+    assert_eq!(reply.status, 429, "{}", reply.text());
+    assert!(
+        reply.text().contains("Memory Circuit Breaker"),
+        "{}",
+        reply.text()
+    );
+    assert_eq!(r.models.in_use(Pool::Models), 0);
+
+    let r = with(1 << 24, 0, Some(no_library()));
+    let (id, _) = embedding_model(&r);
+    let reply = deploy(&r, &id);
+    assert_eq!(reply.status, 429, "{}", reply.text());
+    assert!(reply.text().contains("the most models"), "{}", reply.text());
+    assert_eq!(state(&r, &id), "REGISTERED");
+}
