@@ -395,7 +395,7 @@ impl NodeConfig {
         let search_shard_max_concurrent =
             bounded("OSS_SEARCH_SHARD_ACTION_MAX_CONCURRENT", "2", 1, 256)?;
         let cluster_settings_poll_millis =
-            bounded("OSS_CLUSTER_SETTINGS_POLL_MS", "120000", 1, 3_600_000)?;
+            bounded("OSS_CLUSTER_SETTINGS_POLL_MS", "10000", 1, 3_600_000)?;
         let refresh_visibility = REFRESH_VISIBILITY
             .parse(&or("OSS_REFRESH_VISIBILITY", REFRESH_VISIBILITY.default()))
             .map_err(|e| format!("OSS_REFRESH_VISIBILITY: {e}"))?;
