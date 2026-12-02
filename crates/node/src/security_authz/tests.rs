@@ -1,5 +1,23 @@
 use super::*;
 
+/// The scan the table replaced: the oracle of the table test.
+fn rule_scan(method: Option<Method>, pattern: &str) -> Option<Rule> {
+    let Some(method) = method else {
+        return Some(Rule::AllAccess);
+    };
+    if HANDLER.contains(&pattern) {
+        return Some(Rule::Handler);
+    }
+    if ALL_ACCESS.contains(&pattern) {
+        return Some(Rule::AllAccess);
+    }
+    RULES
+        .iter()
+        .chain(knn::RULES.iter())
+        .find(|(methods, p, _)| *p == pattern && methods.contains(&method))
+        .map(|(_, _, r)| *r)
+}
+
 // docs/specs/security-authz AC-6
 #[test]
 fn a_route_with_no_row_and_a_prefix_route_need_all_access() {
@@ -49,7 +67,6 @@ fn an_outage_is_not_audited_as_a_privilege_decision() {
 
 #[test]
 fn the_rule_table_answers_like_the_full_scan() {
-    use super::{ALL_ACCESS, HANDLER, RULES, knn, rule, rule_scan};
     let methods = [
         None,
         Some(Method::Get),

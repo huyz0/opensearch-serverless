@@ -12,6 +12,8 @@ use crate::security_state::SecurityState;
 
 #[path = "security_authz_knn.rs"]
 mod knn;
+#[path = "security_authz_table.rs"]
+mod table;
 
 const JSON: &str = "application/json; charset=UTF-8";
 const TEXT: &str = "text/plain; charset=UTF-8";
@@ -242,76 +244,15 @@ pub fn rule(method: Option<Method>, pattern: &str) -> Option<Rule> {
     let Some(method) = method else {
         return Some(Rule::AllAccess);
     };
-    let entry = table().get(pattern)?;
+    let entry = table::table().get(pattern)?;
     match entry {
-        Entry::Handler => Some(Rule::Handler),
-        Entry::AllAccess => Some(Rule::AllAccess),
-        Entry::Rows(rows) => rows
+        table::Entry::Handler => Some(Rule::Handler),
+        table::Entry::AllAccess => Some(Rule::AllAccess),
+        table::Entry::Rows(rows) => rows
             .iter()
             .find(|(methods, _)| methods.contains(&method))
             .map(|(_, r)| *r),
     }
-}
-
-/// What a pattern resolves to; built once, so a request finds its rule by a
-/// hash of its pattern and not by a scan of every row.
-enum Entry {
-    Handler,
-    AllAccess,
-    /// The rows for the pattern, in table order: the first whose methods
-    /// hold the request's method wins.
-    Rows(Vec<(&'static [Method], Rule)>),
-}
-
-fn table() -> &'static std::collections::HashMap<&'static str, Entry> {
-    static TABLE: std::sync::OnceLock<std::collections::HashMap<&'static str, Entry>> =
-        std::sync::OnceLock::new();
-    TABLE.get_or_init(|| {
-        // ALLOC: once per process, one entry a pattern of the tables.
-        let mut map = std::collections::HashMap::new();
-        for (methods, pattern, rule) in RULES.iter().chain(knn::RULES.iter()) {
-            if let Entry::Rows(rows) = map
-                .entry(*pattern)
-                .or_insert_with(|| Entry::Rows(Vec::new()))
-            {
-                // ALLOC: as above.
-                rows.push((*methods, *rule));
-            }
-        }
-        // The handler and all-access lists decide before any row.
-        for pattern in HANDLER {
-            map.insert(*pattern, Entry::Handler);
-        }
-        for pattern in ALL_ACCESS {
-            map.entry(*pattern)
-                .and_modify(|e| {
-                    if !matches!(e, Entry::Handler) {
-                        *e = Entry::AllAccess;
-                    }
-                })
-                .or_insert(Entry::AllAccess);
-        }
-        map
-    })
-}
-
-/// The scan the table replaced: the oracle of the table test.
-#[cfg(test)]
-pub(crate) fn rule_scan(method: Option<Method>, pattern: &str) -> Option<Rule> {
-    let Some(method) = method else {
-        return Some(Rule::AllAccess);
-    };
-    if HANDLER.contains(&pattern) {
-        return Some(Rule::Handler);
-    }
-    if ALL_ACCESS.contains(&pattern) {
-        return Some(Rule::AllAccess);
-    }
-    RULES
-        .iter()
-        .chain(knn::RULES.iter())
-        .find(|(methods, p, _)| *p == pattern && methods.contains(&method))
-        .map(|(_, _, r)| *r)
 }
 
 /// The rule a request is held to: its row, and `all_access` for a prefix
