@@ -20,7 +20,7 @@ OpenSearch compatibility ([compatibility](../../compatibility.md)): almost every
 
 ## Test plan
 
-AC-1 to AC-3: `crates/node/tests/server/index_route/knn_setting.rs`, each failing before (the key was refused 501). AC-4: `a_refused_update_changes_nothing` in `crates/node/tests/server/settings_route.rs`, which failed before with 400 (unknown key).
+AC-1 to AC-3: `crates/node/tests/server/index_route/knn_setting.rs`, each failing before (the key was refused 501). AC-4: `a_settings_update_refuses_index_knn_and_changes_nothing` in the same file (before, the create itself refused the key, and an update answered 400 unknown).
 
 ## S3 request budget
 

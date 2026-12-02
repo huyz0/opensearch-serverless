@@ -96,3 +96,57 @@ fn index_knn_that_is_no_boolean_is_refused() {
     assert!(refused.text().contains("index.knn"), "{}", refused.text());
     assert!(record(&r, "bad").is_none());
 }
+
+// docs/specs/index-knn-setting AC-4
+#[test]
+fn a_settings_update_refuses_index_knn_and_changes_nothing() {
+    use oss_blob::{BlobStore, Emulator};
+    use oss_meta::{DeleteMode, DescriptorStore, PitClock};
+    use oss_node::index_route::{IndexService, routes as index_routes};
+    use oss_node::settings_route::{SettingsService, routes as settings_routes};
+    use oss_rest::{Router, Server};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    let store = Arc::new(Emulator::new(1 << 28, 5));
+    let descriptors = || {
+        DescriptorStore::new(
+            Arc::clone(&store) as Arc<dyn BlobStore>,
+            "",
+            DeleteMode::Conditional,
+        )
+        .expect("names")
+    };
+    let clock: PitClock = Arc::new(|| 1);
+    let indices = Arc::new(IndexService::new(descriptors(), clock, BUF).with_knn(true));
+    let settings = Arc::new(SettingsService::new(descriptors(), BUF, false));
+    let router = index_routes(Router::new(), indices).expect("routes");
+    let router = settings_routes(router, &settings).expect("routes");
+    let server = Server::start(
+        TcpListener::bind("127.0.0.1:0").expect("binds"),
+        support::server_config(),
+        router,
+        &MemoryBudget::new(&support::budget_config()),
+    )
+    .expect("starts");
+    let send = |method: &str, target: &str, body: &str| {
+        support::request(server.local_addr(), method, target, Some(body.as_bytes()))
+    };
+    assert_eq!(
+        send("PUT", "/v", &knn_create(r#"{"index.knn":true}"#)).status,
+        200
+    );
+    let mut buf = vec![0u8; BUF];
+    let before = descriptors()
+        .get("v", &mut buf)
+        .expect("read")
+        .map(|r| r.settings.to_vec());
+    let refused = send("PUT", "/v/_settings", r#"{"index.knn":false}"#);
+    assert_eq!(refused.status, 501, "{}", refused.text());
+    assert!(refused.text().contains("index.knn"), "{}", refused.text());
+    let after = descriptors()
+        .get("v", &mut buf)
+        .expect("read")
+        .map(|r| r.settings.to_vec());
+    assert_eq!(before, after);
+}
