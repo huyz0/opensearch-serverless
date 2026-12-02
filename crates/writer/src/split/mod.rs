@@ -89,6 +89,9 @@ pub enum SplitError {
     Refused(u64),
     /// The scratch directory or the engine failed: its message.
     Engine(String),
+    /// The caller declined the split once it knew what each half keeps:
+    /// its reason. Nothing was written.
+    Declined(String),
 }
 
 impl fmt::Display for SplitError {
@@ -102,6 +105,7 @@ impl fmt::Display for SplitError {
             Self::Publish(e) => write!(f, "publishing a half: {e}"),
             Self::Refused(bytes) => write!(f, "the node did not grant the split's {bytes} bytes"),
             Self::Engine(e) => write!(f, "building a half: {e}"),
+            Self::Declined(why) => f.write_str(why),
         }
     }
 }
@@ -118,7 +122,9 @@ fn engine(e: &dyn fmt::Display) -> SplitError {
 /// empty local directory the build may fill and the caller deletes
 /// afterwards; `buf` is the restore's copy buffer; `gate` grants the memory
 /// the build holds ([`reservation`]), refused rather than waited on;
-/// `now_millis` names a blob whose plain name is taken.
+/// `now_millis` names a blob whose plain name is taken; `admit` is told
+/// how many documents the lower and the upper half keep before either is
+/// written, and declines the split by answering an error.
 ///
 /// The scratch directories read through the demand pager, so the parent's
 /// files take no more memory than the pager's budget; on disk the build
@@ -127,8 +133,8 @@ fn engine(e: &dyn fmt::Display) -> SplitError {
 ///
 /// # Errors
 ///
-/// A [`SplitError`]; nothing is written before the retired unit is checked
-/// and its commit restored.
+/// A [`SplitError`]; nothing is written before the retired unit is checked,
+/// its commit restored and the split admitted.
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     store: &Arc<dyn BlobStore>,
@@ -141,6 +147,7 @@ pub fn build(
     buf: &mut [u8],
     gate: &dyn MergeGate,
     now_millis: u64,
+    admit: &mut dyn FnMut(u64, u64) -> Result<(), String>,
 ) -> Result<Built, SplitError> {
     let old = split.retired.id;
     if !layout.units().contains(&split.retired) {
@@ -178,6 +185,8 @@ pub fn build(
         right.push(r);
     }
     drop(reader);
+    let kept = |bits: &[keep::Bits]| bits.iter().map(keep::Bits::count).sum::<u64>();
+    admit(kept(&left), kept(&right)).map_err(SplitError::Declined)?;
     let checkpoint = infos
         .user_data
         .iter()

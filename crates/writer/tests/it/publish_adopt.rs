@@ -441,3 +441,53 @@ fn a_publish_with_no_adopted_commit_commits_what_the_shard_holds() {
         "the indexed document's segment is uploaded"
     );
 }
+
+#[test]
+fn a_publish_whose_swap_answer_is_lost_leaves_no_generation_to_trust() {
+    use oss_blob::emulator::hold::Release;
+    // The PUTs a second publish makes, the register's swap last.
+    let measured = {
+        let dir = ByteBuffersDirectory::new();
+        let mut s = shard(&dir);
+        let store = Arc::new(Emulator::new(1 << 30, 7));
+        let mut p = publisher(&store, false);
+        let a = commit(&mut s, "a");
+        p.publish(&dir, &a, 3, "node-1", 1, 1).expect("published");
+        let b = commit(&mut s, "b");
+        let before = puts(&store);
+        p.publish(&dir, &b, 3, "node-1", 2, 1).expect("published");
+        u32::try_from(puts(&store) - before).expect("few")
+    };
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let mut p = publisher(&store, false);
+    let a = commit(&mut s, "a");
+    let done = p.publish(&dir, &a, 3, "node-1", 1, 1).expect("published");
+    assert_eq!(p.last_generation(), Some(done.generation));
+    let b = commit(&mut s, "b");
+    let holds = store.hold_next(S3Op::Put, measured);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for (i, hold) in holds.iter().enumerate() {
+                assert!(hold.wait_arrived(Duration::from_secs(10)));
+                let last = i + 1 == holds.len();
+                hold.release(if last {
+                    Release::LandThenFail
+                } else {
+                    Release::Land
+                });
+            }
+        });
+        assert!(
+            p.publish(&dir, &b, 3, "node-1", 2, 1).is_err(),
+            "answer lost"
+        );
+    });
+    assert_ne!(register(&store).0, done.generation, "the swap landed");
+    assert_eq!(
+        p.last_generation(),
+        None,
+        "a swap whose answer was lost leaves its generation unknown"
+    );
+}

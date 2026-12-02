@@ -3,6 +3,9 @@
 # Mutants listed here are equivalent: no test can tell them apart from the
 # original, so they would only ever be reported as missed. Each names why.
 exclude_re = [
+    # `shutdown` takes the server by value, so a body of `()` still drops it
+    # at the end of the call, and the drop stops the threads just the same.
+    "crates/rest/src/server.rs:.*replace Server::shutdown with \\(\\)",
     # Base64 and a packed ABI version join values over disjoint bits, where
     # `|` and `^` give the same number.
     "crates/node/src/knn_model_doc.rs:.*replace \\| with \\^ in base64",

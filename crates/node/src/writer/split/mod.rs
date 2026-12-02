@@ -12,9 +12,14 @@ mod context;
 mod forward;
 mod layout_cas;
 mod mover;
+mod reserve;
+mod trigger;
 
 pub use context::{SplitContext, SplitDone};
 pub(super) use forward::Forwards;
+pub use trigger::{
+    INDEX_SPLIT_MAX_UNIT_BYTES, SETTINGS as SPLIT_SETTINGS, SPLIT_ENABLED, SplitSwitch,
+};
 
 use oss_cluster::routing::UnitLayout;
 use oss_meta::DescriptorStore;
@@ -147,6 +152,7 @@ mod tests {
             routing_shards: 1,
             routing_required: false,
             write_block: Default::default(),
+            split_max_bytes: None,
             default_pipeline: None,
             final_pipeline: None,
         }

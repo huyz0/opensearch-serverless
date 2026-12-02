@@ -276,3 +276,45 @@ fn a_merge_with_updates_holds_about_the_bytes_of_not_merging() {
     assert!(on_segments < off_segments / 4);
     assert!(on <= off, "{on} bytes merged against {off} unmerged");
 }
+
+/// A gate refusing until it is opened.
+#[derive(Default)]
+struct Later(std::sync::atomic::AtomicBool);
+
+impl MergeGate for Later {
+    fn try_start(&self, _: u64) -> Option<Box<dyn MergeGuard>> {
+        self.0
+            .load(Ordering::SeqCst)
+            .then(|| Box::new(Held(Arc::new(AtomicUsize::new(1)))) as Box<dyn MergeGuard>)
+    }
+}
+
+// docs/specs/idle-budgets AC-4
+#[test]
+fn a_refresh_with_nothing_new_commits_only_when_a_refused_merge_now_runs() {
+    let dir = ByteBuffersDirectory::new();
+    let gate = Arc::new(Later::default());
+    let mapping = Mapping::parse_pinned(
+        br#"{"properties":{"n":{"type":"long"}}}"#,
+        ParseOptions::default(),
+    )
+    .expect("mapping");
+    let (writer, derived) = open_writer(&dir, &mapping).expect("writer");
+    let mut s = Shard::new(&dir, writer, mapping, 1, Box::new(|| 0))
+        .expect("shard")
+        .with_derived_source(derived)
+        .with_merging(settings(), Arc::clone(&gate) as Arc<dyn MergeGate>);
+    for i in 0..12 {
+        s.index(&format!("d{i}"), br#"{"n":1}"#, false, &Expect::default())
+            .expect("indexed");
+        s.refresh().expect("refresh");
+    }
+    assert_eq!(segments(&dir), 12, "the merge was refused each time");
+    let generation = s.commit_generation();
+    s.refresh().expect("refresh");
+    assert_eq!(s.commit_generation(), generation, "nothing new: no commit");
+    gate.0.store(true, Ordering::SeqCst);
+    s.refresh().expect("refresh");
+    assert!(s.commit_generation() > generation, "the merge is committed");
+    assert!(segments(&dir) < 12, "and merged");
+}

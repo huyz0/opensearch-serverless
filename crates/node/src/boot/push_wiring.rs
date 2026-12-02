@@ -1,23 +1,66 @@
-//! Starts the commit push at boot.
+//! Starts the commit push at boot: the push itself, the reader's answer to
+//! it, and the held-shards exchange that tells a shard's new writer which
+//! readers have it open.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use oss_cluster::lease::Membership;
+use oss_transport::actions::held::HELD_ACTION;
+use oss_transport::actions::push::PUSH_ACTION;
+use oss_transport::server::Handler;
 
 use super::BootError;
 use super::NodeConfig;
+use super::renew::Renewal;
 use super::support::Held;
+use super::transport::Late;
+
+/// How often a reader looks for a shard whose writer it has not told. A
+/// pass that finds the writers and the open shards unchanged sends nothing
+/// and looks up no owner.
+const ANNOUNCE_EVERY: Duration = Duration::from_secs(1);
+
+/// The handler slots of the push and of the held-shards exchange, empty
+/// until [`wire_commit_push`].
+pub(super) struct Slots {
+    push: Arc<OnceLock<Arc<dyn Handler>>>,
+    held: Arc<OnceLock<Arc<dyn Handler>>>,
+}
+
+/// Registers the push and held-shards actions.
+pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots, BootError> {
+    let mut slot = |action| {
+        let late = Late::default();
+        let slot = late.slot();
+        registry
+            .add(action, late)
+            .map_err(|e| BootError::Cluster(e.to_string()))?;
+        Ok::<_, BootError>(slot)
+    };
+    Ok(Slots {
+        push: slot(PUSH_ACTION)?,
+        held: slot(HELD_ACTION)?,
+    })
+}
 
 /// Starts the commit push: this node's writer tells its own reader of each
 /// commit it publishes, and the readers of the shard through the transport.
+/// The reader answers pushes and, with the push on, tells each shard's new
+/// writer that it has the shard open, on the thread returned.
 pub(super) fn wire_commit_push(
     assembled: &crate::assemble::Assembled,
-    client: &Arc<oss_transport::client::Client>,
-    auth: &Arc<oss_transport::auth::Authenticator>,
+    slots: &Slots,
+    (client, auth): (
+        &Arc<oss_transport::client::Client>,
+        &Arc<oss_transport::auth::Authenticator>,
+    ),
     membership: &Arc<Membership>,
     config: &NodeConfig,
     departed: &Arc<crate::departed::Departed>,
-) -> Result<(), BootError> {
+) -> Result<Option<Renewal>, BootError> {
+    let push = crate::push::PushHandler::new(Arc::clone(&assembled.search));
+    slots.push.set(Arc::new(push)).ok();
     use crate::push_link::{PlacementTargets, TransportPushLink};
     use crate::push_sender::PushSender;
     /// Readers a commit is pushed to besides the owner.
@@ -35,6 +78,27 @@ pub(super) fn wire_commit_push(
         config.commit_push,
     )
     .map_err(|e| BootError::Cluster(format!("commit push thread: {e}")))?;
+    let held = crate::held_handler::HeldHandler::new(
+        Arc::clone(&assembled.role) as Arc<dyn crate::held_handler::NewestCommits>,
+        sink.readers(),
+        &config.node_id,
+    );
+    slots.held.set(Arc::new(held)).ok();
     assembled.role.set_commit_sink(sink);
-    Ok(())
+    let announcer = crate::held_announce::HeldAnnouncer::new(
+        Held(Arc::clone(membership)),
+        Arc::clone(&assembled.search),
+        crate::held_announce::TransportHeldLink::new(Arc::clone(client), Arc::clone(auth)),
+        &config.node_id,
+    )
+    .with_departed(Arc::clone(departed));
+    if !config.commit_push {
+        // With nothing pushed to other nodes, telling a writer is moot.
+        return Ok(None);
+    }
+    Renewal::spawn_named("held-readers", ANNOUNCE_EVERY, move || {
+        announcer.pass(std::time::Instant::now());
+    })
+    .map(Some)
+    .map_err(|e| BootError::Cluster(format!("held-readers thread: {e}")))
 }

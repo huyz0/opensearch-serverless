@@ -11,7 +11,9 @@ use std::sync::Arc;
 use oss_cluster::placement::{ROLE_INGEST, ShardKey, has_role, owner};
 use oss_format::NodeLease;
 use oss_rest::{Exception, Meta};
-use oss_transport::actions::placement::{PrepareRequest, PrepareResponse};
+use oss_transport::actions::placement::{
+    HandedRequest, HandedResponse, PrepareRequest, PrepareResponse,
+};
 use oss_transport::actions::read::GetRequest;
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::actions::write::{BulkOperation, BulkOutcome, BulkRequest, BulkResponse};
@@ -29,6 +31,12 @@ use crate::writer::{PrepareOutcome, Routes};
 pub trait IndexSource: Send + Sync {
     /// The index called `name`, if there is one.
     fn index(&self, name: &str) -> Option<IndexInfo>;
+
+    /// The index called `name` as a cache already holds it, with no
+    /// request; none when nothing holds it.
+    fn cached(&self, _name: &str) -> Option<IndexInfo> {
+        None
+    }
 }
 
 /// The call a forward makes to an owner.
@@ -53,6 +61,20 @@ pub trait BulkSend: Send + Sync {
     ) -> Result<PrepareResponse, ForwardError> {
         Err(ForwardError::NoPeer)
     }
+
+    /// Tells node `node_id` a shard's head was handed to it. A sender with
+    /// no transport tells no one.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    fn handed(
+        &self,
+        _node_id: &str,
+        _request: &HandedRequest,
+    ) -> Result<HandedResponse, ForwardError> {
+        Err(ForwardError::NoPeer)
+    }
 }
 
 impl<L: Leases> BulkSend for BulkForwarder<L> {
@@ -66,6 +88,14 @@ impl<L: Leases> BulkSend for BulkForwarder<L> {
         request: &PrepareRequest,
     ) -> Result<PrepareResponse, ForwardError> {
         BulkForwarder::prepare(self, node_id, request)
+    }
+
+    fn handed(
+        &self,
+        node_id: &str,
+        request: &HandedRequest,
+    ) -> Result<HandedResponse, ForwardError> {
+        BulkForwarder::handed(self, node_id, request)
     }
 }
 
@@ -227,6 +257,10 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         self.indexes.index(name)
     }
 
+    fn cached(&self, name: &str) -> Option<IndexInfo> {
+        self.indexes.cached(name)
+    }
+
     fn owner(&self, index: &IndexInfo, shard: u32) -> Owner {
         let leases = self.leases.current();
         let key = ShardKey::new(&index.name, i32::try_from(shard).unwrap_or(i32::MAX));
@@ -295,6 +329,29 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
             // ALLOC: error path; one message.
             Err(e) => PrepareOutcome::Failed(format!("{e:?}")),
         }
+    }
+
+    fn handed_remote(
+        &self,
+        node: &str,
+        (index_name, index_uuid): (&str, &str),
+        shard: u32,
+        head: &[u8],
+        generation: i64,
+    ) -> bool {
+        let Some(request) = crate::forward::handed_word(
+            &self.self_id,
+            (index_name, index_uuid),
+            shard,
+            head,
+            generation,
+        ) else {
+            return false;
+        };
+        matches!(
+            self.send.handed(node, &request),
+            Ok(HandedResponse { opened: true })
+        )
     }
 
     fn get_remote(

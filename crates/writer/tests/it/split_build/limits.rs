@@ -20,6 +20,7 @@ fn a_split_of_another_layout_or_of_a_unit_with_nothing_published_writes_nothing(
         &mut vec![0u8; 1 << 16],
         &Gate(u64::MAX),
         1,
+        &mut |_, _| Ok(()),
     );
     assert!(
         matches!(refused, Err(SplitError::NotAUnit(_))),
@@ -103,4 +104,25 @@ fn a_build_the_node_will_not_grant_memory_for_is_refused_before_it_writes() {
     );
     assert_eq!(st.meter().count(S3Op::Put), puts, "nothing published");
     run_gated(&dynamic, &plain(), &Gate(needed)).expect("granted at the reservation");
+}
+
+#[test]
+fn a_split_its_caller_declines_writes_nothing_and_was_told_each_half_s_documents() {
+    let (st, dynamic) = emulator();
+    let (_, writes, _) = parent_writes();
+    publish_parent(&dynamic, plain(), &writes);
+    let puts = st.meter().count(S3Op::Put);
+    let mut told = None;
+    let declined = run_admitted(&dynamic, &plain(), &Gate(u64::MAX), &mut |l, r| {
+        told = Some((l, r));
+        Err("no".to_owned())
+    });
+    assert!(
+        matches!(&declined, Err(SplitError::Declined(why)) if why == "no"),
+        "{declined:?}"
+    );
+    assert_eq!(st.meter().count(S3Op::Put), puts, "nothing published");
+    let built = run_gated(&dynamic, &plain(), &Gate(u64::MAX)).expect("built");
+    assert_eq!(told, Some((built.left.docs, built.right.docs)));
+    assert!(built.left.docs > 0 && built.right.docs > 0);
 }

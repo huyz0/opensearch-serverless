@@ -47,4 +47,4 @@ No new switch for the resends or the open readers. Neither adds an object-store 
 ## Risks
 
 - A slow reader holds the sending call for the link's timeout; the caller sends after the publish, off the write path. A probe round is one wave of at most 16, so a round of dead readers holds the worker for one timeout.
-- The open readers and the owed pushes live in the writer's memory: after a takeover or a restart, the new writer pushes only to the ranked readers, and a reader that opened under an older ranking hears of nothing until it reopens. Closing that needs readers to say what they hold, which this does not do.
+- The open readers and the owed pushes live in the writer's memory: after a takeover or a restart, the new writer knows only the ranked readers until the others tell it what they hold, which [reader-held-shards](../reader-held-shards/SPEC.md) does.

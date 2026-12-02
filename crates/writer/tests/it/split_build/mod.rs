@@ -210,6 +210,15 @@ fn run_gated(
     mapping: &Mapping,
     gate: &dyn MergeGate,
 ) -> Result<oss_writer::split::Built, SplitError> {
+    run_admitted(st, mapping, gate, &mut |_, _| Ok(()))
+}
+
+fn run_admitted(
+    st: &Arc<dyn BlobStore>,
+    mapping: &Mapping,
+    gate: &dyn MergeGate,
+    admit: &mut dyn FnMut(u64, u64) -> Result<(), String>,
+) -> Result<oss_writer::split::Built, SplitError> {
     let (layout, split) = plan();
     let scratch = TempDir::new("split-build");
     build(
@@ -223,6 +232,7 @@ fn run_gated(
         &mut vec![0u8; 1 << 16],
         gate,
         100,
+        admit,
     )
 }
 

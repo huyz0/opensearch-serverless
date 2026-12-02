@@ -13,6 +13,12 @@ pub trait Routes: Send + Sync {
     /// The index called `name`, if there is one.
     fn index(&self, name: &str) -> Option<IndexInfo>;
 
+    /// The index called `name` as a cache already holds it, however old,
+    /// with no request; none when nothing holds it.
+    fn cached(&self, _name: &str) -> Option<IndexInfo> {
+        None
+    }
+
     /// Who owns `shard` of `index`, asked when this node does not hold it.
     fn owner(&self, index: &IndexInfo, shard: u32) -> Owner;
 
@@ -47,6 +53,22 @@ pub trait Routes: Send + Sync {
         _generation: i64,
     ) -> PrepareOutcome {
         PrepareOutcome::Unsupported
+    }
+
+    /// Tells node `node` that the head of `shard` of the index named and
+    /// of the uuid given was handed to it, as `head` (its bytes), with the
+    /// commit register at `generation` (-1 unknown): whether it opened the
+    /// shard. A route with no transport tells no one; the shard then opens
+    /// on its next write.
+    fn handed_remote(
+        &self,
+        _node: &str,
+        _index: (&str, &str),
+        _shard: u32,
+        _head: &[u8],
+        _generation: i64,
+    ) -> bool {
+        false
     }
 
     /// Asks the node that owns `shard` for the live document `id`. A route

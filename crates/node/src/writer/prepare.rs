@@ -245,6 +245,68 @@ impl WriterRole {
         self.held(&index.uuid, shard) || opener.open_handed(self, index, shard).unwrap_or(false)
     }
 
+    /// Opens shard `shard` of the index named, on the word of the node that
+    /// handed its head here: `head` (its bytes, as that node wrote it) and
+    /// the commit register's `generation` as that node last wrote it. As
+    /// [`Self::hold_handed`], but only from a standby kept for it, the head
+    /// the word's rather than read,
+    /// and the commit is the standby's when the standby was restored at
+    /// that generation, so the open reads neither. Answers whether the
+    /// shard is held here. A shard not prepared here, or a head that does
+    /// not parse or does not name this process at the prepared term plus
+    /// one, is not opened. An open already running under the shard's lock,
+    /// or an admission under way, is not waited for: the old holder waits
+    /// on this answer with the shard's writes held back, and the shard's
+    /// first write opens it instead.
+    pub fn take_handed(
+        &self,
+        (index_name, index_uuid): (&str, &str),
+        shard: u32,
+        head: &[u8],
+        generation: Option<u64>,
+    ) -> bool {
+        if self.held(index_uuid, shard) {
+            return true;
+        }
+        let Some(opener) = self.opener.as_ref() else {
+            return false;
+        };
+        let Some((prepared_term, _)) = self.prepared(index_uuid, shard) else {
+            return false;
+        };
+        // With no standby the open is a whole commit's restore: left to the
+        // shard's first write, not run while the holder waits.
+        if self.standby_of(index_uuid, shard).is_none() {
+            return false;
+        }
+        let Ok(head) = oss_format::ShardHead::parse(head) else {
+            return false;
+        };
+        // Checked before the index is looked up: a word that cannot be
+        // this process's reads nothing. The open checks the whole head.
+        let maybe_ours = head.owner_ephemeral_id.as_deref() == opener.ephemeral_id()
+            && head.index_uuid.as_deref() == Some(index_uuid)
+            && head.writers.is_empty()
+            && head.term == prepared_term.saturating_add(1);
+        if !maybe_ours {
+            return false;
+        }
+        let Some(index) = self.index_info(index_name).filter(|i| i.uuid == index_uuid) else {
+            return false;
+        };
+        // Not waited for, as at a reader's ask: the holder waits on this
+        // answer with the shard's writes held back.
+        let _opening = match self.opening.stripe(index_uuid, shard).try_lock() {
+            Ok(held) => held,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        self.held(index_uuid, shard)
+            || opener
+                .open_handed_as(self, &index, shard, head, generation)
+                .unwrap_or(false)
+    }
+
     /// The term and commit generation shard `shard` of `index_uuid` was
     /// prepared for, when it was and that is not yet expired.
     pub fn prepared(&self, index_uuid: &str, shard: u32) -> Option<(i64, i64)> {

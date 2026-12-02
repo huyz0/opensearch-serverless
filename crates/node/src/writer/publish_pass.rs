@@ -68,6 +68,8 @@ impl WriterRole {
                 // Staged before the tail drops what the commit holds, so a
                 // reader opening in between finds one or the other.
                 self.staged(&key.0, key.1, &done.manifest);
+                // A unit grown past its size splits.
+                self.offer_split(&index, &key.0, key.1, &done.manifest);
                 // A staged commit is not in the register: the tail keeps its
                 // records until a register write holds them.
                 if !done.staged

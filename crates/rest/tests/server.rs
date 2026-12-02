@@ -449,3 +449,34 @@ fn a_request_lists_its_headers_in_order() {
     );
     server.shutdown();
 }
+
+#[test]
+fn a_dropped_server_stops_its_threads_and_frees_its_routes() {
+    let held = std::sync::Arc::new(());
+    let in_route = std::sync::Arc::clone(&held);
+    let routes = Router::new()
+        .route(
+            Method::Get,
+            "/",
+            &[],
+            move |_: &mut Request<'_>, resp: &mut Response<'_>| -> Result<(), RestError> {
+                let _ = &in_route;
+                resp.send(200, JSON, b"{}")
+            },
+        )
+        .expect("route");
+    let server = start(small(), routes);
+    let addr = server.local_addr();
+    let mut c = Client::connect(addr);
+    assert_eq!(c.request(&get("/")).status, 200);
+    drop(server);
+    assert_eq!(
+        std::sync::Arc::strong_count(&held),
+        1,
+        "every worker joined and the router freed"
+    );
+    assert!(
+        std::net::TcpStream::connect(addr).is_err(),
+        "nothing listens"
+    );
+}

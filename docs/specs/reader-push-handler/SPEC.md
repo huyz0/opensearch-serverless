@@ -13,7 +13,7 @@ Not changed, by design and listed: the writer's sender, the writer answering new
 ## Acceptance criteria
 
 - AC-1: a push newer than the open commit lets the open index go, and the next search opens on it with one GET and no LIST, HEAD or PUT, and sees the new documents.
-- AC-2: a push for an index not open here is not kept and is answered as not open, unless the index's first open is under way or an older pushed commit still waits for it: then it is kept for the next open (answered as open while one is under way). An open that ends with a newer pushed commit waiting serves its own search and is not kept, so a push is never lost to an open that read the commit before it.
+- AC-2: a push for an index not open here is not kept and is answered as not open, unless the index's first open is under way or an older pushed commit still waits for it: then it is kept for the next open (answered as open while one is under way or a pushed commit waits, as [reader-held-shards](../reader-held-shards/SPEC.md) AC-10 changed it). An open that ends with a newer pushed commit waiting serves its own search and is not kept, so a push is never lost to an open that read the commit before it.
 - AC-3: a push with another uuid, another shard, bytes that are no commit, or a commit not newer than the open one leaves the open index in place and makes no request.
 - AC-4: the handler answers the open flag in the shell's wire form and refuses a message that does not decode.
 - AC-5: a mailbox keeps the newer commit in the shell's order whichever arrives first.

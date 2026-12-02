@@ -14,6 +14,7 @@ fn rule_scan(method: Option<Method>, pattern: &str) -> Option<Rule> {
     RULES
         .iter()
         .chain(knn::RULES.iter())
+        .chain(maintenance::RULES.iter())
         .find(|(methods, p, _)| *p == pattern && methods.contains(&method))
         .map(|(_, _, r)| *r)
 }
@@ -109,6 +110,7 @@ fn the_rule_table_answers_like_the_full_scan() {
     let patterns = RULES
         .iter()
         .chain(knn::RULES.iter())
+        .chain(maintenance::RULES.iter())
         .map(|r| r.1)
         .chain(HANDLER.iter().copied())
         .chain(ALL_ACCESS.iter().copied())
@@ -132,4 +134,41 @@ fn naming_a_plugin_topic_changed_needs_its_own_cluster_permission_and_only_by_po
         Some(Rule::Cluster("cluster:admin/plugins/topic_changed"))
     );
     assert_eq!(rule(Some(Method::Get), pattern), None);
+}
+
+// docs/specs/index-maintenance AC-5
+#[test]
+fn the_maintenance_calls_need_their_index_action_and_the_index_less_forms_all_access() {
+    for (method, pattern, action) in [
+        (Method::Post, "/{index}/_flush", "indices:admin/flush"),
+        (Method::Get, "/{index}/_flush", "indices:admin/flush"),
+        (
+            Method::Post,
+            "/{index}/_forcemerge",
+            "indices:admin/forcemerge",
+        ),
+        (
+            Method::Post,
+            "/{index}/_cache/clear",
+            "indices:admin/cache/clear",
+        ),
+    ] {
+        assert_eq!(
+            rule(Some(method), pattern),
+            Some(Rule::Index(action)),
+            "{pattern}"
+        );
+    }
+    for (method, pattern) in [
+        (Method::Post, "/_flush"),
+        (Method::Get, "/_flush"),
+        (Method::Post, "/_forcemerge"),
+        (Method::Post, "/_cache/clear"),
+    ] {
+        assert_eq!(
+            rule(Some(method), pattern),
+            Some(Rule::AllAccess),
+            "{pattern}"
+        );
+    }
 }

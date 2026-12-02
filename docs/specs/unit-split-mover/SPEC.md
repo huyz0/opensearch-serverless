@@ -9,7 +9,7 @@
 The node holding a unit as writer splits it while writes go on:
 
 1. **Pin** (the Java's `NodeLogPins`). The node-log committer keeps the unit's records readable through its publishes, from what is unpublished at the pin onward, until the split ends, the pin time (30 min) passes, or the log writes its blob bound since the pin (beyond the Java). A lapsed pin makes the tail read fail rather than miss records, and only a pin's own holder lets go of it, so a holder whose pin lapsed cannot drop a later pin. Nothing is read or written for a pin; lapsed pins are let go with each lease renewal.
-2. **Reserve** the halves' ids by descriptor compare-and-swap (`with_pending`).
+2. **Reserve** the halves' ids by descriptor compare-and-swap (`with_pending`), inside the build: once the unit's commit is restored and what each half keeps is decided, before either half is written. A split by size that would leave a half empty is declined there, before the reserve (unit-split-trigger).
 3. **Build** the halves from a commit of the unit taken after the pin (`oss_writer::split::build`).
 4. **Open the halves** as writers here: the open fence lets a pending split's halves open.
 5. **Tail, phase one:** the unit's held records above that commit's checkpoint, read from this node's log and replayed into each half with the sequence identity they carry, routed by the new layout. Nothing is buffered whole. Both halves are then published to their registers.
@@ -34,9 +34,9 @@ A dead node's log holding records of a unit the layout retired is collected with
 
 - AC-1: `crates/writer/tests/it/node_log_pin.rs`, a committer on the emulator.
 - AC-2: `crates/writer/tests/it/split_build/tail.rs`, a committer on the emulator and the meter's counts.
-- AC-3 to AC-5: `crates/node/tests/unit_split.rs`, real nodes over the emulated S3 front end; a crash is a node whose store traffic stalls (the frozen-node freezer) until the other node takes its units, then thaws.
+- AC-3 to AC-5: `crates/node/tests/unit_split/mover.rs`, real nodes over the emulated S3 front end; a crash is a node whose store traffic stalls (the frozen-node freezer) until the other node takes its units, then thaws.
 - AC-6: `crates/janitor/tests/node_log/split.rs`, the collector over the emulator.
-- AC-7: `crates/node/tests/unit_split.rs`, the meter's counts against `split.unit.*` in docs/request-budgets.md.
+- AC-7: `crates/node/tests/unit_split/mover.rs`, the meter's counts against `split.unit.*` in docs/request-budgets.md.
 
 ## S3 request budget
 

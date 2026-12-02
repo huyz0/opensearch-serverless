@@ -30,6 +30,9 @@ pub struct IndexInfo {
     pub final_pipeline: Option<String>,
     /// The write block its settings name.
     pub write_block: WriteBlock,
+    /// `index.serverless.split.max_unit_bytes`, when the index sets it: the
+    /// published bytes past which a unit of it splits.
+    pub split_max_bytes: Option<u64>,
 }
 
 impl IndexInfo {
@@ -89,6 +92,7 @@ mod routing_tests {
             default_pipeline: None,
             final_pipeline: None,
             write_block: WriteBlock::default(),
+            split_max_bytes: None,
         }
     }
 

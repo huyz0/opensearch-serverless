@@ -38,6 +38,9 @@ pub struct PluginGates {
     pub knn: Arc<AtomicBool>,
     /// `serverless.nested.enabled`: `nested` objects at create.
     pub nested: Arc<AtomicBool>,
+    /// The `serverless.split.*` settings: unit splits and their size.
+    #[cfg(feature = "writer")]
+    pub split: crate::writer::SplitSwitch,
 }
 
 impl PluginGates {
@@ -86,6 +89,8 @@ impl PluginGates {
                 flag.store(on, Ordering::Relaxed);
             }
         }
+        #[cfg(feature = "writer")]
+        self.split.apply(held);
     }
 
     /// Sets each flag from a node's start configuration, before the register

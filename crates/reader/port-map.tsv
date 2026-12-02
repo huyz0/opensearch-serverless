@@ -428,6 +428,12 @@ src/dsl/queries/distance_feature_tests.rs	new		tests of distance_feature: its pa
 src/dsl/queries/combined_fields.rs	port	server/src/main/java/org/opensearch/index/query/CombinedFieldsQueryBuilder.java@3.10.0	the parser, doToQuery and its Builder's newTermQuery and newSynonymQuery, over the engine's CombinedFieldQuery
 src/dsl/queries/combined_fields_tests.rs	new		tests of combined_fields: its parameters, refusals and built queries
 src/dsl/queries/combined_fields_search_tests.rs	new		tests of combined_fields: searches of a shard and the highlight refusal
+src/dsl/queries/intervals.rs	port	server/src/main/java/org/opensearch/index/query/IntervalsSourceProvider.java@3.10.0	IntervalQueryBuilder.fromXContent and the match, any_of and all_of parsers with IntervalFilter.fromXContent
+src/dsl/queries/intervals_build.rs	port	server/src/main/java/org/opensearch/index/query/IntervalQueryBuilder.java@3.10.0	doToQuery and the providers' getSource and IntervalFilter.filter, over the engine's IntervalQuery and IntervalBuilder
+src/dsl/queries/intervals_clauses.rs	port	lucene/core/src/java/org/apache/lucene/search/IndexSearcher.java@9.12.0	getNumClausesCheckVisitor's count of an IntervalQuery's terms, checked while its tree is built
+src/dsl/queries/intervals_tests.rs	new		tests of intervals: its parameters, refusals and built trees
+src/dsl/queries/intervals_limit_tests.rs	new		tests of intervals: the clause limit, checked before a tree is built
+src/dsl/queries/intervals_search_tests.rs	new		tests of intervals: searches of a shard and the highlight refusal
 src/dsl/queries/terms_set.rs	port	server/src/main/java/org/opensearch/index/query/TermsSetQueryBuilder.java@3.10.0	fromXContent, the setters' checks and doToQuery over the engine's CoveringQuery, FirstValueSource and PainlessMinimum
 src/dsl/queries/terms_set_tests.rs	new		tests of terms_set parsing, building and searching against a brute-force count
 src/dsl/tokens_tests.rs	new		tests of the token recorder and its pull parser

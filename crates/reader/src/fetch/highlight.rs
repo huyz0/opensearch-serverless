@@ -131,10 +131,10 @@ pub fn plan(
     if fields.is_empty() {
         return Ok(None);
     }
-    if crate::search_query_fields::has_combined_field(query) {
+    if let Some(what) = crate::search_query_fields::unhighlightable(query) {
         return Err(refused(
             // ALLOC: error path; one message.
-            "highlighting a [combined_fields] query is not supported by this node yet".to_owned(),
+            format!("highlighting {what} query is not supported by this node yet"),
         ));
     }
     Ok(Some(Plan {

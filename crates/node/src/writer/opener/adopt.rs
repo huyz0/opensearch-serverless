@@ -29,25 +29,12 @@ pub(in crate::writer) struct Transferred {
     pub(in crate::writer) head: ShardHead,
     prepared_term: i64,
     standby: Option<Standby>,
+    /// The commit register (its bytes and generation) when the old holder's
+    /// word named the standby's generation, so it is not read.
+    pub(in crate::writer) register: Option<(Vec<u8>, u64)>,
 }
 
 impl HeadOpener {
-    /// [`super::ShardOpener::hand_over`]: one head transfer from this
-    /// process to `to`.
-    pub(super) fn transfer_head(
-        &self,
-        (index, uuid, shard): (&str, &str, u32),
-        term: i64,
-        to: (&str, &str),
-    ) -> Option<bool> {
-        let from = (self.node_id.as_str(), self.ephemeral_id.as_str());
-        match self.heads.transfer(index, shard, from, term, uuid, to) {
-            Ok(Some(_)) => Some(true),
-            Ok(None) => None,
-            Err(_) => Some(false),
-        }
-    }
-
     /// The head of a shard that slept here, when it still names this process
     /// at the term it slept at: one read, and no new term to take.
     pub(super) fn still_ours(
@@ -73,16 +60,58 @@ impl HeadOpener {
         index: &IndexInfo,
         shard: u32,
     ) -> Result<bool, OpenRefused> {
-        let Some(handed) = self.transferred(role, index, shard) else {
+        match self.transferred(role, index, shard) {
+            Some(handed) => self.admit_handed(role, index, shard, handed, true),
+            None => Ok(false),
+        }
+    }
+
+    /// [`super::ShardOpener::open_handed_as`]: as
+    /// [`Self::open_handed_here`], from the head the old holder wrote, and
+    /// from the standby's commit when the register is at the standby's
+    /// generation: no read before the restore.
+    pub(super) fn open_handed_from(
+        &self,
+        role: &WriterRole,
+        index: &IndexInfo,
+        shard: u32,
+        head: ShardHead,
+        generation: Option<u64>,
+    ) -> Result<bool, OpenRefused> {
+        let Some(mut handed) = self.handed_as(role, index, shard, head) else {
             return Ok(false);
         };
+        handed.register = handed
+            .standby
+            .as_mut()
+            .filter(|s| generation == Some(s.generation))
+            .map(|s| (std::mem::take(&mut s.manifest), s.generation));
+        self.admit_handed(role, index, shard, handed, false)
+    }
+
+    /// Admits a shard known handed here and opens it. Unless `wait`, an
+    /// admission under way elsewhere is not waited for: the shard is not
+    /// opened, and its first write opens it.
+    fn admit_handed(
+        &self,
+        role: &WriterRole,
+        index: &IndexInfo,
+        shard: u32,
+        handed: Transferred,
+        wait: bool,
+    ) -> Result<bool, OpenRefused> {
         // Admitted only once the head is known handed here: a read never
         // makes room for a shard it then does not open.
-        let _admitting = role
-            .cap
-            .get()
-            .filter(|c| c.max > 0)
-            .map(|_| lock(&role.opening.admitting));
+        let admitting = &role.opening.admitting;
+        let _admitting = match role.cap.get().filter(|c| c.max > 0) {
+            None => None,
+            Some(_) if wait => Some(lock(admitting)),
+            Some(_) => match admitting.try_lock() {
+                Ok(held) => Some(held),
+                Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => return Ok(false),
+            },
+        };
         role.admit_open(index, shard)?;
         let opened = self.open_shard_with(role, index, shard, Some(handed));
         if opened.is_err() {
@@ -103,8 +132,22 @@ impl HeadOpener {
         index: &IndexInfo,
         shard: u32,
     ) -> Option<Transferred> {
-        let (prepared_term, _) = role.prepared(&index.uuid, shard)?;
+        role.prepared(&index.uuid, shard)?;
         let head = self.heads.read(&index.name, shard).ok().flatten()?;
+        self.handed_as(role, index, shard, head)
+    }
+
+    /// `head` as a shard handed here, when the shard was prepared here and
+    /// `head` names this process for this incarnation with no writers at
+    /// the prepared term plus one.
+    fn handed_as(
+        &self,
+        role: &WriterRole,
+        index: &IndexInfo,
+        shard: u32,
+        head: ShardHead,
+    ) -> Option<Transferred> {
+        let (prepared_term, _) = role.prepared(&index.uuid, shard)?;
         let ours = head.owner_node_id.as_deref() == Some(self.node_id.as_str())
             && head.owner_ephemeral_id.as_deref() == Some(self.ephemeral_id.as_str())
             && head.index_uuid.as_deref() == Some(index.uuid.as_str())
@@ -119,6 +162,7 @@ impl HeadOpener {
             head,
             prepared_term,
             standby,
+            register: None,
         })
     }
 

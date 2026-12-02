@@ -2,7 +2,10 @@
 //! placement names asks that node to prepare it, restoring the commit it
 //! will take over before the head changes hands.
 //!
-//! The action exists only between Rust nodes; a Java node answers it with an
+//! Once the head has moved, the old holder tells the new owner, so it opens
+//! the shard before the writes the holder held back reach it.
+//!
+//! The actions exist only between Rust nodes; a Java node answers it with an
 //! unknown-action refusal, and the writer then moves the shard as before.
 
 use crate::actions::tail::ShardRef;
@@ -116,6 +119,101 @@ impl PrepareResponse {
         Ok(Self {
             ephemeral_id,
             refused,
+        })
+    }
+}
+
+/// `internal:serverless/placement/handed`.
+pub const HANDED_ACTION: &str = "internal:serverless/placement/handed";
+
+/// The old holder's word to the new owner, once its head swap landed: the
+/// shard, the asking node, the head as written, and the commit register's
+/// generation as the holder last wrote it, so the new owner opens the
+/// shard from its standby with no head or register read before the
+/// holder's held-back writes reach it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HandedRequest {
+    /// The parent task.
+    pub parent: TaskId,
+    /// The shard, with the index's uuid.
+    pub shard: ShardRef,
+    /// The node that held the shard.
+    pub from: String,
+    /// The head as the holder wrote it; not empty.
+    pub head: Vec<u8>,
+    /// The register generation the holder last wrote; -1 when it does not
+    /// know it.
+    pub generation: i64,
+}
+
+impl HandedRequest {
+    /// Writes the request.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] past the writer's limit.
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        self.parent.write(out)?;
+        self.shard.write(out)?;
+        out.string(&self.from)?;
+        out.bytes_reference(&self.head)?;
+        out.zlong(self.generation)
+    }
+
+    /// Reads the request.
+    ///
+    /// # Errors
+    ///
+    /// As the reads it makes, an empty head, and a generation below -1.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        const WHAT: &str = "a placement handed request";
+        let parent = TaskId::read(input)?;
+        let shard = ShardRef::read(input, WHAT)?;
+        let from = input.string(WHAT)?;
+        // ALLOC: one head's bytes, at most what the message carried.
+        let head = input.bytes_reference(WHAT)?.to_vec();
+        if head.is_empty() {
+            return Err(WireError::malformed(WHAT, "a head is not empty"));
+        }
+        let generation = input.zlong(WHAT)?;
+        if generation < -1 {
+            return Err(WireError::malformed(WHAT, "a generation is -1 or more"));
+        }
+        Ok(Self {
+            parent,
+            shard,
+            from,
+            head,
+            generation,
+        })
+    }
+}
+
+/// The new owner's answer: whether it holds the shard now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HandedResponse {
+    /// Whether the shard is open on the answering node.
+    pub opened: bool,
+}
+
+impl HandedResponse {
+    /// Writes the answer.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] past the writer's limit.
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        out.bool(self.opened)
+    }
+
+    /// Reads the answer.
+    ///
+    /// # Errors
+    ///
+    /// As the read it makes.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        Ok(Self {
+            opened: input.bool("a placement handed answer")?,
         })
     }
 }

@@ -47,6 +47,7 @@ src/update_decide.rs	new		one attempt of an update: read, plan and decide the wr
 src/update_bulk.rs	new		the bulk update items resolved over the writer role
 src/get_route.rs	new		the _doc and _source get routes over the writer role; the Java has the REST actions in OpenSearch core
 src/refresh_route.rs	new		the _refresh route over the writer role's shards; the Java has the REST action in OpenSearch core
+src/maintenance_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestFlushAction.java@3.10.0	the paths and parameters of RestFlushAction, RestForceMergeAction and RestClearIndicesCacheAction and the _shards answer; nothing is done (an acked write is durable, merges run after each commit, no cache is stale)
 src/writer/get.rs	new		the role's get of a shard it holds and its index lookup
 src/pit_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/PointInTimeHandler.java@429b4cbc	routes, refusals and answer shapes for create, delete and list; the node actions and the closing of frozen readers are not here
 src/pit_route/params.rs	port	server/src/main/java/org/opensearch/action/search/DeletePitRequest.java@3.10.0	fromXContent for the pit_id body
@@ -388,6 +389,7 @@ src/knn_train_request.rs	new		the _train request's own checks: TrainingModelRequ
 src/knn_train_request_tests.rs	new		the _train request checks replayed from the stock 3.10.0 recording
 src/knn_train_route.rs	new		POST /_plugins/_knn/models/{id}/_train: the model-exists, index, field and dimension checks (opensearch-project/k-NN 3.10.0.0 TrainingModelRequest)
 src/security_authz_knn.rs	new		the k-NN plugin routes and the transport actions its security plugin names for them (opensearch-project/k-NN 3.10.0.0)
+src/security_authz_maintenance.rs	new		the index maintenance routes (_refresh, _flush, _forcemerge, _cache/clear) and the transport actions stock's security plugin names for them; split from security_authz.rs to keep it small
 src/async_search/mod.rs	new		the asynchronous search service: submit, get, delete and stats over the job registry, plain bytes in and out (ADR 0084)
 src/async_search/params.rs	new		the request parameters of asynchronous search with the recorded refusals
 src/async_search/render.rs	new		the response envelopes, stats and refusals of asynchronous search
@@ -634,6 +636,7 @@ src/index_route/shard_mode.rs	port	serverless/shell/src/main/java/org/opensearch
 src/writer/prepare/standby.rs	new		a prepared shard's published commit restored into memory under a reservation; the shell has no warm move
 src/writer/opener/adopt.rs	new		heads this process holds without a swap: a shard that slept here, and a shard handed here, opened from its standby or the whole commit
 src/writer/opener/locks.rs	new		the locks a shard's open takes, split from opener.rs to keep it under the module size limit
+src/writer/opener/contract.rs	new		what a role asks of its shard opener (open, give back, hand over), split from opener.rs to keep it under the module size limit
 src/writer/opener/adopt/tests.rs	new		the hand-over open's plan: which files come from the standby and which are fetched
 src/search_plan.rs	new		plans a search over shards from each index's descriptor, read once for every index at once, and keeps each index's shape; the Java shell opens shard 0
 src/search_start.rs	new		starts a reader node: the search service, its routes and the server
@@ -654,3 +657,11 @@ src/writer/split/mover.rs	port	serverless/shell/src/main/java/org/opensearch/ser
 src/writer/split/forward.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitMover.java@31f9e070	the old unit's writes after the switch, re-planned item by item onto the halves for the confirm window and a margin; the Java forwards through the unit's hold
 src/writer/split/context.rs	new		the store, descriptors (recording changes in their stripe) and forward window a split needs that the writer role does not hold; the Java's mover is built with them
 src/split_route.rs	new		POST /_serverless/split/{index}/{unit} asks the node to split a unit it writes; the Java shell starts a split from its size trigger only
+src/writer/split/trigger.rs	new		splits a unit of an adaptive index whose published bytes pass the size its index or the cluster names, while splits are on, one at a time a node, from the manifest a publish just wrote; the Java shell has the mover but no trigger
+src/held_announce.rs	new		the shell learns which readers have a shard open only from push answers, lost when the writer changes; a reader here names its open shards to the new writer
+src/held_announce/tests.rs	new		the held-shards announcer's unit tests
+src/held_handler.rs	new		the writer side of the held-shards exchange: keeps the reader for each named shard and answers its newest commit from memory
+src/held_handler/tests.rs	new		the held-shards handler's unit tests
+src/push_open.rs	new		the writer's open readers, changed under one lock and bounded by a lookup; the shell keeps them in CommitPush's map
+src/push_open/tests.rs	new		the open readers' unit tests
+src/writer/split/reserve.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitMover.java@31f9e070	the split's reserve by descriptor CAS, made once the build knows what each half keeps; a split by size that would leave a half empty is declined first, with no request (the Java reserves before it builds and has no such check)

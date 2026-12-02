@@ -437,13 +437,47 @@ fn a_commit_with_no_fresh_segment_still_publishes_its_commit_point() {
     let mut s = shard(&dir);
     let st = store();
     let mut p = publisher(&st);
-    let files = commit(&mut s, "a");
-    p.publish(&dir, &files, 3, "node-1", 0, 1).expect("first");
-    let puts = count(&st, S3Op::Put);
-    let reads = count(&st, S3Op::Get) + count(&st, S3Op::GetRange) + count(&st, S3Op::Head);
-    // A refresh with nothing to flush still writes a new commit point.
+    // A shard's first refresh writes only commit data: a new segments_N and
+    // no segment file.
     s.refresh().expect("refresh");
     let files = s.committed_files().expect("files");
+    assert!(
+        files.iter().all(|f| f.starts_with("segments_")),
+        "{files:?}"
+    );
+    let out = p
+        .publish(&dir, &files, 3, "node-1", 0, 1)
+        .expect("published");
+    let m = CommitManifest::parse(&out.manifest).expect("parses");
+    let mut named: Vec<&str> = m.files().iter().map(|f| f.name.as_ref()).collect();
+    named.sort_unstable();
+    let mut want: Vec<&str> = files.iter().map(String::as_str).collect();
+    want.sort_unstable();
+    assert_eq!(named, want, "the manifest names the whole commit");
+    assert!(named.iter().any(|n| n.starts_with("segments_")));
+    assert_eq!(count(&st, S3Op::Put), 2, "one blob PUT and one swap");
+    assert_eq!(
+        count(&st, S3Op::Get) + count(&st, S3Op::GetRange) + count(&st, S3Op::Head),
+        1,
+        "the register read every first publish makes"
+    );
+    assert_eq!(count(&st, S3Op::List), 0);
+}
+
+#[test]
+fn a_refresh_with_nothing_new_writes_no_commit_point_and_its_publish_uploads_no_blob() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let st = store();
+    let mut p = publisher(&st);
+    let first = commit(&mut s, "a");
+    p.publish(&dir, &first, 3, "node-1", 0, 1).expect("first");
+    let puts = count(&st, S3Op::Put);
+    let reads = count(&st, S3Op::Get) + count(&st, S3Op::GetRange) + count(&st, S3Op::Head);
+    // A refresh with nothing to flush keeps the commit point it had.
+    s.refresh().expect("refresh");
+    let files = s.committed_files().expect("files");
+    assert_eq!(files, first, "no new segments_N");
     let out = p.publish(&dir, &files, 3, "node-1", 1, 2).expect("second");
     let m = CommitManifest::parse(&out.manifest).expect("parses");
     let mut named: Vec<&str> = m.files().iter().map(|f| f.name.as_ref()).collect();
@@ -452,7 +486,7 @@ fn a_commit_with_no_fresh_segment_still_publishes_its_commit_point() {
     want.sort_unstable();
     assert_eq!(named, want, "the manifest names the whole commit");
     assert!(named.iter().any(|n| n.starts_with("segments_")));
-    assert_eq!(count(&st, S3Op::Put), puts + 2, "one blob PUT and one swap");
+    assert_eq!(count(&st, S3Op::Put), puts + 1, "the swap alone, no blob");
     assert_eq!(
         count(&st, S3Op::Get) + count(&st, S3Op::GetRange) + count(&st, S3Op::Head),
         reads

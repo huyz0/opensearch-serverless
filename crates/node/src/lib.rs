@@ -95,6 +95,10 @@ pub mod get_route;
 pub mod handlers;
 #[cfg(feature = "writer")]
 pub mod health_route;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod held_announce;
+#[cfg(feature = "writer")]
+pub mod held_handler;
 #[cfg(feature = "writer")]
 pub mod id_lanes;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
@@ -160,6 +164,8 @@ pub mod lifecycle_bus;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ltr_route;
 pub mod ltr_setting;
+#[cfg(feature = "writer")]
+pub mod maintenance_route;
 #[cfg(feature = "kubernetes")]
 pub mod membership_k8s;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -222,6 +228,8 @@ pub mod prepare_handler;
 pub mod push;
 #[cfg(feature = "writer")]
 pub mod push_link;
+#[cfg(feature = "writer")]
+mod push_open;
 #[cfg(feature = "writer")]
 pub(crate) mod push_retry;
 #[cfg(feature = "writer")]

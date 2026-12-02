@@ -162,8 +162,6 @@ fn readers_that_answered_open_are_remembered_until_one_says_not() {
         sent: AtomicU64::new(0),
         failed: AtomicU64::new(0),
         resent: AtomicU64::new(0),
-        evicted: AtomicU64::new(0),
-        used: AtomicU64::new(0),
     };
     closed.published(published(0));
     assert_eq!(closed.open_readers("logs", 0), ["r2"]);
@@ -207,3 +205,19 @@ fn the_remembered_shards_stay_within_the_bound() {
 }
 
 mod retry;
+
+#[test]
+fn readers_told_on_many_threads_at_once_are_all_kept() {
+    let sender = PushSender::new(Fixed(vec![]), Recording::new(&[]), true);
+    std::thread::scope(|scope| {
+        for t in 0..8 {
+            let sender = &sender;
+            scope.spawn(move || {
+                for n in 0..200 {
+                    sender.holds("logs", 0, &format!("r{t}-{n}"));
+                }
+            });
+        }
+    });
+    assert_eq!(sender.open_readers("logs", 0).len(), 1600);
+}

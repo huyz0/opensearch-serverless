@@ -187,9 +187,10 @@ fn a_push_after_the_reader_let_go_replaces_the_commit_waiting() {
     assert!(f.service.take_push("logs", "u1", 0, &second));
     assert_eq!(f.service.open_indexes(), 0);
     // A second push before any search: nothing is open, and it replaces the
-    // one waiting.
+    // one waiting. It is answered as open: the next search opens on it, so
+    // the writer keeps pushing here (docs/specs/reader-held-shards AC-10).
     let third = f.writing.publish(&["e", "f"]);
-    assert!(!f.service.take_push("logs", "u1", 0, &third));
+    assert!(f.service.take_push("logs", "u1", 0, &third));
     let before = counts(&f.store);
     let moved = f.search();
     let after = counts(&f.store);

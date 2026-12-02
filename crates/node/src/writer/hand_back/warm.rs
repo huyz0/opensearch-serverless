@@ -4,6 +4,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use oss_format::ShardHead;
+
 use super::super::publishing::Publishing;
 use super::super::{Key, PrepareOutcome, ShardSlot, WriterRole, lock};
 
@@ -71,6 +73,25 @@ impl WriterRole {
             PrepareOutcome::Ready(ephemeral_id) => Warm::Ready(ephemeral_id),
             PrepareOutcome::Unsupported => Warm::Cold,
             PrepareOutcome::Refused(_) | PrepareOutcome::Failed(_) => Warm::Skip,
+        }
+    }
+
+    /// Tells the new owner `to` that the shard's head, as `head` (the one
+    /// written, or `None` when the shard was given back), was handed to it,
+    /// with the register at `generation` (-1 unknown): it opens the shard
+    /// from its standby before the writes held back reach it, reading
+    /// neither the head nor the register. Its answer changes nothing here:
+    /// a shard it did not open opens on its next write.
+    pub(super) fn tell_handed(
+        &self,
+        (key, name): (&Key, &str),
+        to: &str,
+        head: Option<ShardHead>,
+        generation: i64,
+    ) {
+        if let Some(head) = head.and_then(|h| h.to_bytes().ok()) {
+            self.routes
+                .handed_remote(to, (name, &key.0), key.1, &head, generation);
         }
     }
 }

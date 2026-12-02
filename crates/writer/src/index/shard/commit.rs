@@ -38,8 +38,16 @@ impl Shard<'_> {
         // ALLOC: two entries of commit user data a refresh.
         data.push((LOCAL_CHECKPOINT_KEY.to_owned(), seq.clone()));
         data.push((MAX_SEQ_NO_KEY.to_owned(), seq));
-        self.writer.set_live_commit_data(data);
-        self.writer.commit().map_err(|e| message(&e))?;
+        // Nothing written since the last commit and its data the same: a
+        // commit would only write a new `segments_N` naming the same
+        // segments, which a publish would then upload. Setting commit data
+        // counts as a change, so it is set only when there is one.
+        if self.writer.has_uncommitted_changes()
+            || !same_entries(self.writer.live_commit_data(), &data)
+        {
+            self.writer.set_live_commit_data(data);
+            self.writer.commit().map_err(|e| message(&e))?;
+        }
         // Merging after the commit, under the node's guard, then a second
         // commit that names what the merge made.
         // A merge that fails is skipped: the commit above is durable, and
@@ -58,6 +66,13 @@ impl Shard<'_> {
         self.versions
             .prune_deletes((self.clock)(), GC_DELETES_MILLIS);
         Ok(())
+    }
+
+    /// The generation of the writer's last commit: a refresh that wrote no
+    /// commit leaves it as it was.
+    #[must_use]
+    pub fn commit_generation(&self) -> i64 {
+        self.writer.segment_infos().generation
     }
 
     /// How many merges, or commits that named a merge, failed and were skipped.
@@ -80,4 +95,9 @@ impl Shard<'_> {
         )
         .map_err(|e| message(&e))
     }
+}
+
+/// Whether two sets of commit user data hold the same entries, in any order.
+fn same_entries(a: &[(String, String)], b: &[(String, String)]) -> bool {
+    a.len() == b.len() && b.iter().all(|e| a.contains(e))
 }

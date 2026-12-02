@@ -53,6 +53,8 @@ pub struct OpenSet<T> {
     opening: HashMap<Arc<str>, Arc<Opening>>,
     /// The next tick.
     tick: u64,
+    /// Counts each index added to or taken out of the set.
+    generation: u64,
 }
 
 impl<T> Default for OpenSet<T> {
@@ -65,6 +67,7 @@ impl<T> Default for OpenSet<T> {
             // ALLOC: one entry a search in flight, at most the server's workers.
             opening: HashMap::new(),
             tick: 0,
+            generation: 0,
         }
     }
 }
@@ -73,6 +76,13 @@ impl<T> OpenSet<T> {
     /// The open indexes, in no order.
     pub fn values(&self) -> impl Iterator<Item = &Arc<T>> {
         self.indexes.values().map(|(held, _)| held)
+    }
+
+    /// Changes whenever an index is added to the set or taken out of it, so
+    /// a caller can tell the open indexes are the ones it last saw without
+    /// looking at them.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// How many indexes are open.
@@ -112,6 +122,7 @@ impl<T> OpenSet<T> {
                 // ALLOC: the index name, once an open index.
                 .unwrap_or_else(|| Arc::from(index));
             self.by_use.insert(tick, Arc::clone(&name));
+            self.changed();
             if let Some((_, old)) = self.indexes.insert(name, (held, tick)) {
                 self.by_use.remove(&old);
             }
@@ -149,6 +160,7 @@ impl<T> OpenSet<T> {
                 .map(|_| *tick)
         });
         let name = self.by_use.remove(&idle?)?;
+        self.changed();
         self.indexes.remove(&name).map(|(held, _)| held)
     }
 
@@ -167,6 +179,7 @@ impl<T> OpenSet<T> {
             .filter_map(|name| {
                 let (held, tick) = self.indexes.remove(name)?;
                 self.by_use.remove(&tick);
+                self.generation = self.generation.wrapping_add(1);
                 Some(held)
             })
             .collect()
@@ -183,6 +196,7 @@ impl<T> OpenSet<T> {
     pub fn release(&mut self, index: &str) -> Option<Arc<T>> {
         let (name, (held, tick)) = self.indexes.remove_entry(index)?;
         self.by_use.remove(&tick);
+        self.changed();
         let _ = name;
         Some(held)
     }
@@ -197,6 +211,10 @@ impl<T> OpenSet<T> {
             self.by_use.insert(tick, name);
         }
         Some(held)
+    }
+
+    fn changed(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
     }
 
     fn next_tick(&mut self) -> u64 {
@@ -414,5 +432,37 @@ mod tests {
         assert!(set.peek("a").is_some());
         let oldest = set.close_oldest().expect("one closes");
         assert_eq!(*oldest, 0);
+    }
+
+    #[test]
+    fn the_generation_changes_when_an_index_comes_or_goes_and_not_on_a_search() {
+        let mut set: OpenSet<u8> = OpenSet::default();
+        let mut seen = set.generation();
+        let mut changed = |set: &OpenSet<u8>| {
+            let now = set.generation();
+            std::mem::replace(&mut seen, now) != now
+        };
+        assert!(matches!(set.find("a"), Found::Lead));
+        set.finish("a", Some(Arc::new(1)));
+        assert!(changed(&set), "opened");
+        assert!(matches!(set.find("a"), Found::Open(_)));
+        assert!(set.peek("a").is_some());
+        assert!(!changed(&set), "searched");
+        assert!(matches!(set.find("b"), Found::Lead));
+        set.finish("b", None);
+        assert!(!changed(&set), "an open that failed");
+        assert!(set.release("a").is_some());
+        assert!(changed(&set), "released");
+        for name in ["c", "d"] {
+            assert!(matches!(set.find(name), Found::Lead));
+            set.finish(name, Some(Arc::new(1)));
+        }
+        changed(&set);
+        assert!(set.close_oldest().is_some());
+        assert!(changed(&set), "closed");
+        assert_eq!(set.release_prefix("d").len(), 1);
+        assert!(changed(&set), "released by prefix");
+        assert!(set.release_prefix("z").is_empty());
+        assert!(!changed(&set));
     }
 }

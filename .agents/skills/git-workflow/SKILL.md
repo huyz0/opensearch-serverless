@@ -17,12 +17,12 @@ This skill is the one home of the process rules; AGENTS.md points here.
 - **PR body:** the sections of `.github/pull_request_template.md`, filled in. Evidence names what you ran and what it printed.
 - **Gate before done:** `scripts/gate.sh` passes locally (the pre-push hook runs it) and you saw it pass.
 - **Merge:** the writing thread squash-merges once the `ci` check is green, after at most two review rounds (`code-review` skill). A PR failing only on a known flaky test merges; the flake gets its own PR.
-- **High-risk PRs** (a path in `scripts/risk-paths.txt`, or a change of a kind listed in [docs/adr/README.md](../../../docs/adr/README.md), declared `high`): link or add an ADR; CI adds the `needs-huy` label, which flags and does not block. Merge, then keep the thread open and flag the change to the owner. An ADR is accepted after an independent review, or by the owner when it trades away a core requirement ([docs/adr/README.md](../../../docs/adr/README.md)). A third-party dependency change alone is not high-risk (`architecture` skill).
+- **High-risk PRs** (a path in `scripts/risk-paths.txt`, or a change of a kind listed in [docs/adr/README.md](../../../docs/adr/README.md), declared `high`): link or add an ADR; there is no `needs-huy` label and no owner gate (the owner's rule, 2026-12-02, until he says otherwise). Run two independent subagent reviews briefed with the diff and the options, not your conclusion: both agree, proceed; they disagree, run a third and the majority wins. Note the reasoning in a PR comment. Ask the owner only for what only he can do. An ADR is accepted after an independent review, or by the owner when it trades away a core requirement ([docs/adr/README.md](../../../docs/adr/README.md)). A third-party dependency change alone is not high-risk (`architecture` skill).
 - **Docs and skills change in the same PR** as the code they describe.
 
 ## Enforced by
 
 - `scripts/check-commit-msg.sh` (subject, `Spec:`, no attribution trailers) from `.githooks/commit-msg`; in CI `--ci` runs the attribution rule alone on each non-merge commit of the PR.
-- `scripts/check-pr.py` in CI (title format, `Spec:` line for feat, fix and perf, sections, risk routing, no attribution in the body); the workflow adds `needs-huy`.
+- `scripts/check-pr.py` in CI (title format, `Spec:` line for feat, fix and perf, sections, risk routing, no attribution in the body); it adds no label.
 - `.githooks/pre-commit` (fmt and `scripts/tree-checks.sh`) and `.githooks/pre-push` (`scripts/gate.sh`). Install with `scripts/setup-hooks.sh`.
 - Not mechanical: whether Evidence is true. Review.

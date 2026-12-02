@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oss_cluster::{EarlyRevoke, LeaseClock, Verdict};
-use oss_transport::actions::placement::{PREPARE_ACTION, PrepareRequest, PrepareResponse};
+use oss_transport::actions::placement::{
+    HANDED_ACTION, HandedRequest, HandedResponse, PREPARE_ACTION, PrepareRequest, PrepareResponse,
+};
 use oss_transport::actions::write::{BULK_ACTION, BulkRequest, BulkResponse};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::{CallError, Client};
@@ -57,6 +59,40 @@ impl std::fmt::Display for ForwardError {
 }
 
 impl std::error::Error for ForwardError {}
+
+/// The word that shard `shard` of the index named and of the uuid given was
+/// handed from node `from` as `head` (its bytes), with the register at
+/// `generation`: `None` for a shard number past the wire's range.
+#[must_use]
+pub fn handed_word(
+    from: &str,
+    (index_name, index_uuid): (&str, &str),
+    shard: u32,
+    head: &[u8],
+    generation: i64,
+) -> Option<HandedRequest> {
+    let number = i32::try_from(shard).ok()?;
+    Some(HandedRequest {
+        parent: oss_transport::stream::TaskId::default(),
+        shard: oss_transport::actions::tail::ShardRef {
+            // ALLOC: one request's strings and head, once a shard handed over.
+            index_name: index_name.to_owned(),
+            index_uuid: index_uuid.to_owned(),
+            shard: number,
+        },
+        // ALLOC: as above.
+        from: from.to_owned(),
+        // ALLOC: as above.
+        head: head.to_vec(),
+        generation,
+    })
+}
+
+/// The longest the holder waits for the new owner's answer to its word that
+/// a head was handed over, with the shard's writes held back: the new
+/// owner's open from its standby is one descriptor read and a copy in
+/// memory, and a shard it did not open in time opens on its first write.
+pub const HANDED_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The size a prepare request is encoded into at first: names and numbers.
 const PREPARE_HINT_BYTES: usize = 256;
@@ -162,5 +198,29 @@ impl<L: Leases> BulkForwarder<L> {
         )?;
         PrepareResponse::read(&mut Input::new(answer.message()))
             .map_err(|_| ForwardError::BadAnswer)
+    }
+
+    /// Tells node `node_id` a shard's head was handed to it, and reads
+    /// whether it opened the shard.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    pub fn handed(
+        &self,
+        node_id: &str,
+        request: &HandedRequest,
+    ) -> Result<HandedResponse, ForwardError> {
+        let (lease, address) = owner_of(&self.leases, node_id)?;
+        let answer = signed_call(
+            &self.client,
+            &self.auth,
+            HANDED_ACTION,
+            (&lease, address),
+            self.timeout.min(HANDED_TIMEOUT),
+            PREPARE_HINT_BYTES.saturating_add(request.head.len()),
+            |out| request.write(out),
+        )?;
+        HandedResponse::read(&mut Input::new(answer.message())).map_err(|_| ForwardError::BadAnswer)
     }
 }

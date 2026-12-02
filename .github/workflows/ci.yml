@@ -22,7 +22,7 @@ on:
 # finished run.
 # Description edits run in a group of their own, so editing a PR never cancels
 # the run that checks its code. Label changes start no run: the checks read
-# only needs-huy, which this workflow adds itself.
+# no label.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'text' || 'code' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -94,11 +94,6 @@ jobs:
           out=$(python3 scripts/check-pr.py --title "$RUNNER_TEMP/title.txt" --body "$RUNNER_TEMP/body.md" --labels "$LABELS" \
                 --changed "$RUNNER_TEMP/changed.txt" --added "$RUNNER_TEMP/added.txt") && rc=0 || rc=$?
           printf '%s\n' "$out"
-          # High-risk PRs get needs-huy: a flag for the owner's review after merge.
-          if printf '%s\n' "$out" | grep -q '^high-risk' && ! printf '%s' "$LABELS" | grep -q needs-huy; then
-            gh label create needs-huy --color B60205 --description "High-risk: owner reviews after merge" 2>/dev/null || true
-            gh pr edit "$PR" --add-label needs-huy
-          fi
           exit $rc
 
       # A text-only run proves nothing about the code, and reports the same

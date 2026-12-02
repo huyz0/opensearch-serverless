@@ -23,7 +23,7 @@ use oss_types::settings::{BoolSetting, Scope, Setting};
 
 use oss_writer::bulk::{IndexInfo, Owner};
 
-use super::{Key, WriterRole, lock, now_millis};
+use super::{HandOver, Key, WriterRole, lock, now_millis};
 
 mod place;
 mod warm;
@@ -372,6 +372,15 @@ impl WriterRole {
         if matches!(warm, Warm::Skip) {
             return Moved::Failed;
         }
+        // The head is read before the pause, so the pause is its swap
+        // alone: only this node writes the head while it holds it.
+        let read = match &warm {
+            Warm::Ready(_) => {
+                let term = lock(&slot).term();
+                opener.hand_over_read((name, &key.0, key.1), term, to)
+            }
+            Warm::Cold | Warm::Skip => None,
+        };
         // Held across the publish and the hand-over: no group stages between
         // them, so a busy shard is not left owing a commit at the check.
         let pipe = lock(&slot).pipeline();
@@ -384,7 +393,7 @@ impl WriterRole {
         // Held from here to the release: a publish that took its snapshot
         // first lands before the head moves, and one after finds the slot
         // released, so this node writes no commit after its hand-over.
-        let _gate = self.publishing.as_ref().map(|p| p.gate(key));
+        let gate = self.publishing.as_ref().map(|p| p.gate(key));
         let (mut held, quiet) = super::pipelined::quiet_slot(&slot);
         if held.asleep() || held.released() || held.failed() {
             return Moved::Gone;
@@ -400,14 +409,19 @@ impl WriterRole {
         // The head goes first, under the slot's lock: no group of the shard
         // runs until the slot says where its writes go.
         let term = held.term();
-        let handed = match &warm {
-            Warm::Ready(ephemeral) => {
-                opener.hand_over((name, &key.0, key.1), term, (to, ephemeral))
-            }
-            Warm::Cold | Warm::Skip => None,
+        let handed = match (&warm, read) {
+            // The swap is conditional on the head as read: one written since
+            // is not swapped.
+            (Warm::Ready(ephemeral), Some(read)) => opener.hand_over(read, (to, ephemeral)),
+            _ => HandOver::Cannot,
         };
         // A head that cannot be handed over is given back, as before.
-        if !handed.unwrap_or_else(|| opener.give_back(name, &key.0, key.1, term)) {
+        let head = match handed {
+            HandOver::Done(head) => Some(Some(head)),
+            HandOver::Unknown => None,
+            HandOver::Cannot => opener.give_back(name, &key.0, key.1, term).then_some(None),
+        };
+        let Some(head) = head else {
             // The release may have landed before its answer was lost: sleep
             // the shard, as a hand-off does, so its next write wakes it by
             // reading the head.
@@ -416,12 +430,24 @@ impl WriterRole {
             self.remember_asleep(key, term, now_millis());
             self.release(&key.0, key.1, &slot);
             return Moved::Gone;
-        }
+        };
+        // Read before the release forgets the shard's publisher.
+        let generation = self
+            .publishing
+            .as_ref()
+            .and_then(|p| p.last_generation(key))
+            .and_then(|g| i64::try_from(g).ok())
+            .unwrap_or(-1);
         // ALLOC: one id a shard handed back.
         held.move_to(to.to_owned());
         drop(held);
         self.remember_handed(key, to);
         self.release(&key.0, key.1, &slot);
+        // Released: a publish now finds the slot let go. The gate, node-wide
+        // without packs, is not held across the call below.
+        drop(gate);
+        // Told while the shard's writes are still held back.
+        self.tell_handed((key, name), to, head, generation);
         drop(quiet);
         Moved::Done
     }

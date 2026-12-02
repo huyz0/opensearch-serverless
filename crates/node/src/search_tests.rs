@@ -425,6 +425,27 @@ fn a_push_kept_while_an_open_fails_reaches_the_next_open() {
 }
 
 #[test]
+fn a_shard_with_a_pushed_commit_waiting_answers_open() {
+    let (service, _budget, _) = service_for_two();
+    let (descriptor, meta) = oss_reader::read_descriptor(&service.store, "", INDEXES[1])
+        .expect("reads")
+        .expect("there");
+    let register = oss_reader::register_key(&descriptor, "", 0)
+        .expect("key")
+        .expect("not in a bucket");
+    let commit = oss_reader::read_commit_register(&service.store, &register)
+        .expect("reads")
+        .expect("there")
+        .split_off(8);
+    assert!(matches!(service.lock().find(INDEXES[1]), Found::Lead));
+    assert!(service.take_push(INDEXES[1], &meta.uuid, 0, &commit));
+    drop(Lead::<Held<Emulator>>::new(&service.open, INDEXES[1]));
+    // Not open and not opening, but the next search opens on what waits:
+    // the writer keeps pushing to it.
+    assert!(service.take_push(INDEXES[1], &meta.uuid, 0, &commit));
+}
+
+#[test]
 fn an_open_of_the_commit_pushed_while_it_ran_is_kept() {
     let (service, _budget, _) = service_for_two();
     let (descriptor, _) = oss_reader::read_descriptor(&service.store, "", INDEXES[1])

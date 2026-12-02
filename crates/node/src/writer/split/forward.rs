@@ -31,6 +31,8 @@ pub(in super::super) struct Forwards {
     /// The units a split here is moving now, its parent and its halves:
     /// hibernation, hand-back and eviction leave them be.
     moving: Mutex<HashSet<(String, u32)>>,
+    /// What starts a split of a unit past its size.
+    pub(in super::super) trigger: super::trigger::Trigger,
 }
 
 /// The units of one split marked as moving, unmarked when dropped.
