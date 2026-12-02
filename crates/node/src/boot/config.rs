@@ -15,6 +15,7 @@ pub(super) mod commits;
 pub(super) mod edge;
 pub(super) mod geo;
 pub(super) mod ltr;
+pub(super) mod membership;
 mod packs;
 pub(super) mod page_cache;
 pub(super) mod plugin_policy;
@@ -150,6 +151,8 @@ pub struct NodeConfig {
     pub log_window_millis: u64,
     /// `OSS_READER_RAMP_MAX_SECS` and `OSS_READER_RAMP_MIN_SECS`: a joining reader's slow start.
     pub reader_ramp: reader_ramp::Secs,
+    /// Where hints about the fleet come from (`serverless.membership.*`).
+    pub membership: membership::Settings,
     /// `OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE`: compile Painless source here.
     pub painless_native_compile: bool,
     /// What the `extensions` and `training` pools take from the page cache.
@@ -302,9 +305,7 @@ impl NodeConfig {
         let plugin_max_request_bytes =
             bounded("OSS_PLUGIN_MAX_REQUEST_BYTES", "10485760", 1, 1 << 40)?;
         let plugin_timeout_millis = bounded("OSS_PLUGIN_TIMEOUT_MS", "30000", 1, 3_600_000)?;
-        let drain_default = (lease_ttl_millis.saturating_mul(2) / 3).clamp(1, 60_000);
-        let drain_settle_millis =
-            bounded("OSS_DRAIN_SETTLE_MS", &drain_default.to_string(), 1, 60_000)?;
+        let drain_settle_millis = lease_timing::drain_settle(lease_ttl_millis, &bounded)?;
         let tail_overlay = flag("OSS_TAIL_OVERLAY", "true")?;
         let commit_push = flag(
             "OSS_COMMIT_PUSH",
@@ -466,6 +467,7 @@ impl NodeConfig {
             vector_warm_at_open: flag("OSS_VECTOR_WARM_AT_OPEN", "false")?,
             log_window_millis: write_limit::log_window::read(&get)?,
             reader_ramp: reader_ramp::read(&get)?,
+            membership: membership::read(&or, &bounded)?,
             painless_native_compile: flag("OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE", "false")?,
             pool_sizes,
             extensions_replay_factor,
@@ -492,7 +494,6 @@ impl NodeConfig {
         })
     }
 }
-
 mod budget;
 mod lease_timing;
 #[cfg(test)]
