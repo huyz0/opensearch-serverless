@@ -109,12 +109,21 @@ pub const MAX_QUERY_DEPTH: usize = 128;
 /// # Errors
 /// The depth refusal.
 pub fn check_depth(p: &Parser<'_>) -> Result<(), DslError> {
+    check_depth_of(p, "query")
+}
+
+/// [`check_depth`] for any recursive part of a body, `what` naming it:
+/// `aggregations` hold sub-aggregations the same way.
+///
+/// # Errors
+/// The depth refusal.
+pub fn check_depth_of(p: &Parser<'_>, what: &str) -> Result<(), DslError> {
     let depth = p.depth();
     if depth > MAX_QUERY_DEPTH {
         return Err(DslError::illegal(
             // ALLOC: error path; one message.
             format!(
-                "the query is nested [{depth}] objects and arrays deep, past this node's limit of \
+                "the {what} is nested [{depth}] objects and arrays deep, past this node's limit of \
                  [{MAX_QUERY_DEPTH}]"
             ),
         ));

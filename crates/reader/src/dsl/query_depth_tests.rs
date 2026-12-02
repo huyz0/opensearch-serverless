@@ -218,3 +218,35 @@ fn the_deepest_query_allowed_runs_on_a_two_mebibyte_stack() {
         );
     }
 }
+
+/// Aggregations nested `levels` deep, each a `global` holding the next.
+fn nested_aggs(levels: usize) -> String {
+    let mut aggs = r#"{"m":{"max":{"field":"n"}}}"#.to_owned();
+    for _ in 0..levels {
+        aggs = format!(r#"{{"g":{{"global":{{}},"aggs":{aggs}}}}}"#);
+    }
+    format!(r#"{{"size":0,"aggs":{aggs}}}"#)
+}
+
+/// Nested aggregations are refused past four levels once parsed; the parse
+/// itself is held to the depth limit, so a deep chain is refused on a
+/// 2 MiB stack rather than overflowing it.
+#[test]
+fn deep_aggregations_are_refused_without_overflowing_the_stack() {
+    // The top `aggs` object is 2 deep and each level adds 2: 63 levels
+    // put the innermost at exactly the limit.
+    let e = run(nested_aggs(63)).expect_err("too deep to aggregate");
+    assert!(e.contains("aggregations nested more than 3 levels"), "{e}");
+    let e = run(nested_aggs(64)).expect_err("past the depth limit");
+    assert!(
+        e.contains(&format!(
+            "the aggregations object is nested [{}] objects and arrays deep, past this node's \
+             limit of [{MAX_QUERY_DEPTH}]",
+            MAX_QUERY_DEPTH + 2
+        )),
+        "{e}"
+    );
+    // Far past it, still refused.
+    let e = run(nested_aggs(400)).expect_err("past the depth limit");
+    assert!(e.contains("the aggregations object is nested"), "{e}");
+}
