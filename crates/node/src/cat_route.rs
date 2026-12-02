@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use oss_cluster::routing::IndexRouting;
 use oss_coordinator::cat::indices::{self, Paging};
 use oss_coordinator::cat::table::{Page, Table, unsupported};
 use oss_format::IndexRecord;
@@ -23,6 +24,27 @@ const PATTERN_CAP: usize = 1_000;
 
 /// The buffer a descriptor is read through: the most an index record is.
 const DESCRIPTOR_BUFFER: usize = 1 << 20;
+
+/// The most shard commits one table reads for its size columns.
+const MAX_SIZE_READS: usize = 100;
+
+/// The commits read at once for the size columns.
+const SIZE_READERS: usize = 4;
+
+/// The buffer a shard's commit register is read through: a manifest of
+/// some ten thousand files; a larger one leaves its row `null`.
+const COMMIT_BUFFER: usize = 1 << 20;
+
+/// What the size columns read of one index row.
+struct Sized {
+    name: String,
+    uuid: String,
+    bucket: Option<String>,
+    /// The shards a size sums: the live unit ids of an index laid out in
+    /// units, `0..number_of_shards` otherwise; none when a layout does not
+    /// read, and the row is then `null`.
+    shards: Option<Vec<u32>>,
+}
 
 /// What a `_cat/indices` request takes: the table's options, and the hints
 /// the shell reads and ignores.
@@ -62,14 +84,24 @@ fn unavailable(e: &MetaError) -> RestError {
 }
 
 /// Applies `h` and `s` to `table`; an unknown sort key is 400.
-fn shape(table: &mut Table<7>, columns: Option<&str>, sort: Option<&str>) -> Result<(), RestError> {
+fn shape(table: &mut Table<9>, columns: Option<&str>, sort: Option<&str>) -> Result<(), RestError> {
     table
         .shape(columns, sort)
         .map_err(RestError::illegal_argument)
 }
 
-fn row(table: &mut Table<7>, record: &IndexRecord<'_>) {
+fn row(table: &mut Table<9>, sized: &mut Vec<Sized>, record: &IndexRecord<'_>) {
     let version = u64::try_from(record.mapping_version).unwrap_or(0);
+    // ALLOC: one entry a row, bounded by the rows the table holds.
+    sized.push(Sized {
+        name: record.name.to_string(),
+        uuid: record.uuid.to_string(),
+        bucket: record.bucket.as_deref().map(str::to_owned),
+        shards: {
+            let live = IndexRouting::live_of(record.number_of_shards, record.unit_layout);
+            (record.unit_layout.is_none() || !live.is_empty()).then_some(live)
+        },
+    });
     indices::row(
         table,
         &record.name,
@@ -118,6 +150,9 @@ impl CatService {
             .map_err(refused)?;
         let format = req.param("format");
         let verbose = flag(req, "v", false);
+        let bytes = req.param("bytes");
+        // ALLOC: one entry a row, bounded by the page size or the pattern cap.
+        let mut sized: Vec<Sized> = Vec::new();
         req.body().reserve(DESCRIPTOR_BUFFER)?;
         // ALLOC: one buffer a request, DESCRIPTOR_BUFFER, reserved above.
         let mut buf = vec![0u8; DESCRIPTOR_BUFFER];
@@ -132,7 +167,7 @@ impl CatService {
                     .descriptors
                     .list_page(&prefix, after.as_deref(), size, &mut buf, &mut |r| {
                         if healthy {
-                            row(&mut table, r);
+                            row(&mut table, &mut sized, r);
                         }
                     })
                     .map_err(|e| unavailable(&e))?;
@@ -141,16 +176,28 @@ impl CatService {
                     entity: "indices",
                     next_token: token.as_deref(),
                 };
-                shape(&mut table, columns.as_deref(), sort.as_deref())?;
+                self.shape_sized(
+                    req,
+                    &mut table,
+                    &sized,
+                    (columns.as_deref(), sort.as_deref()),
+                    bytes.as_deref(),
+                )?;
                 table.answer(format.as_deref(), verbose, Some(page))
             }
             other => {
                 let mut table = if healthy {
-                    self.named(&index, &mut buf)?
+                    self.named(&index, &mut buf, &mut sized)?
                 } else {
                     indices::table()
                 };
-                shape(&mut table, columns.as_deref(), sort.as_deref())?;
+                self.shape_sized(
+                    req,
+                    &mut table,
+                    &sized,
+                    (columns.as_deref(), sort.as_deref()),
+                    bytes.as_deref(),
+                )?;
                 let page = other.map(|_| Page {
                     entity: "indices",
                     next_token: None,
@@ -163,7 +210,12 @@ impl CatService {
 
     /// The table of the indices `expression` (names, a list, prefix
     /// patterns) stands for.
-    fn named(&self, expression: &str, buf: &mut [u8]) -> Result<Table<7>, RestError> {
+    fn named(
+        &self,
+        expression: &str,
+        buf: &mut [u8],
+        sized: &mut Vec<Sized>,
+    ) -> Result<Table<9>, RestError> {
         // ALLOC: one entry a name or match, bounded by the expression and the cap a pattern.
         let mut order: Vec<(String, bool)> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
@@ -198,7 +250,7 @@ impl CatService {
                 .resolve(&name, buf)
                 .map_err(|e| unavailable(&e))?;
             match found.target {
-                Target::Index(record) => row(&mut table, &record),
+                Target::Index(record) => row(&mut table, sized, &record),
                 Target::Alias(alias) => {
                     // ALLOC: the members' names, bounded by the alias record.
                     let members: Vec<String> =
@@ -212,7 +264,7 @@ impl CatService {
                             .get(&member, buf)
                             .map_err(|e| unavailable(&e))?
                         {
-                            row(&mut table, &record);
+                            row(&mut table, sized, &record);
                         }
                     }
                 }
@@ -224,6 +276,133 @@ impl CatService {
             }
         }
         Ok(table)
+    }
+}
+
+impl CatService {
+    /// Fills the size columns when `table` draws one: each row's live commit
+    /// summed over its shards, a GET a shard, `SIZE_READERS` at once. Refused
+    /// before any read past `MAX_SIZE_READS` shards; a row any of whose
+    /// shards cannot be read is `null`, never a short sum.
+    /// Applies `h` and `s` to `table`, filling the size columns between
+    /// the two when one is drawn or sorted by: in bytes first, so a sort by
+    /// size orders numbers, then in the `bytes` unit, which is checked only
+    /// when a size is drawn.
+    fn shape_sized(
+        &self,
+        req: &mut Request<'_>,
+        table: &mut Table<9>,
+        sized: &[Sized],
+        (columns, sort): (Option<&str>, Option<&str>),
+        bytes: Option<&str>,
+    ) -> Result<(), RestError> {
+        shape(table, columns, None)?;
+        let drawn = indices::draws_size(table);
+        let unit = if drawn {
+            indices::byte_unit(bytes).map_err(RestError::illegal_argument)?
+        } else {
+            None
+        };
+        if drawn || indices::sorts_by_size(sort) {
+            self.sizes(req, table, sized)?;
+        }
+        shape(table, columns, sort)?;
+        for (at, column) in indices::SIZE_COLUMNS.iter().enumerate() {
+            table.fill(column, |row| {
+                // Each column redrawn from its own cell, still in bytes.
+                let bytes = row
+                    .get(indices::SIZE_AT.saturating_add(at))?
+                    .parse::<u64>()
+                    .ok()?;
+                Some(indices::size_cell(bytes, unit))
+            });
+        }
+        Ok(())
+    }
+
+    fn sizes(
+        &self,
+        req: &mut Request<'_>,
+        table: &mut Table<9>,
+        sized: &[Sized],
+    ) -> Result<(), RestError> {
+        let reads: usize = sized
+            .iter()
+            .map(|s| s.shards.as_ref().map_or(0, Vec::len))
+            .fold(0, usize::saturating_add);
+        if reads > MAX_SIZE_READS {
+            // ALLOC: error path; the refusal's words.
+            return Err(refuse(
+                400,
+                "too_many_shards",
+                format!(
+                    "the size columns read each shard's commit, and these indices have {reads} shards; \
+                     at most {MAX_SIZE_READS} are read a request: name fewer indices, ask for a smaller page, or leave the size columns out"
+                ),
+            ));
+        }
+        let readers = SIZE_READERS.min(reads);
+        if readers > 0 {
+            req.body().reserve(COMMIT_BUFFER.saturating_mul(readers))?;
+        }
+        // ALLOC: one (row, shard) a read, at most MAX_SIZE_READS.
+        let work: Vec<(usize, u32)> = sized
+            .iter()
+            .enumerate()
+            .flat_map(|(at, s)| s.shards.iter().flatten().map(move |shard| (at, *shard)))
+            .collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        // ALLOC: one sum a row, at most the rows.
+        let totals: Vec<std::sync::Mutex<Option<u64>>> = sized
+            .iter()
+            .map(|s| std::sync::Mutex::new(s.shards.as_ref().map(|_| 0)))
+            .collect();
+        std::thread::scope(|scope| {
+            for _ in 0..readers {
+                scope.spawn(|| {
+                    // ALLOC: one buffer a reader, COMMIT_BUFFER, reserved above.
+                    let mut buf = vec![0u8; COMMIT_BUFFER];
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(at, shard)) = work.get(i) else {
+                            break;
+                        };
+                        let Some(s) = sized.get(at) else {
+                            break;
+                        };
+                        let bytes = self
+                            .descriptors
+                            .commit_bytes(&s.name, &s.uuid, s.bucket.as_deref(), shard, &mut buf)
+                            .ok()
+                            .flatten();
+                        if let Some(total) = totals.get(at) {
+                            let mut total = total.lock().unwrap_or_else(|p| p.into_inner());
+                            *total = total.zip(bytes).map(|(t, b)| t.saturating_add(b));
+                        }
+                    }
+                });
+            }
+        });
+        // ALLOC: one entry a row, at most the rows.
+        let by_name: std::collections::HashMap<&str, Option<u64>> = sized
+            .iter()
+            .zip(totals)
+            .map(|(s, t)| {
+                (
+                    s.name.as_str(),
+                    t.into_inner().unwrap_or_else(|p| p.into_inner()),
+                )
+            })
+            .collect();
+        for column in indices::SIZE_COLUMNS {
+            // The index name is the row's third cell.
+            table.fill(column, |row| {
+                let bytes = (*by_name.get(row.get(2)?.as_str())?)?;
+                // ALLOC: one cell a row, in bytes until drawn.
+                Some(bytes.to_string())
+            });
+        }
+        Ok(())
     }
 }
 

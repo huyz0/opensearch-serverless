@@ -5,8 +5,11 @@ mod cluster_support;
 
 use cluster_support::{call, get, index, rig, sent};
 use oss_blob::S3Op;
-use oss_format::AliasRecord;
+use oss_format::{
+    AliasRecord, FileLocation, IndexRecord, ManifestEntry, ShardRef, encode_manifest,
+};
 use oss_meta::{DeleteMode, DescriptorStore};
+use oss_testkit::budget;
 use std::sync::Arc;
 
 #[test]
@@ -332,4 +335,160 @@ fn the_cat_tables_take_h_and_s_and_a_list_walk_refuses_s() {
         "{}",
         stamped.text()
     );
+}
+
+/// Publishes shard `shard` of `name`'s commit as files of `lengths`.
+fn publish(r: &cluster_support::Rig, name: &str, shard: u32, lengths: &[u64]) {
+    let names: Vec<String> = (0..lengths.len()).map(|i| format!("_{i}.si")).collect();
+    let entries: Vec<ManifestEntry<'_>> = names
+        .iter()
+        .zip(lengths)
+        .map(|(file, length)| ManifestEntry {
+            name: file,
+            location: FileLocation::Whole { term_dir: "t=1" }.encode(),
+            length: *length,
+        })
+        .collect();
+    let value = encode_manifest(3, Some("n1"), &entries, -1, -1).expect("manifest");
+    put_register(r, name, shard, &value);
+}
+
+fn put_register(r: &cluster_support::Rig, name: &str, shard: u32, value: &[u8]) {
+    let uuid = format!("{name}-uuid");
+    let at = ShardRef {
+        index: name,
+        uuid: &uuid,
+        shard,
+    };
+    r.store
+        .create_register(&at.manifest_key("").expect("key"), value)
+        .expect("published");
+}
+
+#[test]
+fn the_size_columns_sum_each_live_commit_when_asked_and_cost_a_get_a_shard() {
+    let r = rig();
+    index(&r, "logs", 2);
+    publish(&r, "logs", 0, &[1000]);
+    publish(&r, "logs", 1, &[2000, 48]);
+    // Nothing published: an empty index.
+    index(&r, "docs", 1);
+    // A shard whose commit does not read: the row is null, never short.
+    index(&r, "torn", 2);
+    publish(&r, "torn", 0, &[5]);
+    put_register(&r, "torn", 1, b"not a manifest");
+    let (_, two) = sent(&r, || get(&r, "/_cat/indices/logs,docs?h=index,ss"));
+    assert!(two.iter().all(|(op, _)| *op == S3Op::Get), "{two:?}");
+    budget::check(
+        "cat.store_size.requests",
+        two.iter().map(|(_, n)| n).sum(),
+        "two indices of three shards",
+    );
+    let (reply, read) = sent(&r, || {
+        get(
+            &r,
+            "/_cat/indices/logs,docs,torn?h=index,store.size,pri.store.size",
+        )
+    });
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(
+        reply.text(),
+        "logs 2.9kb 2.9kb\ndocs 0b    0b\ntorn null  null\n"
+    );
+    assert_eq!(
+        read,
+        [(S3Op::Get, 3 + 5)],
+        "a GET an index and a GET a shard"
+    );
+    let bytes = get(&r, "/_cat/indices/logs?h=i,ss&bytes=b&format=json");
+    assert_eq!(bytes.text(), r#"[{"i":"logs","ss":"3048"}]"#);
+    let (plain, read) = sent(&r, || get(&r, "/_cat/indices/logs,docs"));
+    assert!(!plain.text().contains("kb"), "{}", plain.text());
+    assert_eq!(
+        read,
+        [(S3Op::Get, 2)],
+        "no shard read unless a size is drawn"
+    );
+    let unit = get(&r, "/_cat/indices/logs?h=ss&bytes=kib");
+    assert_eq!(unit.status, 400, "{}", unit.text());
+    // A unit is checked only when a size is drawn.
+    let undrawn = get(&r, "/_cat/indices/logs?h=index&bytes=kib");
+    assert_eq!(undrawn.text(), "logs\n");
+    // A page of the walk draws the sizes too.
+    assert_eq!(
+        get(&r, "/_list/indices?h=index,ss").text(),
+        "docs 0b\nlogs 2.9kb\ntorn null\nnext_token null\n"
+    );
+}
+
+#[test]
+fn an_index_laid_out_in_units_sums_its_live_units_alone() {
+    let r = rig();
+    // Live units 1 and 3 of a two-shard index, not the shards 0 and 1.
+    let layout = br#"{"mode":"adaptive","declared_shards":2,"next_unit_id":4,"units":[{"id":3,"first":"8000000000000000","last":"ffffffffffffffff"},{"id":1,"first":"0","last":"7fffffffffffffff"}]}"#;
+    for (name, layout) in [("split", &layout[..]), ("garbled", &b"{}"[..])] {
+        let uuid = format!("{name}-uuid");
+        let record = IndexRecord {
+            unit_layout: Some(layout),
+            ..IndexRecord::new(name, &uuid, 2)
+        };
+        r.descriptors
+            .create(&record, 1, &mut vec![0u8; 1 << 16])
+            .expect("created");
+    }
+    // A retired unit's stale commit, never summed.
+    publish(&r, "split", 0, &[5]);
+    publish(&r, "split", 1, &[1000]);
+    publish(&r, "split", 3, &[24]);
+    let (reply, read) = sent(&r, || get(&r, "/_cat/indices/split?h=index,ss&bytes=b"));
+    assert_eq!(reply.text(), "split 1024\n");
+    assert_eq!(read, [(S3Op::Get, 3)], "a GET a live unit");
+    // A layout that does not read lists no unit: null, nothing read.
+    let (reply, read) = sent(&r, || get(&r, "/_cat/indices/garbled?h=index,ss"));
+    assert_eq!(reply.text(), "garbled null\n");
+    assert_eq!(read, [(S3Op::Get, 1)], "no shard read");
+}
+
+#[test]
+fn the_size_columns_are_refused_past_their_shard_bound_before_any_read() {
+    let r = rig();
+    index(&r, "big-a", 60);
+    index(&r, "big-b", 41);
+    let (reply, read) = sent(&r, || get(&r, "/_cat/indices/big-*?h=index,ss"));
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    assert!(reply.text().contains("too_many_shards"), "{}", reply.text());
+    budget::check(
+        "cat.store_size_refused.requests",
+        read.iter().map(|(_, n)| n).sum(),
+        "two indices past the bound",
+    );
+    let under = get(&r, "/_cat/indices/big-a?h=index,ss");
+    assert_eq!(under.status, 200, "{}", under.text());
+    assert_eq!(under.text(), "big-a 0b\n");
+    // At the bound exactly, the table is drawn.
+    index(&r, "edge", 40);
+    let at = get(&r, "/_cat/indices/big-a,edge?h=index,ss");
+    assert_eq!(at.status, 200, "{}", at.text());
+}
+
+#[test]
+fn a_sort_by_size_orders_bytes_and_reads_the_sizes_it_sorts_by() {
+    let r = rig();
+    for (name, lengths) in [("a", vec![10]), ("b", vec![3000]), ("c", vec![5 << 20])] {
+        index(&r, name, 1);
+        publish(&r, name, 0, &lengths);
+    }
+    let desc = get(
+        &r,
+        "/_cat/indices/a,b,c?h=index,ss,pri.store.size&s=store.size:desc",
+    );
+    assert_eq!(desc.status, 200, "{}", desc.text());
+    assert_eq!(desc.text(), "c 5mb   5mb\nb 2.9kb 2.9kb\na 10b   10b\n");
+    // A sort by size the table does not draw still reads the sizes.
+    let (hidden, read) = sent(&r, || get(&r, "/_cat/indices/a,b,c?h=index&s=ss"));
+    assert_eq!(hidden.text(), "a\nb\nc\n");
+    assert_eq!(read, [(S3Op::Get, 6)], "{read:?}");
+    let (by_name, read) = sent(&r, || get(&r, "/_cat/indices/c,b,a?h=index&s=index:desc"));
+    assert_eq!(by_name.text(), "c\nb\na\n");
+    assert_eq!(read, [(S3Op::Get, 3)], "no size read for a sort by name");
 }
