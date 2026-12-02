@@ -10,6 +10,7 @@ use oss_types::settings::Live;
 use super::renew::Renewal;
 use super::{BootError, NodeConfig, tail::visibility as node_mode};
 use crate::cluster_live::{ClusterFeed, visibility};
+use crate::meta_hint::Generation;
 use crate::tail_node::VisibilityHandle;
 use crate::writer::RefreshVisibility;
 
@@ -17,6 +18,8 @@ use crate::writer::RefreshVisibility;
 pub(super) struct Following {
     handle: VisibilityHandle,
     reread: Arc<dyn Fn() + Send + Sync>,
+    /// The generation of the register this node has put in force.
+    generation: Generation,
     _thread: Renewal,
 }
 
@@ -24,6 +27,11 @@ impl Following {
     /// Reads the register now, as a peer's change hint asks.
     pub(super) fn reread(&self) -> Arc<dyn Fn() + Send + Sync> {
         Arc::clone(&self.reread)
+    }
+
+    /// What gives the generation of the register this node has applied.
+    pub(super) fn generation(&self) -> Generation {
+        Arc::clone(&self.generation)
     }
 
     /// The mode the writer is in.
@@ -47,6 +55,8 @@ pub(super) fn start(
     let feed = ClusterFeed::new(store, &config.base, Arc::new(Live::new()))
         .map_err(|e| BootError::Cluster(e.to_string()))?;
     let node = node_mode(config.refresh_visibility);
+    let live = Arc::clone(feed.live());
+    let generation: Generation = Arc::new(move || live.current().generation);
     let tick: Arc<dyn Fn() + Send + Sync> = {
         let handle = handle.clone();
         Arc::new(move || {
@@ -58,7 +68,7 @@ pub(super) fn start(
     tick();
     let thread = Renewal::spawn_named(
         "cluster-settings",
-        Duration::from_millis(config.cluster_settings_poll_millis),
+        Duration::from_millis(config.meta.poll_millis),
         {
             let tick = Arc::clone(&tick);
             move || tick()
@@ -68,6 +78,7 @@ pub(super) fn start(
     Ok(Some(Following {
         handle,
         reread: tick,
+        generation,
         _thread: thread,
     }))
 }

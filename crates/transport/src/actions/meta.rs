@@ -75,6 +75,79 @@ impl ChangedRequest {
     }
 }
 
+/// `internal:serverless/meta/digest`.
+pub const DIGEST_ACTION: &str = "internal:serverless/meta/digest";
+
+/// The most (topic, generation) pairs a digest holds: one a topic a node can
+/// hold.
+pub const MAX_DIGEST: usize = 64;
+
+/// What a node has applied of each topic that has a generation, sent to a
+/// peer and answered with the peer's own, so the one that is behind reads.
+/// A generation only grows for one topic, so a node that sees a peer's above
+/// its own knows a change landed that it has not read.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Digest {
+    /// A topic and the generation this node has applied of it.
+    pub entries: Vec<(String, u64)>,
+}
+
+impl Digest {
+    /// Writes the message.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] past [`MAX_DIGEST`] entries or for a topic past
+    /// [`MAX_TOPIC_BYTES`].
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        if self.entries.len() > MAX_DIGEST {
+            return Err(WireError::too_large(
+                "a digest",
+                MAX_DIGEST,
+                self.entries.len(),
+            ));
+        }
+        out.vint(i32::try_from(self.entries.len()).unwrap_or(0))?;
+        for (topic, generation) in &self.entries {
+            if topic.len() > MAX_TOPIC_BYTES {
+                return Err(WireError::too_large(
+                    "a digest topic",
+                    MAX_TOPIC_BYTES,
+                    topic.len(),
+                ));
+            }
+            out.string(topic)?;
+            out.long(i64::from_ne_bytes(generation.to_ne_bytes()))?;
+        }
+        Ok(())
+    }
+
+    /// Reads the message.
+    ///
+    /// # Errors
+    ///
+    /// As the read it makes, or [`WireError::Malformed`] for too many entries
+    /// or an empty or over-long topic.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        let count = input.vint("a digest count")?;
+        let count = usize::try_from(count)
+            .ok()
+            .filter(|c| *c <= MAX_DIGEST)
+            .ok_or_else(|| WireError::malformed("a digest", "entry count"))?;
+        // ALLOC: at most MAX_DIGEST entries.
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            let topic = input.string("a digest topic")?;
+            if topic.is_empty() || topic.len() > MAX_TOPIC_BYTES {
+                return Err(WireError::malformed("a digest", "topic length"));
+            }
+            let generation = u64::from_ne_bytes(input.long("a digest generation")?.to_ne_bytes());
+            entries.push((topic, generation));
+        }
+        Ok(Self { entries })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +199,42 @@ mod tests {
             .string(&"t".repeat(MAX_TOPIC_BYTES + 1))
             .expect("write");
         assert!(ChangedRequest::read(&mut Input::new(&bytes)).is_err());
+    }
+
+    #[test]
+    fn a_digest_round_trips_and_a_bad_one_is_refused() {
+        let digest = Digest {
+            entries: vec![
+                ("core/cluster-settings".to_owned(), u64::MAX - 3),
+                ("p/x".to_owned(), 7),
+            ],
+        };
+        let mut bytes = Vec::new();
+        digest
+            .write(&mut Output::new(&mut bytes, 512))
+            .expect("write");
+        assert_eq!(Digest::read(&mut Input::new(&bytes)).expect("read"), digest);
+        let empty = Digest::default();
+        let mut none = Vec::new();
+        empty.write(&mut Output::new(&mut none, 8)).expect("write");
+        assert_eq!(Digest::read(&mut Input::new(&none)).expect("read"), empty);
+        let many = Digest {
+            entries: (0..=MAX_DIGEST).map(|i| (format!("t{i}"), 1)).collect(),
+        };
+        assert!(many.write(&mut Output::new(&mut Vec::new(), 4096)).is_err());
+        let mut over = Vec::new();
+        Output::new(&mut over, 16)
+            .vint(i32::try_from(MAX_DIGEST + 1).unwrap())
+            .expect("write");
+        assert!(Digest::read(&mut Input::new(&over)).is_err());
+        assert!(Digest::read(&mut Input::new(&[])).is_err());
+        let mut blank = Vec::new();
+        {
+            let mut out = Output::new(&mut blank, 64);
+            out.vint(1).expect("write");
+            out.string("").expect("write");
+            out.long(1).expect("write");
+        }
+        assert!(Digest::read(&mut Input::new(&blank)).is_err());
     }
 }

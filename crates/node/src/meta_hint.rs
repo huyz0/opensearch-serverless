@@ -10,6 +10,7 @@
 //! request that scales with anything, and a topic's reads run at most once a
 //! second.
 
+mod digest;
 mod relay;
 mod send;
 
@@ -22,6 +23,7 @@ use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
 
+pub use digest::{DigestHandler, Generation, Prober};
 pub use relay::{FANOUT, HOPS, ORIGIN_FANOUT, Relay, RelaySlot, Seen};
 pub use send::Hinter;
 
@@ -141,7 +143,11 @@ pub const MAX_TOPICS: usize = 64;
 /// The reads by topic: what a node does when a peer, or this node, names a
 /// topic as changed.
 #[derive(Clone, Default)]
-pub struct Topics(Arc<Mutex<HashMap<String, Arc<Coalesce>>>>);
+pub struct Topics(
+    Arc<Mutex<HashMap<String, Arc<Coalesce>>>>,
+    // The generation each tracked topic has applied: see `digest`.
+    Arc<Mutex<HashMap<String, digest::Generation>>>,
+);
 
 impl std::fmt::Debug for Topics {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
