@@ -14,17 +14,19 @@
 //! made unless a shard moves.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
-use oss_cluster::placement::{ROLE_INGEST, ShardKey, has_role, owner};
+use oss_cluster::placement::{ROLE_INGEST, has_role};
 use oss_format::NodeLease;
 use oss_types::settings::{BoolSetting, Scope, Setting};
 
 use oss_writer::bulk::{IndexInfo, Owner};
 
-use super::slot::ShardSlot;
 use super::{Key, WriterRole, lock, now_millis};
+
+mod place;
+use place::Placed;
 
 /// `serverless.placement.hand_back.enabled`: hand busy shards to the node
 /// placement now names. Default false.
@@ -93,6 +95,7 @@ struct Last {
     /// The lease clock when it was worked out.
     at: Option<i64>,
     misplaced: Vec<Misplaced>,
+    placed: Placed,
 }
 
 /// A held shard whose placement owner is another writer.
@@ -208,7 +211,9 @@ impl WriterRole {
             if (last.digest != set || stale) && due {
                 last.digest = set;
                 last.at = Some(lease_now);
-                last.misplaced = self.misplaced(&writers, local);
+                let mut placed = std::mem::take(&mut last.placed);
+                last.misplaced = self.misplaced(&writers, local, &mut placed);
+                last.placed = placed;
             }
             if last.misplaced.is_empty() {
                 return 0;
@@ -286,42 +291,6 @@ impl WriterRole {
             .moved
             .fetch_add(moved as u64, Ordering::Relaxed);
         moved
-    }
-
-    /// The held shards written lately, not pinned, whose placement owner
-    /// over `writers` is another node.
-    fn misplaced(&self, writers: &[&NodeLease], local: &str) -> Vec<Misplaced> {
-        let now = now_millis();
-        let active_millis = self.hand_back.active_millis.load(Ordering::Relaxed);
-        // The handles first, so no slot lock (held across a whole write on
-        // the depth-1 path) is waited on under the node-wide map lock.
-        // ALLOC: one handle a held shard, once a placement.
-        let slots: Vec<(Key, Arc<Mutex<ShardSlot>>)> = lock(&self.shards)
-            .iter()
-            .map(|(k, slot)| (k.clone(), Arc::clone(slot)))
-            .collect();
-        slots
-            .into_iter()
-            .filter(|(_, slot)| {
-                let s = lock(slot);
-                !s.asleep() && now.saturating_sub(s.used_at()) <= active_millis
-            })
-            .map(|(key, _)| key)
-            .filter(|key| !self.pinned(&key.0))
-            .filter_map(|key| {
-                let name = self.names.name_of(&key.0)?;
-                let shard = ShardKey::new(&name, i32::try_from(key.1).unwrap_or(i32::MAX));
-                let placed = owner(shard, writers.iter().map(|l| l.node_id.as_str()))?;
-                // ALLOC: one name and id a misplaced shard.
-                (placed != local).then(|| Misplaced {
-                    key,
-                    name: name.to_string(),
-                    to: placed.to_owned(),
-                    failures: 0,
-                    retry_at: i64::MIN,
-                })
-            })
-            .collect()
     }
 
     /// The writers first seen at least `settle_millis` before `lease_now`,

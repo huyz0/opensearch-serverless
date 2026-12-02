@@ -260,3 +260,72 @@ fn a_hand_back_costs_what_the_table_says() {
         "LISTs on either side",
     );
 }
+
+/// Index names whose shard 0 placement over `fleet` gives to `to`, `n` of
+/// them, among those that `before` placed on node-1.
+fn moved_by(before: &[&str], fleet: &[&str], to: &str, n: usize) -> Vec<String> {
+    (0..)
+        .map(|i| format!("ix{i}"))
+        .filter(|name| owner(ShardKey::new(name, 0), before.iter().copied()) == Some("node-1"))
+        .filter(|name| owner(ShardKey::new(name, 0), fleet.iter().copied()) == Some(to))
+        .take(n)
+        .collect()
+}
+
+#[test]
+fn a_shard_placed_here_goes_to_a_writer_that_joins_later() {
+    let fleet3 = ["node-1", "node-2", "node-3"];
+    let joined = moved_by(&["node-1", "node-2"], &fleet3, "node-3", 1);
+    let stays = moved_by(&["node-1", "node-2"], &fleet3, "node-1", 1);
+    let names: Vec<String> = joined.iter().chain(&stays).cloned().collect();
+    let (_c, one) = writing(&names, true);
+    let two = [member("node-1", 0, 0), member("node-2", 0, 0)];
+    assert_eq!(
+        one.role.hand_back(&two, 0, 0, "node-1"),
+        0,
+        "all placed here"
+    );
+    let three = [
+        member("node-1", 0, 0),
+        member("node-2", 0, 0),
+        member("node-3", 0, 0),
+    ];
+    assert_eq!(
+        one.role.hand_back(&three, 1, 0, "node-1"),
+        1,
+        "the joiner's"
+    );
+    assert!(!one.role.held(&format!("u{}", joined[0]), 0));
+    assert!(one.role.held(&format!("u{}", stays[0]), 0));
+}
+
+#[test]
+fn a_shard_whose_owner_leaves_is_placed_again_over_every_writer() {
+    // Placed on node-3, which is full, so it stays here; node-3 leaving
+    // makes node-2 its owner, which takes it.
+    let names: Vec<String> = (0..)
+        .map(|i| format!("ix{i}"))
+        .filter(|n| {
+            owner(ShardKey::new(n, 0), ["node-1", "node-2", "node-3"]) == Some("node-3")
+                && owner(ShardKey::new(n, 0), ["node-1", "node-2"]) == Some("node-2")
+        })
+        .take(1)
+        .collect();
+    let (_c, one) = writing(&names, true);
+    let full = [
+        member("node-1", 0, 0),
+        member("node-2", 0, 0),
+        member("node-3", 4, 4),
+    ];
+    assert_eq!(
+        one.role.hand_back(&full, 0, 0, "node-1"),
+        0,
+        "node-3 is full"
+    );
+    let left = [member("node-1", 0, 0), member("node-2", 0, 0)];
+    assert_eq!(
+        one.role.hand_back(&left, 1, 0, "node-1"),
+        1,
+        "node-2 takes it"
+    );
+}
