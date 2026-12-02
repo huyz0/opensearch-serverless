@@ -175,3 +175,20 @@ fn a_probe_once_finished_allows_another_a_second_later() {
     assert_eq!(status(receiver.verify("act", b"x", Some(&bogus), &[])), 403);
     assert_eq!(stale.refreshes.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn a_clock_stepped_back_allows_a_probe_and_the_interval_holds_from_it() {
+    let now = clock(NOW);
+    let stale = holding(Some(secrets(3, K1, None)));
+    let receiver = auth("r/1", &stale, &now, 16);
+    let bogus = format!("9:s/1:{NOW}:00:00");
+    assert_eq!(status(receiver.verify("act", b"x", Some(&bogus), &[])), 403);
+    assert_eq!(stale.refreshes.load(Ordering::SeqCst), 1);
+    // A clock stepped back is not read as a recent probe.
+    now.fetch_sub(10_000, Ordering::SeqCst);
+    assert_eq!(status(receiver.verify("act", b"x", Some(&bogus), &[])), 403);
+    assert_eq!(stale.refreshes.load(Ordering::SeqCst), 2);
+    // The interval counts from that probe.
+    assert_eq!(status(receiver.verify("act", b"x", Some(&bogus), &[])), 429);
+    assert_eq!(stale.refreshes.load(Ordering::SeqCst), 2);
+}

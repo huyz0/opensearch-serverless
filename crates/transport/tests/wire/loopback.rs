@@ -185,7 +185,7 @@ fn a_full_worker_queue_answers_a_rejection() {
         }
         other => panic!("{other:?}"),
     }
-    assert_eq!(server.in_flight(), 2, "the refused call was never counted");
+    assert_eq!(server.in_flight(), 2, "the refused call was uncounted");
     barrier.wait();
     running.join().unwrap().unwrap();
     barrier.wait();

@@ -32,8 +32,8 @@ pub const TOKEN_HEADER: &str = "x-serverless-transport-token";
 /// The tag the MAC begins with.
 const TAG: &str = "serverless-transport-v2";
 
-/// The least time between two secret probes for an unseen generation.
-/// The least time between two probes, in milliseconds of the plane's clock.
+/// The least time between two secret probes for an unseen generation, in
+/// milliseconds of the plane's clock.
 const PROBE_INTERVAL_MS: i64 = 1_000;
 
 /// The transport secrets as the register holds them (`TransportSecrets`).
