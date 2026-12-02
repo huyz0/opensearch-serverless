@@ -191,8 +191,6 @@ fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bo
     let config = Config {
         publish_every: Duration::from_millis(10),
         publish_age_millis: 0,
-        knn,
-        nested,
         geo,
         security,
         security_admin: security.then(|| {
@@ -204,6 +202,8 @@ fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bo
         security_bcrypt_cost: 4,
         ..Config::new("", "node-1", [0; 6])
     };
+    oss_node::plugin_gates::PluginGates::set(&config.live.knn, knn);
+    oss_node::plugin_gates::PluginGates::set(&config.live.nested, nested);
     let node = assemble(
         &config,
         Arc::clone(&store) as Arc<dyn BlobStore>,
