@@ -89,7 +89,7 @@ impl ShardPublisher {
             SwapOutcome::Conflict(_) => {
                 self.last = None;
                 // ALLOC: none: the flush uploads nothing, so an empty list.
-                self.after_lost_swap(staged.term, &staged.writer, Vec::new())
+                self.after_lost_swap(staged.term, Some(&staged.writer), Vec::new())
                     .map(Some)
             }
         }
