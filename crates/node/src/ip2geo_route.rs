@@ -5,7 +5,10 @@
 //! a change of the endpoint starts it on its own thread, at most one a
 //! datasource at a time, and a datasource that has no table yet reads as
 //! `CREATING`, or `CREATE_FAILED` with the reason once the refresh failed.
-//! Nothing here runs without a datasource: no timer, no poll.
+//! A node ticks once an hour to start the refresh of each datasource whose
+//! slot it wins (`tick`); a node with none makes one read of the schedule.
+
+mod tick;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -15,7 +18,9 @@ use oss_blob::BlobStore;
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use serde_json::{Map, Value, json};
 
-use crate::ip2geo::{Datasources, Definition, PutError, Refresher, StoreError, TableStore};
+use crate::ip2geo::{
+    Datasources, Definition, PutError, Refresher, Schedule, StoreError, TableStore,
+};
 use crate::ml_route::Outbound;
 use crate::route_util::{read_body_or, refuse};
 
@@ -48,6 +53,7 @@ struct Shared {
 /// Serves the datasource routes.
 pub struct Ip2Geo {
     sources: Datasources,
+    schedule: Schedule,
     shared: Arc<Shared>,
 }
 
@@ -92,6 +98,7 @@ impl Ip2Geo {
     ) -> Result<Self, StoreError> {
         Ok(Self {
             sources: Datasources::new(store, base)?,
+            schedule: Schedule::new(store, base).map_err(|e| StoreError::Name(e.to_string()))?,
             shared: Arc::new(Shared {
                 outbound,
                 allowed,
@@ -161,6 +168,7 @@ impl Ip2Geo {
             other => bad(other.to_string()),
         })?;
         self.start(&name, &def.endpoint);
+        self.track(&name, def.update_interval_in_days);
         acknowledged(resp)
     }
 
@@ -188,6 +196,7 @@ impl Ip2Geo {
         if !self.sources.delete(&name).map_err(|e| failed(&e))? {
             return Err(not_found(&name));
         }
+        self.untrack(&name);
         lock(&self.shared.failed).remove(&name);
         acknowledged(resp)
     }
@@ -384,5 +393,7 @@ pub fn mount(
         std::env::temp_dir().join("oss-ip2geo"),
     )
     .map_err(|e| AssembleError::Store(e.to_string()))?;
-    routes(router, Arc::new(service)).map_err(AssembleError::Route)
+    let service = Arc::new(service);
+    tick::spawn(&service, tick::period_from_env());
+    routes(router, service).map_err(AssembleError::Route)
 }

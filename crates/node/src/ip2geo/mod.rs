@@ -20,6 +20,8 @@ mod reclaim;
 mod refresh;
 #[cfg(feature = "coordinator")]
 mod request;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+mod schedule;
 mod schema;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod source;
@@ -39,6 +41,8 @@ pub use refresh::{RefreshError, Refreshed, Refresher};
 pub use request::{DEFAULT_BUDGET_BYTES, DEFAULT_MAX_BUCKETS, RequestGeo};
 #[cfg(all(feature = "coordinator", feature = "writer"))]
 pub use request::{GeoTables, open_ingest};
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+pub use schedule::Schedule;
 pub use schema::Schema;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use source::{Manifest, SourceError, Verified, download, fetch_manifest};
