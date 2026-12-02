@@ -61,6 +61,20 @@ pub fn node_with_clock(
     )
 }
 
+/// What a node does with its routine commits: stage them for `staging`
+/// before the register is written, log them, and open a taken shard from the
+/// newest its predecessor logged. Off, as the rig's nodes have always run.
+#[derive(Clone, Copy, Default)]
+pub struct Commits {
+    /// The checkpoint age, when routine commits are staged.
+    pub staging: Option<Duration>,
+    /// Staged commits join the node log, and a taken shard opens from one.
+    pub logged: bool,
+    /// How long the node log gathers writes before one append: none, a log
+    /// object a write, as the rig's nodes have always run.
+    pub log_window: Duration,
+}
+
 /// As [`node_with_clock`], with leases and head claims lasting `ttl_millis`
 /// (the shipped 30,000 unless a real-time run shortens it).
 #[allow(clippy::too_many_arguments)]
@@ -75,6 +89,36 @@ pub fn node_with_ttl(
     incarnation: (Arc<dyn oss_node::writer::Incarnation>, Duration),
     packs: Option<oss_node::writer::PackConfig>,
     ttl_millis: i64,
+) -> Node {
+    node_with_commits(
+        c,
+        id,
+        term,
+        clock,
+        publish_clock,
+        takeover,
+        wrap,
+        incarnation,
+        packs,
+        ttl_millis,
+        Commits::default(),
+    )
+}
+
+/// As [`node_with_ttl`], the node's routine commits handled as `commits` says.
+#[allow(clippy::too_many_arguments)]
+pub fn node_with_commits(
+    c: &Cluster,
+    id: &str,
+    term: u64,
+    clock: Arc<dyn LeaseClock>,
+    publish_clock: Box<dyn Fn() -> u64 + Send + Sync>,
+    takeover: Option<Takeover>,
+    wrap: impl FnOnce(DescriptorRoutes) -> Arc<dyn oss_node::writer::Routes>,
+    incarnation: (Arc<dyn oss_node::writer::Incarnation>, Duration),
+    packs: Option<oss_node::writer::PackConfig>,
+    ttl_millis: i64,
+    commits: Commits,
 ) -> Node {
     let membership = Arc::new(
         Membership::new(
@@ -121,7 +165,7 @@ pub fn node_with_ttl(
             &eph,
         )),
         CommitterConfig {
-            window: Duration::ZERO,
+            window: commits.log_window,
             ..CommitterConfig::default()
         },
     ));
@@ -141,15 +185,22 @@ pub fn node_with_ttl(
     if let Some(takeover) = takeover {
         opener = opener.with_takeover(takeover);
     }
+    let opener = opener.with_open_from_logged(commits.logged);
     let mut publishing = Publishing::new(dynstore, "", id, Policy::new(0, 0, 250), publish_clock);
     if let Some(packs) = packs {
         publishing = publishing.with_packs(packs);
+    }
+    if let Some(checkpoint) = commits.staging {
+        publishing = publishing.with_staging(checkpoint);
     }
     let role = WriterRole::new(Arc::clone(&committer), routes)
         .with_names(names)
         .with_incarnation(incarnation.0, incarnation.1)
         .with_publishing(publishing)
         .with_opener(Arc::new(opener));
+    if commits.logged {
+        let _ = role.log_commits(commits.log_window);
+    }
     Node {
         role: Arc::new(role),
         committer,

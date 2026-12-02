@@ -55,6 +55,19 @@ At the 60 s default the steady phase makes 23% fewer requests and 35% fewer PUTs
 
 **Decision: staging, logging and opening from logged commits are on by default** (`OSS_COMMIT_STAGING`, `OSS_COMMIT_LOGGED` and `OSS_COMMIT_OPEN_FROM_LOGGED` default `true`; each can be set `false`, and the existing tests pin the off path). Taken by two independent reviews in place of the owner's gate, both "flip": p99 is within 5%, search does not regress, the crash runs keep every write, and the requests a takeover adds (14 PUTs for 24 shards, once per node lost) are repaid by the steady saving within seconds of 6 hot shards writing (41 PUTs fewer every 14 s). The Java shell runs the same three on by default. Follow-ups the reviews named: measure at 1,000 shards, and the cluster-wide runtime override of the checkpoint age.
 
+### At 1,000 shards (2026-12-02)
+
+`logged_commits_at_a_thousand_packed_shards_cost_against_packs_alone` in crates/node/tests/takeover_logged.rs (ignored, run by hand in a release build; emulator, provisional): one node holds 1,000 packed shards behind the node's 250 ms log window, publishes each in full, takes 4,000 documents and publishes them in a routine pass, twice, takes 2,000 more that stay in the log, dies, and a second node takes every shard by the proactive pass at 20 ms (±7) a request. One run:
+
+| | Packs alone | Packs, staging, logging, opening (60 s) |
+|---|---|---|
+| routine pass, requests (PUT) | 1,162 (1,161) | 254 (209) |
+| routine pass, wall and CPU | 353 ms, 0.99 s | 373 ms, 1.12 s |
+| takeover, requests (PUT) | 10,808 (3,076) | 11,045 (3,565) |
+| takeover, wall and CPU | 34.7 s, 3.06 s | 36.4 s, 3.46 s |
+
+A routine pass over 1,000 shards makes 78% fewer requests (82% fewer PUTs) with staging, for 13% more CPU in the pass (the commit records). A takeover of all 1,000 makes 2% more requests (489 more PUTs, 16%), takes 5% longer and 13% more CPU, as at 24 shards; one routine pass saves about twice what a takeover adds. No LIST in either. A rig that wrote one log object per write (no window) made the takeover 51% slower: the successor reads the header of every log object since the register's position, and a write per object made that a read per write; behind a window it is a read per window, bounded by the checkpoint age.
+
 ## What this does not measure
 
-A cluster-wide runtime override of the checkpoint age (a follow-up); Java's +23% takeover figure as a ratio (the Java shell is not run here); a node lost after the adoption swap and before the head is settled, a replay long enough to cross the pack deadline, and 1,000 shards (this is 24 indices: the heap and the per-publish counts at 1,000 are in the writer soak).
+A cluster-wide runtime override of the checkpoint age (a follow-up); Java's +23% takeover figure as a ratio (the Java shell is not run here); a node lost after the adoption swap and before the head is settled, a replay long enough to cross the pack deadline, and the heap at 1,000 shards (in the writer soak).
