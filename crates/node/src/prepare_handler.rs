@@ -2,12 +2,15 @@
 //! busy shard to this node asks it to prepare the shard, and this node
 //! answers its process's ephemeral id, or why it will not; and its handler
 //! for the word that the head was handed over, which opens the shard.
-//! Docs: docs/specs/placement-warm-move.
+//!
+//! A prepare carries the readers the old holder pushes the shard to, so the
+//! new owner pushes its commits to them too.
+//! Docs: docs/specs/placement-warm-move, docs/specs/reader-held-shards.
 
 use std::sync::Arc;
 
 use oss_transport::actions::placement::{
-    HandedRequest, HandedResponse, PrepareRequest, PrepareResponse,
+    HandedRequest, HandedResponse, MAX_PREPARE_READERS, PrepareRequest, PrepareResponse,
 };
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
@@ -15,16 +18,45 @@ use oss_transport::stream::{Input, Output};
 
 use crate::writer::WriterRole;
 
+/// The readers a holder `from` names in its prepare to `to`: its own node
+/// first (its reader is fed by its writer, not by a push, and after the move
+/// it needs `to`'s pushes), then the readers it pushes the shard to, without
+/// `to` (no node pushes to itself) or a repeat, at most
+/// [`MAX_PREPARE_READERS`].
+#[must_use]
+pub fn readers_to_carry(open: Vec<String>, to: &str, from: &str) -> Vec<String> {
+    // ALLOC: one id a reader, at most MAX_PREPARE_READERS.
+    let mut readers = Vec::with_capacity(open.len().saturating_add(1).min(MAX_PREPARE_READERS));
+    if from != to {
+        // ALLOC: as above.
+        readers.push(from.to_owned());
+    }
+    for reader in open {
+        if readers.len() >= MAX_PREPARE_READERS {
+            break;
+        }
+        if reader != to && reader != from {
+            readers.push(reader);
+        }
+    }
+    readers
+}
+
 /// Answers placement prepares from this node's writer role.
 pub struct PrepareHandler {
     role: Arc<WriterRole>,
+    self_id: String,
 }
 
 impl PrepareHandler {
-    /// A handler preparing shards in `role`.
+    /// A handler preparing shards in `role`, on node `self_id`.
     #[must_use]
-    pub fn new(role: Arc<WriterRole>) -> Self {
-        Self { role }
+    pub fn new(role: Arc<WriterRole>, self_id: &str) -> Self {
+        Self {
+            role,
+            // ALLOC: one id, once at boot.
+            self_id: self_id.to_owned(),
+        }
     }
 }
 
@@ -42,10 +74,22 @@ impl Handler for PrepareHandler {
             ask.term,
             ask.generation,
         ) {
-            Ok(ephemeral_id) => PrepareResponse {
-                ephemeral_id: Some(ephemeral_id),
-                refused: None,
-            },
+            Ok(ephemeral_id) => {
+                // The old holder's readers: this node's own is fed by its
+                // writer once it holds the shard.
+                self.role.note_readers(
+                    &ask.shard.index_name,
+                    shard,
+                    ask.readers
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|r| *r != self.self_id),
+                );
+                PrepareResponse {
+                    ephemeral_id: Some(ephemeral_id),
+                    refused: None,
+                }
+            }
             Err(why) => PrepareResponse {
                 ephemeral_id: None,
                 refused: Some(why),

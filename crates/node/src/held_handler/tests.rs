@@ -31,6 +31,10 @@ impl HoldsReaders for Kept {
     fn reminds(&self, index: &str, shard: u32, reader: &str) {
         self.holds(index, shard, &format!("{reader} (reminded)"));
     }
+
+    fn open(&self, _: &str, _: u32) -> Vec<String> {
+        unreachable!("the handler reads no readers")
+    }
 }
 
 fn shard(n: i32) -> ShardRef {

@@ -224,3 +224,29 @@ fn the_worker_sends_a_lost_push_again_with_no_new_commit() {
     push.stop();
     assert!(seen.try_recv().is_err(), "once answered, not again");
 }
+
+#[test]
+fn the_readers_a_sink_is_told_hold_a_shard_are_the_ones_it_names_open() {
+    let locals = Arc::new(Locals(Mutex::new(Vec::new())));
+    let (entered, _entered_rx) = sync_channel(512);
+    let (_release_tx, release) = sync_channel(512);
+    let link = Gate {
+        entered,
+        release: Mutex::new(release),
+        sent: Arc::new(AtomicUsize::new(0)),
+    };
+    let push = CommitPush::start(
+        PushSender::new(One, link, true),
+        Arc::clone(&locals) as Arc<dyn LocalTake>,
+        true,
+    )
+    .expect("starts");
+    let sink: &dyn CommitSink = &*push;
+    assert!(sink.open_readers("logs", 3).is_empty());
+    sink.holds("logs", 3, "node-3");
+    sink.holds("logs", 3, "node-4");
+    sink.holds("logs", 4, "node-5");
+    assert_eq!(sink.open_readers("logs", 3), ["node-3", "node-4"]);
+    assert_eq!(push.readers().open("logs", 4), ["node-5"]);
+    push.stop();
+}

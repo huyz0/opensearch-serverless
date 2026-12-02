@@ -66,9 +66,12 @@ impl WriterRole {
         };
         let term = lock(slot).term();
         let generation = i64::try_from(generation).unwrap_or(i64::MAX);
+        // The readers this node pushes the shard to go with it, so `to`
+        // pushes its commits to them too.
+        let readers = self.open_readers(name, key.1);
         match self
             .routes
-            .prepare_remote(to, (name, &key.0), key.1, term, generation)
+            .prepare_remote(to, (name, &key.0), key.1, term, generation, readers)
         {
             PrepareOutcome::Ready(ephemeral_id) => Warm::Ready(ephemeral_id),
             PrepareOutcome::Unsupported => Warm::Cold,

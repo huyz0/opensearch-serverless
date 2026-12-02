@@ -32,6 +32,8 @@ struct Warm {
     /// Set: node-1's word that the head was handed over reaches node-2's
     /// role; clear, it reaches no one, as with a peer that does not know it.
     tell: Arc<AtomicBool>,
+    /// The readers node-1 named in its last prepare.
+    readers: Arc<Mutex<Vec<String>>>,
 }
 
 impl Routes for Warm {
@@ -69,8 +71,10 @@ impl Routes for Warm {
         shard: u32,
         term: i64,
         generation: i64,
+        readers: Vec<String>,
     ) -> PrepareOutcome {
         assert_eq!(node, "node-2");
+        self.readers.lock().expect("lock").clone_from(&readers);
         if self.write_first.swap(false, Ordering::Relaxed) {
             let one = self.one.get().expect("node-1 is up");
             assert!(matches!(
@@ -126,6 +130,7 @@ pub(crate) struct Pair {
     pub(crate) write_first: Arc<AtomicBool>,
     pub(crate) lose_transfer: Arc<AtomicBool>,
     pub(crate) tell: Arc<AtomicBool>,
+    pub(crate) readers: Arc<Mutex<Vec<String>>>,
 }
 
 impl Pair {
@@ -177,6 +182,8 @@ pub(crate) fn pair(answer: Answer) -> Pair {
     let lose_transfer = Arc::new(AtomicBool::new(false));
     let tell = Arc::new(AtomicBool::new(true));
     let told = Arc::clone(&tell);
+    let readers = Arc::new(Mutex::new(Vec::new()));
+    let named = Arc::clone(&readers);
     let (lose, emulator) = (Arc::clone(&lose_transfer), Arc::clone(&c.store));
     let one = node_routed(
         &c,
@@ -196,6 +203,7 @@ pub(crate) fn pair(answer: Answer) -> Pair {
                 lose_transfer: lose,
                 store: emulator,
                 tell: told,
+                readers: named,
             })
         },
     );
@@ -231,5 +239,6 @@ pub(crate) fn pair(answer: Answer) -> Pair {
         write_first,
         lose_transfer,
         tell,
+        readers,
     }
 }

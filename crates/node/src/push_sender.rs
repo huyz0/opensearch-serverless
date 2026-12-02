@@ -72,6 +72,9 @@ pub trait HoldsReaders: Send + Sync {
     fn reminds(&self, index: &str, shard: u32, reader: &str) {
         self.holds(index, shard, reader);
     }
+
+    /// The readers counted as having shard `shard` of `index` open.
+    fn open(&self, index: &str, shard: u32) -> Vec<String>;
 }
 
 impl<T: PushTargets + Send, L: PushLink + Send> HoldsReaders for PushSender<T, L> {
@@ -84,6 +87,10 @@ impl<T: PushTargets + Send, L: PushLink + Send> HoldsReaders for PushSender<T, L
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remind(index, shard, reader);
+    }
+
+    fn open(&self, index: &str, shard: u32) -> Vec<String> {
+        self.open_readers(index, shard)
     }
 }
 

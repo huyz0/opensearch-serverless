@@ -373,7 +373,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let get = GetHandler::new(Arc::clone(&assembled.role), &config.node_id);
     late_get_slot.set(Arc::new(get)).ok();
     tasks::wire(&assembled, &late_tasks_slot, &client, &auth, &membership);
-    placement::wire(&assembled, &placement_slots);
+    placement::wire(&assembled, &placement_slots, &config.node_id);
     async_search::wire(&assembled, &late_search, &client, &auth, &membership);
     search_shard::wire_layouts(&assembled.search, descriptor_routes()?);
     shard_action.install(&assembled.role, &assembled.search, config, &budget);

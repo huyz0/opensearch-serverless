@@ -40,7 +40,8 @@ pub trait Routes: Send + Sync {
 
     /// Asks node `node` to prepare `shard` of the index named and of the
     /// uuid given, held here at `term` with its commit at `generation`,
-    /// before it is handed over. A route with no transport cannot ask, which
+    /// before it is handed over, naming the `readers` this node counts as
+    /// having it open. A route with no transport cannot ask, which
     /// is [`PrepareOutcome::Unsupported`]; a route that has one but cannot
     /// reach the node answers [`PrepareOutcome::Failed`], and the shard
     /// stays this pass.
@@ -51,6 +52,7 @@ pub trait Routes: Send + Sync {
         _shard: u32,
         _term: i64,
         _generation: i64,
+        _readers: Vec<String>,
     ) -> PrepareOutcome {
         PrepareOutcome::Unsupported
     }
