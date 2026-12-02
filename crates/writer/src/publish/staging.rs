@@ -44,7 +44,7 @@ pub const CHECKPOINT_MILLIS: LongSetting = LongSetting::new(
 .dynamic();
 
 /// `serverless.wal.node_log.commits.logged`: each staged commit joins the node
-/// log under the shard's commit key. Default `true`; needs staging.
+/// log under the shard's commit key. Default `true`; only with staging.
 pub const LOGGED: BoolSetting = BoolSetting::new(
     "serverless.wal.node_log.commits.logged",
     true,
@@ -55,7 +55,7 @@ pub const LOGGED: BoolSetting = BoolSetting::new(
 
 /// `serverless.wal.node_log.commits.open_from_logged`: a successor opens a
 /// shard from the newest commit its predecessor logged, when that is newer than
-/// the register and its packs are still named. Default `true`; needs `logged`.
+/// the register and its packs are still named. Default `true`; only with `logged`.
 pub const OPEN_FROM_LOGGED: BoolSetting = BoolSetting::new(
     "serverless.wal.node_log.commits.open_from_logged",
     true,

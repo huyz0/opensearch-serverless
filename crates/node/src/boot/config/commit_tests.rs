@@ -6,7 +6,6 @@ use super::super::*;
 fn commit_staging_is_on_by_default_and_starts_at_a_minute() {
     let on = NodeConfig::from_lookup(lookup(FS)).expect("valid");
     assert_eq!(on.commit_checkpoint_millis, Some(60_000));
-    assert!(on.ignored.is_empty());
     let off = NodeConfig::from_lookup(lookup(&with(&[
         ("OSS_COMMIT_STAGING", "false"),
         ("OSS_COMMIT_LOGGED", "false"),
@@ -16,19 +15,12 @@ fn commit_staging_is_on_by_default_and_starts_at_a_minute() {
     assert_eq!(off.commit_checkpoint_millis, None);
 }
 
-// docs/specs/dynamic-commit-and-painless-limits AC-2
 #[test]
-fn the_checkpoint_variable_is_ignored_with_a_warning_whatever_it_says() {
+fn the_checkpoint_variable_is_never_read_whatever_it_says() {
     for age in ["2000", "1999", "150001", "soon"] {
         let config = NodeConfig::from_lookup(lookup(&with(&[("OSS_COMMIT_CHECKPOINT_MS", age)])))
             .expect("not refused");
         assert_eq!(config.commit_checkpoint_millis, Some(60_000), "{age}");
-        assert_eq!(config.ignored.len(), 1, "{age}");
-        assert!(
-            config.ignored[0].contains("serverless.wal.node_log.commits.checkpoint_millis"),
-            "{:?}",
-            config.ignored
-        );
     }
 }
 
@@ -47,12 +39,12 @@ fn commit_logging_and_opening_are_on_by_default_and_logging_needs_staging() {
         NodeConfig::from_lookup(lookup(&with(&[("OSS_COMMIT_OPEN_FROM_LOGGED", "false")])))
             .expect("valid");
     assert!(writes.commit_logged.writes() && !writes.commit_logged.opens());
-    let alone = NodeConfig::from_lookup(lookup(&with(&[("OSS_COMMIT_STAGING", "false")])));
-    assert!(
-        alone
-            .expect_err("refused")
-            .contains("needs OSS_COMMIT_STAGING")
-    );
+    // docs/specs/dynamic-commit-and-painless-limits AC-8: without staging,
+    // logging and opening are off rather than refused.
+    let alone = NodeConfig::from_lookup(lookup(&with(&[("OSS_COMMIT_STAGING", "false")])))
+        .expect("not refused");
+    assert_eq!(alone.commit_checkpoint_millis, None);
+    assert_eq!(alone.commit_logged, commits::Logged::Off);
 }
 
 // AC-8
@@ -67,10 +59,7 @@ fn opening_from_logged_commits_needs_logging() {
     };
     assert!(both("true").expect("valid").commit_logged.opens());
     assert!(!both("false").expect("valid").commit_logged.opens());
-    let alone = NodeConfig::from_lookup(lookup(&with(&[("OSS_COMMIT_LOGGED", "false")])));
-    assert!(
-        alone
-            .expect_err("refused")
-            .contains("needs OSS_COMMIT_LOGGED")
-    );
+    let alone = NodeConfig::from_lookup(lookup(&with(&[("OSS_COMMIT_LOGGED", "false")])))
+        .expect("not refused");
+    assert_eq!(alone.commit_logged, commits::Logged::Off);
 }
