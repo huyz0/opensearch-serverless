@@ -649,3 +649,7 @@ src/boot/persisted_tests.rs	new		tests of the moved knobs over a file store regi
 src/plugin_gates.rs	new		the plugin switches a running node follows from the cluster register; the Java plugins read their enabled settings through ClusterSettings update consumers
 src/tail_facts.rs	new		what a tail fetch answer needs to know of a shard, and the open of a shard handed here at the ask
 src/writer/opener/restore.rs	new		the restore of the commit a taken shard opens from
+src/writer/split/mover.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitMover.java@31f9e070	split: pin, reserve, build, open the halves, two-phase tail, hold, switch by descriptor CAS, forward, let the unit go; the halves are published to their registers before the switch (the Java after it), so a crash after the switch needs no tail replay of the retired unit, and a waiting group is told the unit moved rather than held
+src/writer/split/forward.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitMover.java@31f9e070	the old unit's writes after the switch, re-planned item by item onto the halves for the confirm window and a margin; the Java forwards through the unit's hold
+src/writer/split/context.rs	new		the store, descriptors (recording changes in their stripe) and forward window a split needs that the writer role does not hold; the Java's mover is built with them
+src/split_route.rs	new		POST /_serverless/split/{index}/{unit} asks the node to split a unit it writes; the Java shell starts a split from its size trigger only

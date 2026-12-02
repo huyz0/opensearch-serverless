@@ -216,7 +216,7 @@ impl WriterRole {
                 pass.unfinished = total.saturating_sub(reached);
                 break;
             }
-            if self.pinned(&key.0) {
+            if self.pinned(&key.0) || self.splits.is_moving(&key.0, key.1) {
                 pass.busy = pass.busy.saturating_add(1);
                 continue;
             }

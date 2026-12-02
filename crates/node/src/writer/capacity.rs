@@ -455,7 +455,7 @@ impl WriterRole {
             .collect();
         held.into_iter()
             .filter_map(|(key, slot)| {
-                if self.pinned(&key.0) {
+                if self.pinned(&key.0) || self.splits.is_moving(&key.0, key.1) {
                     return None;
                 }
                 let used = {

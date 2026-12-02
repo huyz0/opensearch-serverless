@@ -145,6 +145,15 @@ impl NodeLogCommitter {
             .collect())
     }
 
+    /// A reader of this node's own log, for the runs [`Self::held_runs`]
+    /// names, as `fenced_by`: it fences nothing, and keeps the headers it
+    /// reads until dropped.
+    #[must_use]
+    pub fn own_reader(&self, fenced_by: &str) -> crate::log::NodeLogTakeover {
+        // ALLOC: one reader a tail read, no epochs; its header cache holds a header a blob read.
+        crate::log::NodeLogTakeover::new(self.store.clone(), Vec::new(), fenced_by, 0)
+    }
+
     /// Lets go of the pins past their time or blob bound, so the log can
     /// trim what they kept: with every lease renewal.
     pub fn expire_pins(&self) {

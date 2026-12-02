@@ -8,7 +8,13 @@
 //!   split before serving a write, so a splitter that lost the unit can no
 //!   longer switch the layout over writes it never saw.
 
+mod context;
+mod forward;
 mod layout_cas;
+mod mover;
+
+pub use context::{SplitContext, SplitDone};
+pub(super) use forward::Forwards;
 
 use oss_cluster::routing::UnitLayout;
 use oss_meta::DescriptorStore;

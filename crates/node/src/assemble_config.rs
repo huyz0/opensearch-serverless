@@ -174,6 +174,9 @@ pub struct Config {
     /// The most bytes of demand-filled pages kept resident; 0 leaves the
     /// engine's default.
     pub resident_page_bytes: u64,
+    /// How long a cached index is trusted before it is confirmed: a split
+    /// here re-plans the retired unit's writes for this and a margin.
+    pub index_confirm_millis: u64,
 }
 
 impl Config {
@@ -272,6 +275,7 @@ impl Config {
             janitor_max_views: 10_000,
             page_cache_disk: None,
             resident_page_bytes: 0,
+            index_confirm_millis: 5_000,
         }
     }
 }

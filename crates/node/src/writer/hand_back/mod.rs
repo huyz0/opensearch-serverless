@@ -363,6 +363,9 @@ impl WriterRole {
         let Some(slot) = lock(&self.shards).get(key).cloned() else {
             return Moved::Gone;
         };
+        if self.splits.is_moving(&key.0, key.1) {
+            return Moved::Failed;
+        }
         // Before the pause: publish what the shard owes and have the new
         // owner restore it.
         let warm = self.warm_prepare((key, name), to, &slot);

@@ -30,7 +30,7 @@ Parity plan R8.4, second piece, invariants I-1 and the fencing rule. Ported from
 
 ## Test plan
 
-`crates/janitor/tests/node_log.rs` over the emulator with the real `Membership`, `ShardHeadStore` and `DescriptorStore` and fakes for the two seams that record their calls. A test for each of the judgments above, and the order of the calls.
+`crates/janitor/tests/node_log/main.rs` over the emulator with the real `Membership`, `ShardHeadStore` and `DescriptorStore` and fakes for the two seams that record their calls. A test for each of the judgments above, and the order of the calls.
 
 ## S3 request budget
 
