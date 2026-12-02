@@ -5,6 +5,7 @@ mod push_link;
 mod refresh_wait;
 mod tail_await;
 mod tail_fresh;
+mod tail_fresh_heads;
 mod tail_held;
 mod tail_keep;
 mod tail_push;
