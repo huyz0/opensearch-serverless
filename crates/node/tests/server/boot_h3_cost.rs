@@ -27,6 +27,7 @@ const ACCESS: &str = "h3access";
 const SECRET: &str = "h3secret";
 
 fn boot(endpoint: &str, cert: &std::path::Path, key: &std::path::Path) -> Node {
+    crate::support::no_lone_change_hook();
     let (cert, key) = (cert.display().to_string(), key.display().to_string());
     let config = NodeConfig::from_lookup(|key_name| {
         Some(

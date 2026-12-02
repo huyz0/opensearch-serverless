@@ -85,7 +85,10 @@ mod sweep;
 pub use ad_checkpoint::{CheckpointStore, Loaded, Written};
 pub use alerts::Alerts;
 pub use alias_mutations::{AliasAt, AliasClock, AliasMutations};
-pub use change_hook::{TOPIC_SCHEDULES, TOPIC_SETTINGS, announce_change, set_change_hook};
+pub use change_hook::{
+    ChangeHookGuard, TOPIC_SCHEDULES, TOPIC_SETTINGS, announce_change, announce_change_in,
+    install_change_hook, set_change_hook,
+};
 pub use changes::{ChangeStripes, Snapshot};
 pub use claim::Claim;
 pub use cluster_config::{ClusterConfig, ConfigValue};

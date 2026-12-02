@@ -77,21 +77,25 @@ pub(super) fn register(registry: &mut Registry) -> Result<Hints, Duplicate> {
 /// once: the node that wrote it does not wait for a poll either.
 pub(super) fn start(
     hints: &Hints,
-    client: Arc<Client>,
+    client: &Arc<Client>,
     auth: &Arc<Authenticator>,
     membership: &Arc<Membership>,
-    node_id: &str,
-    probe_every: Duration,
-) -> Option<Renewal> {
+    config: &super::NodeConfig,
+    store: &Arc<dyn oss_blob::BlobStore>,
+) -> (Option<Renewal>, oss_meta::ChangeHookGuard) {
+    let (node_id, probe_every) = (
+        config.node_id.as_str(),
+        Duration::from_millis(config.meta.probe_millis),
+    );
     let prober = Prober::new(
-        Arc::clone(&client),
+        Arc::clone(client),
         Arc::clone(auth),
         Held(Arc::clone(membership)),
         node_id,
         hints.topics.clone(),
     );
     let hinter = Arc::new(Hinter::new(
-        client,
+        Arc::clone(client),
         Arc::clone(auth),
         Held(Arc::clone(membership)),
         node_id,
@@ -99,14 +103,20 @@ pub(super) fn start(
     ));
     hints.relay.set(Arc::new(Arc::clone(&hinter)));
     let topics = hints.topics.clone();
-    oss_meta::set_change_hook(Arc::new(move |topic| {
-        topics.apply(topic);
-        hinter.notify(topic);
-    }));
+    // For changes this node writes: another node in the same process (the
+    // in-process test suites) has a hook of its own.
+    let hook = oss_meta::install_change_hook(
+        store,
+        Arc::new(move |topic| {
+            topics.apply(topic);
+            hinter.notify(topic);
+        }),
+    );
     // The repair for a hint that did not arrive: a digest swapped with one
     // random peer a probe, no store request.
-    Renewal::spawn_named("meta-probe", probe_every, move || {
+    let probe = Renewal::spawn_named("meta-probe", probe_every, move || {
         prober.probe();
     })
-    .ok()
+    .ok();
+    (probe, hook)
 }

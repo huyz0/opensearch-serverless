@@ -92,6 +92,7 @@ fn plugin(path: &std::path::Path) -> Arc<Seen> {
 }
 
 fn boot(endpoint: &str, policy: &str) -> Node {
+    crate::support::no_lone_change_hook();
     let config = NodeConfig::from_lookup(|key| {
         Some(
             match key {

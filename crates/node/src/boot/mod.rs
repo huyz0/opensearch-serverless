@@ -90,6 +90,7 @@ pub struct Node {
     loops: Vec<Renewal>,
     provider_loop: Option<Renewal>,
     following: Option<follow::Following>,
+    change_hook: Option<oss_meta::ChangeHookGuard>,
     membership: Arc<Membership>,
     farewell: join::Farewell,
     node_id: String,
@@ -389,14 +390,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     readiness.stamp(&mut lease_for_enrolment);
     membership.renew(&lease_for_enrolment).map_err(cluster)?;
     shard_action.age.mark();
-    let probe = hints::start(
-        &hints,
-        Arc::clone(&client),
-        &auth,
-        &membership,
-        &config.node_id,
-        Duration::from_millis(config.meta.probe_millis),
-    );
+    let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
     let farewell = join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
     let listener = TcpListener::bind(config.http)
         .map_err(|e| BootError::Bind(format!("{}: {e}", config.http)))?;
@@ -491,6 +485,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         loops,
         pack_collect: collect_packs(&node_config, config, &store, &membership, &clock, &budget),
         following: Some(following),
+        change_hook: Some(change_hook),
         membership,
         farewell,
         node_id: config.node_id.clone(),

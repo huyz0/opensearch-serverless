@@ -76,7 +76,10 @@ impl ScheduleRegistry {
                 self.bump_rev(tenant)?;
             }
             if self.swap(&key, generation, &shard)? {
-                crate::change_hook::announce_change(crate::change_hook::TOPIC_SCHEDULES);
+                crate::change_hook::announce_change_in(
+                    &self.store,
+                    crate::change_hook::TOPIC_SCHEDULES,
+                );
                 return Ok(());
             }
         }
