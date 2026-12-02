@@ -13,11 +13,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use oss_ext::manifest::Discovery;
 use oss_ext::schedule::{JobRun, encode_run};
 use oss_meta::PluginJobStore;
 
 use super::registry::Plugin;
-use crate::job_loop::JobKind;
+use crate::job_loop::{JobKind, shard_nodes};
 
 /// The fewest milliseconds between two listings of a kind, whatever its floor.
 const MIN_EVERY_MS: i64 = 5_000;
@@ -31,12 +32,17 @@ pub struct Due {
     interval_ms: u64,
 }
 
+/// The nodes that try a registry shard in `shard` placement: this many.
+const CLAIMERS: usize = 2;
+
 /// One plugin's one kind.
 pub struct PluginJobKind {
     plugin: Arc<Plugin>,
     kind: String,
     store: Arc<PluginJobStore>,
     every_ms: i64,
+    /// Whether the kind declared `shard` discovery, and this node's id.
+    placement: Option<(String, String)>,
     last: AtomicI64,
     /// The last slot this node listed for each job it has seen.
     marks: Mutex<HashMap<(String, String), u64>>,
@@ -51,9 +57,13 @@ impl PluginJobKind {
         plugin: Arc<Plugin>,
         kind: &str,
         store: Arc<PluginJobStore>,
-        min_interval_s: u32,
+        (min_interval_s, discovery): (u32, Discovery),
+        node: &str,
         now: fn() -> u64,
     ) -> Self {
+        // ALLOC: a copy of the node id and the namespace, once a kind.
+        let placement = (discovery == Discovery::Shard)
+            .then(|| (node.to_owned(), format!("p-{}-{kind}", plugin.id())));
         Self {
             plugin,
             // ALLOC: one copy of the kind's name, once a kind.
@@ -62,6 +72,7 @@ impl PluginJobKind {
             every_ms: i64::from(min_interval_s)
                 .saturating_mul(500)
                 .max(MIN_EVERY_MS),
+            placement,
             last: AtomicI64::new(0),
             marks: Mutex::new(HashMap::new()),
             now,
@@ -72,7 +83,7 @@ impl PluginJobKind {
         self.marks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn tenants(&self) -> Vec<String> {
+    fn tenants(&self, live: &[&str]) -> Vec<String> {
         let mut out = Vec::new();
         // A kind nobody registered a job in is one read of the marker.
         if !self.store.registry().in_use().unwrap_or(false) {
@@ -82,6 +93,14 @@ impl PluginJobKind {
             return out;
         };
         for shard in shards {
+            // In `shard` placement a node reads the shards it is one of the
+            // claimers of; with no live list it reads them all.
+            if let Some((node, namespace)) = &self.placement
+                && !live.is_empty()
+                && !shard_nodes(namespace, shard, live, CLAIMERS).contains(&node.as_str())
+            {
+                continue;
+            }
             if let Ok(names) = self.store.registry().tenants(shard) {
                 out.extend(names);
             }
@@ -99,7 +118,7 @@ impl JobKind for PluginJobKind {
 
     /// Lists the due jobs once a listing period: the registry's shards, and
     /// one read of each tenant's jobs; a pass between makes no request.
-    fn collect(&self, now_ms: i64, _live: &[&str]) -> Vec<Due> {
+    fn collect(&self, now_ms: i64, live: &[&str]) -> Vec<Due> {
         let last = self.last.load(Ordering::Relaxed);
         if last != 0 && now_ms.saturating_sub(last) < self.every_ms {
             return Vec::new();
@@ -108,7 +127,7 @@ impl JobKind for PluginJobKind {
         let now = u64::try_from(now_ms).unwrap_or(0);
         let mut seen: HashMap<(String, String), u64> = HashMap::new();
         let mut due = Vec::new();
-        for tenant in self.tenants() {
+        for tenant in self.tenants(live) {
             let Ok(jobs) = self.store.jobs(&tenant) else {
                 continue;
             };

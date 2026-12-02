@@ -20,7 +20,7 @@ const EVERY: Duration = Duration::from_secs(5);
 /// Starts a loop for every kind a ready plugin declared; none without a pool.
 #[cfg(feature = "coordinator")]
 pub(super) fn run_plugin_jobs(
-    assembled: &Assembled,
+    (assembled, node): (&Assembled, &str),
     (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
     pool: Option<&Arc<Pool>>,
 ) -> Vec<Renewal> {
@@ -37,7 +37,8 @@ pub(super) fn run_plugin_jobs(
             plugin,
             schedule.kind(),
             store,
-            schedule.min_interval_s(),
+            (schedule.min_interval_s(), schedule.discovery()),
+            node,
             crate::clock::now_millis,
         ));
         let driver = crate::job_loop::Driver::new(kind, Arc::clone(pool))
@@ -62,7 +63,7 @@ pub(super) fn run_plugin_jobs(
 /// A node without the coordinator role runs no plugin jobs.
 #[cfg(not(feature = "coordinator"))]
 pub(super) fn run_plugin_jobs(
-    _: &Assembled,
+    _: (&Assembled, &str),
     _: (&Arc<Membership>, &Arc<dyn LeaseClock>),
     _: Option<&Arc<Pool>>,
 ) -> Vec<Renewal> {
