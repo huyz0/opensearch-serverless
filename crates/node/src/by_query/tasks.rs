@@ -119,6 +119,10 @@ impl Tasks {
     }
 
     /// The node's id, as a task id names it.
+    pub(super) fn forwarder(&self) -> Option<&Arc<dyn TaskSend>> {
+        self.forward.get()
+    }
+
     pub(super) fn node(&self) -> &str {
         &self.node
     }
@@ -270,6 +274,12 @@ impl Tasks {
     /// This node's answer to `request`: what `GET /_tasks/{id}` or the
     /// cancel would send.
     pub fn call(&self, request: TaskRequest, now: u64) -> TaskResponse {
+        if !request.cancel && request.number == oss_transport::actions::tasks::LIST {
+            return TaskResponse {
+                status: 200,
+                body: self.running_json(request.actions.as_deref(), now),
+            };
+        }
         let result = if request.cancel {
             self.cancel(request.number, now)
         } else {
@@ -299,11 +309,11 @@ impl Tasks {
         node: &str,
         request: TaskRequest,
     ) -> Result<TaskResponse, RestError> {
+        let number = request.number;
         let gone = || {
             // ALLOC: error path; one message.
             not_found(format!(
-                "task [{node}:{}] belongs to node [{node}], which this node cannot reach",
-                request.number
+                "task [{node}:{number}] belongs to node [{node}], which this node cannot reach"
             ))
         };
         let Some(forward) = self.forward.get() else {

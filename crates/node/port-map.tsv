@@ -288,6 +288,8 @@ src/by_query/plan.rs	new		a validated by-query or reindex request, run inline or
 src/by_query/tasks.rs	new		the node-local task registry, bounded, with no blob request
 src/by_query/tasks/slot.rs	new		the guard a background task holds and how scheduled runs register as tasks
 src/by_query/tasks_route.rs	new		GET /_tasks, GET /_tasks/{id} and cancel
+src/by_query/tasks_all.rs	new		GET /_tasks?nodes=_all: every node's running tasks in one body, with the peers that did not answer named
+src/by_query/tasks_all/tests.rs	new		the cluster-wide listing over fake peers
 src/by_query/tasks/tests.rs	new		the registry bounds, with the clock passed in
 src/by_query/task_forward.rs	new		forwards a task read or cancel to the node that runs the task
 src/boot/tasks.rs	new		the forwarded task call's handler slot and its wiring once the node is assembled

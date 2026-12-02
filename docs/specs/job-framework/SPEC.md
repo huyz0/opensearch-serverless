@@ -61,3 +61,10 @@ The hourly refresh tick becomes a kind on the shared loop. `collect` lists the d
 
 - AC-12: the kind lists once a period (none before the first period, none inside it), adopts the tick from the ticker, and of two nodes listing the same datasource at a slot exactly one runs the refresh (`the_kind_lists_once_a_period_and_a_slot_is_won_by_one_node`). The existing tick tests hold unchanged.
 - S3 cost: unchanged. Per node per period one read of the schedule register and one per datasource, and one compare-and-swap per datasource per listed pass; an idle minute makes none.
+
+## Slice 4b: the cluster-wide task listing
+
+`GET /_tasks?nodes=_all` answers with this node's running tasks and every peer's, read from the leases the node already holds (no request to the store). The call is the existing task call with task number 0 meaning "list", carrying the `actions` filter (sent only for number 0, so the bytes of a read or cancel are unchanged); each peer answers its own `running_json`. A node asks at most 32 peers at once, waits at most 3 s for each, and stops asking after 10 s overall; a peer that did not answer, answered with a status other than 200, or sent a body that is not a listing is named in `node_failures` with its reason, and the rest are still returned. Without `nodes=_all` the listing is this node's, as before.
+
+- AC-13: the wire request for a listing carries its filter and a read of one task is the same two bytes as before (`a_listing_request_carries_its_action_filter_and_a_task_request_does_not`); the merged body holds every answering node and names each silent, refusing or unreadable peer, and with no peers it is this node's body unchanged (two `tasks_all` tests).
+- S3 cost: none. Per listing one transport call to each peer, bounded 32 at a time; an idle cluster makes none.

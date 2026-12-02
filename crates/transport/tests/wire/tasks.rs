@@ -21,10 +21,12 @@ fn a_request_is_a_flag_and_a_number_and_refuses_every_cut() {
         TaskRequest {
             cancel: false,
             number: 1_700_000_000_123,
+            actions: None,
         },
         TaskRequest {
             cancel: true,
             number: 0,
+            actions: None,
         },
     ] {
         let bytes = encode(|o| request.write(o));
@@ -40,7 +42,8 @@ fn a_request_is_a_flag_and_a_number_and_refuses_every_cut() {
     let too_big = TaskRequest {
         cancel: false,
         number: u64::MAX,
-    };
+            actions: None,
+        };
     assert!(
         too_big
             .write(&mut Output::new(&mut Vec::new(), 64))
@@ -85,4 +88,22 @@ fn an_answer_is_a_status_and_a_body_and_refuses_every_cut() {
         huge.write(&mut Output::new(&mut Vec::new(), 1 << 20))
             .is_err()
     );
+}
+
+// docs/specs/job-framework AC-13
+#[test]
+fn a_listing_request_carries_its_action_filter_and_a_task_request_does_not() {
+    let list = TaskRequest::list(Some("cluster:*"));
+    let bytes = encode(|o| list.write(o));
+    assert_eq!(TaskRequest::read(&mut Input::new(&bytes)).unwrap(), list);
+    let all = TaskRequest::list(None);
+    let bytes = encode(|o| all.write(o));
+    assert_eq!(TaskRequest::read(&mut Input::new(&bytes)).unwrap(), all);
+    // A read of one task is the bytes it always was: a flag and a number.
+    let one = TaskRequest {
+        cancel: false,
+        number: 5,
+        actions: None,
+    };
+    assert_eq!(encode(|o| one.write(o)).len(), 2);
 }

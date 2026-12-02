@@ -55,6 +55,26 @@ pub trait TaskSend: Send + Sync {
     ///
     /// [`ForwardError`]: nothing sent, or the call failed.
     fn call(&self, node_id: &str, request: TaskRequest) -> Result<TaskResponse, ForwardError>;
+
+    /// As [`Self::call`], waiting at most `timeout` for the answer.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::call`].
+    fn call_within(
+        &self,
+        node_id: &str,
+        request: TaskRequest,
+        _timeout: Duration,
+    ) -> Result<TaskResponse, ForwardError> {
+        self.call(node_id, request)
+    }
+
+    /// The nodes this node holds a lease for, itself included; none when it
+    /// knows of no peers.
+    fn peers(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Sends task calls over the transport client, signed.
@@ -78,13 +98,30 @@ impl<L: Leases> TaskForwarder<L> {
 
 impl<L: Leases> TaskSend for TaskForwarder<L> {
     fn call(&self, node_id: &str, request: TaskRequest) -> Result<TaskResponse, ForwardError> {
+        self.call_within(node_id, request, TASK_TIMEOUT)
+    }
+
+    fn peers(&self) -> Vec<String> {
+        self.leases
+            .current()
+            .iter()
+            .map(|lease| lease.node_id.clone())
+            .collect()
+    }
+
+    fn call_within(
+        &self,
+        node_id: &str,
+        request: TaskRequest,
+        timeout: Duration,
+    ) -> Result<TaskResponse, ForwardError> {
         let (lease, address) = owner_of(&self.leases, node_id)?;
         let answer = signed_call(
             &self.client,
             &self.auth,
             TASKS_ACTION,
             (&lease, address),
-            TASK_TIMEOUT,
+            timeout,
             16,
             |out| request.write(out),
         )?;
