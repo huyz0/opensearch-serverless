@@ -21,7 +21,10 @@ import sys
 import time
 
 MARKER = "code checked"
-WAIT_SECONDS = 20 * 60
+# A code run is cut off at 25 minutes (the job's timeout-minutes), and a push
+# with its description edit starts both runs together: wait almost that long,
+# within this job's own 25, so a code run that takes 21 minutes is not missed.
+WAIT_SECONDS = 24 * 60
 POLL_SECONDS = 30
 # How long a commit with no code run found is waited for: the filtered listing
 # was seen without a run for over a minute after it started.
@@ -116,7 +119,7 @@ def main():
             print(f"::error::no `ci` run on {sha[:12]} finished its checks (cancelled, failed or never started): re-run the code run, this text run proves nothing")
             return 1
         if time.monotonic() > deadline:
-            print("::error::the code run is still going after 20 minutes")
+            print(f"::error::the code run is still going after {WAIT_SECONDS // 60} minutes")
             return 1
         print("code run still going; waiting")
         time.sleep(POLL_SECONDS)
