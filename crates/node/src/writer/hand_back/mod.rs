@@ -148,7 +148,7 @@ impl WriterRole {
     }
 
     /// The least time one pass may spend moving shards, whatever the settle
-    /// period; [`PASS_FLOOR_MILLIS`] unless set.
+    /// period; 50 ms (`PASS_FLOOR_MILLIS`) unless set.
     pub fn set_hand_back_pass_floor_millis(&self, millis: u64) {
         self.hand_back
             .pass_floor_millis
