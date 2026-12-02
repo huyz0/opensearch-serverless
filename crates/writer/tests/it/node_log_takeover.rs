@@ -149,8 +149,8 @@ fn an_epoch_with_nothing_above_its_trim_point_names_no_shard() {
     assert_eq!(count(&r, S3Op::Put) - puts, 1, "the fence");
     assert_eq!(
         gets(&r) - got,
-        1,
-        "the fence's look at the slot below it for another successor's fence, and no header read"
+        0,
+        "no header read, and no look below the landed hint: a fence there sits in deleted slots"
     );
 }
 
@@ -238,7 +238,15 @@ fn a_reread_finding_the_fence_safe_reads_the_lease_once_and_fences_once() {
     let second = NodeLogTakeover::rereading(r.log.clone(), lease, "node-3", 2, reread);
     assert_eq!(second.ends().expect("fences"), BTreeMap::from([(7, 1)]));
     assert_eq!(reads.load(Ordering::SeqCst), 1, "the lease is read once");
-    assert_eq!(requests(&r) - before, plain, "and the epoch fenced once");
+    assert_eq!(
+        plain, 2,
+        "the first fence: the free slot's HEAD and its create"
+    );
+    assert_eq!(
+        requests(&r) - before,
+        3,
+        "and the epoch fenced once: the search finds the first fence and shares it"
+    );
 }
 
 #[test]
