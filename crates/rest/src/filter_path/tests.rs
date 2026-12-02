@@ -168,6 +168,7 @@ fn a_glob_of_many_stars_over_a_long_name_matches_in_linear_steps() {
     let started = std::time::Instant::now();
     assert!(!glob(&pattern, &name));
     assert!(glob(&format!("{}*", "*a".repeat(20)), &name));
+    assert!(!glob(&format!("{}X", "*".repeat(30)), &name));
     assert!(
         started.elapsed() < std::time::Duration::from_secs(2),
         "{:?}",
