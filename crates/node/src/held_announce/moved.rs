@@ -19,10 +19,12 @@ use super::{MAX_TOLD, State, Told};
 /// The most hints followed for one shard between reminders.
 pub const MAX_HOPS: u8 = 3;
 
-/// The node a hint named for a shard, and the hints followed for it since
-/// the last reminder.
+/// The node a hint named for a shard (none once that node said it knows
+/// nothing of it), the index's uuid then, and the hints followed for it
+/// since the last reminder.
 pub(super) struct Moved {
-    node: String,
+    node: Option<String>,
+    uuid: String,
     hops: u8,
 }
 
@@ -36,7 +38,13 @@ impl State {
         uuid: &str,
         writers: &[&NodeLease],
     ) -> Option<Told> {
-        let node = &self.moved.get(key)?.node;
+        let moved = self.moved.get(key)?;
+        if moved.uuid != uuid {
+            // A hint for an index since made again under its name.
+            self.moved.remove(key);
+            return None;
+        }
+        let node = moved.node.as_ref()?;
         let Some(lease) = writers.iter().find(|l| l.node_id == *node) else {
             self.moved.remove(key);
             return None;
@@ -81,16 +89,21 @@ impl State {
                     self.moved.insert(
                         key,
                         Moved {
-                            // ALLOC: one id a shard held off its placement.
-                            node: node.clone(),
+                            // ALLOC: one id and uuid a shard held off its placement.
+                            node: Some(node.clone()),
+                            uuid: shard.index_uuid.clone(),
                             hops: hops.saturating_add(1),
                         },
                     );
                     self.retry_at = Some(now);
                 }
                 Place::Unknown => {
-                    if self.moved.get(&key).is_some_and(|m| m.node == from) {
-                        self.moved.remove(&key);
+                    if let Some(moved) = self.moved.get_mut(&key)
+                        && moved.node.as_deref() == Some(from)
+                    {
+                        // The hops stay counted: a routed writer that names
+                        // this node again is followed only within the bound.
+                        moved.node = None;
                         // Told afresh to the node write routing names.
                         self.told.remove(&key);
                         self.retry_at = Some(now);

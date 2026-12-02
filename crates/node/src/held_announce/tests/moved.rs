@@ -137,3 +137,37 @@ fn a_holder_still_writing_keeps_the_shard_when_another_writer_joins() {
     rig.fleet.set(fleet);
     assert_eq!(rig.pass(2_000), 0, "the holder was told already");
 }
+
+#[test]
+fn a_routed_writer_that_keeps_naming_a_holder_that_knows_nothing_stops_being_asked() {
+    let (routed, holder) = routed_and_other();
+    let rig = rig(&two_writers(), 1);
+    rig.link.says(routed, 0, Place::Moved(holder.into()));
+    rig.link.says(holder, 0, Place::Unknown);
+    let sends: Vec<usize> = (0..10).map(|i| rig.pass(i * 1_000)).collect();
+    // Three hints followed, each answered not known, and the routed writer
+    // told afresh after the last: then quiet until the reminder.
+    assert_eq!(sends, [1, 1, 1, 1, 1, 1, 1, 0, 0, 0]);
+    let quiet: usize = (10..60).map(|i| rig.pass(i * 1_000)).sum();
+    assert_eq!(quiet, 0);
+}
+
+#[test]
+fn a_hint_for_an_index_made_again_under_its_name_is_not_followed() {
+    let (routed, holder) = routed_and_other();
+    let rig = rig(&two_writers(), 1);
+    rig.link.says(routed, 0, Place::Moved(holder.into()));
+    rig.pass(0);
+    rig.pass(1_000);
+    rig.link.drain();
+    let mut again = shard("logs", 0);
+    again.index_uuid = "logs-uuid-2".into();
+    rig.open.set(vec![again]);
+    rig.link.says(routed, 0, Place::Held);
+    rig.pass(2_000);
+    assert_eq!(
+        sent_to(&rig),
+        [(routed.to_owned(), true)],
+        "the new index is told to the routed writer"
+    );
+}
