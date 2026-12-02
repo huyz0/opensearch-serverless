@@ -2,7 +2,7 @@
 //! one shard's buckets, the reduce across shards (`InternalTerms.reduce`) and
 //! the response body.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
@@ -11,7 +11,7 @@ use crate::aggs::bucket::terms::{TermsSpec, compare, shard_error};
 use crate::aggs::partial::Value;
 
 /// One term of a bucket's key: a keyword's text, or a number.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum MultiPart {
     /// A keyword's term.
     Text(String),
@@ -108,7 +108,7 @@ pub fn reduce_results(parts: &[&MultiResult]) -> MultiResult {
     let mut other = 0u64;
     let mut sum_error = 0i64;
     // ALLOC: one entry a distinct key of the shards' buckets.
-    let mut merged: BTreeMap<&MultiKey, u64> = BTreeMap::new();
+    let mut merged: HashMap<&MultiKey, u64> = HashMap::new();
     // ALLOC: one entry a part, bounded by the shards that answered.
     let mut errors = Vec::with_capacity(parts.len());
     for part in parts {
@@ -170,7 +170,7 @@ fn first_part_errors(
     kept: &[(&MultiKey, u64)],
 ) -> Vec<i64> {
     // ALLOC: one entry a distinct key of the parts' buckets.
-    let mut first: BTreeMap<&MultiKey, i64> = BTreeMap::new();
+    let mut first: HashMap<&MultiKey, i64> = HashMap::new();
     for (part, error) in parts.iter().zip(shard_errors) {
         for (at, (key, _)) in part.buckets.iter().enumerate() {
             let held = part.bucket_errors.get(at).copied().unwrap_or(0);
