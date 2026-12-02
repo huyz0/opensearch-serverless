@@ -138,6 +138,14 @@ pub static POINTS: &[PointSpec] = &[
         max_out: 4 * MIB,
     },
     PointSpec {
+        name: "job_run",
+        version: 1,
+        determinism: Determinism::Effectful,
+        tiers: NATIVE,
+        max_in: 4 * 1024,
+        max_out: 0,
+    },
+    PointSpec {
         name: "membership",
         version: 1,
         determinism: Determinism::Effectful,

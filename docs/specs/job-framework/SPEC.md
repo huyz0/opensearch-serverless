@@ -83,3 +83,11 @@ With `OSS_REGISTRY_REVS` on (default off, as ADR 0103 keeps today's defaults), t
 
 - AC-16: a refresh re-reads only the tenants whose counter moved, a registry without counters is read in full each refresh, and a tenant with no counter is read whatever the shard says (the `rev_cache` unit tests, including the request counts).
 - S3 cost: an idle cluster reads one register per active shard per refresh (as before) and no tenant index; a change adds one `.rev` read. CPU: one map compare per tenant of a moved shard.
+
+## Slice 5a: the `schedule` capability's contract
+
+A plugin that declares `schedules` in its manifest (up to 4 kinds: `kind`, `discovery` `tenant` or `shard`, `min_interval_s` 10 to 86,400, `max_jobs_per_tenant` 1 to 1,000), holds the `schedule` capability and serves the `job_run` point registers jobs through three host operations, `schedule.put` (kind, id, period), `schedule.get` and `schedule.delete`, and is called once per slot with `{kind, tenant, id, slot_start_ms, slot_end_ms}`. The plugin gets no thread, timer, registry or claim. Native tier only for now (WASM and library tiers follow on the same bytes). This slice is the contract in `oss-ext`; the node's side (the sink over the registry and a `JobKind` that calls `job_run`) is slice 5b.
+
+- AC-17: the operations and the `job_run` call round-trip as bytes; short, wrong-version, trailing, over-long, non-UTF-8 input, a zero period and a slot that ends no later than it starts are refused; the backend serves the three operations and defers every other to the backend behind it; a sink's refusal and bad bytes are the host's errors (`tests/schedule.rs`); the capability opens exactly its three operations (`tests/host.rs`).
+- AC-18: a manifest's schedules are read with their bounds and `discovery` defaults to `tenant`; `schedules`, the `job_run` point and the `schedule` capability each need the other two; bounds, names, a repeated kind, an unknown key and a fifth kind are refused with the key at fault; a WASM or gRPC plugin may not hold it (`tests/manifest_schedules.rs`).
+- S3 cost: none (a contract; no request). The cost of a registered job is the registry's, stated with slice 5b.

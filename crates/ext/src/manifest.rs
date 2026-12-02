@@ -15,6 +15,7 @@ use crate::descriptor::{DescriptorError, Limits, Members, limits, pair, path, tr
 use crate::json::{self, Fail, Value};
 use crate::manifest_native::{self, NativeKeys};
 pub use crate::manifest_native::{Allocator, PanicMode, Threading};
+pub use crate::manifest_schedules::{Discovery, Schedule};
 use crate::version::{VersionError, abi_accepted_against, pack_abi};
 
 /// The plugin API this host speaks, `(major, minor)`.
@@ -106,6 +107,7 @@ pub struct Manifest {
     routes: Vec<Route>,
     events: Vec<String>,
     topics: Vec<String>,
+    schedules: Vec<Schedule>,
     capabilities: Vec<Capability>,
     budget: Budget,
     limits: Limits,
@@ -155,6 +157,7 @@ impl Manifest {
                 "routes",
                 "events",
                 "topics",
+                "schedules",
                 "capabilities",
                 "budget",
                 "limits",
@@ -173,6 +176,8 @@ impl Manifest {
         let routes = crate::manifest_routes::routes(&top, &points)?;
         let events = events(&top, &points)?;
         let topics = crate::manifest_topics::topics(&top, &points, &events)?;
+        let capabilities = capabilities(&top)?;
+        let schedules = crate::manifest_schedules::schedules(&top, &points, &capabilities)?;
         Ok(Self {
             id,
             version,
@@ -181,7 +186,8 @@ impl Manifest {
             routes,
             events,
             topics,
-            capabilities: capabilities(&top)?,
+            schedules,
+            capabilities,
             budget: budget(&top)?,
             limits: limits(&top)?,
             native,
@@ -261,6 +267,11 @@ impl Manifest {
     /// The change-hint topics the host registers for it at load.
     pub fn topics(&self) -> &[String] {
         &self.topics
+    }
+
+    /// The kinds of scheduled job it declares.
+    pub fn schedules(&self) -> &[Schedule] {
+        &self.schedules
     }
 
     /// The capabilities it asks for.

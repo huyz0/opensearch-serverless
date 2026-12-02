@@ -36,3 +36,7 @@ tests/membership.rs	new		the membership point row and codec
 src/meta_topics.rs	new		the meta.register and meta.changed seam: the TopicSink trait, the name rule and the backend that serves them
 tests/meta_topics.rs	new		meta.register and meta.changed: the capability, the name rule and the backend routing
 src/manifest_topics.rs	new		the manifest topics key: the change-hint topics the host registers for a plugin at load
+src/manifest_schedules.rs	new		the manifest schedules key: the kinds of scheduled job a plugin declares
+src/schedule.rs	new		the schedule.put, schedule.get and schedule.delete seam and the job_run call bytes
+tests/schedule.rs	new		the schedule operations and the job_run call, as bytes
+tests/manifest_schedules.rs	new		the manifest schedules key: bounds, names, and the point and capability it needs

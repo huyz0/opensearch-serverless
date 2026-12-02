@@ -64,13 +64,17 @@ fn an_operation_needs_its_capability() {
 
 #[test]
 fn each_capability_opens_exactly_its_operations() {
-    let cases: [(Capability, &[&str]); 10] = [
+    let cases: [(Capability, &[&str]); 11] = [
         (Capability::StateRead, &["state.get"]),
         (Capability::StateWrite, &["state.put", "state.delete"]),
         (Capability::Search, &["search"]),
         (
             Capability::Job,
             &["job.submit", "job.get", "job.delete", "job.stats"],
+        ),
+        (
+            Capability::Schedule,
+            &["schedule.put", "schedule.get", "schedule.delete"],
         ),
         (Capability::IndexWrite, &["index.docs"]),
         (Capability::Egress("a.example".into()), &["egress"]),
