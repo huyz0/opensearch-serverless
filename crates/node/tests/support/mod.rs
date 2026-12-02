@@ -166,8 +166,8 @@ pub fn start_service(store: Arc<PooledStore<Emulator>>, open_pool: usize) -> Nod
 
 /// Puts the descriptor of `from` at `name`, with `edit` applied to its
 /// JSON: the commit it names stays `from`'s.
-pub fn put_variant(
-    store: &PooledStore<Emulator>,
+pub fn put_variant<S: BlobStore>(
+    store: &PooledStore<S>,
     from: &str,
     name: &str,
     edit: impl Fn(&str) -> String,
@@ -184,7 +184,7 @@ pub fn put_variant(
 
 /// Puts every blob of shard 0 of `index` (whose uuid is `uuid`) again as
 /// shard `shard`, so a variant descriptor of more shards finds them.
-pub fn put_shard_copy(store: &PooledStore<Emulator>, index: &str, uuid: &str, shard: u32) {
+pub fn put_shard_copy<S: BlobStore>(store: &PooledStore<S>, index: &str, uuid: &str, shard: u32) {
     let from = format!("{index}#{uuid}#0");
     let root = blobs_root().join("segments").join(&from);
     let mut blobs = Vec::new();
