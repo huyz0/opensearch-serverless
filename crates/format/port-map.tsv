@@ -4,7 +4,7 @@ src/error.rs	new		decode failures as one enum with static messages; the Java thr
 src/json.rs	new		a bounded JSON pull reader over a byte slice, standing in for the Jackson-backed XContentParser the shell reads its records with
 src/register.rs	port	server/src/main/java/org/opensearch/common/blobstore/fs/FsBlobRegisters.java@49f238ed	a register body is a big-endian generation then the value (S3BlobContainer frames it the same)
 src/location.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/FileLocation.java@49f238ed	parse of the three recorded location forms, with the Java's node-pack re-encode check
-src/manifest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/CommitManifest.java@49f238ed	fromStream; stricter on duplicate names and length disagreement; the digest is skipped; encode writes toBytes' fields, files sorted, no digest
+src/manifest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/CommitManifest.java@49f238ed	fromStream; stricter on duplicate names and length disagreement; the digest is read; encode writes toBytes' fields, files sorted, and the digest when given
 src/segment_blob.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentBlobs.java@49f238ed	the SEG1 header; the Java writes it, this reads it and writes it the same way
 src/node_pack.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/NodePackBlob.java@49f238ed	headerEnd and decode, versions 1 and 2; stricter on overlapping blocks and leftover bytes
 src/mutf8.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/NodePackBlob.java@49f238ed	DataInputStream.readUTF's modified UTF-8, which NodePackBlob's strings use
@@ -75,3 +75,4 @@ src/alert_set.rs	new		the key and bound of a monitor's alert register (alerting 
 src/knn_model.rs	new		the trained k-NN model's blob: centroids and PQ codebooks, our own layout (docs/adr/0087); the plugin's model_blob is Faiss's serialization, which is not read
 src/knn_model_tests.rs	new		the model blob's round trip and refusals
 src/ad_checkpoint.rs	new		the checkpoint marker register and the keys of its chunks; our own layout (anomaly-detection ADR 0078)
+src/pruning_digest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/PruningDigest.java@31f9e070	toXContent, parse, FieldRange, union; types not digested and bounds outside their type are dropped; floating union orders -0.0 below +0.0

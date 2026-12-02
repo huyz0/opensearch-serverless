@@ -16,6 +16,7 @@ use crate::lucene::{Indexer, Meta, uid};
 use crate::mapping::{Mapping, MappingError};
 
 mod commit;
+mod digest;
 mod get;
 mod growth;
 mod merge;

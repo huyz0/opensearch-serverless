@@ -10,7 +10,7 @@
 //! - `lengths`: file name to length, for whichever files are known;
 //! - `wal_ordinal`, `stage_seq`: how far into the write log the commit
 //!   reaches, and its place among staged commits; negative when absent;
-//! - `digest`: the pruning digest, which this reader skips;
+//! - `digest`: the pruning digest ([`PruningDigest`]);
 //! - anything else is skipped, as the Java skips it.
 //!
 //! Differences from the Java, each stricter: a file named twice in `files` or
@@ -24,6 +24,7 @@ use crate::error::{FormatError, corrupt, len64};
 use crate::json::{Reader, Token};
 use crate::json_write::{push_string, push_u64};
 use crate::location::FileLocation;
+use crate::pruning_digest::PruningDigest;
 
 const WHAT: &str = "commit manifest";
 
@@ -46,7 +47,8 @@ pub struct ManifestEntry<'a> {
 /// `writer` when there is one, `files`, `lengths`, then `wal_ordinal` and
 /// `stage_seq` when not negative. Files are written by name, so the same
 /// commit is the same bytes (the Java's order is a salted map's). No
-/// pruning digest is written: a manifest without one is valid.
+/// pruning digest is written: a manifest without one is valid
+/// ([`encode_with_digest`] writes one).
 ///
 /// # Errors
 ///
@@ -59,6 +61,24 @@ pub fn encode(
     files: &[ManifestEntry<'_>],
     wal_ordinal: i64,
     stage_sequence: i64,
+) -> Result<Vec<u8>, FormatError> {
+    encode_with_digest(term, writer, files, wal_ordinal, stage_sequence, None)
+}
+
+/// [`encode`], with the commit's pruning digest after `lengths` and before
+/// `wal_ordinal`, where the Java writes it; none, or an empty one, is not
+/// written.
+///
+/// # Errors
+///
+/// As [`encode`].
+pub fn encode_with_digest(
+    term: u64,
+    writer: Option<&str>,
+    files: &[ManifestEntry<'_>],
+    wal_ordinal: i64,
+    stage_sequence: i64,
+    digest: Option<&PruningDigest>,
 ) -> Result<Vec<u8>, FormatError> {
     if files.len() > MAX_FILES {
         return Err(FormatError::TooLarge {
@@ -123,6 +143,10 @@ pub fn encode(
         }
         out.push(b'}');
     }
+    if let Some(digest) = digest.filter(|d| !d.is_empty()) {
+        out.extend_from_slice(b",\"digest\":");
+        digest.write_json(&mut out);
+    }
     for (name, value) in [("wal_ordinal", wal_ordinal), ("stage_seq", stage_sequence)] {
         if let Ok(value) = u64::try_from(value) {
             out.extend_from_slice(b",\"");
@@ -157,8 +181,8 @@ pub struct CommitManifest<'a> {
     pub wal_ordinal: i64,
     /// The commit's place among those its writer staged, or negative.
     pub stage_sequence: i64,
-    /// Whether the manifest carries a pruning digest.
-    pub has_digest: bool,
+    /// The pruning digest, when the manifest carries one.
+    pub digest: Option<PruningDigest>,
     files: Vec<ManifestFile<'a>>,
 }
 
@@ -177,7 +201,7 @@ impl<'a> CommitManifest<'a> {
         let mut writer = None;
         let mut wal_ordinal = -1i64;
         let mut stage_sequence = -1i64;
-        let mut has_digest = false;
+        let mut digest = None;
         let mut saw_files = false;
         // ALLOC: one entry a file, at most MAX_FILES (checked before each push).
         let mut files: Vec<ManifestFile<'a>> = Vec::new();
@@ -195,8 +219,7 @@ impl<'a> CommitManifest<'a> {
                 if !json.next_is_object() {
                     return Err(json.error("digest must be an object"));
                 }
-                has_digest = true;
-                json.skip_value()?;
+                digest = Some(PruningDigest::read(&mut json)?);
                 continue;
             }
             let token = json.expect_token()?;
@@ -265,7 +288,7 @@ impl<'a> CommitManifest<'a> {
             writer,
             wal_ordinal,
             stage_sequence,
-            has_digest,
+            digest,
             files,
         })
     }

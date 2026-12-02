@@ -65,6 +65,7 @@ mod pack_retired;
 mod pack_seed;
 mod pack_sidecar;
 mod point_in_time;
+mod pruning_digest;
 mod reclaim_intent;
 mod register;
 mod repository_record;
@@ -124,7 +125,10 @@ pub use knn_model::{
     PQ_ENTRIES, encode as encode_model, parse as parse_model,
 };
 pub use location::{FileLocation, NODE_PACK_PREFIX};
-pub use manifest::{CommitManifest, ManifestEntry, ManifestFile, encode as encode_manifest};
+pub use manifest::{
+    CommitManifest, ManifestEntry, ManifestFile, encode as encode_manifest,
+    encode_with_digest as encode_manifest_with_digest,
+};
 pub use members::{
     LEASE_PREFIX, LeaseDigest, MAX_NODE_ID_BYTES, MEMBERS_PREFIX, check_node_id, decode_digest,
     decode_members, encode_digest, encode_members, lease_digest_key, lease_key, members_index_key,
@@ -147,6 +151,10 @@ pub use pack_sidecar::{
     MAX_SIDECAR_EPOCHS, ORDINALS_PER_EPOCH, PackSidecar, SIDECAR_EPOCH_BYTES, SidecarEpoch,
 };
 pub use point_in_time::{MAX_POINT_IN_TIME_BYTES, PitFile, PitShard, PointInTime, RELEASED};
+pub use pruning_digest::{
+    DigestBound, DigestField, DigestType, MAX_DIGEST_FIELDS, PruningDigest, lower_float,
+    upper_float,
+};
 pub use reclaim_intent::{
     MAX_RECLAIM_INTENT_BYTES, ReclaimIntent, reclaim_bucket, reclaim_bucket_start,
 };

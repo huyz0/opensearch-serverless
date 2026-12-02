@@ -48,7 +48,7 @@ fn manifest_reads_every_field() {
     assert_eq!(manifest.writer.as_deref(), Some(SECOND_NODE));
     assert_eq!(manifest.wal_ordinal, 0);
     assert_eq!(manifest.stage_sequence, 1);
-    assert!(manifest.has_digest);
+    assert!(manifest.digest.is_some());
     let names: Vec<&str> = manifest.files().iter().map(|f| f.name.as_ref()).collect();
     assert_eq!(
         names,
