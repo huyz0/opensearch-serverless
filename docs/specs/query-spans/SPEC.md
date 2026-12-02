@@ -6,7 +6,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 ## Change
 
-`oss-reader` reads and builds the span queries (`crates/reader/src/dsl/queries/spans.rs`, `spans_build.rs`): `span_term`, `span_near` (with `span_gap` clauses), `span_or`, `span_not`, `span_first`, `span_containing`, `span_within` and `span_field_masking` (also named `field_masking_span`), ported from their builders at OpenSearch 3.10.0 over the engine's span queries (lucene-rust `SpanNode`). `span_multi` stays refused as registered but not supported, as before.
+`oss-reader` reads and builds the span queries (`crates/reader/src/dsl/queries/spans.rs`, `spans_build.rs`): `span_term`, `span_near` (with `span_gap` clauses), `span_or`, `span_not`, `span_first`, `span_containing`, `span_within` and `span_field_masking` (also named `field_masking_span`), ported from their builders at OpenSearch 3.10.0 over the engine's span queries (lucene-rust `SpanNode`). `span_multi` was refused here; it is served since [query-span-multi](../query-span-multi/SPEC.md).
 
 ## Acceptance criteria
 

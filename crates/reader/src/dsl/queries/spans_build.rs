@@ -85,6 +85,7 @@ fn node(cx: &QueryContext<'_>, s: &Span) -> Result<SpanNode, Failure> {
             Ok(SpanNode::field_masking(node(cx, inner)?, field.as_str()))
         }
         Span::Gap(..) => Err(unsupported("a [span_gap] outside a [span_near]")),
+        Span::Multi(inner) => super::span_multi::node(cx, inner),
     }
 }
 
