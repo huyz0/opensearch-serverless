@@ -47,6 +47,8 @@ pub(super) struct Visit<'a> {
     pub(super) stop: Option<Stop<'a>>,
     /// What the plan read ahead of the opens; none, and each open reads all.
     pub(super) reads: Option<&'a super::plan::PlanReads>,
+    /// Shards ruled out before the fan-out, reported as skipped.
+    pub(super) skipped: usize,
 }
 
 /// A shard's error, as the text a failure lists.
@@ -240,6 +242,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 members: None,
                 stop: None,
                 reads: None,
+                skipped: 0,
             },
             source,
             took_ms,
@@ -269,6 +272,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 members: None,
                 stop: None,
                 reads: None,
+                skipped: 0,
             },
             source,
             took_ms,
@@ -291,6 +295,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             members,
             stop,
             reads,
+            skipped,
         } = visit;
         let params = Params {
             from: source.from,
@@ -311,6 +316,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             metas: source.metas.clone(),
             concurrency: shards.min(8),
             took_ms,
+            skipped,
         };
         // Each shard keeps its own top `from + size`; the merge applies `from`.
         let mut per_shard = source.clone();

@@ -6,17 +6,13 @@
 //! readers; a later piece forwards to another node.
 
 use std::fmt::Display;
-use std::io::Write;
 
-use oss_doc::mapping::json::write_str;
-use oss_reader::aggs::metric::render::write_aggregations_piped;
 use oss_reader::aggs::partial::Partial;
-use oss_reader::response::write_java_float;
 use oss_reader::search::Hits;
 
 use crate::fanout::{self, TaskError};
 use crate::reduce::aggs::{AggsError, reduce_shards};
-use crate::reduce::hits::{MergeError, Merger, Relation, ShardAnswer, ShardHit, SortSpec};
+use crate::reduce::hits::{MergeError, Merger, ShardAnswer, ShardHit, SortSpec};
 use crate::reduce::top_hits::{RenderError, fetch_page, reduce_top_hits, render_page};
 use crate::search_nested;
 use oss_reader::aggs::metric::top_hits::TopHitsResult;
@@ -116,6 +112,9 @@ pub struct Params {
     pub concurrency: usize,
     /// The `took` the response reports.
     pub took_ms: u64,
+    /// Shards ruled out before the fan-out: counted in `_shards` as total,
+    /// successful and skipped, never asked.
+    pub skipped: usize,
 }
 
 /// Why a search has no response.
@@ -416,85 +415,6 @@ fn reduce_aggregations<T: Shards>(
     Ok((parts, tops))
 }
 
-/// Writes the response body.
-#[allow(clippy::too_many_arguments)]
-fn write_envelope<T: Shards>(
-    out: &mut Vec<u8>,
-    p: &Params,
-    merged: &crate::reduce::hits::Merged<(usize, usize)>,
-    rendered: &[Vec<u8>],
-    failures: &[(usize, String)],
-    shards: usize,
-    answered: usize,
-    t: &T,
-    parts: &[Partial],
-    top_bodies: &[(String, Vec<u8>)],
-) -> std::io::Result<()> {
-    write!(out, "{{\"took\":{},\"timed_out\":false", p.took_ms,)?;
-    if let Some(early) = merged.terminated_early {
-        write!(out, ",\"terminated_early\":{early}")?;
-    }
-    write!(
-        out,
-        ",\"_shards\":{{\"total\":{shards},\"successful\":{answered},\"skipped\":0,\"failed\":{}",
-        failures.len()
-    )?;
-    if !failures.is_empty() {
-        out.write_all(b",\"failures\":[")?;
-        for (i, (shard, reason)) in failures.iter().enumerate() {
-            if i > 0 {
-                out.write_all(b",")?;
-            }
-            // ALLOC: one escaped string a failed shard.
-            let mut text = String::new();
-            write_str(&mut text, t.index(*shard));
-            let mut why = String::new();
-            write_str(&mut why, reason);
-            write!(
-                out,
-                "{{\"shard\":{shard},\"index\":{text},\"reason\":{{\"type\":\"exception\",\"reason\":{why}}}}}"
-            )?;
-        }
-        out.write_all(b"]")?;
-    }
-    out.write_all(b"},\"hits\":{")?;
-    if p.show_total && p.total_as_int {
-        write!(out, "\"total\":{},", merged.total)?;
-    } else if p.show_total {
-        let relation = match merged.relation {
-            Relation::Equal => "eq",
-            Relation::AtLeast => "gte",
-        };
-        write!(
-            out,
-            "\"total\":{{\"value\":{},\"relation\":\"{relation}\"}},",
-            merged.total
-        )?;
-    }
-    out.write_all(b"\"max_score\":")?;
-    match merged.max_score {
-        Some(score) => write_java_float(out, score)?,
-        None => out.write_all(b"null")?,
-    }
-    out.write_all(b",\"hits\":[")?;
-    for (i, hit) in rendered.iter().enumerate() {
-        if i > 0 {
-            out.write_all(b",")?;
-        }
-        out.write_all(hit)?;
-    }
-    out.write_all(b"]}")?;
-    oss_reader::aggs::metric::meta::scoped(&p.metas, || {
-        write_aggregations_piped(
-            out,
-            parts,
-            &p.pipelines,
-            p.typed_keys,
-            &mut |out, name, _| match top_bodies.iter().find(|(n, _)| n == name) {
-                Some((_, body)) => out.write_all(body),
-                None => Ok(()),
-            },
-        )
-    })?;
-    out.write_all(b"}")
-}
+#[path = "search_envelope.rs"]
+mod envelope;
+use envelope::write_envelope;

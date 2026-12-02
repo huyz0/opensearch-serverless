@@ -165,3 +165,24 @@ uncached with uuid, writers and term checks (a cached "unowned" verdict could pr
 taken and written); `terms` with `min_doc_count: 0`; pinned analyzers; a pushed commit looked at, not
 taken; `-0.0` against `+0.0` in a floating union; an integer bound past 2^53 for a floating type
 dropped rather than rounded; `ignore_unavailable` planning without opening shard 0.
+
+The head condition, reviewed again while building the prune phase (2026-12-02): a give-back
+(`ShardHeadStore::release`) keeps the head's `writers`, so the question was whether "no writers"
+could be dropped. Two reviews disagreed; a third broke the tie, 2 to 1, for keeping it: `writers`
+is shortened only by a takeover's `settle`, for the logs it read and published, and a predecessor
+with no lease is left named because its log was never read, so a released head can show no owner
+at the commit's term while that node's log holds acknowledged records. A shard written, published
+and handed back has no writers and is pruned. The reviews also found:
+
+- A race in the writer's capacity eviction: the shard was recorded asleep and its slot dropped
+  before its head was given back, so a write in that gap woke it at the same term, was
+  acknowledged, and then lost its head to the release (unpublished, named by no writer; a data-loss
+  bug on its own). Fixed in the same change: the head goes back while the shard's groups are held,
+  as a hand-back does. `an_eviction_racing_a_write_never_leaves_a_held_shard_with_an_unowned_head`
+  failed 2 of 3 runs before the fix.
+- Reading the register before the head leaves a window: an owner that publishes a second commit at
+  the same term and releases between the two reads is judged on the first. A cold open on that
+  register has the same window (it asks the first commit's writer, which no longer holds anything),
+  so pruning is no worse than searching; reading the head first would close both at one head GET
+  for every cold shard judged, against the rule that a search pruning nothing costs no more.
+

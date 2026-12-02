@@ -142,13 +142,15 @@ impl<S: BlobStore + 'static> SearchService<S> {
     ) -> Result<Vec<u8>, Answer> {
         #[cfg(feature = "coordinator")]
         {
-            let (members, reads) = self.members_of(indexes, routing)?;
+            let (members, mut reads) = self.members_of(indexes, routing)?;
+            let (members, skipped) = self.prune_members(members, source, &mut reads);
             let visit = Visit {
                 shards: members.len(),
                 only: None,
                 members: Some(&members),
                 stop,
                 reads: Some(&reads),
+                skipped,
             };
             let first = indexes.first().map_or("", String::as_str);
             self.coordinate_bytes(first, visit, source, Instant::now())
@@ -160,6 +162,29 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 "a search over several indexes needs the coordinator role",
             )))
         }
+    }
+
+    /// `members` less the shards a search of `source` skips, with how many
+    /// it skipped.
+    #[cfg(feature = "coordinator")]
+    fn prune_members(
+        &self,
+        members: Vec<(String, u32)>,
+        source: &oss_reader::dsl::SearchSource,
+        reads: &mut super::plan::PlanReads,
+    ) -> (Vec<(String, u32)>, usize) {
+        // ALLOC: one pair a shard visited, at most MAX_SHARDS.
+        let pairs: Vec<(&str, u32)> = members.iter().map(|(i, n)| (i.as_str(), *n)).collect();
+        let skip = self.pruned(&pairs, source, reads);
+        let total = members.len();
+        let kept: Vec<(String, u32)> = members
+            .into_iter()
+            .zip(skip)
+            .filter(|(_, skipped)| !skipped)
+            .map(|(member, _)| member)
+            .collect();
+        let skipped = total.saturating_sub(kept.len());
+        (kept, skipped)
     }
 
     /// The (index, shard) pairs a search over `indexes` visits, `routing`
@@ -262,17 +287,19 @@ impl<S: BlobStore + 'static> SearchService<S> {
         #[cfg(feature = "coordinator")]
         {
             let routing = req.param("routing");
-            let (members, reads) = match self.members_of(indexes, routing.as_deref()) {
+            let (members, mut reads) = match self.members_of(indexes, routing.as_deref()) {
                 Ok(planned) => planned,
                 Err(Answer::Rest(e)) => return Err(e),
                 Err(Answer::Search(e)) => return send(resp, &e),
             };
+            let (members, skipped) = self.prune_members(members, &source, &mut reads);
             let visit = Visit {
                 shards: members.len(),
                 only: None,
                 members: Some(&members),
                 stop: None,
                 reads: Some(&reads),
+                skipped,
             };
             // The coordinator names each shard's index from `members`; this
             // one only labels the call.

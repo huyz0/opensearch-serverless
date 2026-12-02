@@ -109,6 +109,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             members: Some(&members),
             stop: None,
             reads: Some(&reads),
+            skipped: 0,
         };
         let first = indexes.first().map_or("", String::as_str);
         self.handle_sharded_with(resp, first, visit, source, started, &|bytes| {
@@ -199,6 +200,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         members: None,
                         stop: None,
                         reads: Some(&reads),
+                        skipped: 0,
                     },
                     &source,
                     started,

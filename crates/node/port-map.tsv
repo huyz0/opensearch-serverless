@@ -626,3 +626,4 @@ src/writer/opener/locks.rs	new		the locks a shard's open takes, split from opene
 src/writer/opener/adopt/tests.rs	new		the hand-over open's plan: which files come from the standby and which are fetched
 src/search_plan.rs	new		plans a search over shards from each index's descriptor, read once for every index at once, and keeps each index's shape; the Java shell opens shard 0
 src/search_start.rs	new		starts a reader node: the search service, its routes and the server
+src/search_prune.rs	new		skips the cold shards whose commit digest rules the query out, after an uncached head read shows nothing unpublished; the Java shell prunes from the same digest

@@ -27,7 +27,10 @@ use crate::shared_mapping::SharedMapping;
 mod ahead;
 mod unpublished;
 
-pub use ahead::{ReadAhead, RegisterAhead, read_commit_register, read_descriptor, register_key};
+pub use ahead::{
+    Committed, ReadAhead, RegisterAhead, committed, read_commit_register, read_descriptor,
+    read_shard_head, register_key,
+};
 
 /// The largest register blob (descriptor or commit manifest) the reader
 /// reads. The shell's manifests list at most 16,384 files of about 100

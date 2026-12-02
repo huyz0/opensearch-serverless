@@ -65,6 +65,26 @@ impl<S: BlobStore + 'static> SearchService<S> {
         self.layers.set(Layered::new(cluster, node)).is_ok()
     }
 
+    /// `setting` resolved outside any index: the cluster register's value,
+    /// else the node's, else its default.
+    pub(crate) fn node_bool(&self, setting: &BoolSetting) -> bool {
+        let none = BTreeMap::new();
+        let (cluster, node) = match self.layers.get() {
+            Some(layers) => (layers.cluster.current(), &layers.node),
+            None => (Arc::default(), &none),
+        };
+        setting
+            .resolve(
+                setting,
+                &Layers {
+                    index: None,
+                    cluster: cluster.as_ref(),
+                    node,
+                },
+            )
+            .map_or(setting.default(), |resolved| resolved.value)
+    }
+
     /// Whether an open of an index with `meta` prefetches, by the setting.
     pub fn prefetch_enabled(&self, meta: &IndexMeta) -> bool {
         let none = BTreeMap::new();

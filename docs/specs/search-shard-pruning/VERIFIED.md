@@ -2,14 +2,14 @@
 
 - AC-1: `a_java_date_and_integer_digest_is_read`, `a_java_long_digest_is_read`, `a_manifest_without_a_digest_has_none`, `a_written_digest_reads_back_and_sits_where_the_java_puts_it`, `an_empty_or_absent_digest_is_not_written`, `unknown_keys_types_and_incomplete_fields_are_dropped`, `the_union_keeps_only_fields_both_digest_alike_over_both_ranges` in crates/format/tests/manifest_digest.rs, over the Java's recorded manifests in fixtures/compat-blobs and fixtures/shell-blobs.
 - AC-2: `the_digest_spans_every_segment_of_the_commit` and `after_deletes_and_a_merge_the_digest_still_covers_every_live_value` in crates/writer/tests/it/shard_digest.rs; both fail when the union over segments keeps only the first segment's bounds. The node hands the digest of the snapshot it publishes to the publisher (`WriterRole::publish_shard`).
-- AC-3: NOT-RUN: the prune phase, next change.
-- AC-4: NOT-RUN: the prune phase, next change.
-- AC-5: NOT-RUN: the prune phase, next change.
-- AC-6: NOT-RUN: the prune phase, next change.
-- AC-7: NOT-RUN: the prune phase, next change.
-- AC-8: NOT-RUN: the prune phase, next change.
-- AC-9: NOT-RUN: the prune phase, next change.
+- AC-3: `a_range_wholly_outside_excludes_and_one_touching_a_bound_does_not`, `a_term_on_a_point_field_is_its_one_point_range`, `floating_bounds_compare_as_the_points_sort`, `dates_are_judged_in_millis_and_date_math_at_the_shards_instant`, `only_what_must_match_is_followed`, `what_the_digest_does_not_name_or_cannot_judge_is_searched` in crates/reader/src/prune_judge_tests.rs; the query is lowered by the shard's own lowering to Lucene, so an unmapped field, a time zone and date math follow it. A planted off-by-one at a bound and a must_not treated as required each fail a test.
+- AC-4: `shards_the_digest_rules_out_are_skipped_and_one_is_searched` and `an_index_list_skips_across_its_indexes` in crates/node/tests/it/prune.rs: the same hits as with the switch off, skipped counted in _shards.
+- AC-5: `a_shard_whose_head_could_hide_a_write_is_searched` in crates/node/tests/it/prune.rs (an owner, another uuid, a later term); writers named: the same check, crates/node/src/search_prune.rs; the head rule's review is in SPEC.md's decision record.
+- AC-6: `an_open_shard_is_not_judged` in crates/node/tests/it/prune.rs: no request.
+- AC-7: `a_query_the_digest_does_not_rule_out_costs_no_more_than_with_the_switch_off` in crates/node/tests/it/prune.rs; one descriptor for a cold multi-shard index: `a_cold_search_over_three_shards_reads_one_descriptor` in crates/node/tests/it/budgets.rs.
+- AC-8: `every_shard_ruled_out_still_answers_with_the_aggregations_shape` in crates/node/tests/it/prune.rs.
+- AC-9: `with_the_switch_off_nothing_is_judged_and_nothing_more_is_read` and `the_switch_is_followed_while_the_node_runs` in crates/node/tests/it/prune.rs. NOT-RUN: `ignore_unavailable` and alias membership still open shard 0 of each name, a follow-up.
 - AC-10: NOT-RUN: the cap, a later change.
-- AC-11: NOT-RUN: the prune phase, next change.
+- AC-11: `with_the_switch_off_nothing_is_judged_and_nothing_more_is_read`, `shards_the_digest_rules_out_are_skipped_and_one_is_searched` and `a_ruled_out_shard_that_is_owned_costs_one_head_more_and_is_searched` in crates/node/tests/it/prune.rs spend rows search.prune.off.requests (7), search.prune.ruled_out.requests (8) and search.prune.owned.requests (10) in docs/request-budgets.md.
 - AC-12: NOT-RUN: measured once the prune phase lands.
-- AC-13: NOT-RUN: the prune phase, next change.
+- AC-13: `a_search_whose_answer_needs_unmatched_documents_is_not_judged` in crates/reader/src/prune_judge_tests.rs (global, terms with min_doc_count 0 at any depth, significant_terms, rescore) and `a_search_whose_answer_reads_unmatched_documents_is_not_judged` in crates/node/tests/it/prune.rs; an index that pins analyzers is skipped by cold in crates/node/src/search_prune.rs. suggest is not served by this node, so it never reaches a judgement.

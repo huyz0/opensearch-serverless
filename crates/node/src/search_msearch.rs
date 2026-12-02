@@ -428,6 +428,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                     members: None,
                     stop,
                     reads: Some(&reads),
+                    skipped: 0,
                 };
                 return self.coordinate_bytes(index, visit, source, started);
             }

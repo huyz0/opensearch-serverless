@@ -135,6 +135,7 @@ fn params() -> Params {
         pipelines: Vec::new(),
         concurrency: 2,
         took_ms: 1,
+        skipped: 0,
     }
 }
 

@@ -33,13 +33,13 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     /// Answers `source` over the shards `plan` (from [`Self::shard_plan`])
-    /// visits, refusing a collapse over them.
+    /// visits, less those its query rules out, refusing a collapse over them.
     pub(in super::super) fn handle_planned(
         &self,
         resp: &mut Response<'_>,
         index: &str,
         plan: &(usize, Option<Vec<u32>>),
-        reads: &super::super::plan::PlanReads,
+        reads: &mut super::super::plan::PlanReads,
         source: &SearchSource,
         started: Instant,
     ) -> Result<(), RestError> {
@@ -48,12 +48,29 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 "[collapse] over an index of several shards is not supported by this node yet",
             ));
         }
+        let shards: Vec<u32> = match &plan.1 {
+            Some(only) => only.clone(),
+            // ALLOC: one number a shard of the index, at most the search's shard cap.
+            None => (0..plan.0).filter_map(|n| u32::try_from(n).ok()).collect(),
+        };
+        // ALLOC: one pair a shard visited.
+        let members: Vec<(&str, u32)> = shards.iter().map(|n| (index, *n)).collect();
+        let skip = self.pruned(&members, source, reads);
+        // ALLOC: one number a shard searched.
+        let kept: Vec<u32> = shards
+            .iter()
+            .zip(&skip)
+            .filter(|(_, skipped)| !**skipped)
+            .map(|(n, _)| *n)
+            .collect();
+        let skipped = shards.len().saturating_sub(kept.len());
         let visit = Visit {
-            shards: plan.0,
-            only: plan.1.as_deref(),
+            shards: kept.len(),
+            only: Some(&kept),
             members: None,
             stop: None,
             reads: Some(reads),
+            skipped,
         };
         self.handle_sharded(resp, index, visit, source, started)
     }
