@@ -17,6 +17,8 @@ mod jobs;
 #[cfg(test)]
 #[path = "jobs_tests.rs"]
 mod jobs_tests;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod membership;
 #[cfg(feature = "plugins-native")]
 mod native_load;
 #[cfg(feature = "plugins-native")]
@@ -58,6 +60,8 @@ pub use events::{Counts, Dispatcher, QUEUE};
 #[cfg(feature = "plugins-grpc")]
 pub use grpc_load::{GRPC_CONNECTION_BYTES, load_grpc};
 pub use jobs::PluginJobs;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use membership::PluginProvider;
 #[cfg(feature = "plugins-native")]
 pub use native_load::{NativeHost, load_guarded, load_libraries};
 pub use policy::{Entry, Policy, PolicyError, PolicyTier};

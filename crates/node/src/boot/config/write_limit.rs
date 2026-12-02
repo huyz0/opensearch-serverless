@@ -2,6 +2,8 @@
 
 use oss_writer::admission::LimiterConfig;
 
+pub(in crate::boot) mod log_window;
+
 use super::NodeConfig;
 
 /// Reads a bounded number: its key, default, lowest and highest.

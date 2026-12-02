@@ -68,6 +68,7 @@ impl PointSpec {
 const ALL: &[Tier] = &[Tier::Native, Tier::Wasm, Tier::Grpc];
 const IN_PROCESS: &[Tier] = &[Tier::Native, Tier::Wasm];
 const NATIVE: &[Tier] = &[Tier::Native];
+const NATIVE_GRPC: &[Tier] = &[Tier::Native, Tier::Grpc];
 const MIB: u32 = 1024 * 1024;
 
 /// Every point, as ADR 0080's catalogue lists them.
@@ -136,9 +137,34 @@ pub static POINTS: &[PointSpec] = &[
         max_in: 4 * MIB,
         max_out: 4 * MIB,
     },
+    PointSpec {
+        name: "membership",
+        version: 1,
+        determinism: Determinism::Effectful,
+        tiers: NATIVE_GRPC,
+        max_in: 4 * 1024,
+        max_out: MIB,
+    },
 ];
 
 /// The point called `name`.
 pub fn point(name: &str) -> Option<&'static PointSpec> {
     POINTS.iter().find(|p| p.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{POINTS, point};
+
+    /// Every point is found by its own name and no name is listed twice,
+    /// however many points there are.
+    #[test]
+    fn every_point_is_found_by_its_unique_name() {
+        assert!(!POINTS.is_empty());
+        for p in POINTS {
+            let same = POINTS.iter().filter(|q| q.name == p.name).count();
+            assert_eq!((point(p.name).map(|q| q.name), same), (Some(p.name), 1));
+        }
+        assert!(point("no-such-point").is_none());
+    }
 }

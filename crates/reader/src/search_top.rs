@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use lucene_search::collector::{TopDocsCollector, TotalHitsRelation};
+use lucene_search::collector::{ScoreMode, ScoringCollector, TopDocsCollector, TotalHitsRelation};
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::multi_segment::{OpenSegment, search_boolean_query_multi_segment_min_score};
@@ -113,6 +113,24 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
                 terminated: None,
                 max_score,
                 hits,
+            })
+        }
+        // No hits wanted (`size: 0`, an aggregation's usual shape): matches
+        // are only counted, and only until the count is past `limit`.
+        _ if window == 0 && options.min_score.is_none() => {
+            let searcher = IndexSearcher::new(segments, norms).map_err(ShardError::engine)?;
+            let mut counter = CountUpTo::new(limit);
+            searcher
+                .search_collector(query, &mut counter)
+                .map_err(ShardError::engine)?;
+            let (total, exact) = reported(counter.counted, counter.relation(), limit);
+            Ok(Top {
+                total,
+                exact,
+                terminated: None,
+                max_score: None,
+                // ALLOC: empty.
+                hits: Vec::new(),
             })
         }
         _ => {
@@ -255,3 +273,77 @@ pub(crate) fn populate_scores(
     }
     Ok(())
 }
+
+/// Counts matches, exactly up to `limit` and then one more, and stops the
+/// scorers there: `EmptyTopDocsCollectorContext`'s `TotalHitCountCollector`
+/// behind an `EarlyTerminatingCollector` at the `track_total_hits` count. Once
+/// past `limit` it asks for scores no document can reach, so a scorer that
+/// prunes (a constant-score walk, block-max) skips the rest of each segment
+/// instead of counting it.
+pub(crate) struct CountUpTo {
+    limit: u64,
+    /// Matches seen so far; past `limit` it is a lower bound.
+    pub(crate) counted: u64,
+}
+
+impl CountUpTo {
+    /// A counter that counts exactly up to `limit`.
+    pub(crate) fn new(limit: u64) -> Self {
+        Self { limit, counted: 0 }
+    }
+
+    fn past(&self) -> bool {
+        self.counted > self.limit
+    }
+
+    /// Whether [`Self::counted`] is exact.
+    pub(crate) fn relation(&self) -> TotalHitsRelation {
+        if self.past() {
+            TotalHitsRelation::GreaterThanOrEqualTo
+        } else {
+            TotalHitsRelation::EqualTo
+        }
+    }
+}
+
+impl ScoringCollector for CountUpTo {
+    fn collect(&mut self, _doc_id: i32, _score: f32) {
+        self.counted = self.counted.saturating_add(1);
+    }
+
+    fn min_competitive_score(&self) -> Option<f32> {
+        self.past().then_some(f32::INFINITY)
+    }
+
+    fn score_mode(&self) -> ScoreMode {
+        // An exact count of everything can prune nothing.
+        if self.limit == u64::MAX {
+            ScoreMode::CompleteNoScores
+        } else {
+            ScoreMode::TopScores
+        }
+    }
+
+    fn constant_score_hits_needed(&self) -> Option<u64> {
+        (self.limit < u64::MAX).then(|| self.limit.saturating_add(1).saturating_sub(self.counted))
+    }
+
+    fn count_losing_hits(&mut self, n: u64, _score: f32) -> bool {
+        self.counted = self.counted.saturating_add(n);
+        true
+    }
+
+    fn add_hits(&mut self, n: u64) -> bool {
+        self.counted = self.counted.saturating_add(n);
+        true
+    }
+
+    fn collect_range(&mut self, min: i32, max: i32, _score: f32) {
+        let n = u64::try_from(max.saturating_sub(min)).unwrap_or(0);
+        self.counted = self.counted.saturating_add(n);
+    }
+}
+
+#[cfg(test)]
+#[path = "search_top_count_tests.rs"]
+mod count_tests;

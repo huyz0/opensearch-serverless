@@ -358,3 +358,22 @@ fn the_parent_pipelines_of_a_request_are_kept_with_their_host() {
         })
     );
 }
+
+/// Three parent pipelines with distinct names under one host all parse:
+/// only a name another pipeline or a sub-aggregation shares is refused (as
+/// not yet served; Java accepts it, see `histogram.dup` above).
+#[test]
+fn three_parent_pipelines_with_distinct_names_parse() {
+    let three = request(
+        "h",
+        &format!(
+            "{}{}{}",
+            pipe("h", "d", "derivative", &path("s")),
+            pipe("h", "c", "cumulative_sum", &path("s")),
+            pipe("h", "e", "derivative", &path("a")),
+        ),
+    );
+    let source = parse_chunks([three.as_bytes()]).expect("parses");
+    let names: Vec<&str> = source.pipelines.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["d", "c", "e"]);
+}

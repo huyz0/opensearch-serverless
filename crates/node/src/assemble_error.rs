@@ -18,6 +18,9 @@ pub enum AssembleError {
     Security(String),
     /// The plugin policy was refused.
     Plugins(String),
+    /// The settings registry is malformed: two crates define one key, or a
+    /// definition breaks its rules.
+    Settings(String),
     /// The HTTP server did not start.
     Server(oss_rest::StartError),
 }
@@ -31,6 +34,7 @@ impl std::fmt::Display for AssembleError {
             AssembleError::Route(e) => write!(f, "route: {e:?}"),
             AssembleError::Security(e) => write!(f, "security: {e}"),
             AssembleError::Plugins(e) => write!(f, "plugins: {e}"),
+            AssembleError::Settings(e) => write!(f, "settings: {e}"),
             AssembleError::Server(e) => write!(f, "server: {e:?}"),
         }
     }

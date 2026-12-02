@@ -364,3 +364,98 @@ fn a_put_that_panics_after_landing_ends_the_epoch_and_keeps_its_records_unpublis
         "a new epoch, not the slot it may have taken"
     );
 }
+
+fn paced(put_interval_ms: u64) -> oss_writer::log::CommitterConfig {
+    oss_writer::log::CommitterConfig {
+        put_interval: Duration::from_millis(put_interval_ms),
+        ..window(50)
+    }
+}
+
+/// How long each of `n` back-to-back commits took, milliseconds.
+fn back_to_back(config: oss_writer::log::CommitterConfig, n: u64) -> Vec<u128> {
+    let r = rig(config);
+    (1..=n as i64)
+        .map(|i| {
+            let started = Instant::now();
+            r.committer
+                .commit(&shard(1), 1, &[rec("a", i)])
+                .expect("lands");
+            started.elapsed().as_millis()
+        })
+        .collect()
+}
+
+#[test]
+fn a_busy_log_lengthens_its_windows_to_the_put_interval_and_a_quiet_one_does_not() {
+    // Budget off: every window is 50 ms.
+    for ms in back_to_back(paced(0), 3) {
+        assert!(ms < 150, "no budget, a 50 ms window: {ms} ms");
+    }
+    // A 400 ms interval: the first window is 50 ms (no PUT before it), the
+    // next ones are held to the 250 ms ceiling.
+    let ms = back_to_back(paced(400), 3);
+    assert!(ms[0] < 150, "the first window is short: {ms:?}");
+    assert!(
+        ms[1] >= 200 && ms[2] >= 200,
+        "busy windows lengthen: {ms:?}"
+    );
+    // After a quiet spell the window is short again.
+    let r = rig(paced(400));
+    r.committer
+        .commit(&shard(1), 1, &[rec("a", 1)])
+        .expect("lands");
+    std::thread::sleep(Duration::from_millis(500));
+    let started = Instant::now();
+    r.committer
+        .commit(&shard(1), 1, &[rec("b", 2)])
+        .expect("lands");
+    assert!(started.elapsed() < Duration::from_millis(150));
+}
+
+#[test]
+fn the_budget_cuts_the_log_puts_of_a_steady_stream() {
+    let count = |config| {
+        let r = rig(config);
+        let end = Instant::now() + Duration::from_secs(2);
+        // Two callers re-writing every 20 ms keep the log busy.
+        std::thread::scope(|s| {
+            for t in 0..2u32 {
+                let r = &r;
+                s.spawn(move || {
+                    let mut n = 0;
+                    while Instant::now() < end {
+                        n += 1;
+                        r.committer
+                            .commit(&shard(t), 1, &[rec("a", n)])
+                            .expect("lands");
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                });
+            }
+        });
+        r.committer.blobs()
+    };
+    let (fixed, budgeted) = (count(paced(0)), count(paced(250)));
+    assert!(
+        budgeted * 2 <= fixed + 2,
+        "a 250 ms interval holds the log to about a quarter of a 50 ms window's PUTs: {budgeted} against {fixed}"
+    );
+}
+
+#[test]
+fn idle_flush_paces_by_the_last_blob_and_ignores_the_budget() {
+    let r = rig(paced(400));
+    r.committer.flush_when_idle(true);
+    r.committer
+        .commit(&shard(1), 1, &[rec("a", 1)])
+        .expect("lands");
+    let started = Instant::now();
+    r.committer
+        .commit(&shard(1), 1, &[rec("b", 2)])
+        .expect("lands");
+    assert!(
+        started.elapsed() < Duration::from_millis(150),
+        "idle flush closes at the last blob plus the window, as before the budget"
+    );
+}

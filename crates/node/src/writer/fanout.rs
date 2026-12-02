@@ -1,8 +1,8 @@
 //! Running the groups of one bulk slice together, on threads the node bounds.
 
-use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 
 /// The most threads one slice adds to the one it runs on.
 pub(super) const SLICE_THREADS: usize = 32;
@@ -18,6 +18,48 @@ pub(super) fn width(jobs: usize, room: Option<usize>) -> usize {
     jobs.min(SLICE_THREADS.saturating_add(1))
         .min(room.unwrap_or(usize::MAX))
         .max(1)
+}
+
+/// Holds the groups applied here to the limiter's room, while groups bound
+/// for other nodes (which take none of it) run beside them: a thread past
+/// the room waits for one to finish rather than being refused for it.
+pub(super) struct Gate {
+    open: Mutex<usize>,
+    freed: Condvar,
+}
+
+/// A place taken in a [`Gate`], given back when dropped.
+pub(super) struct Pass<'a>(&'a Gate);
+
+impl Gate {
+    /// A gate letting `limit` through at once, at least one.
+    pub(super) fn new(limit: usize) -> Self {
+        Self {
+            open: Mutex::new(limit.max(1)),
+            freed: Condvar::new(),
+        }
+    }
+
+    /// Waits for a place.
+    pub(super) fn enter(&self) -> Pass<'_> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        while *open == 0 {
+            open = self
+                .freed
+                .wait(open)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *open = open.saturating_sub(1);
+        Pass(self)
+    }
+}
+
+impl Drop for Pass<'_> {
+    fn drop(&mut self) {
+        let mut open = self.0.open.lock().unwrap_or_else(PoisonError::into_inner);
+        *open = open.saturating_add(1);
+        self.0.freed.notify_one();
+    }
 }
 
 /// Threads taken from the node's count, given back when dropped.
@@ -167,6 +209,28 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(done.load(Ordering::SeqCst), 5);
         assert_eq!(node.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_gate_lets_its_limit_through_at_once_and_no_more() {
+        let gate = Gate::new(2);
+        let inside = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let jobs: Vec<u64> = (0..8).collect();
+        fan_out(&jobs, 8, &AtomicUsize::new(0), NODE_THREADS, &|_| {
+            let _pass = gate.enter();
+            let now = inside.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            inside.fetch_sub(1, Ordering::SeqCst);
+        });
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            *gate.open.lock().expect("lock"),
+            2,
+            "every place is given back"
+        );
+        assert_eq!(*Gate::new(0).open.lock().expect("lock"), 1, "at least one");
     }
 
     #[test]

@@ -583,3 +583,14 @@ src/boot/hints.rs	new		wires the change hint at boot; the Java has none
 src/boot/loops.rs	new		starts the plugin schedule loops together; the Java runs them as plugin jobs
 src/job_loop/kind.rs	new		the kind a scheduler implements and the loop that drives every kind on one pool (ADR 0103)
 src/job_loop/kind_tests.rs	new		the loop over a fake kind: a pass lists once, a refused item is released, stop closes the kinds
+src/security_authz_table.rs	new		the rule table by pattern, split from security_authz.rs to keep that module small
+src/boot/config/write_limit/log_window.rs	new		the write-log window length read from the environment
+src/lease_announce/send.rs	new		how the joiner's announce is sent to every peer from a few threads; the Java has no such action
+src/boot/config/membership.rs	new		the membership provider settings read from the environment
+src/boot/provider.rs	new		the thread that polls the membership provider and runs the refresh
+src/boot/provider/tests.rs	new		the provider loop on a simulated clock
+src/membership_k8s/mod.rs	new		the Kubernetes membership provider: a thread that lists and watches endpoint slices
+src/membership_k8s/api.rs	new		the endpoint slice requests and what an answer says
+src/membership_k8s/tests.rs	new		the provider against a fake API server on a loopback socket
+src/plugins/membership.rs	new		a plugin that serves the membership point as the node provider
+src/plugins/membership/tests.rs	new		the plugin provider over a linked-in plugin and the real guard

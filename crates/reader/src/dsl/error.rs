@@ -131,4 +131,16 @@ mod tests {
         let u = DslError::unsupported("[x]").into_failure();
         assert_eq!(u.reason, "[x] is not supported by this node yet");
     }
+
+    #[test]
+    fn each_kind_has_the_status_opensearch_answers() {
+        let status = |kind| DslError::Failure(Failure::plain(kind, "r")).status();
+        assert_eq!(status("aggregation_initialization_exception"), 500);
+        assert_eq!(status("resource_not_found_exception"), 404);
+        assert_eq!(status("circuit_breaking_exception"), 429);
+        assert_eq!(status("exception"), 500);
+        assert_eq!(status("null_pointer_exception"), 500);
+        assert_eq!(status("illegal_argument_exception"), 400);
+        assert_eq!(DslError::TooLarge { limit: 1 }.status(), 400);
+    }
 }

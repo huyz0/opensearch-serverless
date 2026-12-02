@@ -190,6 +190,7 @@ fn the_rust_committer_writes_the_log_the_shell_wrote() {
             window: Duration::ZERO,
             max_bytes: 1 << 20,
             max_records: 1000,
+            ..CommitterConfig::default()
         },
     );
     let a = key("logs-uuid-000000000000", 0, "logs");

@@ -80,10 +80,10 @@ impl NodeLogCommitter {
         if batches.is_empty() {
             return;
         }
-        let (ordinal, trim_point, prior) = {
-            let inner = self.lock();
+        let state = {
+            let mut inner = self.lock();
             match inner.epochs.get(&epoch) {
-                Some(state) => (
+                Some(state) => Some((
                     state.next,
                     state.trim_point(),
                     // ALLOC: the epoch's index, one entry a shard with unpublished records.
@@ -92,9 +92,20 @@ impl NodeLogCommitter {
                         .iter()
                         .map(|(k, runs)| (k.clone(), runs.clone()))
                         .collect::<Vec<_>>(),
-                ),
-                None => return,
+                )),
+                None => {
+                    // The epoch's state is gone (nothing in the committer
+                    // removes one it is writing): close it so the next
+                    // window opens a new one, not this again.
+                    inner.current = None;
+                    None
+                }
             }
+        };
+        let Some((ordinal, trim_point, prior)) = state else {
+            drop(batches);
+            window.fail_all(&CommitError::Lost);
+            return;
         };
         let encoded = match encode(
             self.store.node_id(),

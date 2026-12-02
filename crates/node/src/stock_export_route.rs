@@ -407,3 +407,30 @@ impl SnapshotTakeService {
         Ok((store, closed))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::commit_generation;
+    use oss_meta::ExportedFile;
+
+    fn file(physical: &str) -> ExportedFile {
+        ExportedFile {
+            name: physical.to_owned(),
+            physical_name: physical.to_owned(),
+            length: 1,
+            checksum: String::new(),
+            written_by: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_generation_is_the_largest_segments_n_read_in_base_36() {
+        assert_eq!(commit_generation(&[]), 0);
+        assert_eq!(commit_generation(&[file("_0.cfs"), file("segments_a")]), 10);
+        assert_eq!(
+            commit_generation(&[file("segments_2"), file("segments_z"), file("segments_10")]),
+            36
+        );
+        assert_eq!(commit_generation(&[file("segments_!")]), 0);
+    }
+}

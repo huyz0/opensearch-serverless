@@ -79,6 +79,17 @@ impl CrashGuard {
         write_small(&self.dir, &self.file(id, "active"), entry);
     }
 
+    /// Runs `load` (the library's constructors and its init) with plugin
+    /// `id` marked active, so a crash inside it counts as a strike as a crash
+    /// in a call does; the marker is removed when `load` returns, and the
+    /// first call marks it again.
+    pub fn while_loading<R>(&self, id: &str, entry: &str, load: impl FnOnce() -> R) -> R {
+        self.mark(id, entry);
+        let loaded = load();
+        let _ = fs::remove_file(self.file(id, "active"));
+        loaded
+    }
+
     /// Removes every marker at a clean shutdown; answers how many it removed.
     /// The strike files stay, so a refused plugin stays refused.
     pub fn release(&self) -> usize {
@@ -116,7 +127,13 @@ fn read_small(path: &Path) -> Option<String> {
 /// Writes a guard file whole (a temporary name, then a rename), creating the
 /// directory; a failure is ignored, as the guard is advisory.
 fn write_small(dir: &Path, path: &Path, text: &str) {
-    if let Err(e) = fs::create_dir_all(dir)
+    use std::os::unix::fs::DirBuilderExt;
+    // Private, as the library copies beside it are: the guard directory may
+    // sit in the plugin directory, which a load refuses when open to others.
+    if let Err(e) = fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
         && e.kind() != ErrorKind::AlreadyExists
     {
         return;

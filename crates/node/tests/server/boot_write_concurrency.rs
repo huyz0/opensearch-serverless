@@ -22,6 +22,8 @@ fn boot_with(root: &std::path::Path, depth: &str) -> Node {
         "OSS_FS_ROOT" => Some(root.clone()),
         "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
         "OSS_WRITE_PIPELINE_DEPTH" => Some(depth.to_owned()),
+        // The longest window, so the shared and the serial times are far apart.
+        "OSS_LOG_WINDOW_MILLIS" => Some("250".to_owned()),
         _ => None,
     };
     start(&NodeConfig::from_lookup(lookup).expect("valid")).expect("starts")

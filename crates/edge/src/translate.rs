@@ -152,10 +152,12 @@ pub fn write_head(
         }
         None => out.put_slice(b"transfer-encoding: chunked\r\n"),
     }
-    out.put_slice(b"\r\n");
+    // The header block as the rest layer bounds it: every header line with
+    // its line end, not the blank line that ends the head.
     if out.len().saturating_sub(after_line) > max_headers {
         return Err(Refusal::TooLarge);
     }
+    out.put_slice(b"\r\n");
     Ok(out)
 }
 
@@ -233,6 +235,32 @@ mod tests {
             assert!(!valid_target(bad, &get), "{bad:?}");
         }
         assert!(valid_target("*", &Method::OPTIONS));
+    }
+
+    /// The bound counts each header line with its line end and not the
+    /// blank line, as the rest layer's scan does: a block of exactly the
+    /// bound passes and one byte less refuses.
+    #[test]
+    fn the_header_bound_is_inclusive_and_counts_what_rest_counts() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            HeaderName::from_static("x-opaque-id"),
+            HeaderValue::from_static("7"),
+        );
+        let m = Method::GET;
+        let whole = write_head(&head(&m, &h, true), 4096, 16384).expect("head");
+        let line = "GET /a?b=c HTTP/1.1\r\n".len();
+        let block = whole.len() - line - 2;
+        let text = text(&whole);
+        assert!(text[line..].ends_with("\r\n\r\n"), "{text}");
+        assert_eq!(
+            write_head(&head(&m, &h, true), 4096, block).expect("at the bound"),
+            whole
+        );
+        assert!(matches!(
+            write_head(&head(&m, &h, true), 4096, block - 1),
+            Err(Refusal::TooLarge)
+        ));
     }
 
     #[test]

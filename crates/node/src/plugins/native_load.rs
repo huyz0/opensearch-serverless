@@ -241,11 +241,16 @@ pub fn load_guarded(
         let instance: Arc<dyn NativeInstance> = if !guard.admit(&entry.id, &key) {
             Arc::new(Unloaded("crashed twice"))
         } else {
-            match admitted(
-                load(path, &trust, &entry.id, dir, host.budget),
-                entry,
-                host.budget,
-            ) {
+            // Marked while the constructors and init run: a library that
+            // crashes the process there counts against itself.
+            let loaded = guard.while_loading(&entry.id, &key, || {
+                admitted(
+                    load(path, &trust, &entry.id, dir, host.budget),
+                    entry,
+                    host.budget,
+                )
+            });
+            match loaded {
                 Ok((lib, memory)) => Arc::new(Guarded {
                     lib: lib.with_deadline(deadline),
                     guard: guard.clone(),

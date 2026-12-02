@@ -19,6 +19,7 @@ mod limits;
 mod loops;
 mod node_impl;
 mod pack_collect;
+mod provider;
 mod renew;
 mod retire;
 mod search_shard;
@@ -43,7 +44,7 @@ use oss_transport::actions::write::BULK_ACTION;
 use oss_transport::auth::{AuthConfig, Authenticator};
 use oss_transport::client::{Client, ClientConfig};
 use oss_transport::server::{Server as TransportServer, ServerConfig as TransportConfig};
-use oss_writer::log::{CommitterConfig, LeaseKeeper, NodeLogCommitter, NodeLogStore};
+use oss_writer::log::{LeaseKeeper, NodeLogCommitter, NodeLogStore};
 
 use crate::assemble::{self, Config, Running, Writer};
 use crate::bulk_handler::BulkHandler;
@@ -73,7 +74,6 @@ use support::{
 
 /// The most members a node's membership view holds.
 const MAX_MEMBERS: usize = 1024;
-
 /// The buffer a descriptor, a head or a lease is read through.
 const READ_BUFFER: usize = 1 << 20;
 
@@ -89,6 +89,7 @@ pub struct Node {
     ad_loop: Option<Renewal>,
     alerting_loop: Option<Renewal>,
     ism_loop: Option<Renewal>,
+    provider_loop: Option<Renewal>,
     following: Option<follow::Following>,
     membership: Arc<Membership>,
     node_id: String,
@@ -128,7 +129,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .map_err(cluster)?,
     );
     let ephemeral = format!("{:x}-{:x}", clock.now_millis(), std::process::id());
-
     // The epochs an earlier process of this node left, read from its own
     // lease register whether or not it is still listed or has expired: this
     // process writes above them and names them in every lease, so a
@@ -173,7 +173,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
-    join::register(&mut registry, &membership).map_err(|e| BootError::Cluster(e.to_string()))?;
+    let read_clock = join::register(&mut registry, &membership)?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
     let shard_action = search_shard::register(&mut registry, config)?;
     let mut handlers = registry.into_handlers();
@@ -194,7 +194,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .clone()
         .unwrap_or_else(|| transport_server.address().to_string());
     let lease = support::own_lease(config, &ephemeral, &advertise, &inherited);
-
     let oracle = Arc::new(LivenessOracle::new(Arc::clone(&membership)));
     let descriptors = Arc::new(
         DescriptorStore::new(Arc::clone(&store), &config.base, DeleteMode::Tombstone)
@@ -225,7 +224,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             &config.node_id,
             &ephemeral,
         )),
-        CommitterConfig::default(),
+        config::write_limit::log_window::committer(config),
     ));
     let takeover = Takeover::from_leases(
         Arc::clone(&store),
@@ -410,6 +409,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         (&store, &membership, &clock),
         &hints.schedules,
     );
+    let events = assembled.events.clone();
     let running = assembled
         .start(listener, config.rest_config(), &budget)
         .map_err(BootError::Assemble)?;
@@ -482,6 +482,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     Ok(Node {
         edge,
         transport: Some(transport_server),
+        provider_loop: provider::start(&membership, config, &advertise, &events, &read_clock)?,
         running: Some(running),
         renewal: Some(renewal),
         dead_logs: Some(dead_logs),

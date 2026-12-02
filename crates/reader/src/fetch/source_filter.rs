@@ -357,7 +357,7 @@ pub fn write_filtered(out: &mut dyn Write, f: &SourceFilter, source: &[u8]) -> i
     // ALLOC: the source's tokens and text, bounded by the stored source,
     // which the caller reserved.
     let mut rec = Recorder::new(scratch_bytes(source.len()));
-    let mut tokenizer = crate::dsl::source::tokenizer();
+    let mut tokenizer = crate::dsl::tokenizer_pool::pooled_tokenizer();
     tokenizer
         .feed(source, &mut rec)
         .map_err(|e| io::Error::other(e.into_failure().reason))?;

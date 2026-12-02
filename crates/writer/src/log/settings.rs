@@ -5,14 +5,28 @@ use oss_types::settings::{BoolSetting, ChoiceSetting, IntSetting, LongSetting, S
 
 /// `serverless.wal.node_log.window_millis`: how long a window stays open,
 /// one of 100, 200 or 250 ms (the Java's `ALLOWED_WINDOW_MILLIS`, checked
-/// at start). Default 250.
+/// at start). Default 100 (`OSS_LOG_WINDOW_MILLIS`).
 pub const WINDOW_MILLIS: ChoiceSetting = ChoiceSetting::new(
     "serverless.wal.node_log.window_millis",
-    "250",
+    "100",
     &["100", "200", "250"],
     Scope::Node,
     "How long a node's write-log window stays open after its first record, in milliseconds: \
      every record of any shard arriving within it rides one PUT.",
+);
+
+/// `serverless.wal.node_log.max_puts_per_second`: the log PUT rate a busy
+/// node holds itself to by lengthening windows up to 250 ms; 0 is no
+/// budget. Default 0, off (`OSS_LOG_MAX_PUTS_PER_SECOND`).
+pub const MAX_PUTS_PER_SECOND: IntSetting = IntSetting::new(
+    "serverless.wal.node_log.max_puts_per_second",
+    0,
+    0,
+    1_000,
+    Scope::Node,
+    "The write-log PUTs a second a node holds itself to: when arrivals would exceed it, \
+     windows lengthen (up to 250 ms) so records share PUTs; a quiet node keeps the short \
+     window. 0 keeps every window at window_millis.",
 );
 
 /// `serverless.wal.node_log.max_bytes`: roughly the most bytes of id and
@@ -64,6 +78,7 @@ pub const IDLE_FLUSH: BoolSetting = BoolSetting::new(
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     WINDOW_MILLIS.setting(),
+    MAX_PUTS_PER_SECOND.setting(),
     MAX_BYTES.setting(),
     MAX_RECORDS.setting(),
     HEDGE_AFTER_MILLIS.setting(),
@@ -79,8 +94,9 @@ mod tests {
     #[test]
     fn the_node_log_settings_form_a_valid_registry_with_the_javas_defaults() {
         let registry = Registry::new(&[SETTINGS]).expect("valid");
-        assert_eq!(registry.all().count(), 5);
-        assert_eq!(WINDOW_MILLIS.default(), "250");
+        assert_eq!(registry.all().count(), 6);
+        assert_eq!(MAX_PUTS_PER_SECOND.default(), 0);
+        assert_eq!(WINDOW_MILLIS.default(), "100");
         assert_eq!(MAX_BYTES.default(), 8 * 1024 * 1024);
         assert_eq!(MAX_RECORDS.default(), 50_000);
         assert_eq!(HEDGE_AFTER_MILLIS.default(), 60);

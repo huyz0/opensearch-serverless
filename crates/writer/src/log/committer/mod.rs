@@ -33,6 +33,8 @@ mod timings;
 mod track;
 mod types;
 mod write;
+#[cfg(test)]
+mod write_tests;
 
 pub use staged::Staged;
 pub use timings::AckTimings;
@@ -136,6 +138,11 @@ impl NodeLogCommitter {
             timings: CommitTimings::default(),
             hedges_won: AtomicU64::new(0),
         }
+    }
+
+    /// How this committer forms windows.
+    pub fn config(&self) -> CommitterConfig {
+        self.config
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, Inner> {

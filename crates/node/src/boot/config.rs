@@ -15,6 +15,7 @@ pub(super) mod commits;
 pub(super) mod edge;
 pub(super) mod geo;
 pub(super) mod ltr;
+pub(super) mod membership;
 mod packs;
 pub(super) mod page_cache;
 pub(super) mod plugin_policy;
@@ -146,8 +147,12 @@ pub struct NodeConfig {
     pub geo: geo::Geo,
     /// `serverless.reader.vector_warm.at_open`.
     pub vector_warm_at_open: bool,
+    /// `OSS_LOG_WINDOW_MILLIS`: the write-log window, 100, 200 or 250.
+    pub log_window: write_limit::log_window::LogWindow,
     /// `OSS_READER_RAMP_MAX_SECS` and `OSS_READER_RAMP_MIN_SECS`: a joining reader's slow start.
     pub reader_ramp: reader_ramp::Secs,
+    /// Where hints about the fleet come from (`serverless.membership.*`).
+    pub membership: membership::Settings,
     /// `OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE`: compile Painless source here.
     pub painless_native_compile: bool,
     /// What the `extensions` and `training` pools take from the page cache.
@@ -158,9 +163,7 @@ pub struct NodeConfig {
     pub store_usage: bool,
     /// `OSS_STORE_USAGE_MAX_INDICES`: how many indices the usage tracks before counting the rest together.
     pub store_usage_max_indices: usize,
-    /// `OSS_TENANT_LEVELS`: `off`, `observe` or `enforce`; with store usage
-    /// on, each tenant's cost is judged against its budget and the level is
-    /// reported at `GET /_serverless/usage`. Only `enforce` slows a tenant.
+    /// `OSS_TENANT_LEVELS`: `off`, `observe` or `enforce`; only `enforce` slows a tenant.
     pub tenant_levels: &'static str,
     /// `OSS_TENANT_BUDGET_PER_MINUTE`: the cost units a minute a tenant may use before its level rises (large tier).
     pub tenant_budget_per_minute: u64,
@@ -213,13 +216,11 @@ pub struct NodeConfig {
     pub search_shard_max_lease_age_millis: u64,
     /// `serverless.search.shard_action.max_concurrent`.
     pub search_shard_max_concurrent: usize,
-    /// `serverless.search.tail_overlay.enabled`: whether writers push their
-    /// acknowledged writes to readers and searches see them.
+    /// `serverless.search.tail_overlay.enabled`: writers push acknowledged writes to readers.
     pub tail_overlay: bool,
     /// `serverless.search.refresh_visibility`: `owner`, `serving` or `everywhere`.
     pub refresh_visibility: &'static str,
-    /// `OSS_CLUSTER_SETTINGS_POLL_MS`: how often a node with the tail overlay
-    /// on reads the cluster settings register, in milliseconds.
+    /// `OSS_CLUSTER_SETTINGS_POLL_MS`: how often the cluster settings register is read, ms.
     pub cluster_settings_poll_millis: u64,
 }
 
@@ -304,9 +305,7 @@ impl NodeConfig {
         let plugin_max_request_bytes =
             bounded("OSS_PLUGIN_MAX_REQUEST_BYTES", "10485760", 1, 1 << 40)?;
         let plugin_timeout_millis = bounded("OSS_PLUGIN_TIMEOUT_MS", "30000", 1, 3_600_000)?;
-        let drain_default = (lease_ttl_millis.saturating_mul(2) / 3).clamp(1, 60_000);
-        let drain_settle_millis =
-            bounded("OSS_DRAIN_SETTLE_MS", &drain_default.to_string(), 1, 60_000)?;
+        let drain_settle_millis = lease_timing::drain_settle(lease_ttl_millis, &bounded)?;
         let tail_overlay = flag("OSS_TAIL_OVERLAY", "true")?;
         let commit_push = flag(
             "OSS_COMMIT_PUSH",
@@ -466,7 +465,9 @@ impl NodeConfig {
             nested: flag("OSS_NESTED", "true")?,
             geo: geo::read(&flag, &bounded)?,
             vector_warm_at_open: flag("OSS_VECTOR_WARM_AT_OPEN", "false")?,
+            log_window: write_limit::log_window::read(&get)?,
             reader_ramp: reader_ramp::read(&get)?,
+            membership: membership::read(&or, &flag, &bounded)?,
             painless_native_compile: flag("OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE", "false")?,
             pool_sizes,
             extensions_replay_factor,
@@ -493,7 +494,6 @@ impl NodeConfig {
         })
     }
 }
-
 mod budget;
 mod lease_timing;
 #[cfg(test)]

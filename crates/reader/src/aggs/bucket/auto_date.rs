@@ -226,7 +226,7 @@ fn merge_if_needed(
 
 /// `addEmptyBuckets`: the buckets at the rounding that fits them, with the
 /// empty ones between made.
-fn add_empty(
+pub(super) fn add_empty(
     spec: &AutoDateSpec,
     buckets: Vec<(i64, u64)>,
     idx: usize,

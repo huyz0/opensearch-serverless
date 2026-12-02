@@ -20,7 +20,11 @@ fn a_list_holds_the_built_in_documents_with_their_flags() {
     assert_eq!(roles["kibana_user"]["reserved"], true);
     assert_eq!(roles["security_rest_api_access"]["static"], false);
     assert_eq!(roles["security_rest_api_access"]["reserved"], true);
-    assert_eq!(roles.as_object().expect("object").len(), 58);
+    // Every built-in role and the one created: counted from the built-in
+    // list, so adding a built-in does not break this test.
+    let builtin = oss_coordinator::security::builtins(oss_coordinator::security::Kind::Roles);
+    assert!(builtin.len() > 50, "the stock set, not a stub");
+    assert_eq!(roles.as_object().expect("object").len(), builtin.len() + 1);
     let names: Vec<&String> = roles.as_object().expect("object").keys().collect();
     let mut sorted = names.clone();
     sorted.sort();

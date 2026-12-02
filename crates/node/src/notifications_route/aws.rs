@@ -171,4 +171,14 @@ mod tests {
         let out = publish_sns(&d, &accounts, &block, "s", "m");
         assert_eq!(out.status_code, 400);
     }
+
+    #[test]
+    fn a_form_joins_encoded_pairs_with_one_ampersand_between() {
+        assert_eq!(form(&[]), "");
+        assert_eq!(form(&[("a", "1")]), "a=1");
+        assert_eq!(
+            form(&[("Action", "Publish"), ("Message", "a b&c")]),
+            "Action=Publish&Message=a%20b%26c"
+        );
+    }
 }

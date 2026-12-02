@@ -153,16 +153,20 @@ pub fn reduce_results(parts: &[&GeoGridResult]) -> GeoGridResult {
         .first()
         .map(|p| p.spec.clone())
         .unwrap_or_else(|| GeoGridSpec::new(GridKind::Geohash));
-    // ALLOC: one entry a distinct cell of the shards' buckets.
-    let mut merged: std::collections::BTreeMap<i64, u64> = std::collections::BTreeMap::new();
+    // ALLOC: one entry a cell of the shards' buckets, summed in place below.
+    let mut buckets: Vec<(i64, u64)> =
+        Vec::with_capacity(parts.iter().map(|p| p.buckets.len()).sum());
     for part in parts {
-        for (cell, count) in &part.buckets {
-            let slot = merged.entry(*cell).or_insert(0);
-            *slot = slot.saturating_add(*count);
-        }
+        buckets.extend_from_slice(&part.buckets);
     }
-    // ALLOC: one bucket a distinct cell, as above.
-    let mut buckets: Vec<(i64, u64)> = merged.into_iter().collect();
+    buckets.sort_unstable_by_key(|b| b.0);
+    buckets.dedup_by(|later, earlier| {
+        let same = later.0 == earlier.0;
+        if same {
+            earlier.1 = earlier.1.saturating_add(later.1);
+        }
+        same
+    });
     // ALLOC: one list a shard, bounded by the shards that answered.
     let keyed: Vec<(Vec<i64>, &BucketSubs)> = parts
         .iter()

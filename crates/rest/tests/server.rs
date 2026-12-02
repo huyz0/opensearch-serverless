@@ -293,6 +293,10 @@ fn malformed_heads_get_400_and_close() {
         &b"GET /\r\n\r\n"[..],
         b"GET / HTTP/1.1\r\nbad header\r\n\r\n",
         b"GET / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n",
+        // A second Transfer-Encoding whose coding a proxy reading the last
+        // value would honour instead: a request smuggling desync.
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n\r\n",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n",
     ] {
         let mut c = Client::connect(server.local_addr());
         let r = c.request(raw);

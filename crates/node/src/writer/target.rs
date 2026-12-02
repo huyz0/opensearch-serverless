@@ -73,16 +73,21 @@ impl Target for RoleTarget<'_> {
             .iter()
             .filter(|job| matches!(job.owner, Owner::Node(_)))
             .count();
-        let room = role
-            .admission_room()
-            .map(|room| room.saturating_add(forwarded));
+        let room = role.admission_room();
+        // The groups applied here stay within that room, so a bulk is not
+        // refused by its own groups; forwarded ones widen the fan-out only.
+        let gate = fanout::Gate::new(room.unwrap_or(usize::MAX));
+        let room = room.map(|room| room.saturating_add(forwarded));
         fanout::fan_out(
             jobs,
             fanout::width(jobs.len(), room),
             &role.fanout_threads,
             fanout::NODE_THREADS,
             &|job| match &job.owner {
-                Owner::Local => role.apply_group(job.index, job.shard, job.group),
+                Owner::Local => {
+                    let _pass = gate.enter();
+                    role.apply_group(job.index, job.shard, job.group)
+                }
                 Owner::Node(node) => role.forward(node, job.index, job.shard, job.group),
             },
         )

@@ -19,8 +19,16 @@ use oss_transport::stream::{Input, Output};
 
 use crate::push_link::Leases;
 
-/// The most peers a joiner announces to; the rest read it at their period.
-pub const MAX_ANNOUNCE: usize = 256;
+mod send;
+
+use send::{rotation, send_rounds};
+
+/// The most peers a joiner announces to: one cluster's most members, so every
+/// peer hears it.
+pub const MAX_ANNOUNCE: usize = 1024;
+
+/// How many announces a joiner has in flight at once.
+pub const ANNOUNCE_WORKERS: usize = 8;
 
 /// How long one announce waits for its answer.
 pub const SEND_TIMEOUT: Duration = Duration::from_millis(500);
@@ -53,10 +61,37 @@ impl Fleet for Membership {
     }
 }
 
-/// When the node last read the fleet because of an announce, and whether a
-/// read is already waiting for the gap to pass.
+/// When the node last read the fleet for a peer joining: an announce and a
+/// membership provider share it, so together they read at most once a gap.
+#[derive(Debug, Default)]
+pub struct ReadClock {
+    last: Mutex<Option<Instant>>,
+    stamps: std::sync::atomic::AtomicU64,
+}
+
+impl ReadClock {
+    /// Notes a read happening now.
+    pub fn stamp(&self) {
+        self.stamps
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+
+    /// How many reads have been noted; a reader that sees it move knows
+    /// someone else read.
+    pub fn stamps(&self) -> u64 {
+        self.stamps.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// How long ago the last read was, or `None` if there has been none.
+    pub fn since(&self) -> Option<Duration> {
+        let last = *self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        last.map(|at| at.elapsed())
+    }
+}
+
+/// Whether a read is already waiting for the gap to pass.
 struct Reads {
-    last: Option<Instant>,
     waiting: bool,
 }
 
@@ -64,6 +99,7 @@ struct Reads {
 pub struct AnnounceHandler {
     fleet: Arc<dyn Fleet>,
     gap: Duration,
+    clock: Arc<ReadClock>,
     reads: Arc<Mutex<Reads>>,
 }
 
@@ -80,13 +116,17 @@ impl AnnounceHandler {
     /// A handler reading through `fleet`, at most once a `gap`: an announce
     /// inside the gap queues one read for when it ends, however many come.
     pub fn new(fleet: Arc<dyn Fleet>, gap: Duration) -> Self {
+        Self::sharing(fleet, gap, Arc::new(ReadClock::default()))
+    }
+
+    /// As [`new`](Self::new), the gap counted from reads `clock` records, so
+    /// another reader of the fleet that stamps it shares the gap.
+    pub fn sharing(fleet: Arc<dyn Fleet>, gap: Duration, clock: Arc<ReadClock>) -> Self {
         Self {
             fleet,
             gap,
-            reads: Arc::new(Mutex::new(Reads {
-                last: None,
-                waiting: false,
-            })),
+            clock,
+            reads: Arc::new(Mutex::new(Reads { waiting: false })),
         }
     }
 
@@ -95,13 +135,13 @@ impl AnnounceHandler {
 
     fn due(&self) -> Due {
         let mut reads = self.reads.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = Instant::now();
-        let wait = reads
-            .last
-            .map(|at| self.gap.saturating_sub(now.duration_since(at)))
+        let wait = self
+            .clock
+            .since()
+            .map(|ago| self.gap.saturating_sub(ago))
             .filter(|wait| !wait.is_zero());
         let Some(wait) = wait else {
-            reads.last = Some(now);
+            self.clock.stamp();
             return Due::Now;
         };
         if reads.waiting {
@@ -110,13 +150,14 @@ impl AnnounceHandler {
         reads.waiting = true;
         let fleet = Arc::clone(&self.fleet);
         let shared = Arc::clone(&self.reads);
+        let clock = Arc::clone(&self.clock);
         let spawned = std::thread::Builder::new()
             .name("lease-announce-read".to_owned())
             .spawn(move || {
                 std::thread::sleep(wait);
                 fleet.read();
                 let mut reads = shared.lock().unwrap_or_else(PoisonError::into_inner);
-                reads.last = Some(Instant::now());
+                clock.stamp();
                 reads.waiting = false;
             });
         if spawned.is_err() {
@@ -171,15 +212,26 @@ impl<L: Leases> Announcer<L> {
     }
 
     /// Tells up to [`MAX_ANNOUNCE`] live peers, one after another; gives how
-    /// many answered that they read the fleet because of it.
-    pub fn announce(&self) -> usize {
+    /// many answered that they read the fleet because of it. A peer that did
+    /// not answer at all (not up yet, a lost message, a slow call) is told
+    /// again after each of `retries`, so one lost message does not leave the
+    /// join to the read period.
+    pub fn announce(&self, retries: &[Duration]) -> usize {
         let leases = self.leases.current();
-        leases
+        let mut peers: Vec<&oss_format::NodeLease> = leases
             .iter()
             .filter(|l| l.node_id != self.node_id && !l.revoked)
             .take(MAX_ANNOUNCE)
-            .filter(|l| self.tell(l).unwrap_or(false))
-            .count()
+            .collect();
+        let start = rotation(&self.node_id, peers.len());
+        peers.rotate_left(start);
+        send_rounds(
+            peers,
+            retries,
+            ANNOUNCE_WORKERS,
+            |l| self.tell(l),
+            std::thread::sleep,
+        )
     }
 
     fn tell(&self, lease: &oss_format::NodeLease) -> Option<bool> {
@@ -290,6 +342,30 @@ mod tests {
         let handler = AnnounceHandler::new(fleet.clone(), Duration::ZERO);
         assert!(ask(&handler, "b", "e2"));
         assert_eq!(fleet.reads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_read_another_reader_just_made_defers_the_announce_read_to_the_gap() {
+        let fleet = fake(&[("a", "e")], true);
+        let clock = Arc::new(ReadClock::default());
+        let handler =
+            AnnounceHandler::sharing(fleet.clone(), Duration::from_millis(200), clock.clone());
+        clock.stamp();
+        assert!(!ask(&handler, "b", "e2"), "queued, not read now");
+        assert_eq!(
+            fleet.reads.load(Ordering::SeqCst),
+            0,
+            "inside the shared gap"
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while fleet.reads.load(Ordering::SeqCst) < 1 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            fleet.reads.load(Ordering::SeqCst),
+            1,
+            "one read when the gap ends"
+        );
     }
 
     #[test]
