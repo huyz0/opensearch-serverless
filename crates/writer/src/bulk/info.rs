@@ -33,6 +33,18 @@ pub struct IndexInfo {
 }
 
 impl IndexInfo {
+    /// The heap bytes its texts hold. A unit layout is not counted: it is
+    /// shared with the descriptor cache the lookup came from.
+    #[must_use]
+    pub fn held_bytes(&self) -> usize {
+        let pipeline = |p: &Option<String>| p.as_ref().map_or(0, String::capacity);
+        self.name
+            .capacity()
+            .saturating_add(self.uuid.capacity())
+            .saturating_add(pipeline(&self.default_pipeline))
+            .saturating_add(pipeline(&self.final_pipeline))
+    }
+
     /// How the index routes documents: its unit layout when it has one,
     /// core's function otherwise.
     ///

@@ -108,9 +108,10 @@ pub fn stream<T: Target>(
 
 /// As [`stream`], and holds the bytes the items keep until the answer
 /// through [`ChargedBody::hold_more`]: before each slice, the list grown by
-/// the slice's operations; after it, the texts its items hold as well. A
-/// slice's item texts (indices, ids, failures) are the only part held after
-/// they are made.
+/// the slice's operations; after it, the texts its items hold and the index
+/// lookups it remembered as well. A slice's item texts (indices, ids,
+/// failures) and the indexes it named first are the only parts held after
+/// they are made, each bounded by the slice's operations.
 ///
 /// A refused hold before anything applied ends the request with the
 /// refusal, as a breaker refuses a request whole. One after a slice applied
