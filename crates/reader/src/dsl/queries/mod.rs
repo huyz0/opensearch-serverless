@@ -41,7 +41,9 @@ mod simple_string_leaf;
 pub mod single_field;
 pub mod sltr;
 pub mod term_level;
+pub mod terms_set;
 pub mod uid;
+pub mod wrapper;
 
 use crate::dsl::error::DslError;
 use crate::dsl::query::Query;
@@ -75,6 +77,7 @@ pub const NAMES: &[&str] = &[
     "geo_polygon",
     "nested",
     "sltr",
+    "terms_set",
 ];
 
 /// `Fuzziness`: an edit distance, or `AUTO` with its two length bounds.
@@ -269,6 +272,8 @@ pub enum More {
     Knn(Box<knn::Knn>),
     /// The learning to rank plugin's `sltr`, served as a rescore query.
     Sltr(Box<sltr::Sltr>),
+    /// `TermsSetQueryBuilder`, and its boost.
+    TermsSet(Box<terms_set::TermsSet>, f32),
 }
 
 impl More {
@@ -296,6 +301,7 @@ impl More {
             | More::FunctionScore(_, boost)
             | More::Nested(_, boost)
             | More::Script(_, boost)
+            | More::TermsSet(_, boost)
             | More::MatchNone { boost } => *boost,
             More::Knn(q) => q.boost,
             More::GeoBoundingBox(q) => q.boost,
@@ -335,6 +341,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "geo_distance" => geo_distance::parse(p).map(|q| More::GeoDistance(Box::new(q))),
         "sltr" => sltr::parse_sltr(p),
         "nested" => nested::parse_nested(p),
+        "terms_set" => terms_set::parse(p),
         _ => compound::parse_match_none(p),
     }
 }

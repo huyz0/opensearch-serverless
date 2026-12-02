@@ -302,13 +302,26 @@ impl SearchSource {
     }
 
     /// `SearchSourceBuilder.parseXContent(parser, true)` over a recorded
-    /// body; an empty body is the default source.
+    /// body; an empty body is the default source. A `wrapper` query is
+    /// refused: its source would be recorded uncharged.
     pub fn parse(rec: &Recorder) -> Result<Self, DslError> {
+        Self::parse_from(rec, rec.parser())
+    }
+
+    /// [`SearchSource::parse`], charging `reserve` for what a `wrapper`
+    /// query's held source takes while it is parsed.
+    pub fn parse_reserving<'r>(
+        rec: &'r Recorder,
+        reserve: &'r std::cell::RefCell<dyn crate::dsl::tokens::Reserve + 'r>,
+    ) -> Result<Self, DslError> {
+        Self::parse_from(rec, rec.parser_reserving(reserve))
+    }
+
+    fn parse_from<'r>(rec: &'r Recorder, mut p: Parser<'r>) -> Result<Self, DslError> {
         let mut source = SearchSource::default();
         if rec.is_empty() {
             return Ok(source);
         }
-        let mut p = rec.parser();
         let token = p.next_token();
         if token != Some(Kind::StartObject) {
             return Err(DslError::parsing(

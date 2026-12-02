@@ -75,25 +75,7 @@ pub fn parse_terms(p: &mut Parser<'_>) -> Result<More, DslError> {
                     ));
                 }
                 field = Some(current);
-                loop {
-                    match p.next_token() {
-                        Some(Kind::EndArray) | None => break,
-                        Some(k) if k.is_value() => {
-                            let Some(v) = object_value(p)? else {
-                                return Err(DslError::parsing(
-                                    p.location(),
-                                    "No value specified for terms query",
-                                ));
-                            };
-                            values.push(v);
-                        }
-                        Some(_) => {
-                            return Err(DslError::unsupported(
-                                "a [terms] value that is an object or array",
-                            ));
-                        }
-                    }
-                }
+                parse_values(p, &mut values)?;
             }
             Some(Kind::StartObject) => {
                 if let Some(f) = field {
@@ -133,6 +115,30 @@ pub fn parse_terms(p: &mut Parser<'_>) -> Result<More, DslError> {
         values,
         boost,
     })
+}
+
+/// `TermsQueryBuilder.parseValues`: on an array's start, reads its values
+/// into `values` and ends on its end.
+pub(crate) fn parse_values(p: &mut Parser<'_>, values: &mut Vec<Value>) -> Result<(), DslError> {
+    loop {
+        match p.next_token() {
+            Some(Kind::EndArray) | None => return Ok(()),
+            Some(k) if k.is_value() => {
+                let Some(v) = object_value(p)? else {
+                    return Err(DslError::parsing(
+                        p.location(),
+                        "No value specified for terms query",
+                    ));
+                };
+                values.push(v);
+            }
+            Some(_) => {
+                return Err(DslError::unsupported(
+                    "a [terms] value that is an object or array",
+                ));
+            }
+        }
+    }
 }
 
 /// `PrefixQueryBuilder.fromXContent`.
