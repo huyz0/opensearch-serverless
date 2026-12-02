@@ -76,11 +76,23 @@ pub static SETTINGS: &[&Setting] = &[EARLY_REVOKE.setting(), LEASE_TTL.setting()
 /// before its first lease and kept to its last, refuses a connect. A node
 /// started under the id of one that was killed takes the lease over at
 /// once on this, instead of refusing to start until the lease runs out.
+///
+/// Two refused connects a moment apart are needed, as early revoke needs a
+/// confirming one: one refusal can be a restart in flight or a firewall that
+/// answers with a reset.
 pub(super) fn holder_is_gone(address: &str) -> bool {
-    address
-        .parse::<SocketAddr>()
-        .is_ok_and(|a| TcpProbe::default().refused(a))
+    let Ok(address) = address.parse::<SocketAddr>() else {
+        return false;
+    };
+    let probe = TcpProbe::default();
+    probe.refused(address) && {
+        std::thread::sleep(Duration::from_millis(TAKEOVER_CONFIRM_MILLIS));
+        probe.refused(address)
+    }
 }
+
+/// The wait between the two refused connects a takeover needs.
+const TAKEOVER_CONFIRM_MILLIS: u64 = 200;
 
 /// How long ago a lease must have been renewed, beyond the skew margin,
 /// for a refusal to revoke it: a process that renewed this recently was

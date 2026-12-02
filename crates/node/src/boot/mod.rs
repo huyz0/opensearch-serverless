@@ -129,6 +129,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         )
         .map_err(cluster)?,
     );
+    membership.set_takeover_probe(config.early_revoke);
     let ephemeral = format!("{:x}-{:x}", clock.now_millis(), std::process::id());
     // The epochs an earlier process of this node left, read from its own lease
     // register: this process writes above them and names them in every lease.

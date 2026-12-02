@@ -5,7 +5,7 @@
 //! `revoke`, `enrol`, `release`, `read`, `enrolledIds`, `forgetNodeLog`,
 //! `selfLeaseValidAt`, `selfLeaseLapsedAt`, `current`).
 
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -47,6 +47,8 @@ pub struct Membership {
     pub(super) index_key: String,
     pub(super) digest_key: String,
     skew_margin: AtomicI64,
+    /// Whether a refused connect to a same-id holder lets a restart take it over.
+    takeover_probe: AtomicBool,
     own: Mutex<Own>,
     /// The lease this node last renewed, in its own view while unexpired.
     pub(super) own_lease: Mutex<Option<NodeLease>>,
@@ -92,6 +94,7 @@ impl Membership {
             index_key: members_index_key(base)?,
             digest_key: lease_digest_key(base)?,
             skew_margin: AtomicI64::new(config.ttl_millis / SKEW_MARGIN_DIVISOR),
+            takeover_probe: AtomicBool::new(true),
             own: Mutex::new(Own {
                 generation: ABSENT_GENERATION,
                 enrolled: false,
@@ -118,6 +121,13 @@ impl Membership {
     pub fn with_probe_interval(mut self, interval: Duration) -> Self {
         self.probe_interval = interval;
         self
+    }
+
+    /// Sets whether a node restarted under the id of a holder whose port
+    /// refuses a connect takes the lease over at once (default on); off, it
+    /// waits for the lease to expire as a duplicate.
+    pub fn set_takeover_probe(&self, on: bool) {
+        self.takeover_probe.store(on, Ordering::Relaxed);
     }
 
     /// The lease lifetime this stamps.
@@ -246,7 +256,8 @@ impl Membership {
                         && other.ephemeral_id != lease.ephemeral_id
                         && other.expires_at_millis > now
                         && other.address != lease.address
-                        && !super::early_revoke::holder_is_gone(&other.address)
+                        && !(self.takeover_probe.load(Ordering::Relaxed)
+                            && super::early_revoke::holder_is_gone(&other.address))
                     {
                         return Err(ClusterError::Duplicate {
                             node_id: other.node_id,
