@@ -138,6 +138,9 @@ fn filter_path_keeps_the_named_keys_on_any_route_and_leaves_errors_whole() {
     let text = get(&r, "/_cat/nodes?filter_path=nope");
     assert_eq!(text.status, 200);
     assert!(text.text().contains("10.0.0.1"), "{}", text.text());
-    let excluded = get(&r, "/?filter_path=-name");
-    assert_eq!(excluded.status, 400, "{}", excluded.text());
+    let excluded = json(&r, "/?filter_path=-version,-tagline,-cluster_uuid");
+    assert_eq!(
+        excluded,
+        serde_json::json!({"name":"n1","cluster_name":"test-cluster"})
+    );
 }

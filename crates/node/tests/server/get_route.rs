@@ -230,7 +230,7 @@ fn a_deleted_or_unknown_id_is_not_found_and_head_has_no_body() {
 }
 
 #[test]
-fn source_false_leaves_the_source_out_and_other_values_are_refused() {
+fn source_false_leaves_the_source_out_and_lists_filter_it() {
     let r = rig();
     put(&r, "/docs/_doc/a", r#"{"n":1}"#);
     let bare = json_of(&call(&r, "GET", "/docs/_doc/a?_source=false", None));
@@ -240,7 +240,26 @@ fn source_false_leaves_the_source_out_and_other_values_are_refused() {
     assert_eq!(kept["_source"], json!({"n":1}));
     let empty = json_of(&call(&r, "GET", "/docs/_doc/a?_source=", None));
     assert_eq!(empty["_source"], json!({"n":1}), "{empty}");
-    assert_eq!(call(&r, "GET", "/docs/_doc/a?_source=n", None).status, 400);
+    put(&r, "/docs/_doc/f", r#"{"n":1,"o":{"p":2,"q":3},"s":"x"}"#);
+    let source = |target: &str| json_of(&call(&r, "GET", target, None))["_source"].clone();
+    assert_eq!(
+        source("/docs/_doc/f?_source=n,o.p"),
+        json!({"n":1,"o":{"p":2}})
+    );
+    assert_eq!(
+        source("/docs/_doc/f?_source_includes=o"),
+        json!({"o":{"p":2,"q":3}})
+    );
+    assert_eq!(
+        source("/docs/_doc/f?_source_excludes=o.q,s"),
+        json!({"n":1,"o":{"p":2}})
+    );
+    assert_eq!(
+        source("/docs/_doc/f?_source_includes=o&_source_excludes=o.p"),
+        json!({"o":{"q":3}})
+    );
+    let alone = call(&r, "GET", "/docs/_source/f?_source_excludes=o", None);
+    assert_eq!(json_of(&alone), json!({"n":1,"s":"x"}));
 }
 
 #[test]

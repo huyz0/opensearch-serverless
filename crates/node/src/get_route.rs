@@ -6,6 +6,7 @@ use std::io::Write;
 use std::sync::Arc;
 
 use oss_cluster::routing::DocumentRouting;
+use oss_rest::filter_path::Filter;
 use oss_rest::{
     Exception, JSON, Length, Meta, Method, Request, Response, RestError, RouteError, Router,
     write_json_str,
@@ -16,10 +17,24 @@ use crate::bulk_route::refresh;
 use crate::writer::WriterRole;
 
 /// What a get takes.
-const DOC_PARAMS: &[&str] = &["realtime", "refresh", "routing", "_source"];
+const DOC_PARAMS: &[&str] = &[
+    "realtime",
+    "refresh",
+    "routing",
+    "_source",
+    "_source_includes",
+    "_source_excludes",
+];
 
 /// What a source get takes.
-const SOURCE_PARAMS: &[&str] = &["realtime", "refresh", "routing"];
+const SOURCE_PARAMS: &[&str] = &[
+    "realtime",
+    "refresh",
+    "routing",
+    "_source",
+    "_source_includes",
+    "_source_excludes",
+];
 
 /// Which of the two APIs answers.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,14 +78,60 @@ fn flag(req: &Request<'_>, name: &str, default: bool) -> Result<bool, RestError>
     }
 }
 
-/// `?_source`: whether the document's source is answered.
-fn want_source(req: &Request<'_>) -> Result<bool, RestError> {
-    match req.param("_source").as_deref() {
-        None | Some("" | "true") => Ok(true),
-        Some("false") => Ok(false),
-        Some(other) => Err(RestError::illegal_argument(format!(
-            "_source filtering by [{other}] is not supported"
-        ))),
+/// What a get answers of the source, as `FetchSourceContext.parseFromRestRequest`
+/// reads it: `_source` is `true`, `false` or a list of includes, and
+/// `_source_includes` and `_source_excludes` are lists.
+pub(crate) struct SourceAsk {
+    /// Whether the source is answered.
+    pub(crate) fetch: bool,
+    /// What filters it; nothing when it is answered whole.
+    pub(crate) filter: Option<Filter>,
+}
+
+/// `name`'s comma-separated list, nothing when absent or empty.
+fn list(req: &Request<'_>, name: &str) -> Vec<String> {
+    req.param(name)
+        .map(|v| {
+            v.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        // ALLOC: the names in one parameter, bounded by its length.
+        .unwrap_or_default()
+}
+
+/// The request's [`SourceAsk`].
+pub(crate) fn source_ask(req: &Request<'_>) -> Result<SourceAsk, RestError> {
+    let (fetch, mut includes) = match req.param("_source").as_deref() {
+        None | Some("" | "true") => (true, Vec::new()),
+        Some("false") => (false, Vec::new()),
+        Some(_) => (true, list(req, "_source")),
+    };
+    includes.extend(list(req, "_source_includes"));
+    let excludes = list(req, "_source_excludes");
+    // ALLOC: one reference a name.
+    let inc: Vec<&str> = includes.iter().map(String::as_str).collect();
+    // ALLOC: one reference a name.
+    let exc: Vec<&str> = excludes.iter().map(String::as_str).collect();
+    let filter = if fetch {
+        Filter::new(&inc, &exc)?
+    } else {
+        None
+    };
+    Ok(SourceAsk { fetch, filter })
+}
+
+/// Writes `source`, filtered when `ask` says so.
+pub(crate) fn write_source(
+    out: &mut dyn Write,
+    source: &[u8],
+    ask: SourceAsk,
+) -> std::io::Result<()> {
+    match ask.filter {
+        Some(filter) => filter.apply(source, out),
+        None => out.write_all(source),
     }
 }
 
@@ -117,7 +178,7 @@ impl GetService {
         let id = req.path_param("id").unwrap_or_default();
         let realtime = flag(req, "realtime", true)?;
         let refresh = refresh(req.param("refresh").as_deref())?;
-        let source = api == Api::Source || want_source(req)?;
+        let source = source_ask(req)?;
         let index = self
             .role
             .index_info(&name)
@@ -156,9 +217,9 @@ impl GetService {
                         write_json_str(&mut out, routing)?;
                     }
                     out.write_all(b",\"found\":true")?;
-                    if source {
+                    if source.fetch {
                         out.write_all(b",\"_source\":")?;
-                        out.write_all(&doc.source)?;
+                        write_source(&mut out, &doc.source, source)?;
                     }
                 } else {
                     out.write_all(b",\"found\":false")?;
@@ -169,7 +230,7 @@ impl GetService {
             }
             (Api::Source, Some(doc)) => {
                 let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
-                out.write_all(&doc.source)?;
+                write_source(&mut out, &doc.source, source)?;
                 out.flush()?;
                 out.finish()
             }

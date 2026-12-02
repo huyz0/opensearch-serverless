@@ -18,7 +18,7 @@ mod config;
 mod conn;
 pub mod cost;
 mod error;
-mod filter_path;
+pub mod filter_path;
 mod guard;
 mod head;
 mod inbound;

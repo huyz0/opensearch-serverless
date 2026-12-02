@@ -101,14 +101,55 @@ fn long_strings_stream_in_pieces_kept_or_skipped() {
 }
 
 #[test]
-fn an_exclusion_or_a_list_past_its_bounds_is_refused_and_an_empty_one_is_no_filter() {
-    assert!(Filter::parse("-took").is_err());
+fn a_list_past_its_bounds_is_refused_and_an_empty_one_is_no_filter() {
     let many = vec!["a"; MAX_PATHS + 1].join(",");
     assert!(Filter::parse(&many).is_err());
     let deep = vec!["a"; MAX_SEGMENTS + 1].join(".");
     assert!(Filter::parse(&deep).is_err());
     assert!(Filter::parse("").expect("parses").is_none());
     assert!(Filter::parse(" , ").expect("parses").is_none());
+    assert!(Filter::parse("-").expect("parses").is_none());
+}
+
+#[test]
+fn an_exclusion_drops_what_it_names_and_wins_over_an_include() {
+    assert_eq!(
+        filter("-hits", SEARCH),
+        r#"{"took":3,"timed_out":false,"_shards":{"total":1,"successful":1}}"#
+    );
+    assert_eq!(
+        filter("-hits.hits,-_shards.total,-took", SEARCH),
+        r#"{"timed_out":false,"_shards":{"successful":1},"hits":{"total":{"value":2,"relation":"eq"},"max_score":1.0}}"#
+    );
+    assert_eq!(
+        filter("hits.hits,-**._source", SEARCH),
+        r#"{"hits":{"hits":[{"_index":"a","_id":"1"},{"_index":"a","_id":"2"}]}}"#
+    );
+    // Pruned to nothing by an exclude, a kept object stays, empty.
+    assert_eq!(
+        filter("-a.b", r#"{"a":{"b":1},"c":[{"b":2}]}"#),
+        r#"{"a":{},"c":[{"b":2}]}"#
+    );
+    assert_eq!(filter("-*", SEARCH), "{}");
+}
+
+#[test]
+fn source_includes_and_excludes_filter_a_stored_document() {
+    let doc = br#"{"a":1,"b":{"c":2,"d":3},"e":"x"}"#;
+    let apply = |inc: &[&str], exc: &[&str]| {
+        let mut out = Vec::new();
+        Filter::new(inc, exc)
+            .expect("bounds")
+            .expect("a filter")
+            .apply(doc, &mut out)
+            .expect("filters");
+        String::from_utf8(out).expect("UTF-8")
+    };
+    assert_eq!(apply(&["b.c", "e"], &[]), r#"{"b":{"c":2},"e":"x"}"#);
+    assert_eq!(apply(&[], &["b.d"]), r#"{"a":1,"b":{"c":2},"e":"x"}"#);
+    assert_eq!(apply(&["b"], &["b.c"]), r#"{"b":{"d":3}}"#);
+    assert_eq!(apply(&["b*"], &[]), r#"{"b":{"c":2,"d":3}}"#);
+    assert!(Filter::new(&[], &[]).expect("bounds").is_none());
 }
 
 #[test]

@@ -24,7 +24,7 @@ Invariant I-13 in [invariants.md](invariants.md) holds the suite to this: `crate
 
 `GET /_nodes[/{node_id}[/{metric}]]` answers each live node's name, addresses, version, roles and zone from its lease, and `GET /_cat/nodes` stock's default columns, both with no store request ([stock-discovery](specs/stock-discovery/SPEC.md)). **Differs:** only the asking node has an `http` section (a lease carries no HTTP address, so a sniffing client finds the one node it asked, which suits a cluster behind a load balancer); `os`, `jvm`, `process`, `thread_pool`, `plugins` and the other measured sections are left out, and in `_cat/nodes` the heap, RAM, CPU and load columns are `null`; no node is ever the elected cluster manager.
 
-`filter_path` is taken on every route and filters every JSON answer that is not an error, with names, `*` globs and `**`, streamed token by token ([filter-path](specs/filter-path/SPEC.md)). **Refused:** exclusions (`-path`), with 400.
+`filter_path` is taken on every route and filters every JSON answer that is not an error, with names, `*` globs, `**` and `-` exclusions, streamed token by token; the same filter serves `_source`, `_source_includes` and `_source_excludes` on a document get ([filter-path](specs/filter-path/SPEC.md)).
 
 `GET /_cluster/health` with no index takes `wait_for_status=green|yellow` and waits on the control-plane status, and answers the shard counters true without reading an index (0 relocating, initializing, unassigned and delayed, 100 percent active); **differs:** it leaves out `active_shards` and `active_primary_shards`, which would read every index; ask `/_cluster/health/{index}` for them. `_cat/health` draws stock's columns, `shards` and `pri` `-`.
 
