@@ -28,6 +28,7 @@ use oss_writer::takeover::restore;
 
 mod limits;
 mod publish;
+mod tail;
 
 const VERSION: LuceneVersion = LuceneVersion {
     major: 10,

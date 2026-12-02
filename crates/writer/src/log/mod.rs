@@ -26,8 +26,8 @@ use oss_blob::BlobError;
 use oss_format::FormatError;
 
 pub use committer::{
-    AckTimings, CommitError, CommitterConfig, EpochLease, NodeLogCommitter, Position, Refusal,
-    ShardAdmission, Staged,
+    AckTimings, CommitError, CommitterConfig, EpochLease, NodeLogCommitter, PinId, PinLapsed,
+    Position, Refusal, ShardAdmission, Staged,
 };
 pub use hedge::{HedgeOutcome, Spawn, ThreadPerPut};
 pub use keeper::{LeaseKeeper, LeaseWrite, RenewError};
