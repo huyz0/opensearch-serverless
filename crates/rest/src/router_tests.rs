@@ -354,7 +354,16 @@ fn a_gated_route_is_absent_while_its_gate_is_off() {
         .map(|(_, p, _)| p)
         .collect();
     assert_eq!(gated, ["/_plugins/_x", "/_plugins/_y"], "with its gate");
+    assert_eq!(
+        r.live_routes(),
+        [
+            (Some(Method::Get), "/_plain"),
+            (Some(Method::Get), "/_after")
+        ],
+        "a live listing leaves out what its gate turns off"
+    );
     gate.store(true, Ordering::Relaxed);
+    assert_eq!(r.live_routes().len(), 4, "and lists it once on");
     assert!(found(&r, Method::Get, "/_plugins/_x").is_some());
     assert!(found(&r, Method::Get, "/_plugins/_y/z").is_some());
 }
