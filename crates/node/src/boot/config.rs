@@ -109,13 +109,11 @@ pub struct NodeConfig {
     pub hand_off: bool,
     /// `serverless.placement.hand_back.enabled`.
     pub hand_back: bool,
-    /// `OSS_COMMIT_STAGING`: the starting checkpoint age (60,000 ms) when commits are staged, else none; the cluster register then sets it.
+    /// `serverless.wal.node_log.commits.staging`: the starting checkpoint age (60,000 ms) when commits are staged, else none; the cluster register then sets it.
     pub commit_checkpoint_millis: Option<u64>,
-    /// Variables set that a node no longer reads, each saying where its setting moved.
-    pub ignored: Vec<String>,
     /// `OSS_NODE_PACKS` and its two sizes: how small segment blobs are packed, else none.
     pub node_packs: Option<crate::writer::PackConfig>,
-    /// `OSS_COMMIT_LOGGED` and `OSS_COMMIT_OPEN_FROM_LOGGED`: what staged commits do besides staging.
+    /// `serverless.wal.node_log.commits.logged` and `.open_from_logged`: what staged commits do besides staging.
     pub commit_logged: commits::Logged,
     /// `serverless.ltr.enabled` (`OSS_LTR`): serve the learning to rank store. Off by default.
     pub ltr: bool,
@@ -433,7 +431,6 @@ impl NodeConfig {
             hand_off,
             hand_back,
             commit_checkpoint_millis,
-            ignored: commits::moved(&get).into_iter().collect(),
             commit_logged,
             node_packs: packs::read(&flag, &bounded)?,
             ltr,

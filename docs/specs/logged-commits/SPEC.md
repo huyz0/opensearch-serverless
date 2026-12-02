@@ -9,7 +9,7 @@ Parity plan R11.2, second slice, under [ADR 0064](../../adr/0064-commits-are-sta
 - `oss_writer::log_commit` holds the key (`<uuid>#commit`, the shard's number and name), the record (`<oldest pack millis> <epoch> <ordinal>\n<manifest>`, epoch and ordinal `-1 -1` when the commit covers no log position) and `LoggedCommits`.
 - `LoggedCommits::staged` enqueues the record under the commit key in the log's open window (`NodeLogCommitter::enqueue`: no write of its own when the node is logging). `tick` writes what nothing carried after two windows (`flush_queued`, one write for every shard waiting).
 - Only the newest landed record is kept: when one lands, the one before it is released to the log's trim (`on_published`); a record older than the register's commit is released at once; `checkpointed` releases the held record the register now covers; `forget` drops a shard's.
-- The node logs each staged commit when `serverless.wal.node_log.commits.logged` is on (default `true` since the cost soak, `OSS_COMMIT_LOGGED`; refused at start without staging) and calls `checkpointed` at every register write and `forget` when a shard is released.
+- The node logs each staged commit when `serverless.wal.node_log.commits.logged` is on (default `true` since the cost soak; a cluster setting read at start, and off without staging, since [dynamic-commit-and-painless-limits](../dynamic-commit-and-painless-limits/SPEC.md)) and calls `checkpointed` at every register write and `forget` when a shard is released.
 - The commit key is not a shard: admission strips the suffix to find the real shard's head, and `NodeLogTakeover::named_within` leaves commit keys out, so neither proactive takeover nor the janitor sees a shard that has no head. A log holding only commit records is collectable.
 - `ShardPublisher::staged_age` says how old the oldest staged commit's pack (or the first staged commit) is.
 
@@ -22,7 +22,7 @@ Parity plan R11.2, second slice, under [ADR 0064](../../adr/0064-commits-are-sta
 - AC-5: `named_within` and `named` never name a commit key, and admission of a commit key asks for the real shard's head.
 - AC-6: With the setting off nothing is logged: the log's contents and request counts are what staging alone makes.
 - AC-7: The janitor's reading of a dead log (`named`) names no commit key, so a log holding only commit records is collectable.
-- AC-8: `OSS_COMMIT_LOGGED` without staging is refused; the setting is in the registry, default on since the cost soak.
+- AC-8: logging without staging is off (refused while it was the variable `OSS_COMMIT_LOGGED`; off since [dynamic-commit-and-painless-limits](../dynamic-commit-and-painless-limits/SPEC.md)); the setting is in the registry, default on since the cost soak.
 
 ## Test plan
 

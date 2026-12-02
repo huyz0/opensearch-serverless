@@ -14,6 +14,7 @@ use oss_blob::BlobStore;
 use oss_format::MAX_CLUSTER_SETTINGS_BYTES;
 use oss_meta::ClusterConfig;
 use oss_types::settings::{Kind, Setting, Source};
+use oss_writer::publish::staging;
 
 use super::config::NodeConfig;
 use super::support::store_of;
@@ -70,6 +71,18 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
         (
             "OSS_LEASE_TTL_MS",
             oss_cluster::early_revoke::LEASE_TTL.setting(),
+        ),
+        ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
+        ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
+        (
+            "OSS_COMMIT_OPEN_FROM_LOGGED",
+            staging::OPEN_FROM_LOGGED.setting(),
+        ),
+        // Read from the register while the node runs; the variable is not
+        // read at all, and named here so a node that has it set says so.
+        (
+            "OSS_COMMIT_CHECKPOINT_MS",
+            staging::CHECKPOINT_MILLIS.setting(),
         ),
     ];
     #[cfg(feature = "coordinator")]
@@ -132,6 +145,33 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
                 setting.key, e.message
             ));
         }
+    }
+    out.extend(derived_off(held));
+    out
+}
+
+/// A warning for each commit switch the register leaves on that is off
+/// because the switch it works with is: logging only logs staged commits,
+/// and opening only opens logged ones.
+fn derived_off(held: &dyn Source) -> Vec<String> {
+    let on =
+        |setting: &oss_types::settings::BoolSetting| setting.get(held).unwrap_or(setting.default());
+    let staging = on(&staging::STAGING);
+    let logged = on(&staging::LOGGED);
+    // ALLOC: at most two lines, at start.
+    let mut out = Vec::new();
+    if logged && !staging {
+        out.push(format!(
+            "[{}] is off: it logs staged commits only, and [{}] is false",
+            staging::LOGGED.setting().key,
+            staging::STAGING.setting().key
+        ));
+    }
+    if on(&staging::OPEN_FROM_LOGGED) && !(staging && logged) {
+        out.push(format!(
+            "[{}] is off: it opens from logged commits only, and commits are not logged",
+            staging::OPEN_FROM_LOGGED.setting().key
+        ));
     }
     out
 }

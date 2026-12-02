@@ -218,3 +218,53 @@ fn the_job_placement_and_claimers_come_from_the_register_and_default_to_the_mani
     let c = NodeConfig::from_lookup(over(env(&[]), &bad)).expect("valid");
     assert_eq!(c.plugins.job_placement, JobPlacement::Manifest);
 }
+
+// docs/specs/dynamic-commit-and-painless-limits AC-2 and AC-7
+#[test]
+fn the_commit_switches_are_read_from_the_register_and_their_variables_ignored() {
+    let pairs = [
+        ("OSS_COMMIT_STAGING", "false"),
+        ("OSS_COMMIT_LOGGED", "false"),
+        ("OSS_COMMIT_OPEN_FROM_LOGGED", "false"),
+        ("OSS_COMMIT_CHECKPOINT_MS", "5000"),
+    ];
+    let none = held(&[]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
+    assert_eq!(c.commit_checkpoint_millis, Some(60_000), "the defaults");
+    assert!(c.commit_logged.writes() && c.commit_logged.opens());
+    let warned = warnings(&env(&pairs), &none);
+    assert_eq!(warned.len(), 4, "{warned:?}");
+    for key in [
+        "serverless.wal.node_log.commits.staging",
+        "serverless.wal.node_log.commits.logged",
+        "serverless.wal.node_log.commits.open_from_logged",
+        "serverless.wal.node_log.commits.checkpoint_millis",
+    ] {
+        assert!(warned.iter().any(|w| w.contains(key)), "{key}: {warned:?}");
+    }
+    let opened_off = held(&[("serverless.wal.node_log.commits.open_from_logged", "false")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &opened_off)).expect("valid");
+    assert!(c.commit_logged.writes() && !c.commit_logged.opens());
+    assert_eq!(warnings(&env(&[]), &opened_off), Vec::<String>::new());
+    let staging_off = held(&[("serverless.wal.node_log.commits.staging", "false")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &staging_off)).expect("valid");
+    assert_eq!(c.commit_checkpoint_millis, None);
+    assert!(!c.commit_logged.writes(), "logging needs staging");
+    let derived = warnings(&env(&[]), &staging_off);
+    assert_eq!(derived.len(), 2, "both named as off: {derived:?}");
+    assert!(derived[0].contains("commits.logged"), "{derived:?}");
+    assert!(
+        derived[1].contains("commits.open_from_logged"),
+        "{derived:?}"
+    );
+    let logged_off = held(&[("serverless.wal.node_log.commits.logged", "false")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &logged_off)).expect("valid");
+    assert_eq!(c.commit_checkpoint_millis, Some(60_000), "staging stays on");
+    assert!(!c.commit_logged.writes(), "logging is off");
+    let derived = warnings(&env(&[]), &logged_off);
+    assert_eq!(derived.len(), 1, "only opening is derived off: {derived:?}");
+    assert!(
+        derived[0].contains("commits.open_from_logged"),
+        "{derived:?}"
+    );
+}
