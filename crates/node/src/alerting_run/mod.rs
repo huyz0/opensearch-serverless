@@ -3,4 +3,4 @@
 
 mod schedule;
 
-pub use schedule::{Scheduler, TickReport};
+pub use schedule::{Candidate, Scheduler, TickReport};

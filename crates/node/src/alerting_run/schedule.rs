@@ -67,6 +67,36 @@ struct State {
     owned: Vec<Owned>,
     /// The generation and slot of this node's last claim of each monitor.
     claims: HashMap<String, (u64, u64)>,
+    /// The slot of each monitor that is queued or running, so a pass does not
+    /// list it twice.
+    inflight: HashMap<String, u64>,
+}
+
+/// A monitor slot this node should try: found by [`Scheduler::collect`], run
+/// by [`Scheduler::execute`].
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    /// `tenant/monitor`.
+    pub name: String,
+    /// The tenant of the monitor.
+    pub tenant: String,
+    /// The monitor's id.
+    pub id: String,
+    /// The slot to claim.
+    pub slot: u64,
+    /// A cron monitor's window end; 0 for a period.
+    cron_end: i64,
+    /// Whether this node is a backup that reads the claim before it writes.
+    waits: bool,
+}
+
+/// What claiming and running one slot came to.
+enum Outcome {
+    Ran,
+    Lost,
+    /// The monitor left the owned set between listing and running.
+    Gone,
+    Failed(String),
 }
 
 /// Decides, each tick, which monitors this node runs.
@@ -82,6 +112,34 @@ pub struct Scheduler {
     /// 0 asks at once, as the primary does.
     backup_grace_ms: i64,
     state: Mutex<State>,
+}
+
+impl crate::job_loop::JobKind for Scheduler {
+    type Item = Candidate;
+
+    fn name(&self) -> &'static str {
+        "alerting"
+    }
+
+    fn collect(&self, now_ms: i64, live: &[&str]) -> Vec<Candidate> {
+        // A failed read is tried again at the next pass.
+        self.collect(now_ms, live)
+            .map(|(_, due)| due)
+            .unwrap_or_default()
+    }
+
+    fn tenant(&self, item: &Candidate) -> String {
+        item.tenant.clone()
+    }
+
+    fn execute(&self, item: &Candidate, now_ms: i64) {
+        // The report is for tests; a failed run is the service's to record.
+        self.execute(item, now_ms, &mut TickReport::default());
+    }
+
+    fn release(&self, item: &Candidate) {
+        self.release(item);
+    }
 }
 
 /// A period schedule's length in milliseconds; a cron schedule has none.
@@ -162,8 +220,25 @@ impl Scheduler {
     ///
     /// [`MetaError`] when the registry or an index cannot be read.
     pub fn tick(&self, now_ms: i64, live: &[&str]) -> Result<TickReport, MetaError> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut report = TickReport::default();
+        let (refreshed, due) = self.collect(now_ms, live)?;
+        report.refreshed = refreshed;
+        for candidate in &due {
+            self.execute(candidate, now_ms, &mut report);
+        }
+        Ok(report)
+    }
+
+    /// Refreshes when due, then lists the monitor slots this node should try
+    /// now, each marked in flight so a later pass does not list it again
+    /// while it waits or runs. No claim is made: that is [`Scheduler::execute`]'s,
+    /// made by whoever runs the slot.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError`] when the registry or an index cannot be read.
+    pub fn collect(&self, now_ms: i64, live: &[&str]) -> Result<(bool, Vec<Candidate>), MetaError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let moved = state
             .live
             .iter()
@@ -172,13 +247,19 @@ impl Scheduler {
         let due = state
             .refreshed_at
             .is_none_or(|at| now_ms.saturating_sub(at) >= self.refresh_ms);
-        if due || moved {
+        let refreshed = due || moved;
+        if refreshed {
             self.refresh(&mut state, now_ms, live)?;
-            report.refreshed = true;
         }
-        let State { owned, claims, .. } = &mut *state;
+        let State {
+            owned,
+            claims,
+            inflight,
+            ..
+        } = &mut *state;
         let ready = now_ms.saturating_sub(self.timing.wait_ms());
-        for m in owned.iter_mut() {
+        let mut found = Vec::new();
+        for m in owned.iter() {
             // A cron monitor's slot is the minute it matched; a period's is its number.
             let (slot, end) = match &m.cron {
                 Some(cron) => match cron.next.filter(|at| *at <= ready) {
@@ -195,8 +276,9 @@ impl Scheduler {
                 continue;
             };
             let name = format!("{}/{}", m.tenant, m.id);
-            let hint = claims.get(&name).copied();
-            if hint.is_some_and(|(_, last)| slot <= last) {
+            if claims.get(&name).is_some_and(|(_, last)| slot <= *last)
+                || inflight.get(&name).is_some_and(|at| slot <= *at)
+            {
                 continue;
             }
             let waits = m.backup && self.backup_grace_ms > 0;
@@ -213,51 +295,104 @@ impl Scheduler {
                     continue;
                 }
             }
-            // A backup reads the claim first: a blind swap that loses is a billed write.
-            let claim = match self.registry.claim(
-                &m.tenant,
-                &m.id,
+            inflight.insert(name.clone(), slot);
+            found.push(Candidate {
+                name,
+                tenant: m.tenant.clone(),
+                id: m.id.clone(),
                 slot,
-                hint.map(|h| h.0).filter(|_| !waits),
-            ) {
-                Ok(c) => c,
-                Err(e) => {
-                    report.failed.push((name, e.to_string()));
-                    continue;
-                }
+                cron_end: end,
+                waits,
+            });
+        }
+        Ok((refreshed, found))
+    }
+
+    /// Claims `candidate`'s slot and, when this node wins it, runs the
+    /// monitor; the outcome goes into `report`. Always clears the in-flight
+    /// mark.
+    pub fn execute(&self, candidate: &Candidate, now_ms: i64, report: &mut TickReport) {
+        let result = self.claim_and_run(candidate, now_ms);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.inflight.get(&candidate.name) == Some(&candidate.slot) {
+            state.inflight.remove(&candidate.name);
+        }
+        drop(state);
+        match result {
+            Outcome::Ran => report.ran.push((candidate.name.clone(), candidate.slot)),
+            Outcome::Lost => report.lost.push((candidate.name.clone(), candidate.slot)),
+            Outcome::Gone => {}
+            Outcome::Failed(reason) => report.failed.push((candidate.name.clone(), reason)),
+        }
+    }
+
+    /// Clears the in-flight mark of a candidate that was never executed (a
+    /// full queue refused it), so its slot can be listed again.
+    pub fn release(&self, candidate: &Candidate) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.inflight.get(&candidate.name) == Some(&candidate.slot) {
+            state.inflight.remove(&candidate.name);
+        }
+    }
+
+    fn claim_and_run(&self, c: &Candidate, now_ms: i64) -> Outcome {
+        let ready = now_ms.saturating_sub(self.timing.wait_ms());
+        let hint = {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.claims.get(&c.name).copied()
+        };
+        // A backup reads the claim first: a blind swap that loses is a billed write.
+        let claim = match self.registry.claim(
+            &c.tenant,
+            &c.id,
+            c.slot,
+            hint.map(|h| h.0).filter(|_| !c.waits),
+        ) {
+            Ok(claim) => claim,
+            Err(e) => return Outcome::Failed(e.to_string()),
+        };
+        // The monitor as held now, and the state a claim moves.
+        let (version, body, period_ms, is_cron) = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state
+                .claims
+                .insert(c.name.clone(), (claim.generation, c.slot));
+            let Some(m) = state
+                .owned
+                .iter_mut()
+                .find(|m| m.tenant == c.tenant && m.id == c.id)
+            else {
+                return Outcome::Gone;
             };
-            claims.insert(name.clone(), (claim.generation, slot));
             if let Some(cron) = &mut m.cron {
                 // Matches that came and went while this node was away are not run.
                 cron.next =
                     crate::ism_run::cron::next_after(&cron.expression, &cron.timezone, ready);
             }
-            if !claim.won {
-                report.lost.push((name, slot));
-                continue;
-            }
-            let end = if m.cron.is_some() {
-                end
-            } else {
-                i64::try_from(slot)
-                    .ok()
-                    .and_then(|s| s.checked_add(1))
-                    .and_then(|s| s.checked_mul(m.period_ms))
-                    .unwrap_or(now_ms)
-            };
-            match self
-                .service
-                .run_scheduled(&m.tenant, &m.id, m.version, &m.body, end)
-            {
-                Ok(()) => report.ran.push((name, slot)),
-                Err(e) => report.failed.push((
-                    name,
-                    e.as_exception()
-                        .map_or_else(String::new, |x| x.reason().to_owned()),
-                )),
-            }
+            (m.version, m.body.clone(), m.period_ms, m.cron.is_some())
+        };
+        if !claim.won {
+            return Outcome::Lost;
         }
-        Ok(report)
+        let end = if is_cron {
+            c.cron_end
+        } else {
+            i64::try_from(c.slot)
+                .ok()
+                .and_then(|s| s.checked_add(1))
+                .and_then(|s| s.checked_mul(period_ms))
+                .unwrap_or(now_ms)
+        };
+        match self
+            .service
+            .run_scheduled(&c.tenant, &c.id, version, &body, end)
+        {
+            Ok(()) => Outcome::Ran,
+            Err(e) => Outcome::Failed(
+                e.as_exception()
+                    .map_or_else(String::new, |x| x.reason().to_owned()),
+            ),
+        }
     }
 
     /// Whether this node is the first (`Some(false)`) or second (`Some(true)`)
