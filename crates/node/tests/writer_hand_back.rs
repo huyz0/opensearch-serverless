@@ -157,6 +157,9 @@ fn a_revoked_member_is_not_a_placement_owner() {
 fn one_pass_moves_at_most_its_share_and_the_next_pass_moves_the_rest() {
     let names = placed_on("node-2", HAND_BACK_PER_PASS + 2);
     let (_c, one) = writing(&names, true);
+    // The count is under test, not the time: a loaded runner must not end
+    // a pass at the floor before its share is moved.
+    one.role.set_hand_back_pass_floor_millis(60_000);
     let members = fleet(&[member("node-2", 0, 0)]);
     assert_eq!(
         one.role.hand_back(&members, 0, 0, "node-1"),

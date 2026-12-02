@@ -609,8 +609,6 @@ src/info_route.rs	port	server/src/main/java/org/opensearch/rest/action/RestMainA
 src/mget_route.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestMultiGetAction.java@3.10.0	MultiGetRequest#add's docs and ids, each answered by the document get's fetch and writer; failures in place as MultiGetResponse writes them
 src/boot/config/activation.rs	new		the pinned indexes setting parsed beside the rest of the configuration
 src/index_route/get.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexDescriptorRendering.java	GET /{index} and the index settings reads rendered from the descriptor; wildcards and _all are 501, include_defaults lists the registered index settings
-src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
-src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/writer/prepare.rs	new		the new owner remembering the term and generation a holder asked it to prepare, bounded and expiring; the shell has no warm move
 src/prepare_handler.rs	new		the new owner's handler of a placement prepare; a Java node knows no such action
 src/boot/placement.rs	new		the placement prepare handler slot, filled once the writer role exists
