@@ -10,6 +10,7 @@ One generic mechanism for the core and for plugins, not a hint for each feature.
 
 - A **topic** is a string: `core/cluster-settings`, `core/schedules`, and `<plugin>/<what>` for a plugin's own. A node holds a registry of topics, each with the read its poll would make (`Topics::register(topic, gap, reread)`, at most 64 topics, a name up to 128 bytes). A new topic is a registration; the wire message (`internal:serverless/meta/changed`, a signed transport call carrying only the topic string) never changes.
 - `oss_meta` calls a process-wide hook (`set_change_hook`, `announce_change(topic)`) after a cluster settings write lands and after a schedule registration or a monitor change lands. Anything above it names more topics through the same call. A process that sets no hook (tests, tools) is unchanged.
+- A node installs its hook at start for the store it writes through (`install_change_hook(store, hook)`), and its writers announce with that store (`announce_change_in(store, topic)`). A change reaches the hooks installed for the writer's store. When none is, it reaches the one installed if the process holds only one, so a process with one node is told of every change whatever store wrote it, as before, and a writer on a store the node did not install for loses nothing. With several nodes in one process (the in-process test suites), a change reaches only the node that wrote it, and one no node wrote reaches none. A hook set for every store (`set_change_hook`, tools and tests) hears every change. The node's handle removes its hook when the node drops.
 - A node sets the hook at start. On a topic it applies the read to itself at once and sends the hint to random live peers, who pass it on (see [meta-hint-relay](../meta-hint-relay/SPEC.md); 500 ms a send) from a thread of its own, hints arriving while one is being sent going out together, one a topic (at most 64 queued, the rest left to the polls).
 - A peer runs a topic's read at most once a second (the first now, the rest as one when the second ends). A topic it has no read for is answered `false` and costs nothing.
 - Core topics: settings runs the cluster-settings poll's own read now; schedules makes the alerting, AD and ISM loops refresh at their next tick (5 s at most) instead of at their period.
@@ -24,6 +25,7 @@ One generic mechanism for the core and for plugins, not a hint for each feature.
 - AC-3: a peer runs the read registered for the topic named and no other, answers `false` for an unknown topic, and a malformed hint runs none.
 - AC-6: topics are bounded: an empty or over-long name and a 65th topic are refused, and a held topic can be replaced.
 - AC-4: hints inside the one-second gap cost one read now and one when it ends.
+- AC-7: with two hooks installed for two stores, a change written through one store reaches that store's hook only, and a change through a store neither names reaches neither; once one handle drops, the hook left hears changes through any store and the dropped one hears nothing more.
 - AC-5: a scheduler told to refresh reads what a peer registered at its next tick, inside its refresh period.
 
 ## S3 request budget

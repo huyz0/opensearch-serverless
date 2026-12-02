@@ -56,6 +56,7 @@ impl Drop for Node {
         self.loops.clear();
         drop(self.provider_loop.take());
         drop(self.following.take());
+        drop(self.change_hook.take());
         drop(self.running.take());
         drop(self.transport.take());
         // Best effort: an unreleased lease lapses in one lifetime.

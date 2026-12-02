@@ -72,15 +72,15 @@ impl PluginTopics {
         }
     }
 
-    /// The node's own: change hints through the process-wide hook, the gap
-    /// from `OSS_PLUGIN_HINT_GAP_MS`.
-    pub fn for_node(topics: Topics, bus: Bus) -> Self {
+    /// The node's own: change hints through the hook installed for `store`,
+    /// the node's store, the gap from `OSS_PLUGIN_HINT_GAP_MS`.
+    pub fn for_node(topics: Topics, bus: Bus, store: Arc<dyn oss_blob::BlobStore>) -> Self {
         let setting = std::env::var(GAP_VARIABLE).ok();
         Self::new(
             topics,
             bus,
             gap_from(setting.as_deref()),
-            Arc::new(oss_meta::announce_change),
+            Arc::new(move |topic: &str| oss_meta::announce_change_in(&store, topic)),
             crate::clock::now_millis,
         )
     }

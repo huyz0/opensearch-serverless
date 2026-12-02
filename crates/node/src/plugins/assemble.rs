@@ -191,7 +191,7 @@ pub(crate) fn install_configured(
     sinks: HostSinks,
     bus: &crate::lifecycle_bus::Bus,
     modules: &HashMap<String, Arc<dyn NativeInstance>>,
-    topics: crate::meta_hint::Topics,
+    (topics, store): (crate::meta_hint::Topics, Arc<dyn oss_blob::BlobStore>),
 ) -> Result<Router, crate::assemble_error::AssembleError> {
     use crate::assemble_error::AssembleError;
     use oss_ext::doc_sink::{DocSink, DocSinkBackend};
@@ -204,7 +204,7 @@ pub(crate) fn install_configured(
         egress,
         behind,
     } = sinks;
-    let hints = Arc::new(super::PluginTopics::for_node(topics, bus.clone()));
+    let hints = Arc::new(super::PluginTopics::for_node(topics, bus.clone(), store));
     let behind: Arc<dyn Backend> = Arc::new(oss_ext::meta_topics::TopicBackend::new(
         Arc::clone(&hints) as Arc<dyn oss_ext::meta_topics::TopicSink>,
         behind,

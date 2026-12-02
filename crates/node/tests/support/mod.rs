@@ -360,3 +360,21 @@ fn dechunk(mut rest: &[u8]) -> Vec<u8> {
         rest = &rest[size + 2..];
     }
 }
+
+/// Keeps this process from ever holding a single node change hook, for a
+/// test that counts a node's requests while other tests run in the process.
+///
+/// With one hook installed, a change written through any store reaches it,
+/// so a write by a test with no node (a route rig on its own store) made a
+/// lone node read its register once more. A second hook, on a store nobody
+/// writes, is installed once and held for the life of the process: then a
+/// change reaches only the node whose store wrote it.
+pub fn no_lone_change_hook() {
+    type Held = (Arc<dyn BlobStore>, oss_meta::ChangeHookGuard);
+    static HELD: std::sync::OnceLock<Held> = std::sync::OnceLock::new();
+    HELD.get_or_init(|| {
+        let nobody: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+        let guard = oss_meta::install_change_hook(&nobody, Arc::new(|_| {}));
+        (nobody, guard)
+    });
+}

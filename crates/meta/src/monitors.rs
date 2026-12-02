@@ -317,7 +317,10 @@ impl Monitors {
         }
         // A change to a registered tenant's monitors is read at the next
         // refresh; tell the process so it can hurry the others.
-        crate::change_hook::announce_change(crate::change_hook::TOPIC_SCHEDULES);
+        crate::change_hook::announce_change_in(
+            &self.registry.store,
+            crate::change_hook::TOPIC_SCHEDULES,
+        );
         if has_enabled {
             // The shard does not show this change; with counters on it moves.
             return if self.registry.keeps_revs() {

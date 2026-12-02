@@ -449,7 +449,7 @@ pub fn assemble(
         },
         &bus,
         &modules,
-        config.plugin_topics.clone(),
+        (config.plugin_topics.clone(), Arc::clone(&store)),
     )?;
     let timer = PublishTimer::spawn(Arc::clone(&role), config.publish_every);
     let pass = Arc::new(JanitorPass::new(
