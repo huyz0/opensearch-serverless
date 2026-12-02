@@ -262,12 +262,20 @@ fn a_successor_arriving_under_another_successors_barrier_fills_the_gap() {
     let barrier = oss_format::node_log_format::encode_fence("node-2", 4).expect("a fence");
     log.append(0, 15, &barrier).expect("places the barrier");
 
-    let heads = _inner.meter().count(S3Op::Head);
+    let (heads, gets) = (
+        _inner.meter().count(S3Op::Head),
+        _inner.meter().count(S3Op::GetRange),
+    );
     let fence = log.fence(0, 0, "node-3", 5).expect("fences");
     assert_eq!(
         _inner.meter().count(S3Op::Head) - heads,
-        14,
-        "ten for the doubling search, four halving the slots under the barrier"
+        10,
+        "the doubling search to the first free slot above the barrier"
+    );
+    assert_eq!(
+        _inner.meter().count(S3Op::GetRange) - gets,
+        5,
+        "the barrier's read and four probes halving the slots under it"
     );
     assert_eq!(fence, 8, "the writer's first free slot, not the barrier");
     assert!(matches!(
@@ -279,4 +287,42 @@ fn a_successor_arriving_under_another_successors_barrier_fills_the_gap() {
         Err(LogError::Taken),
         "the writer stops at 8"
     );
+}
+
+/// Blobs 0 to `blobs - 1`, then a fence at each of `fences`.
+fn laid_out(blobs: u64, fences: &[u64]) -> (Arc<Emulator>, NodeLogStore) {
+    let (inner, log, _landed) = racing(0, Writer::Burst);
+    for ordinal in 0..blobs {
+        log.append(0, ordinal, &blob(ordinal)).expect("appends");
+    }
+    let fence = oss_format::node_log_format::encode_fence("node-2", 4).expect("a fence");
+    for &slot in fences {
+        log.append(0, slot, &fence).expect("places a fence");
+    }
+    (inner, log)
+}
+
+/// After the first successor filled its gap (a fence at 8, its barrier at
+/// 15), a later call shares the fence at 8 and writes nothing.
+#[test]
+fn a_successor_after_the_gap_is_filled_shares_the_lowest_fence() {
+    let (inner, log) = laid_out(8, &[8, 15]);
+    let puts = inner.meter().count(S3Op::Put);
+    assert_eq!(log.fence(0, 0, "node-3", 5), Ok(8));
+    assert_eq!(
+        inner.meter().count(S3Op::Put) - puts,
+        1,
+        "one conditional create, refused by the fence at 8"
+    );
+    assert_eq!(log.read_entry(0, 9), Ok(None), "nothing placed above it");
+}
+
+/// Two barriers, a gap under each (a successor that lost several races
+/// put the second above the first): the fence still goes at the end of the
+/// writer's blobs, not just above the lower barrier.
+#[test]
+fn a_successor_under_two_barriers_fences_the_end_of_the_writers_blobs() {
+    let (_inner, log) = laid_out(8, &[11, 15]);
+    assert_eq!(log.fence(0, 0, "node-3", 5), Ok(8));
+    assert_eq!(log.append(0, 8, &blob(8)), Err(LogError::Taken));
 }
