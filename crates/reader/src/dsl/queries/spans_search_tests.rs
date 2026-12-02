@@ -101,6 +101,10 @@ fn span_queries_find_the_documents_whose_words_are_so_arranged() {
     assert_eq!(q(&not(0)), u8_docs);
     let others: Vec<usize> = u8_docs.iter().copied().filter(|&d| d != 3).collect();
     assert_eq!(q(&not(1)), others);
+    // `w3` one position before `u8` is excluded only with `post` 1.
+    let post = |n: u32| format!(r#"{{"span_not":{{"include":{w3},"exclude":{u8},"post":{n}}}}}"#);
+    assert_eq!(q(&post(0)), [3]);
+    assert!(q(&post(1)).is_empty());
     let phrase = near(&w3, &u8, 0, true);
     assert_eq!(
         q(&format!(

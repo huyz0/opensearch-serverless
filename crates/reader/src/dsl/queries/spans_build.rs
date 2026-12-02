@@ -81,6 +81,7 @@ fn node(cx: &QueryContext<'_>, s: &Span) -> Result<SpanNode, Failure> {
             SpanNode::within(node(cx, big)?, node(cx, little)?).map_err(engine)
         }
         Span::Masking(inner, field) => {
+            // ALLOC: the masked field's name, once a masking clause.
             Ok(SpanNode::field_masking(node(cx, inner)?, field.as_str()))
         }
         Span::Gap(..) => Err(unsupported("a [span_gap] outside a [span_near]")),
@@ -121,6 +122,7 @@ fn near(
                         "Gaps can only be added to ordered near queries".to_owned(),
                     ));
                 }
+                // ALLOC: the gap's field name, once a gap.
                 SpanNode::gap(gap_field, *width)
             }
             other => {

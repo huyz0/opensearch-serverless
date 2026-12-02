@@ -143,6 +143,32 @@ fn the_builder_refuses_as_lucene_does() {
         i,
         "big and little not same field",
     );
+    failure(
+        &format!(r#"{{"span_within":{{"big":{a},"little":{other}}}}}"#),
+        i,
+        "big and little not same field",
+    );
+    failure(
+        &format!(r#"{{"span_not":{{"include":{a},"exclude":{other}}}}}"#),
+        i,
+        "Clauses must have same field.",
+    );
+    // A leading gap sets the near query's field.
+    let gap_first = |in_order: bool| {
+        format!(
+            r#"{{"span_near":{{"clauses":[{{"span_gap":{{"t":1}}}},{other}],"in_order":{in_order}}}}}"#
+        )
+    };
+    failure(
+        &gap_first(true),
+        i,
+        "Cannot add clause u:b to SpanNearQuery for field t",
+    );
+    failure(
+        &gap_first(false),
+        i,
+        "Gaps can only be added to ordered near queries",
+    );
     // Refused as not supported, which this node reports as illegal.
     let u = i;
     failure(

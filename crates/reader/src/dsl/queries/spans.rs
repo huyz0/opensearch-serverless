@@ -168,7 +168,7 @@ fn common(p: &Parser<'_>, query: &str, current: &str, boost: &mut f32) -> Result
 
 /// The clauses of a `span_near` or `span_or`, from the array's start.
 fn clauses(p: &mut Parser<'_>, query: &str, field: &str) -> Result<Vec<Span>, DslError> {
-    // ALLOC: error path; one message.
+    // ALLOC: one message a span_near or span_or, used if a clause is not a span.
     let not_span = format!("{query} [clauses] must be of type span query");
     // ALLOC: one entry a clause, bounded by the body's recording.
     let mut out = Vec::new();
@@ -239,7 +239,7 @@ fn or(p: &mut Parser<'_>) -> Result<(Span, f32), DslError> {
 
 /// One named span clause of an object query.
 fn object_clause(p: &mut Parser<'_>, query: &str, field: &str) -> Result<Box<Span>, DslError> {
-    // ALLOC: error path; one message.
+    // ALLOC: one message a named clause, used if it is not a span.
     let not_span = format!("{query} [{field}] must be of type span query");
     // ALLOC: one box a clause, bounded by the body's recording.
     Ok(Box::new(clause(p, query, field, &not_span)?))
@@ -433,7 +433,9 @@ fn gap(p: &mut Parser<'_>) -> Result<Span, DslError> {
                 field = Some(current);
             }
             k if k.is_value() => width = int_value(p)?,
-            _ => p.skip_children(),
+            // Java's loop walks into a container: `[3]` is width 3, and a
+            // field inside an object is a second field.
+            _ => {}
         }
     }
     let Some(field) = field.filter(|f| !f.is_empty()) else {

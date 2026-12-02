@@ -114,6 +114,16 @@ fn every_span_query_is_read_with_opensearch_s_defaults() {
         );
     }
     assert_eq!(span(r#"{"span_gap":{"f":4}}"#).0, Span::Gap("f".into(), 4));
+    // Java's loop reads a width inside an array.
+    assert_eq!(
+        span(r#"{"span_gap":{"f":[3]}}"#).0,
+        Span::Gap("f".into(), 3)
+    );
+    // An end of 0 is allowed.
+    assert_eq!(
+        span(r#"{"span_first":{"match":{"span_term":{"f":"a"}},"end":0}}"#).0,
+        Span::First(Box::new(t("f", "a")), 0)
+    );
 }
 
 #[test]
@@ -236,6 +246,39 @@ fn each_parser_refuses_with_its_builder_s_messages() {
         p,
         "[span_gap] query doesn't support multiple fields, found [f] and [g]",
     );
+    refused(
+        r#"{"span_gap":{"f":{"x":1}}}"#,
+        p,
+        "[span_gap] query doesn't support multiple fields, found [f] and [x]",
+    );
+    refused(
+        r#"{"span_gap":{"":1}}"#,
+        i,
+        "[span_gap] field name is null or empty",
+    );
+    refused(
+        r#"{"span_term":{"":"a"}}"#,
+        i,
+        "field name is null or empty",
+    );
+    refused(
+        r#"{"span_field_masking":{"query":{"span_term":{"f":"a"}},"field":""}}"#,
+        i,
+        "field name is null or empty",
+    );
+    for q in [
+        "span_or",
+        "span_first",
+        "span_containing",
+        "span_within",
+        "span_field_masking",
+    ] {
+        refused(
+            &format!(r#"{{"{q}":{{"x":{{}}}}}}"#),
+            p,
+            &format!("[{q}] query does not support [x]"),
+        );
+    }
     // `_name` beside the field is a second field, as in Java.
     refused(
         r#"{"span_term":{"f":"a","_name":"n"}}"#,
