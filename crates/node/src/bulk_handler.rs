@@ -182,6 +182,24 @@ impl Handler for BulkHandler {
             // ALLOC: one entry an operation.
             .collect();
         let results = self.apply(&index, shard, &group);
+        // A shard this node handed back: the whole group is refused with the
+        // mark a sender reads as "not the owner", so it asks the new one.
+        if let Some(ItemResult::Failed { error, .. }) = results.first()
+            && error.kind() == crate::writer::NOT_OWNER
+            && results.iter().all(
+                |r| matches!(r, ItemResult::Failed { error, .. } if error.kind() == crate::writer::NOT_OWNER),
+            )
+        {
+            return Err(refuse(
+                // ALLOC: error path; one message.
+                &format!(
+                    "{} {}",
+                    error.reason(),
+                    crate::cluster_owner::NOT_OWNER_MARK
+                ),
+                "SERVICE_UNAVAILABLE",
+            ));
+        }
         let refreshed = bulk.refresh && self.role.refresh(&index, shard).is_ok();
         let response = BulkResponse {
             owner_node_id: self.node_id.clone(),

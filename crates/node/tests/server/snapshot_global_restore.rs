@@ -209,7 +209,7 @@ fn a_snapshot_without_state_answers_zero_and_no_indices_applies_only_the_state()
     docs(&r, DocKind::StoredScript)
         .delete("s", &mut vec![0u8; 1 << 19])
         .unwrap();
-    let only = restore(&r, r#"{"indices":[],"include_global_state":true}"#);
+    let only = restore(&r, r#"{"indices":"-*","include_global_state":true}"#);
     assert_eq!(only.status, 200, "{}", only.text());
     assert!(only.text().contains(r#""indices":[]"#), "{}", only.text());
     assert!(
@@ -363,7 +363,7 @@ fn a_restore_of_the_state_costs_what_the_budget_holds() {
     );
     assert_eq!(plain.status, 200, "{}", plain.text());
     let before = requests(&r);
-    let none = restore(&r, r#"{"indices":[],"include_global_state":true}"#);
+    let none = restore(&r, r#"{"indices":"-*","include_global_state":true}"#);
     assert_eq!(none.status, 200, "{}", none.text());
     budget::check(
         "snapshot.restore_global_state_empty.requests",
@@ -375,7 +375,7 @@ fn a_restore_of_the_state_costs_what_the_budget_holds() {
     state(&r);
     take_g(&r);
     let before = requests(&r);
-    let one = restore(&r, r#"{"indices":[],"include_global_state":true}"#);
+    let one = restore(&r, r#"{"indices":"-*","include_global_state":true}"#);
     assert_eq!(one.status, 200, "{}", one.text());
     budget::check(
         "snapshot.restore_global_state_one_doc.requests",
@@ -398,7 +398,7 @@ fn a_failing_settings_merge_is_named_and_leaves_the_settings() {
         .update(&[("cluster.a", Some("2"))], &mut vec![0u8; 1 << 20])
         .unwrap();
     r.store.fail_next(oss_blob::S3Op::Put, 32);
-    let reply = restore(&r, r#"{"indices":[],"include_global_state":true}"#);
+    let reply = restore(&r, r#"{"indices":"-*","include_global_state":true}"#);
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert!(
         reply.text().contains(r#""global_state_restored":0"#),

@@ -187,6 +187,7 @@ pub(super) fn apply_janitor_and_hibernation(
     node.max_shards = config.max_shards;
     node.evict_after_millis = config.evict_after_millis;
     node.hand_off = config.hand_off;
+    node.hand_back = config.hand_back;
     node.commit_checkpoint_millis = config.commit_checkpoint_millis;
     node.commit_logged = config.commit_logged;
     node.node_packs = config.node_packs;
@@ -324,14 +325,16 @@ impl FleetTick {
         }
     }
 
-    /// After a refresh: hands idle shards to a member with room, when set.
+    /// After a refresh: hands idle shards to a member with room, and busy
+    /// shards to the node placement names once it has been a member for a
+    /// lease lifetime, each when set.
     pub(super) fn refreshed(&self, membership: &Membership) {
-        self.role.hand_off(
-            &membership.current(),
-            self.clock.now_millis(),
-            self.ttl_millis,
-            &self.node_id,
-        );
+        let members = membership.current();
+        let now = self.clock.now_millis();
+        self.role
+            .hand_off(&members, now, self.ttl_millis, &self.node_id);
+        self.role
+            .hand_back(&members, now, self.ttl_millis, &self.node_id);
     }
 }
 

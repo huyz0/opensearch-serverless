@@ -217,3 +217,41 @@ fn a_cron_monitor_runs_once_at_each_match_across_nodes_and_never_backfills() {
     assert_eq!(searches.load(Ordering::SeqCst), 3);
     oss_reader::painless_switch::set_native_compile(false);
 }
+
+/// docs/specs/job-framework AC-2, AC-5: a slot is listed once while it waits,
+/// a refused one is listed again, and nothing is claimed until it runs.
+#[test]
+fn a_listed_slot_is_not_listed_again_and_claims_only_when_it_runs() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    let r = rig();
+    let (status, made) = call(&r, "POST", BASE, Some(&monitor("listed", true)));
+    assert_eq!(status, 201, "{made}");
+    let searches = Arc::new(AtomicUsize::new(0));
+    let n = node(&r, "a", &searches);
+    let live = ["a"];
+    let now = PERIOD + Timing::DEFAULT.max_skew_ms + Timing::DEFAULT.visibility_lag_ms;
+    let (_, first) = n.collect(now, &live).expect("collect");
+    assert_eq!(first.len(), 1, "one monitor is due");
+    let puts = r.store.meter().count(S3Op::Put);
+    let (_, again) = n.collect(now + 1_000, &live).expect("collect");
+    assert!(again.is_empty(), "a waiting slot is not listed twice");
+    assert_eq!(
+        r.store.meter().count(S3Op::Put),
+        puts,
+        "listing makes no claim"
+    );
+    // A refused item is released and listed again.
+    n.release(&first[0]);
+    let (_, relisted) = n.collect(now + 2_000, &live).expect("collect");
+    assert_eq!(relisted.len(), 1);
+    // Running it claims and searches once; a later pass lists nothing.
+    let mut report = oss_node::alerting_run::TickReport::default();
+    n.execute(&relisted[0], now + 2_000, &mut report);
+    assert_eq!(report.ran.len(), 1, "{report:?}");
+    assert_eq!(searches.load(Ordering::SeqCst), 1);
+    assert!(
+        n.collect(now + 3_000, &live).expect("collect").1.is_empty(),
+        "the slot is claimed and run"
+    );
+}
