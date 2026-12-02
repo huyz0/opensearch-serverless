@@ -3,6 +3,19 @@
 # Mutants listed here are equivalent: no test can tell them apart from the
 # original, so they would only ever be reported as missed. Each names why.
 exclude_re = [
+    # Base64 and a packed ABI version join values over disjoint bits, where
+    # `|` and `^` give the same number.
+    "crates/node/src/knn_model_doc.rs:.*replace \\| with \\^ in base64",
+    "crates/ext/src/version.rs:.*replace \\| with \\^ in pack_abi",
+    # An address shifted to its first 16 bits always fits a usize, so the
+    # fallback bucket is never taken and how it is computed cannot show.
+    "crates/node/src/ip2geo/mod.rs:.*replace - with / in Family::bucket",
+    # Reserving zero more bytes changes nothing: the guard only skips a call
+    # that would do nothing.
+    "crates/node/src/search_body.rs:.*replace > with >= in record_body",
+    # The glob's backtrack retries from the star one step later or twice
+    # over: the same matches, only more work.
+    "crates/node/src/search_scope.rs:.*replace \\+ with \\* in glob",
     # At `pos == head.len()` the header loop reads an empty line and breaks,
     # which is what leaving the loop does.
     "crates/rest/src/head.rs:.*replace < with <= in Head::parse",
