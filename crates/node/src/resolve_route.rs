@@ -9,7 +9,7 @@
 //! and `timestamp_field`), every list sorted by name. A name is read as
 //! `_cat/indices` reads it: a name, a comma list, or a pattern with one
 //! trailing `*` (`*` and `_all` are the empty prefix), matched by one
-//! capped listing of the names and refused past 1,000 matches a request.
+//! capped listing of the names and refused past 100 matches a request.
 //! Any other wildcard, an exclusion and a remote cluster's name are
 //! refused before any request. Dashboards calls this as a user types an
 //! index pattern, so a pattern costs a listing only while someone types.
@@ -24,8 +24,11 @@ use serde_json::{Value, json};
 
 use crate::route_util::refuse;
 
-/// The most names a pattern may match, as `_cat/indices` allows.
-const PATTERN_CAP: usize = 1_000;
+/// The most names the patterns of one request may match. Each match is a
+/// descriptor GET, and Dashboards sends a pattern on every keystroke, so the
+/// cap is a tenth of `_cat/indices`'s: a short prefix over a large tenant is
+/// refused and the next keystroke narrows it.
+const PATTERN_CAP: usize = 100;
 
 /// The most names one request may list.
 const NAMES_CAP: usize = 100;

@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use cluster_support::{BUF, Rig, get, index, rig, sent};
 use oss_blob::S3Op;
 use oss_format::{AliasRecord, IndexRecord};
+use oss_testkit::budget;
 use serde_json::{Value, json};
 
 fn hinted(r: &Rig, name: &str, aliased_by: &[&str]) {
@@ -208,24 +209,24 @@ fn a_missing_name_is_skipped_and_a_form_not_served_is_refused() {
 #[test]
 fn the_match_cap_holds_for_the_request_not_each_pattern() {
     let r = rig();
-    for i in 0..600 {
-        index(&r, &format!("a{i:03}"), 1);
-        index(&r, &format!("b{i:03}"), 1);
+    for i in 0..60 {
+        index(&r, &format!("a{i:02}"), 1);
+        index(&r, &format!("b{i:02}"), 1);
     }
     let one = get(&r, "/_resolve/index/a*");
     assert_eq!(one.status, 200, "{}", one.text());
     let (two, asked) = sent(&r, || get(&r, "/_resolve/index/a*,b*"));
     assert_eq!(two.status, 400, "{}", two.text());
     assert!(two.text().contains("too_many_indices"), "{}", two.text());
-    // Refused at the second listing, which reads at most the 400 names
-    // left under the cap and one more to tell live names from deleted ones,
-    // before any name is resolved.
+    // Refused at the second listing, which reads at most the 40 names left
+    // under the cap and one more to tell live names from deleted ones, before
+    // any name is resolved.
     let gets: u64 = asked
         .iter()
         .filter(|(op, _)| *op == S3Op::Get)
         .map(|(_, n)| n)
         .sum();
-    assert!(gets <= 401, "{asked:?}");
+    assert!(gets <= 41, "{asked:?}");
 }
 
 #[test]
@@ -244,6 +245,12 @@ fn a_name_costs_one_read_and_each_alias_it_names_one_more() {
     let (_, both) = sent(&r, || get(&r, "/_resolve/index/logs-a,logs-b,logs"));
     assert_eq!(both, [(S3Op::Get, 2 + 2)], "two indices, two aliases");
     // A pattern adds one LIST to what its names cost.
-    let (_, pattern) = sent(&r, || get(&r, "/_resolve/index/oth*"));
-    assert_eq!(pattern, [(S3Op::Get, 1), (S3Op::List, 1)], "{pattern:?}");
+    let (_, pattern) = sent(&r, || get(&r, "/_resolve/index/logs*"));
+    // The alias, the two indices, and the stale hint of one of them.
+    assert_eq!(pattern, [(S3Op::Get, 4), (S3Op::List, 1)], "{pattern:?}");
+    budget::check(
+        "resolve.pattern.requests",
+        pattern.iter().map(|(_, n)| n).sum(),
+        "a pattern over an alias, its two indices and a stale hint",
+    );
 }
