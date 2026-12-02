@@ -15,6 +15,7 @@ mod names;
 mod routes;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use oss_rest::RestError;
 use serde_json::Value;
@@ -122,6 +123,9 @@ pub struct SqlService {
     guard: Arc<dyn SqlGuard>,
     limits: SqlLimits,
     lister: Option<Arc<dyn NameLister>>,
+    /// The SQL and PPL switches a running node follows, read in place of the
+    /// limits' when set.
+    live: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>,
 }
 
 impl SqlService {
@@ -133,6 +137,7 @@ impl SqlService {
             guard,
             limits,
             lister: None,
+            live: None,
         }
     }
 
@@ -141,5 +146,21 @@ impl SqlService {
     pub fn with_lister(mut self, lister: Arc<dyn NameLister>) -> Self {
         self.lister = Some(lister);
         self
+    }
+
+    /// The service answering while `sql` (or, for PPL, `ppl`) reads true.
+    #[must_use]
+    pub fn with_live(mut self, sql: Arc<AtomicBool>, ppl: Arc<AtomicBool>) -> Self {
+        self.live = Some((sql, ppl));
+        self
+    }
+
+    /// Whether the SQL endpoint, or with `ppl` the PPL one, answers now.
+    fn enabled(&self, ppl: bool) -> bool {
+        match (&self.live, ppl) {
+            (Some((_, flag)), true) | (Some((flag, _)), false) => flag.load(Ordering::Relaxed),
+            (None, true) => self.limits.ppl_enabled,
+            (None, false) => self.limits.enabled,
+        }
     }
 }

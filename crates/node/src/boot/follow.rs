@@ -1,5 +1,5 @@
-//! A node with the tail overlay on follows the cluster register's refresh
-//! visibility while it runs.
+//! A node follows the cluster register while it runs: the plugin switches,
+//! and with the tail overlay on, refresh visibility.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,6 +9,7 @@ use oss_types::settings::Live;
 
 use super::renew::Renewal;
 use super::{BootError, NodeConfig, tail::visibility as node_mode};
+use crate::assemble::{Assembled, Config};
 use crate::cluster_live::{ClusterFeed, visibility};
 use crate::meta_hint::Generation;
 use crate::tail_node::VisibilityHandle;
@@ -16,7 +17,7 @@ use crate::writer::RefreshVisibility;
 
 /// The thread that reads the cluster register, and what it changes.
 pub(super) struct Following {
-    handle: VisibilityHandle,
+    handle: Option<VisibilityHandle>,
     live: Arc<Live>,
     reread: Arc<dyn Fn() + Send + Sync>,
     /// The generation of the register this node has put in force.
@@ -41,24 +42,23 @@ impl Following {
         Arc::clone(&self.live)
     }
 
-    /// The mode the writer is in.
-    pub(super) fn mode(&self) -> RefreshVisibility {
-        self.handle.writer_mode()
+    /// The mode the writer is in, when the overlay is on.
+    pub(super) fn mode(&self) -> Option<RefreshVisibility> {
+        self.handle.as_ref().map(VisibilityHandle::writer_mode)
     }
 }
 
 /// Reads the register once now, so the node starts in the mode the cluster
-/// names, and then every `OSS_CLUSTER_SETTINGS_POLL_MS`. `None`, and no
-/// request, when the overlay is off (`handle` is `None`): nothing the node
-/// runs then reads a dynamic setting.
+/// names, and then every `OSS_CLUSTER_SETTINGS_POLL_MS`: one GET a poll, and
+/// one a peer's change hint. Each read that finds a newer register sets the
+/// node's plugin switches, and the overlay's mode when the overlay is on.
 pub(super) fn start(
-    handle: Option<VisibilityHandle>,
+    assembled: &Assembled,
+    node: &Config,
     store: Arc<dyn BlobStore>,
     config: &NodeConfig,
-) -> Result<Option<Following>, BootError> {
-    let Some(handle) = handle else {
-        return Ok(None);
-    };
+) -> Result<Following, BootError> {
+    let (handle, gates) = (assembled.tail_visibility(), node.live.clone());
     let feed = ClusterFeed::new(store, &config.base, Arc::new(Live::new()))
         .map_err(|e| BootError::Cluster(e.to_string()))?;
     let live = Arc::clone(feed.live());
@@ -69,7 +69,11 @@ pub(super) fn start(
         let handle = handle.clone();
         Arc::new(move || {
             if let Ok(true) = feed.read() {
-                handle.set(visibility(&*feed.live().current(), node));
+                let held = feed.live().current();
+                gates.apply(&*held);
+                if let Some(handle) = &handle {
+                    handle.set(visibility(&*held, node));
+                }
             }
         })
     };
@@ -83,11 +87,11 @@ pub(super) fn start(
         },
     )
     .map_err(|e| BootError::Cluster(format!("cluster settings thread: {e}")))?;
-    Ok(Some(Following {
+    Ok(Following {
         handle,
         live,
         reread: tick,
         generation,
         _thread: thread,
-    }))
+    })
 }

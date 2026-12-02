@@ -392,7 +392,7 @@ pub fn routes(router: Router, service: &Arc<MlService>) -> Result<Router, RouteE
     Ok(router)
 }
 
-/// Mounts the registry routes when the node's ML switch is on.
+/// Mounts the registry routes, served while the node's ML switch is on.
 pub(crate) fn mount(
     router: Router,
     store: &Arc<dyn oss_blob::BlobStore>,
@@ -401,9 +401,6 @@ pub(crate) fn mount(
     search: Arc<dyn crate::ad_route::WindowSearch>,
     memory: (Arc<crate::bulk_route::BulkService>, Indices),
 ) -> Result<Router, crate::assemble::AssembleError> {
-    if !config.ml {
-        return Ok(router);
-    }
     // Operator setting, never a cluster setting: the endpoints connectors may call.
     let pattern = std::env::var("OSS_ML_TRUSTED_ENDPOINTS").unwrap_or_default();
     let trusted = oss_ml::connector::Trusted::parse(&pattern)
@@ -419,7 +416,10 @@ pub(crate) fn mount(
         .with_memory(Arc::new(memory_store(memory, &search)))
         .with_search(search)
         .with_agent_limits(super::AgentLimits::from_env());
-    routes(router, &Arc::new(ml)).map_err(crate::assemble::AssembleError::Route)
+    let router = router.gated(Some(Arc::clone(&config.live.ml)));
+    routes(router, &Arc::new(ml))
+        .map(|router| router.gated(None))
+        .map_err(crate::assemble::AssembleError::Route)
 }
 
 /// The node's local-model budget: the ONNX runtime from `OSS_ML_ONNX_RUNTIME_PATH`, and

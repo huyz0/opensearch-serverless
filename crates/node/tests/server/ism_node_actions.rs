@@ -94,13 +94,9 @@ fn a_snapshot_action_reaches_the_take_route_and_returns_its_refusal() {
 
 #[test]
 fn with_ism_off_its_paths_answer_no_handler_found() {
-    let (node, _store, budget) = assembled_with(
-        &Config {
-            ism: false,
-            ..config()
-        },
-        256 << 20,
-    );
+    let off = config();
+    oss_node::plugin_gates::PluginGates::set(&off.live.ism, false);
+    let (node, _store, budget) = assembled_with(&off, 256 << 20);
     let running = node
         .start(
             TcpListener::bind("127.0.0.1:0").expect("binds"),

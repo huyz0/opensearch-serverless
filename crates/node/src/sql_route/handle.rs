@@ -130,11 +130,7 @@ impl SqlService {
         explain: bool,
         ppl: bool,
     ) -> Result<(), RestError> {
-        if !(if ppl {
-            self.limits.ppl_enabled
-        } else {
-            self.limits.enabled
-        }) {
+        if !self.enabled(ppl) {
             return Self::disabled(resp, ppl);
         }
         let bytes = self.read(req)?;

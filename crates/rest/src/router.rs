@@ -21,6 +21,7 @@
 //! nothing.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::admission::SearchAdmission;
 use crate::authorizer::Authorizer;
@@ -73,9 +74,15 @@ pub(crate) struct Route {
     handler: Arc<dyn Handler>,
     /// A prefix route: any method, any path under its segments, any parameter.
     prefix: bool,
+    /// While this reads false the route is absent, as if never registered.
+    gate: Option<Arc<AtomicBool>>,
 }
 
 impl Route {
+    fn live(&self) -> bool {
+        self.gate.as_ref().is_none_or(|g| g.load(Ordering::Relaxed))
+    }
+
     /// The query parameters the route takes, and its path parameters; a
     /// prefix route takes every one, its handler being the judge.
     pub(crate) fn accepts(&self, name: &str) -> bool {
@@ -141,6 +148,7 @@ pub struct Router {
     admission: Option<Arc<dyn SearchAdmission>>,
     cost: Option<Arc<dyn crate::cost::CostScope>>,
     trusted: Option<crate::trusted::TrustedSecret>,
+    gate: Option<Arc<AtomicBool>>,
 }
 
 /// Where a path and method lead.
@@ -161,6 +169,13 @@ impl Router {
     /// An empty table.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Gates the routes registered next on `gate` (`None` ends it): absent while false.
+    #[must_use]
+    pub fn gated(mut self, gate: Option<Arc<AtomicBool>>) -> Self {
+        self.gate = gate;
+        self
     }
 
     /// Puts `guard` in front of every request this router serves.
@@ -221,17 +236,6 @@ impl Router {
     /// The authorizer, if one is set.
     pub(crate) fn authorizer(&self) -> Option<&dyn Authorizer> {
         self.authorizer.as_deref()
-    }
-
-    /// Every registered route: its method (none for a prefix route, which
-    /// takes any) and pattern.
-    pub fn routes(&self) -> Vec<(Option<Method>, &'static str)> {
-        self.routes
-            .iter()
-            .map(|r| (Some(r.method), r.pattern))
-            // ALLOC: a test or startup listing, one entry a route.
-            .chain(self.prefixes.iter().map(|r| (None, r.pattern)))
-            .collect()
     }
 
     /// Whether a guard is set.
@@ -324,6 +328,7 @@ impl Router {
             // ALLOC: startup only; one handler per route.
             handler: Arc::new(handler),
             prefix: false,
+            gate: self.gate.clone(),
         });
         Ok(self)
     }
@@ -361,6 +366,7 @@ impl Router {
             // ALLOC: startup only; one handler per prefix.
             handler: Arc::new(handler),
             prefix: true,
+            gate: self.gate.clone(),
         });
         Ok(self)
     }
@@ -391,7 +397,7 @@ impl Router {
         bound.clear();
         if best.is_none()
             && method.is_some()
-            && let Some(route) = self.prefixes.iter().find(|r| under(r, path))
+            && let Some(route) = self.prefixes.iter().find(|r| r.live() && under(r, path))
         {
             return Resolved::Found(route);
         }
@@ -408,9 +414,7 @@ impl Router {
             None => Resolved::OtherMethods(methods),
         }
     }
-}
 
-impl Router {
     /// Visits every route matching `segs` below `at`, literals before the
     /// parameter, so the first one for `method` is the most explicit.
     fn walk<'r>(
@@ -426,6 +430,9 @@ impl Router {
         let Some((first, rest)) = segs.split_first() else {
             for &i in &node.ends {
                 let route = &self.routes[i];
+                if !route.live() {
+                    continue;
+                }
                 methods.insert(route.method);
                 if best.is_none() && Some(route.method) == method {
                     *best = Some(route);
@@ -452,30 +459,12 @@ fn under(route: &Route, path: &str) -> bool {
     })
 }
 
-/// The segments of `path` as ranges, split as Java's `String#split("/")`
-/// splits after `PathTrie` skips the leading empty one.
-pub(crate) fn split(path: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
-    let trimmed = path.trim_end_matches('/');
-    let (start, body) = match trimmed.strip_prefix('/') {
-        Some(rest) => (1usize, rest),
-        None => (0, trimmed),
-    };
-    let mut pos = start;
-    let mut done = body.is_empty();
-    std::iter::from_fn(move || {
-        if done {
-            return None;
-        }
-        let rest = &path[pos..start.saturating_add(body.len())];
-        let len = rest.find('/').unwrap_or_else(|| {
-            done = true;
-            rest.len()
-        });
-        let r = pos..pos.saturating_add(len);
-        pos = r.end.saturating_add(1);
-        Some(r)
-    })
-}
+#[path = "router_list.rs"]
+mod router_list;
+pub use router_list::GatedRoute;
+#[path = "router_split.rs"]
+mod router_split;
+pub(crate) use router_split::split;
 
 #[cfg(test)]
 #[path = "router_tests.rs"]

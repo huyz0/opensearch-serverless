@@ -131,6 +131,8 @@ pub fn spawn_joiner(
     id: &str,
     extra: &[(String, String)],
 ) -> Joiner {
+    // The joiner reads its lease lifetime from the register, not the environment.
+    cluster.put_setting("serverless.lease.ttl_millis", "3000");
     let (endpoint, bucket, region, access, secret) = cluster.store();
     let http: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().expect("addr");
     let transport = format!("127.0.0.1:{}", free_port());
@@ -154,7 +156,6 @@ pub fn spawn_joiner(
         .env("OSS_S3_SECRET_KEY", secret)
         .env("OSS_HTTP_ADDR", http.to_string())
         .env("OSS_TRANSPORT_ADDR", transport)
-        .env("OSS_LEASE_TTL_MS", "3000")
         .env("OSS_MEMORY_BYTES", "8589934592")
         .env("OSS_PAGE_CACHE_DIR", tier)
         .env("OSS_PAGE_CACHE_BYTES", "1073741824")

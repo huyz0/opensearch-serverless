@@ -217,15 +217,19 @@ fn a_send_past_the_pool_is_a_skipped_delivery_and_what_is_cached_is_charged() {
 
 // AC-8: the node hands the one sender to the plugins that call it.
 #[test]
-fn an_assembled_node_holds_the_sender_unless_notifications_are_off() {
+fn an_assembled_node_holds_the_sender_and_it_sends_nothing_while_notifications_are_off() {
     let config = crate::assemble::config();
     let (node, _, _) = crate::assemble::assembled_with(&config, 16 << 20);
     let notifier = node.notifier.expect("on by default");
     let d = notifier.send("nope", "x");
     assert_eq!((d.status_code, d.status_text.as_str()), (404, "not found"));
 
-    let mut off = crate::assemble::config();
-    off.notifications = false;
+    let off = crate::assemble::config();
+    oss_node::plugin_gates::PluginGates::set(&off.live.notifications, false);
     let (node, _, _) = crate::assemble::assembled_with(&off, 16 << 20);
-    assert!(node.notifier.is_none());
+    let d = node.notifier.expect("held, and gated").send("nope", "x");
+    assert_eq!(
+        (d.status_code, d.status_text.as_str()),
+        (403, "notifications are off")
+    );
 }

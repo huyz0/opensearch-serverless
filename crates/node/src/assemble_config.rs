@@ -34,32 +34,14 @@ pub struct Config {
     pub geo_max_buckets: usize,
     /// Whether search pipelines are served and a search may name one.
     pub search_pipelines: bool,
-    /// `serverless.ltr.enabled`: serve the learning to rank store and its routes.
-    pub ltr: bool,
-    /// `serverless.sql.enabled`: serve the SQL endpoint.
-    pub sql: bool,
-    /// `serverless.ppl.enabled`: serve the PPL endpoint.
-    pub ppl: bool,
+    /// The plugin switches a running node follows.
+    pub live: crate::plugin_gates::PluginGates,
     /// `serverless.sql.size_limit`: the most rows a statement returns.
     pub sql_size_limit: usize,
     /// `serverless.sql.max_request_bytes`: the largest request body.
     pub sql_max_request_bytes: usize,
     /// `serverless.sql.max_buckets`: the most groups a statement reads.
     pub sql_max_buckets: usize,
-    /// `serverless.ism.enabled`: serve the index state management policy routes.
-    pub ism: bool,
-    /// `serverless.async_search.enabled`: serve the asynchronous search routes.
-    pub async_search: bool,
-    /// `serverless.ml.enabled`: serve the ML Commons model group routes.
-    pub ml: bool,
-    /// `serverless.notifications.enabled`: serve the notifications config routes.
-    pub notifications: bool,
-    /// `serverless.ad.enabled`: serve the anomaly detection detector routes.
-    pub ad: bool,
-    /// `serverless.observability.enabled`: serve the observability object routes.
-    pub observability: bool,
-    /// `serverless.reports.enabled`: serve the report definition routes.
-    pub reports: bool,
     /// `OSS_PLUGINS`: the plugin policy text; empty names no plugin.
     pub plugin_policy: String,
     /// `serverless.plugins.grpc.enabled`: load the gRPC plugins the policy names.
@@ -92,10 +74,6 @@ pub struct Config {
     pub security_refresh_millis: u64,
     /// The bcrypt cost an internal user's password is hashed at.
     pub security_bcrypt_cost: u32,
-    /// `serverless.knn.enabled`: whether a create accepts `knn_vector`.
-    pub knn: bool,
-    /// `serverless.nested.enabled`: whether a create accepts `nested` objects.
-    pub nested: bool,
     /// `serverless.geospatial.index_fields`: whether a create accepts `geo_point` fields.
     pub geo: bool,
     /// Whether the read-only snapshot routes are served: `serverless.snapshots.enabled`.
@@ -215,19 +193,15 @@ impl Config {
             ingest_pipelines: false,
             geo_max_buckets: 64,
             search_pipelines: false,
-            ltr: false,
-            sql: false,
-            ppl: false,
+            live: {
+                let live = crate::plugin_gates::PluginGates::default();
+                crate::plugin_gates::PluginGates::set(&live.async_search, true);
+                crate::plugin_gates::PluginGates::set(&live.notifications, true);
+                live
+            },
             sql_size_limit: 200,
             sql_max_request_bytes: 1 << 20,
             sql_max_buckets: 10_000,
-            ism: false,
-            async_search: true,
-            ml: false,
-            notifications: true,
-            ad: false,
-            observability: false,
-            reports: false,
             plugin_policy: String::new(),
             plugins_grpc: true,
             plugins_native: true,
@@ -244,8 +218,6 @@ impl Config {
             security_audit: crate::security_setting::AuditSettings::default(),
             security_refresh_millis: 10_000,
             security_bcrypt_cost: crate::security_route::DEFAULT_COST,
-            knn: false,
-            nested: false,
             geo: false,
             snapshots: false,
             snapshots_take: false,

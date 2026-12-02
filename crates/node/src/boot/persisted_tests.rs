@@ -1,0 +1,190 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use oss_blob::{BlobStore, FsStore};
+use oss_meta::ClusterConfig;
+use oss_types::settings::Source;
+
+use super::{moved, node_config, over, warnings};
+use crate::boot::config::NodeConfig;
+
+struct Held(BTreeMap<&'static str, &'static str>);
+
+impl Source for Held {
+    fn value(&self, key: &str) -> Option<&str> {
+        self.0.get(key).copied()
+    }
+}
+
+fn held(pairs: &[(&'static str, &'static str)]) -> Held {
+    Held(pairs.iter().copied().collect())
+}
+
+fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+    move |key| {
+        [
+            ("OSS_NODE_ID", "n1"),
+            ("OSS_STORE", "fs"),
+            ("OSS_FS_ROOT", "/data"),
+        ]
+        .iter()
+        .chain(pairs)
+        .rev()
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| (*v).to_owned())
+    }
+}
+
+#[test]
+fn a_moved_variable_in_the_environment_is_ignored_and_named() {
+    let pairs = [("OSS_SQL", "false")];
+    let none = held(&[]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
+    assert!(c.sql, "the default, not the environment's false");
+    let warned = warnings(&env(&pairs), &none);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].contains("OSS_SQL"), "{}", warned[0]);
+    assert!(
+        warned[0].contains("serverless.sql.enabled"),
+        "{}",
+        warned[0]
+    );
+}
+
+#[test]
+fn the_register_sets_a_moved_knob_whatever_the_environment_says() {
+    let pairs = [("OSS_SQL", "true")];
+    let held = held(&[
+        ("serverless.sql.enabled", "false"),
+        ("serverless.ism.enabled", "false"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held)).expect("valid");
+    assert!(!c.sql);
+    assert!(!c.plugins.ism);
+    assert!(c.plugins.ad, "an unset key takes its default");
+}
+
+#[test]
+fn a_value_the_setting_refuses_takes_the_default_and_is_named() {
+    let held = held(&[("serverless.ml.enabled", "maybe")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &held)).expect("valid");
+    assert!(c.plugins.ml);
+    let warned = warnings(&env(&[]), &held);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].contains("serverless.ml.enabled"), "{}", warned[0]);
+}
+
+#[test]
+fn what_did_not_move_is_still_read_from_the_environment() {
+    let pairs = [("OSS_NODE_ID", "n7"), ("OSS_SCHEDULER_REFRESH_MS", "2000")];
+    let c = NodeConfig::from_lookup(over(env(&pairs), &held(&[]))).expect("valid");
+    assert_eq!(c.node_id, "n7");
+    assert_eq!(c.plugins.scheduler_refresh_millis, 2_000);
+}
+
+#[test]
+fn each_moved_knob_is_registered_and_its_default_is_the_environments() {
+    let registry = crate::settings::registry().expect("registry");
+    for (var, setting) in moved() {
+        assert!(
+            registry.get(setting.key).is_some(),
+            "{var}: {} unregistered",
+            setting.key
+        );
+    }
+    let from_env = NodeConfig::from_lookup(env(&[])).expect("valid");
+    let from_defaults = NodeConfig::from_lookup(over(env(&[]), &held(&[]))).expect("valid");
+    assert_eq!(
+        from_env, from_defaults,
+        "a moved knob's default changed when it moved"
+    );
+}
+
+fn root(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("oss-persisted-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    dir
+}
+
+#[test]
+fn a_node_reads_the_register_once_at_start() {
+    let dir = root("read");
+    let store: Arc<dyn BlobStore> = Arc::new(FsStore::new(&dir).expect("store"));
+    let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    ClusterConfig::new(store, "")
+        .expect("config")
+        .update(&[("serverless.reports.enabled", Some("false"))], &mut buf)
+        .expect("update");
+    let path = dir.to_string_lossy().into_owned();
+    let pairs = [("OSS_FS_ROOT", path.as_str()), ("OSS_REPORTS", "true")];
+    let (c, warned) = node_config(env(&pairs)).expect("config");
+    assert!(!c.plugins.reports);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_node_with_no_register_takes_the_defaults() {
+    let dir = root("absent");
+    let path = dir.to_string_lossy().into_owned();
+    let (c, warned) = node_config(env(&[("OSS_FS_ROOT", path.as_str())])).expect("config");
+    assert!(c.plugins.reports);
+    assert!(warned.is_empty(), "{warned:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_register_that_cannot_be_read_stops_the_start() {
+    let dir = root("bad");
+    let store = FsStore::new(&dir).expect("store");
+    store
+        .create_register(
+            &oss_format::cluster_config_key("").expect("key"),
+            b"{not json",
+        )
+        .expect("create");
+    let path = dir.to_string_lossy().into_owned();
+    let why = node_config(env(&[("OSS_FS_ROOT", path.as_str())])).expect_err("refused");
+    assert!(why.starts_with("cluster settings:"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_environments_refusal_stops_the_start() {
+    let why = node_config(env(&[("OSS_BASE", "prod")])).expect_err("refused");
+    assert!(why.contains("OSS_BASE"), "{why}");
+}
+
+#[test]
+fn the_lease_lifetime_is_read_from_the_register_at_start() {
+    let pairs = [("OSS_LEASE_TTL_MS", "30000")];
+    let none = held(&[]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
+    assert_eq!(
+        c.lease_ttl_millis, 60_000,
+        "the default, not the environment's"
+    );
+    let set = held(&[("serverless.lease.ttl_millis", "45000")]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &set)).expect("valid");
+    assert_eq!(c.lease_ttl_millis, 45_000);
+    assert_eq!(c.renew_every(), std::time::Duration::from_secs(15));
+}
+
+#[test]
+fn a_lease_lifetime_under_three_seconds_is_refused_from_the_register() {
+    let at = held(&[("serverless.lease.ttl_millis", "3000")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &at)).expect("valid");
+    assert_eq!(c.lease_ttl_millis, 3_000, "the floor is taken");
+    let under = held(&[("serverless.lease.ttl_millis", "2999")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &under)).expect("valid");
+    assert_eq!(c.lease_ttl_millis, 60_000, "below it, the default");
+    let named = warnings(&env(&[]), &under);
+    assert!(
+        named
+            .iter()
+            .any(|w| w.contains("serverless.lease.ttl_millis")),
+        "{named:?}"
+    );
+}

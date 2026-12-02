@@ -53,6 +53,7 @@ pub(crate) fn register(
     let settings = ClusterService::new(Arc::clone(store), &config.base, config.publish_tick_millis)
         .map_err(store_error)?
         .with_remotes(crate::remote_roots::RemoteRoots::of(config))
+        .with_gates(config.live.clone())
         .with_registry(
             crate::settings::registry().map_err(|e| AssembleError::Settings(e.to_string()))?,
         );
@@ -123,7 +124,7 @@ pub(crate) fn register(
             .with_source(Arc::clone(source));
     let router =
         crate::script_route::routes(router, &Arc::new(scripts)).map_err(AssembleError::Route)?;
-    let router = if config.ltr {
+    let router = {
         let models = Arc::new(crate::ltr_route::StoreModels::new(
             store,
             &config.base,
@@ -135,22 +136,24 @@ pub(crate) fn register(
             },
             budget.clone(),
         ));
-        oss_reader::ltr::models::install(models.clone());
+        oss_reader::ltr::models::install_gated(models.clone(), Arc::clone(&config.live.ltr));
         let ltr = crate::ltr_route::LtrService::new(store, &config.base, config.pit_buffer_bytes)
             .with_cache(models, &config.node_id);
-        crate::ltr_route::routes(router, &Arc::new(ltr)).map_err(AssembleError::Route)?
-    } else {
-        router
+        let router = router.gated(Some(Arc::clone(&config.live.ltr)));
+        crate::ltr_route::routes(router, &Arc::new(ltr))
+            .map_err(AssembleError::Route)?
+            .gated(None)
     };
     let router = crate::knn_train_route::mount(router, store, config, knn_models)?;
-    let router = if config.ism {
+    let router = {
         let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
             .map_err(store_error)?;
         let ism = crate::ism_route::IsmService::new(store, &config.base, config.pit_buffer_bytes)
             .with_descriptors(descriptors);
-        crate::ism_route::routes(router, &Arc::new(ism)).map_err(AssembleError::Route)?
-    } else {
-        router
+        let router = router.gated(Some(Arc::clone(&config.live.ism)));
+        crate::ism_route::routes(router, &Arc::new(ism))
+            .map_err(AssembleError::Route)?
+            .gated(None)
     };
     let router = crate::observability_route::mount(router, store, config)?;
     let router = crate::reports_route::mount(router, store, config)?;
@@ -350,7 +353,7 @@ pub(crate) fn system_indices(
     ))
 }
 
-/// Registers the anomaly detection routes when the setting is on, their
+/// Registers the anomaly detection routes, served while the setting is on, their
 /// previews reading through `search`.
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub(crate) fn ad_routes<S: BlobStore + 'static>(
@@ -359,12 +362,12 @@ pub(crate) fn ad_routes<S: BlobStore + 'static>(
     store: &Arc<dyn BlobStore>,
     search: &Arc<crate::search::SearchService<S>>,
 ) -> Result<Router, AssembleError> {
-    if !config.ad {
-        return Ok(router);
-    }
     let ad = crate::ad_route::AdService::new(store, &config.base, config.pit_buffer_bytes)
         .with_search(Arc::clone(search) as _);
-    crate::ad_route::routes(router, &Arc::new(ad)).map_err(AssembleError::Route)
+    let router = router.gated(Some(Arc::clone(&config.live.ad)));
+    crate::ad_route::routes(router, &Arc::new(ad))
+        .map(|router| router.gated(None))
+        .map_err(AssembleError::Route)
 }
 
 #[cfg(test)]

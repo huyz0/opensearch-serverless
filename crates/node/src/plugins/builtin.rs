@@ -96,7 +96,7 @@ pub fn present<'a>(patterns: impl IntoIterator<Item = &'a str>) -> Vec<(&'static
         .iter()
         .zip(counts)
         .filter(|(_, n)| *n > 0)
-        .collect() // ALLOC: start-time, one entry per built-in plugin.
+        .collect() // ALLOC: one entry per built-in plugin, a status request.
 }
 
 #[cfg(test)]

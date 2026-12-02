@@ -11,10 +11,9 @@ const ADMIN: &str = "admin:Adm1n!Password";
 const USER: &str = "u:Zz9!longEnough";
 
 fn secured() -> Config {
-    Config {
+    let c = Config {
         index_templates: true,
         ingest_pipelines: true,
-        knn: true,
         snapshots: true,
         snapshots_take: true,
         security: true,
@@ -25,7 +24,9 @@ fn secured() -> Config {
         security_bcrypt_cost: 4,
         plugin_upstreams: vec!["http://127.0.0.1:1".into()],
         ..config()
-    }
+    };
+    oss_node::plugin_gates::PluginGates::set(&c.live.knn, true);
+    c
 }
 
 fn send(r: &Running, who: &str, method: &str, target: &str, body: Option<&str>) -> (u16, String) {
@@ -56,7 +57,8 @@ const LOGS_RW: &str = r#"{"cluster_permissions":["indices:data/write/bulk"],
 fn every_registered_route_has_an_action_row() {
     let config = secured();
     let (node, _, _) = assembled_with(&config, 256 << 20);
-    let routes = node.routes();
+    // The plugins this configuration serves; one switched off has no row to check.
+    let routes = node.router().live_routes();
     assert!(routes.len() > 100, "{}", routes.len());
     let missing: Vec<String> = routes
         .iter()
@@ -224,7 +226,7 @@ fn every_management_route_refuses_a_user_without_the_administrator_role() {
     make_user(&r, "u", "Zz9!longEnough");
     // Every method registered on a management pattern, not a list written here.
     let (node, _, _) = assembled_with(&secured(), 256 << 20);
-    let routes = node.routes();
+    let routes = node.router().routes();
     let mut sent = 0;
     for (method, pattern) in routes.iter().filter(|(_, p)| HANDLER.contains(p)) {
         let Some(method) = method else { continue };

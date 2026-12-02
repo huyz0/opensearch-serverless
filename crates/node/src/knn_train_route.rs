@@ -383,7 +383,7 @@ pub fn routes(router: Router, service: &Arc<KnnTrainService>) -> Result<Router, 
     Ok(router)
 }
 
-/// Mounts the model routes when the node's k-NN switch is on.
+/// Mounts the model routes, served while the node's k-NN switch is on.
 pub(crate) fn mount(
     router: Router,
     store: &Arc<dyn oss_blob::BlobStore>,
@@ -391,9 +391,6 @@ pub(crate) fn mount(
     cache: Option<&Arc<crate::knn_model_cache::ModelCache>>,
 ) -> Result<Router, crate::assemble::AssembleError> {
     use crate::assemble::AssembleError;
-    if !config.knn {
-        return Ok(router);
-    }
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(|e| AssembleError::Store(e.to_string()))?;
     let refs = Arc::new(crate::knn_model_refs::ModelRefs::new(
@@ -408,10 +405,13 @@ pub(crate) fn mount(
         service = service.with_delete_hook(Arc::new(move |id| cache.forget(id)));
     }
     let models = Arc::new(service);
-    crate::knn_model_route::routes(router, &models).map_err(AssembleError::Route)
+    let router = router.gated(Some(Arc::clone(&config.live.knn)));
+    crate::knn_model_route::routes(router, &models)
+        .map(|router| router.gated(None))
+        .map_err(AssembleError::Route)
 }
 
-/// Mounts the training routes when the node's k-NN switch is on, training
+/// Mounts the training routes, served while the node's k-NN switch is on, training
 /// over `sampler` within `budget`'s `training` pool.
 pub(crate) fn mount_training(
     router: Router,
@@ -421,9 +421,6 @@ pub(crate) fn mount_training(
     sampler: Arc<dyn VectorSampler>,
 ) -> Result<Router, crate::assemble::AssembleError> {
     use crate::assemble::AssembleError;
-    if !config.knn {
-        return Ok(router);
-    }
     let models = Arc::new(KnnModelService::new(
         store,
         &config.base,
@@ -439,7 +436,10 @@ pub(crate) fn mount_training(
         budget.clone(),
         &config.node_id,
     );
-    routes(router, &Arc::new(train)).map_err(AssembleError::Route)
+    let router = router.gated(Some(Arc::clone(&config.live.knn)));
+    routes(router, &Arc::new(train))
+        .map(|router| router.gated(None))
+        .map_err(AssembleError::Route)
 }
 
 /// A new model id: random, and never one a model name may not be (`_`, `-` or

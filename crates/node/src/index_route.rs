@@ -72,8 +72,8 @@ pub struct IndexService {
     join: Option<BucketJoin>,
     leave: Option<BucketLeave>,
     templates: Option<Arc<TemplateSets>>,
-    knn: bool,
-    nested: bool,
+    knn: Arc<std::sync::atomic::AtomicBool>,
+    nested: Arc<std::sync::atomic::AtomicBool>,
     geo: bool,
     pins: Option<Arc<dyn PinPolicy>>,
     pipelines: bool,
@@ -94,8 +94,8 @@ impl IndexService {
             join: None,
             leave: None,
             templates: None,
-            knn: false,
-            nested: false,
+            knn: Arc::default(),
+            nested: Arc::default(),
             geo: false,
             pins: None,
             pipelines: false,
@@ -109,9 +109,8 @@ impl IndexService {
     /// Accepts a `knn_vector` field in a created index's mapping when `on`
     /// (`serverless.knn.enabled`); off, it is refused as unsupported.
     #[must_use]
-    pub fn with_knn(mut self, on: bool) -> Self {
-        self.knn = on;
-        self
+    pub fn with_knn(self, on: bool) -> Self {
+        self.with_knn_gate(Arc::new(on.into()))
     }
 
     /// Lets a create pin analyzer modules under `policy`

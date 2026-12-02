@@ -20,6 +20,7 @@ mod limits;
 mod loops;
 mod node_impl;
 mod pack_collect;
+pub mod persisted;
 mod placement;
 mod provider;
 mod push_wiring;
@@ -31,9 +32,8 @@ mod tail;
 mod tasks;
 mod transport;
 
-use std::net::TcpListener;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
+use std::{net::TcpListener, sync::Arc};
 
 use oss_cluster::heads::ShardHeadStore;
 use oss_cluster::transport_secret::{CachedTransportSecrets, TransportSecretStore};
@@ -365,10 +365,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         Arc::clone(&clock),
         Arc::clone(&store),
     )?;
-    let following = follow::start(assembled.tail_visibility(), Arc::clone(&store), config)?;
-    if let Some(following) = &following {
-        hints.follow(following, &assembled.search);
-    }
+    let following = follow::start(&assembled, &node_config, Arc::clone(&store), config)?;
+    hints.follow(&following, &assembled.search);
     let handler: Arc<dyn oss_transport::server::Handler> = Arc::new(BulkHandler::new(
         Arc::clone(&assembled.role),
         Arc::new(descriptor_routes()?),
@@ -490,7 +488,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         orphan_sweep,
         loops,
         pack_collect: collect_packs(&node_config, config, &store, &membership, &clock, &budget),
-        following,
+        following: Some(following),
         membership,
         farewell,
         node_id: config.node_id.clone(),

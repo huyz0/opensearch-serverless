@@ -2,6 +2,7 @@
 //! reads the store (through its cache) and hands back what a rescore needs.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use super::Evaluator;
@@ -73,18 +74,32 @@ pub trait Models: Send + Sync {
     fn max_window(&self) -> usize;
 }
 
-static MODELS: RwLock<Option<Arc<dyn Models>>> = RwLock::new(None);
+/// The resolver, and the switch it is found through when it has one.
+type Slot = Option<(Arc<dyn Models>, Option<Arc<AtomicBool>>)>;
+
+static MODELS: RwLock<Slot> = RwLock::new(None);
 
 /// Installs the node's resolver, replacing one installed before.
 pub fn install(models: Arc<dyn Models>) {
     if let Ok(mut slot) = MODELS.write() {
-        *slot = Some(models);
+        *slot = Some((models, None));
+    }
+}
+
+/// Installs the node's resolver, found only while `on` reads true: a node
+/// turns learning to rank off and on without a restart.
+pub fn install_gated(models: Arc<dyn Models>, on: Arc<AtomicBool>) {
+    if let Ok(mut slot) = MODELS.write() {
+        *slot = Some((models, Some(on)));
     }
 }
 
 /// The installed resolver, none while learning to rank is off.
 pub fn installed() -> Option<Arc<dyn Models>> {
-    MODELS.read().ok().and_then(|slot| slot.clone())
+    MODELS.read().ok().and_then(|slot| match slot.as_ref()? {
+        (_, Some(on)) if !on.load(Ordering::Relaxed) => None,
+        (models, _) => Some(Arc::clone(models)),
+    })
 }
 
 #[cfg(test)]
@@ -118,5 +133,11 @@ mod tests {
             m.resolve(None, "x"),
             Err(ResolveError::NotFound(_))
         ));
+        // One test, as the slot is the process's.
+        let on = Arc::new(AtomicBool::new(false));
+        install_gated(Arc::new(Fixed(5)), Arc::clone(&on));
+        assert!(installed().is_none(), "off: not found");
+        on.store(true, Ordering::Relaxed);
+        assert_eq!(installed().map(|m| m.max_window()), Some(5));
     }
 }

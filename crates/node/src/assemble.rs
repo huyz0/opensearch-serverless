@@ -97,9 +97,10 @@ impl Running {
 }
 
 impl Assembled {
-    /// Every route registered: its method (none for a prefix route) and pattern.
-    pub fn routes(&self) -> Vec<(Option<oss_rest::Method>, &'static str)> {
-        self.router.routes()
+    /// The router this node serves, for a listing of its routes.
+    #[must_use]
+    pub fn router(&self) -> &oss_rest::Router {
+        &self.router
     }
 
     /// The backend the index state management runner's actions run through,
@@ -260,11 +261,9 @@ pub fn assemble(
     let docs = Arc::new(DocService::new(Arc::clone(&role), config.address).with_ingest(ingest));
     let router =
         search::routes(Router::new(), Arc::clone(&search)).map_err(AssembleError::Route)?;
-    let router = if config.knn {
-        search::knn_api::routes(router, &search).map_err(AssembleError::Route)?
-    } else {
-        router
-    };
+    let router = search::knn_api::routes(router.gated(Some(Arc::clone(&config.live.knn))), &search)
+        .map_err(AssembleError::Route)?
+        .gated(None);
     let router = bulk_route::routes(router, Arc::clone(&bulk)).map_err(AssembleError::Route)?;
     let router = doc_route::routes(router, docs).map_err(AssembleError::Route)?;
     let gets = Arc::new(GetService::new(Arc::clone(&role)));

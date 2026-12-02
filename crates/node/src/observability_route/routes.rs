@@ -13,7 +13,7 @@ const PARAMS: &[&str] = &["master_timeout", "cluster_manager_timeout", "timeout"
 type Handler =
     fn(&ObservabilityService, &mut Request<'_>, &mut Response<'_>) -> Result<(), RestError>;
 
-/// Mounts the object routes when the node's observability switch is on.
+/// Mounts the object routes, served while the node's observability switch is on.
 ///
 /// # Errors
 ///
@@ -23,11 +23,11 @@ pub(crate) fn mount(
     store: &Arc<dyn oss_blob::BlobStore>,
     config: &crate::assemble::Config,
 ) -> Result<Router, crate::assemble::AssembleError> {
-    if !config.observability {
-        return Ok(router);
-    }
     let service = ObservabilityService::new(store, &config.base, config.pit_buffer_bytes);
-    routes(router, &Arc::new(service)).map_err(crate::assemble::AssembleError::Route)
+    let router = router.gated(Some(Arc::clone(&config.live.observability)));
+    routes(router, &Arc::new(service))
+        .map(|router| router.gated(None))
+        .map_err(crate::assemble::AssembleError::Route)
 }
 
 /// The object routes.

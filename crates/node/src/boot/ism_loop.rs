@@ -34,10 +34,8 @@ pub(super) fn run_policies(
 ) -> Option<Renewal> {
     use std::time::Duration;
 
-    // `OSS_ISM=false` also stops the runner, so a switched-off node reads nothing.
-    if !boot.plugins.ism {
-        return None;
-    }
+    // While ISM is off a tick reads nothing.
+    let on = Arc::clone(&node_config.live.ism);
 
     // How often the thread asks the scheduler for work. A tick with nothing due
     // makes no request, so this bounds how late an evaluation starts and
@@ -80,6 +78,9 @@ pub(super) fn run_policies(
         .ok();
     }
     Renewal::spawn_named("ism-runner", EVERY, move || {
+        if !crate::plugin_gates::PluginGates::on(&on) {
+            return;
+        }
         let live: Vec<String> = members
             .current()
             .iter()
