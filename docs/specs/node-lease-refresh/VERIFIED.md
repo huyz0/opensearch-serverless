@@ -9,7 +9,8 @@
 - AC-7: `an_unknown_joiner_makes_the_node_read_the_fleet_once`, `a_joiner_already_held_reads_nothing` and `a_restarted_joiner_is_not_the_one_held` in crates/node/src/lease_announce.rs
 - AC-8: `announces_inside_the_gap_cost_one_read_now_and_one_when_it_ends` and `a_read_that_failed_is_not_reported` in crates/node/src/lease_announce.rs
 - AC-9: `a_joiner_is_seen_by_every_node_inside_the_read_period` in crates/node/tests/lease_announce.rs (the announce thread sends to every live peer; the sender caps at `MAX_ANNOUNCE` and bounds each call by `SEND_TIMEOUT`)
-- AC-12: `a_peer_that_did_not_answer_is_told_again_after_each_wait_and_no_other` and `no_wait_is_made_when_every_peer_answered` in crates/node/src/lease_announce.rs
+- AC-12: `a_peer_that_did_not_answer_is_told_again_after_each_wait_and_no_other` and `no_wait_is_made_when_every_peer_answered` in crates/node/src/lease_announce/send.rs
+- AC-13: `a_send_runs_on_several_threads_and_every_peer_is_told_once` and `a_joiner_starts_at_its_own_place_in_the_peers` in crates/node/src/lease_announce/send.rs
 - AC-10: `an_unsigned_request_never_reaches_a_handler` in crates/node/tests/handlers.rs (every action the registry holds, the announce included, sits behind the signature check)
 - AC-11: `a_joiner_is_seen_by_every_node_inside_the_read_period` in crates/node/tests/lease_announce.rs, and the meter lines below
 
