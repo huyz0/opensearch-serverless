@@ -15,7 +15,7 @@ Parity plan R7.6, node assembly: `GET|HEAD /{index}/_doc/{id}`, `GET|HEAD /{inde
 
 - AC-1: a realtime get of an id written and not refreshed finds it, with its `_version`, `_seq_no`, `_primary_term` and `_source`; `realtime=false` before a refresh does not.
 - AC-2: a get of a deleted id, or one never written, answers 404 `{"_index","_id","found":false}`; `HEAD` answers the same statuses with no body.
-- AC-3: `_source=false` leaves `_source` out of `GET /{index}/_doc/{id}`; any other `_source` value is 400.
+- AC-3: `_source=false` leaves `_source` out of `GET /{index}/_doc/{id}`; a list in `_source` or `_source_includes`, and `_source_excludes`, filter it, there and on `/{index}/_source/{id}` ([filter-path](../filter-path/SPEC.md) AC-9).
 - AC-4: `GET /{index}/_source/{id}` answers the stored source alone, 404 for none.
 - AC-5: a get of an unknown index is 404 `index_not_found_exception`; with `routing` it picks the shard stock's routing picks, and an index whose mapping requires routing refuses a get without one as 400 `routing_missing_exception`.
 - AC-6: `_refresh` of an index makes every shard's writes visible to a non-realtime get and answers `{"_shards":{"total":N,"successful":N,"failed":0}}`; of an unknown index it is 404.

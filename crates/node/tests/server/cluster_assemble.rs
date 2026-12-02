@@ -125,6 +125,10 @@ impl HealthSource for Source {
             IndexInput::Missing
         }
     }
+
+    fn members(&self) -> Option<Vec<oss_format::NodeLease>> {
+        Some(Vec::new())
+    }
 }
 
 #[test]
@@ -172,7 +176,10 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
 
     let healthy = serve(
         build()
-            .with_health(Arc::new(Source), "assembled")
+            .with_health(
+                Arc::new(Source),
+                ("n1", "assembled", "127.0.0.1:9200".parse().expect("addr")),
+            )
             .expect("registers"),
     );
     let health = call(&healthy, "GET", "/_cluster/health/docs", None);
@@ -184,8 +191,8 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
     );
     assert!(health.text().contains(r#""cluster_name":"assembled""#));
     assert_eq!(
-        call(&healthy, "GET", "/_cat/health", None).text(),
-        "assembled green 2 2 - -\n"
+        call(&healthy, "GET", "/_cat/health?ts=false", None).text(),
+        "assembled green 2 2 false - - 0 0 0 0 - 100.0%\n"
     );
     assert_eq!(
         call(&healthy, "GET", "/_cluster/health/zzz", None).status,

@@ -16,8 +16,7 @@ use oss_cluster::LeaseClock;
 use oss_cluster::LivenessOracle;
 use oss_cluster::Membership;
 use oss_cluster::heads::ShardHeadStore;
-use oss_coordinator::cat::health::row;
-use oss_coordinator::cat::table::unsupported;
+use oss_coordinator::cat::health::answer;
 use oss_coordinator::cluster::health::{
     HeadRead, Health, IndexHealth, IndexInput, NodeCondition, Params, ShardState, Status, compute,
     refuse,
@@ -70,6 +69,9 @@ pub trait HealthSource: Send + Sync {
 
     /// What the heads of `name` say.
     fn index(&self, name: &str) -> IndexInput;
+
+    /// The live nodes' leases, or nothing when the control plane cannot be read.
+    fn members(&self) -> Option<Vec<oss_format::NodeLease>>;
 }
 
 /// A [`HealthSource`] over the stores: the node count from the membership's
@@ -111,6 +113,19 @@ impl HealthSource for StoreHealth {
                 .iter()
                 .filter(|lease| !lease.is_expired_at(now))
                 .count(),
+        )
+    }
+
+    fn members(&self) -> Option<Vec<oss_format::NodeLease>> {
+        let now = self.clock.now_millis();
+        Some(
+            self.membership
+                .current()
+                .iter()
+                .filter(|lease| !lease.is_expired_at(now))
+                .cloned()
+                // ALLOC: one lease a live node, bounded by the cluster's nodes.
+                .collect(),
         )
     }
 
@@ -214,14 +229,11 @@ impl HealthService {
         let cat = req.raw_path().starts_with("/_cat");
         let status = req.param("wait_for_status");
         let level = req.param("level");
-        let columns = req.param("h");
-        let sort = req.param("s");
         let events = req.param("wait_for_events");
         let active = req.param("wait_for_active_shards");
-        let cat_unsupported = unsupported(columns.as_deref(), sort.as_deref());
         let params = Params {
             cat,
-            cat_unsupported,
+            cat_unsupported: None,
             wait_for_status: status.as_deref(),
             wait_for_active_shards: active.as_deref(),
             wait_for_events: events.as_deref(),
@@ -256,14 +268,6 @@ impl HealthService {
                     .collect()
             })
             .unwrap_or_default();
-        if indices.is_empty() && status.is_some() {
-            return Err(error(
-                400,
-                "unscoped_wait_for_status",
-                "wait_for_status needs an index: GET /_cluster/health examines no shard, so there is no \
-                 shard status to wait for; ask /_cluster/health/{index}, or wait_for_nodes for the fleet",
-            ));
-        }
         let timeout = match req.param("timeout") {
             Some(text) => time_millis("timeout", &text)?,
             None => DEFAULT_TIMEOUT_MILLIS,
@@ -289,16 +293,23 @@ impl HealthService {
         let verbose = flag(req, "v", false);
         let health = self.await_health(&ask, timeout);
         if let Some(missing) = &health.missing {
-            // ALLOC: error path; the name.
-            return Err(error(
-                404,
-                "index_not_found",
-                format!("no such index: {missing}"),
-            ));
+            return Err(crate::get_route::index_not_found(missing));
         }
         if cat {
-            let table = row(&self.cluster, &health);
-            return send_table(resp, &table.answer(format.as_deref(), verbose, None));
+            let now = flag(req, "ts", true).then(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs())
+            });
+            let table = answer(
+                &self.cluster,
+                &health,
+                now,
+                (format.as_deref(), verbose),
+                (req.param("h").as_deref(), req.param("s").as_deref()),
+            )
+            .map_err(RestError::illegal_argument)?;
+            return send_table(resp, &table);
         }
         let satisfied =
             health.satisfied(ask.wait_for_status.as_deref(), ask.wait_for_nodes.as_ref());
@@ -349,8 +360,12 @@ impl HealthService {
                 d = health.dormant_shards,
             )?;
         } else {
+            // Active shards are not counted without an index (that would read
+            // every one); these are true without reading any: nothing
+            // relocates, initializes or waits for allocation here.
             out.write_all(
-                b",\"complete\":false,\"shard_counts\":\"not reported without an index; ask /_cluster/health/{index}\"",
+                b",\"complete\":false,\"relocating_shards\":0,\"initializing_shards\":0,\"unassigned_shards\":0,\
+                  \"delayed_unassigned_shards\":0,\"active_shards_percent_as_number\":100.0,\"active_shards_percent\":\"100.0%\"",
             )?;
         }
         out.write_all(
@@ -431,4 +446,35 @@ pub fn routes(router: Router, service: Arc<HealthService>) -> Result<Router, Rou
         )?;
     }
     Ok(router)
+}
+
+#[cfg(feature = "reader")]
+impl crate::assemble::Assembled {
+    /// Registers `GET /_cluster/health[/{index}]`, `GET /_cat/health`, the
+    /// nodes routes over `source`, and `GET|HEAD /`, answering as node `node`
+    /// of the cluster named `cluster`, serving HTTP on `http`. The assembly does not make a source: it needs the
+    /// node's membership, which the caller has once it has enrolled.
+    ///
+    /// # Errors
+    ///
+    /// [`AssembleError::Route`](crate::assemble::AssembleError::Route) when one of these routes is registered twice.
+    pub fn with_health(
+        mut self,
+        source: Arc<dyn HealthSource>,
+        (node, cluster, http): (&str, &str, std::net::SocketAddr),
+    ) -> Result<Self, crate::assemble::AssembleError> {
+        let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
+        let nodes = Arc::new(crate::nodes_route::NodesService::new(
+            Arc::clone(&source),
+            node,
+            cluster,
+            Some(http),
+        ));
+        let health = Arc::new(HealthService::new(source, cluster));
+        self.router = routes(self.router, health)
+            .and_then(|r| crate::info_route::routes(r, info))
+            .and_then(|r| crate::nodes_route::routes(r, nodes))
+            .map_err(crate::assemble::AssembleError::Route)?;
+        Ok(self)
+    }
 }

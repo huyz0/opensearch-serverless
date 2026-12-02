@@ -11,9 +11,17 @@ use crate::aggs::metric::MetricAgg;
 use crate::aggs::partial::Value;
 use crate::search::ShardError;
 
-/// `agg`'s `range` options (every `range` has them).
+/// `agg`'s `range` options (every `range` has them), date math left unread
+/// (a search no caller gave an instant) read at this shard's clock.
 fn spec_of(agg: &MetricAgg) -> RangeSpec {
-    agg.range.as_deref().cloned().unwrap_or_default()
+    let mut spec = agg.range.as_deref().cloned().unwrap_or_default();
+    if spec.pending() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        spec.resolve_now(now);
+    }
+    spec
 }
 
 /// The engine's node for a `range` of the number field `agg` reads, read as `values`.

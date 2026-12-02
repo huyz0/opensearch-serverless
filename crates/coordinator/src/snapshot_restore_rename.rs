@@ -52,6 +52,7 @@ fn illegal(reason: String) -> Refusal {
         status: 400,
         kind: "illegal_argument_exception",
         reason,
+        index: None,
     }
 }
 

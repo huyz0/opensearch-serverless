@@ -184,6 +184,10 @@ name = "cat_routes"
 required-features = ["writer"]
 
 [[test]]
+name = "nodes_routes"
+required-features = ["writer"]
+
+[[test]]
 name = "health_store"
 required-features = ["writer"]
 

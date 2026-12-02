@@ -10,7 +10,10 @@ const TEXT: &str = "text/plain; charset=UTF-8";
 
 /// A coordinator refusal as the error the edge answers with.
 pub(crate) fn refused(r: Refusal) -> RestError {
-    RestError::exception(r.status, Exception::new(r.kind, r.reason))
+    match r.index {
+        Some(index) => crate::get_route::index_not_found(&index),
+        None => RestError::exception(r.status, Exception::new(r.kind, r.reason)),
+    }
 }
 
 /// An error of this status, type and reason.

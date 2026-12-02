@@ -131,10 +131,10 @@ pub(super) fn read_search_source(
 /// forwarded search carries its coordinator's). Taken once, where the request arrives, so every
 /// shard and every item of the search reads the same instant.
 pub(super) fn stamp(source: &mut SearchSource) {
-    if source.now_millis.is_none() {
-        let now = std::time::SystemTime::now()
+    let now = source.now_millis.unwrap_or_else(|| {
+        std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-        source.now_millis = Some(now);
-    }
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    });
+    source.set_now(now);
 }

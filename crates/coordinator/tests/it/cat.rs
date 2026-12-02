@@ -109,21 +109,40 @@ fn h_and_s_are_refused_in_the_shells_words() {
 }
 
 #[test]
-fn the_health_row_names_the_cluster_and_dashes_an_unasked_shard_count() {
+fn the_health_row_has_stock_columns_and_dashes_an_unasked_shard_count() {
     let mut h = Health {
         status: Status::Green,
         nodes: 3,
-        active_shards: 7,
+        active_shards: 6,
         dormant_shards: 2,
+        unservable_shards: 2,
         ..Health::default()
     };
     assert_eq!(
-        health::row("serverless", &h).text(true, None),
-        "cluster    status node.total node.data shards dormant\nserverless green  3          3         -      -\n"
+        health::answer("serverless", &h, None, (None, true), (None, None))
+            .expect("row")
+            .body,
+        "cluster    status node.total node.data discovered_cluster_manager shards pri relo init unassign \
+         pending_tasks max_task_wait_time active_shards_percent\n\
+         serverless green  3          3         false                      -      -   0    0    0        \
+         0             -                  100.0%\n"
     );
     h.indices.push(("i".to_owned(), Default::default()));
     h.status = Status::Red;
-    assert_eq!(health::row("c", &h).text(false, None), "c red 3 3 7 2\n");
+    assert_eq!(
+        health::answer("c", &h, Some(90_061), (None, false), (None, None))
+            .expect("row")
+            .body,
+        "90061 01:01:01 c red 3 3 false 6 6 0 0 2 0 - 75.0%\n"
+    );
+    let json = health::answer("c", &h, Some(5), (Some("json"), false), (None, None)).expect("row");
+    assert!(json.structured);
+    assert!(
+        json.body
+            .starts_with(r#"[{"epoch":"5","timestamp":"00:00:05","cluster":"c""#),
+        "{}",
+        json.body
+    );
 }
 
 #[test]
@@ -132,7 +151,54 @@ fn an_index_row_is_open_with_no_replicas() {
     indices::row(&mut t, "logs", "u-1", 4, 9);
     assert_eq!(
         t.text(true, None),
-        "index uuid pri rep status mapping_version\nlogs  u-1  4   0   open   9\n"
+        "health status index uuid pri rep mapping_version\ngreen  open   logs  u-1  4   0   9\n"
+    );
+}
+
+fn people() -> Table<3> {
+    let mut t = Table::new(["name", "age", "city"]).with_aliases(&[("n", "name"), ("a", "age")]);
+    for (n, a, c) in [("bo", "9", "x"), ("al", "10", "y"), ("cy", "null", "x")] {
+        t.row([n, a, c].map(str::to_owned));
+    }
+    t
+}
+
+// docs/specs/cat-columns AC-1
+#[test]
+fn h_picks_columns_by_name_alias_or_glob_and_drops_what_it_does_not_know() {
+    let mut t = people();
+    t.shape(Some("city,n,nope,city"), None).expect("h");
+    assert_eq!(t.text(true, None), "city n\nx    bo\ny    al\nx    cy\n");
+    assert_eq!(
+        t.json(None),
+        r#"[{"city":"x","n":"bo"},{"city":"y","n":"al"},{"city":"x","n":"cy"}]"#
+    );
+    let mut g = people();
+    g.shape(Some("*a*"), None).expect("glob");
+    assert_eq!(g.text(true, None), "name age\nbo   9\nal   10\ncy   null\n");
+    let mut none = people();
+    none.shape(Some("nope"), None).expect("nothing known");
+    assert_eq!(none.text(true, None), "\n\n\n\n");
+    assert_eq!(none.json(None), "[{},{},{}]");
+}
+
+// docs/specs/cat-columns AC-2
+#[test]
+fn s_sorts_by_names_or_aliases_numbers_as_numbers_and_refuses_an_unknown_key() {
+    let mut t = people();
+    t.shape(None, Some("a")).expect("s");
+    assert_eq!(t.text(false, None), "cy null x\nbo 9    x\nal 10   y\n");
+    let mut d = people();
+    d.shape(Some("name"), Some("age:desc")).expect("desc");
+    assert_eq!(d.text(false, None), "al\nbo\ncy\n");
+    let mut two = people();
+    two.shape(Some("name"), Some("city:asc,name:desc"))
+        .expect("two keys");
+    assert_eq!(two.text(false, None), "cy\nbo\nal\n");
+    let mut bad = people();
+    assert_eq!(
+        bad.shape(None, Some("name,nope:desc")),
+        Err("Unable to sort by unknown sort key `nope`".to_owned())
     );
 }
 

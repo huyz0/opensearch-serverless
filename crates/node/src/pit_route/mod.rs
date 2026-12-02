@@ -248,9 +248,7 @@ impl PitService {
 fn capture_refusal(index: &str, e: CaptureError) -> RestError {
     // ALLOC: error path; the answer's words.
     match e {
-        CaptureError::NoSuchIndex => {
-            refuse(404, "index_not_found", format!("no such index: {index}"))
-        }
+        CaptureError::NoSuchIndex => crate::get_route::index_not_found(index),
         CaptureError::IsAlias => unsupported(format!(
             "[{index}] is an alias, and a point in time here is taken over one index; take one over each of its indices"
         )),

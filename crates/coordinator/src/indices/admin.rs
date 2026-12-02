@@ -107,8 +107,7 @@ pub fn delete_failed(index: &str, existed: bool) -> Refusal {
 
 /// The 404 for an index that is not there.
 pub fn no_such_index(index: &str) -> Refusal {
-    // ALLOC: one message, bounded by the name.
-    Refusal::new(404, "index_not_found", format!("no such index: {index}"))
+    Refusal::index_not_found(index)
 }
 
 /// The body of a successful create.

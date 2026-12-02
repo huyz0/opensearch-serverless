@@ -61,7 +61,14 @@ fn unavailable(e: &MetaError) -> RestError {
     }
 }
 
-fn row(table: &mut Table<6>, record: &IndexRecord<'_>) {
+/// Applies `h` and `s` to `table`; an unknown sort key is 400.
+fn shape(table: &mut Table<7>, columns: Option<&str>, sort: Option<&str>) -> Result<(), RestError> {
+    table
+        .shape(columns, sort)
+        .map_err(RestError::illegal_argument)
+}
+
+fn row(table: &mut Table<7>, record: &IndexRecord<'_>) {
     let version = u64::try_from(record.mapping_version).unwrap_or(0);
     indices::row(
         table,
@@ -90,7 +97,21 @@ impl CatService {
             .map_or_else(|| "*".to_owned(), |i| i.into_owned());
         let columns = req.param("h");
         let sort = req.param("s");
-        let refusal = unsupported(columns.as_deref(), sort.as_deref());
+        // A walk sorts by name across pages; `s` would sort within one.
+        let refusal = if listing {
+            unsupported(None, sort.as_deref())
+        } else {
+            None
+        };
+        let healthy = match req.param("health").as_deref() {
+            None | Some("green") => true,
+            Some("yellow" | "red") => false,
+            Some(other) => {
+                return Err(RestError::illegal_argument(format!(
+                    "unknown cluster health status [{other}]"
+                )));
+            }
+        };
         let size = req.param("size");
         let token = req.param("next_token");
         let paging = indices::plan(listing, &index, size.as_deref(), token.as_deref(), refusal)
@@ -110,7 +131,9 @@ impl CatService {
                 let next = self
                     .descriptors
                     .list_page(&prefix, after.as_deref(), size, &mut buf, &mut |r| {
-                        row(&mut table, r);
+                        if healthy {
+                            row(&mut table, r);
+                        }
                     })
                     .map_err(|e| unavailable(&e))?;
                 let token = next.map(|after| indices::token(&prefix, &after));
@@ -118,10 +141,16 @@ impl CatService {
                     entity: "indices",
                     next_token: token.as_deref(),
                 };
+                shape(&mut table, columns.as_deref(), sort.as_deref())?;
                 table.answer(format.as_deref(), verbose, Some(page))
             }
             other => {
-                let table = self.named(&index, &mut buf)?;
+                let mut table = if healthy {
+                    self.named(&index, &mut buf)?
+                } else {
+                    indices::table()
+                };
+                shape(&mut table, columns.as_deref(), sort.as_deref())?;
                 let page = other.map(|_| Page {
                     entity: "indices",
                     next_token: None,
@@ -134,7 +163,7 @@ impl CatService {
 
     /// The table of the indices `expression` (names, a list, prefix
     /// patterns) stands for.
-    fn named(&self, expression: &str, buf: &mut [u8]) -> Result<Table<6>, RestError> {
+    fn named(&self, expression: &str, buf: &mut [u8]) -> Result<Table<7>, RestError> {
         // ALLOC: one entry a name or match, bounded by the expression and the cap a pattern.
         let mut order: Vec<(String, bool)> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
@@ -190,12 +219,7 @@ impl CatService {
                 // A pattern filters what exists; a name asked for does not.
                 Target::Absent if from_pattern => {}
                 Target::Absent => {
-                    // ALLOC: error path; the name.
-                    return Err(refuse(
-                        404,
-                        "index_not_found",
-                        format!("no such index: {name}"),
-                    ));
+                    return Err(crate::get_route::index_not_found(&name));
                 }
             }
         }

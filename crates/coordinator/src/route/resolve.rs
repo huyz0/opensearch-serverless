@@ -89,6 +89,9 @@ pub struct Refusal {
     pub kind: &'static str,
     /// The reason.
     pub reason: String,
+    /// The index an `index_not_found_exception` names, which the answer
+    /// carries as `index` and `resource.id`, as stock's does.
+    pub index: Option<String>,
 }
 
 impl Refusal {
@@ -98,11 +101,20 @@ impl Refusal {
             status,
             kind,
             reason: reason.into(),
+            index: None,
         }
     }
 
-    fn not_found(reason: impl Into<String>) -> Self {
-        Self::new(404, "index_not_found", reason)
+    /// Stock's `IndexNotFoundException` for `index`: 404
+    /// `index_not_found_exception`, `"no such index [<index>]"`.
+    pub fn index_not_found(index: &str) -> Self {
+        // ALLOC: error path; one message and the name.
+        let reason = format!("no such index [{index}]");
+        Self {
+            // ALLOC: error path; the name.
+            index: Some(index.to_owned()),
+            ..Self::new(404, "index_not_found_exception", reason)
+        }
     }
 
     fn system(name: &str) -> Self {
@@ -199,7 +211,7 @@ pub fn resolve_indices<S: Source>(
         };
         if !from_pattern.iter().any(|m| m.starts_with(prefix)) && !request.ignore_unavailable {
             // ALLOC: one name or match, bounded by the names in the request and the cap a pattern.
-            return Err(Refusal::not_found(format!("no index matches [{name}]")));
+            return Err(Refusal::index_not_found(name));
         }
     }
 
@@ -221,7 +233,7 @@ pub fn resolve_indices<S: Source>(
                     continue;
                 }
                 // ALLOC: one name or match, bounded by the names in the request and the cap a pattern.
-                return Err(Refusal::not_found(format!("no such index: {name}")));
+                return Err(Refusal::index_not_found(name));
             }
             Lookup::Index(desc) => {
                 if request.through_request_path && source.is_system_index(name) {
@@ -243,9 +255,7 @@ pub fn resolve_indices<S: Source>(
                             continue;
                         }
                         // ALLOC: one name or match, bounded by the names in the request and the cap a pattern.
-                        return Err(Refusal::not_found(format!(
-                            "alias [{name}] names [{target}], which does not exist"
-                        )));
+                        return Err(Refusal::index_not_found(&target));
                     };
                     if request.through_request_path && source.is_system_index(&target) {
                         return Err(Refusal::system(&target));
@@ -265,13 +275,9 @@ pub fn resolve_indices<S: Source>(
             // ALLOC: one name or match, bounded by the names in the request and the cap a pattern.
             .collect();
         if visible.is_empty() {
-            return Err(Refusal::not_found(format!("no index matches [{names}]")));
+            return Err(Refusal::index_not_found(names));
         }
-        // ALLOC: one name or match, bounded by the names in the request and the cap a pattern.
-        return Err(Refusal::not_found(format!(
-            "none of the indices named exist: {}",
-            visible.join(", ")
-        )));
+        return Err(Refusal::index_not_found(visible[0]));
     }
     Ok(Resolved { indices, skipped })
 }

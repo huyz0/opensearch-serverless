@@ -219,7 +219,7 @@ impl Handler for SearchShardHandler {
             )
         })?;
         // `now` in date math is the coordinator's instant, not this node's.
-        source.now_millis = Some(ask.now_millis);
+        source.set_now(ask.now_millis);
         // The answer's bytes are reserved before they are read.
         let reservation = Mutex::new(
             self.budget

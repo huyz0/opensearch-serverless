@@ -6,6 +6,7 @@ use std::io::Write;
 use super::*;
 use crate::error::RestError;
 use crate::method::{Method, MethodSet};
+use crate::response_parts::{FixedStr, reason_phrase};
 
 fn with<F: FnOnce(&mut Response<'_>)>(buf_len: usize, head_only: bool, f: F) -> String {
     let mut out = Vec::new();

@@ -15,7 +15,9 @@
 use std::io::{self, Write};
 
 use crate::error::RestError;
+use crate::filter_path::Filter;
 use crate::method::MethodSet;
+use crate::response_parts::{Counter, Cursor, FixedStr, reason_phrase};
 
 /// How the body's length is sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +55,8 @@ pub struct Response<'a> {
     echo: [(&'static str, Option<&'a str>); 2],
     /// What this request's store requests cost, when it asked.
     cost: Option<std::sync::Arc<dyn crate::cost::CostSession>>,
+    /// The request's `filter_path`, applied to a JSON body that is not an error.
+    filter: Option<Box<Filter>>,
 }
 
 impl std::fmt::Debug for Response<'_> {
@@ -120,7 +124,14 @@ impl<'a> Response<'a> {
             connection,
             echo: [("x-opaque-id", opaque_id), ("x-request-id", request_id)],
             cost: None,
+            filter: None,
         }
+    }
+
+    /// Filters a JSON body that is not an error by `filter`.
+    pub(crate) fn set_filter(&mut self, filter: Filter) {
+        // ALLOC: once per request that names a filter_path.
+        self.filter = Some(Box::new(filter));
     }
 
     /// Has the response head carry what `session` has counted when it is
@@ -162,6 +173,16 @@ impl<'a> Response<'a> {
                 "the response already started",
             )));
         }
+        let json = content_type.is_some_and(|c| c.starts_with("application/json"));
+        if !json || self.head_only || length == Length::Known(0) {
+            self.filter = None;
+        }
+        // A filtered body's length is known only once it is written.
+        let length = if self.filter.is_some() {
+            Length::Chunked
+        } else {
+            length
+        };
         let unframed = length == Length::Chunked && self.http10;
         if unframed {
             self.connection = Some("close");
@@ -229,6 +250,8 @@ impl<'a> Response<'a> {
         if e.closes_connection() {
             self.connection = Some("close");
         }
+        // Stock builds an error without the filter.
+        self.filter = None;
         let mut counter = Counter(0);
         e.write_body(&mut counter)?;
         // ALLOC: none; the Allow value is written into a fixed array.
@@ -349,13 +372,23 @@ impl BodyWriter<'_, '_> {
     /// Sends what is buffered and ends the body. A known-length body must
     /// have been written in full.
     pub fn finish(self) -> Result<(), RestError> {
+        if let Some(mut filter) = self.resp.filter.take() {
+            filter.finish(&mut RawBody(self.resp))?;
+        }
         self.resp.finish()
     }
 }
 
 impl Write for BodyWriter<'_, '_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.resp.write_body(data)
+        match self.resp.filter.take() {
+            None => self.resp.write_body(data),
+            Some(mut filter) => {
+                let fed = filter.feed(data, &mut RawBody(self.resp));
+                self.resp.filter = Some(filter);
+                fed.map(|()| data.len())
+            }
+        }
     }
 
     /// Sends the buffered bytes now, as one chunk when chunked.
@@ -365,110 +398,15 @@ impl Write for BodyWriter<'_, '_> {
     }
 }
 
-/// The reason phrase for `status`.
-fn reason_phrase(status: u16) -> &'static str {
-    match status {
-        100 => "Continue",
-        200 => "OK",
-        201 => "Created",
-        202 => "Accepted",
-        204 => "No Content",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        406 => "Not Acceptable",
-        408 => "Request Timeout",
-        409 => "Conflict",
-        412 => "Precondition Failed",
-        413 => "Request Entity Too Large",
-        415 => "Unsupported Media Type",
-        417 => "Expectation Failed",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        501 => "Not Implemented",
-        503 => "Service Unavailable",
-        _ => "Unknown",
-    }
-}
+/// The body as written after the filter.
+struct RawBody<'r, 'a>(&'r mut Response<'a>);
 
-/// Counts bytes written.
-struct Counter(u64);
-
-impl Write for Counter {
+impl Write for RawBody<'_, '_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.0 = self
-            .0
-            .saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX));
-        Ok(data.len())
+        self.0.write_body(data)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// A writer over a fixed slice; writing past its end is an error.
-struct Cursor<'b> {
-    buf: &'b mut [u8],
-    pos: usize,
-}
-
-impl<'b> Cursor<'b> {
-    fn new(buf: &'b mut [u8]) -> Self {
-        Self { buf, pos: 0 }
-    }
-}
-
-impl Write for Cursor<'_> {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        let end = self
-            .pos
-            .checked_add(data.len())
-            .filter(|&e| e <= self.buf.len())
-            .ok_or_else(|| io::Error::other("response head larger than the write buffer"))?;
-        self.buf[self.pos..end].copy_from_slice(data);
-        self.pos = end;
-        Ok(data.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-/// A string in a fixed array.
-#[derive(Debug)]
-struct FixedStr<const N: usize> {
-    buf: [u8; N],
-    len: usize,
-}
-
-impl<const N: usize> Default for FixedStr<N> {
-    fn default() -> Self {
-        Self {
-            buf: [0; N],
-            len: 0,
-        }
-    }
-}
-
-impl<const N: usize> FixedStr<N> {
-    fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.buf[..self.len]).unwrap_or_default()
-    }
-}
-
-impl<const N: usize> std::fmt::Write for FixedStr<N> {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        let end = self
-            .len
-            .checked_add(s.len())
-            .filter(|&e| e <= N)
-            .ok_or(std::fmt::Error)?;
-        self.buf[self.len..end].copy_from_slice(s.as_bytes());
-        self.len = end;
         Ok(())
     }
 }

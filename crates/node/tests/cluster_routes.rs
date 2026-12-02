@@ -133,10 +133,18 @@ fn an_unscoped_health_answers_the_node_half_and_says_it_is_partial() {
         r#""complete":false"#,
         r#""replication":"object-store""#,
         r#""yellow_reachable":false"#,
+        r#""relocating_shards":0"#,
+        r#""initializing_shards":0"#,
+        r#""unassigned_shards":0"#,
+        r#""delayed_unassigned_shards":0"#,
+        r#""active_shards_percent_as_number":100.0"#,
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }
-    assert!(!text.contains("active_shards"), "{text}");
+    // Counting active shards would read every index; the counts left are
+    // the ones true without reading any.
+    assert!(!text.contains("\"active_shards\""), "{text}");
+    assert!(!text.contains("shard_counts"), "{text}");
     assert!(!text.contains("\"indices\""), "{text}");
 }
 
@@ -183,12 +191,16 @@ fn a_missing_index_is_404_and_what_cannot_be_read_is_red_not_an_error() {
     let missing = get(&r, "/_cluster/health/nope");
     assert_eq!(missing.status, 404, "{}", missing.text());
     assert!(
-        missing.text().contains("index_not_found"),
+        missing
+            .text()
+            .contains(r#""type":"index_not_found_exception""#),
         "{}",
         missing.text()
     );
     assert!(
-        missing.text().contains("no such index: nope"),
+        missing
+            .text()
+            .contains(r#""reason":"no such index [nope]","index":"nope""#),
         "{}",
         missing.text()
     );
@@ -257,9 +269,22 @@ fn wait_for_nodes_waits_and_a_wait_that_ran_out_is_408() {
     let bad = get(&r, "/_cluster/health?wait_for_nodes=many");
     assert_eq!(bad.status, 400, "{}", bad.text());
     assert!(bad.text().contains("invalid_parameter"), "{}", bad.text());
-    let unscoped = get(&r, "/_cluster/health?wait_for_status=green");
-    assert_eq!(unscoped.status, 400, "{}", unscoped.text());
-    assert!(unscoped.text().contains("unscoped_wait_for_status"));
+    for status in ["green", "yellow"] {
+        let unscoped = get(
+            &r,
+            &format!("/_cluster/health?wait_for_status={status}&timeout=0ms"),
+        );
+        assert_eq!(unscoped.status, 200, "{}", unscoped.text());
+        assert!(unscoped.text().contains(r#""timed_out":false"#));
+    }
+    r.fake
+        .unreadable
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let dark = get(&r, "/_cluster/health?wait_for_status=yellow&timeout=0ms");
+    assert_eq!(dark.status, 408, "{}", dark.text());
+    r.fake
+        .unreadable
+        .store(false, std::sync::atomic::Ordering::SeqCst);
 
     health_of(&r, "logs", &[(0, HeadRead::Unreadable)]);
     let red = get(
@@ -305,39 +330,6 @@ fn the_parameters_the_shell_refuses_are_501_and_its_hints_are_accepted() {
         let reply = get(&r, &format!("/_cluster/health?{hint}"));
         assert_eq!(reply.status, 200, "{hint}: {}", reply.text());
     }
-}
-
-#[test]
-fn cat_health_is_one_row_in_text_or_json() {
-    let r = rig();
-    let text = get(&r, "/_cat/health");
-    assert_eq!(text.status, 200);
-    assert_eq!(text.text(), "test-cluster green 3 3 - -\n");
-    assert!(
-        text.header("content-type")
-            .is_some_and(|t| t.starts_with("text/plain")),
-        "{:?}",
-        text.header("content-type")
-    );
-    assert_eq!(
-        get(&r, "/_cat/health?v=true").text(),
-        "cluster      status node.total node.data shards dormant\ntest-cluster green  3          3         -      -\n"
-    );
-    // The cat route names no index, so it counts no shard.
-    let by_index = get(&r, "/_cat/health/logs");
-    assert_eq!(by_index.status, 400, "{}", by_index.text());
-    let named = get(&r, "/_cat/health?format=json");
-    assert_eq!(
-        named.text(),
-        r#"[{"cluster":"test-cluster","status":"green","node.total":"3","node.data":"3","shards":"-","dormant":"-"}]"#
-    );
-    assert!(
-        named
-            .header("content-type")
-            .is_some_and(|t| t.starts_with("application/json"))
-    );
-    assert_eq!(get(&r, "/_cat/health?h=status").status, 501);
-    assert_eq!(get(&r, "/_cat/health?s=status").status, 501);
 }
 
 /// A valid settings update of exactly `len` bytes: the object, then spaces.

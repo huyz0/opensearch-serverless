@@ -23,11 +23,7 @@ use crate::snapshot_restore_settings::SettingsChange;
 use crate::snapshot_take_admin::{MAX_TAKE_INDICES, too_large};
 
 fn refuse(status: u16, kind: &'static str, reason: String) -> Refusal {
-    Refusal {
-        status,
-        kind,
-        reason,
-    }
+    Refusal::new(status, kind, reason)
 }
 
 fn text(value: &Json) -> String {

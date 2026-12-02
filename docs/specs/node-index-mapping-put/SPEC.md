@@ -8,7 +8,7 @@ Parity plan R7.4, index admin REST: adding fields to an index after it was creat
 
 `oss-node`'s `IndexService` gains `PUT` and `POST` on `/{index}/_mapping` and `/{index}/_mappings`: read the descriptor, plan the merge of the body over the stored mapping (`mapping_update::plan`), and swap the descriptor over the generation read, writing the merged mapping and moving `mapping_version` by one. A lost swap reads again and plans again, up to `ATTEMPTS` (4) times; then 409 `status_exception`, "the mapping for X is being changed concurrently; retry". Answers `{"acknowledged":true}`.
 
-**Concrete names only, as the Java**: it validates the name as an index or alias name and reads one descriptor; an alias, a list and a wildcard are 404 `index_not_found`, `_all` is 501. No body is 400 `missing_body` "a mapping body is required", before the index is read.
+**Concrete names only, as the Java**: it validates the name as an index or alias name and reads one descriptor; an alias, a list and a wildcard are 404 `index_not_found_exception`, `_all` is 501. No body is 400 `missing_body` "a mapping body is required", before the index is read.
 
 **Held shards.** A writer already holding a shard of the index keeps its old mapping until it reopens. Its next write that grows the mapping conflicts with the descriptor, that group is refused as unavailable and the shard is released, and the retry reopens it from the descriptor. A refresh driven by the change stripe would avoid the one refused group and is left as a follow-up.
 

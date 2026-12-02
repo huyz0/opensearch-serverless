@@ -47,7 +47,7 @@ fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> RestErr
 }
 
 fn refusal(r: Refusal) -> RestError {
-    refuse(r.status, r.kind, r.reason)
+    crate::route_util::refused(r)
 }
 
 /// Deletes indexes and finishes the deletes whose intents fell due.

@@ -137,7 +137,11 @@ fn lookups_fail_per_index_and_happen_once_per_name() {
         "metadata_unavailable",
         "could not resolve index [flaky]; retry",
     )));
-    let gone = Some(Err(failure(404, "index_not_found", "no such index: gone")));
+    let gone = Some(Err(failure(
+        404,
+        "index_not_found_exception",
+        "no such index [gone]",
+    )));
     assert_eq!(out[0], flaky);
     assert_eq!(out[1], flaky);
     assert_eq!(out[2], gone);

@@ -16,7 +16,7 @@ Parity plan R7.6, node assembly: until now each route family was built by hand i
 
 ## Acceptance criteria
 
-- AC-1: an assembled node answers the write routes (`PUT /{index}/_doc/{id}`, `_bulk`), the search route and the point-in-time routes on one listener: a write is 201, and a search and a point-in-time create of an index the node has no descriptor for are 404 `index_not_found`, so each route family is registered.
+- AC-1: an assembled node answers the write routes (`PUT /{index}/_doc/{id}`, `_bulk`), the search route and the point-in-time routes on one listener: a write is 201, and a search and a point-in-time create of an index the node has no descriptor for are 404 `index_not_found_exception`, so each route family is registered.
 - AC-2: the writer role the assembly returns is the one the routes write through: a shard opened on it takes the writes, and the timer publishes it without a caller running a pass.
 - AC-3: the point-in-time service's buffer is `oss_format::MAX_POINT_IN_TIME_BYTES` by default and is charged to the request-body pool: a pool smaller than that refuses a point-in-time create with 429 before anything is written.
 - AC-4: a budget with no `open_indexes` bytes is refused at assembly, as `start_reader` refuses it.

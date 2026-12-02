@@ -21,11 +21,7 @@ const VERSION: &str = "3.10.0";
 const MAX_NAME_BYTES: usize = 255;
 
 fn refuse(status: u16, kind: &'static str, reason: String) -> Refusal {
-    Refusal {
-        status,
-        kind,
-        reason,
-    }
+    Refusal::new(status, kind, reason)
 }
 
 /// Whether `name` is not one exact name: `_all`, `_current`, a pattern or a

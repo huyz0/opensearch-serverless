@@ -16,7 +16,6 @@ use crate::clock::now_millis;
 use crate::doc_route::{self, DocService};
 use crate::get_route::{self, GetService};
 use crate::handlers::Registry;
-use crate::health_route::{self, HealthService, HealthSource};
 #[cfg(feature = "coordinator")]
 use crate::index_delete;
 #[cfg(feature = "coordinator")]
@@ -109,24 +108,6 @@ impl Assembled {
     #[must_use]
     pub fn ism_backend(&self) -> Arc<crate::ism_run::node_backend::NodeBackend> {
         Arc::clone(&self.ism_backend)
-    }
-
-    /// Registers `GET /_cluster/health[/{index}]` and `GET /_cat/health` over
-    /// `source`, answering as the cluster named `cluster`. The assembly does
-    /// not make a source: it needs the node's membership, which the caller
-    /// has once it has enrolled.
-    ///
-    /// # Errors
-    ///
-    /// [`AssembleError::Route`] when a health route is registered twice.
-    pub fn with_health(
-        mut self,
-        source: Arc<dyn HealthSource>,
-        cluster: &str,
-    ) -> Result<Self, AssembleError> {
-        let service = Arc::new(HealthService::new(source, cluster));
-        self.router = health_route::routes(self.router, service).map_err(AssembleError::Route)?;
-        Ok(self)
     }
 
     /// Turns the tail overlay on when `parts` say so, and gives the

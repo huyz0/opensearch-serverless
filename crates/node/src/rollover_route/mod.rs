@@ -358,12 +358,7 @@ impl RolloverService {
                 record.number_of_shards,
                 crate::metadata_block::holds_block(record.settings, crate::metadata_block::KEY),
             )),
-            None => Err(refuse(
-                404,
-                "index_not_found",
-                // ALLOC: error path; one message.
-                format!("the current index [{name}] does not exist"),
-            )),
+            None => Err(crate::get_route::index_not_found(name)),
         }
     }
 }
