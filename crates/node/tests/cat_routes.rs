@@ -5,8 +5,9 @@ mod cluster_support;
 
 use cluster_support::{call, get, index, rig, sent};
 use oss_blob::S3Op;
-use oss_format::AliasRecord;
+use oss_format::{AliasRecord, FileLocation, ManifestEntry, ShardRef, encode_manifest};
 use oss_meta::{DeleteMode, DescriptorStore};
+use oss_testkit::budget;
 use std::sync::Arc;
 
 #[test]
@@ -332,4 +333,98 @@ fn the_cat_tables_take_h_and_s_and_a_list_walk_refuses_s() {
         "{}",
         stamped.text()
     );
+}
+
+/// Publishes shard `shard` of `name`'s commit as files of `lengths`.
+fn publish(r: &cluster_support::Rig, name: &str, shard: u32, lengths: &[u64]) {
+    let names: Vec<String> = (0..lengths.len()).map(|i| format!("_{i}.si")).collect();
+    let entries: Vec<ManifestEntry<'_>> = names
+        .iter()
+        .zip(lengths)
+        .map(|(file, length)| ManifestEntry {
+            name: file,
+            location: FileLocation::Whole { term_dir: "t=1" }.encode(),
+            length: *length,
+        })
+        .collect();
+    let value = encode_manifest(3, Some("n1"), &entries, -1, -1).expect("manifest");
+    put_register(r, name, shard, &value);
+}
+
+fn put_register(r: &cluster_support::Rig, name: &str, shard: u32, value: &[u8]) {
+    let uuid = format!("{name}-uuid");
+    let at = ShardRef {
+        index: name,
+        uuid: &uuid,
+        shard,
+    };
+    r.store
+        .create_register(&at.manifest_key("").expect("key"), value)
+        .expect("published");
+}
+
+#[test]
+fn the_size_columns_sum_each_live_commit_when_asked_and_cost_a_get_a_shard() {
+    let r = rig();
+    index(&r, "logs", 2);
+    publish(&r, "logs", 0, &[1000]);
+    publish(&r, "logs", 1, &[2000, 48]);
+    // Nothing published: an empty index.
+    index(&r, "docs", 1);
+    // A shard whose commit does not read: the row is null, never short.
+    index(&r, "torn", 2);
+    publish(&r, "torn", 0, &[5]);
+    put_register(&r, "torn", 1, b"not a manifest");
+    let (_, two) = sent(&r, || get(&r, "/_cat/indices/logs,docs?h=index,ss"));
+    assert!(two.iter().all(|(op, _)| *op == S3Op::Get), "{two:?}");
+    budget::check(
+        "cat.store_size.requests",
+        two.iter().map(|(_, n)| n).sum(),
+        "two indices of three shards",
+    );
+    let (reply, read) = sent(&r, || {
+        get(
+            &r,
+            "/_cat/indices/logs,docs,torn?h=index,store.size,pri.store.size",
+        )
+    });
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(
+        reply.text(),
+        "logs 2.9kb 2.9kb\ndocs 0b    0b\ntorn null  null\n"
+    );
+    assert_eq!(
+        read,
+        [(S3Op::Get, 3 + 5)],
+        "a GET an index and a GET a shard"
+    );
+    let bytes = get(&r, "/_cat/indices/logs?h=i,ss&bytes=b&format=json");
+    assert_eq!(bytes.text(), r#"[{"i":"logs","ss":"3048"}]"#);
+    let (plain, read) = sent(&r, || get(&r, "/_cat/indices/logs,docs"));
+    assert!(!plain.text().contains("kb"), "{}", plain.text());
+    assert_eq!(
+        read,
+        [(S3Op::Get, 2)],
+        "no shard read unless a size is drawn"
+    );
+    let unit = get(&r, "/_cat/indices/logs?h=ss&bytes=kib");
+    assert_eq!(unit.status, 400, "{}", unit.text());
+}
+
+#[test]
+fn the_size_columns_are_refused_past_their_shard_bound_before_any_read() {
+    let r = rig();
+    index(&r, "big-a", 60);
+    index(&r, "big-b", 41);
+    let (reply, read) = sent(&r, || get(&r, "/_cat/indices/big-*?h=index,ss"));
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    assert!(reply.text().contains("too_many_shards"), "{}", reply.text());
+    budget::check(
+        "cat.store_size_refused.requests",
+        read.iter().map(|(_, n)| n).sum(),
+        "two indices past the bound",
+    );
+    let under = get(&r, "/_cat/indices/big-a?h=index,ss");
+    assert_eq!(under.status, 200, "{}", under.text());
+    assert_eq!(under.text(), "big-a 0b\n");
 }

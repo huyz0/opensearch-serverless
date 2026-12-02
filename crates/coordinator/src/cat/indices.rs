@@ -3,8 +3,9 @@
 //!
 //! `_list` answers a page at a time; `_cat` answers the whole of what its
 //! pattern resolves to under the pattern cap and is never paged. The row has
-//! no document count or size: those are shard facts and nothing here reads
-//! shards, so they are left out rather than reported as zero.
+//! no document count: it is a shard fact no record holds. The size of a
+//! live commit is drawn only when `h` names it, as reading it costs a GET a
+//! shard ([cat-store-size](../../../../docs/specs/cat-store-size/SPEC.md)).
 
 use super::table::Table;
 use super::token;
@@ -43,11 +44,27 @@ const ALIASES: &[(&str, &str)] = &[
     ("r", "rep"),
     ("shards.replica", "rep"),
     ("shardsReplica", "rep"),
+    ("ss", "store.size"),
+    ("storeSize", "store.size"),
 ];
+
+/// The columns drawn when `h` names none: every one that reads no shard.
+const DEFAULTS: &[&str] = &[
+    "health",
+    "status",
+    "index",
+    "uuid",
+    "pri",
+    "rep",
+    "mapping_version",
+];
+
+/// The size columns, filled by a read of each shard's live commit.
+pub const SIZE_COLUMNS: [&str; 2] = ["store.size", "pri.store.size"];
 
 /// The empty index table, stock's leading columns first.
 #[must_use]
-pub fn table() -> Table<7> {
+pub fn table() -> Table<9> {
     Table::new([
         "health",
         "status",
@@ -56,14 +73,87 @@ pub fn table() -> Table<7> {
         "pri",
         "rep",
         "mapping_version",
+        "store.size",
+        "pri.store.size",
     ])
     .with_aliases(ALIASES)
+    .with_defaults(DEFAULTS)
+}
+
+/// Whether `table` draws a size column, so its shards' commits must be read.
+#[must_use]
+pub fn draws_size(table: &Table<9>) -> bool {
+    SIZE_COLUMNS.iter().any(|c| table.draws(c))
+}
+
+/// The unit `bytes` names (`ByteSizeUnit`), as its divisor; none draws a
+/// size as stock's `ByteSizeValue` does, in the largest unit it reaches.
+///
+/// # Errors
+///
+/// The words of the refusal of a unit stock does not know.
+pub fn byte_unit(bytes: Option<&str>) -> Result<Option<u64>, String> {
+    let Some(unit) = bytes else {
+        return Ok(None);
+    };
+    let power = match unit {
+        "b" => 0,
+        "k" | "kb" => 1,
+        "m" | "mb" => 2,
+        "g" | "gb" => 3,
+        "t" | "tb" => 4,
+        "p" | "pb" => 5,
+        // ALLOC: error path; one message.
+        other => {
+            return Err(format!(
+                "failed to parse setting [bytes] with value [{other}]"
+            ));
+        }
+    };
+    Ok(Some(1024u64.pow(power)))
+}
+
+/// A size cell: whole `unit`s when one is named, else stock's
+/// `ByteSizeValue.toString` (`Strings.format1Decimals`: one decimal, cut
+/// not rounded, and none when it is 0), as `208b`, `5.2kb`, `1gb`.
+#[must_use]
+pub fn size_cell(bytes: u64, unit: Option<u64>) -> String {
+    if let Some(unit) = unit {
+        // ALLOC: one cell a row.
+        return bytes.checked_div(unit).unwrap_or(bytes).to_string();
+    }
+    let (divisor, suffix) = [
+        (1u64 << 50, "pb"),
+        (1 << 40, "tb"),
+        (1 << 30, "gb"),
+        (1 << 20, "mb"),
+        (1 << 10, "kb"),
+    ]
+    .into_iter()
+    .find(|(d, _)| bytes >= *d)
+    .unwrap_or((1, "b"));
+    let whole = bytes.checked_div(divisor).unwrap_or(bytes);
+    // One decimal, cut: tenths of the unit past the whole ones.
+    let tenth = bytes
+        .checked_rem(divisor)
+        .unwrap_or(0)
+        .saturating_mul(10)
+        .checked_div(divisor)
+        .unwrap_or(0);
+    if tenth == 0 {
+        // ALLOC: one cell a row.
+        format!("{whole}{suffix}")
+    } else {
+        // ALLOC: one cell a row.
+        format!("{whole}.{tenth}{suffix}")
+    }
 }
 
 /// Adds an index's row: always `green` and `open` with no replicas, as there
 /// is no closed state, no replica to report and nothing unassigned.
-pub fn row(table: &mut Table<7>, name: &str, uuid: &str, shards: u32, mapping_version: u64) {
-    // ALLOC: the seven cells of one row, bounded by the name and uuid.
+/// The size cells are `null` until filled.
+pub fn row(table: &mut Table<9>, name: &str, uuid: &str, shards: u32, mapping_version: u64) {
+    // ALLOC: the nine cells of one row, bounded by the name and uuid.
     table.row([
         // ALLOC: constant cells.
         "green".to_owned(),
@@ -77,6 +167,9 @@ pub fn row(table: &mut Table<7>, name: &str, uuid: &str, shards: u32, mapping_ve
         "0".to_owned(),
         // ALLOC: the version cell.
         mapping_version.to_string(),
+        // ALLOC: constant cells, until a read fills them.
+        "null".to_owned(),
+        "null".to_owned(),
     ]);
 }
 
