@@ -69,7 +69,7 @@ pub(crate) fn detector(fleet: &Fleet, probe: Arc<Probe>, enabled: bool) -> Early
 #[test]
 fn the_setting_is_off_by_default_and_registers() {
     assert_eq!(EARLY_REVOKE.key(), "serverless.lease.early_revoke");
-    assert!(!EARLY_REVOKE.default());
+    assert!(EARLY_REVOKE.default());
     Registry::new(&[SETTINGS]).unwrap();
 }
 
@@ -251,8 +251,9 @@ fn a_lease_renewed_within_two_seconds_and_the_skew_margin_declines() {
         early.on_refused("p", "ep", address(), now),
         Verdict::Declined(Declined::RecentlyDeclined)
     );
-    // A fresh detector, one millisecond past the settle time, revokes.
-    let early = detector(&fleet, probe, true);
+    // The decline lasts a second, not a lifetime: the same detector tries
+    // again once the lease has aged past the settle time, and revokes.
+    fleet.clock.advance(1_000);
     assert_eq!(
         early.on_refused("p", "ep", address(), now - 500),
         Verdict::Revoked

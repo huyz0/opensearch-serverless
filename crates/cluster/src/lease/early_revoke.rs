@@ -19,8 +19,8 @@
 //! needless handover, never two writers: the write log and shard heads
 //! fence.
 //!
-//! Off by default (`serverless.lease.early_revoke`) until the takeover and
-//! fencing suites pass with it on and the stall it cuts is measured. The
+//! On by default (`serverless.lease.early_revoke`): the stall it cuts is
+//! measured in `tests/leave_window.rs`. The
 //! Java shell has no early revocation; Java nodes treat the revoked lease as
 //! dead and take part in the takeover unchanged.
 //!
@@ -45,10 +45,10 @@ use super::lock;
 use super::membership::Membership;
 
 /// `serverless.lease.early_revoke`: revoke a refused peer's lease before
-/// it expires. Default `false`.
+/// it expires. Default `true`.
 pub const EARLY_REVOKE: BoolSetting = BoolSetting::new(
     "serverless.lease.early_revoke",
-    false,
+    true,
     Scope::Node,
     "Revoke the lease of a peer whose transport port refuses connections, \
      confirmed by a second refused connect, before the lease expires.",
@@ -56,6 +56,16 @@ pub const EARLY_REVOKE: BoolSetting = BoolSetting::new(
 
 /// Every setting this crate defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[EARLY_REVOKE.setting()];
+
+/// Whether the process a lease names is gone: its transport port, bound
+/// before its first lease and kept to its last, refuses a connect. A node
+/// started under the id of one that was killed takes the lease over at
+/// once on this, instead of refusing to start until the lease runs out.
+pub(super) fn holder_is_gone(address: &str) -> bool {
+    address
+        .parse::<SocketAddr>()
+        .is_ok_and(|a| TcpProbe::default().refused(a))
+}
 
 /// How long ago a lease must have been renewed, beyond the skew margin,
 /// for a refusal to revoke it: a process that renewed this recently was
@@ -216,7 +226,9 @@ impl EarlyRevoke {
         let ttl = self.membership.config.ttl_millis;
         let (judged, lasts) = match verdict {
             Verdict::Revoked | Verdict::Gone => (Judged::Gone, ttl),
-            Verdict::Declined(Declined::Store) => (Judged::Declined, STORE_RETRY_MILLIS),
+            Verdict::Declined(Declined::Store | Declined::RenewedRecently) => {
+                (Judged::Declined, STORE_RETRY_MILLIS)
+            }
             _ => (Judged::Declined, ttl),
         };
         let until = self.membership.clock.now_millis().saturating_add(lasts);

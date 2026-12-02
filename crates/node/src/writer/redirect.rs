@@ -46,7 +46,19 @@ impl WriterRole {
         shard: u32,
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
-        let results = self.routes.forward(node, index, shard, group);
+        let mut results = self.routes.forward(node, index, shard, group);
+        if results.first().is_some_and(refused_as_gone) {
+            // Nothing reached the owner and its lease is revoked: place the
+            // group again, once, on whoever owns the shard now.
+            results = match self.routes.owner(index, shard) {
+                Owner::Node(next) if next != node => {
+                    self.routes.forward(&next, index, shard, group)
+                }
+                // Applied here or sent where the head names, never forwarded
+                // through this method again.
+                _ => self.take_after_refusal(node, index, shard, group, results),
+            };
+        }
         if results
             .iter()
             .any(|r| matches!(r, ItemResult::Failed { status, .. } if *status >= 500))
@@ -131,6 +143,11 @@ impl WriterRole {
         };
         items_of(outcomes, index, shard)
     }
+}
+
+/// Whether a forward found its owner gone before sending anything.
+fn refused_as_gone(result: &ItemResult) -> bool {
+    matches!(result, ItemResult::Failed { error, .. } if error.kind() == crate::cluster_owner::OWNER_GONE)
 }
 
 /// Whether a forward was refused because the peer does not own the shard.

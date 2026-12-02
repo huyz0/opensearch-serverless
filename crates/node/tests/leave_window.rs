@@ -1,0 +1,230 @@
+//! Meter: how many writes fail, and for how long, when a node of three
+//! real processes leaves under load, by `SIGTERM` and by `SIGKILL`.
+//! Provisional (one machine); run with `LEAVE_METER=1` and read the table.
+
+#![cfg(all(feature = "reader", feature = "writer", feature = "coordinator", unix))]
+// ARITH: a meter over small counts and millisecond spans; an overflow
+// panics the test.
+#![allow(clippy::arithmetic_side_effects, clippy::disallowed_methods)]
+
+mod suite_rig;
+
+use std::net::SocketAddr;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use suite_rig::{Cluster, Reply, wait_for};
+
+struct Proc {
+    child: Child,
+    http: SocketAddr,
+}
+
+impl Proc {
+    fn signal(&self, name: &str) {
+        let _ = Command::new("kill")
+            .arg(format!("-{name}"))
+            .arg(self.child.id().to_string())
+            .status();
+    }
+    fn call(&self, method: &str, target: &str, body: Option<&str>) -> Reply {
+        suite_rig::request(self.http, method, target, body.map(str::as_bytes))
+    }
+}
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("a port")
+        .local_addr()
+        .expect("an address")
+        .port()
+}
+
+fn spawn(cluster: &Cluster, id: &str, ttl_ms: u64) -> Proc {
+    let (endpoint, bucket, region, access, secret) = cluster.store();
+    let http: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().expect("addr");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oss-node"));
+    command
+        .env("OSS_NODE_ID", id)
+        .env("OSS_STORE", "s3")
+        .env("OSS_S3_ENDPOINT", endpoint)
+        .env("OSS_S3_BUCKET", bucket)
+        .env("OSS_S3_REGION", region)
+        .env("OSS_S3_ACCESS_KEY", access)
+        .env("OSS_S3_SECRET_KEY", secret)
+        .env("OSS_HTTP_ADDR", http.to_string())
+        .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{}", free_port()))
+        .env("OSS_LEASE_TTL_MS", ttl_ms.to_string())
+        .env("OSS_MEMORY_BYTES", "8589934592")
+        .stdout(Stdio::null())
+        .stderr(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(format!("/tmp/leave-{id}.log"))
+                .map_or_else(|_| Stdio::null(), Stdio::from),
+        );
+    let child = command.spawn().expect("the node binary starts");
+    let proc = Proc { child, http };
+    wait_for("the process answers", 30, || {
+        std::net::TcpStream::connect(http).is_ok()
+            && proc.call("GET", "/_cluster/health", None).status == 200
+    });
+    proc
+}
+
+/// One failed write: seconds after the stop, and why.
+type Failure = (f64, String);
+
+fn run(mode: &str, ttl_ms: u64) -> (u64, Vec<Failure>) {
+    let mut cluster = Cluster::new(ttl_ms, 4, false).expect("a store");
+    let _ = &mut cluster;
+    let mut procs: Vec<Proc> = ["a", "b", "c"]
+        .iter()
+        .map(|id| {
+            let p = spawn(&cluster, id, ttl_ms);
+            std::thread::sleep(Duration::from_millis(500));
+            p
+        })
+        .collect();
+    let mut victim = procs.pop().expect("three nodes");
+    let all = |p: &[Proc], v: &Proc| {
+        p.iter().chain([v]).all(|p| {
+            p.call("GET", "/_cluster/health", None)
+                .text()
+                .contains("\"number_of_nodes\":3")
+        })
+    };
+    let made = procs[0].call(
+        "PUT",
+        "/logs",
+        Some(r#"{"settings":{"index":{"number_of_shards":12}},"mappings":{"properties":{"n":{"type":"integer"}}}}"#),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    wait_for("three see three", 60, || all(&procs, &victim));
+    // Warm: every survivor can write every shard.
+    for i in 0..60 {
+        let r = procs[i % 2].call("POST", "/_bulk", Some(&doc(&format!("w{i}"))));
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let sent = Arc::new(AtomicU64::new(0));
+    let failures: Arc<Mutex<Vec<Failure>>> = Arc::default();
+    let at: Arc<Mutex<Option<Instant>>> = Arc::default();
+    let counter = Arc::new(AtomicU64::new(0));
+    let acked: Arc<Mutex<Vec<String>>> = Arc::default();
+    std::thread::scope(|scope| {
+        for t in 0..4usize {
+            let acked = &acked;
+            let (stop, sent, failures, at, counter) = (&stop, &sent, &failures, &at, &counter);
+            let target = &procs[t % 2];
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let n = counter.fetch_add(1, Ordering::Relaxed);
+                    let r = target.call("POST", "/_bulk", Some(&doc(&format!("m{n}"))));
+                    sent.fetch_add(1, Ordering::Relaxed);
+                    let ok = r.status == 200 && r.text().contains("\"errors\":false");
+                    if ok {
+                        acked.lock().unwrap().push(format!("m{n}"));
+                    } else {
+                        let since = at
+                            .lock()
+                            .unwrap()
+                            .map_or(-1.0, |s| s.elapsed().as_secs_f64());
+                        let text = r.text();
+                        let why: String = text.chars().take(420).collect();
+                        failures.lock().unwrap().push((since, why));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+        }
+        std::thread::sleep(Duration::from_secs(3));
+        *at.lock().unwrap() = Some(Instant::now());
+        if mode == "flap" {
+            // Three kill -9 and restart cycles of the same id.
+            for _ in 0..3 {
+                victim.signal("KILL");
+                let _ = victim.child.wait();
+                std::thread::sleep(Duration::from_millis(2_000));
+                victim = spawn(&cluster, "c", ttl_ms);
+                std::thread::sleep(Duration::from_millis(ttl_ms + 2_000));
+            }
+        } else if mode == "restart" {
+            victim.signal("KILL");
+            let _ = victim.child.wait();
+            std::thread::sleep(Duration::from_millis(1_000));
+            victim = spawn(&cluster, "c", ttl_ms);
+            std::thread::sleep(Duration::from_millis(ttl_ms + 5_000));
+        } else {
+            victim.signal(if mode == "graceful" { "TERM" } else { "KILL" });
+            std::thread::sleep(Duration::from_millis(ttl_ms * 2 + 10_000));
+        }
+        stop.store(true, Ordering::Relaxed);
+    });
+    let _ = procs[0].call("POST", "/logs/_refresh", None);
+    let counted = procs[0]
+        .call(
+            "POST",
+            "/logs/_search",
+            Some(r#"{"query":{"match_all":{}},"size":0,"track_total_hits":true}"#),
+        )
+        .text();
+    let have: u64 = counted
+        .split_once("\"value\":")
+        .map(|(_, r)| {
+            r.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+        })
+        .and_then(|d| d.parse().ok())
+        .unwrap_or(0);
+    println!(
+        "METER   acknowledged={} searchable_docs_incl_60_warm={have}",
+        acked.lock().unwrap().len()
+    );
+    let failures = failures.lock().unwrap().clone();
+    (sent.load(Ordering::Relaxed), failures)
+}
+
+fn doc(id: &str) -> String {
+    format!("{{\"index\":{{\"_index\":\"logs\",\"_id\":\"{id}\"}}}}\n{{\"n\":1}}\n")
+}
+
+#[test]
+fn leave_window_meter() {
+    if std::env::var_os("LEAVE_METER").is_none() {
+        return;
+    }
+    let ttl: u64 = std::env::var("LEAVE_TTL_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10_000);
+    let only = std::env::var("LEAVE_MODES").unwrap_or_default();
+    for mode in ["graceful", "kill9", "restart", "flap"] {
+        if !only.is_empty() && !only.contains(mode) {
+            continue;
+        }
+        let (sent, failures) = run(mode, ttl);
+        let after: Vec<&Failure> = failures.iter().filter(|(s, _)| *s >= 0.0).collect();
+        let last = after.iter().map(|(s, _)| *s).fold(0.0, f64::max);
+        let first = after.iter().map(|(s, _)| *s).fold(f64::MAX, f64::min);
+        println!(
+            "METER mode={mode} ttl_ms={ttl} sent={sent} failed={} first_s={:.1} last_s={last:.1}",
+            after.len(),
+            if after.is_empty() { 0.0 } else { first }
+        );
+        for (s, why) in after.iter().take(3) {
+            println!("METER   sample t={s:.1}s {why}");
+        }
+    }
+}

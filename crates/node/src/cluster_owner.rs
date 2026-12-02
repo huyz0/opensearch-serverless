@@ -6,7 +6,9 @@
 //! owner, and the shard head's conditional write is what makes one node the
 //! owner in fact.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use oss_cluster::placement::{ROLE_INGEST, ShardKey, has_role, owner};
 use oss_format::NodeLease;
@@ -75,7 +77,20 @@ pub struct ClusterRoutes<S, L, B> {
     send: B,
     self_id: String,
     reads: Option<Arc<dyn GetSend>>,
+    /// Processes (node id, ephemeral id) whose lease this node revoked or
+    /// found revoked after a refused forward, until the stamp: the next lease
+    /// read drops them, and until then no shard is placed on them.
+    gone: Mutex<HashMap<(String, String), Instant>>,
 }
+
+/// How long a refused owner stays out of placement on this node when the
+/// lease read has not yet dropped it.
+const GONE_FOR: Duration = Duration::from_secs(60);
+
+/// The kind a forward's failure carries when the owner refused the
+/// connection and its lease is revoked: nothing was sent, and the shard
+/// has another owner now.
+pub const OWNER_GONE: &str = "owner_gone_exception";
 
 impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
     /// Routes for node `self_id`: indexes from `indexes`, members from
@@ -88,7 +103,30 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
             // ALLOC: one id, once a node.
             self_id: self_id.to_owned(),
             reads: None,
+            gone: Mutex::default(),
         }
+    }
+
+    fn mark_gone(&self, node: &str) {
+        let held = self.leases.current();
+        if let Some(lease) = held.iter().find(|l| l.node_id == node) {
+            let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
+            gone.retain(|_, until| *until > now);
+            // ALLOC: one entry a refused process, expired ones dropped above.
+            gone.insert(
+                (lease.node_id.clone(), lease.ephemeral_id.clone()),
+                now.checked_add(GONE_FOR).unwrap_or(now),
+            );
+        }
+    }
+
+    fn is_gone(&self, lease: &NodeLease) -> bool {
+        let gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
+        !gone.is_empty()
+            && gone
+                .get(&(lease.node_id.clone(), lease.ephemeral_id.clone()))
+                .is_some_and(|until| *until > Instant::now())
     }
 
     /// The same, forwarding a get of a shard another node owns with `reads`.
@@ -202,7 +240,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         let key = ShardKey::new(&index.name, i32::try_from(shard).unwrap_or(i32::MAX));
         let ids = leases
             .iter()
-            .filter(|l| live_writer(l))
+            .filter(|l| live_writer(l) && !self.is_gone(l))
             .map(|l| l.node_id.as_str());
         match owner(key, ids) {
             Some(id) if id != self.self_id => Owner::Node(id.to_owned()),
@@ -361,6 +399,10 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                         "content_too_long_exception",
                         "the bulk is too large to forward",
                     );
+                }
+                Err(ForwardError::Gone) => {
+                    self.mark_gone(node);
+                    return failed_all(group, 503, OWNER_GONE, &ForwardError::Gone.to_string());
                 }
                 Err(e) => {
                     let why = e.to_string();
