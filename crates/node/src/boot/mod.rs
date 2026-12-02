@@ -90,6 +90,7 @@ pub struct Node {
     provider_loop: Option<Renewal>,
     following: Option<follow::Following>,
     membership: Arc<Membership>,
+    farewell: join::Farewell,
     node_id: String,
     /// This process's ephemeral id, which a signed call to it names.
     ephemeral: String,
@@ -127,10 +128,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .map_err(cluster)?,
     );
     let ephemeral = format!("{:x}-{:x}", clock.now_millis(), std::process::id());
-    // The epochs an earlier process of this node left, read from its own
-    // lease register whether or not it is still listed or has expired: this
-    // process writes above them and names them in every lease, so a
-    // successor still fences them.
+    // The epochs an earlier process of this node left, read from its own lease
+    // register: this process writes above them and names them in every lease.
     let inherited = earlier_epochs(store.as_ref(), &config.base, &config.node_id)?;
     let first_epoch = inherited
         .iter()
@@ -172,7 +171,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late_tasks_slot = tasks::register(&mut registry)?;
     let late_prepare = placement::register(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
-    let read_clock = join::register(&mut registry, &membership)?;
+    let (read_clock, departed) = join::register(&mut registry, &membership)?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
     let shard_action = search_shard::register(&mut registry, config)?;
     let mut handlers = registry.into_handlers();
@@ -232,8 +231,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         i64::try_from(first_epoch).unwrap_or(i64::MAX),
         REPLAY_BUFFER,
     );
-    // The take pass reads a dead node's log through the same predecessors the
-    // opener uses, so a log is fenced once however a shard is taken.
+    // The take pass reads a dead node's log through the opener's predecessors.
     let predecessors = Arc::clone(&takeover.predecessors);
     let opener = HeadOpener::new(
         Arc::clone(&heads),
@@ -248,9 +246,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     .with_open_from_logged(config.commit_logged.opens());
     let opener = support::with_member_commits(opener, buckets.as_ref());
     let opener = support::with_extension_modules(opener, config, &store, &budget);
-    // One cache of the indexes this node reads, shared by every route that
-    // resolves one; its confirmations are the change stripes every node
-    // records its descriptor changes in.
+    // One cache of the indexes this node reads, shared by every route.
     let index_cache = if config.index_confirm_millis == 0 {
         None
     } else {
@@ -296,7 +292,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         forwarder,
         &config.node_id,
     )
-    .with_reads(Arc::new(reads));
+    .with_reads(Arc::new(reads))
+    .with_departed(departed);
     let writer = Writer {
         committer: Arc::clone(&committer),
         routes: Arc::new(routes),
@@ -398,7 +395,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         &membership,
         &config.node_id,
     );
-    join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
+    let farewell = join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
     let listener = TcpListener::bind(config.http)
         .map_err(|e| BootError::Bind(format!("{}: {e}", config.http)))?;
     let role = Arc::clone(&assembled.role);
@@ -491,6 +488,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         pack_collect: collect_packs(&node_config, config, &store, &membership, &clock, &budget),
         following,
         membership,
+        farewell,
         node_id: config.node_id.clone(),
         ephemeral,
         crashed: false,

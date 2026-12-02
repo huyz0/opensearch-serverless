@@ -389,3 +389,30 @@ fn only_a_security_failure_with_401_or_403_is_unauthorized() {
         }
     }
 }
+
+#[test]
+fn a_stopping_server_answers_the_request_it_has_taken_before_closing() {
+    let budget = budget();
+    let server = serve(
+        config(),
+        &budget,
+        handlers(vec![(
+            "test:slow",
+            Arc::new(Slow(Duration::from_millis(300))),
+        )]),
+    );
+    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
+    let peer = peer(&server);
+    let call = {
+        let (client, peer) = (Arc::clone(&client), peer.clone());
+        thread::spawn(move || {
+            client
+                .call(&peer, call("test:slow", false, 5_000), |_| Ok(()))
+                .map(|_| ())
+        })
+    };
+    thread::sleep(Duration::from_millis(100));
+    // The call is being answered; the stop waits for it.
+    drop(server);
+    call.join().unwrap().expect("answered, not cut off");
+}

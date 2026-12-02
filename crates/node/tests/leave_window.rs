@@ -65,7 +65,13 @@ fn spawn(cluster: &Cluster, id: &str, ttl_ms: u64) -> Proc {
         .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{}", free_port()))
         .env("OSS_LEASE_TTL_MS", ttl_ms.to_string())
         .env("OSS_MEMORY_BYTES", "8589934592")
-        .stdout(Stdio::null())
+        .stdout(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(format!("/tmp/leave-{id}.out"))
+                .map_or_else(|_| Stdio::null(), Stdio::from),
+        )
         .stderr(
             std::fs::OpenOptions::new()
                 .create(true)

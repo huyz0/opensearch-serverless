@@ -17,6 +17,9 @@ impl Node {
         // The renewal and timers stop first; the role is retired after the
         // server that feeds it is gone.
         drop(self.renewal.take());
+        // Peers place no shard on this node from here on; it goes on serving
+        // what they forward until its shards are given back.
+        (self.farewell)();
         drop(self.dead_logs.take());
         drop(self.orphan_sweep.take());
         drop(self.following.take());
@@ -28,13 +31,14 @@ impl Node {
             running.server.shutdown();
             role
         });
-        drop(self.transport.take());
-        match role {
+        let pass = match role {
             Some(role) if timeout_millis > 0 => {
                 role.retire(now, now.saturating_add(timeout_millis))
             }
             _ => HibernatePass::default(),
-        }
+        };
+        drop(self.transport.take());
+        pass
     }
 }
 
