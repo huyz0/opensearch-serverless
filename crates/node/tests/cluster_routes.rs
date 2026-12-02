@@ -473,7 +473,7 @@ fn a_commit_switch_left_on_without_its_companion_is_400_and_writes_nothing() {
     assert!(
         refused
             .text()
-            .contains("[serverless.wal.node_log.commits.logged] needs"),
+            .contains("[serverless.wal.node_log.commits.logged] and [serverless.wal.node_log.commits.open_from_logged] need"),
         "{}",
         refused.text()
     );
@@ -511,11 +511,33 @@ fn a_commit_switch_left_on_without_its_companion_is_400_and_writes_nothing() {
         "{}",
         open_on.text()
     );
+    // An update naming no commit switch is not refused for what is held:
+    // a register a Java or older node wrote with staging off and logging on
+    // still takes unrelated settings.
+    oss_meta::ClusterConfig::new(Arc::clone(&r.store), "")
+        .expect("the register")
+        .update(
+            &[
+                ("serverless.wal.node_log.commits.staging", Some("false")),
+                ("serverless.wal.node_log.commits.logged", Some("true")),
+            ],
+            &mut vec![0u8; 1 << 16],
+        )
+        .expect("written around the route");
+    let unrelated = call(
+        &r,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"serverless.bucket":"auto"}}"#),
+    );
+    assert_eq!(unrelated.status, 200, "{}", unrelated.text());
     let all_off = call(
         &r,
         "PUT",
         "/_cluster/settings",
-        Some(r#"{"persistent":{"serverless.wal.node_log.commits.staging":"false"}}"#),
+        Some(
+            r#"{"persistent":{"serverless.wal.node_log.commits.staging":"false","serverless.wal.node_log.commits.logged":"false"}}"#,
+        ),
     );
     assert_eq!(all_off.status, 200, "{}", all_off.text());
 }

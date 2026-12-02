@@ -197,6 +197,12 @@ impl Cluster {
     /// The configuration of the node `id`: a knob that moved to the cluster
     /// register is read from it, as a node's start reads it, and otherwise
     /// takes what this rig sets for the variable it used to be.
+    ///
+    /// This differs from a node's start (`persisted::over`) on purpose where
+    /// the register does not set a knob, or sets a value it refuses: a node
+    /// takes the default there, and the rig takes its own variable, so the
+    /// suites that set a moved knob through the rig (its lease lifetime among
+    /// them) keep running as they did.
     fn config(&self, id: &str) -> NodeConfig {
         use oss_types::settings::Source;
         let register = oss_node::boot::persisted::register(|k| self.lookup("rig", k))

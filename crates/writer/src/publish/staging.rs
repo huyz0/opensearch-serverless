@@ -152,33 +152,51 @@ pub fn unmatched(source: &dyn Source) -> Unmatched {
     }
 }
 
+/// Whether `key` is one of the commit switches [`check_switches`] judges.
+#[must_use]
+pub fn is_switch(key: &str) -> bool {
+    [&STAGING, &LOGGED, &OPEN_FROM_LOGGED]
+        .iter()
+        .any(|s| s.setting().key == key)
+}
+
 /// Refuses settings that leave a commit switch on without its companion, as
 /// a settings update would leave them.
 ///
 /// # Errors
 ///
-/// What to turn off with it, for logging left on without staging or
-/// opening left on without logging.
+/// Every switch to turn off with the update, for logging left on without
+/// staging or opening left on without logging.
 pub fn check_switches(source: &dyn Source) -> Result<(), String> {
     let unmatched = unmatched(source);
-    let (on, needs, why) = if unmatched.logged {
-        (&LOGGED, &STAGING, "it logs staged commits only")
-    } else if unmatched.open {
-        (
-            &OPEN_FROM_LOGGED,
-            &LOGGED,
-            "it opens from logged commits only",
-        )
-    } else {
-        return Ok(());
+    let key = |s: &BoolSetting| s.setting().key;
+    let reason = match (unmatched.logged, unmatched.open) {
+        (false, false) => return Ok(()),
+        (true, true) => format!(
+            "[{}] and [{}] need [{}]: logging logs staged commits only, and opening opens \
+             logged ones only; set [{}] and [{}] to false in the same update",
+            key(&LOGGED),
+            key(&OPEN_FROM_LOGGED),
+            key(&STAGING),
+            key(&LOGGED),
+            key(&OPEN_FROM_LOGGED)
+        ),
+        (true, false) => format!(
+            "[{}] needs [{}]: it logs staged commits only; set [{}] to false in the same update",
+            key(&LOGGED),
+            key(&STAGING),
+            key(&LOGGED)
+        ),
+        (false, true) => format!(
+            "[{}] needs [{}]: it opens from logged commits only; set [{}] to false in the same \
+             update",
+            key(&OPEN_FROM_LOGGED),
+            key(&LOGGED),
+            key(&OPEN_FROM_LOGGED)
+        ),
     };
     // ALLOC: one message, once, on a refused update.
-    Err(format!(
-        "[{}] needs [{}]: {why}; set [{}] to false in the same update",
-        on.setting().key,
-        needs.setting().key,
-        on.setting().key
-    ))
+    Err(reason)
 }
 
 #[cfg(test)]
@@ -219,7 +237,22 @@ mod tests {
         let refused = |pairs: &[(&str, &str)]| check_switches(&pairs).err();
         assert_eq!(refused(&[]), None, "the defaults stand together");
         let staging_off = refused(&[(key(&STAGING), "false")]).expect("refused");
-        assert!(staging_off.starts_with("[serverless.wal.node_log.commits.logged] needs"));
+        assert!(
+            staging_off.starts_with(
+                "[serverless.wal.node_log.commits.logged] and \
+                 [serverless.wal.node_log.commits.open_from_logged] need"
+            ),
+            "both named at once: {staging_off}"
+        );
+        let staging_and_logged_off =
+            refused(&[(key(&STAGING), "false"), (key(&LOGGED), "false")]).expect("refused");
+        assert!(
+            staging_and_logged_off
+                .starts_with("[serverless.wal.node_log.commits.open_from_logged] needs"),
+            "{staging_and_logged_off}"
+        );
+        assert!(is_switch(key(&STAGING)) && is_switch(key(&OPEN_FROM_LOGGED)));
+        assert!(!is_switch(CHECKPOINT_MILLIS.setting().key));
         let logged_off = refused(&[(key(&LOGGED), "false")]).expect("refused");
         assert!(
             logged_off.starts_with("[serverless.wal.node_log.commits.open_from_logged] needs"),

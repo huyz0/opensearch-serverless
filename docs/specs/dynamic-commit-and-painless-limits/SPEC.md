@@ -38,8 +38,8 @@ Moving the three commit switches had its own two reviews; both chose a read at s
 - AC-7: a node reads staging, logging and opening from logged commits from the register at start, each `true` when not set; the three variables are ignored and each named in a warning.
 - AC-8: with staging off, logging and opening are off; with logging off, opening is off; neither combination stops a node from starting, and each switch turned off this way is named in a warning.
 - AC-9: a checked register update judges the settings as the update leaves them, read in the attempt that writes them, and writes nothing it refuses.
-- AC-10: `PUT /_cluster/settings` refuses (400) an update that leaves logging on with staging off, or opening on with logging off, judged against what the register already holds; a node's start still derives such a register off (AC-8), for a register written another way.
-- AC-11: the in-process test rig starts its nodes with the knobs that moved to the register read from it, so a test sets the commit switches with a register write, as an operator does.
+- AC-10: `PUT /_cluster/settings` refuses (400) an update that names a commit switch and leaves logging on with staging off, or opening on with logging off, judged against what the register already holds, naming every switch to turn off in one message; an update that names no commit switch is not refused for a combination the register already holds; a node's start still derives such a register off (AC-8), for a register written another way.
+- AC-11: the in-process test rig starts its nodes with the knobs that moved to the register read from it when the register sets them, so a test sets the commit switches with a register write; where the register does not, the rig keeps its own variable.
 
 ## Test plan
 
