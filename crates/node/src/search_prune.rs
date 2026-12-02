@@ -185,7 +185,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         term,
                         digest,
                         quiet.is_some(),
-                        quiet.unwrap_or(now),
+                        quiet.unwrap_or((now, now)),
                         size,
                     );
                     if fresh.verified && fresh.quiet_within(keep, now) {
@@ -211,7 +211,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         {
             *first = false;
         }
-        self.refresh_opened(members, &skip, &judged_only, reads);
+        self.refresh_opened(members, &mut skip, &judged_only, reads);
         skip
     }
 
@@ -357,7 +357,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
     fn refresh_opened(
         &self,
         members: &[(&str, u32)],
-        skip: &[bool],
+        skip: &mut [bool],
         indexes: &[&str],
         reads: &mut PlanReads,
     ) {
@@ -366,11 +366,23 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .iter()
             .copied()
             .filter(|index| {
-                members.iter().zip(skip).any(|((name, shard), skipped)| {
-                    name == index && !skipped && self.lock().peek(&set_key(name, *shard)).is_none()
-                })
+                members
+                    .iter()
+                    .zip(skip.iter())
+                    .any(|((name, shard), skipped)| {
+                        name == index
+                            && !skipped
+                            && self.lock().peek(&set_key(name, *shard)).is_none()
+                    })
             })
             .collect();
+        // The rest open nothing they know of: their read-ahead goes, so a
+        // shard evicted before the fan-out reaches it reads a fresh one.
+        for index in indexes {
+            if !opened.contains(index) {
+                reads.forget_descriptor(index);
+            }
+        }
         let read = fanout::run(READ_CONCURRENCY, &opened, |index| {
             oss_reader::read_descriptor(&self.store, &self.base, index)
         });
@@ -384,6 +396,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 continue;
             }
             reads.forget_descriptor(index);
+            // Changed or unread: what was judged on the kept one is searched.
+            for ((name, _), skipped) in members.iter().zip(skip.iter_mut()) {
+                if name == index {
+                    *skipped = false;
+                }
+            }
             if let Ok(Some((bytes, meta))) = outcome {
                 let meta = Arc::new(meta);
                 self.kept().keep_index(index, &bytes, &meta, now);

@@ -234,7 +234,11 @@ digest skipped with no time limit (now: a sight must finish before the read star
 refreshed an entry another search had replaced at a later term (now: term and uuid must match);
 a kept descriptor fed the opens of shards not skipped (now: read again before an open). They also
 asked that the ADR record the accepted keep (amended), that the keep count from the head read's
-start, and that an entry past the byte bound be refused. Hazards named
+start, and that an entry past the byte bound be refused. A second round: one MERGE, one BLOCK
+(a verified entry stored its sight's start as its finish, so a third overlapping search could
+verify on it), fixed by keeping both times; also taken from it: a shard evicted before its open
+never reads a kept descriptor, and a descriptor found changed before an open unskips its index's
+shards. Hazards named
 and the tests that hold them: a commit published at the seen term (AC-15), a restore or mapping
 change under the same name (AC-16), a head taken since (AC-15), the bound (unit tests in
 crates/node/src/search_prune_kept.rs).

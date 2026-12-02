@@ -56,14 +56,14 @@ pub(crate) struct KeptShard {
 
 impl KeptShard {
     /// A commit at `term` with `digest`, of `size` bytes, whose head was
-    /// read quiet at `quiet_at`, verified when its register was read after a
-    /// quiet head at `term`.
+    /// read quiet by a read from `quiet_at` to `quiet_done`, verified when
+    /// its register was read after a quiet head at `term`.
     pub(crate) fn new(
         uuid: &str,
         term: u64,
         digest: PruningDigest,
         verified: bool,
-        quiet_at: Instant,
+        (quiet_at, quiet_done): (Instant, Instant),
         size: usize,
     ) -> Self {
         Self {
@@ -73,7 +73,7 @@ impl KeptShard {
             digest: Arc::new(digest),
             verified,
             quiet_at,
-            quiet_done: quiet_at,
+            quiet_done,
             size,
         }
     }
@@ -153,9 +153,10 @@ impl<M> Kept<M> {
         self.shards.get(&(index.to_owned(), shard))
     }
 
-    /// When shard `shard` of `index`'s head was seen quiet at `term` under
-    /// `uuid` before `read_from`, the start of a register read at `term`:
-    /// that sight verifies the register. A sight after the read started
+    /// When the read that saw shard `shard` of `index`'s head quiet at
+    /// `term` under `uuid` started and finished, if it finished before
+    /// `read_from`, the start of a register read at `term`: that sight
+    /// verifies the register. A sight finished after the read started
     /// proves nothing of what it read.
     pub(crate) fn quiet_before(
         &self,
@@ -164,10 +165,10 @@ impl<M> Kept<M> {
         uuid: &str,
         term: u64,
         read_from: Instant,
-    ) -> Option<Instant> {
+    ) -> Option<(Instant, Instant)> {
         self.shard(index, shard)
             .filter(|k| k.uuid == uuid && k.term == term && k.quiet_done < read_from)
-            .map(|k| k.quiet_at)
+            .map(|k| (k.quiet_at, k.quiet_done))
     }
 
     /// Keeps `kept` for shard `shard` of `index`.
@@ -245,7 +246,7 @@ mod tests {
     }
 
     fn shard(size: usize, at: Instant) -> KeptShard {
-        KeptShard::new("u", 1, PruningDigest::default(), true, at, size)
+        KeptShard::new("u", 1, PruningDigest::default(), true, (at, at), size)
     }
 
     #[test]
@@ -343,11 +344,22 @@ mod tests {
         assert_eq!(kept.quiet_before("i", 0, "u", 1, now), None);
         assert_eq!(kept.quiet_before("i", 0, "u", 1, later), None);
         let after = later + Duration::from_millis(1);
-        assert_eq!(kept.quiet_before("i", 0, "u", 1, after), Some(later));
+        assert_eq!(
+            kept.quiet_before("i", 0, "u", 1, after),
+            Some((later, later))
+        );
         assert_eq!(kept.quiet_before("i", 0, "u", 2, after), None);
         assert_eq!(kept.quiet_before("i", 0, "v", 1, after), None);
         // A read that started before the register read but ended after it.
         kept.seen_quiet("i", 0, "u", 1, (now, after));
+        assert_eq!(kept.quiet_before("i", 0, "u", 1, after), None);
+        // A verified entry built from that sight keeps when it finished.
+        let (seen, done) = kept
+            .quiet_before("i", 0, "u", 1, after + Duration::from_millis(1))
+            .expect("seen before");
+        let verified = KeptShard::new("u", 1, PruningDigest::default(), true, (seen, done), 1);
+        kept.keep_shard("i", 0, verified);
+        assert_eq!(kept.quiet_before("i", 0, "u", 1, later), None);
         assert_eq!(kept.quiet_before("i", 0, "u", 1, after), None);
     }
 
