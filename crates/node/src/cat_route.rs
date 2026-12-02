@@ -19,7 +19,7 @@ use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 
 use crate::route_util::{flag, refuse, refused, send_table};
 
-/// The most names a pattern may match.
+/// The most names the patterns of one request may match.
 const PATTERN_CAP: usize = 1_000;
 
 /// The buffer a descriptor is read through: the most an index record is.
@@ -216,9 +216,10 @@ impl CatService {
         buf: &mut [u8],
         sized: &mut Vec<Sized>,
     ) -> Result<Table<9>, RestError> {
-        // ALLOC: one entry a name or match, bounded by the expression and the cap a pattern.
+        // ALLOC: one entry a name or match, bounded by the expression and the cap a request.
         let mut order: Vec<(String, bool)> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
+        let mut matches = 0usize;
         for name in expression.split(',').map(str::trim) {
             if name.is_empty() {
                 continue;
@@ -226,10 +227,19 @@ impl CatService {
             if let Some(prefix) = name.strip_suffix('*')
                 && !prefix.contains('*')
             {
-                let matched = self
-                    .descriptors
-                    .names_with_prefix(prefix, PATTERN_CAP)
-                    .map_err(|e| unavailable(&e))?;
+                // One cap for the request, however many patterns share it.
+                let left = PATTERN_CAP.saturating_sub(matches);
+                let matched = if left == 0 {
+                    Err(MetaError::TooManyMatches {
+                        // ALLOC: error path; the prefix for the refusal's words.
+                        prefix: prefix.to_owned(),
+                        cap: PATTERN_CAP,
+                    })
+                } else {
+                    self.descriptors.names_with_prefix(prefix, left)
+                }
+                .map_err(|e| unavailable(&e))?;
+                matches = matches.saturating_add(matched.len());
                 for m in matched {
                     if seen.insert(m.clone()) {
                         order.push((m, true));

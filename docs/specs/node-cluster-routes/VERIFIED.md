@@ -10,7 +10,7 @@ Run on 2026-11-20 in a Linux sandbox, emulator numbers provisional: `cargo test 
 - AC-6: `wait_for_nodes_waits_and_a_wait_that_ran_out_is_408`.
 - AC-7: `the_parameters_the_shell_refuses_are_501_and_its_hints_are_accepted`.
 - AC-8: `cat_health_is_one_row_in_text_or_json`.
-- AC-9: `cat_indices_answers_names_lists_and_prefixes_and_refuses_paging` and `a_prefix_past_the_pattern_cap_is_refused_rather_than_cut`.
+- AC-9: `cat_indices_answers_names_lists_and_prefixes_and_refuses_paging`, `a_prefix_past_the_pattern_cap_is_refused_rather_than_cut` and `the_pattern_cap_holds_for_the_request_not_each_pattern` (crates/node/tests/cat_pattern_cap.rs) (seen red: two patterns of 600 matches each answered 200).
 - AC-10: `list_indices_pages_in_name_order_and_the_token_resumes` and `list_indices_refuses_what_plan_refuses`.
 - AC-11: `list_indices_refuses_what_plan_refuses` (the list route), `cat_health_is_one_row_in_text_or_json` (`_cat/health`) and `cat_indices_answers_names_lists_and_prefixes_and_refuses_paging`.
 - AC-12: `requests_are_what_the_spec_says` and `a_lapsed_claim_by_an_owner_with_no_lease_is_dormant_and_asks_once_an_owner`.
