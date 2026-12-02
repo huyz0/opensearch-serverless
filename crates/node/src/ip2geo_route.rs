@@ -8,10 +8,20 @@
 //! A node ticks once an hour to start the refresh of each datasource whose
 //! slot it wins (`tick`); a node with none makes one read of the schedule.
 
+mod job;
 mod tick;
+
+pub use job::RefreshKind;
+
+/// The time between refresh ticks (`OSS_GEOSPATIAL_REFRESH_TICK_SECS`).
+#[must_use]
+pub fn tick_period() -> std::time::Duration {
+    tick::period_from_env()
+}
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_blob::BlobStore;
@@ -55,6 +65,9 @@ pub struct Ip2Geo {
     sources: Datasources,
     schedule: Schedule,
     shared: Arc<Shared>,
+    /// Set once the shared job loop owns the hourly tick, so the node's own
+    /// ticker thread stands down.
+    adopted: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -99,6 +112,7 @@ impl Ip2Geo {
         Ok(Self {
             sources: Datasources::new(store, base)?,
             schedule: Schedule::new(store, base).map_err(|e| StoreError::Name(e.to_string()))?,
+            adopted: AtomicBool::new(false),
             shared: Arc::new(Shared {
                 outbound,
                 allowed,
@@ -281,37 +295,53 @@ impl Ip2Geo {
         resp.send(200, JSON, answer.to_string().as_bytes())
     }
 
-    /// Starts a refresh of `name` unless one is running.
+    /// Starts a refresh of `name` on a thread of its own unless one is running.
     fn start(&self, name: &str, endpoint: &str) {
-        if !lock(&self.shared.running).insert(name.to_owned()) {
+        let (shared, name, endpoint) = (
+            Arc::clone(&self.shared),
+            name.to_owned(),
+            endpoint.to_owned(),
+        );
+        if !lock(&shared.running).insert(name.clone()) {
             return;
         }
-        lock(&self.shared.failed).remove(name);
-        let shared = Arc::clone(&self.shared);
-        let (name, endpoint) = (name.to_owned(), endpoint.to_owned());
         let done = Arc::clone(&shared);
         let spawned = std::thread::Builder::new()
             .name("ip2geo-refresh".to_owned())
-            .spawn(move || {
-                let _ = std::fs::create_dir_all(&shared.spool);
-                let result = Refresher {
-                    outbound: &shared.outbound,
-                    allowed: &shared.allowed,
-                    max_download_bytes: shared.max_download,
-                    max_csv_bytes: shared.max_download.saturating_mul(8),
-                    spool_dir: &shared.spool,
-                    tables: &shared.tables,
-                }
-                .refresh(&name, &endpoint);
-                if let Err(e) = result {
-                    lock(&shared.failed).insert(name.clone(), e.to_string());
-                }
-                lock(&shared.running).remove(&name);
-            });
+            .spawn(move || shared.refresh_marked(&name, &endpoint));
         if spawned.is_err() {
             // The thread never ran: nothing holds the name.
             lock(&done.running).clear();
         }
+    }
+
+    /// Refreshes `name` on the calling thread unless one is running.
+    fn refresh_here(&self, name: &str, endpoint: &str) {
+        if lock(&self.shared.running).insert(name.to_owned()) {
+            self.shared.refresh_marked(name, endpoint);
+        }
+    }
+}
+
+impl Shared {
+    /// Runs the refresh of a name already in `running`, records a failure, and
+    /// takes the name out.
+    fn refresh_marked(&self, name: &str, endpoint: &str) {
+        lock(&self.failed).remove(name);
+        let _ = std::fs::create_dir_all(&self.spool);
+        let result = Refresher {
+            outbound: &self.outbound,
+            allowed: &self.allowed,
+            max_download_bytes: self.max_download,
+            max_csv_bytes: self.max_download.saturating_mul(8),
+            spool_dir: &self.spool,
+            tables: &self.tables,
+        }
+        .refresh(name, endpoint);
+        if let Err(e) = result {
+            lock(&self.failed).insert(name.to_owned(), e.to_string());
+        }
+        lock(&self.running).remove(name);
     }
 }
 
@@ -361,7 +391,7 @@ fn hosts_from_env() -> Vec<String> {
     }
 }
 
-/// Mounts the datasource routes for the node's environment: hosts from
+/// Mounts the datasource routes and returns the service, for the node's environment: hosts from
 /// `OSS_GEOSPATIAL_HOSTS`, the download bound from
 /// `OSS_GEOSPATIAL_MAX_DOWNLOAD_BYTES`, the outbound rules the connectors use.
 ///
@@ -372,7 +402,7 @@ pub fn mount(
     router: Router,
     store: &Arc<dyn BlobStore>,
     base: &str,
-) -> Result<Router, crate::assemble::AssembleError> {
+) -> Result<(Router, Arc<Ip2Geo>), crate::assemble::AssembleError> {
     use crate::assemble::AssembleError;
     let max = std::env::var("OSS_GEOSPATIAL_MAX_DOWNLOAD_BYTES")
         .ok()
@@ -395,5 +425,6 @@ pub fn mount(
     .map_err(|e| AssembleError::Store(e.to_string()))?;
     let service = Arc::new(service);
     tick::spawn(&service, tick::period_from_env());
-    routes(router, service).map_err(AssembleError::Route)
+    let router = routes(router, Arc::clone(&service)).map_err(AssembleError::Route)?;
+    Ok((router, service))
 }

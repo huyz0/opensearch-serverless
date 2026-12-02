@@ -7,6 +7,13 @@ use oss_writer::log::NodeLogCommitter;
 
 use crate::writer::{Incarnation, Routes, ShardNames, ShardOpener};
 
+/// The reclaim drain, present when the node serves index admin.
+#[cfg(feature = "coordinator")]
+pub type Drain = Option<crate::index_delete::DrainTimer>;
+/// The reclaim drain, absent on a node without index admin.
+#[cfg(not(feature = "coordinator"))]
+pub type Drain = Option<()>;
+
 /// What the writer role is built on.
 pub struct Writer {
     /// The node's one write log.
