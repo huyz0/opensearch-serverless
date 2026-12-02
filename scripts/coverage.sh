@@ -17,6 +17,9 @@ fi
 # cause was not established, and one process per test rules out state shared
 # between tests. Doctests are not run by nextest: the PR's tests step has them.
 runner=(llvm-cov)
-if cargo nextest --version >/dev/null 2>&1; then runner=(llvm-cov nextest); fi
+# Instrumented tests use more memory and time than plain ones, and nextest's
+# config runs 16 at a time (most tests wait): on the 4-core, 16 GB runner the
+# coverage run is held to one test a core.
+if cargo nextest --version >/dev/null 2>&1; then runner=(llvm-cov nextest --test-threads 4); fi
 exec cargo "${runner[@]}" --workspace --all-features \
   --ignore-filename-regex '(^|[/\])src[/\]main\.rs$' "$@"
