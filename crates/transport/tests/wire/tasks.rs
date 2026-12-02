@@ -42,8 +42,8 @@ fn a_request_is_a_flag_and_a_number_and_refuses_every_cut() {
     let too_big = TaskRequest {
         cancel: false,
         number: u64::MAX,
-            actions: None,
-        };
+        actions: None,
+    };
     assert!(
         too_big
             .write(&mut Output::new(&mut Vec::new(), 64))
