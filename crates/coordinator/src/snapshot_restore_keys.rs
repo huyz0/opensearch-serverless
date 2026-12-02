@@ -48,11 +48,11 @@ pub(crate) const REFUSED: [(&str, &str); 8] = [
     ),
     (
         "allow_no_indices",
-        "a restore names the indices it wants; patterns are not matched against the snapshot",
+        "a pattern that matches nothing restores nothing, and that cannot be changed",
     ),
     (
         "expand_wildcards",
-        "a restore names the indices it wants; patterns are not matched against the snapshot",
+        "patterns match the indices the snapshot captured, and that cannot be changed",
     ),
 ];
 

@@ -101,25 +101,37 @@ pub fn request(repo: &str, name: &str, body: Option<&[u8]>) -> Result<RestoreReq
             .map(|(_, v)| v)
             .filter(|v| !matches!(v, Json::Null))
     };
-    let indices = get("indices").map(|field| {
-        // ALLOC: one name each, bounded by the 1 MiB body.
-        let mut indices: Vec<String> = Vec::new();
-        let mut push = |name: String| {
-            if !indices.contains(&name) {
-                indices.push(name);
+    let indices = get("indices")
+        .map(|field| -> Result<Vec<String>, Refusal> {
+            // ALLOC: one name each, bounded by the 1 MiB body.
+            let mut indices: Vec<String> = Vec::new();
+            let mut push = |name: String| {
+                if !indices.contains(&name) {
+                    indices.push(name);
+                }
+            };
+            match field {
+                Json::Str(list) => list
+                    .split(',')
+                    .filter(|piece| !piece.trim().is_empty())
+                    // ALLOC: one name, bounded by the 1 MiB body.
+                    .for_each(|piece| push(piece.trim().to_owned())),
+                Json::Arr(items) => items.iter().for_each(|item| push(text(item))),
+                _ => {
+                    return Err(refuse(
+                        400,
+                        "illegal_argument_exception",
+                        // ALLOC: error path; one message.
+                        "malformed indices section, should be an array of strings".to_owned(),
+                    ));
+                }
             }
-        };
-        match field {
-            Json::Str(list) => list
-                .split(',')
-                .filter(|piece| !piece.trim().is_empty())
-                // ALLOC: one name, bounded by the 1 MiB body.
-                .for_each(|piece| push(piece.trim().to_owned())),
-            Json::Arr(items) => items.iter().for_each(|item| push(text(item))),
-            _ => {}
-        }
-        indices
-    });
+            Ok(indices)
+        })
+        .transpose()?
+        // An empty list, as `_all`, restores every captured index, as
+        // `IndexNameExpressionResolver.isAllIndices` reads it.
+        .filter(|indices| !indices.is_empty() && *indices != ["_all"]);
     let rename = match (get("rename_pattern"), get("rename_replacement")) {
         (Some(pattern), Some(with)) => Some(Rename::new(&text(pattern), &text(with))?),
         _ => None,
@@ -152,6 +164,54 @@ pub struct Target {
     pub target: String,
 }
 
+/// The names a restore asks for, read as `IndexUtils.filterIndices` reads
+/// them: a `*` pattern stands for every captured index it matches, in
+/// captured order; a `-` name or pattern, applied after the rest, removes
+/// what it matches, and a list of only those starts from every captured
+/// index (`-*` restores none); a leading `+` is dropped. A plain name stays
+/// as written, to be refused if the snapshot lacks it; an exact exclusion
+/// the snapshot lacks is refused here, as core refuses it. No repeats.
+fn expand<'a>(named: &'a [String], captured: &'a [String]) -> Result<Vec<&'a str>, Refusal> {
+    let excluded = |n: &&String| n.starts_with('-');
+    // Exclusions are applied last, so the list starts from every index only
+    // when it holds nothing else.
+    let mut out: Vec<&str> = if named.iter().all(|n| excluded(&n)) {
+        // ALLOC: one reference a captured index.
+        captured.iter().map(String::as_str).collect()
+    } else {
+        // ALLOC: an empty list; one reference an index, at most the names given plus those captured.
+        Vec::new()
+    };
+    for name in named.iter().filter(|n| !excluded(n)) {
+        // A captured name is itself, even one starting with `+`.
+        let name = if captured.contains(name) {
+            name.as_str()
+        } else {
+            name.strip_prefix('+').unwrap_or(name)
+        };
+        if captured.iter().any(|c| c == name) || !name.contains('*') {
+            if !out.contains(&name) {
+                out.push(name);
+            }
+            continue;
+        }
+        for index in captured.iter().filter(|c| crate::glob::glob(name, c)) {
+            if !out.contains(&index.as_str()) {
+                out.push(index);
+            }
+        }
+    }
+    for name in named.iter().filter(excluded) {
+        let pattern = name.get(1..).unwrap_or_default();
+        // An exact name must be captured, as a plain one must.
+        if !pattern.contains('*') && !captured.iter().any(|c| c == pattern) {
+            return Err(index_not_captured(pattern));
+        }
+        out.retain(|index| !crate::glob::glob(pattern, index));
+    }
+    Ok(out)
+}
+
 /// Resolves every target name before anything is written, as the shell does:
 /// each requested index must be captured, no two may become one name, and
 /// no target may be a reserved name (the node checks the rest of a name's
@@ -164,10 +224,10 @@ pub struct Target {
 /// `snapshot_too_large` for more than [`MAX_TAKE_INDICES`] indices; the
 /// index-name refusal for a target that is no name.
 pub fn plan(request: &RestoreRequest, captured: &[String]) -> Result<Vec<Target>, Refusal> {
-    let requested: Vec<&String> = match &request.indices {
-        // ALLOC: one reference an index, at most the names given or captured.
-        Some(named) => named.iter().collect(),
-        None => captured.iter().collect(),
+    let requested: Vec<&str> = match &request.indices {
+        Some(named) => expand(named, captured)?,
+        // ALLOC: one reference a captured index.
+        None => captured.iter().map(String::as_str).collect(),
     };
     if requested.len() > MAX_TAKE_INDICES {
         // ALLOC: error path; one message.
@@ -177,7 +237,7 @@ pub fn plan(request: &RestoreRequest, captured: &[String]) -> Result<Vec<Target>
         )));
     }
     for name in &requested {
-        if !captured.contains(name) {
+        if !captured.iter().any(|c| c == name) {
             return Err(index_not_captured(name));
         }
     }
@@ -187,7 +247,8 @@ pub fn plan(request: &RestoreRequest, captured: &[String]) -> Result<Vec<Target>
         let target = request
             .rename
             .as_ref()
-            .map_or_else(|| source.clone(), |r| r.apply(source));
+            // ALLOC: one name an index, at most MAX_TAKE_INDICES.
+            .map_or_else(|| source.to_owned(), |r| r.apply(source));
         if let Some(first) = targets.iter().find(|t| t.target == target) {
             return Err(refuse(
                 400,
@@ -201,7 +262,8 @@ pub fn plan(request: &RestoreRequest, captured: &[String]) -> Result<Vec<Target>
         }
         check_index_name(&target, true)?;
         targets.push(Target {
-            source: source.clone(),
+            // ALLOC: one name an index, at most MAX_TAKE_INDICES.
+            source: source.to_owned(),
             target,
         });
     }
@@ -334,167 +396,5 @@ pub fn render_partial_restored(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn ask(body: &str) -> Result<RestoreRequest, Refusal> {
-        request("backups", "daily", Some(body.as_bytes()))
-    }
-
-    fn refused(body: &str) -> (u16, &'static str) {
-        let r = ask(body).unwrap_err();
-        (r.status, r.kind)
-    }
-
-    fn names(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    #[test]
-    fn no_body_restores_everything_and_indices_come_as_a_list_or_a_string() {
-        assert!(request("backups", "daily", None).unwrap().indices.is_none());
-        assert!(ask("{}").unwrap().indices.is_none());
-        assert_eq!(
-            ask(r#"{"indices":["a","b","a"]}"#).unwrap().indices,
-            Some(names(&["a", "b"]))
-        );
-        assert_eq!(
-            ask(r#"{"indices":" a, b ,,a "}"#).unwrap().indices,
-            Some(names(&["a", "b"]))
-        );
-        assert_eq!(ask(r#"{"indices":""}"#).unwrap().indices, Some(Vec::new()));
-    }
-
-    #[test]
-    fn what_the_shell_refuses_is_refused_with_its_reason() {
-        for key in crate::snapshot_restore_keys::REFUSED.map(|(k, _)| k) {
-            let (status, kind) = refused(&format!(r#"{{"{key}":true}}"#));
-            assert_eq!((status, kind), (501, "unsupported_restore"), "{key}");
-        }
-        let r = ask(r#"{"ignore_unavailable":true}"#).unwrap_err();
-        assert!(
-            r.reason
-                .starts_with("ignore_unavailable is not supported: "),
-            "{}",
-            r.reason
-        );
-        assert_eq!(refused(r#"{"nope":1}"#), (400, "unknown_parameter"));
-        assert_eq!(refused("[]"), (400, "malformed_body"));
-        assert_eq!(refused("{"), (400, "malformed_body"));
-        assert_eq!(
-            request("_bad", "daily", None).unwrap_err().kind,
-            "invalid_snapshot_name_exception"
-        );
-        assert_eq!(
-            request("backups", "a,b", None).unwrap_err().kind,
-            "invalid_snapshot_name_exception"
-        );
-    }
-
-    #[test]
-    fn a_rename_needs_both_halves() {
-        assert!(ask(r#"{"rename_pattern":"a"}"#).unwrap().rename.is_none());
-        assert!(
-            ask(r#"{"rename_replacement":"b"}"#)
-                .unwrap()
-                .rename
-                .is_none()
-        );
-        let both = ask(r#"{"rename_pattern":"a","rename_replacement":"b"}"#).unwrap();
-        assert_eq!(both.rename.unwrap().apply("cat"), "cbt");
-        let bad = ask(r#"{"rename_pattern":"(","rename_replacement":"b"}"#).unwrap_err();
-        assert_eq!(bad.kind, "illegal_argument_exception");
-    }
-
-    #[test]
-    fn targets_are_resolved_whole_before_anything_is_written() {
-        let captured = names(&["a", "b"]);
-        let all = RestoreRequest {
-            settings: crate::snapshot_restore_settings::SettingsChange::default(),
-            partial: false,
-            include_aliases: false,
-            include_global_state: false,
-            alias_rename: None,
-            indices: None,
-            rename: None,
-        };
-        let got = plan(&all, &captured).unwrap();
-        assert_eq!(
-            got,
-            [
-                Target {
-                    source: "a".into(),
-                    target: "a".into()
-                },
-                Target {
-                    source: "b".into(),
-                    target: "b".into()
-                }
-            ]
-        );
-        let missing = RestoreRequest {
-            settings: crate::snapshot_restore_settings::SettingsChange::default(),
-            partial: false,
-            include_aliases: false,
-            include_global_state: false,
-            alias_rename: None,
-            indices: Some(names(&["a", "zzz"])),
-            rename: None,
-        };
-        let r = plan(&missing, &captured).unwrap_err();
-        assert_eq!((r.status, r.kind), (404, "index_not_found"));
-        let collide = ask(r#"{"rename_pattern":".","rename_replacement":"x"}"#).unwrap();
-        let r = plan(&collide, &captured).unwrap_err();
-        assert_eq!((r.status, r.kind), (400, "index_already_exists"));
-        let reserved = ask(r#"{"rename_pattern":"a","rename_replacement":"_a"}"#).unwrap();
-        assert_eq!(plan(&reserved, &captured).unwrap_err().status, 501);
-        let many: Vec<String> = (0..=MAX_TAKE_INDICES).map(|i| format!("i{i}")).collect();
-        let big = RestoreRequest {
-            settings: crate::snapshot_restore_settings::SettingsChange::default(),
-            partial: false,
-            include_aliases: false,
-            include_global_state: false,
-            alias_rename: None,
-            indices: None,
-            rename: None,
-        };
-        let exactly: Vec<String> = many.iter().take(MAX_TAKE_INDICES).cloned().collect();
-        assert_eq!(plan(&big, &exactly).unwrap().len(), MAX_TAKE_INDICES);
-        let r = plan(&big, &many).unwrap_err();
-        assert_eq!(r.kind, "snapshot_too_large");
-    }
-
-    #[test]
-    fn each_answer_is_the_shells() {
-        for (r, status, kind) in [
-            (index_not_captured("i"), 404, "index_not_found"),
-            (target_exists("i"), 400, "index_already_exists"),
-            (in_progress("r", "s"), 409, "snapshot_in_progress"),
-            (restore_conflict("i", 2), 409, "restore_conflict"),
-            (
-                unsupported_content("i", "why"),
-                501,
-                "unsupported_snapshot_content",
-            ),
-            (restore_disabled(), 501, "unsupported_operation"),
-        ] {
-            assert_eq!((r.status, r.kind), (status, kind));
-            assert!(!r.reason.is_empty());
-        }
-        assert!(restore_conflict("i", 2).reason.contains("shard 2 of [i]"));
-        let targets = [
-            Target {
-                source: "a".into(),
-                target: "b\"".into(),
-            },
-            Target {
-                source: "c".into(),
-                target: "d".into(),
-            },
-        ];
-        assert_eq!(
-            render_restored("s", &targets, 3),
-            r#"{"snapshot":{"snapshot":"s","indices":["b\"","d"],"shards":{"total":3,"failed":0,"successful":3}}}"#
-        );
-    }
-}
+#[path = "snapshot_restore_admin_tests.rs"]
+mod tests;
