@@ -100,3 +100,47 @@ fn an_id_with_spaces_round_trips_and_a_pruned_tenant_restarts_where_told() {
     assert_eq!(revs.retain(|id| id == "plain"), 2);
     assert_eq!(revs.len(), 1);
 }
+
+fn why(bytes: &[u8]) -> String {
+    RegistryRevs::parse(bytes).expect_err("refused").to_string()
+}
+
+#[test]
+fn each_way_a_counter_can_be_wrong_is_refused_for_its_own_reason() {
+    // A counter is refused as not a plain decimal, whichever way it is not one.
+    for bad in [
+        &b"a \n"[..],       // empty
+        b"a 12345678901\n", // eleven digits
+        b"a 1x\n",          // not all digits
+        b"a 01\n",          // a leading zero
+        b"a -1\n",          // a sign
+    ] {
+        assert!(why(bad).contains("plain decimal"), "{bad:?}: {}", why(bad));
+    }
+    // A plain decimal past 32 bits is refused for its size.
+    assert!(why(b"a 4294967296\n").contains("32 bits"));
+    // A lone zero is a counter; a longer run led by zero is not.
+    assert_eq!(RegistryRevs::parse(b"a 0\n").unwrap().rev("a"), Some(0));
+    assert!(RegistryRevs::parse(b"a 00\n").is_err());
+}
+
+#[test]
+fn the_byte_bound_is_the_most_a_full_register_can_hold() {
+    assert_eq!(MAX_REV_BYTES, 4096 * 76);
+    // 4,096 entries of a 64-byte id and a ten-digit counter fill it exactly.
+    let mut full = String::new();
+    for n in 0..MAX_REGISTRY_ENTRIES {
+        full.push_str(&format!("{n:064} 4000000000\n"));
+    }
+    assert_eq!(full.len(), MAX_REV_BYTES);
+    assert_eq!(
+        RegistryRevs::parse(full.as_bytes()).unwrap().len(),
+        MAX_REGISTRY_ENTRIES
+    );
+    // One byte more is refused for its size, before anything is read.
+    full.push('\n');
+    assert!(matches!(
+        RegistryRevs::parse(full.as_bytes()),
+        Err(FormatError::TooLarge { .. })
+    ));
+}
