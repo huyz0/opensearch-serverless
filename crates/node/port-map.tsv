@@ -48,6 +48,7 @@ src/update_bulk.rs	new		the bulk update items resolved over the writer role
 src/get_route.rs	new		the _doc and _source get routes over the writer role; the Java has the REST actions in OpenSearch core
 src/refresh_route.rs	new		the _refresh route over the writer role's shards; the Java has the REST action in OpenSearch core
 src/maintenance_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestFlushAction.java@3.10.0	the paths and parameters of RestFlushAction, RestForceMergeAction and RestClearIndicesCacheAction and the _shards answer; nothing is done (an acked write is durable, merges run after each commit, no cache is stale)
+src/resolve_route.rs	port	server/src/main/java/org/opensearch/action/admin/indices/resolve/ResolveIndexAction.java@3.10.0	the answer's indices, aliases and data_streams, each sorted by name; names read as _cat/indices reads them (a list or one trailing-* prefix), attributes always open, no remote clusters
 src/writer/get.rs	new		the role's get of a shard it holds and its index lookup
 src/pit_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/PointInTimeHandler.java@429b4cbc	routes, refusals and answer shapes for create, delete and list; the node actions and the closing of frozen readers are not here
 src/pit_route/params.rs	port	server/src/main/java/org/opensearch/action/search/DeletePitRequest.java@3.10.0	fromXContent for the pit_id body
