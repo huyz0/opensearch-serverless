@@ -30,6 +30,30 @@ pub(super) fn cluster<E: std::fmt::Display>(e: E) -> BootError {
     BootError::Cluster(e.to_string())
 }
 
+/// Registers the health, nodes and info routes on `assembled` over
+/// `health`, and `_cluster/state` in a build that renders an index's
+/// settings (the coordinator's), over `store`'s descriptors.
+pub(super) fn health_routes(
+    assembled: crate::assemble::Assembled,
+    health: Arc<crate::health_route::StoreHealth>,
+    (store, assembly): (&Arc<dyn BlobStore>, &crate::assemble::Config),
+    config: &NodeConfig,
+) -> Result<crate::assemble::Assembled, crate::assemble::AssembleError> {
+    let node = (
+        config.node_id.as_str(),
+        config.cluster.as_str(),
+        config.http,
+    );
+    let assembled = assembled.with_health(Arc::clone(&health) as _, node)?;
+    #[cfg(feature = "coordinator")]
+    return assembled.with_cluster_state((store, assembly), health, &config.cluster);
+    #[cfg(not(feature = "coordinator"))]
+    {
+        let _ = (store, assembly, health);
+        Ok(assembled)
+    }
+}
+
 /// The store `choice` names.
 pub(super) fn store_of(choice: &StoreChoice) -> Result<Arc<dyn BlobStore>, BootError> {
     match choice {

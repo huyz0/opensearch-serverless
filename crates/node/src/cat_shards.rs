@@ -44,12 +44,17 @@ impl CatService {
         let mut table = shards::table();
         // ALLOC: one entry a row, at most MAX_ROWS.
         let mut rows: Vec<(String, String, Option<String>, u32)> = Vec::new();
-        let mut over = false;
         self.each_named(&index, &mut buf, &mut |record| {
             for shard in IndexRouting::live_of(record.number_of_shards, record.unit_layout) {
                 if rows.len() >= MAX_ROWS {
-                    over = true;
-                    return;
+                    return Err(refuse(
+                        400,
+                        "too_many_shards",
+                        // ALLOC: error path; the refusal's words.
+                        format!(
+                            "these indices have more than {MAX_ROWS} shards: name fewer indices"
+                        ),
+                    ));
                 }
                 shards::row(&mut table, &record.name, shard);
                 rows.push((
@@ -60,15 +65,8 @@ impl CatService {
                     shard,
                 ));
             }
+            Ok(())
         })?;
-        if over {
-            return Err(refuse(
-                400,
-                "too_many_shards",
-                // ALLOC: error path; the refusal's words.
-                format!("these indices have more than {MAX_ROWS} shards: name fewer indices"),
-            ));
-        }
         // Shaped with the sort first, so a key that cannot sort is refused
         // before any commit is read; shaped again once the sizes are in.
         table
