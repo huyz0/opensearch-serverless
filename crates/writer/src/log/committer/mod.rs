@@ -33,6 +33,8 @@ mod timings;
 mod track;
 mod types;
 mod write;
+#[cfg(test)]
+mod write_tests;
 
 pub use staged::Staged;
 pub use timings::AckTimings;
