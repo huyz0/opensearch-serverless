@@ -78,7 +78,14 @@ pub(crate) fn plan(head: &Head, buf: &[u8], c: &ServerConfig) -> Result<Plan, Re
                 .closing(),
         );
     }
-    let te = head.header(buf, "transfer-encoding");
+    let mut codings = head.headers(buf, "transfer-encoding");
+    let te = codings.next();
+    // One coding, chunked, is all that is served. A second header is
+    // refused rather than read first-wins: a proxy reading the last value
+    // would frame the body differently (RFC 9112 6.3).
+    if codings.next().is_some() {
+        return Err(RestError::illegal_argument("unsupported Transfer-Encoding").closing());
+    }
     let mut lengths = head.headers(buf, "content-length");
     let framing = match (te, lengths.next()) {
         (Some(_), Some(_)) => {
