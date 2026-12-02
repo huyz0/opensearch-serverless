@@ -64,6 +64,9 @@ pub(super) fn run_policies(
         let driver = crate::job_loop::Driver::new(Arc::clone(&scheduler), Arc::clone(pool))
             .with_optional_tasks(super::loops::run_tasks(assembled));
         return Renewal::spawn_named("ism-runner", EVERY, move || {
+            if !crate::plugin_gates::PluginGates::on(&on) {
+                return;
+            }
             let live: Vec<String> = members
                 .current()
                 .iter()

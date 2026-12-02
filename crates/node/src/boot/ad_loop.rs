@@ -72,6 +72,10 @@ pub(super) fn run_detectors(
             "ad-detectors",
             EVERY,
             move || {
+                // Off, a pass reads nothing, as on the loop's own thread.
+                if !crate::plugin_gates::PluginGates::on(&on) {
+                    return;
+                }
                 let live: Vec<String> = members
                     .current()
                     .iter()
