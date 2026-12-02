@@ -38,9 +38,9 @@ impl ScheduleRegistry {
     }
 
     /// Records a change to the tenant's jobs that the shard does not show (a
-    /// disabled put, a schedule change): bumps the counter, then rewrites the
-    /// tenant's shard unchanged so its generation moves. One counter swap and
-    /// one shard swap more than the change itself.
+    /// disabled put, a schedule change) to a tenant its shard names: bumps the
+    /// counter, then rewrites the shard unchanged so its generation moves. A
+    /// tenant its shard does not name is left alone.
     ///
     /// # Errors
     ///
@@ -49,12 +49,15 @@ impl ScheduleRegistry {
     pub fn touch(&self, tenant: &str) -> Result<(), MetaError> {
         check_tenant_id(tenant)?;
         let key = registry_shard_key_in(&self.base, &self.namespace, registry_shard_of(tenant))?;
-        self.bump_rev(tenant)?;
+        let mut bumped = false;
         for _ in 0..ATTEMPTS {
             let (shard, generation) = self.read(&key)?;
-            if generation == ABSENT_GENERATION {
-                // No shard names the tenant: nothing a reader would visit.
+            // The shard says who exists: a tenant no shard names gets no counter.
+            if !shard.contains(tenant) {
                 return Ok(());
+            }
+            if !std::mem::replace(&mut bumped, true) {
+                self.bump_rev(tenant)?;
             }
             if self.swap(&key, generation, &shard)? {
                 crate::change_hook::announce_change(crate::change_hook::TOPIC_SCHEDULES);
@@ -85,27 +88,80 @@ impl ScheduleRegistry {
     }
 
     /// Adds one to the tenant's counter when this registry keeps them: one
-    /// read and one compare-and-swap.
+    /// read and one compare-and-swap. A tenant not yet counted starts at a
+    /// value derived from the clock, so one whose counter was pruned and comes
+    /// back does not repeat a counter a reader kept. A register at its bound
+    /// first drops the counters of tenants its shard no longer names.
     pub(crate) fn bump_rev(&self, tenant: &str) -> Result<(), MetaError> {
         if !self.revs {
             return Ok(());
         }
-        let key = registry_rev_key_in(&self.base, &self.namespace, registry_shard_of(tenant))?;
+        let shard = registry_shard_of(tenant);
+        let key = registry_rev_key_in(&self.base, &self.namespace, shard)?;
         for _ in 0..ATTEMPTS {
             let (mut revs, generation) = self
-                .revs(registry_shard_of(tenant))?
+                .revs(shard)?
                 .unwrap_or_else(|| (RegistryRevs::new(), ABSENT_GENERATION));
-            revs.bump(tenant)?;
-            let value = revs.to_bytes();
-            let outcome = if generation == ABSENT_GENERATION {
-                self.store.create_register(&key, &value)?
-            } else {
-                self.store.swap_register(&key, generation, &value)?
-            };
-            if matches!(outcome, SwapOutcome::Applied(_)) {
+            let start = seed();
+            if revs.bump_from(tenant, start).is_err() {
+                self.prune(&mut revs, shard)?;
+                revs.bump_from(tenant, start)?;
+            }
+            if self.write_revs(&key, generation, &revs)? {
                 return Ok(());
             }
         }
         Err(MetaError::Contended)
     }
+
+    /// Drops the counter of `tenant` once its shard no longer names it; best
+    /// effort, one read and one swap, and a failure leaves a counter behind
+    /// that the bound prunes later.
+    pub(crate) fn prune_rev(&self, tenant: &str) {
+        if !self.revs {
+            return;
+        }
+        let shard = registry_shard_of(tenant);
+        let Ok(key) = registry_rev_key_in(&self.base, &self.namespace, shard) else {
+            return;
+        };
+        let Ok(Some((mut revs, generation))) = self.revs(shard) else {
+            return;
+        };
+        if revs.remove(tenant) {
+            let _ = self.write_revs(&key, generation, &revs);
+        }
+    }
+
+    fn prune(&self, revs: &mut RegistryRevs, shard: usize) -> Result<(), MetaError> {
+        let key = registry_shard_key_in(&self.base, &self.namespace, shard)?;
+        let (named, _) = self.read(&key)?;
+        revs.retain(|id| named.contains(id));
+        Ok(())
+    }
+
+    fn write_revs(
+        &self,
+        key: &str,
+        generation: u64,
+        revs: &RegistryRevs,
+    ) -> Result<bool, MetaError> {
+        let value = revs.to_bytes();
+        let outcome = if generation == ABSENT_GENERATION {
+            self.store.create_register(key, &value)?
+        } else {
+            self.store.swap_register(key, generation, &value)?
+        };
+        Ok(matches!(outcome, SwapOutcome::Applied(_)))
+    }
+}
+
+/// A counter a reader cannot have kept: the clock's low bits, never zero.
+fn seed() -> u32 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| {
+            d.subsec_nanos() ^ u32::try_from(d.as_secs() & 0xffff_ffff).unwrap_or(1)
+        });
+    nanos.max(1)
 }

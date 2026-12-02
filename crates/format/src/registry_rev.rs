@@ -76,8 +76,10 @@ impl RegistryRevs {
             .strip_suffix('\n')
             .ok_or_else(|| corrupt(WHAT, "every line ends in a newline"))?;
         for line in body.split('\n') {
+            // The counter is digits only, so the last space ends the id even
+            // when the id holds spaces.
             let (id, count) = line
-                .split_once(' ')
+                .rsplit_once(' ')
                 .ok_or_else(|| corrupt(WHAT, "a line is an id, a space and a counter"))?;
             check_tenant_id(id)?;
             if count.is_empty()
@@ -136,6 +138,18 @@ impl RegistryRevs {
     /// [`FormatError::TooLarge`] when a new tenant would pass
     /// [`MAX_REGISTRY_ENTRIES`]; [`FormatError::Corrupt`] for an invalid id.
     pub fn bump(&mut self, tenant: &str) -> Result<u32, FormatError> {
+        self.bump_from(tenant, 1)
+    }
+
+    /// As [`Self::bump`], where a tenant not yet counted starts at `start`: a
+    /// tenant whose entry was pruned and comes back must not repeat a counter
+    /// a reader may have kept, so the caller passes a value it cannot have
+    /// seen.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::bump`].
+    pub fn bump_from(&mut self, tenant: &str, start: u32) -> Result<u32, FormatError> {
         check_tenant_id(tenant)?;
         match self
             .entries
@@ -157,10 +171,32 @@ impl RegistryRevs {
                     });
                 }
                 // ALLOC: one id, at most MAX_REGISTRY_ENTRIES kept.
-                self.entries.insert(at, (tenant.to_owned(), 1));
-                Ok(1)
+                self.entries.insert(at, (tenant.to_owned(), start));
+                Ok(start)
             }
         }
+    }
+
+    /// Drops the tenant's counter: whether it was there.
+    pub fn remove(&mut self, tenant: &str) -> bool {
+        match self
+            .entries
+            .binary_search_by(|(id, _)| id.as_str().cmp(tenant))
+        {
+            Ok(at) => {
+                self.entries.remove(at);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Keeps the counters of the tenants `keep` says are named; how many it
+    /// dropped.
+    pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|(id, _)| keep(id));
+        before.saturating_sub(self.entries.len())
     }
 
     /// How many tenants are counted.

@@ -382,6 +382,7 @@ impl ScheduleRegistry {
                 self.bump_rev(tenant)?;
             }
             if self.swap(&key, generation, &shard)? {
+                self.prune_rev(tenant);
                 return Ok(true);
             }
         }

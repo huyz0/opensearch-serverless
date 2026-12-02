@@ -79,3 +79,24 @@ fn the_key_sits_beside_its_shard_and_the_shard_bytes_are_unchanged() {
     let n = shard.write(&mut buf).unwrap();
     assert_eq!(&buf[..n], b"acme\n");
 }
+
+#[test]
+fn an_id_with_spaces_round_trips_and_a_pruned_tenant_restarts_where_told() {
+    let mut revs = RegistryRevs::new();
+    for id in ["a b", "x 1", "plain"] {
+        revs.bump(id).unwrap();
+    }
+    let back = RegistryRevs::parse(&revs.to_bytes()).unwrap();
+    assert_eq!(back, revs);
+    assert_eq!(back.rev("x 1"), Some(1));
+    assert!(revs.remove("a b"));
+    assert!(!revs.remove("a b"));
+    assert_eq!(revs.bump_from("a b", 777).unwrap(), 777);
+    assert_eq!(
+        revs.bump_from("a b", 5).unwrap(),
+        778,
+        "a counted tenant just counts on"
+    );
+    assert_eq!(revs.retain(|id| id == "plain"), 2);
+    assert_eq!(revs.len(), 1);
+}
