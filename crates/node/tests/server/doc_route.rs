@@ -346,6 +346,15 @@ fn op_type_create_refuses_a_live_id() {
     // Either case is read, as IndexRequest.opType does: never an overwrite.
     let upper = call(&r, "PUT", "/docs/_doc/1?op_type=CREATE", Some(r#"{"n":3}"#));
     assert_eq!(upper.status, 409, "{}", upper.text());
+    let index = call(&r, "PUT", "/docs/_doc/1?op_type=INDEX", Some(r#"{"n":2}"#));
+    assert_eq!(index.status, 200, "{}", index.text());
+    let created = call(
+        &r,
+        "PUT",
+        "/docs/_create/3?op_type=Create",
+        Some(r#"{"n":1}"#),
+    );
+    assert_eq!(created.status, 201, "{}", created.text());
     for (path, reason) in [
         (
             "/docs/_doc/1?op_type=upsert",
