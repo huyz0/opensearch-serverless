@@ -2,9 +2,9 @@
 //! draws them, and the cat and list index requests are decided as it decides
 //! them.
 
-use oss_coordinator::cat::health;
 use oss_coordinator::cat::indices::{self, Paging};
 use oss_coordinator::cat::table::{Page, Table, unsupported};
+use oss_coordinator::cat::{count, health};
 use oss_coordinator::cluster::health::{Health, Status};
 
 fn table() -> Table<2> {
@@ -414,4 +414,24 @@ fn a_size_reads_as_stock_draws_it_and_its_columns_only_when_asked() {
     let mut all = indices::table();
     all.shape(Some("*"), None).expect("shaped");
     assert!(indices::draws_size(&all), "a glob asks for every column");
+}
+
+#[test]
+fn the_count_row_is_the_time_then_the_count_in_stock_columns() {
+    let text = |h: Option<&str>, v: bool| {
+        count::answer(42, 90_061, (None, v), (h, None))
+            .expect("drawn")
+            .body
+    };
+    assert_eq!(text(None, false), "90061 01:01:01 42\n");
+    assert_eq!(
+        text(None, true),
+        "epoch timestamp count\n90061 01:01:01  42\n"
+    );
+    assert_eq!(text(Some("dc"), true), "dc\n42\n");
+    assert_eq!(text(Some("docs.count,t"), false), "42 90061\n");
+    let json = count::answer(7, 0, (Some("json"), false), (Some("count"), None)).expect("drawn");
+    assert!(json.structured);
+    assert_eq!(json.body, r#"[{"count":"7"}]"#);
+    assert!(count::answer(1, 0, (None, false), (None, Some("nope"))).is_err());
 }

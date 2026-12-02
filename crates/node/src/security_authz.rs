@@ -106,6 +106,11 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         Rule::Filtered("indices:data/read/search"),
     ),
     (
+        GET,
+        "/_cat/count/{index}",
+        Rule::Filtered("indices:data/read/search"),
+    ),
+    (
         GET_HEAD,
         "/{index}/_doc/{id}",
         Rule::Index("indices:data/read/get"),
