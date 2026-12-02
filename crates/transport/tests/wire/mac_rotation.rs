@@ -192,3 +192,14 @@ fn a_clock_stepped_back_allows_a_probe_and_the_interval_holds_from_it() {
     assert_eq!(status(receiver.verify("act", b"x", Some(&bogus), &[])), 429);
     assert_eq!(stale.refreshes.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn a_header_names_the_process_that_signed_it() {
+    let held = holding(Some(secrets(2, K0, None)));
+    let now = clock(NOW);
+    let header = auth("s/1", &held, &now, 16)
+        .sign("act", b"x", "r/1", &[])
+        .unwrap();
+    assert_eq!(oss_transport::auth::sender_of(&header), Some("s/1"));
+    assert_eq!(oss_transport::auth::sender_of("not a header"), None);
+}

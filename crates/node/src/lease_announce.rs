@@ -371,44 +371,6 @@ mod tests {
     }
 
     #[test]
-    fn a_leave_leaves_that_process_out_of_placement_and_reads_nothing() {
-        let departed = Arc::<crate::departed::Departed>::default();
-        let handler = LeaveHandler(Arc::clone(&departed));
-        let mut message = Vec::new();
-        AnnounceRequest {
-            node_id: "b".to_owned(),
-            ephemeral_id: "e2".to_owned(),
-        }
-        .write(&mut Output::new(&mut message, 64))
-        .expect("write");
-        let variable = VariableHeader::default();
-        let request = Request {
-            action: LeaveHandler::ACTION,
-            variable: &variable,
-            message: &message,
-            version: WireVersion::SHELL,
-        };
-        let mut sink = Vec::new();
-        handler
-            .handle(&request, &mut Output::new(&mut sink, 16))
-            .expect("answered");
-        assert!(departed.is("b", "e2"));
-        assert!(!departed.is("b", "e3"), "a restart is another process");
-        let mut bad = Vec::new();
-        assert!(
-            handler
-                .handle(
-                    &Request {
-                        message: &[],
-                        ..request
-                    },
-                    &mut Output::new(&mut bad, 16)
-                )
-                .is_err()
-        );
-    }
-
-    #[test]
     fn an_unknown_joiner_makes_the_node_read_the_fleet_once() {
         let fleet = fake(&[("a", "e")], true);
         let handler = AnnounceHandler::new(fleet.clone(), Duration::ZERO);

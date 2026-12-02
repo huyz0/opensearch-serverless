@@ -82,6 +82,13 @@ pub struct AuthConfig {
     pub replay_capacity: usize,
 }
 
+/// The sender a transport authentication header names, `node_id/ephemeral_id`.
+/// The header is not verified here: a handler behind [`Guarded`] has had it
+/// verified already.
+pub fn sender_of(header: &str) -> Option<&str> {
+    Parsed::read(header).map(|p| p.sender)
+}
+
 /// A process's identity as the MAC names it: `node_id/ephemeral_id`.
 pub fn identity(node_id: &str, ephemeral_id: &str) -> String {
     // ALLOC: one identity per peer called or per authenticator.
