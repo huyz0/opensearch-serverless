@@ -92,7 +92,7 @@ fn java_double(text: &str) -> Result<f64, DslError> {
 }
 
 /// `DistanceUnit.parse(distance, unit, DEFAULT)`: metres.
-fn parse_distance(text: &str, default_unit: f64) -> Result<f64, DslError> {
+pub(crate) fn parse_distance(text: &str, default_unit: f64) -> Result<f64, DslError> {
     for (names, meters) in UNITS {
         for name in *names {
             if let Some(number) = text.strip_suffix(name) {

@@ -13,6 +13,7 @@ pub mod build;
 pub mod case_insensitive;
 pub mod compound;
 pub mod cross_fields;
+pub mod distance_feature;
 pub mod full_text;
 pub mod full_text_build;
 pub mod function_score;
@@ -81,6 +82,7 @@ pub const NAMES: &[&str] = &[
     "sltr",
     "terms_set",
     "more_like_this",
+    "distance_feature",
 ];
 
 /// `Fuzziness`: an edit distance, or `AUTO` with its two length bounds.
@@ -279,6 +281,8 @@ pub enum More {
     TermsSet(Box<terms_set::TermsSet>, f32),
     /// `MoreLikeThisQueryBuilder` over like texts, and its boost.
     MoreLikeThis(Box<more_like_this::MoreLikeThis>, f32),
+    /// `DistanceFeatureQueryBuilder`, and its boost.
+    DistanceFeature(Box<distance_feature::DistanceFeature>, f32),
 }
 
 impl More {
@@ -308,6 +312,7 @@ impl More {
             | More::Script(_, boost)
             | More::TermsSet(_, boost)
             | More::MoreLikeThis(_, boost)
+            | More::DistanceFeature(_, boost)
             | More::MatchNone { boost } => *boost,
             More::Knn(q) => q.boost,
             More::GeoBoundingBox(q) => q.boost,
@@ -349,6 +354,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "nested" => nested::parse_nested(p),
         "terms_set" => terms_set::parse(p),
         "more_like_this" => more_like_this::parse(p),
+        "distance_feature" => distance_feature::parse(p),
         _ => compound::parse_match_none(p),
     }
 }

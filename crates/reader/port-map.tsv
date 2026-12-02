@@ -422,6 +422,8 @@ src/dsl/queries/terms_lookup_tests.rs	new		tests of the terms lookup: its refusa
 src/dsl/queries/more_like_this.rs	port	server/src/main/java/org/opensearch/index/query/MoreLikeThisQueryBuilder.java@3.10.0	fromXContent, parseLikeField and doToQuery for like texts, over the engine's MoreLikeThisSearch
 src/dsl/queries/more_like_this_words.rs	port	server/src/main/java/org/opensearch/common/lucene/search/XMoreLikeThis.java@3.10.0	addTermFrequencies and isNoiseWord over the like texts, and MoreLikeThisQuery.handleUnlike over the unlike texts
 src/dsl/queries/more_like_this_tests.rs	new		tests of more_like_this: its parameters, refusals, words and searches
+src/dsl/queries/distance_feature.rs	port	server/src/main/java/org/opensearch/index/query/DistanceFeatureQueryBuilder.java@3.10.0	the parser and doToQuery, with DateFieldType and GeoPointFieldType distanceFeatureQuery
+src/dsl/queries/distance_feature_tests.rs	new		tests of distance_feature: its parameters, refusals, date and geo builds and a geo search
 src/dsl/queries/terms_set.rs	port	server/src/main/java/org/opensearch/index/query/TermsSetQueryBuilder.java@3.10.0	fromXContent, the setters' checks and doToQuery over the engine's CoveringQuery, FirstValueSource and PainlessMinimum
 src/dsl/queries/terms_set_tests.rs	new		tests of terms_set parsing, building and searching against a brute-force count
 src/dsl/tokens_tests.rs	new		tests of the token recorder and its pull parser
