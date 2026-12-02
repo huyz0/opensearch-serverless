@@ -244,6 +244,7 @@ impl PitService {
     }
 }
 
+#[cfg(feature = "reader")]
 impl crate::search::ScrollViews for PitService {
     fn capture(
         &self,
