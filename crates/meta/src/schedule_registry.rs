@@ -19,14 +19,15 @@
 //! leaves a stale entry (one empty read a TTL) and never a missing one.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use oss_blob::register::ABSENT_GENERATION;
 use oss_blob::{BlobStore, SwapOutcome};
 use oss_format::{
-    ALERTING_NAMESPACE, MAX_REGISTRY_SHARD_BYTES, RegistryShard, check_tenant_id, decode_run_claim,
-    encode_run_claim, registry_in_use_key_in, registry_shard_key_in, registry_shard_of,
-    run_claim_key_in,
+    ALERTING_NAMESPACE, MAX_REGISTRY_SHARD_BYTES, REGISTRY_SHARDS, RegistryShard, check_tenant_id,
+    decode_run_claim, encode_run_claim, registry_active_key_in, registry_in_use_key_in,
+    registry_shard_key_in, registry_shard_of, run_claim_key_in,
 };
 
 use crate::error::MetaError;
@@ -34,6 +35,24 @@ use crate::error::MetaError;
 /// How many times a change reads a register and swaps before giving up to
 /// contention: the spec's eight, with no wait here (a caller adds jitter).
 const ATTEMPTS: u32 = 8;
+
+/// The bytes of the active-shard bitmap.
+const ACTIVE_BYTES: usize = REGISTRY_SHARDS / 8;
+
+/// Every this many visits a reader scans all shards and adds any it finds
+/// that the bitmap lacks, so a tenant an older build registered without a bit
+/// is seen within this many refreshes.
+const REPAIR_EVERY: u32 = 12;
+
+/// Whether registries made from now on keep the active-shard bitmap: set once
+/// at node start; off in a process that never sets it.
+static ACTIVE_SHARDS_DEFAULT: AtomicBool = AtomicBool::new(false);
+
+/// Sets whether registries made from now on keep the active-shard bitmap
+/// ([`ScheduleRegistry::with_active_shards`]).
+pub fn set_active_shards_default(on: bool) {
+    ACTIVE_SHARDS_DEFAULT.store(on, Ordering::Relaxed);
+}
 
 /// What a claim found: whether this caller holds the slot, and the
 /// register's generation to hint the next claim of the monitor with.
@@ -55,6 +74,16 @@ pub struct ScheduleRegistry {
     /// Whether a first registration writes the marker: a registry whose
     /// readers ask `in_use` turns it on, any other pays nothing for it.
     mark: bool,
+    /// The active-shard bitmap, when this registry keeps one.
+    active: Option<ActiveShards>,
+}
+
+/// What a registry keeps of the bitmap of shards that held a tenant.
+struct ActiveShards {
+    /// Shards whose bit this process knows is set.
+    known: Mutex<[bool; REGISTRY_SHARDS]>,
+    /// How many visits this process made.
+    visits: AtomicU32,
 }
 
 /// The alerting plugin's registry, the first of its kind.
@@ -87,14 +116,159 @@ impl ScheduleRegistry {
         namespace: &str,
     ) -> Result<Self, MetaError> {
         registry_shard_key_in(base, namespace, 0)?;
-        Ok(Self {
+        let registry = Self {
             store,
             // ALLOC: one copy of the base and of the namespace, once a registry.
             base: base.to_owned(),
             namespace: namespace.to_owned(),
             marked: AtomicBool::new(false),
             mark: false,
+            active: None,
+        };
+        Ok(if ACTIVE_SHARDS_DEFAULT.load(Ordering::Relaxed) {
+            registry.with_active_shards()
+        } else {
+            registry
         })
+    }
+
+    /// Keeps the bitmap of active shards: a registration sets its shard's bit
+    /// before it names the tenant, and [`ScheduleRegistry::visit_shards`]
+    /// answers with the shards whose bit is set, one read, where a scan of
+    /// every shard is 256. The first reader or writer to find it absent builds
+    /// it from one scan of the shards.
+    #[must_use]
+    pub fn with_active_shards(mut self) -> Self {
+        self.active = Some(ActiveShards {
+            known: Mutex::new([false; REGISTRY_SHARDS]),
+            visits: AtomicU32::new(0),
+        });
+        self
+    }
+
+    /// The shards a scheduler reads to find every tenant: the active ones
+    /// when the registry keeps the bitmap, otherwise all of them. One read
+    /// of the bitmap, and a scan of every shard once, when it is absent, and
+    /// again every 12 visits.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError::Format`]; [`MetaError::Blob`].
+    pub fn visit_shards(&self) -> Result<Vec<usize>, MetaError> {
+        let Some(active) = &self.active else {
+            // ALLOC: at most REGISTRY_SHARDS ids, once a refresh.
+            return Ok((0..REGISTRY_SHARDS).collect());
+        };
+        let visit = active.visits.fetch_add(1, Ordering::Relaxed);
+        let bits = match self.read_active()? {
+            None => self.seed()?,
+            Some((bits, _)) if visit % REPAIR_EVERY == REPAIR_EVERY - 1 => self.repair(bits)?,
+            Some((bits, _)) => bits,
+        };
+        // ALLOC: at most REGISTRY_SHARDS ids, once a refresh.
+        Ok((0..REGISTRY_SHARDS).filter(|s| bit(&bits, *s)).collect())
+    }
+
+    fn read_active(&self) -> Result<Option<([u8; ACTIVE_BYTES], u64)>, MetaError> {
+        let key = registry_active_key_in(&self.base, &self.namespace)?;
+        let mut buf = [0u8; ACTIVE_BYTES];
+        Ok(self
+            .store
+            .read_register(&key, &mut buf)?
+            .map(|read| (buf, read.generation)))
+    }
+
+    /// The bitmap of shards that hold a tenant, by reading every shard.
+    fn scan(&self) -> Result<[u8; ACTIVE_BYTES], MetaError> {
+        let mut bits = [0u8; ACTIVE_BYTES];
+        for shard in 0..REGISTRY_SHARDS {
+            if !self.tenants(shard)?.is_empty() {
+                set_bit(&mut bits, shard);
+            }
+        }
+        Ok(bits)
+    }
+
+    /// Builds the bitmap from a scan and creates it; when another node
+    /// created it first, that one is merged with the scan.
+    fn seed(&self) -> Result<[u8; ACTIVE_BYTES], MetaError> {
+        let scanned = self.scan()?;
+        let key = registry_active_key_in(&self.base, &self.namespace)?;
+        if matches!(
+            self.store.create_register(&key, &scanned)?,
+            SwapOutcome::Applied(_)
+        ) {
+            return Ok(scanned);
+        }
+        self.merge(scanned)
+    }
+
+    /// Adds the bits of a full scan that the bitmap lacks.
+    fn repair(&self, current: [u8; ACTIVE_BYTES]) -> Result<[u8; ACTIVE_BYTES], MetaError> {
+        let scanned = self.scan()?;
+        if scanned.iter().zip(current.iter()).all(|(s, c)| s & !c == 0) {
+            return Ok(current);
+        }
+        self.merge(scanned)
+    }
+
+    /// Ors `add` into the stored bitmap by compare-and-swap; the result.
+    fn merge(&self, add: [u8; ACTIVE_BYTES]) -> Result<[u8; ACTIVE_BYTES], MetaError> {
+        let key = registry_active_key_in(&self.base, &self.namespace)?;
+        for _ in 0..ATTEMPTS {
+            let Some((mut bits, generation)) = self.read_active()? else {
+                if matches!(
+                    self.store.create_register(&key, &add)?,
+                    SwapOutcome::Applied(_)
+                ) {
+                    return Ok(add);
+                }
+                continue;
+            };
+            let mut changed = false;
+            for (b, a) in bits.iter_mut().zip(add.iter()) {
+                changed |= *a & !*b != 0;
+                *b |= *a;
+            }
+            if !changed {
+                return Ok(bits);
+            }
+            if matches!(
+                self.store.swap_register(&key, generation, &bits)?,
+                SwapOutcome::Applied(_)
+            ) {
+                return Ok(bits);
+            }
+        }
+        Err(MetaError::Contended)
+    }
+
+    /// Sets the bit of the tenant's shard before the tenant is named in it,
+    /// so a reader that finds the bit clear never misses a tenant. Nothing
+    /// once this process has seen the bit set.
+    fn mark_active(&self, shard: usize) -> Result<(), MetaError> {
+        let Some(active) = &self.active else {
+            return Ok(());
+        };
+        if active.known.lock().unwrap_or_else(PoisonError::into_inner)[shard] {
+            return Ok(());
+        }
+        let mut add = [0u8; ACTIVE_BYTES];
+        set_bit(&mut add, shard);
+        let bits = match self.read_active()? {
+            None => {
+                let mut seeded = self.scan()?;
+                set_bit(&mut seeded, shard);
+                self.merge(seeded)?
+            }
+            Some((bits, _)) if bit(&bits, shard) => bits,
+            Some(_) => self.merge(add)?,
+        };
+        let mut known = active.known.lock().unwrap_or_else(PoisonError::into_inner);
+        for (s, k) in known.iter_mut().enumerate() {
+            *k |= bit(&bits, s);
+        }
+        Ok(())
     }
 
     /// Whether anything was ever registered here (a registry made by
@@ -167,6 +341,7 @@ impl ScheduleRegistry {
         check_tenant_id(tenant)?;
         let key = registry_shard_key_in(&self.base, &self.namespace, registry_shard_of(tenant))?;
         for _ in 0..ATTEMPTS {
+            self.mark_active(registry_shard_of(tenant))?;
             let (mut shard, generation) = self.read(&key)?;
             if self.mark && !shard.contains(tenant) {
                 // The marker lands before the shard that names a tenant, so a
@@ -310,5 +485,16 @@ impl ScheduleRegistry {
             self.store.swap_register(key, generation, value)?
         };
         Ok(matches!(outcome, SwapOutcome::Applied(_)))
+    }
+}
+
+fn bit(bits: &[u8; ACTIVE_BYTES], shard: usize) -> bool {
+    bits.get(shard / 8)
+        .is_some_and(|b| b & (1 << (shard % 8)) != 0)
+}
+
+fn set_bit(bits: &mut [u8; ACTIVE_BYTES], shard: usize) {
+    if let Some(b) = bits.get_mut(shard / 8) {
+        *b |= 1 << (shard % 8);
     }
 }

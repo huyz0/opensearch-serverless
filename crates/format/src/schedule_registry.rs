@@ -131,6 +131,20 @@ pub fn registry_in_use_key_in(base: &str, namespace: &str) -> Result<String, For
     Ok(format!("{base}{namespace}/registry/in-use"))
 }
 
+/// The key of the register that names the shards of `namespace` that ever
+/// held a tenant: a bitmap of [`REGISTRY_SHARDS`] bits, so a scheduler visits
+/// those shards and not all of them.
+///
+/// # Errors
+///
+/// As [`registry_in_use_key_in`].
+pub fn registry_active_key_in(base: &str, namespace: &str) -> Result<String, FormatError> {
+    check_base(base)?;
+    check_namespace(namespace)?;
+    // ALLOC: one key, the length of its parts.
+    Ok(format!("{base}{namespace}/registry/active"))
+}
+
 /// The key of a monitor's run claim register in the alerting namespace.
 ///
 /// # Errors

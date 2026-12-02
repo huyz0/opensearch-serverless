@@ -351,3 +351,76 @@ fn the_in_use_marker_is_absent_until_a_tenant_registers_and_costs_one_read_to_as
         }
     }
 }
+
+fn active_registry(b: &Backend) -> AlertRegistry {
+    registry(b).with_active_shards()
+}
+
+// docs/specs/registry-active-shards AC-1
+#[test]
+fn without_the_bitmap_a_scheduler_visits_every_shard() {
+    let b = &all()[0];
+    assert_eq!(
+        registry(b).visit_shards().unwrap(),
+        (0..REGISTRY_SHARDS).collect::<Vec<_>>()
+    );
+}
+
+// docs/specs/registry-active-shards AC-2, AC-3
+#[test]
+fn a_visit_reads_the_bitmap_and_only_the_shards_it_names() {
+    for b in all() {
+        let r = active_registry(&b);
+        // The first visit builds the bitmap from one scan of every shard.
+        let (none, seed) = counted(b.meter(), || r.visit_shards().unwrap());
+        assert!(none.is_empty(), "{:?}", b.kind);
+        assert!(total(&seed) >= REGISTRY_SHARDS as u64, "{:?}", b.kind);
+        // Afterwards an empty registry costs one read.
+        let (none, sent) = counted(b.meter(), || r.visit_shards().unwrap());
+        assert!(none.is_empty(), "{:?}", b.kind);
+        if b.kind == Kind::Emulator {
+            budget::check(
+                "alerting.visit_empty.requests",
+                total(&sent),
+                "a visit of an empty registry",
+            );
+        }
+        r.register("acme").unwrap();
+        r.register("globex").unwrap();
+        let mut want = vec![registry_shard_of("acme"), registry_shard_of("globex")];
+        want.sort_unstable();
+        want.dedup();
+        // A second node sees both, one bitmap read and a read of each shard
+        // it names (here: as many requests as shards, plus the bitmap).
+        let other = active_registry(&b);
+        let (found, sent) = counted(b.meter(), || other.visit_shards().unwrap());
+        assert_eq!(found, want, "{:?}", b.kind);
+        assert_eq!(total(&sent), 1, "{:?}: the bitmap alone", b.kind);
+        if b.kind == Kind::Emulator {
+            budget::check(
+                "alerting.visit_two_tenants.requests",
+                total(&sent),
+                "a visit of a registry with two tenants",
+            );
+        }
+    }
+}
+
+// docs/specs/registry-active-shards AC-4
+#[test]
+fn a_tenant_registered_without_a_bit_is_found_by_the_repair_scan() {
+    let b = &all()[0];
+    let r = active_registry(b);
+    assert!(r.visit_shards().unwrap().is_empty());
+    // An older build registers without the bitmap.
+    registry(b).register("legacy").unwrap();
+    let shard = registry_shard_of("legacy");
+    let mut found_at = None;
+    for visit in 1..=12 {
+        if r.visit_shards().unwrap().contains(&shard) {
+            found_at = Some(visit);
+            break;
+        }
+    }
+    assert_eq!(found_at, Some(11), "the repair scan runs every 12th visit");
+}

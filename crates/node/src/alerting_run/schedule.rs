@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_blob::BlobStore;
 use oss_cluster::placement::{ShardKey, owner};
-use oss_format::{MAX_MONITOR_BYTES, REGISTRY_SHARDS};
+use oss_format::MAX_MONITOR_BYTES;
 use oss_meta::{MetaError, Monitors, ScheduleRegistry};
 use serde_json::Value;
 
@@ -238,7 +238,7 @@ impl Scheduler {
             return Ok(());
         }
         let mut tenants: Vec<String> = Vec::new();
-        for shard in 0..REGISTRY_SHARDS {
+        for shard in self.registry.visit_shards()? {
             tenants.extend(self.registry.tenants(shard)?);
         }
         let mut held: HashMap<(String, String), Owned> = std::mem::take(&mut state.owned)
