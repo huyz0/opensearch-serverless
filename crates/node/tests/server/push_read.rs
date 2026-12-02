@@ -173,6 +173,34 @@ fn fixture<'d>(
     }
 }
 
+// docs/specs/reader-push-handler AC-2: a push while an older pushed commit
+// waits for the next open replaces it, so that open is not one behind.
+#[test]
+fn a_push_after_the_reader_let_go_replaces_the_commit_waiting() {
+    let root = TempDir::new("push-read-twice");
+    let dir = ByteBuffersDirectory::new();
+    let mut f = fixture(root.path(), &dir, &["a", "b", "c"]);
+    let opened = f.search();
+    assert_eq!(total(&opened.text()), 3, "{}", opened.text());
+    // The first push lets the open index go and waits for the next open.
+    let second = f.writing.publish(&["d"]);
+    assert!(f.service.take_push("logs", "u1", 0, &second));
+    assert_eq!(f.service.open_indexes(), 0);
+    // A second push before any search: nothing is open, and it replaces the
+    // one waiting.
+    let third = f.writing.publish(&["e", "f"]);
+    assert!(!f.service.take_push("logs", "u1", 0, &third));
+    let before = counts(&f.store);
+    let moved = f.search();
+    let after = counts(&f.store);
+    assert_eq!(total(&moved.text()), 6, "{}", moved.text());
+    assert_eq!(
+        gets(before, after, S3Op::Get),
+        1,
+        "the pushed commit's descriptor"
+    );
+}
+
 #[test]
 fn a_push_moves_the_reader_onto_the_new_commit_with_one_get() {
     let root = TempDir::new("push-read");

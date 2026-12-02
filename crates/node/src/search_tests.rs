@@ -325,3 +325,153 @@ fn terms_lookups_read_the_installed_documents_unless_security_is_on() {
         Docs::Refused("the [terms] lookup with the security plugin on")
     ));
 }
+
+#[test]
+fn a_push_while_a_shard_opens_is_not_lost_to_that_open() {
+    let (service, _budget, _) = service_for_two();
+    let (files, meta) =
+        ShardFiles::open_with_meta(&service.store, "", INDEXES[1], 0).expect("locate");
+    let (descriptor, _) = oss_reader::read_descriptor(&service.store, "", INDEXES[1])
+        .expect("reads")
+        .expect("there");
+    let register = oss_reader::register_key(&descriptor, "", 0)
+        .expect("key")
+        .expect("not in a bucket");
+    // The register's blob is its 8-byte generation, then the commit.
+    let commit = oss_reader::read_commit_register(&service.store, &register)
+        .expect("reads")
+        .expect("there")
+        .split_off(8);
+    // Not open and not opening: nothing to tell, the next open reads the register.
+    assert!(!service.take_push(INDEXES[1], &meta.uuid, 0, &commit));
+    // This thread's open of b is under way, and may have read an older commit
+    // than the one the writer now pushes.
+    assert!(matches!(service.lock().find(INDEXES[1]), Found::Lead));
+    assert!(
+        service.take_push(INDEXES[1], &meta.uuid, 0, &commit),
+        "b is being opened here"
+    );
+    let charge = service
+        .budget
+        .try_reserve(Pool::OpenIndexes, open_bytes(&files, &meta, &service.cache))
+        .expect("fits");
+    let shard = oss_reader::open_located(
+        Arc::clone(&service.store),
+        Arc::clone(&service.cache),
+        "",
+        INDEXES[1],
+        0,
+        files,
+        meta,
+    )
+    .expect("opens");
+    // The open read a commit of an earlier term than the one pushed.
+    let held = Lead::new(&service.open, INDEXES[1]).opened_if(
+        Arc::new(Held {
+            shard,
+            view: std::sync::Mutex::default(),
+            pinned: None,
+            stage: oss_reader::commit_push::Stage::new(0, None, -1),
+            index: INDEXES[1].to_owned(),
+            shard_no: 0,
+            charge,
+            source: None,
+            epoch: std::time::Instant::now(),
+            unpublished: false,
+        }),
+        |held| service.still_current(INDEXES[1], 0, held),
+    );
+    // The open serves its own search, and is not kept for the next.
+    drop(held);
+    assert_eq!(service.open_indexes(), 0, "the superseded open is not kept");
+    // The next search opens on the pushed commit: the descriptor's one GET,
+    // not the register's two.
+    let before = gets(&service.store);
+    drop(service.shard(INDEXES[1]).ok().expect("opens"));
+    assert_eq!(
+        gets(&service.store) - before,
+        1,
+        "the pushed commit is kept"
+    );
+    assert_eq!(service.open_indexes(), 1);
+}
+
+#[test]
+fn a_push_kept_while_an_open_fails_reaches_the_next_open() {
+    let (service, _budget, _) = service_for_two();
+    let (descriptor, meta) = oss_reader::read_descriptor(&service.store, "", INDEXES[1])
+        .expect("reads")
+        .expect("there");
+    let register = oss_reader::register_key(&descriptor, "", 0)
+        .expect("key")
+        .expect("not in a bucket");
+    // The register's blob is its 8-byte generation, then the commit.
+    let commit = oss_reader::read_commit_register(&service.store, &register)
+        .expect("reads")
+        .expect("there")
+        .split_off(8);
+    assert!(matches!(service.lock().find(INDEXES[1]), Found::Lead));
+    assert!(service.take_push(INDEXES[1], &meta.uuid, 0, &commit));
+    // The open fails: nothing is kept, and the pushed commit waits.
+    drop(Lead::<Held<Emulator>>::new(&service.open, INDEXES[1]));
+    assert_eq!(service.open_indexes(), 0);
+    let before = gets(&service.store);
+    drop(service.shard(INDEXES[1]).ok().expect("opens"));
+    assert_eq!(
+        gets(&service.store) - before,
+        1,
+        "the pushed commit is kept"
+    );
+}
+
+#[test]
+fn an_open_of_the_commit_pushed_while_it_ran_is_kept() {
+    let (service, _budget, _) = service_for_two();
+    let (descriptor, _) = oss_reader::read_descriptor(&service.store, "", INDEXES[1])
+        .expect("reads")
+        .expect("there");
+    let register = oss_reader::register_key(&descriptor, "", 0)
+        .expect("key")
+        .expect("not in a bucket");
+    // The register's blob is its 8-byte generation, then the commit.
+    let commit = oss_reader::read_commit_register(&service.store, &register)
+        .expect("reads")
+        .expect("there")
+        .split_off(8);
+    let (files, meta) =
+        ShardFiles::open_with_meta(&service.store, "", INDEXES[1], 0).expect("locate");
+    assert!(matches!(service.lock().find(INDEXES[1]), Found::Lead));
+    assert!(service.take_push(INDEXES[1], &meta.uuid, 0, &commit));
+    // The open read that very commit: nothing newer waits, so it is kept.
+    let stage = oss_reader::commit_push::stage_of(&commit).expect("a commit");
+    let charge = service
+        .budget
+        .try_reserve(Pool::OpenIndexes, open_bytes(&files, &meta, &service.cache))
+        .expect("fits");
+    let shard = oss_reader::open_located(
+        Arc::clone(&service.store),
+        Arc::clone(&service.cache),
+        "",
+        INDEXES[1],
+        0,
+        files,
+        meta,
+    )
+    .expect("opens");
+    drop(Lead::new(&service.open, INDEXES[1]).opened_if(
+        Arc::new(Held {
+            shard,
+            view: std::sync::Mutex::default(),
+            pinned: None,
+            stage,
+            index: INDEXES[1].to_owned(),
+            shard_no: 0,
+            charge,
+            source: None,
+            epoch: std::time::Instant::now(),
+            unpublished: false,
+        }),
+        |held| service.still_current(INDEXES[1], 0, held),
+    ));
+    assert_eq!(service.open_indexes(), 1, "kept: it is the newest");
+}

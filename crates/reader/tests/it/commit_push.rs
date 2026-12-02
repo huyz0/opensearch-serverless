@@ -282,3 +282,23 @@ fn a_stage_gives_the_writer_that_staged_it() {
     assert_eq!(stage(3, Some("w1"), 5).writer(), Some("w1"));
     assert_eq!(stage(3, None, -1).writer(), None);
 }
+
+#[test]
+fn a_mailbox_tells_whether_a_commit_waits_and_whether_it_is_newer() {
+    let mut m = PushedCommits::new(8, 1 << 20);
+    assert!(!m.holds(&key(0), 100));
+    assert!(!m.holds_newer(&key(0), &stage(1, Some("w"), 1), 100));
+    m.push(&key(0), "u", &commit(2, Some("w"), 4), 100).unwrap();
+    assert!(m.holds(&key(0), 100));
+    assert!(!m.holds(&key(1), 100), "another shard's");
+    assert!(m.holds_newer(&key(0), &stage(2, Some("w"), 3), 100));
+    assert!(m.holds_newer(&key(0), &stage(1, None, -1), 100));
+    assert!(
+        !m.holds_newer(&key(0), &stage(2, Some("w"), 4), 100),
+        "the same"
+    );
+    assert!(!m.holds_newer(&key(0), &stage(3, None, -1), 100), "older");
+    // Past its keep time it is as if none waited.
+    assert!(!m.holds(&key(0), 101 + KEEP_MILLIS));
+    assert!(!m.holds_newer(&key(0), &stage(1, None, -1), 101 + KEEP_MILLIS));
+}
