@@ -37,6 +37,15 @@ impl Node {
         self.following.as_ref().and_then(follow::Following::mode)
     }
 
+    /// The checkpoint age the node stages commits for, which follows the
+    /// cluster register; `None` on a node not staging or not running.
+    pub fn checkpoint_age(&self) -> Option<std::time::Duration> {
+        self.running
+            .as_ref()
+            .and_then(|r| r.role.checkpoint_age())
+            .map(|age| age.get())
+    }
+
     /// Whether the node's searches prune cold shards, by the cluster
     /// register it follows; `None` on a node not running.
     #[cfg(all(feature = "reader", feature = "coordinator"))]

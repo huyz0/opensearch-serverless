@@ -21,8 +21,9 @@ const HOT: usize = 6;
 const HOT_WRITES: usize = 40;
 
 /// The checkpoint age the staged runs use: ten publishes of a hot shard at the
-/// default publish age, well under the default minute.
-const CHECKPOINT_MS: &str = "10000";
+/// default publish age, well under the default minute. A cluster setting,
+/// written to the register before the first node starts.
+const CHECKPOINT_MS: u64 = 10_000;
 
 #[derive(Clone, Copy, Debug)]
 enum Mode {
@@ -35,6 +36,17 @@ enum Mode {
     PacksLogged,
     /// As `PacksLogged`, at the default checkpoint age.
     PacksLoggedDefault,
+}
+
+/// The checkpoint age a node of `mode` stages commits for.
+fn staged_age(mode: Mode) -> Option<Duration> {
+    match mode {
+        Mode::Off | Mode::Packs => None,
+        Mode::Staging | Mode::Logged | Mode::PacksLogged => {
+            Some(Duration::from_millis(CHECKPOINT_MS))
+        }
+        Mode::PacksLoggedDefault => Some(Duration::from_secs(60)),
+    }
 }
 
 fn counts(cluster: &Cluster) -> Vec<u64> {
@@ -91,7 +103,6 @@ fn set_mode(cluster: &mut Cluster, mode: Mode) {
     }
     if matches!(mode, Mode::Staging | Mode::Logged | Mode::PacksLogged) {
         cluster.set("OSS_COMMIT_STAGING", "true");
-        cluster.set("OSS_COMMIT_CHECKPOINT_MS", CHECKPOINT_MS);
     }
     if matches!(mode, Mode::PacksLoggedDefault) {
         cluster.set("OSS_COMMIT_STAGING", "true");
@@ -220,8 +231,19 @@ fn cold_searches(cluster: &Cluster, slot: usize, docs: usize) -> Vec<(Duration, 
 fn measure(mode: Mode) -> Measured {
     let mut cluster = Cluster::new(3_000, 50, false).expect("emulator");
     set_mode(&mut cluster, mode);
+    if matches!(mode, Mode::Staging | Mode::Logged | Mode::PacksLogged) {
+        cluster.put_setting(
+            "serverless.wal.node_log.commits.checkpoint_millis",
+            &CHECKPOINT_MS.to_string(),
+        );
+    }
     cluster.add("n1");
     wait_for("the node sees itself", 30, || cluster.nodes_seen(0) == 1);
+    assert_eq!(
+        cluster.node(0).checkpoint_age(),
+        staged_age(mode),
+        "the node starts at the register's age"
+    );
     for i in 0..INDICES {
         let made = cluster.call(0, "PUT", &format!("/small-{i}"), None);
         assert_eq!(made.status, 200, "{}", made.text());

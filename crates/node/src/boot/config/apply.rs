@@ -5,8 +5,12 @@ use std::time::Duration;
 use super::NodeConfig;
 
 /// Gives the assembled node what this node's variables set that it builds
-/// from: the write limit and the page cache's disk tier.
+/// from: the write limit and the page cache's disk tier; warns of each
+/// variable set that it no longer reads.
 pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config) {
+    for warning in &from.ignored {
+        eprintln!("opensearch-serverless node: {warning}");
+    }
     super::write_limit::apply(from, to);
     // Process-wide, as the engine's read advice is: once, before a shard opens.
     oss_reader::vector_warm::set_at_open(from.vector_warm_at_open);

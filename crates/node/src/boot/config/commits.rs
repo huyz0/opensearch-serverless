@@ -1,5 +1,23 @@
 //! The commit staging and logging variables.
 
+/// The checkpoint age a node starts with.
+const DEFAULT_CHECKPOINT_MILLIS: u64 = 60_000;
+
+/// The variable that named the checkpoint age before the cluster register
+/// did; a node no longer reads it.
+pub(super) const MOVED_CHECKPOINT: &str = "OSS_COMMIT_CHECKPOINT_MS";
+
+/// The warning for a variable a node no longer reads, when it is set.
+pub(super) fn moved(get: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    get(MOVED_CHECKPOINT).filter(|v| !v.is_empty()).map(|_| {
+        // ALLOC: one message, once at start.
+        format!(
+            "{MOVED_CHECKPOINT} is ignored: the checkpoint age is the cluster setting \
+             serverless.wal.node_log.commits.checkpoint_millis (PUT /_cluster/settings)"
+        )
+    })
+}
+
 /// What a node does with staged commits besides staging them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Logged {
@@ -27,8 +45,10 @@ impl Logged {
     }
 }
 
-/// The checkpoint age when commits are staged (`OSS_COMMIT_STAGING` with
-/// `OSS_COMMIT_CHECKPOINT_MS`), and whether staged commits are logged
+/// The checkpoint age a node with staged commits (`OSS_COMMIT_STAGING`)
+/// starts with, until the cluster register names one
+/// (`serverless.wal.node_log.commits.checkpoint_millis`); whether staged
+/// commits are logged
 /// (`OSS_COMMIT_LOGGED`, which needs staging), and whether a taken shard
 /// opens from one (`OSS_COMMIT_OPEN_FROM_LOGGED`, which needs logging).
 ///
@@ -37,10 +57,8 @@ impl Logged {
 /// A message naming a variable out of bounds, or logging without staging.
 pub(super) fn read(
     flag: &impl Fn(&str, &str) -> Result<bool, String>,
-    bounded: &impl Fn(&str, &str, u64, u64) -> Result<u64, String>,
 ) -> Result<(Option<u64>, Logged), String> {
-    // At least two of the default one-second commit periods, at most half the pack deadline.
-    let checkpoint = bounded("OSS_COMMIT_CHECKPOINT_MS", "60000", 2_000, 150_000)?;
+    let checkpoint = DEFAULT_CHECKPOINT_MILLIS;
     let staging = flag("OSS_COMMIT_STAGING", "true")?.then_some(checkpoint);
     let logged = flag("OSS_COMMIT_LOGGED", "true")?;
     if logged && staging.is_none() {
