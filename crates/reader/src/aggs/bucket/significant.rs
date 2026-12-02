@@ -173,8 +173,7 @@ pub fn reduce_results(parts: &[&SignificantResult]) -> SignificantResult {
         .iter()
         .fold(0u64, |n, p| n.saturating_add(p.superset_size));
     // ALLOC: one entry a distinct term of the shards' buckets.
-    let mut merged: std::collections::BTreeMap<&str, (u64, u64)> =
-        std::collections::BTreeMap::new();
+    let mut merged: std::collections::HashMap<&str, (u64, u64)> = std::collections::HashMap::new();
     for part in parts {
         for b in &part.buckets {
             let slot = merged.entry(b.term.as_str()).or_insert((0, 0));
