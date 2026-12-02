@@ -25,9 +25,8 @@ use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, R
 
 use super::scope::ReadView;
 use super::scroll_id::{MAX_BODY_BYTES, ScrollState};
-use super::scroll_request::{cannot_parse, page_source, scroll_request};
+use super::scroll_request::{cannot_parse, flag, page_source, read_body, scroll_request};
 use super::{Answer, SearchService, frozen, send};
-use crate::route_util::read_body;
 use crate::time_value::{MAX_KEEP_ALIVE_MILLIS, time_millis};
 
 /// What freezes an index for a scroll and releases the view after.
@@ -164,7 +163,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             ),
             None => None,
         };
-        let as_int = crate::route_util::flag(req, "rest_total_hits_as_int", false);
+        let as_int = flag(req, "rest_total_hits_as_int");
         let Some(views) = self.scroll.get() else {
             return Err(illegal("scroll is not supported by this node"));
         };

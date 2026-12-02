@@ -9,7 +9,40 @@ use oss_rest::Request;
 use super::scope::ReadView;
 use super::scroll_id::ScrollState;
 use super::{Answer, bad_request};
-use crate::route_util::read_body;
+
+/// A body read as it streams in, its growth reserved first; a body over
+/// `max` bytes is refused with `too_big`.
+pub(super) fn read_body(
+    req: &mut Request<'_>,
+    max: usize,
+    too_big: &'static str,
+) -> Result<Vec<u8>, oss_rest::RestError> {
+    let body = req.body();
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let more = out
+            .len()
+            .saturating_add(body.max_chunk())
+            .saturating_sub(body.reserved());
+        body.reserve(more)?;
+        let Some(next) = body.next_chunk()? else {
+            break;
+        };
+        if out.len().saturating_add(next.len()) > max {
+            return Err(oss_rest::RestError::illegal_argument(too_big));
+        }
+        // ALLOC: the body so far, at most `max`, reserved above.
+        out.extend_from_slice(next);
+    }
+    Ok(out)
+}
+
+/// A boolean parameter as `Booleans.parseBoolean` reads it: absent is
+/// false, and anything but `false`, `0`, `off` and `no` is true.
+pub(super) fn flag(req: &Request<'_>, name: &str) -> bool {
+    req.param(name)
+        .is_some_and(|v| !matches!(&*v, "false" | "0" | "off" | "no"))
+}
 
 fn illegal(reason: impl Into<String>) -> Answer {
     Answer::Rest(oss_rest::RestError::illegal_argument(reason))
