@@ -85,6 +85,27 @@ fn nodes_info_filters_by_node_and_metric_as_stock_reads_the_path() {
     );
 }
 
+// docs/specs/stock-discovery AC-12
+#[test]
+fn the_nodes_apis_not_served_are_refused_not_read_as_a_node_name() {
+    let r = two_nodes();
+    for target in [
+        "/_nodes/stats",
+        "/_nodes/usage",
+        "/_nodes/hot_threads",
+        "/_nodes/n1/stats",
+        "/_nodes/_local/usage",
+    ] {
+        let reply = get(&r, target);
+        assert_eq!(reply.status, 501, "{target}: {}", reply.text());
+        assert!(
+            reply.text().contains("/_prometheus/metrics"),
+            "{target}: {}",
+            reply.text()
+        );
+    }
+}
+
 #[test]
 fn cat_nodes_draws_stock_columns_and_refuses_when_the_membership_is_unreadable() {
     let r = two_nodes();

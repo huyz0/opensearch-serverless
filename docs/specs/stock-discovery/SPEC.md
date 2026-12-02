@@ -29,6 +29,7 @@ No switch: the old behaviour was a refusal, and the new one adds no store reques
 - AC-9: the nodes routes send no request to the store.
 - AC-10: an unscoped `wait_for_status` of green or yellow answers 200 at once while the membership reads and 408 when its wait runs out while it does not; the unscoped answer carries numeric `relocating_shards`, `initializing_shards`, `unassigned_shards`, `delayed_unassigned_shards` and `active_shards_percent_as_number`; `_cat/health` has stock's 15 columns, 13 under `ts=false`.
 - AC-11: with security on, `/` needs `cluster:monitor/main` and the nodes routes `cluster:monitor/nodes/info`.
+- AC-12: `/_nodes/stats`, `/_nodes/usage`, `/_nodes/hot_threads`, `/_nodes/reload_secure_settings` and `/_nodes/{node_id}/` any of them are refused with 501 naming `GET /_prometheus/metrics`, rather than read as a node name and answered with an empty list.
 
 ## Tests
 

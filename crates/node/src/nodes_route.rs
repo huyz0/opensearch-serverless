@@ -22,6 +22,10 @@ use crate::health_route::HealthSource;
 use crate::info_route::STOCK_VERSION;
 use crate::route_util::{flag, refuse, send_table};
 
+/// The nodes APIs stock serves under the same paths that this does not:
+/// read as a node name they would answer an empty list, so they are refused.
+const NOT_SERVED: &[&str] = &["stats", "usage", "hot_threads", "reload_secure_settings"];
+
 /// The metrics stock's nodes info takes.
 const METRICS: &[&str] = &[
     "settings",
@@ -258,6 +262,22 @@ fn split(
     first: Option<&str>,
     second: Option<&str>,
 ) -> Result<(Names, Names), RestError> {
+    if let Some(api) = [first, second]
+        .into_iter()
+        .flatten()
+        .find(|p| NOT_SERVED.contains(p))
+    {
+        // ALLOC: error path; one message.
+        return Err(refuse(
+            501,
+            "unsupported_nodes_api",
+            format!(
+                "[_nodes/{api}] is not served: each node's measures are at its own \
+                 GET /_prometheus/metrics, scraped where it runs, so no request fans out \
+                 to every node"
+            ),
+        ));
+    }
     // ALLOC: the names in the request's path.
     let names = |s: &str| s.split(',').map(str::to_owned).collect::<Vec<_>>();
     let (nodes, metrics) = match (first, second) {
