@@ -84,14 +84,25 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
         .route(
             Method::Get,
             "/_tasks",
-            &["actions", "nodes"],
+            &["actions", "nodes", "detailed"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let actions = req.param("actions");
                 let all = req.param("nodes").is_some_and(|n| n == "_all");
+                let detailed = match req.param("detailed").as_deref() {
+                    None | Some("false") => false,
+                    Some("true") => true,
+                    Some(other) => {
+                        return Err(RestError::illegal_argument(format!(
+                            "Failed to parse value [{other}] as only [true] or [false] are allowed."
+                        )));
+                    }
+                };
                 let body = if all {
                     listing.tasks.list_all(actions.as_deref(), now_millis())
                 } else {
-                    listing.tasks.running_json(actions.as_deref(), now_millis())
+                    listing
+                        .tasks
+                        .listing(actions.as_deref(), detailed, now_millis())
                 };
                 resp.send(200, JSON, body.as_bytes())
             },

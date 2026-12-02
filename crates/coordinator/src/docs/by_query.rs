@@ -130,6 +130,33 @@ where
     S: Source,
     C: Change<Error = S::Error>,
 {
+    walk_observed(
+        source,
+        shards,
+        (max_docs, refresh, abort_on_conflict),
+        change,
+        &mut |_| {},
+    )
+}
+
+/// [`walk`], telling `observe` the counts so far after each page is asked
+/// for and after each document is changed, so a reader can show a walk's
+/// progress while it runs.
+///
+/// # Errors
+///
+/// The first search, admission or change failure.
+pub fn walk_observed<S, C>(
+    source: &S,
+    shards: &[u32],
+    (max_docs, refresh, abort_on_conflict): (u64, bool, bool),
+    change: &mut C,
+    observe: &mut dyn FnMut(&Walk),
+) -> Result<Walk, S::Error>
+where
+    S: Source,
+    C: Change<Error = S::Error>,
+{
     let mut out = Walk {
         visited: 0,
         changed: 0,
@@ -157,6 +184,7 @@ where
                 break;
             }
             out.batches = out.batches.saturating_add(1);
+            observe(&out);
             let count = u64::try_from(hits.len()).unwrap_or(u64::MAX);
             let last_page = count < want || out.visited.saturating_add(count) >= max_docs;
             // A page of changes is a page of writes, accounted as one.
@@ -173,10 +201,12 @@ where
                         if abort_on_conflict {
                             out.aborted_on = Some(hit.id.clone());
                             out.conflict = Some(message);
+                            observe(&out);
                             return Ok(out);
                         }
                     }
                 }
+                observe(&out);
             }
             after = hits.last().map(|hit| hit.seq_no);
             if last_page {

@@ -125,6 +125,117 @@ fn the_listing_has_running_tasks_only_and_filters_by_action() {
     );
 }
 
+fn walk_of(visited: u64, changed: u64) -> oss_coordinator::docs::by_query::Walk {
+    oss_coordinator::docs::by_query::Walk {
+        visited,
+        changed,
+        noops: 1,
+        conflicts: 2,
+        aborted_on: None,
+        conflict: None,
+        batches: 3,
+    }
+}
+
+// docs/specs/node-tasks AC-11
+#[test]
+fn a_running_task_shows_its_counts_so_far_and_a_listing_shows_them_only_when_detailed() {
+    let t = tasks();
+    let (id, _) = t
+        .start("indices:data/write/delete/byquery", "d", 0)
+        .expect("room");
+    let (rid, _) = t.start("indices:data/write/reindex", "r", 0).expect("room");
+    let (uid, _) = t
+        .start("indices:data/write/update/byquery", "u", 0)
+        .expect("room");
+    t.progress_of(id).expect("walk").set(&walk_of(40, 30));
+    t.progress_of(rid).expect("walk").set(&walk_of(5, 4));
+    t.progress_of(uid).expect("walk").set(&walk_of(7, 6));
+    let read = t.get(id, 1).expect("read");
+    assert!(
+        read.contains(
+            r#""status":{"total":40,"updated":0,"created":0,"deleted":30,"batches":3,"version_conflicts":2,"noops":1,"retries":{"bulk":0,"search":0},"throttled_millis":0,"requests_per_second":-1.0,"throttled_until_millis":0}"#
+        ),
+        "{read}"
+    );
+    assert!(
+        t.get(rid, 1)
+            .expect("read")
+            .contains(r#""updated":0,"created":4,"deleted":0"#)
+    );
+    assert!(
+        t.get(uid, 1)
+            .expect("read")
+            .contains(r#""updated":6,"created":0,"deleted":0"#)
+    );
+    // A listing and a cancel leave it out unless asked, as core's do.
+    assert!(!t.running_json(None, 1).contains("status"));
+    assert!(!t.cancel(id, 1).expect("cancel").contains(r#""status""#));
+    assert!(t.listing(None, true, 1).contains(r#""total":40"#));
+    assert!(!t.listing(None, false, 1).contains(r#""total":40"#));
+    // Once a cancel was asked for the status says so; once it ends the read
+    // still shows the counts.
+    assert!(
+        t.get(id, 1)
+            .expect("read")
+            .contains(r#""canceled":"by user request""#)
+    );
+    t.finish(id, Ok("{}".into()), 2);
+    let done = t.get(id, 3).expect("kept");
+    assert!(
+        done.contains(r#""completed":true"#) && done.contains(r#""total":40"#),
+        "{done}"
+    );
+    // A scheduled run has no walk and shows no status.
+    let (run, _) = t
+        .start_scheduled("cluster:scheduled/x", "s", 0)
+        .expect("room");
+    assert!(
+        !t.listing(Some("cluster:scheduled/*"), true, 1)
+            .contains("status")
+    );
+    t.finish_scheduled(run);
+}
+
+/// Answers a node's description from a table.
+struct Described;
+
+impl TaskSend for Described {
+    fn call(&self, _: &str, _: TaskRequest) -> Result<TaskResponse, ForwardError> {
+        Err(ForwardError::NoPeer)
+    }
+
+    fn describe(&self, node_id: &str) -> Option<String> {
+        (node_id == "n1").then(|| r#""name":"one","transport_address":"10.0.0.1:9300""#.to_owned())
+    }
+}
+
+// docs/specs/node-tasks AC-12
+#[test]
+fn a_listing_and_a_cancel_describe_the_node_from_its_lease_or_fall_back_to_its_id() {
+    let t = tasks();
+    let (id, _) = t.start("a", "d", 0).expect("room");
+    assert!(
+        t.running_json(None, 1)
+            .starts_with(r#"{"nodes":{"n1":{"name":"n1","tasks""#)
+    );
+    t.set_forward(Arc::new(Described));
+    let listing = t.running_json(None, 1);
+    assert!(
+        listing.starts_with(
+            r#"{"nodes":{"n1":{"name":"one","transport_address":"10.0.0.1:9300","tasks""#
+        ),
+        "{listing}"
+    );
+    let cancel = t.cancel(id, 1).expect("cancel");
+    assert!(
+        cancel.starts_with(
+            r#"{"nodes":{"n1":{"name":"one","transport_address":"10.0.0.1:9300","tasks""#
+        ),
+        "{cancel}"
+    );
+}
+
 // docs/specs/node-tasks AC-8
 #[test]
 fn the_compatibility_notes_record_each_difference() {
@@ -134,7 +245,7 @@ fn the_compatibility_notes_record_each_difference() {
         "lost at a restart",
         "forwarded to that node over the transport",
         "running tasks only",
-        "shows no `status`",
+        "carries core's `status`",
     ] {
         assert!(notes.contains(part), "{part}");
     }

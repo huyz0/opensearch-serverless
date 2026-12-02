@@ -49,6 +49,8 @@ struct Entry {
     end: u64,
     cancel: Arc<AtomicBool>,
     outcome: Option<Outcome>,
+    /// A by-query walk's counts; none for a scheduled run.
+    progress: Option<Arc<Progress>>,
     _held: Reservation,
 }
 
@@ -166,6 +168,7 @@ impl Tasks {
             end: now,
             cancel: Arc::clone(&cancel),
             outcome: None,
+            progress: Some(Arc::default()),
             _held: held,
         });
         Ok((id, cancel))
@@ -204,6 +207,7 @@ impl Tasks {
             end: now,
             cancel: Arc::clone(&cancel),
             outcome: None,
+            progress: None,
             _held: held,
         });
         Ok((id, cancel))
@@ -349,7 +353,7 @@ impl Tasks {
             out,
             r#"{{"completed":{},"task":{}"#,
             entry.outcome.is_some(),
-            self.task_json(entry, now)
+            self.task_json(entry, now, true)
         );
         match &entry.outcome {
             Some(Outcome::Response(body)) => {
@@ -371,13 +375,18 @@ impl Tasks {
 
     /// `GET /_tasks`'s body: the running tasks, those of `actions` when given.
     pub(super) fn running_json(&self, actions: Option<&str>, now: u64) -> String {
+        self.listing(actions, false, now)
+    }
+
+    /// `running_json`, with each task's `status` when `detailed`.
+    pub(super) fn listing(&self, actions: Option<&str>, detailed: bool, now: u64) -> String {
         let mut state = self.lock();
         Self::expire(&mut state, now);
         let mut out = String::new();
         out.push_str(r#"{"nodes":{"#);
         write_str(&mut out, &self.node);
-        out.push_str(r#":{"name":"#);
-        write_str(&mut out, &self.node);
+        out.push_str(":{");
+        out.push_str(&self.node_fields());
         out.push_str(r#","tasks":{"#);
         let mut first = true;
         for entry in &state.running {
@@ -393,7 +402,7 @@ impl Tasks {
                 r#""{}:{}":{}"#,
                 self.node,
                 entry.id,
-                self.task_json(entry, now)
+                self.task_json(entry, now, detailed)
             );
         }
         out.push_str("}}}}");
@@ -416,18 +425,18 @@ impl Tasks {
         entry.cancel.store(true, Ordering::Relaxed);
         let mut out = String::from(r#"{"nodes":{"#);
         write_str(&mut out, &self.node);
-        out.push_str(r#":{"name":"#);
-        write_str(&mut out, &self.node);
+        out.push_str(":{");
+        out.push_str(&self.node_fields());
         let _ = write!(
             out,
             r#","tasks":{{"{}:{id}":{}}}}}}}}}"#,
             self.node,
-            self.task_json(entry, now)
+            self.task_json(entry, now, false)
         );
         Ok(out)
     }
 
-    fn task_json(&self, entry: &Entry, now: u64) -> String {
+    fn task_json(&self, entry: &Entry, now: u64, status: bool) -> String {
         let end = if entry.outcome.is_some() {
             entry.end
         } else {
@@ -449,43 +458,35 @@ impl Tasks {
             entry.start,
             entry.cancel.load(Ordering::Relaxed)
         );
+        if let (true, Some(progress)) = (status, &entry.progress) {
+            out.pop();
+            out.push_str(r#","status":"#);
+            out.push_str(
+                &progress.status_json(&entry.action, entry.cancel.load(Ordering::Relaxed)),
+            );
+            out.push('}');
+        }
         out
     }
-}
 
-fn matches_actions(filter: Option<&str>, action: &str) -> bool {
-    filter.is_none_or(|list| {
-        list.split(',')
-            .any(|pattern| match pattern.strip_suffix('*') {
-                Some(prefix) => action.starts_with(prefix),
-                None => pattern == action,
-            })
-    })
-}
-
-fn not_found(reason: String) -> RestError {
-    RestError::exception(404, Exception::new("resource_not_found_exception", reason))
-}
-
-/// `body` when it fits an entry, else with its failures dropped.
-fn fit_response(body: String) -> String {
-    if body.len() <= RESPONSE_MAX {
-        return body;
-    }
-    match body.find(r#""failures":["#) {
-        Some(at) => {
-            let mut cut = body;
-            cut.truncate(at);
-            cut.push_str(r#""failures":[]}"#);
-            cut
-        }
-        None => String::from("{}"),
+    /// The counts of running or kept task `id`, for its walk to write.
+    pub(super) fn progress_of(&self, id: u64) -> Option<Arc<Progress>> {
+        let state = self.lock();
+        state
+            .running
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.progress.clone())
     }
 }
 
 #[cfg(test)]
 mod tests;
 
+mod progress;
 mod slot;
+mod text;
 
+pub(in crate::by_query) use progress::Progress;
 pub(in crate::by_query) use slot::Slot;
+use text::{fit_response, matches_actions, not_found};

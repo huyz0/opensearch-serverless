@@ -228,7 +228,7 @@ fn another_nodes_or_a_malformed_id_is_refused() {
     assert_eq!(own.status, 404, "{}", own.text());
     let bad = call(&r, "GET", "/_tasks/junk", None);
     assert_eq!(bad.status, 400, "{}", bad.text());
-    let param = call(&r, "GET", "/_tasks?detailed=true", None);
+    let param = call(&r, "GET", "/_tasks?group_by=parents", None);
     assert_eq!(param.status, 400, "{}", param.text());
 }
 
@@ -304,4 +304,31 @@ fn a_wait_for_completion_read_answers_when_the_task_ends_and_504s_at_its_timeout
     assert_eq!(bad.status, 400, "{}", bad.text());
     let gone = call(&r, "GET", "/_tasks/node-1:1?wait_for_completion=true", None);
     assert_eq!(gone.status, 404, "{}", gone.text());
+}
+
+// docs/specs/node-tasks AC-11
+#[test]
+fn a_running_task_has_a_status_that_the_finished_read_keeps() {
+    let r = rig();
+    hold_hits(&r);
+    r.matches.close();
+    let id = task_id(&call(
+        &r,
+        "POST",
+        "/docs/_delete_by_query?wait_for_completion=false",
+        Some(QUERY),
+    ));
+    let running = call(&r, "GET", &format!("/_tasks/{id}"), None).text();
+    assert!(running.contains(r#""status":{"total":"#), "{running}");
+    let plain = call(&r, "GET", "/_tasks", None).text();
+    assert!(!plain.contains(r#""status""#), "{plain}");
+    let detailed = call(&r, "GET", "/_tasks?detailed=true", None).text();
+    assert!(detailed.contains(r#""status":{"total":"#), "{detailed}");
+    assert_eq!(call(&r, "GET", "/_tasks?detailed=maybe", None).status, 400);
+    r.matches.open();
+    let done = finished(&r, &id);
+    assert!(
+        done.contains(r#""status":{"total":2,"updated":0,"created":0,"deleted":2"#),
+        "{done}"
+    );
 }

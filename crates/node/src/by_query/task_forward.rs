@@ -70,6 +70,12 @@ pub trait TaskSend: Send + Sync {
         self.call(node_id, request)
     }
 
+    /// The fields that describe node `node_id` in a task listing, from its
+    /// lease; none when no lease is held for it.
+    fn describe(&self, _node_id: &str) -> Option<String> {
+        None
+    }
+
     /// The nodes this node holds a lease for, itself included; none when it
     /// knows of no peers.
     fn peers(&self) -> Vec<String> {
@@ -99,6 +105,12 @@ impl<L: Leases> TaskForwarder<L> {
 impl<L: Leases> TaskSend for TaskForwarder<L> {
     fn call(&self, node_id: &str, request: TaskRequest) -> Result<TaskResponse, ForwardError> {
         self.call_within(node_id, request, TASK_TIMEOUT)
+    }
+
+    fn describe(&self, node_id: &str) -> Option<String> {
+        let leases = self.leases.current();
+        let lease = leases.iter().find(|lease| lease.node_id == node_id)?;
+        Some(crate::nodes_route::task_node_fields(lease))
     }
 
     fn peers(&self) -> Vec<String> {

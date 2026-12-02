@@ -5,14 +5,14 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use oss_coordinator::docs::by_query::{Walk, walk};
+use oss_coordinator::docs::by_query::{Walk, walk_observed};
 use oss_rest::{JSON, Request, Response, RestError};
 use oss_writer::bulk::{IdGenerator, Target};
 
 use super::change::{DeleteChange, UpdateChange};
 use super::params::{Mode, Params};
 use super::reindex::ReindexChange;
-use super::tasks::Slot;
+use super::tasks::{Progress, Slot};
 use super::{ByQueryService, QuerySource, missing, now_millis, response};
 use crate::writer::RoleTarget;
 
@@ -21,7 +21,7 @@ const UPDATE_ACTION: &str = "indices:data/write/update/byquery";
 const REINDEX_ACTION: &str = "indices:data/write/reindex";
 
 /// The run of a request: its status and body, given the cancel flag.
-type Job = Box<dyn FnOnce(&AtomicBool) -> Result<(u16, String), RestError> + Send>;
+type Job = Box<dyn FnOnce(&AtomicBool, &Progress) -> Result<(u16, String), RestError> + Send>;
 
 /// A validated request.
 pub(super) struct Plan {
@@ -55,7 +55,7 @@ impl ByQueryService {
             action: DELETE_ACTION,
             description: format!("delete-by-query [{index}]"), // ALLOC: one description.
             background: params.background,
-            job: Box::new(move |cancel| {
+            job: Box::new(move |cancel, progress| {
                 let started = Instant::now();
                 let shards: Vec<u32> = info.live_shards();
                 let source = QuerySource {
@@ -67,13 +67,12 @@ impl ByQueryService {
                 };
                 let mut ids = IdGenerator::new(0, me.address);
                 let mut change = DeleteChange::new(&me.role, &info, &mut ids, now_millis());
-                let outcome: Walk = walk(
+                let outcome: Walk = walk_observed(
                     &source,
                     &shards,
-                    params.max_docs,
-                    params.refresh,
-                    params.abort_on_conflict,
+                    (params.max_docs, params.refresh, params.abort_on_conflict),
                     &mut change,
+                    &mut |counts| progress.set(counts),
                 )?;
                 Ok(response::mark_cancelled(
                     cancel,
@@ -101,7 +100,7 @@ impl ByQueryService {
             action: UPDATE_ACTION,
             description: format!("update-by-query [{index}]"), // ALLOC: one description.
             background: params.background,
-            job: Box::new(move |cancel| {
+            job: Box::new(move |cancel, progress| {
                 let started = Instant::now();
                 let Some(script) = params.script.as_ref() else {
                     return Err(RestError::illegal_argument("[script] is required"));
@@ -116,13 +115,12 @@ impl ByQueryService {
                 };
                 let mut ids = IdGenerator::new(0, me.address);
                 let mut change = UpdateChange::new(&me.role, &info, script, &mut ids, now_millis());
-                let outcome: Walk = walk(
+                let outcome: Walk = walk_observed(
                     &source,
                     &shards,
-                    params.max_docs,
-                    params.refresh,
-                    params.abort_on_conflict,
+                    (params.max_docs, params.refresh, params.abort_on_conflict),
                     &mut change,
+                    &mut |counts| progress.set(counts),
                 )?;
                 let counts = (change.updated, change.deleted);
                 Ok(response::mark_cancelled(
@@ -163,7 +161,7 @@ impl ByQueryService {
             action: REINDEX_ACTION,
             description,
             background: params.background,
-            job: Box::new(move |cancel| {
+            job: Box::new(move |cancel, progress| {
                 let started = Instant::now();
                 let Some(target) = params.reindex.as_ref() else {
                     return Err(RestError::illegal_argument("a reindex names a source"));
@@ -185,13 +183,12 @@ impl ByQueryService {
                     &mut ids,
                     now_millis(),
                 );
-                let outcome: Walk = walk(
+                let outcome: Walk = walk_observed(
                     &source,
                     &shards,
-                    params.max_docs,
-                    params.refresh,
-                    params.abort_on_conflict,
+                    (params.max_docs, params.refresh, params.abort_on_conflict),
                     &mut change,
+                    &mut |counts| progress.set(counts),
                 )?;
                 let counts = (change.created, change.updated, change.deleted);
                 Ok(response::mark_cancelled(
@@ -210,7 +207,7 @@ impl ByQueryService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         if !plan.background {
-            let (status, body) = (plan.job)(&AtomicBool::new(false))?;
+            let (status, body) = (plan.job)(&AtomicBool::new(false), &Progress::default())?;
             return resp.send(status, JSON, body.as_bytes());
         }
         let (id, cancel) = self
@@ -218,10 +215,11 @@ impl ByQueryService {
             .start(plan.action, &plan.description, now_millis())?;
         let slot = Slot::new(Arc::clone(&self.tasks), id, now_millis);
         let job = plan.job;
+        let progress = self.tasks.progress_of(id).unwrap_or_default();
         std::thread::Builder::new()
             .name(String::from("oss-task")) // ALLOC: one name a task.
             .spawn(move || {
-                let result = job(&cancel).map(|(_status, body)| body);
+                let result = job(&cancel, &progress).map(|(_status, body)| body);
                 slot.finish(result);
             })
             .map_err(|_| RestError::simple(500, "a task thread could not start"))?;
