@@ -424,3 +424,73 @@ fn a_tenant_registered_without_a_bit_is_found_by_the_repair_scan() {
     }
     assert_eq!(found_at, Some(11), "the repair scan runs every 12th visit");
 }
+
+fn revs_registry(b: &Backend) -> AlertRegistry {
+    registry(b).with_revs()
+}
+
+fn rev_of(r: &AlertRegistry, tenant: &str) -> Option<u32> {
+    r.revs(registry_shard_of(tenant))
+        .unwrap()
+        .and_then(|(revs, _)| revs.rev(tenant))
+}
+
+/// docs/specs/job-framework slice 2: every kind of change moves the tenant's
+/// counter, and a registry without counters writes no register for them.
+#[test]
+fn a_change_moves_the_tenants_counter_and_a_registry_without_counters_writes_none() {
+    for b in all() {
+        let r = revs_registry(&b);
+        assert_eq!(rev_of(&r, "acme"), None);
+        r.register("acme").unwrap();
+        assert_eq!(rev_of(&r, "acme"), Some(1), "{:?}", b.kind);
+        r.register("acme").unwrap();
+        assert_eq!(rev_of(&r, "acme"), Some(2));
+        r.touch("acme").unwrap();
+        assert_eq!(rev_of(&r, "acme"), Some(3));
+        assert!(r.unregister_unless("acme", &mut || Ok(false)).unwrap());
+        assert_eq!(rev_of(&r, "acme"), Some(4), "a removal is a change");
+        // A removal that is refused changes nothing.
+        r.register("acme").unwrap();
+        assert!(!r.unregister_unless("acme", &mut || Ok(true)).unwrap());
+        assert_eq!(rev_of(&r, "acme"), Some(5));
+        // Another tenant's counter is its own.
+        r.register("other").unwrap();
+        assert_eq!(rev_of(&r, "other"), Some(1));
+
+        let plain = registry(&b);
+        plain.register("quiet").unwrap();
+        plain.touch("quiet").unwrap();
+        assert_eq!(
+            rev_of(&plain, "quiet"),
+            None,
+            "no counter without with_revs"
+        );
+    }
+}
+
+/// A reader that finds the shard's generation moved reads the counters and
+/// finds the change in them; one that finds it unmoved has nothing to read.
+#[test]
+fn a_shard_that_moved_has_a_counter_that_moved_with_it() {
+    for b in all() {
+        let r = revs_registry(&b);
+        r.register("acme").unwrap();
+        let shard = registry_shard_of("acme");
+        let (_, before) = r.revs(shard).unwrap().unwrap();
+        r.touch("acme").unwrap();
+        let (revs, after) = r.revs(shard).unwrap().unwrap();
+        assert_ne!(before, after, "{:?}", b.kind);
+        assert_eq!(revs.rev("acme"), Some(2));
+    }
+}
+
+/// `touch` of a tenant no shard names writes no shard.
+#[test]
+fn touching_a_tenant_no_shard_names_adds_it_to_no_shard() {
+    for b in all() {
+        let r = revs_registry(&b);
+        r.touch("ghost").unwrap();
+        assert!(!r.is_registered("ghost").unwrap());
+    }
+}
