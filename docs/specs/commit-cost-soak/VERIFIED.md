@@ -1,6 +1,6 @@
 # Verified
 
-Emulator with a latency profile, in-process: counts are exact for the run and any timing is provisional. The decision is in the spec; no default is flipped.
+Emulator with a latency profile, in-process: counts are exact for the run and any timing is provisional. The decision is in the spec: staging, logging and opening are on by default since 2026-12-02.
 
 - AC-1: `the_commit_switches_cost_no_more_than_the_defaults` in crates/node/tests/commit_cost.rs
 - AC-2: `the_commit_switches_cost_no_more_than_the_defaults` in crates/node/tests/commit_cost.rs
@@ -9,3 +9,5 @@ Emulator with a latency profile, in-process: counts are exact for the run and an
 - AC-5: `the_commit_switches_cost_no_more_than_the_defaults` in crates/node/tests/commit_cost.rs
 
 Node packs with the collector on, same rig (`node_packs_cost_against_the_defaults`, ignored, run by hand on 2026-11-30, one run, provisional): write and idle 180 requests against 204 with switches off (PUT 118 against 140), takeover 1,012 against 1,043, opening 943 against 982, write p99 254.4 ms against 253.7 ms. Staging takeover in the same rig: 1,101 against 1,042 with staging; the 36 extra PUTs are the recovery commit of acknowledged writes the register lacked.
+
+Logged commits over node packs (`logged_commits_over_packs_cost_against_packs_alone`, ignored, run by hand on 2026-12-02, provisional): at the 60 s default checkpoint, steady 138 requests against 180 for packs alone (PUT 77 against 118), takeover 560 against 503 (PUT 151 against 137), write p99 264.6 ms against 262.3 ms, the joining node's first search complete on the first try. The default flip is pinned by `staging_logging_and_opening_default_to_on_with_a_minute` in crates/writer/src/publish/staging.rs and `commit_logging_and_opening_are_on_by_default_and_logging_needs_staging` in crates/node/src/boot/config/commit_tests.rs.

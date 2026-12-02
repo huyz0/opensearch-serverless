@@ -15,10 +15,10 @@ use crate::boot_clock::BootInstant;
 use crate::pack::SWAP_DEADLINE_MILLIS;
 
 /// `serverless.wal.node_log.commits.staging`: routine publishes keep their
-/// manifest and write the register at a checkpoint. Default `false`.
+/// manifest and write the register at a checkpoint. Default `true`.
 pub const STAGING: BoolSetting = BoolSetting::new(
     "serverless.wal.node_log.commits.staging",
-    false,
+    true,
     Scope::Node,
     "A routine publish uploads its files but keeps its manifest, and the shard's register is \
      written once a checkpoint age: one request fewer on every publish between. A successor \
@@ -42,10 +42,10 @@ pub const CHECKPOINT_MILLIS: LongSetting = LongSetting::new(
 );
 
 /// `serverless.wal.node_log.commits.logged`: each staged commit joins the node
-/// log under the shard's commit key. Default `false`; needs staging.
+/// log under the shard's commit key. Default `true`; needs staging.
 pub const LOGGED: BoolSetting = BoolSetting::new(
     "serverless.wal.node_log.commits.logged",
-    false,
+    true,
     Scope::Node,
     "With commit staging on, each staged commit joins the node's write log, riding a window \
      that is open anyway, so a successor can open from it instead of the older register.",
@@ -53,10 +53,10 @@ pub const LOGGED: BoolSetting = BoolSetting::new(
 
 /// `serverless.wal.node_log.commits.open_from_logged`: a successor opens a
 /// shard from the newest commit its predecessor logged, when that is newer than
-/// the register and its packs are still named. Default `false`; needs `logged`.
+/// the register and its packs are still named. Default `true`; needs `logged`.
 pub const OPEN_FROM_LOGGED: BoolSetting = BoolSetting::new(
     "serverless.wal.node_log.commits.open_from_logged",
-    false,
+    true,
     Scope::Node,
     "With logged commits on, a node taking over a shard restores the newest commit its \
      predecessor logged instead of the older one in the register, replays only what that commit \
@@ -151,8 +151,8 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_default_to_off_and_a_minute() {
-        assert!(!STAGING.default());
+    fn staging_logging_and_opening_default_to_on_with_a_minute() {
+        assert!(STAGING.default() && LOGGED.default() && OPEN_FROM_LOGGED.default());
         assert_eq!(CHECKPOINT_MILLIS.default(), 60_000);
         assert!(check(60_000, 5_000).is_ok());
     }

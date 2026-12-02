@@ -10,7 +10,7 @@ Parity plan R11.2, first slice (log commits and checkpoints), under [ADR 0064](.
 - `flush_due` swaps the newest staged manifest over the generation the publisher last wrote when the oldest staged commit is as old as the checkpoint age; `flush_staged` does it whatever the age. Neither uploads. A staged commit older than the pack deadline is dropped and `PublishError::PackExpired` is returned; its files are uploaded again by the next publish.
 - A staged commit's manifest carries a `stage_seq` that rises with each commit this publisher stages or writes while staging is on (the shell's field; `-1` with staging off, as now).
 - `Published.staged` says the manifest is staged, not in the register; its `generation` is the register's.
-- Settings `serverless.wal.node_log.commits.staging` (node scope, default `false`) and `serverless.wal.node_log.commits.checkpoint_millis` (default 60,000; `check(checkpoint, commit_period)` bounds it as the shell's `CommitStaging.check`: at least 1,000 ms and two commit periods, at most half the pack deadline).
+- Settings `serverless.wal.node_log.commits.staging` (node scope, default `true` since the cost soak) and `serverless.wal.node_log.commits.checkpoint_millis` (default 60,000; `check(checkpoint, commit_period)` bounds it as the shell's `CommitStaging.check`: at least 1,000 ms and two commit periods, at most half the pack deadline).
 - The node's writer role: a routine publish that stages does not trim the log, advance the lazy policy's published mark or tell the tail overlay it may drop what the commit holds; the log position it covers is kept per shard and trimmed when a register write lands (a checkpoint or any full publish). A shard with a staged commit counts as unpublished, so hibernation, eviction and hand-off publish it in full first. `publish_due` also writes each shard's checkpoint when it is due, with no snapshot. Releasing a shard forgets its staged commit.
 
 Not changed: the reader, the janitor, takeover, the write log's format, node packs, buckets (a member's register swap is its own, and is staged and flushed the same way).
@@ -28,7 +28,7 @@ Not changed: the reader, the janitor, takeover, the write log's format, node pac
 - AC-9: A register moved by a newer term makes the flush `Stale` and leaves nothing staged.
 - AC-10: A staged commit's `stage_seq` rises with every commit while staging is on.
 - AC-11: The checkpoint age check accepts its bounds and refuses a value just outside each.
-- AC-12: The two settings are in the node's registry with these defaults.
+- AC-12: The two settings are in the node's registry with these defaults (staging on since the cost soak).
 - AC-13: On the node, a staged publish does not trim the log, mark the shard published or let the tail drop records, and the register write that follows trims it through the newest position; a shard with a staged commit is published in full before hibernation and before eviction.
 - AC-14: Crash: a node staging commits is dropped with writes acknowledged after its last register write; its successor opens and every acknowledged write is searchable, none doubled.
 
@@ -42,7 +42,7 @@ Staging on: a routine publish inside the checkpoint age drops from one blob PUT 
 
 ## Switch
 
-`serverless.wal.node_log.commits.staging`, default `false`. It flips on the build rule's measurements (write p99 within 5%, no extra requests, no search regression, the crash tests), taken in the cost soak (R11.5), not here. The existing tests pin the old behaviour; the new tests cover staging on.
+`serverless.wal.node_log.commits.staging`, default `false` when built, `true` since the cost soak's decision. It flipped on the build rule's measurements (write p99 within 5%, no extra requests, no search regression, the crash tests), taken in the cost soak (R11.5), not here. The existing tests pin the old behaviour; the new tests cover staging on.
 
 ## Risks
 

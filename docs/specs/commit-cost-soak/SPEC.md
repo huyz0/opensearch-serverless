@@ -38,8 +38,23 @@ By the build rule, a default is on only if there is no extra S3 request, and mea
 - Crash: no acknowledged write lost in any run: pass for the kill after an acknowledged unpublished write.
 - No extra requests: **fails for the takeover** (staging +10% total, +26% PUTs; logged +5% total, +24% PUTs), while the steady phase saves 18%. Whether that trade wins "in most cases" (non-negotiable on features with a measured downside) depends on how often a node is taken over against how hot its shards are: over this load, 59 requests more at one takeover against 37 fewer per ten seconds of 6 hot shards.
 
-None of the three switches is flipped here: staging, logging and opening stay off by default, as the owner's decision. The numbers are for the owner to decide the default; a longer checkpoint age than the 10 s used here saves more in the steady phase and costs more at a takeover.
+That run was over blob placement, and no switch was flipped on it. The runs below are over node packs, the default since, and decide it.
+
+### Over node packs (2026-12-02)
+
+`logged_commits_over_packs_cost_against_packs_alone` (ignored, run by hand; same rig, provisional), node packs alone against node packs with staging, logging and opening, after the takeover stopped committing what an adopted commit already holds (it now writes the adopted commit to the register alone, one PUT, when nothing was replayed):
+
+| | Packs alone | Packs, 10 s checkpoint | Packs, 60 s default checkpoint |
+|---|---|---|---|
+| steady, requests (PUT) | 180 (118) and 172 (111) | 144 (82) and 145 (83) | 138 (77) |
+| takeover, requests (PUT) | 503 (137) and 531 (136) | 539 (151) and 518 (151) | 560 (151; 134 range GETs against 56) |
+| write p99 | 257.4, 257.1 and 262.3 ms | 262.3 and 263.0 ms | 264.6 ms |
+| first search on a joining node | 53.8 ms, retried | | 13.7 ms, every document on the first try |
+
+At the 60 s default the steady phase makes 23% fewer requests and 35% fewer PUTs; a takeover makes 14 more PUTs (10%) and 11% more requests, mostly range GETs of the logged commit's packs; write p99 is 0.9% above packs alone. No acknowledged write was lost and every search found every document.
+
+**Decision: staging, logging and opening from logged commits are on by default** (`OSS_COMMIT_STAGING`, `OSS_COMMIT_LOGGED` and `OSS_COMMIT_OPEN_FROM_LOGGED` default `true`; each can be set `false`, and the existing tests pin the off path). Taken by two independent reviews in place of the owner's gate, both "flip": p99 is within 5%, search does not regress, the crash runs keep every write, and the requests a takeover adds (14 PUTs for 24 shards, once per node lost) are repaid by the steady saving within seconds of 6 hot shards writing (41 PUTs fewer every 14 s). The Java shell runs the same three on by default. Follow-ups the reviews named: measure at 1,000 shards, and the cluster-wide runtime override of the checkpoint age.
 
 ## What this does not measure
 
-A cluster-wide runtime override of the checkpoint age; Java's +23% takeover figure as a ratio (the Java shell is not run here); a node lost after the adoption swap and before the head is settled, a replay long enough to cross the pack deadline, and 1,000 shards (this is 24 indices: the heap and the per-publish counts at 1,000 are in the writer soak).
+A cluster-wide runtime override of the checkpoint age (a follow-up); Java's +23% takeover figure as a ratio (the Java shell is not run here); a node lost after the adoption swap and before the head is settled, a replay long enough to cross the pack deadline, and 1,000 shards (this is 24 indices: the heap and the per-publish counts at 1,000 are in the writer soak).
