@@ -9,9 +9,11 @@ use oss_format::NodeLease;
 use oss_node::cluster_owner::{BulkSend, ClusterRoutes, IndexSource};
 use oss_node::forward::ForwardError;
 use oss_node::push_link::Leases;
-use oss_node::writer::Routes;
+use oss_node::writer::{PrepareOutcome, Routes};
 use oss_transport::actions::placement::{PrepareRequest, PrepareResponse};
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
+use oss_transport::client::CallError;
+use oss_transport::exception::RemoteException;
 use oss_writer::bulk::IndexInfo;
 
 struct NoLeases;
@@ -79,7 +81,7 @@ fn info() -> IndexInfo {
 
 fn asked(
     answer: fn() -> Result<PrepareResponse, ForwardError>,
-) -> (Result<String, String>, Vec<(String, PrepareRequest)>) {
+) -> (PrepareOutcome, Vec<(String, PrepareRequest)>) {
     let seen = Arc::new(Mutex::default());
     let routes = ClusterRoutes::new(
         NoIndexes,
@@ -103,7 +105,7 @@ fn a_prepare_names_the_shard_its_incarnation_this_node_the_term_and_generation()
             refused: None,
         })
     });
-    assert_eq!(got.as_deref(), Ok("e2"));
+    assert_eq!(got, PrepareOutcome::Ready("e2".into()));
     let [(node, request)] = seen.as_slice() else {
         panic!("one ask: {seen:?}")
     };
@@ -123,24 +125,59 @@ fn a_prepare_names_the_shard_its_incarnation_this_node_the_term_and_generation()
 }
 
 #[test]
-fn a_refusal_an_empty_answer_or_a_failed_call_is_an_error() {
+fn a_refusal_an_unknown_action_and_a_failed_call_are_told_apart() {
     let (got, _) = asked(|| {
         Ok(PrepareResponse {
             ephemeral_id: None,
             refused: Some("no room".into()),
         })
     });
-    assert_eq!(got, Err("no room".to_owned()));
+    assert_eq!(got, PrepareOutcome::Refused("no room".into()));
     let (got, _) = asked(|| Ok(PrepareResponse::default()));
-    assert!(got.is_err());
+    assert!(matches!(got, PrepareOutcome::Refused(_)), "{got:?}");
+    let (got, _) = asked(|| {
+        Err(ForwardError::Failed(CallError::Remote(
+            RemoteException::action_not_found("internal:serverless/placement/prepare"),
+        )))
+    });
+    assert_eq!(got, PrepareOutcome::Unsupported);
+    let (got, _) = asked(|| {
+        Err(ForwardError::Failed(CallError::Remote(
+            RemoteException::status("bad", "BAD_REQUEST"),
+        )))
+    });
+    assert!(matches!(got, PrepareOutcome::Failed(_)), "{got:?}");
     let (got, _) = asked(|| Err(ForwardError::BadAnswer));
-    assert!(got.expect_err("failed").contains("BadAnswer"));
+    assert!(
+        matches!(&got, PrepareOutcome::Failed(why) if why.contains("BadAnswer")),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_shard_number_past_the_wires_range_asks_no_one() {
+    let seen = Arc::new(Mutex::default());
+    let routes = ClusterRoutes::new(
+        NoIndexes,
+        NoLeases,
+        Preparing {
+            seen: Arc::clone(&seen),
+            answer: || Ok(PrepareResponse::default()),
+        },
+        "node-1",
+    );
+    let got = routes.prepare_remote("node-2", &info(), u32::MAX, 1, 1);
+    assert!(matches!(got, PrepareOutcome::Failed(_)), "{got:?}");
+    assert!(seen.lock().expect("lock").is_empty());
 }
 
 #[test]
 fn a_sender_without_a_transport_asks_no_one() {
     let routes = ClusterRoutes::new(NoIndexes, NoLeases, BulkOnly, "node-1");
-    assert!(routes.prepare_remote("node-2", &info(), 0, 1, 1).is_err());
+    assert!(matches!(
+        routes.prepare_remote("node-2", &info(), 0, 1, 1),
+        PrepareOutcome::Failed(_)
+    ));
     assert!(matches!(
         BulkOnly.prepare("node-2", &PrepareRequest::default()),
         Err(ForwardError::NoPeer)

@@ -16,16 +16,16 @@ Delivered in slices. Each slice is merged with its own criteria, behind `serverl
    - Prepare.
    - Quiesce, and publish the delta with a register swap.
    - Transfer, then mark the slot moved and forward waiting groups.
-   - If prepare is refused or the transfer is not possible (bucket, Java peer), do today's cold move.
+   - If prepare is refused or the call fails, the shard does not move this pass (ADR 0108). If the peer does not know the action (a Java node) or the transfer is not possible (bucket), do today's cold move.
 
 ## Acceptance criteria
 
 - AC-1: a transfer writes the new owner at the next term with the same uuid and writers, in one read and one swap, and the old owner can then neither release nor transfer it.
 - AC-2: a transfer by a process the head does not name at that term and uuid, of a head naming a node alone, to the holder's own node, of a missing head, or that loses its swap, changes nothing; a transfer keeps the writers the head names and stamps a fresh claim. (A bucket member's `None` is the `member_of` guard, with no test until bucketed indexes are moved.)
-- AC-3 (slice 2): prepare round-trips on the wire; a node that does not handle it answers an unknown action, and the holder moves the shard cold.
+- AC-3 (slice 2): prepare round-trips on the wire and malformed messages are refused; the new owner's answer is its ephemeral id or a refusal, and what it remembers is bounded and expires; the holder tells a prepared shard, a refusal, an unknown action and a failed call apart. (What the holder then does is AC-6.)
 - AC-4 (slice 3): a standby is adopted only under the conditions above. A head taken by `acquire` after a prepare, a different term or uuid, named writers, a manifest that does not build on the standby, files over the byte bound, or no standby each open cold.
 - AC-5 (slice 3): the standby cap, expiry and memory reservation hold, and a standby never adopted returns its memory.
-- AC-6 (slice 4): writes racing a warm move land exactly once, at pipeline depths 1 and 8.
+- AC-6 (slice 4): writes racing a warm move land exactly once, at pipeline depths 1 and 8; a refused prepare leaves the shard where it is this pass, and a peer that does not know the action gets the cold move.
 - AC-7 (slice 4): a warm move's request counts are rows in the request budget table (exact), with 0 LIST, and within 2 of the cold move's per shard.
 - AC-8 (slice 4, by hand): write p99 in the 30 s after a join, against the setting off, reported as provisional (the bar is 5%).
 

@@ -33,12 +33,8 @@ pub trait Routes: Send + Sync {
     }
 
     /// Asks node `node` to prepare `shard` of `index`, held here at `term`
-    /// with its commit at `generation`, before it is handed over: answers
-    /// that node's ephemeral id. A route with no transport cannot ask.
-    ///
-    /// # Errors
-    ///
-    /// The node refused, could not be reached, or does not know the action.
+    /// with its commit at `generation`, before it is handed over. A route
+    /// with no transport cannot ask, which is [`PrepareOutcome::Unsupported`].
     fn prepare_remote(
         &self,
         _node: &str,
@@ -46,8 +42,8 @@ pub trait Routes: Send + Sync {
         _shard: u32,
         _term: i64,
         _generation: i64,
-    ) -> Result<String, String> {
-        Err("this route cannot ask another node to prepare a shard".to_owned())
+    ) -> PrepareOutcome {
+        PrepareOutcome::Unsupported
     }
 
     /// Asks the node that owns `shard` for the live document `id`. A route
@@ -74,4 +70,18 @@ pub trait Routes: Send + Sync {
     ) -> Result<Option<Fetched>, String> {
         self.get_remote(node, index, shard, id)
     }
+}
+
+/// What a node asked to prepare a shard answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrepareOutcome {
+    /// It prepared the shard: its process's ephemeral id.
+    Ready(String),
+    /// It would not, and why: the shard does not move this pass.
+    Refused(String),
+    /// It does not know the action (a Java node), or the route cannot ask:
+    /// the shard moves as it did before.
+    Unsupported,
+    /// The call failed, and how: the shard does not move this pass.
+    Failed(String),
 }

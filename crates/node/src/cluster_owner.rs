@@ -15,13 +15,14 @@ use oss_transport::actions::placement::{PrepareRequest, PrepareResponse};
 use oss_transport::actions::read::GetRequest;
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::actions::write::{BulkOperation, BulkOutcome, BulkRequest, BulkResponse};
+use oss_transport::client::CallError;
 use oss_writer::bulk::{IndexInfo, ItemResult, Kind, Owner, Planned};
 use oss_writer::index::{Fetched, Outcome, Written};
 
 use crate::forward::{BulkForwarder, ForwardError};
 use crate::push_link::Leases;
 use crate::read_forward::GetSend;
-use crate::writer::Routes;
+use crate::writer::{PrepareOutcome, Routes};
 
 /// Which indexes exist.
 pub trait IndexSource: Send + Sync {
@@ -232,14 +233,17 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         shard: u32,
         term: i64,
         generation: i64,
-    ) -> Result<String, String> {
+    ) -> PrepareOutcome {
+        let Ok(number) = i32::try_from(shard) else {
+            return PrepareOutcome::Failed("a shard number past the wire's range".to_owned());
+        };
         let request = PrepareRequest {
             parent: oss_transport::stream::TaskId::default(),
             shard: ShardRef {
                 // ALLOC: one request's strings.
                 index_name: index.name.clone(),
                 index_uuid: index.uuid.clone(),
-                shard: i32::try_from(shard).unwrap_or(i32::MAX),
+                shard: number,
             },
             // ALLOC: as above.
             from: self.self_id.clone(),
@@ -249,12 +253,17 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         match self.send.prepare(node, &request) {
             Ok(PrepareResponse {
                 ephemeral_id: Some(id),
-                ..
-            }) => Ok(id),
-            Ok(PrepareResponse { refused, .. }) => {
-                Err(refused.unwrap_or_else(|| "the node did not prepare the shard".to_owned()))
+                refused: None,
+            }) => PrepareOutcome::Ready(id),
+            Ok(PrepareResponse { refused, .. }) => PrepareOutcome::Refused(
+                // ALLOC: error path; one message.
+                refused.unwrap_or_else(|| "the node did not prepare the shard".to_owned()),
+            ),
+            Err(ForwardError::Failed(CallError::Remote(e))) if e.is_action_not_found() => {
+                PrepareOutcome::Unsupported
             }
-            Err(e) => Err(format!("the node could not be asked to prepare: {e:?}")),
+            // ALLOC: error path; one message.
+            Err(e) => PrepareOutcome::Failed(format!("{e:?}")),
         }
     }
 

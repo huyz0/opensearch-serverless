@@ -128,6 +128,15 @@ impl RemoteException {
         }
     }
 
+    /// Whether the failure (or the one a remote transport failure wraps) is
+    /// an action the peer has no handler for.
+    pub fn is_action_not_found(&self) -> bool {
+        matches!(
+            self.root().kind,
+            Some(ExceptionKind::OpenSearch(ids::ACTION_NOT_FOUND))
+        )
+    }
+
     /// `ActionNotFoundTransportException(action)`.
     pub fn action_not_found(action: &str) -> Self {
         Self {

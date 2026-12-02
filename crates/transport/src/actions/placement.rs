@@ -97,12 +97,25 @@ impl PrepareResponse {
     ///
     /// # Errors
     ///
-    /// As the reads it makes.
+    /// As the reads it makes, and an answer that carries both an id and a
+    /// refusal, neither, or an empty id.
     pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
         const WHAT: &str = "a placement prepare answer";
+        let ephemeral_id = input.optional_string(WHAT)?;
+        let refused = input.optional_string(WHAT)?;
+        match (&ephemeral_id, &refused) {
+            (Some(id), None) if !id.is_empty() => {}
+            (None, Some(_)) => {}
+            _ => {
+                return Err(WireError::malformed(
+                    WHAT,
+                    "an answer carries a non-empty id or a refusal, not both",
+                ));
+            }
+        }
         Ok(Self {
-            ephemeral_id: input.optional_string(WHAT)?,
-            refused: input.optional_string(WHAT)?,
+            ephemeral_id,
+            refused,
         })
     }
 }

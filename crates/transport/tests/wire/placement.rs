@@ -65,9 +65,8 @@ fn a_prepare_answer_round_trips_accepted_and_refused() {
     }
 }
 
-#[test]
-fn a_term_that_is_not_positive_is_refused_on_read() {
-    let mut request = PrepareRequest {
+fn request(term: i64, generation: i64) -> PrepareRequest {
+    PrepareRequest {
         parent: TaskId::default(),
         shard: ShardRef {
             index_name: "logs".into(),
@@ -75,10 +74,49 @@ fn a_term_that_is_not_positive_is_refused_on_read() {
             shard: 0,
         },
         from: "node-1".into(),
-        term: 1,
-        generation: 1,
-    };
-    request.term = 0;
-    let bytes = encode(|out| request.write(out));
+        term,
+        generation,
+    }
+}
+
+#[test]
+fn the_first_term_and_generation_zero_round_trip() {
+    let first = request(1, 0);
+    let bytes = encode(|out| first.write(out));
+    assert_eq!(read_whole(&bytes, PrepareRequest::read), first);
+}
+
+#[test]
+fn a_term_that_is_not_positive_is_refused_on_read() {
+    let bytes = encode(|out| request(0, 1).write(out));
     assert!(PrepareRequest::read(&mut Input::new(&bytes)).is_err());
+}
+
+#[test]
+fn a_negative_generation_is_refused_on_read() {
+    // Generation 0 is the last byte; -1 as a vlong is nine 0xff and a 1.
+    let mut bytes = encode(|out| request(1, 0).write(out));
+    assert_eq!(bytes.pop(), Some(0));
+    bytes.extend_from_slice(&[0xff; 9]);
+    bytes.push(1);
+    let err = PrepareRequest::read(&mut Input::new(&bytes)).expect_err("negative");
+    assert!(format!("{err}").contains("not negative"), "{err}");
+}
+
+#[test]
+fn an_answer_with_both_an_id_and_a_refusal_neither_or_an_empty_id_is_refused() {
+    for (id, refused) in [
+        (Some("e-2"), Some("no room")),
+        (None, None),
+        (Some(""), None),
+    ] {
+        let bytes = encode(|out| {
+            out.optional_string(id)?;
+            out.optional_string(refused)
+        });
+        assert!(
+            PrepareResponse::read(&mut Input::new(&bytes)).is_err(),
+            "{id:?} {refused:?}"
+        );
+    }
 }

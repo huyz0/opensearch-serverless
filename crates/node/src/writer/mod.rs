@@ -101,7 +101,7 @@ pub use lease::{LoadReport, MembershipLeaseWrite};
 pub use opener::{HeadOpener, OpenRefused, ShardOpener};
 pub use orphan_timer::{BucketMemberSweep, LiveLeases, OrphanParts, OrphanTimer};
 pub use packs::{PackConfig, SETTINGS as PACK_SETTINGS};
-pub use prepare::{PREPARED_KEPT, PREPARED_MILLIS};
+pub use prepare::{PREPARED_KEPT, PREPARED_MILLIS, PREPARED_UUID_BYTES};
 pub use proactive::{
     Config as ProactiveConfig, ProactiveTakeover, Report as ProactiveReport,
     SETTINGS as PROACTIVE_SETTINGS,
@@ -109,7 +109,7 @@ pub use proactive::{
 pub use publish_age::publish_age_of;
 pub use publish_timer::PublishTimer;
 pub use publishing::{PublishPass, Publishing};
-pub use routes::{NOT_OWNER, Routes};
+pub use routes::{NOT_OWNER, PrepareOutcome, Routes};
 pub use tail::{CommitSink, RefreshVisibility, TailSink};
 pub use takeover::{ModuleLoader, PinnedModules, Takeover};
 pub use target::RoleTarget;

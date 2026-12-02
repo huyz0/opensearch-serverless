@@ -20,7 +20,7 @@ use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::forward::{BulkForwarder, ForwardError};
 use oss_node::prepare_handler::PrepareHandler;
 use oss_node::push_link::Leases;
-use oss_node::writer::{PREPARED_KEPT, WriterRole};
+use oss_node::writer::{PREPARED_KEPT, PREPARED_UUID_BYTES, WriterRole};
 use oss_transport::actions::placement::{PREPARE_ACTION, PrepareRequest};
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::auth::{AuthConfig, Authenticator, Guarded, SecretSource, Secrets, identity};
@@ -45,8 +45,38 @@ fn a_prepare_answers_this_processes_ephemeral_id_and_remembers_the_term_and_gene
     assert_eq!(two.role.prepared("ua", 0), Some((3, 7)));
     assert_eq!(two.role.prepared("ua", 1), None);
     assert_eq!(two.role.prepared("ub", 0), None);
+    assert_eq!(two.role.prepare("ua", 0, 3, 8).as_deref(), Ok("e2"));
+    assert_eq!(
+        two.role.prepared("ua", 0),
+        Some((3, 8)),
+        "the same term again"
+    );
     assert_eq!(two.role.prepare("ua", 0, 4, 9).as_deref(), Ok("e2"));
-    assert_eq!(two.role.prepared("ua", 0), Some((4, 9)), "the latest wins");
+    assert_eq!(two.role.prepared("ua", 0), Some((4, 9)), "a newer term");
+    let why = two.role.prepare("ua", 0, 3, 10).expect_err("older term");
+    assert!(why.contains("newer term"), "{why}");
+    assert_eq!(two.role.prepared("ua", 0), Some((4, 9)));
+}
+
+#[test]
+fn a_prepare_expires_and_an_expired_one_does_not_hold_back_an_older_term() {
+    let (_c, _one, two) = two();
+    two.role.set_prepared_millis(0);
+    assert!(two.role.prepare("ua", 0, 5, 1).is_ok());
+    assert_eq!(two.role.prepared("ua", 0), None, "expired at once");
+    two.role.set_prepared_millis(60_000);
+    assert_eq!(two.role.prepare("ua", 0, 4, 2).as_deref(), Ok("e2"));
+    assert_eq!(two.role.prepared("ua", 0), Some((4, 2)));
+}
+
+#[test]
+fn a_prepare_naming_a_uuid_past_the_bound_is_refused() {
+    let (_c, _one, two) = two();
+    let long = "u".repeat(PREPARED_UUID_BYTES + 1);
+    let why = two.role.prepare(&long, 0, 1, 1).expect_err("too long");
+    assert!(why.contains("too long"), "{why}");
+    let longest = "u".repeat(PREPARED_UUID_BYTES);
+    assert!(two.role.prepare(&longest, 0, 1, 1).is_ok());
 }
 
 #[test]
@@ -58,7 +88,7 @@ fn a_prepare_of_a_shard_held_here_is_refused() {
 }
 
 #[test]
-fn prepares_past_the_cap_are_refused_until_one_is_dropped_and_a_repeat_is_not() {
+fn prepares_past_the_cap_are_refused_and_a_repeat_is_not() {
     let (_c, _one, two) = two();
     for i in 0..PREPARED_KEPT {
         two.role.prepare(&format!("u{i}"), 0, 1, 1).expect("room");
@@ -71,6 +101,18 @@ fn prepares_past_the_cap_are_refused_until_one_is_dropped_and_a_repeat_is_not() 
         Ok("e2"),
         "a shard already prepared is renewed"
     );
+}
+
+#[test]
+fn a_full_set_of_expired_prepares_makes_room() {
+    let (_c, _one, two) = two();
+    two.role.set_prepared_millis(0);
+    for i in 0..PREPARED_KEPT {
+        two.role.prepare(&format!("u{i}"), 0, 1, 1).expect("room");
+    }
+    two.role.set_prepared_millis(60_000);
+    assert_eq!(two.role.prepare("next", 0, 1, 1).as_deref(), Ok("e2"));
+    assert_eq!(two.role.prepared("next", 0), Some((1, 1)));
 }
 
 const SECRET: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
@@ -226,7 +268,7 @@ fn a_prepare_sent_over_the_transport_reads_the_new_owners_ephemeral_id_or_its_re
 
     let err = f.prepare("node-2", &ask("ua", -1)).expect_err("bad shard");
     assert!(
-        matches!(err, ForwardError::Failed(CallError::Remote(_))),
+        matches!(&err, ForwardError::Failed(CallError::Remote(e)) if !e.is_action_not_found()),
         "{err}"
     );
     assert!(matches!(
@@ -243,7 +285,7 @@ fn a_node_that_does_not_know_the_prepare_action_refuses_it_and_prepares_nothing(
         .prepare("node-2", &ask("ua", 0))
         .expect_err("unknown action");
     assert!(
-        matches!(err, ForwardError::Failed(CallError::Remote(_))),
+        matches!(&err, ForwardError::Failed(CallError::Remote(e)) if e.is_action_not_found()),
         "{err}"
     );
     assert_eq!(two.role.prepared("ua", 0), None);
