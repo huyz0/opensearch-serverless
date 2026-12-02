@@ -33,6 +33,8 @@ enum Mode {
     Packs,
     /// Node packs, with staging, logging and opening from logged commits.
     PacksLogged,
+    /// As `PacksLogged`, at the default checkpoint age.
+    PacksLoggedDefault,
 }
 
 fn counts(cluster: &Cluster) -> Vec<u64> {
@@ -69,7 +71,10 @@ fn set_mode(cluster: &mut Cluster, mode: Mode) {
     // was the default; `Packs` is the node-pack default against them.
     cluster.set(
         "OSS_NODE_PACKS",
-        if matches!(mode, Mode::Packs | Mode::PacksLogged) {
+        if matches!(
+            mode,
+            Mode::Packs | Mode::PacksLogged | Mode::PacksLoggedDefault
+        ) {
             "true"
         } else {
             "false"
@@ -79,7 +84,13 @@ fn set_mode(cluster: &mut Cluster, mode: Mode) {
         cluster.set("OSS_COMMIT_STAGING", "true");
         cluster.set("OSS_COMMIT_CHECKPOINT_MS", CHECKPOINT_MS);
     }
-    if matches!(mode, Mode::Logged | Mode::PacksLogged) {
+    if matches!(mode, Mode::PacksLoggedDefault) {
+        cluster.set("OSS_COMMIT_STAGING", "true");
+    }
+    if matches!(
+        mode,
+        Mode::Logged | Mode::PacksLogged | Mode::PacksLoggedDefault
+    ) {
         cluster.set("OSS_COMMIT_LOGGED", "true");
         cluster.set("OSS_COMMIT_OPEN_FROM_LOGGED", "true");
     }
@@ -159,6 +170,42 @@ struct Measured {
     /// second between runs, in which a node asks the store a few times a second
     /// whatever it is doing.
     opening: Vec<u64>,
+    /// A node that joined after the writes searching each hot index for the
+    /// first time: how long that search took, and how long until it found
+    /// every acknowledged document.
+    cold: Vec<(Duration, Duration)>,
+}
+
+/// The hot indices searched from `slot`, a node that has not served them:
+/// the first search's latency and the time until it counts `docs`.
+fn cold_searches(cluster: &Cluster, slot: usize, docs: usize) -> Vec<(Duration, Duration)> {
+    (0..HOT)
+        .map(|i| {
+            let target = format!("/small-{i}");
+            let started = Instant::now();
+            let mut first = None;
+            loop {
+                let asked = Instant::now();
+                let found = search(cluster, slot, &target);
+                first.get_or_insert(asked.elapsed());
+                if found.status == 200
+                    && found
+                        .text()
+                        .contains(&format!(r#""total":{{"value":{docs}"#))
+                {
+                    break;
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(60),
+                    "small-{i}: {} {}",
+                    found.status,
+                    found.text()
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            (first.unwrap_or_default(), started.elapsed())
+        })
+        .collect()
 }
 
 fn measure(mode: Mode) -> Measured {
@@ -207,6 +254,7 @@ fn measure(mode: Mode) -> Measured {
     write_all(&cluster, 0, "last", false);
     cluster.add("n2");
     wait_for("both nodes see two", 30, || cluster.nodes_seen(1) == 2);
+    let cold = cold_searches(&cluster, 1, HOT_WRITES + 2);
     cluster.kill(0);
     let before = counts(&cluster);
     let started = Instant::now();
@@ -224,6 +272,7 @@ fn measure(mode: Mode) -> Measured {
         takeover,
         takeover_took,
         opening,
+        cold,
     }
 }
 
@@ -335,20 +384,31 @@ fn node_packs_cost_against_the_defaults() {
 #[test]
 #[ignore = "evidence for the logged-commit default: prints the two runs"]
 fn logged_commits_over_packs_cost_against_packs_alone() {
-    let (packs, logged) = std::thread::scope(|s| {
+    let (packs, logged, default) = std::thread::scope(|s| {
         let packs = s.spawn(|| measure(Mode::Packs));
-        let logged = measure(Mode::PacksLogged);
-        (packs.join().expect("packs"), logged)
+        let logged = s.spawn(|| measure(Mode::PacksLogged));
+        let default = measure(Mode::PacksLoggedDefault);
+        (
+            packs.join().expect("packs"),
+            logged.join().expect("logged"),
+            default,
+        )
     });
     let p99 = |t: &[Duration]| t[(t.len() * 990 / 1000).min(t.len() - 1)];
-    for (label, m) in [("packs ", &packs), ("logged", &logged)] {
+    for (label, m) in [
+        ("packs     ", &packs),
+        ("logged 10s", &logged),
+        ("logged 60s", &default),
+    ] {
         show(&format!("{label} write+idle"), &m.steady);
         show(&format!("{label} takeover  "), &m.takeover);
         show(&format!("{label} opening   "), &m.opening);
         println!(
-            "{label} write p50 {:?} p99 {:?}",
+            "{label} write p50 {:?} p99 {:?}; cold search first {:?}, complete after {:?}",
             m.times[m.times.len() / 2],
-            p99(&m.times)
+            p99(&m.times),
+            m.cold.iter().map(|c| c.0).max(),
+            m.cold.iter().map(|c| c.1).max()
         );
     }
 }
