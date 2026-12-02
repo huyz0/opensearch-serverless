@@ -97,3 +97,31 @@ fn only_a_native_plugin_may_schedule() {
     assert!(m.for_tier(Tier::Wasm).is_err());
     assert!(m.for_tier(Tier::Grpc).is_err());
 }
+
+#[test]
+fn four_kinds_are_the_most_and_the_point_takes_four_kilobytes() {
+    let four: String = (0..4)
+        .map(|i| format!(r#"{{"kind":"k{i}","min_interval_s":30,"max_jobs_per_tenant":1}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let m = Manifest::parse(
+        with(
+            &format!(r#""schedules":[{four}],"#),
+            r#""schedule""#,
+            JOB_RUN,
+        )
+        .as_bytes(),
+    )
+    .expect("four are allowed");
+    assert_eq!(m.schedules().len(), 4);
+    let spec = oss_ext::point("job_run").expect("in the catalogue");
+    assert_eq!((spec.max_in, spec.max_out), (4096, 0));
+}
+
+#[test]
+fn the_bounds_are_inclusive() {
+    for (from, to) in [("30", "10"), ("30", "86400"), ("100", "1"), ("100", "1000")] {
+        let text = with(&ONE.replace(from, to), r#""schedule""#, JOB_RUN);
+        assert!(Manifest::parse(text.as_bytes()).is_ok(), "{from} to {to}");
+    }
+}
