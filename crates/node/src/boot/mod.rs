@@ -161,12 +161,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late_slot = late.slot();
     let late_get = transport::Late::default();
     let late_get_slot = late_get.slot();
-    let late_push = transport::Late::default();
-    let late_push_slot = late_push.slot();
     let mut registry = Registry::new(Arc::clone(&auth));
-    registry
-        .add(oss_transport::actions::push::PUSH_ACTION, late_push)
-        .map_err(cluster)?;
+    let push_slots = push_wiring::register(&mut registry)?;
     registry.add(BULK_ACTION, late).map_err(cluster)?;
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
@@ -379,10 +375,15 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     placement::wire(&assembled, &late_prepare);
     async_search::wire(&assembled, &late_search, &client, &auth, &membership);
     search_shard::wire_layouts(&assembled.search, descriptor_routes()?);
-    let push = crate::push::PushHandler::new(Arc::clone(&assembled.search));
-    late_push_slot.set(Arc::new(push)).ok();
     shard_action.install(&assembled.role, &assembled.search, config, &budget);
-    push_wiring::wire_commit_push(&assembled, &client, &auth, &membership, config, &departed)?;
+    let held_readers = push_wiring::wire_commit_push(
+        &assembled,
+        &push_slots,
+        (&client, &auth),
+        &membership,
+        config,
+        &departed,
+    )?;
     // Enrolled last: a peer that sees the lease can reach everything it names.
     // A node still warming enrols without the search role, as its renewals do.
     readiness.stamp(&mut lease_for_enrolment);
@@ -408,6 +409,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         &hints.schedules,
     );
     loops.extend(probe);
+    loops.push(held_readers);
     let events = assembled.events.clone();
     let running = assembled
         .start(listener, config.rest_config(), &budget)

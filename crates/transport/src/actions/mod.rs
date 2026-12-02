@@ -2,6 +2,7 @@
 //! one module per action family, each as the Java shell writes it.
 
 pub mod async_search;
+pub mod held;
 pub mod lease;
 pub mod meta;
 pub mod placement;

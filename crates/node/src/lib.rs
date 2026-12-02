@@ -95,6 +95,10 @@ pub mod get_route;
 pub mod handlers;
 #[cfg(feature = "writer")]
 pub mod health_route;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod held_announce;
+#[cfg(feature = "writer")]
+pub mod held_handler;
 #[cfg(feature = "writer")]
 pub mod id_lanes;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]

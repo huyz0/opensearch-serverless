@@ -61,6 +61,19 @@ pub trait PushTargets: Sync {
     }
 }
 
+/// Where a writer keeps the readers that told it they have a shard open.
+pub trait HoldsReaders: Send + Sync {
+    /// Counts `reader` as having shard `shard` of `index` open, so the
+    /// shard's next commits are pushed to it.
+    fn holds(&self, index: &str, shard: u32, reader: &str);
+}
+
+impl<T: PushTargets + Send, L: PushLink + Send> HoldsReaders for PushSender<T, L> {
+    fn holds(&self, index: &str, shard: u32, reader: &str) {
+        self.note(index, shard, reader, true);
+    }
+}
+
 /// How a push reaches one reader.
 pub trait PushLink: Sync {
     /// Sends `request` to `target` and gives whether it has the shard open.
