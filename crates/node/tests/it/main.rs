@@ -38,6 +38,8 @@ mod plugin_routes;
 mod plugin_state;
 mod plugin_topics;
 mod plugin_wasm;
+#[cfg(feature = "coordinator")]
+mod prune;
 mod rank_eval;
 mod rescore;
 mod script_fields;
@@ -64,6 +66,7 @@ mod search_several_budget;
 mod search_stored_fields;
 mod search_template;
 mod search_template_stored;
+mod search_terms_lookup;
 mod search_url_params;
 mod search_wrapper_terms_set;
 mod shard_mode_fanout;

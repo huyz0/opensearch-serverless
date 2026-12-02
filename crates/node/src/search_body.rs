@@ -1,9 +1,12 @@
 //! The body of a search request, streamed through the recorder with its
-//! growth reserved first, and the URL parameters that adjust it.
+//! growth reserved first, and the URL parameters that adjust it; the
+//! documents its `terms` lookups read.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
-use oss_reader::dsl::{DslError, MAX_RECORDED_BYTES, Recorder, Reserve, SearchSource, source};
+use oss_blob::BlobStore;
+use oss_reader::dsl::{DslError, MAX_RECORDED_BYTES, ParseHost, Recorder, SearchSource, source};
 use oss_reader::failure::Failure;
 use oss_rest::{Body, Request, RestError};
 
@@ -36,21 +39,24 @@ pub(super) fn record_body(req: &mut Request<'_>) -> Result<Recorder, Answer> {
     Ok(rec)
 }
 
-/// The body, streamed through the recorder, and the URL parameters.
+/// The body, streamed through the recorder, and the URL parameters; its
+/// `terms` lookups read from `docs`.
 pub(super) fn read_source(
     req: &mut Request<'_>,
     view: Option<&ReadView>,
+    docs: Docs<'_>,
 ) -> Result<SearchSource, Answer> {
     let rec = record_body(req)?;
     if let Some(view) = view {
         view.check(&rec, req)?;
     }
-    let charge = RefCell::new(BodyCharge {
+    let host = RefCell::new(SearchHost {
         body: req.body(),
+        docs,
         refused: None,
     });
-    let parsed = SearchSource::parse_reserving(&rec, &charge);
-    if let Some(refused) = charge.into_inner().refused {
+    let parsed = SearchSource::parse_hosted(&rec, &host);
+    if let Some(refused) = host.into_inner().refused {
         return Err(Answer::Rest(refused));
     }
     let mut source = parsed.map_err(bad_request)?;
@@ -62,26 +68,93 @@ pub(super) fn read_source(
     Ok(source)
 }
 
-/// The request body's reservation, charged for what a `wrapper` query's
-/// held source takes while the body is parsed; a refusal is kept to answer
-/// as the reservation words it.
-struct BodyCharge<'a, 'b> {
+/// Where a search's `terms` lookups read their documents.
+pub trait DocSource: Send + Sync {
+    /// The `_source` of document `id` of `index`, as a realtime get with
+    /// `routing` reads it; `None` when there is no such document.
+    ///
+    /// # Errors
+    ///
+    /// The get's failure, answered as the get answers it.
+    fn source(
+        &self,
+        index: &str,
+        id: &str,
+        routing: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, RestError>;
+}
+
+/// What a request's `terms` lookups read from.
+#[derive(Clone, Copy)]
+pub(super) enum Docs<'a> {
+    /// The node's document gets.
+    Read(&'a dyn DocSource),
+    /// None: a lookup is refused, as this names it.
+    Refused(&'static str),
+}
+
+impl<S: BlobStore + 'static> super::SearchService<S> {
+    /// Installs where `terms` lookups read their documents. False when one
+    /// is installed already.
+    pub fn set_doc_source(&self, docs: Arc<dyn DocSource>) -> bool {
+        self.docs.set(docs).is_ok()
+    }
+
+    /// What this node's `terms` lookups read from. Refused under the
+    /// security plugin, which would have to authorise and narrow each
+    /// document read.
+    pub(super) fn lookup_docs(&self) -> Docs<'_> {
+        if self.scope.get().is_some() {
+            return Docs::Refused("the [terms] lookup with the security plugin on");
+        }
+        match self.docs.get() {
+            Some(docs) => Docs::Read(docs.as_ref()),
+            None => Docs::Refused("the [terms] lookup here"),
+        }
+    }
+}
+
+/// What the request lends its body's parse: the body's reservation,
+/// charged for what a `wrapper` query's held source and a `terms` lookup's
+/// document take, and the document reads of its lookups. A refusal is kept
+/// to answer as the reservation or the get words it.
+struct SearchHost<'a, 'b> {
     body: &'a mut Body<'b>,
+    docs: Docs<'a>,
     refused: Option<RestError>,
 }
 
-impl Reserve for BodyCharge<'_, '_> {
+impl ParseHost for SearchHost<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), DslError> {
         self.body.reserve(bytes).map_err(|e| {
             self.refused = Some(e);
             DslError::Failure(Failure::plain(
                 "circuit_breaking_exception",
-                "the request body pool cannot hold the wrapper query's source",
+                "the request body pool cannot hold what the query reads",
             ))
         })
     }
 
     fn release(&mut self, bytes: usize) {
         self.body.release(bytes);
+    }
+
+    fn fetch_source(
+        &mut self,
+        index: &str,
+        id: &str,
+        routing: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, DslError> {
+        let docs = match self.docs {
+            Docs::Read(docs) => docs,
+            Docs::Refused(what) => return Err(DslError::unsupported(what)),
+        };
+        docs.source(index, id, routing).map_err(|e| {
+            self.refused = Some(e);
+            DslError::Failure(Failure::plain(
+                "illegal_state_exception",
+                "the [terms] lookup's get failed",
+            ))
+        })
     }
 }

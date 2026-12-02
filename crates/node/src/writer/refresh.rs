@@ -150,17 +150,26 @@ impl WriterRole {
                 held.key().clone(),
             )
         };
+        let mut lost = false;
         let done = publishing.with_publisher(key, index, |publisher, node, now| {
             publisher.set_digest(digest);
             let done = if only_if_due {
                 publisher.publish_routine(&snapshot, snapshot.names(), term, node, -1, now)
             } else {
                 publisher.publish(&snapshot, snapshot.names(), term, node, -1, now)
+            };
+            lost = done.is_err() && publisher.adoption_lost();
+            Ok((done.map_err(|e| e.to_string())?, publisher.staged_age()))
+        });
+        let (done, age) = match done {
+            Ok(done) => done,
+            Err(reason) => {
+                if lost {
+                    self.release_lost(key, slot);
+                }
+                return Err(reason);
             }
-            .map_err(|e| e.to_string())?;
-            Ok((done, publisher.staged_age()))
-        })?;
-        let (done, age) = done;
+        };
         if done.staged {
             // The register does not hold it: the shard still counts as
             // unpublished, and the log is trimmed when a register write
@@ -180,6 +189,24 @@ impl WriterRole {
             self.committer.on_published(&shard, at);
         }
         Ok(Some((done, max_seq_no)))
+    }
+
+    /// Lets go of a handed-over shard whose register moved before its first
+    /// publish: its publisher will not write over the newer commit, so the
+    /// shard is released (by the last group in flight, when one is) and the
+    /// next write reopens it from its head, as any shard not held is.
+    fn release_lost(&self, key: &Key, slot: &Arc<Mutex<ShardSlot>>) {
+        let mut held = lock(slot);
+        let pipe = held.pipeline();
+        pipe.fail();
+        let idle = !pipe.busy();
+        if idle {
+            held.release();
+        }
+        drop(held);
+        if idle {
+            self.release(&key.0, key.1, slot);
+        }
     }
 
     /// Writes the register for every shard whose staged commit has reached

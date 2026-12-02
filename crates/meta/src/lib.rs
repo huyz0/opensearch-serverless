@@ -50,6 +50,7 @@ mod change_hook;
 mod changes;
 mod claim;
 mod cluster_config;
+mod commit_bytes;
 mod descriptors;
 mod doc_cache;
 mod doc_set;

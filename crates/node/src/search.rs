@@ -22,7 +22,7 @@ use crate::open_indexes::{OpenSet, lock};
 use lucene_analysis::Analyzer;
 use lucene_store::page_cache::PageCache;
 use oss_blob::{BlobStore, PooledStore};
-use oss_mem::{MemoryBudget, Pool, Reservation};
+use oss_mem::{MemoryBudget, Reservation};
 use oss_reader::OpenShard;
 use oss_reader::commit_push::{NewestSource, PushedCommits, Stage};
 use oss_reader::dsl::DslError;
@@ -76,6 +76,10 @@ pub struct SearchService<S: BlobStore + 'static> {
     /// Commits pushed for open indexes that fell behind, for the open that
     /// follows.
     pub(crate) pushed: Mutex<PushedCommits>,
+    /// Index shapes read from descriptors, for planning a search whose
+    /// shard 0 is not open.
+    #[cfg(feature = "coordinator")]
+    pub(crate) shapes: Mutex<plan::Shapes>,
     /// What the keep time of a pushed commit counts from.
     pub(crate) epoch: Instant,
     /// What asks a staging writer for its newest commit on a cold open.
@@ -111,6 +115,8 @@ pub struct SearchService<S: BlobStore + 'static> {
     scope: OnceLock<Arc<dyn scope::ReadScope>>,
     /// What freezes an index for a scroll; none, and a scroll is refused.
     scroll: OnceLock<Arc<dyn scroll::ScrollViews>>,
+    /// Where `terms` lookups read their documents; none, and one is refused.
+    docs: OnceLock<Arc<dyn body::DocSource>>,
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -134,6 +140,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             budget: crate::painless_setting::installing_compile_cache(budget),
             open: Mutex::default(),
             pushed: Mutex::new(PushedCommits::new(PUSHED_SHARDS, PUSHED_BYTES)),
+            #[cfg(feature = "coordinator")]
+            shapes: Mutex::default(),
             epoch: Instant::now(),
             newest: OnceLock::new(),
             overlay: OnceLock::new(),
@@ -148,6 +156,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             aliases: OnceLock::new(),
             scope: OnceLock::new(),
             scroll: OnceLock::new(),
+            docs: OnceLock::new(),
         }
     }
 
@@ -160,12 +169,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// installed already.
     pub fn set_search_pressure(&self, pressure: Arc<crate::warm_pressure::Pressure>) -> bool {
         self.pressure.set(pressure).is_ok()
-    }
-
-    /// Installs what a cold open asks for a staging writer's newest commit.
-    /// False when one is installed already.
-    pub fn set_newest_source(&self, source: Arc<dyn NewestSource>) -> bool {
-        self.newest.set(source).is_ok()
     }
 
     /// How many indexes are open.
@@ -229,7 +232,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
-        let mut source = match uri_query::read_search_source(req, view.as_ref()) {
+        let mut source = match uri_query::read_search_source(req, view.as_ref(), self.lookup_docs())
+        {
             Ok(source) => source,
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
@@ -258,9 +262,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
             ));
         }
         #[cfg(feature = "coordinator")]
-        match self.shard_plan(&index, req.param("routing").as_deref()) {
+        let mut reads = plan::PlanReads::default();
+        #[cfg(feature = "coordinator")]
+        match self.shard_plan(&index, req.param("routing").as_deref(), &mut reads) {
             Ok(plan) if plan.0 > 1 || plan.1.is_some() => {
-                return self.handle_planned(resp, &index, &plan, &source, started);
+                return self.handle_planned(resp, &index, &plan, &mut reads, &source, started);
             }
             Ok(_) => {}
             Err(Answer::Rest(e)) => return Err(e),
@@ -429,6 +435,7 @@ mod sql;
 mod template;
 #[path = "search_uri_query.rs"]
 mod uri_query;
+pub use body::DocSource;
 use body::{read_source, record_body};
 pub(crate) use open_shard::lock_pushed;
 use uri_query::SEARCH_PARAMS;
@@ -444,6 +451,12 @@ pub use shard_query::ShardQuery;
 #[cfg(feature = "coordinator")]
 #[path = "coordinate.rs"]
 mod coordinate;
+#[cfg(feature = "coordinator")]
+#[path = "search_plan.rs"]
+mod plan;
+#[cfg(feature = "coordinator")]
+#[path = "search_prune.rs"]
+pub mod prune;
 #[cfg(feature = "coordinator")]
 pub use coordinate::ShardError;
 #[path = "open_prefetch.rs"]
@@ -468,33 +481,6 @@ mod warm_tests;
 
 mod start_error;
 pub use start_error::StartError;
-
-/// Starts a reader node: `_search` over the indexes under `base` in
-/// `store`, served on `listener`, every server buffer and open index charged
-/// to `budget`.
-pub fn start_reader<S: BlobStore + 'static>(
-    listener: std::net::TcpListener,
-    config: oss_rest::ServerConfig,
-    store: Arc<PooledStore<S>>,
-    base: &str,
-    node_id: &str,
-    budget: &oss_mem::MemoryBudget,
-) -> Result<(oss_rest::Server, Arc<SearchService<S>>), StartError> {
-    if budget.limit(Pool::OpenIndexes) == 0 {
-        return Err(StartError::NoOpenIndexes);
-    }
-    let cache = PageCache::new(lucene_store::page_cache::PageCacheConfig::default())
-        .map_err(|e| StartError::Cache(e.to_string()))?;
-    // ALLOC: startup only.
-    let service = Arc::new(SearchService::new(
-        store,
-        Arc::new(cache),
-        base,
-        node_id,
-        budget,
-    ));
-    let router = routes(Router::new(), Arc::clone(&service)).map_err(StartError::Route)?;
-    let server =
-        oss_rest::Server::start(listener, config, router, budget).map_err(StartError::Server)?;
-    Ok((server, service))
-}
+#[path = "search_start.rs"]
+mod start;
+pub use start::start_reader;

@@ -4,7 +4,7 @@
 //! The unit is read from the object store into scratch, never through its
 //! owner, so writes and searches on it carry on. Each half is a fresh index
 //! filled by `add_indexes_filtered` over the unit's segments, each document
-//! kept as [`keep`] decides: postings, doc values and stored fields are
+//! kept as `keep` decides: postings, doc values and stored fields are
 //! copied, nothing is analysed again. The halves keep the unit's commit user
 //! data, so a writer that opens one continues the unit's sequence numbers.
 //!

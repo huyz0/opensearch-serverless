@@ -5,7 +5,7 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use super::*;
-use crate::dsl::tokens::Reserve;
+use crate::dsl::tokens::ParseHost;
 use crate::dsl::values::Value;
 use crate::dsl::{MAX_RECORDED_BYTES, SearchSource, parse_chunks};
 use crate::failure::Meta;
@@ -38,7 +38,7 @@ struct Counting {
     calls: usize,
 }
 
-impl Reserve for Counting {
+impl ParseHost for Counting {
     fn reserve(&mut self, bytes: usize) -> Result<(), DslError> {
         self.calls += 1;
         if self.held + bytes > self.limit {
@@ -68,7 +68,7 @@ fn parse_with(body: &str, limit: usize) -> (Result<SearchSource, DslError>, Coun
         limit,
         ..Counting::default()
     });
-    let parsed = SearchSource::parse_reserving(&rec, &charge);
+    let parsed = SearchSource::parse_hosted(&rec, &charge);
     (parsed, charge.into_inner())
 }
 

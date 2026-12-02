@@ -416,8 +416,15 @@ src/fetch/source_mask_tests.rs	new		tests of source masking
 src/dsl/tokenizer_pool.rs	new		a per-thread pool of reset JSON tokenizers; the Java parses with a fresh XContentParser
 src/dsl/queries/wrapper.rs	port	server/src/main/java/org/opensearch/index/query/WrapperQueryBuilder.java@3.10.0	fromXContent and doRewrite: the held source parsed in the wrapper's place; JSON sources only
 src/dsl/queries/wrapper_tests.rs	new		tests of the wrapper query, its refusals, the reservation and the bounds its held source shares
+src/dsl/queries/terms_lookup.rs	port	server/src/main/java/org/opensearch/indices/TermsLookup.java@3.10.0	the lookup parser, TermsQueryBuilder's lookup branch and fetch by id, and XContentMapValues.extractRawValues over the filtered source; read by a two-phase parse
+src/dsl/queries/terms_lookup_values.rs	port	server/src/main/java/org/opensearch/common/xcontent/support/XContentMapValues.java@3.10.0	filter with the path as the one include, then extractRawValues, walked over the recorded source without a filtered copy
+src/dsl/queries/terms_lookup_tests.rs	new		tests of the terms lookup: its refusals, reads, charges and value extraction
 src/dsl/queries/terms_set.rs	port	server/src/main/java/org/opensearch/index/query/TermsSetQueryBuilder.java@3.10.0	fromXContent, the setters' checks and doToQuery over the engine's CoveringQuery, FirstValueSource and PainlessMinimum
 src/dsl/queries/terms_set_tests.rs	new		tests of terms_set parsing, building and searching against a brute-force count
 src/dsl/tokens_tests.rs	new		tests of the token recorder and its pull parser
 src/dsl/source_now.rs	port	server/src/main/java/org/opensearch/search/builder/SearchSourceBuilder.java@3.10.0	the instant now means in a search's date math, resolved into the aggregations' range bounds once for every shard
 src/index_layout.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/IndexDescriptor.java@31f9e070	unitIds(): the live units a search of a moded index visits
+src/shard_files/ahead.rs	new		the descriptor and commit register a search plan read once, handed to the shard opens that follow so each reads neither again
+src/shard_files/tests.rs	new		tests of the commit register limit, an empty commit and pinned mappings
+src/prune_judge.rs	new		whether a commit digest rules a query out, judged on the query as the shard lowers it
+src/prune_judge_tests.rs	new		tests of prune_judge.rs

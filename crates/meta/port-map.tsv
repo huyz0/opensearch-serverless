@@ -44,3 +44,4 @@ src/doc_set/update.rs	new		update: a change rebuilt from the current document on
 src/alerts.rs	new		a monitor's alert register read and changed by compare-and-swap (alerting spec, slice 6); no Java counterpart
 src/ad_checkpoint.rs	new		the checkpoint of a detector's models: chunks and the marker that names them, written by compare-and-swap, deleted by tombstone; no Java counterpart (anomaly-detection ADR 0078)
 src/change_hook.rs	new		a hook the node sets so a landed settings or schedule change can be hinted to peers; the Java has none
+src/commit_bytes.rs	new		the bytes of a shard's live commit summed from its manifest for _cat/indices' size columns; the Java reads store stats from the shard

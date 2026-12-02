@@ -15,6 +15,7 @@ crates/format/src/manifest.rs	format
 crates/format/src/snapshot_restore.rs	format	
 crates/janitor/src/gc/mod.rs	source	
 crates/janitor/src/gc/point_in_time.rs	source	
+crates/meta/src/commit_bytes.rs	source	reads a shard's live manifest for its file lengths; persists and copies nothing
 crates/meta/src/pit/capture.rs	source	
 crates/meta/src/snapshot_capture.rs	source	
 crates/meta/src/snapshot_restore.rs	source	
@@ -23,6 +24,7 @@ crates/meta/src/stock_restore.rs	source
 crates/reader/src/commit_push/mod.rs	source	
 crates/reader/src/frozen.rs	source	
 crates/reader/src/shard_files.rs	source	
+crates/reader/src/shard_files/ahead.rs	source	reads a commit register's term and pruning digest for a search's judgement; keeps no location
 crates/replication/src/remote.rs	source	reads a leader shard's manifest in the leader's own store; persists nothing here (slice 2 persists a follower manifest and must be reviewed then)
 crates/writer/src/bucket/assign.rs	source	
 crates/writer/src/bucket/commits.rs	source	
@@ -35,3 +37,6 @@ crates/writer/src/publish/upload.rs	source
 crates/writer/src/takeover/checkpoint.rs	source	
 crates/writer/src/takeover/logged.rs	source	
 crates/writer/src/takeover/restore.rs	source	
+crates/node/src/writer/opener/adopt.rs	source	reads the register manifest of a shard handed here and fetches the files its standby lacks; keeps no reference past the open
+crates/node/src/writer/opener/adopt/tests.rs	format	builds manifests for the plan tests; touches no store
+crates/node/src/writer/prepare/standby.rs	source	reads the register manifest of a prepared shard and copies its files into memory; keeps no reference to a pack

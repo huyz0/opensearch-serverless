@@ -1,0 +1,76 @@
+//! The warm move: the holder publishes what a shard owes while its writes
+//! go on, and asks the new owner to prepare the shard, before the pause.
+//! Docs: docs/specs/placement-warm-move.
+
+use std::sync::{Arc, Mutex};
+
+use super::super::publishing::Publishing;
+use super::super::{Key, PrepareOutcome, ShardSlot, WriterRole, lock};
+
+/// What a prepare left the move to do.
+pub(super) enum Warm {
+    /// The new owner prepared the shard: its process's ephemeral id.
+    Ready(String),
+    /// The new owner does not know the action: the shard moves cold.
+    Cold,
+    /// The new owner refused, the call failed, or the publish did: the
+    /// shard does not move this pass.
+    Skip,
+}
+
+impl WriterRole {
+    /// Publishes what the shard owes, if anything: answers the register
+    /// generation published, `Ok(None)` when nothing was owed or the
+    /// commit was staged.
+    ///
+    /// # Errors
+    ///
+    /// The publish failing.
+    pub(super) fn publish_owed(
+        &self,
+        publishing: &Publishing,
+        (key, name): (&Key, &str),
+        slot: &Arc<Mutex<ShardSlot>>,
+    ) -> Result<Option<u64>, String> {
+        let max_seq_no = lock(slot).acked_seq_no();
+        if !publishing.unpublished(key, max_seq_no) {
+            return Ok(None);
+        }
+        let Some((done, max_seq_no)) = self.publish_shard(publishing, key, name, slot, false)?
+        else {
+            return Ok(None);
+        };
+        if let Some(t) = self.tail.get() {
+            t.published(&key.0, key.1, max_seq_no);
+        }
+        self.staged(&key.0, key.1, &done.manifest);
+        Ok((!done.staged).then_some(done.generation))
+    }
+
+    /// The first half of a warm move, while the shard's writes go on: its
+    /// owed commit published, and the new owner `to` asked to prepare it.
+    pub(super) fn warm_prepare(
+        &self,
+        (key, name): (&Key, &str),
+        to: &str,
+        slot: &Arc<Mutex<ShardSlot>>,
+    ) -> Warm {
+        let generation = match &self.publishing {
+            Some(publishing) => match self.publish_owed(publishing, (key, name), slot) {
+                Ok(generation) => generation.unwrap_or(0),
+                Err(_) => return Warm::Skip,
+            },
+            None => 0,
+        };
+        let term = lock(slot).term();
+        let generation = i64::try_from(generation).unwrap_or(i64::MAX);
+        match self
+            .routes
+            .prepare_remote(to, (name, &key.0), key.1, term, generation)
+        {
+            PrepareOutcome::Ready(ephemeral_id) => Warm::Ready(ephemeral_id),
+            PrepareOutcome::Unsupported => Warm::Cold,
+            PrepareOutcome::Refused(_) | PrepareOutcome::Failed(_) => Warm::Skip,
+        }
+    }
+}

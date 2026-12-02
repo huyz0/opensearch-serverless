@@ -76,7 +76,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let parsed = match read_source(req, None) {
+        let parsed = match read_source(req, None, self.lookup_docs()) {
             Ok(mut source) => match uri_query::apply(req, &mut source, true) {
                 Ok(()) => Some(source),
                 Err(Answer::Rest(e)) => return Err(e),

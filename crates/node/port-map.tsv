@@ -503,7 +503,7 @@ src/geojson_upload/plan_tests.rs	new		tests of geojson_upload/plan.rs
 src/index_route/ensure.rs	new		creates a geo_point index when none has the name
 src/knn_model_cache.rs	new		the node's resident k-NN models, charged to the knn_models pool (ADR 0087 decision 3)
 src/knn_model_cache_tests.rs	new		tests of knn_model_cache.rs
-src/search_body.rs	new		the request body of a search streamed through the recorder, and the URL parameters that adjust it
+src/search_body.rs	new		the request body of a search streamed through the recorder, the URL parameters that adjust it, and the document reads of its terms lookups
 src/search_scope.rs	new		the query a role's document-level security ANDs onto a search
 src/security_scope.rs	new		the security snapshot as the source of that filter
 src/ip2geo/mod.rs	new		the ip2geo range table: layout, families and errors
@@ -607,6 +607,7 @@ src/plugins/topic_route.rs	new		the route a plugin with no host call names a cha
 tests/it/plugin_topics.rs	new		the declared topics and the announce route through a real server
 src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
 src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
+src/writer/hand_back/warm.rs	new		the warm move's first half, before the pause: the owed commit published and the new owner asked to prepare the shard; the shell has no warm move
 src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes
 src/info_route.rs	port	server/src/main/java/org/opensearch/rest/action/RestMainAction.java@3.10.0	the body of MainResponse#toXContent rendered once at start; the version is the one the shell builds on, the build hash the lease build version
 src/mget_route.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestMultiGetAction.java@3.10.0	MultiGetRequest#add's docs and ids, each answered by the document get's fetch and writer; failures in place as MultiGetResponse writes them
@@ -619,3 +620,10 @@ src/search_scroll.rs	new		scroll over a point in time, a frozen shard a page in 
 src/search_scroll_id.rs	new		the scroll id carries the view, the position and the body, so no node keeps a scroll; the Java id names per-shard contexts
 src/search_scroll_request.rs	new		the ids and keep-alive a next page or a clear names, and the search a page runs from the body the id holds
 src/index_route/shard_mode.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexCreation.java@31f9e070	ShardMode.requested/without and withLayout(UnitLayout.initial) at create; the partition refusal is new
+src/writer/prepare/standby.rs	new		a prepared shard's published commit restored into memory under a reservation; the shell has no warm move
+src/writer/opener/adopt.rs	new		heads this process holds without a swap: a shard that slept here, and a shard handed here, opened from its standby or the whole commit
+src/writer/opener/locks.rs	new		the locks a shard's open takes, split from opener.rs to keep it under the module size limit
+src/writer/opener/adopt/tests.rs	new		the hand-over open's plan: which files come from the standby and which are fetched
+src/search_plan.rs	new		plans a search over shards from each index's descriptor, read once for every index at once, and keeps each index's shape; the Java shell opens shard 0
+src/search_start.rs	new		starts a reader node: the search service, its routes and the server
+src/search_prune.rs	new		skips the cold shards whose commit digest rules the query out, after an uncached head read shows nothing unpublished; the Java shell prunes from the same digest

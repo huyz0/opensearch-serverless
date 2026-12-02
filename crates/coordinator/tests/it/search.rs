@@ -116,6 +116,7 @@ fn params(from: usize, size: usize) -> Params {
         pipelines: Vec::new(),
         concurrency: 4,
         took_ms: 7,
+        skipped: 0,
     }
 }
 
@@ -145,6 +146,18 @@ fn a_shard_renders_once_and_only_when_the_page_draws_on_it() {
     search(&f, 2, &params(0, 2)).expect("searches");
     let calls = f.renders.lock().expect("lock").clone();
     assert_eq!(calls, vec![(0, vec![0, 1])]);
+}
+
+#[test]
+fn shards_ruled_out_before_the_fan_out_count_as_skipped_and_successful() {
+    let f = fake(vec![Ok(hits(1, &[2.5], vec![]))]);
+    let mut p = params(0, 10);
+    p.skipped = 2;
+    let body = text(search(&f, 1, &p).expect("searches"));
+    assert!(
+        body.contains(r#""_shards":{"total":3,"successful":3,"skipped":2,"failed":0}"#),
+        "{body}"
+    );
 }
 
 #[test]

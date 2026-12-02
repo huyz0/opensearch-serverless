@@ -90,8 +90,9 @@ pub(super) const SEARCH_PARAMS: &[&str] = &[
 pub(super) fn read_search_source(
     req: &mut Request<'_>,
     view: Option<&ReadView>,
+    docs: super::body::Docs<'_>,
 ) -> Result<SearchSource, Answer> {
-    let mut source = read_source(req, view)?;
+    let mut source = read_source(req, view, docs)?;
     apply(req, &mut source, false)?;
     let track_total_hits = req.param("track_total_hits");
     let terminate_after = req.param("terminate_after");

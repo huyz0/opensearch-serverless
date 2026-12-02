@@ -419,13 +419,16 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let started = Instant::now();
         #[cfg(feature = "coordinator")]
         {
-            let (shards, only) = self.shard_plan(index, routing)?;
+            let mut reads = super::plan::PlanReads::default();
+            let (shards, only) = self.shard_plan(index, routing, &mut reads)?;
             if shards > 1 || only.is_some() {
                 let visit = super::coordinate::Visit {
                     shards,
                     only: only.as_deref(),
                     members: None,
                     stop,
+                    reads: Some(&reads),
+                    skipped: 0,
                 };
                 return self.coordinate_bytes(index, visit, source, started);
             }

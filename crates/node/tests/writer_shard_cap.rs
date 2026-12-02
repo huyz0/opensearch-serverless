@@ -322,3 +322,35 @@ fn a_pinned_shard_does_not_hibernate() {
     assert!(!one.role.held("ub", 0), "unpinned sleeps");
     assert_eq!(pass.hibernated, 3);
 }
+
+/// An eviction racing a write never leaves the head unowned while this node
+/// still holds the shard with writes the head no longer covers: the head is
+/// given back before the shard can be woken at the same term.
+#[test]
+fn an_eviction_racing_a_write_never_leaves_a_held_shard_with_an_unowned_head() {
+    for round in 0..40 {
+        let (c, one) = capped(3, 1);
+        assert!(landed(&write_in(&one.role, "a", "0")));
+        one.role.refresh(&index_a(), 0).expect("published");
+        let role = &one.role;
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for _ in 0..20 {
+                    role.make_room(u64::MAX);
+                }
+            });
+            s.spawn(|| {
+                for n in 0..20 {
+                    let _ = write_in(role, "a", &format!("w{n}"));
+                }
+            });
+        });
+        if role.held("ua", 0) {
+            assert_eq!(
+                head(&c, "a").owner_node_id.as_deref(),
+                Some("node-1"),
+                "round {round}: a held shard's head names its holder"
+            );
+        }
+    }
+}
