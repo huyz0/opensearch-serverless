@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use oss_blob::SwapOutcome;
 use oss_format::MAX_LEASE_BYTES;
-use oss_types::settings::{BoolSetting, Scope, Setting};
+use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting};
 
 use super::lock;
 use super::membership::Membership;
@@ -54,8 +54,23 @@ pub const EARLY_REVOKE: BoolSetting = BoolSetting::new(
      confirmed by a second refused connect, before the lease expires.",
 );
 
+/// `serverless.lease.ttl_millis`: how long a lease lives, the Java shell's
+/// key. A node reads it once, when it starts: its renewal cadence, drain
+/// settle and the windows sized from it are fixed for its run, so a change
+/// rolls out with a restart. Each lease carries the expiry its holder
+/// stamped, so nodes need not agree on it.
+pub const LEASE_TTL: LongSetting = LongSetting::new(
+    "serverless.lease.ttl_millis",
+    60_000,
+    3,
+    3_600_000,
+    Scope::Node,
+    "How long a node's lease lives, in milliseconds; it renews every third of it. Read when a \
+     node starts.",
+);
+
 /// Every setting this crate defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[EARLY_REVOKE.setting()];
+pub static SETTINGS: &[&Setting] = &[EARLY_REVOKE.setting(), LEASE_TTL.setting()];
 
 /// Whether the process a lease names is gone: its transport port, bound
 /// before its first lease and kept to its last, refuses a connect. A node

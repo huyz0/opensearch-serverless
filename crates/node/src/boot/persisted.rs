@@ -55,6 +55,10 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_PLUGINS_NATIVE",
             crate::plugins_native_setting::NATIVE_ENABLED.setting(),
         ),
+        (
+            "OSS_LEASE_TTL_MS",
+            oss_cluster::early_revoke::LEASE_TTL.setting(),
+        ),
     ];
     #[cfg(feature = "coordinator")]
     all.extend([

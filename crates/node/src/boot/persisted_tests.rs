@@ -156,3 +156,18 @@ fn the_environments_refusal_stops_the_start() {
     let why = node_config(env(&[("OSS_BASE", "prod")])).expect_err("refused");
     assert!(why.contains("OSS_BASE"), "{why}");
 }
+
+#[test]
+fn the_lease_lifetime_is_read_from_the_register_at_start() {
+    let pairs = [("OSS_LEASE_TTL_MS", "30000")];
+    let none = held(&[]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
+    assert_eq!(
+        c.lease_ttl_millis, 60_000,
+        "the default, not the environment's"
+    );
+    let set = held(&[("serverless.lease.ttl_millis", "45000")]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &set)).expect("valid");
+    assert_eq!(c.lease_ttl_millis, 45_000);
+    assert_eq!(c.renew_every(), std::time::Duration::from_secs(15));
+}
