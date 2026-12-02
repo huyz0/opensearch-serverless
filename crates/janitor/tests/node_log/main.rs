@@ -19,6 +19,8 @@ use oss_janitor::JanitorError;
 use oss_janitor::node_log::{Collected, Collector, Commits, Committed, FencedLog, NodeLogs};
 use oss_meta::{DeleteMode, DescriptorStore};
 
+mod split;
+
 const BASE: &str = "d/";
 const TTL: i64 = 30_000;
 const T0: i64 = 1_700_000_000_000;

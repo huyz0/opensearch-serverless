@@ -147,13 +147,20 @@ impl WriterRole {
         group: &[Planned<'_>],
         entered: bool,
     ) -> Vec<ItemResult> {
+        // A unit a split here retired: its halves take the group.
+        if let Some(split) = self.splits.get(&index.uuid, shard) {
+            return self.apply_split(index, split, group);
+        }
         let outcomes = if self.held(&index.uuid, shard) {
             let outcomes = self.group(index, shard, group);
-            // Handed back while this group waited: nothing of it was
-            // applied, so the node that takes the shard is sent all of it.
+            // Handed back or split while this group waited: nothing of it
+            // was applied, so the shard's new owner is sent all of it.
             if let Some(Err(Failure::Moved(to))) = outcomes.first()
                 && outcomes.iter().all(|o| matches!(o, Err(Failure::Moved(_))))
             {
+                if let Some(split) = self.splits.get(&index.uuid, shard) {
+                    return self.apply_split(index, split, group);
+                }
                 // ALLOC: one id, on a group racing a hand-back.
                 let to = to.clone();
                 return self.forward(&to, index, shard, group);

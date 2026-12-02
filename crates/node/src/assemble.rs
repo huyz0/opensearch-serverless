@@ -280,6 +280,7 @@ pub fn assemble(
     let router = refresh_route::routes(router, Arc::new(RefreshService::new(Arc::clone(&role))))
         .map_err(AssembleError::Route)?;
     let router = pit_route::routes(router, pit).map_err(AssembleError::Route)?;
+    let router = crate::split_route::mount(router, config, &store, &role)?;
     let knn_models = crate::knn_model_cache::wire(config, &store, budget, &role);
     let (router, sec) = crate::admin_assemble::register(
         router,

@@ -309,6 +309,8 @@ pub mod snapshot_route;
 #[cfg(feature = "writer")]
 pub mod snapshot_take_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
+pub mod split_route;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod sql_route;
 pub mod sql_setting;
 #[cfg(feature = "writer")]

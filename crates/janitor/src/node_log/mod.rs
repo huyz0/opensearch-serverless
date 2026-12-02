@@ -8,6 +8,7 @@ pub use seams::{Commits, Committed, FencedLog, NodeLogs};
 
 use oss_cluster::Membership;
 use oss_cluster::heads::ShardHeadStore;
+use oss_cluster::routing::UnitLayout;
 use oss_format::ShardKey;
 use oss_meta::DescriptorStore;
 
@@ -130,6 +131,10 @@ impl<'a> Collector<'a> {
             // incarnation is read again.
             None => return Ok(true),
             Some(record) if *record.uuid != *shard.index_uuid => return Ok(true),
+            // A unit a split retired: the switch landed only once its halves
+            // published every record it acknowledged, so nothing of it is
+            // read again.
+            Some(record) if retired(record.unit_layout, shard.shard) => return Ok(true),
             // ALLOC: one id, once a shard judged.
             Some(record) => record.bucket.as_deref().map(str::to_owned),
         };
@@ -155,5 +160,47 @@ impl<'a> Collector<'a> {
                 Committed::Commit(Some(checkpoint)) => checkpoint >= held,
             },
         )
+    }
+}
+
+/// Whether `unit` is neither a live unit of the layout in `bytes` nor a
+/// half its pending split reserved: a unit a split retired. An index
+/// without a layout, or one that does not read, retires nothing.
+fn retired(bytes: Option<&[u8]>, unit: u32) -> bool {
+    let Some(layout) = bytes.and_then(|b| UnitLayout::parse(b).ok()) else {
+        return false;
+    };
+    let live = layout.units().iter().any(|u| u.id == unit)
+        || layout
+            .pending()
+            .is_some_and(|p| p.left.id == unit || p.right.id == unit);
+    !live
+}
+
+#[cfg(test)]
+mod tests {
+    use oss_cluster::routing::{ShardMode, UnitLayout};
+
+    use super::retired;
+
+    fn bytes(layout: &UnitLayout) -> Vec<u8> {
+        let mut out = vec![0u8; 4096];
+        let n = layout.to_record().write(&mut out).expect("write");
+        out.truncate(n);
+        out
+    }
+
+    #[test]
+    fn only_a_unit_neither_live_nor_a_pending_half_is_retired() {
+        let whole = UnitLayout::initial(ShardMode::Adaptive, 1).expect("layout");
+        let split = whole.plan_split(0).expect("plan");
+        let applied = bytes(&whole.apply(split).expect("applied"));
+        let pending = bytes(&whole.with_pending(split).expect("pending"));
+        assert!(retired(Some(&applied), 0));
+        assert!(!retired(Some(&applied), split.left.id));
+        assert!(!retired(Some(&pending), 0));
+        assert!(!retired(Some(&pending), split.right.id));
+        assert!(!retired(None, 0), "no layout");
+        assert!(!retired(Some(b"not a layout"), 0), "unreadable");
     }
 }

@@ -253,6 +253,14 @@ impl ShardSlot {
         })
     }
 
+    /// Applies a record another shard logged with the sequence identity it
+    /// carries, as a takeover replays one: a split's tail into a half.
+    /// Whether it changed the shard.
+    pub(super) fn replay(&mut self, record: &oss_format::WalRecord<'_>) -> Result<bool, String> {
+        self.cell
+            .with_dependent_mut(|_, shard| shard.replay(record).map_err(|e| format!("{e:?}")))
+    }
+
     /// Refreshes the engine so its writes are visible to its own reads.
     pub(super) fn refresh(&mut self) -> Result<(), String> {
         self.cell.with_dependent_mut(|_, shard| shard.refresh())

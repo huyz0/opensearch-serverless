@@ -29,6 +29,7 @@ mod limit;
 mod logged;
 mod merging;
 mod prepare;
+pub(crate) use limit::now_millis;
 use limit::unavailable;
 pub use merging::{MergeConfig, SETTINGS as MERGE_SETTINGS};
 mod newest_commit;
@@ -61,7 +62,7 @@ mod tombstone_pass;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use apply_group::{Applied, apply_group};
 use oss_format::WalRecord;
@@ -110,6 +111,7 @@ pub use publish_age::publish_age_of;
 pub use publish_timer::PublishTimer;
 pub use publishing::{PublishPass, Publishing};
 pub use routes::{NOT_OWNER, PrepareOutcome, Routes};
+pub use split::{SplitContext, SplitDone};
 pub use tail::{CommitSink, RefreshVisibility, TailSink};
 pub use takeover::{ModuleLoader, PinnedModules, Takeover};
 pub use target::RoleTarget;
@@ -186,6 +188,8 @@ pub struct WriterRole {
     hibernation: hibernate::Hibernation,
     /// Shards handed back to the node placement names.
     hand_back: hand_back::HandBack,
+    /// Retired units whose writes go to their halves here, for a window.
+    splits: split::Forwards,
     prepared: prepare::Prepared,
     /// The most shards held, when set.
     cap: OnceLock<ShardCap>,
@@ -199,12 +203,6 @@ pub struct WriterRole {
         oss_writer::index::MergeSettings,
         Arc<merging::NodeMergeGate>,
     )>,
-}
-
-pub(crate) fn now_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -240,6 +238,7 @@ impl WriterRole {
             redirects: Mutex::new(HashMap::new()),
             hibernation: hibernate::Hibernation::default(),
             hand_back: hand_back::HandBack::default(),
+            splits: split::Forwards::default(),
             prepared: prepare::Prepared::default(),
             cap: OnceLock::new(),
             counters: capacity::Counters::default(),
