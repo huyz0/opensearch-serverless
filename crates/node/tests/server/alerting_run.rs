@@ -99,6 +99,66 @@ fn a_monitor_runs_once_a_slot_across_three_nodes_and_an_idle_tick_is_free() {
     oss_reader::painless_switch::set_native_compile(false);
 }
 
+// docs/specs/alerting-backup-claim AC-1, AC-2
+#[test]
+fn a_backup_claimer_waits_then_reads_and_writes_nothing() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    let r = rig();
+    let (status, made) = call(&r, "POST", BASE, Some(&monitor("run", true)));
+    assert_eq!(status, 201, "{made}");
+    let searches = Arc::new(AtomicUsize::new(0));
+    let grace = 10_000;
+    let nodes: Vec<Scheduler> = ["a", "b", "c"]
+        .iter()
+        .map(|n| node(&r, n, &searches).with_backup_grace(grace))
+        .collect();
+    let live = ["a", "b", "c"];
+    // Every node refreshes before the slot is due.
+    for n in &nodes {
+        n.tick(PERIOD + 6_999, &live).expect("tick");
+    }
+    let now = PERIOD + Timing::DEFAULT.max_skew_ms + Timing::DEFAULT.visibility_lag_ms;
+    let puts = || r.store.meter().count(S3Op::Put);
+    let before = puts();
+    let first: Vec<_> = nodes
+        .iter()
+        .map(|n| n.tick(now, &live).expect("tick"))
+        .collect();
+    assert_eq!(
+        first.iter().map(|r| r.ran.len()).sum::<usize>(),
+        1,
+        "{first:?}"
+    );
+    assert!(
+        first.iter().all(|r| r.lost.is_empty()),
+        "a backup does not ask at the due time: {first:?}"
+    );
+    let primary_puts = puts() - before;
+    // The backup asks after the grace: a read, and no write.
+    let before = puts();
+    let later: Vec<_> = nodes
+        .iter()
+        .map(|n| n.tick(now + grace, &live).expect("tick"))
+        .collect();
+    assert_eq!(
+        later.iter().map(|r| r.lost.len()).sum::<usize>(),
+        1,
+        "{later:?}"
+    );
+    assert_eq!(
+        later.iter().map(|r| r.ran.len()).sum::<usize>(),
+        0,
+        "{later:?}"
+    );
+    oss_testkit::budget::check(
+        "alerting.backup_claim.puts",
+        puts() - before,
+        "the writes of a backup claimer whose primary claimed",
+    );
+    assert!(primary_puts >= 1);
+}
+
 #[test]
 fn a_deployment_with_no_monitor_pays_one_read_a_refresh_and_never_the_shards() {
     let r = rig();
