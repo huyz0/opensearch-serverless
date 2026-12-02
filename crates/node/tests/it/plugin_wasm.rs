@@ -324,17 +324,18 @@ fn a_wasm_call_is_metered_to_the_tenant_it_serves() {
     let linked = oss_node::plugins::load_modules(&parsed, &store, "", &budget_with(128 << 20));
     let plugin = linked.get("wasmtenant").expect("loaded");
     let meter = oss_node::extension_host::host();
+    // The meter is the process's: tenants no other test serves.
     let usage = |t: &str| meter.meter().usage(t).calls;
-    assert_eq!((usage("tenant-a"), usage("tenant-b")), (0, 0));
+    assert_eq!((usage("metered-a"), usage("metered-b")), (0, 0));
     for _ in 0..2 {
         plugin
-            .call_host("rest", b"x", 4096, &ForTenant("tenant-a"))
+            .call_host("rest", b"x", 4096, &ForTenant("metered-a"))
             .expect("serves");
     }
     plugin
-        .call_host("rest", b"x", 4096, &ForTenant("tenant-b"))
+        .call_host("rest", b"x", 4096, &ForTenant("metered-b"))
         .expect("serves");
-    assert_eq!((usage("tenant-a"), usage("tenant-b")), (2, 1));
+    assert_eq!((usage("metered-a"), usage("metered-b")), (2, 1));
 }
 
 /// A host that answers `identity` with the tenant it serves.
