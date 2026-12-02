@@ -157,6 +157,33 @@ impl NodeLogStore {
         Ok(free)
     }
 
+    /// The first free slot from `from` up to `limit`, or `limit` when every
+    /// slot between is taken; the taken slots in that range must form a
+    /// prefix, as they do under a fence another successor placed as a
+    /// barrier. HEADs halving the range: about log2 of its length.
+    ///
+    /// # Errors
+    ///
+    /// [`LogError::Blob`] if a HEAD fails.
+    pub(crate) fn first_free_below(
+        &self,
+        epoch: u64,
+        from: u64,
+        limit: u64,
+    ) -> Result<u64, LogError> {
+        let (mut low, mut high) = (from, limit);
+        while low < high {
+            let mid = low.midpoint(high);
+            if self.taken(epoch, mid)? {
+                // ARITH: mid < high, so mid + 1 <= high.
+                low = mid.saturating_add(1);
+            } else {
+                high = mid;
+            }
+        }
+        Ok(low)
+    }
+
     fn taken(&self, epoch: u64, ordinal: u64) -> Result<bool, LogError> {
         Ok(self.store.head(&self.key(epoch, ordinal)?)?.is_some())
     }

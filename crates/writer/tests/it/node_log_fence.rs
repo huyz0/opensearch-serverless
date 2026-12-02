@@ -246,3 +246,37 @@ fn a_fence_another_successor_put_below_the_first_free_slot_is_shared() {
     assert_eq!(mine.fence(0, 0, "node-2", 4), Ok(3), "shared, not added to");
     assert_eq!(mine.read_entry(0, 4), Ok(None));
 }
+
+/// A second successor that arrives while the first one's barrier stands
+/// above an unfilled gap still returns where the writer must stop: the
+/// lowest fence, with every slot below it holding a writer blob. It must
+/// not take the barrier as the end while the writer can still land blobs
+/// in the gap under it, which it would then never replay.
+#[test]
+fn a_successor_arriving_under_another_successors_barrier_fills_the_gap() {
+    let (_inner, log, _landed) = racing(0, Writer::Burst);
+    for ordinal in 0..8 {
+        log.append(0, ordinal, &blob(ordinal)).expect("appends");
+    }
+    // The first successor's barrier, its gap 8 to 14 not yet filled.
+    let barrier = oss_format::node_log_format::encode_fence("node-2", 4).expect("a fence");
+    log.append(0, 15, &barrier).expect("places the barrier");
+
+    let heads = _inner.meter().count(S3Op::Head);
+    let fence = log.fence(0, 0, "node-3", 5).expect("fences");
+    assert_eq!(
+        _inner.meter().count(S3Op::Head) - heads,
+        14,
+        "ten for the doubling search, four halving the slots under the barrier"
+    );
+    assert_eq!(fence, 8, "the writer's first free slot, not the barrier");
+    assert!(matches!(
+        log.read_entry(0, 8),
+        Ok(Some(NodeLogEntry::Fence(_)))
+    ));
+    assert_eq!(
+        log.append(0, 8, &blob(8)),
+        Err(LogError::Taken),
+        "the writer stops at 8"
+    );
+}

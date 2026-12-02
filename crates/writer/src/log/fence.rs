@@ -40,11 +40,15 @@ impl NodeLogStore {
         let mut gap = 0u64;
         for _ in 0..FENCE_ATTEMPTS {
             // A fence just below the first free slot closed the epoch
-            // already: another successor's, which this one shares.
+            // already: another successor's, which this one shares. It may
+            // be a barrier whose gap that successor has not filled yet, and
+            // the search above only sees slots it probed, so the writer can
+            // still land blobs under it: fill from its real first free slot.
             if let Some(below) = slot.checked_sub(1)
                 && self.holds_fence(epoch, below)?
             {
-                return Ok(below);
+                let start = self.first_free_below(epoch, from.min(below), below)?;
+                return self.fill_below(epoch, start, below, &fence);
             }
             let target = slot.checked_add(gap).ok_or(LogError::OutOfRange("slot"))?;
             // Placed here, or taken first by another successor's fence.
