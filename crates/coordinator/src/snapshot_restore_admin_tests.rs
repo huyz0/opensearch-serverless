@@ -36,6 +36,24 @@ fn no_body_restores_everything_and_indices_come_as_a_list_or_a_string() {
     ] {
         assert!(ask(all).unwrap().indices.is_none(), "{all}");
     }
+    // Neither a string nor a list is refused, as core's
+    // `RestoreSnapshotRequest.source` does, never read as every index.
+    for bad in [
+        r#"{"indices":5}"#,
+        r#"{"indices":true}"#,
+        r#"{"indices":{"a":1}}"#,
+    ] {
+        let r = ask(bad).unwrap_err();
+        assert_eq!(
+            (r.status, r.kind),
+            (400, "illegal_argument_exception"),
+            "{bad}"
+        );
+        assert_eq!(
+            r.reason,
+            "malformed indices section, should be an array of strings"
+        );
+    }
 }
 
 #[test]

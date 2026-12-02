@@ -102,7 +102,7 @@ pub fn request(repo: &str, name: &str, body: Option<&[u8]>) -> Result<RestoreReq
             .filter(|v| !matches!(v, Json::Null))
     };
     let indices = get("indices")
-        .map(|field| {
+        .map(|field| -> Result<Vec<String>, Refusal> {
             // ALLOC: one name each, bounded by the 1 MiB body.
             let mut indices: Vec<String> = Vec::new();
             let mut push = |name: String| {
@@ -117,10 +117,18 @@ pub fn request(repo: &str, name: &str, body: Option<&[u8]>) -> Result<RestoreReq
                     // ALLOC: one name, bounded by the 1 MiB body.
                     .for_each(|piece| push(piece.trim().to_owned())),
                 Json::Arr(items) => items.iter().for_each(|item| push(text(item))),
-                _ => {}
+                _ => {
+                    return Err(refuse(
+                        400,
+                        "illegal_argument_exception",
+                        // ALLOC: error path; one message.
+                        "malformed indices section, should be an array of strings".to_owned(),
+                    ));
+                }
             }
-            indices
+            Ok(indices)
         })
+        .transpose()?
         // An empty list, as `_all`, restores every captured index, as
         // `IndexNameExpressionResolver.isAllIndices` reads it.
         .filter(|indices| !indices.is_empty() && *indices != ["_all"]);
