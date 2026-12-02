@@ -33,6 +33,18 @@ pub struct IndexInfo {
 }
 
 impl IndexInfo {
+    /// The heap bytes its texts hold. A unit layout is not counted: it is
+    /// shared with the descriptor cache the lookup came from.
+    #[must_use]
+    pub fn held_bytes(&self) -> usize {
+        let pipeline = |p: &Option<String>| p.as_ref().map_or(0, String::capacity);
+        self.name
+            .capacity()
+            .saturating_add(self.uuid.capacity())
+            .saturating_add(pipeline(&self.default_pipeline))
+            .saturating_add(pipeline(&self.final_pipeline))
+    }
+
     /// How the index routes documents: its unit layout when it has one,
     /// core's function otherwise.
     ///
@@ -78,6 +90,20 @@ mod routing_tests {
             final_pipeline: None,
             write_block: WriteBlock::default(),
         }
+    }
+
+    #[test]
+    fn an_index_holds_its_name_uuid_and_pipelines() {
+        let mut plain = info(None);
+        plain.name = "logs".into();
+        plain.uuid = "abc123".into();
+        assert_eq!(plain.held_bytes(), 4 + 6);
+        let mut piped = plain.clone();
+        piped.default_pipeline = Some("first".into());
+        piped.final_pipeline = Some("finally".into());
+        assert_eq!(piped.held_bytes(), 4 + 6 + 5 + 7);
+        piped.default_pipeline = None;
+        assert_eq!(piped.held_bytes(), 4 + 6 + 7);
     }
 
     // docs/specs/shard-modes AC-5

@@ -37,6 +37,8 @@ pub struct Bulk<'t, T: Target> {
     /// The heap bytes the items hold beyond the list itself.
     items_held: usize,
     indexes: HashMap<String, Option<IndexInfo>>,
+    /// The heap bytes the remembered indexes hold beyond the map itself.
+    indexes_held: usize,
     written: Vec<(String, u32)>,
 }
 
@@ -63,6 +65,7 @@ impl<'t, T: Target> Bulk<'t, T> {
             items_held: 0,
             // ALLOC: one entry an index the request names.
             indexes: HashMap::new(),
+            indexes_held: 0,
             // ALLOC: one entry a shard written.
             written: Vec::new(),
         }
@@ -215,15 +218,26 @@ impl<'t, T: Target> Bulk<'t, T> {
         capacity
             .saturating_mul(std::mem::size_of::<Item>())
             .saturating_add(self.items_held)
+            .saturating_add(self.indexes_bytes())
+    }
+
+    /// About how many bytes the indexes the request named are remembered at:
+    /// the map's table (a slot an entry, a control byte a slot and one group
+    /// of control bytes more) and the names and texts the entries hold.
+    pub fn indexes_bytes(&self) -> usize {
+        let entry = std::mem::size_of::<(String, Option<IndexInfo>)>();
+        table_bytes(self.indexes.capacity(), entry).saturating_add(self.indexes_held)
     }
 
     /// About how many bytes the items answered so far hold, the list's
-    /// capacity included: what the request keeps until it answers.
+    /// capacity and the indexes named included: what the request keeps until
+    /// it answers.
     pub fn items_bytes(&self) -> usize {
         self.items
             .capacity()
             .saturating_mul(std::mem::size_of::<Item>())
             .saturating_add(self.items_held)
+            .saturating_add(self.indexes_bytes())
     }
 
     /// Refreshes the shards written when the request asked, and answers its
@@ -321,6 +335,11 @@ impl<'t, T: Target> Bulk<'t, T> {
             Some(known) => known.clone(),
             None => {
                 let found = self.target.index(&item.index);
+                let info = found.as_ref().map_or(0, IndexInfo::held_bytes);
+                self.indexes_held = self
+                    .indexes_held
+                    .saturating_add(item.index.len())
+                    .saturating_add(info);
                 self.indexes.insert(item.index.clone(), found.clone());
                 found
             }
@@ -444,4 +463,37 @@ fn validation(errors: &[String]) -> RestError {
             validation_failed(errors),
         ),
     )
+}
+
+/// The bytes a hash table of `capacity` entries of `entry` bytes allocates:
+/// its buckets, a power of two it fills to seven eighths (all but one below
+/// eight), each a slot and a control byte, and one group of 16 control bytes
+/// more (the widest group; padding is not counted).
+fn table_bytes(capacity: usize, entry: usize) -> usize {
+    if capacity == 0 {
+        return 0;
+    }
+    let buckets = if capacity < 8 {
+        capacity.saturating_add(1).next_power_of_two()
+    } else {
+        (capacity.saturating_mul(8) / 7).next_power_of_two()
+    };
+    buckets
+        .saturating_mul(entry.saturating_add(1))
+        .saturating_add(16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::table_bytes;
+
+    #[test]
+    fn a_table_is_its_buckets_each_a_slot_and_a_control_byte_and_one_group_more() {
+        assert_eq!(table_bytes(0, 10), 0);
+        // Below eight buckets all but one are filled; above, seven eighths.
+        assert_eq!(table_bytes(3, 10), 4 * 11 + 16);
+        assert_eq!(table_bytes(7, 10), 8 * 11 + 16);
+        assert_eq!(table_bytes(14, 10), 16 * 11 + 16);
+        assert_eq!(table_bytes(224, 10), 256 * 11 + 16);
+    }
 }
