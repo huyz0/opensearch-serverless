@@ -16,6 +16,7 @@ pub(super) fn run_policies(
     _: &crate::assemble::Config,
     _: &Assembled,
     _: (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
+    _: &Arc<crate::meta_hint::Epoch>,
 ) -> Option<Renewal> {
     None
 }
