@@ -165,37 +165,48 @@ pub struct Target {
 /// them: a `*` pattern stands for every captured index it matches, in
 /// captured order; a `-` name or pattern, applied after the rest, removes
 /// what it matches, and a list of only those starts from every captured
-/// index (`-*` restores none). A plain name stays as written, to be refused
-/// if the snapshot lacks it. No repeats.
-fn expand<'a>(named: &'a [String], captured: &'a [String]) -> Vec<&'a String> {
+/// index (`-*` restores none); a leading `+` is dropped. A plain name stays
+/// as written, to be refused if the snapshot lacks it; an exact exclusion
+/// the snapshot lacks is refused here, as core refuses it. No repeats.
+fn expand<'a>(named: &'a [String], captured: &'a [String]) -> Result<Vec<&'a str>, Refusal> {
     let excluded = |n: &&String| n.starts_with('-');
     // Exclusions are applied last, so the list starts from every index only
     // when it holds nothing else.
-    let mut out: Vec<&String> = if named.iter().all(|n| excluded(&n)) {
+    let mut out: Vec<&str> = if named.iter().all(|n| excluded(&n)) {
         // ALLOC: one reference a captured index.
-        captured.iter().collect()
+        captured.iter().map(String::as_str).collect()
     } else {
         // ALLOC: an empty list; one reference an index, at most the names given plus those captured.
         Vec::new()
     };
     for name in named.iter().filter(|n| !excluded(n)) {
-        if captured.contains(name) || !name.contains('*') {
+        // A captured name is itself, even one starting with `+`.
+        let name = if captured.contains(name) {
+            name.as_str()
+        } else {
+            name.strip_prefix('+').unwrap_or(name)
+        };
+        if captured.iter().any(|c| c == name) || !name.contains('*') {
             if !out.contains(&name) {
                 out.push(name);
             }
             continue;
         }
         for index in captured.iter().filter(|c| crate::glob::glob(name, c)) {
-            if !out.contains(&index) {
+            if !out.contains(&index.as_str()) {
                 out.push(index);
             }
         }
     }
     for name in named.iter().filter(excluded) {
         let pattern = name.get(1..).unwrap_or_default();
+        // An exact name must be captured, as a plain one must.
+        if !pattern.contains('*') && !captured.iter().any(|c| c == pattern) {
+            return Err(index_not_captured(pattern));
+        }
         out.retain(|index| !crate::glob::glob(pattern, index));
     }
-    out
+    Ok(out)
 }
 
 /// # Errors
@@ -205,10 +216,10 @@ fn expand<'a>(named: &'a [String], captured: &'a [String]) -> Vec<&'a String> {
 /// `snapshot_too_large` for more than [`MAX_TAKE_INDICES`] indices; the
 /// index-name refusal for a target that is no name.
 pub fn plan(request: &RestoreRequest, captured: &[String]) -> Result<Vec<Target>, Refusal> {
-    let requested: Vec<&String> = match &request.indices {
-        Some(named) => expand(named, captured),
+    let requested: Vec<&str> = match &request.indices {
+        Some(named) => expand(named, captured)?,
         // ALLOC: one reference a captured index.
-        None => captured.iter().collect(),
+        None => captured.iter().map(String::as_str).collect(),
     };
     if requested.len() > MAX_TAKE_INDICES {
         // ALLOC: error path; one message.
@@ -218,17 +229,18 @@ pub fn plan(request: &RestoreRequest, captured: &[String]) -> Result<Vec<Target>
         )));
     }
     for name in &requested {
-        if !captured.contains(name) {
+        if !captured.iter().any(|c| c == name) {
             return Err(index_not_captured(name));
         }
     }
     // ALLOC: one entry an index, at most MAX_TAKE_INDICES.
     let mut targets: Vec<Target> = Vec::with_capacity(requested.len());
     for source in requested {
+        // ALLOC: one name an index, at most MAX_TAKE_INDICES.
         let target = request
             .rename
             .as_ref()
-            .map_or_else(|| source.clone(), |r| r.apply(source));
+            .map_or_else(|| source.to_owned(), |r| r.apply(source));
         if let Some(first) = targets.iter().find(|t| t.target == target) {
             return Err(refuse(
                 400,
@@ -242,7 +254,8 @@ pub fn plan(request: &RestoreRequest, captured: &[String]) -> Result<Vec<Target>
         }
         check_index_name(&target, true)?;
         targets.push(Target {
-            source: source.clone(),
+            // ALLOC: one name an index, at most MAX_TAKE_INDICES.
+            source: source.to_owned(),
             target,
         });
     }

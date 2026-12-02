@@ -203,6 +203,14 @@ fn a_pattern_restores_the_captured_indices_it_matches_and_a_plain_name_must_be_c
     assert!(sources(&asking(&["-*"])).is_empty(), "every index excluded");
     assert_eq!(sources(&asking(&["-logs-*"])), ["other"]);
     assert_eq!(sources(&asking(&["-logs-2", "logs-*"])), ["logs-1"]);
+    assert_eq!(
+        sources(&asking(&["+other", "+logs-1"])),
+        ["other", "logs-1"]
+    );
+    for bad in [&["-zzz"][..], &["*", "-zzz"], &["-"]] {
+        let r = plan(&asking(bad), &captured).unwrap_err();
+        assert_eq!((r.status, r.kind), (404, "index_not_found"), "{bad:?}");
+    }
     let r = plan(&asking(&["logs-*", "missing"]), &captured).unwrap_err();
     assert_eq!((r.status, r.kind), (404, "index_not_found"));
 }
