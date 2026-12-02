@@ -29,11 +29,7 @@ pub(super) fn run_plugin_jobs(
     let Some(pool) = pool else {
         return Vec::new();
     };
-    let by_shard = match placement.0 {
-        JobPlacement::Manifest => None,
-        JobPlacement::Tenant => Some(false),
-        JobPlacement::Shard => Some(true),
-    };
+    let by_shard = placement.0.by_shard();
     let claimers = usize::try_from(placement.1).unwrap_or(2);
     let mut out = Vec::new();
     for (plugin, schedule) in assembled.schedules.kinds() {

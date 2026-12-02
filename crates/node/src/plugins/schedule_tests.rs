@@ -361,6 +361,11 @@ fn the_cluster_policy_overrides_discovery_and_one_claimer_lists_each_shard_once(
     // `tenant` placement reads everything though the kind declared shards.
     assert_eq!(listed("node-000", Discovery::Shard, (Some(false), 2)), 60);
     // `shard` placement narrows a kind that declared tenants.
+    assert_eq!(
+        listed("node-000", Discovery::Tenant, (Some(true), 2)),
+        listed("node-000", Discovery::Shard, (None, 2)),
+        "the override lists what a declared shard kind lists"
+    );
     assert!(listed("node-000", Discovery::Tenant, (Some(true), 2)) < 60);
     // `manifest` keeps what the kind declared.
     assert_eq!(listed("node-000", Discovery::Tenant, (None, 2)), 60);
@@ -414,7 +419,66 @@ fn a_fleet_in_shard_placement_runs_every_job_once_per_slot() {
     };
     assert_eq!(run_slot(2, None, (25_000, 31_000)), 60);
     assert_eq!(run_slot(1, None, (35_000, 41_000)), 60);
-    // The fleet's view lost a node that still holds the claims it made: its
-    // shards are read by the other claimers, so the slot still runs.
+    // A node absent from the fleet's view: the live list hands its shards to
+    // the other nodes, so the slot still runs.
     assert_eq!(run_slot(2, Some("node-003"), (45_000, 51_000)), 60);
+}
+
+/// With one claimer, a node that takes a shard over after its claimer left the
+/// fleet's view has never seen those jobs: its first listing only remembers
+/// their slot, so that slot is skipped and the next one runs. With two
+/// claimers the second already holds the marks and no slot is skipped.
+#[test]
+fn a_takeover_skips_one_slot_with_one_claimer_and_none_with_two() {
+    let r = rig();
+    for i in 0..60 {
+        r.sink
+            .put(&who("mon", &format!("tenant-{i}")), "monitor", "m", 10)
+            .expect("put");
+    }
+    let nodes: Vec<String> = (0..16).map(|i| format!("node-{i:03}")).collect();
+    let all: Vec<&str> = nodes.iter().map(String::as_str).collect();
+    let rest: Vec<&str> = all.iter().copied().filter(|n| *n != "node-003").collect();
+    for (claimers, skipped) in [(1usize, true), (2, false)] {
+        // The fleet lists a slot with every node present, then node-003 leaves
+        // the view: the nodes that were not already listing its shards start.
+        let kinds: Vec<(&str, PluginJobKind)> = rest
+            .iter()
+            .map(|n| {
+                (
+                    *n,
+                    kind_on(&r, n, Discovery::Shard).with_policy(None, claimers),
+                )
+            })
+            .collect();
+        let base = i64::try_from(claimers).expect("small") * 100_000;
+        for (n, k) in &kinds {
+            // Each node saw the full fleet's view before node-003 left.
+            let view: &[&str] = if all.contains(n) { &all } else { &rest };
+            k.collect(base + 25_000, view);
+        }
+        let ran = |at: i64, k: &PluginJobKind| -> usize {
+            let due = k.collect(at, &rest);
+            for d in &due {
+                k.execute(d, at);
+            }
+            due.len()
+        };
+        let before = calls(&r).len();
+        for (_, k) in &kinds {
+            ran(base + 31_000, k);
+        }
+        let lost = 60 - calls(&r).len().saturating_sub(before).min(60);
+        assert_eq!(
+            lost > 0,
+            skipped,
+            "{claimers} claimers: {lost} jobs skipped"
+        );
+        // The slot after runs everything.
+        let before = calls(&r).len();
+        for (_, k) in &kinds {
+            ran(base + 41_000, k);
+        }
+        assert_eq!(calls(&r).len() - before, 60, "{claimers} claimers");
+    }
 }

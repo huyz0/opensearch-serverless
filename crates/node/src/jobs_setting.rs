@@ -16,8 +16,8 @@ pub const JOBS_PLACEMENT: ChoiceSetting = ChoiceSetting::new(
 
 /// `serverless.jobs.claimers` (`OSS_JOBS_CLAIMERS`): how many nodes list each
 /// registry shard in `shard` placement. 2 survives the loss of one node
-/// between lease refreshes; 1 halves the listing cost and leaves a shard
-/// unlisted until the fleet's view moves.
+/// between lease refreshes; 1 halves the listing cost, and when a claimer
+/// leaves, the node that takes the shard over skips one slot of its jobs.
 pub const JOBS_CLAIMERS: IntSetting = IntSetting::new(
     "serverless.jobs.claimers",
     2,

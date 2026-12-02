@@ -65,6 +65,16 @@ pub enum JobPlacement {
 }
 
 impl JobPlacement {
+    /// What the setting overrides a kind's declared discovery with: `Some(true)` lists by shard, `Some(false)` lists every tenant, `None` keeps the declaration.
+    #[must_use]
+    pub fn by_shard(self) -> Option<bool> {
+        match self {
+            Self::Manifest => None,
+            Self::Tenant => Some(false),
+            Self::Shard => Some(true),
+        }
+    }
+
     fn parse(text: &str) -> Result<Self, String> {
         match text {
             "manifest" => Ok(Self::Manifest),

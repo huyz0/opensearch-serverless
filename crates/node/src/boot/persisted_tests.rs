@@ -204,6 +204,15 @@ fn the_job_placement_and_claimers_come_from_the_register_and_default_to_the_mani
     let c = NodeConfig::from_lookup(over(env(&pairs), &set)).expect("valid");
     assert_eq!(c.plugins.job_placement, JobPlacement::Shard);
     assert_eq!(c.plugins.job_claimers, 1);
+    assert_eq!(JobPlacement::Manifest.by_shard(), None);
+    assert_eq!(JobPlacement::Tenant.by_shard(), Some(false));
+    assert_eq!(JobPlacement::Shard.by_shard(), Some(true));
+    // A count outside 1 to 4 takes the default.
+    for text in ["0", "9"] {
+        let out = [("serverless.jobs.claimers", text)];
+        let c = NodeConfig::from_lookup(over(env(&[]), &held(&out))).expect("valid");
+        assert_eq!(c.plugins.job_claimers, 2, "{text}");
+    }
     // A value the setting refuses takes the default.
     let bad = held(&[("serverless.jobs.placement", "everywhere")]);
     let c = NodeConfig::from_lookup(over(env(&[]), &bad)).expect("valid");
