@@ -84,7 +84,7 @@ pub(crate) fn parse_failure_text(reason: impl Into<String>) -> DslError {
 }
 
 /// `GeoPoint.resetFromString` for a corner.
-fn string_corner(text: &str, corner: Corner) -> Result<(f64, f64), DslError> {
+pub(crate) fn string_corner(text: &str, corner: Corner) -> Result<(f64, f64), DslError> {
     if !text.to_lowercase().contains("point") && !text.contains(',') {
         return geohash_corner(text, corner);
     }

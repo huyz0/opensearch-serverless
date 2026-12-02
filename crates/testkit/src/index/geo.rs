@@ -2,7 +2,7 @@
 
 use lucene_codecs::field_infos::{DocValuesSkipIndexType, DocValuesType, FieldInfo};
 use lucene_codecs::stored_fields::{FieldValue, StoredField};
-use lucene_index::document::LatLonDocValuesField;
+use lucene_index::document::{LatLonDocValuesField, LatLonPoint};
 use lucene_index::index_writer::{ExplicitDocument, IndexWriter};
 
 use super::{Spec, vector_number};
@@ -42,22 +42,30 @@ pub(super) fn register(w: &mut IndexWriter<'_>, spec: &Spec) {
     if spec.geo {
         assert_eq!(spec.nested, 0, "a geo index holds no nested objects");
         assert!(spec.vectors.is_none(), "a geo index holds no vectors");
-        w.register_field(FieldInfo::new("g", number(spec)).with_doc_values(
-            DocValuesType::SortedNumeric,
-            DocValuesSkipIndexType::None,
-            -1,
-        ))
+        w.register_field(
+            FieldInfo::new("g", number(spec))
+                .with_points(2, 2, 4)
+                .with_doc_values(
+                    DocValuesType::SortedNumeric,
+                    DocValuesSkipIndexType::None,
+                    -1,
+                ),
+        )
         .expect("g");
     }
 }
 
-/// Adds document `i`'s doc value.
+/// Adds document `i`'s point and doc value, as the writer indexes a `geo_point`.
 pub(super) fn fields(spec: &Spec, i: usize, doc: &mut ExplicitDocument) {
     if spec.geo {
         let (lat, lon) = doc_geo(i);
         doc.fields.doc_values.push(StoredField {
             field_number: number(spec),
             value: FieldValue::Long(LatLonDocValuesField::encode(lat, lon).expect("a point")),
+        });
+        doc.fields.points.push(StoredField {
+            field_number: number(spec),
+            value: FieldValue::Binary(LatLonPoint::encode(lat, lon).expect("a point").to_vec()),
         });
     }
 }
