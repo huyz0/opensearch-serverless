@@ -16,7 +16,7 @@
 ## Acceptance criteria
 
 - AC-1: `ppl-join` and `ppl-lookup` give stock's rows and schema (`crates/query/tests/recorded_ppl.rs`, both leave `LATER`).
-- AC-2: each side asks for its keys and kept columns, one page a side; a statement costs two searches and two mapping reads, and a denied index runs nothing (`crates/query/tests/ppl_join.rs`, `crates/node/tests/server/sql_routes.rs`).
+- AC-2: each side asks for its keys and kept columns, one page a side; a statement costs two searches and two mapping reads, and a denied index runs nothing (`crates/query/tests/ppl_join.rs`, `crates/node/tests/process_defaults/sql_routes.rs`).
 - AC-3: inner, left, duplicate, null-key, `head` and `lookup` behaviour above (`crates/query/tests/ppl_join.rs`).
 - AC-4: a side past one page is a 400, and a `head` before the join lifts the left check.
 - AC-5: the refusals above, and `plan` of a join is refused.

@@ -244,6 +244,8 @@ pub mod remote_roots;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod reports_route;
 pub mod reports_setting;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod resolve_route;
 #[cfg(feature = "writer")]
 pub mod restore_background;
 #[cfg(all(feature = "writer", feature = "coordinator"))]

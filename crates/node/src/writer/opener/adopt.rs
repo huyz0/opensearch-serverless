@@ -66,7 +66,8 @@ impl HeadOpener {
         }
     }
 
-    /// As [`Self::open_handed_here`] (see `ShardOpener::open_handed_as`), from the head the old holder wrote, and
+    /// [`super::ShardOpener::open_handed_as`] opens as
+    /// [`Self::open_handed_here`], from the head the old holder wrote, and
     /// from the standby's commit when the register is at the standby's
     /// generation: no read before the restore.
     pub(super) fn open_handed_from(
