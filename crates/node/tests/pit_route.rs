@@ -361,7 +361,7 @@ fn scroll_routes(
             &[],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let index = req.path_param("index").expect("index").into_owned();
-                let view = freezing.capture(req, &index, 60_000)?;
+                let view = freezing.capture(req, &index, 60_000, None)?;
                 resp.send(200, JSON, view.id.as_bytes())
             },
         )

@@ -2,7 +2,7 @@
 
 ## Serves
 
-Stock compatibility for a search's `preference` of `_shards:<ids>` (`OperationRouting.preferenceActiveShardIterator` at OpenSearch 3.10.0): only the named shards are searched. Connectors that split a read by shard (opensearch-hadoop, Trino) plan one partition per shard from `_search_shards` and read each with `preference=_shards:<n>`. While the preference had no effect, each partition read the whole index and every document came back once per shard, so this ships before `_search_shards`. Those connectors read through a scroll, which still refuses `preference`; serving it there is the next change. Two design reviews and a tie-break review found it a prerequisite.
+Stock compatibility for a search's `preference` of `_shards:<ids>` (`OperationRouting.preferenceActiveShardIterator` at OpenSearch 3.10.0): only the named shards are searched. Connectors that split a read by shard (opensearch-hadoop, Trino) plan one partition per shard from `_search_shards` and read each with `preference=_shards:<n>`. While the preference had no effect, each partition read the whole index and every document came back once per shard, so this ships before `_search_shards`. Those connectors read through a scroll, which refused `preference` until [scroll-preference-shards](../scroll-preference-shards/SPEC.md) served it. Two design reviews and a tie-break review found it a prerequisite.
 
 ## Change
 

@@ -35,6 +35,7 @@ impl ScrollViews for Views {
         _: &mut Request<'_>,
         index: &str,
         keep_alive: u64,
+        _: Option<&[u32]>,
     ) -> Result<PointInTime, RestError> {
         if index != INDEX {
             return Err(RestError::simple(404, "no such index"));

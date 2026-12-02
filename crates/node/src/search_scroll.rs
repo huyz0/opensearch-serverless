@@ -26,12 +26,14 @@ use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, R
 use super::scope::ReadView;
 use super::scroll_id::{MAX_BODY_BYTES, ScrollState};
 use super::scroll_request::{cannot_parse, flag, page_source, read_body, scroll_request};
+use super::uri_query::route::preferred;
 use super::{Answer, SearchService, frozen, send};
 use crate::time_value::{MAX_KEEP_ALIVE_MILLIS, time_millis};
 
 /// What freezes an index for a scroll and releases the view after.
 pub trait ScrollViews: Send + Sync {
-    /// Freezes `index` as a view that lives `keep_alive` milliseconds.
+    /// Freezes `index` as a view that lives `keep_alive` milliseconds, of
+    /// only the shards `only` names when it names some.
     ///
     /// # Errors
     ///
@@ -41,6 +43,7 @@ pub trait ScrollViews: Send + Sync {
         req: &mut Request<'_>,
         index: &str,
         keep_alive: u64,
+        only: Option<&[u32]>,
     ) -> Result<PointInTime, RestError>;
 
     /// Releases the views `ids` names, answering how many there were.
@@ -63,7 +66,6 @@ const SHAPING: &[&str] = &[
     "analyze_wildcard",
     "lenient",
     "routing",
-    "preference",
     "terminate_after",
     "explain",
     "version",
@@ -164,6 +166,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             None => None,
         };
         let as_int = flag(req, "rest_total_hits_as_int");
+        let only = preferred(req.param("preference").as_deref()).map_err(Answer::Rest)?;
         let Some(views) = self.scroll.get() else {
             return Err(illegal("scroll is not supported by this node"));
         };
@@ -195,7 +198,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             ));
         }
         let pit = views
-            .capture(req, &index, keep_alive)
+            .capture(req, &index, keep_alive, only.as_deref())
             .map_err(Answer::Rest)?;
         state.view.clone_from(&pit.id);
         let first = self

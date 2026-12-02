@@ -74,6 +74,9 @@ pub(crate) fn captured(e: CaptureError, index: &str) -> RestError {
         CaptureError::NothingPublished(shard) => refused(nothing_published(index, shard)),
         CaptureError::Replaced => refused(conflict("the index changed while it was captured")),
         CaptureError::Meta(MetaError::Blob(ref b)) => unavailable(b),
+        // A snapshot names no shards, so this is never its answer.
+        // ALLOC: error path; the failure's words.
+        CaptureError::NoShardNamed => refuse(500, "snapshot_failure", e.to_string()),
         // ALLOC: error path; the failure's words.
         CaptureError::Meta(other) => refuse(500, "snapshot_failure", other.to_string()),
     }

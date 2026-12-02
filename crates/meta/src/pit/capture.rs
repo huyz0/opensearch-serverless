@@ -33,6 +33,8 @@ pub enum CaptureError {
     /// A shard has published nothing, so there is no commit to freeze, and a
     /// view of the rest would silently cover part of the index.
     NothingPublished(u32),
+    /// The shards a narrowed capture names are none of the index's.
+    NoShardNamed,
     /// The index was deleted or created again while the capture began.
     Replaced,
     /// A register or a record failed.
@@ -50,6 +52,7 @@ impl fmt::Display for CaptureError {
                 f,
                 "shard {shard} has published nothing yet, so there is no commit to freeze"
             ),
+            Self::NoShardNamed => f.write_str("the shards named are none of the index's"),
             Self::Replaced => {
                 f.write_str("the index was deleted or recreated while starting capture")
             }
@@ -149,7 +152,27 @@ impl PointInTimeStore {
         keep_alive_millis: u64,
         buf: &mut [u8],
     ) -> Result<PointInTime, CaptureError> {
-        let (uuid, shards, bucket) = match descriptors.resolve(index, buf)?.target {
+        self.capture_shards(descriptors, index, keep_alive_millis, None, buf)
+    }
+
+    /// [`Self::capture`] of only the shards `only` names that the index has,
+    /// when it names some: a shard left out is never read, so the capture
+    /// costs 1 GET a named shard. `only` is sorted; an id the index lacks
+    /// matches nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::capture`], and [`CaptureError::NoShardNamed`], before
+    /// anything is written, when `only` names none of the index's shards.
+    pub fn capture_shards(
+        &self,
+        descriptors: &DescriptorStore,
+        index: &str,
+        keep_alive_millis: u64,
+        only: Option<&[u32]>,
+        buf: &mut [u8],
+    ) -> Result<PointInTime, CaptureError> {
+        let (uuid, mut shards, bucket) = match descriptors.resolve(index, buf)?.target {
             Target::Index(record) => {
                 if oss_format::is_restoring(record.settings) {
                     return Err(CaptureError::Restoring);
@@ -171,6 +194,12 @@ impl PointInTimeStore {
             Target::Alias(_) => return Err(CaptureError::IsAlias),
             Target::Absent => return Err(CaptureError::NoSuchIndex),
         };
+        if let Some(only) = only {
+            shards.retain(|shard| only.binary_search(shard).is_ok());
+            if shards.is_empty() {
+                return Err(CaptureError::NoShardNamed);
+            }
+        }
         let id = new_id().map_err(MetaError::Blob)?;
         let expires = (self.clock)().saturating_add(keep_alive_millis);
         let marker = PointInTime {

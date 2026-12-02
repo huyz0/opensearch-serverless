@@ -41,4 +41,4 @@ O(shards) to list and write them; 384 bytes reserved for each shard before it is
 ## Risks
 
 - A connector that needs a node per shard and is not behind a load balancer gets none, as it would for an unassigned shard in stock.
-- Connectors read a partition through a scroll, which still refuses `preference`; until it accepts one they fail loudly with 400 rather than reading duplicates.
+- Connectors read a partition through a scroll, which takes `preference=_shards:` since [scroll-preference-shards](../scroll-preference-shards/SPEC.md).
