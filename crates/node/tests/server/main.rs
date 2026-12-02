@@ -36,6 +36,7 @@ mod async_search_relay;
 mod async_search_routes;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot;
+mod boot_alias_search;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_buckets;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
