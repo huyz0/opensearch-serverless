@@ -149,7 +149,9 @@ fn peak_of(budget: &oss_writer::bulk::BulkBudget, stop: &std::sync::atomic::Atom
     let mut peak = 0;
     while !stop.load(Ordering::Relaxed) {
         peak = peak.max(budget.in_use().0);
-        std::thread::sleep(Duration::from_millis(1));
+        // Yield rather than sleep: a grant is held for well under a millisecond, so a
+        // sleeping sampler can miss every one of them.
+        std::thread::yield_now();
     }
     peak
 }
