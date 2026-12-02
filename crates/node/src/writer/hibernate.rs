@@ -77,6 +77,8 @@ pub const GIVE_BACK_PER_PASS: usize = 64;
 pub(super) struct Hibernation {
     after_millis: u64,
     give_back_after_millis: u64,
+    /// Set once the node is told to stop: it opens no shard it does not hold.
+    pub(super) retiring: std::sync::atomic::AtomicBool,
     asleep: Mutex<HashMap<Key, Slept>>,
 }
 

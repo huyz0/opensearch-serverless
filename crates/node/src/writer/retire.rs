@@ -14,7 +14,9 @@ const SETTLE_PAUSE_MILLIS: u64 = 20;
 impl WriterRole {
     /// Whether the node was told to stop.
     pub fn retiring(&self) -> bool {
-        self.retiring.load(std::sync::atomic::Ordering::Acquire)
+        self.hibernation
+            .retiring
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Publishes every shard that owes a commit, puts each held shard to
@@ -25,7 +27,8 @@ impl WriterRole {
     /// had moved: left held), the shards whose publish failed (left held,
     /// their head kept), and the shards not reached before the deadline.
     pub fn retire(&self, now: u64, deadline_millis: u64) -> HibernatePass {
-        self.retiring
+        self.hibernation
+            .retiring
             .store(true, std::sync::atomic::Ordering::Release);
         let mut total = self.hibernate_idle_until(0, now, deadline_millis);
         // A write that reached a shard between its publish and its sleep
