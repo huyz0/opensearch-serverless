@@ -80,10 +80,14 @@ pub fn reduce_results(parts: &[&KeywordTermsResult]) -> KeywordTermsResult {
     let mut sum_error = 0i64;
     // ALLOC: one error a part, bounded by the shards.
     let mut part_errors = Vec::with_capacity(parts.len());
-    // ALLOC: one entry a distinct term of the shards' buckets.
-    let mut merged: std::collections::BTreeMap<&str, (u64, Vec<Vec<Value>>)> =
-        std::collections::BTreeMap::new();
     let wanted = spec_subs(parts);
+    let total: usize = parts.iter().map(|p| p.buckets.len()).sum();
+    // ALLOC: one entry a distinct term of the shards' buckets, at most the
+    // buckets the shards sent.
+    let mut kept: Vec<(&str, u64, Vec<Vec<Value>>)> = Vec::with_capacity(total);
+    // ALLOC: one slot a distinct term, as above.
+    let mut at_term: std::collections::HashMap<&str, usize> =
+        std::collections::HashMap::with_capacity(total);
     for part in parts {
         other = other.saturating_add(part.other_doc_count);
         let error = shard_error(&part.spec, &part.buckets, part.doc_count_error);
@@ -94,13 +98,17 @@ pub fn reduce_results(parts: &[&KeywordTermsResult]) -> KeywordTermsResult {
             sum_error.saturating_add(error)
         };
         for (at, (term, count)) in part.buckets.iter().enumerate() {
-            // ALLOC: one list a sub-aggregation a distinct term, bounded by the request's.
-            let slot = merged
-                .entry(term.as_str())
-                .or_insert_with(|| (0, vec![Vec::new(); wanted]));
-            slot.0 = slot.0.saturating_add(*count);
-            for (list, value) in slot
-                .1
+            let slot = *at_term.entry(term.as_str()).or_insert_with(|| {
+                // ALLOC: one list a sub-aggregation a distinct term, bounded by the request's.
+                kept.push((term.as_str(), 0, vec![Vec::new(); wanted]));
+                kept.len().saturating_sub(1)
+            });
+            let Some(entry) = kept.get_mut(slot) else {
+                continue;
+            };
+            entry.1 = entry.1.saturating_add(*count);
+            for (list, value) in entry
+                .2
                 .iter_mut()
                 .zip(part.subs.get(at).into_iter().flatten())
             {
@@ -109,14 +117,11 @@ pub fn reduce_results(parts: &[&KeywordTermsResult]) -> KeywordTermsResult {
             }
         }
     }
-    // ALLOC: one entry a bucket that passes `min_doc_count`.
-    let mut kept: Vec<(&str, u64, Vec<Vec<Value>>)> = merged
-        .into_iter()
-        .filter(|(_, (count, _))| *count >= spec.min_doc_count)
-        // ALLOC: as above.
-        .map(|(term, (count, lists))| (term, count, lists))
-        // ALLOC: as above.
-        .collect();
+    kept.retain(|(_, count, _)| *count >= spec.min_doc_count);
+    // The metric order ranks ties by the sequence given, so it sees the terms ascending.
+    if spec.sub_order.is_some() {
+        kept.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    }
     if let Some(order) = &spec.sub_order {
         let target = sub_order::target(
             order,

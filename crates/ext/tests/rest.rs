@@ -157,3 +157,16 @@ fn a_string_of_exactly_the_part_ceiling_is_read() {
     };
     assert_eq!(RestRequest::decode(&r.encode(), 2), Ok(r));
 }
+
+#[test]
+fn encoding_sizes_its_buffer_exactly() {
+    let q = request().encode();
+    assert_eq!((q.len(), q.capacity()), (GOLDEN_REQUEST.len(), q.len()));
+    let r = RestResponse {
+        status: 201,
+        headers: vec![pair("a", "bc")],
+        body: b"xyz".to_vec(),
+    }
+    .encode();
+    assert_eq!(r.capacity(), r.len());
+}

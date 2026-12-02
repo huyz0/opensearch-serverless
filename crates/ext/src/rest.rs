@@ -111,6 +111,15 @@ pub struct RestResponse {
     pub body: Vec<u8>,
 }
 
+/// The encoded size of `pairs`: a count, then two length-prefixed texts each.
+fn pairs_len(pairs: &[Pair]) -> usize {
+    pairs.iter().fold(2usize, |n, (a, b)| {
+        n.saturating_add(8)
+            .saturating_add(a.len())
+            .saturating_add(b.len())
+    })
+}
+
 struct Out(Vec<u8>);
 
 impl Out {
@@ -216,8 +225,21 @@ impl<'a> In<'a> {
 impl RestRequest {
     /// The request's bytes.
     pub fn encode(&self) -> Vec<u8> {
-        // ALLOC: one call's bytes, bounded by the point's ceiling on the host.
-        let mut o = Out(vec![VERSION, self.method.code()]);
+        let size = [
+            2,
+            self.tenant.len().saturating_add(4),
+            self.action.len().saturating_add(4),
+            pairs_len(&self.path_params),
+            pairs_len(&self.query),
+            pairs_len(&self.headers),
+            self.body.len().saturating_add(4),
+        ]
+        .iter()
+        .fold(0usize, |n, p| n.saturating_add(*p));
+        // ALLOC: one call's bytes, sized exactly, bounded by the point's ceiling on the host.
+        let mut buf = Vec::with_capacity(size);
+        buf.extend_from_slice(&[VERSION, self.method.code()]);
+        let mut o = Out(buf);
         o.str(&self.tenant);
         o.str(&self.action);
         o.pairs(&self.path_params);
@@ -251,8 +273,14 @@ impl RestRequest {
 impl RestResponse {
     /// The response's bytes.
     pub fn encode(&self) -> Vec<u8> {
-        // ALLOC: one call's bytes, bounded by the point's ceiling on the host.
-        let mut o = Out(vec![VERSION]);
+        let size = 3usize
+            .saturating_add(pairs_len(&self.headers))
+            .saturating_add(4)
+            .saturating_add(self.body.len());
+        // ALLOC: one call's bytes, sized exactly, bounded by the point's ceiling on the host.
+        let mut buf = Vec::with_capacity(size);
+        buf.push(VERSION);
+        let mut o = Out(buf);
         o.0.extend_from_slice(&self.status.to_le_bytes());
         o.pairs(&self.headers);
         o.bytes(&self.body);

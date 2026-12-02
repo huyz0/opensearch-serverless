@@ -216,8 +216,12 @@ pub fn reduce_results(parts: &[&TermsResult]) -> TermsResult {
     let mut sum_error = 0i64;
     // ALLOC: one error a part, bounded by the shards.
     let mut part_errors = Vec::with_capacity(parts.len());
-    // ALLOC: one entry a distinct key of the shards' buckets.
-    let mut merged: std::collections::BTreeMap<i64, u64> = std::collections::BTreeMap::new();
+    let total: usize = parts.iter().map(|p| p.buckets.len()).sum();
+    // ALLOC: one entry a distinct key, at most the buckets the shards sent.
+    let mut kept: Vec<(i64, u64)> = Vec::with_capacity(total);
+    // ALLOC: one slot a distinct key, as above.
+    let mut at_key: std::collections::HashMap<i64, usize> =
+        std::collections::HashMap::with_capacity(total);
     for part in parts {
         other = other.saturating_add(part.other_doc_count);
         let error = shard_error(&part.spec, &part.buckets, part.doc_count_error);
@@ -228,16 +232,20 @@ pub fn reduce_results(parts: &[&TermsResult]) -> TermsResult {
             sum_error.saturating_add(error)
         };
         for &(key, count) in &part.buckets {
-            let slot = merged.entry(key).or_insert(0);
-            *slot = slot.saturating_add(count);
+            let at = *at_key.entry(key).or_insert_with(|| {
+                kept.push((key, 0));
+                kept.len().saturating_sub(1)
+            });
+            if let Some(slot) = kept.get_mut(at) {
+                slot.1 = slot.1.saturating_add(count);
+            }
         }
     }
-    // ALLOC: one entry a bucket that passes `min_doc_count`.
-    let mut kept: Vec<(i64, u64)> = merged
-        .into_iter()
-        .filter(|&(_, count)| count >= spec.min_doc_count)
-        // ALLOC: as above.
-        .collect();
+    kept.retain(|&(_, count)| count >= spec.min_doc_count);
+    // The metric order ranks ties by the sequence given, so it sees the keys ascending.
+    if spec.sub_order.is_some() {
+        kept.sort_unstable_by_key(|b| b.0);
+    }
     // ALLOC: one key list a shard, each at most `shard_size` keys: shards x shard_size.
     let held: Vec<Vec<i64>> = parts
         .iter()
