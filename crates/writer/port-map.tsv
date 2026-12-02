@@ -105,3 +105,4 @@ src/pack/seed.rs	new		the resumable one-time walk of packs/ that names the depar
 src/pack/sync.rs	new		builds the collector sidecar from the writer ledger each pass and advances the ledger over collected ordinals (ADR 0025); the Java NodePackCollector advances its ledger the same way
 src/pack/retire.rs	new		lists a departed node's packs once and records them (ADR 0025, spec pack-retirement); Rust only
 src/bulk/target.rs	new		the target trait a node implements to apply a slice's groups, and the shapes it is handed; split out of run.rs
+src/index/shard/digest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/PruningDigest.java@31f9e070	compute and ShardPublishing.digestOf: BKD root bounds of the commit's segments over the mapping's digested types; a width the type does not use drops the digest

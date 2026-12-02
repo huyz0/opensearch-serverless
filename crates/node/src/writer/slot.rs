@@ -207,13 +207,16 @@ impl ShardSlot {
     }
 
     /// Commits the engine and takes the files of that commit, with the term
-    /// to publish them under, so the upload can go on without this slot.
-    pub(super) fn snapshot(&mut self) -> Result<(Snapshot, u64), String> {
+    /// to publish them under and the commit's pruning digest, so the upload
+    /// can go on without this slot.
+    pub(super) fn snapshot(
+        &mut self,
+    ) -> Result<(Snapshot, u64, Option<oss_format::PruningDigest>), String> {
         let term = u64::try_from(self.term).map_err(|e| e.to_string())?;
         self.cell.with_dependent_mut(|dir, shard| {
             shard.refresh()?;
             let files = shard.committed_files()?;
-            Ok((Snapshot::of(dir, &files)?, term))
+            Ok((Snapshot::of(dir, &files)?, term, shard.pruning_digest()))
         })
     }
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use lucene_store::Directory;
 use oss_blob::{BlobStore, SwapOutcome};
-use oss_format::{ManifestEntry, ShardRef, encode_manifest};
+use oss_format::{ManifestEntry, ShardRef, encode_manifest_with_digest};
 
 use super::PublishError;
 use super::commit_register::{CommitRegister, OwnRegister};
@@ -53,6 +53,10 @@ pub struct ShardPublisher {
     /// When the oldest pack of a commit adopted from a predecessor's log
     /// landed, minus the open margin: the commit is only that old to a swap.
     pub(super) adopted: Option<BootInstant>,
+    /// The pruning digest of the commit the next publish uploads, given by
+    /// [`Self::set_digest`]; taken by that publish, so a publish nobody gave
+    /// one to writes none.
+    pub(super) digest: Option<oss_format::PruningDigest>,
 }
 
 impl std::fmt::Debug for ShardPublisher {
@@ -91,6 +95,7 @@ impl ShardPublisher {
             staged: None,
             sequence: -1,
             adopted: None,
+            digest: None,
         })
     }
 
@@ -113,6 +118,12 @@ impl ShardPublisher {
     /// swap; [`SWAP_DEADLINE_MILLIS`] unless a test shortens it.
     pub fn set_swap_deadline(&mut self, deadline: Duration) {
         self.swap_deadline = deadline;
+    }
+
+    /// Gives the next publish the pruning digest of the commit it uploads.
+    /// The digest must describe exactly that commit's files, or be wider.
+    pub fn set_digest(&mut self, digest: Option<oss_format::PruningDigest>) {
+        self.digest = digest;
     }
 
     /// Publishes the commit whose files are `files` in `dir`, as `writer` of
@@ -206,6 +217,7 @@ impl ShardPublisher {
         // An adopted commit's one chance: it is spent by this publish, and a
         // swap lost over it is not retried over what the register holds now.
         let adopted = self.adopted.take();
+        let digest = self.digest.take();
         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
         let mut uploaded: BTreeMap<String, Known> = BTreeMap::new();
         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
@@ -258,7 +270,14 @@ impl ShardPublisher {
             } else {
                 -1
             };
-            let manifest = encode_manifest(term, Some(writer), &refs, wal_ordinal, stage_sequence)?;
+            let manifest = encode_manifest_with_digest(
+                term,
+                Some(writer),
+                &refs,
+                wal_ordinal,
+                stage_sequence,
+                digest.as_ref(),
+            )?;
             // Collection deletes a pack no manifest names once it is old
             // enough; a swap this late could name one already gone.
             if packed_at
