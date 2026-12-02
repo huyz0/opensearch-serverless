@@ -189,6 +189,16 @@ impl DescriptorRoutes {
     }
 }
 
+#[cfg(all(feature = "reader", feature = "coordinator"))]
+impl crate::search::LayoutSource for DescriptorRoutes {
+    fn layout(
+        &self,
+        index: &str,
+    ) -> Option<Option<std::sync::Arc<oss_cluster::routing::UnitLayout>>> {
+        Routes::index(self, index).map(|info| info.layout)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

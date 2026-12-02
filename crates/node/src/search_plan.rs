@@ -32,6 +32,14 @@ const READ_CONCURRENCY: usize = 16;
 /// dropped together and read again from descriptors as searches need them.
 const SHAPES_KEPT: usize = 4_096;
 
+/// Where a search learns a moded index's unit layout: its descriptor, through a cache its
+/// change stripes confirm, so a split is seen within one window and a search makes no request.
+pub trait LayoutSource: Send + Sync {
+    /// The layout of `index`: `Some(None)` for an index without a shard mode; `None` when
+    /// the descriptor cannot say (gone, an alias, a restore under way): the plan keeps its own.
+    fn layout(&self, index: &str) -> Option<Option<Arc<oss_cluster::routing::UnitLayout>>>;
+}
+
 /// What a plan read ahead of the opens, by index and by shard.
 #[derive(Default)]
 pub(crate) struct PlanReads {
@@ -147,6 +155,9 @@ impl Shape {
 #[derive(Default)]
 pub(crate) struct Shapes {
     by_index: HashMap<String, (String, Shape)>,
+    /// Where a moded index's live layout is read; none, and an open unit
+    /// 0's layout is planned from.
+    layouts: Option<Arc<dyn LayoutSource>>,
 }
 
 impl Shapes {
@@ -211,9 +222,13 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let mut shapes: Vec<Option<Shape>> = indexes
             .iter()
             .map(|index| {
-                self.lock()
+                // The open set's lock is released before the layout source,
+                // which may read a descriptor, is asked.
+                let open = self
+                    .lock()
                     .peek(&set_key(index, 0))
-                    .map(|held| Shape::of(&held.shard.meta))
+                    .map(|held| Shape::of(&held.shard.meta));
+                open.map(|shape| self.live_layout(index, shape))
                     .or_else(|| self.shapes().get(index))
             })
             .collect();
@@ -263,6 +278,32 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .flatten()
             .map(|shape| Planned { shape })
             .collect())
+    }
+
+    /// `shape`, read from an open unit 0, with the layout its descriptor
+    /// holds now: a split changes the layout after unit 0 opened, and may
+    /// retire unit 0 itself.
+    fn live_layout(&self, index: &str, mut shape: Shape) -> Shape {
+        if shape.layout.is_none() {
+            return shape;
+        }
+        let source = self.shapes().layouts.clone();
+        if let Some(Some(layout)) = source.and_then(|source| source.layout(index)) {
+            shape.shards = layout.next_unit_id();
+            shape.layout = Some(layout);
+        }
+        shape
+    }
+
+    /// Installs where a search learns a moded index's live units, so a plan
+    /// never opens a unit a split retired. False when one is installed.
+    pub fn set_layout_source(&self, source: Arc<dyn LayoutSource>) -> bool {
+        let mut shapes = self.shapes();
+        if shapes.layouts.is_some() {
+            return false;
+        }
+        shapes.layouts = Some(source);
+        true
     }
 
     /// The kept index shapes, locked.

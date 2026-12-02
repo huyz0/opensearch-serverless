@@ -278,6 +278,8 @@ impl HeadOpener {
                 // ALLOC: error path; one message.
                 format!("[{}] is no longer the index this write named", index.name)
             })?;
+        // A unit a split retired is refused before any head is taken.
+        let layout = super::split::fence(record.unit_layout, &index.name, shard)?;
         // The modules a pin names are read before the head is claimed: a node
         // that cannot run a pin never fences a shard it cannot serve.
         let pinned = match &self.modules {
@@ -322,6 +324,8 @@ impl HeadOpener {
                 });
             }
         };
+        // Read again once the head is won: a split may have switched since.
+        super::split::settle_claimed(layout.as_ref(), &self.descriptors, index, shard)?;
         let at = ShardRef {
             index: &index.name,
             uuid: &index.uuid,
