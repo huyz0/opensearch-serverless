@@ -71,7 +71,17 @@ fn bulk_writes_through_a_node() {
         for c in 0..clients {
             let latencies = &latencies;
             s.spawn(move || {
+                let every = knob("OSS_LOAD_INTERVAL_MS", 0) as u64;
+                let began = Instant::now();
                 for b in 0..bulks {
+                    if every > 0 {
+                        let due = std::time::Duration::from_millis(
+                            every * (b as u64) + c as u64 * every / clients as u64,
+                        );
+                        if let Some(wait) = due.checked_sub(began.elapsed()) {
+                            std::thread::sleep(wait);
+                        }
+                    }
                     let mut body = String::new();
                     for d in 0..docs {
                         let n = (c * bulks + b) * docs + d;
@@ -94,6 +104,17 @@ fn bulk_writes_through_a_node() {
     let mut l = latencies.into_inner().unwrap();
     l.sort_unstable();
     let total = docs * bulks * clients;
+    let m = support::request(addr, "GET", "/_prometheus/metrics", None).text();
+    let puts: f64 = m
+        .lines()
+        .filter(|l| l.starts_with("oss_s3_requests_total{op=\"put\""))
+        .filter_map(|l| l.rsplit(' ').next()?.parse::<f64>().ok())
+        .sum();
+    println!(
+        "puts {puts} = {:.1}/s = {:.2} per 1000 docs",
+        puts / secs,
+        puts * 1000.0 / total as f64
+    );
     println!(
         "bulk load: {total} docs in {secs:.2}s = {:.0} docs/s; bulk p50 {} ms p99 {} ms",
         total as f64 / secs,

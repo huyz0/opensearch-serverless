@@ -582,3 +582,4 @@ src/meta_hint.rs	new		a peer that changed the cluster settings or a schedule reg
 src/boot/hints.rs	new		wires the change hint at boot; the Java has none
 src/boot/loops.rs	new		starts the plugin schedule loops together; the Java runs them as plugin jobs
 src/security_authz_table.rs	new		the rule table by pattern, split from security_authz.rs to keep that module small
+src/boot/config/write_limit/log_window.rs	new		the write-log window length read from the environment

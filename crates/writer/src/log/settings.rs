@@ -5,10 +5,10 @@ use oss_types::settings::{BoolSetting, ChoiceSetting, IntSetting, LongSetting, S
 
 /// `serverless.wal.node_log.window_millis`: how long a window stays open,
 /// one of 100, 200 or 250 ms (the Java's `ALLOWED_WINDOW_MILLIS`, checked
-/// at start). Default 250.
+/// at start). Default 100 (`OSS_LOG_WINDOW_MILLIS`).
 pub const WINDOW_MILLIS: ChoiceSetting = ChoiceSetting::new(
     "serverless.wal.node_log.window_millis",
-    "250",
+    "100",
     &["100", "200", "250"],
     Scope::Node,
     "How long a node's write-log window stays open after its first record, in milliseconds: \
@@ -80,7 +80,7 @@ mod tests {
     fn the_node_log_settings_form_a_valid_registry_with_the_javas_defaults() {
         let registry = Registry::new(&[SETTINGS]).expect("valid");
         assert_eq!(registry.all().count(), 5);
-        assert_eq!(WINDOW_MILLIS.default(), "250");
+        assert_eq!(WINDOW_MILLIS.default(), "100");
         assert_eq!(MAX_BYTES.default(), 8 * 1024 * 1024);
         assert_eq!(MAX_RECORDS.default(), 50_000);
         assert_eq!(HEDGE_AFTER_MILLIS.default(), 60);
