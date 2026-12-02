@@ -19,10 +19,11 @@ Parity plan R9.3: `serverless.search.refresh_visibility` was read once, from `OS
 - AC-5: `OSS_CLUSTER_SETTINGS_POLL_MS` is a whole number of milliseconds above zero, refused by name otherwise; default 10,000.
 - AC-6: in a booted node with the overlay on, a `PUT /_cluster/settings` changing the setting reaches that node's writer and reader checks within two polls, and removing it goes back to the node's value.
 - AC-7: a booted node with the overlay off makes no cluster settings request.
+- AC-8: the search service of a booted node with the overlay on reads its dynamic settings (`serverless.search.prune.enabled`, `serverless.search.max_cold_shards_per_query`, open prefetch) from the same snapshot: a change to the register is in force without a restart, and no request is added.
 
 ## Test plan
 
-AC-1, AC-2: unit tests in `crates/node/src/cluster_live.rs`. AC-3, AC-4: `crates/node/tests/tail/tail_fresh.rs`. AC-5: `crates/node/src/boot/config.rs`. AC-6, AC-7: `crates/node/tests/server/boot.rs` over a file store with a short poll.
+AC-1, AC-2: unit tests in `crates/node/src/cluster_live.rs`. AC-3, AC-4: `crates/node/tests/tail/tail_fresh.rs`. AC-5: `crates/node/src/boot/config.rs`. AC-6, AC-7, AC-8: `crates/node/tests/server/boot.rs` over a file store with a short poll; AC-8 in `crates/node/tests/server/boot_follow_search.rs`.
 
 ## S3 request budget
 

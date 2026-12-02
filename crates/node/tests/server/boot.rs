@@ -102,7 +102,7 @@ fn head_owner(root: &std::path::Path) -> Option<String> {
 
 /// As `config_with`, with the tail overlay setting and the refresh
 /// visibility named.
-fn config_tail(
+pub(crate) fn config_tail(
     root: &std::path::Path,
     id: &str,
     ttl: &str,
@@ -132,7 +132,7 @@ fn config_tail(
     NodeConfig::from_lookup(lookup).expect("valid")
 }
 
-fn call(node: &Node, method: &str, target: &str, body: Option<&str>) -> support::Reply {
+pub(crate) fn call(node: &Node, method: &str, target: &str, body: Option<&str>) -> support::Reply {
     support::request(node.addr(), method, target, body.map(str::as_bytes))
 }
 
@@ -150,7 +150,7 @@ fn nodes_seen(node: &Node) -> u64 {
         .expect("a number")
 }
 
-fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+pub(crate) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
     while !done() {
         assert!(started.elapsed() < Duration::from_secs(20), "{what}");
