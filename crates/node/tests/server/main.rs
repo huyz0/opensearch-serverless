@@ -125,6 +125,7 @@ mod ldap_fake;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ltr_cache;
 mod ltr_routes;
+mod maintenance_route;
 mod meta_repair;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod metadata_block;

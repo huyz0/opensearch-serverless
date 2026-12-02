@@ -12,6 +12,8 @@ use crate::security_state::SecurityState;
 
 #[path = "security_authz_knn.rs"]
 mod knn;
+#[path = "security_authz_maintenance.rs"]
+mod maintenance;
 #[path = "security_authz_table.rs"]
 mod table;
 
@@ -200,11 +202,6 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         &[Method::Put, Method::Post],
         "/{index}/_mappings",
         Rule::Index("indices:admin/mapping/put"),
-    ),
-    (
-        GET_POST,
-        "/{index}/_refresh",
-        Rule::Index("indices:admin/refresh"),
     ),
     (
         GET_POST,

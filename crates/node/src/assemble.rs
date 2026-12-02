@@ -278,6 +278,14 @@ pub fn assemble(
     )
     .map_err(AssembleError::Route)?;
     let router = refresh_route::routes(router, Arc::new(RefreshService::new(Arc::clone(&role))))
+        .and_then(|r| {
+            crate::maintenance_route::routes(
+                r,
+                Arc::new(crate::maintenance_route::MaintenanceService::new(
+                    Arc::clone(&role),
+                )),
+            )
+        })
         .map_err(AssembleError::Route)?;
     let router = pit_route::routes(router, pit).map_err(AssembleError::Route)?;
     let router = crate::split_route::mount(router, config, &store, &role)?;
