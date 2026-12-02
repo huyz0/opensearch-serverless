@@ -41,21 +41,16 @@ impl Drop for Proc {
     }
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("an address")
-        .port()
-}
-
+/// Starts the node binary `id` on ports it picks itself, and gives it once
+/// it answers. The ports are bound by the process, not chosen here first:
+/// a port the test picked could be taken by another test before the
+/// process binds it, and that process would never answer.
 fn spawn(cluster: &Cluster, id: &str, ttl_ms: u64) -> Proc {
+    use std::io::BufRead;
     let (endpoint, bucket, region, access, secret) = cluster.store();
-    let http: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().expect("addr");
     // The process reads its lease lifetime from the register, not the environment.
     cluster.put_setting("serverless.lease.ttl_millis", &ttl_ms.to_string());
-    let mut command = Command::new(env!("CARGO_BIN_EXE_oss-node"));
-    command
+    let mut child = Command::new(env!("CARGO_BIN_EXE_oss-node"))
         .env("OSS_NODE_ID", id)
         .env("OSS_STORE", "s3")
         .env("OSS_S3_ENDPOINT", endpoint)
@@ -63,29 +58,66 @@ fn spawn(cluster: &Cluster, id: &str, ttl_ms: u64) -> Proc {
         .env("OSS_S3_REGION", region)
         .env("OSS_S3_ACCESS_KEY", access)
         .env("OSS_S3_SECRET_KEY", secret)
-        .env("OSS_HTTP_ADDR", http.to_string())
-        .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{}", free_port()))
+        .env("OSS_HTTP_ADDR", "127.0.0.1:0")
+        .env("OSS_TRANSPORT_ADDR", "127.0.0.1:0")
         .env("OSS_MEMORY_BYTES", "8589934592")
-        .stdout(
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(format!("/tmp/leave-{id}.out"))
-                .map_or_else(|_| Stdio::null(), Stdio::from),
-        )
-        .stderr(
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(format!("/tmp/leave-{id}.log"))
-                .map_or_else(|_| Stdio::null(), Stdio::from),
-        );
-    let child = command.spawn().expect("the node binary starts");
-    let proc = Proc { child, http };
-    wait_for("the process answers", 30, || {
-        std::net::TcpStream::connect(http).is_ok()
-            && proc.call("GET", "/_cluster/health", None).status == 200
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the node binary starts");
+    // The address the process prints once it listens; what it says on stderr
+    // is kept for the failure message.
+    let stdout = child.stdout.take().expect("stdout");
+    let stderr = child.stderr.take().expect("stderr");
+    let (tx, rx) = std::sync::mpsc::channel::<SocketAddr>();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+        {
+            if let Some(addr) = line
+                .rsplit_once(" listening on ")
+                .map(|(_, a)| a.to_owned())
+                && let Ok(addr) = addr.trim().parse()
+            {
+                let _ = tx.send(addr);
+            }
+        }
     });
+    let said = Arc::new(Mutex::new(String::new()));
+    {
+        let said = Arc::clone(&said);
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stderr)
+                .lines()
+                .map_while(Result::ok)
+            {
+                let mut said = said
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                said.push_str(&line);
+                said.push('\n');
+            }
+        });
+    }
+    // One 30 s budget for listening and then answering, as before.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let Ok(http) = rx.recv_timeout(Duration::from_secs(30)) else {
+        let exited = child.try_wait().ok().flatten();
+        let _ = child.kill();
+        let said = said
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        panic!("node {id} did not listen within 30 s (exited: {exited:?}); it said:\n{said}");
+    };
+    let proc = Proc { child, http };
+    while proc.call("GET", "/_cluster/health", None).status != 200 {
+        assert!(
+            Instant::now() < deadline,
+            "node {id} listens and does not answer"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     proc
 }
 
