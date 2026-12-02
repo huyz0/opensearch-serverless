@@ -70,6 +70,8 @@ struct State {
     /// The slot of each monitor that is queued or running, so a pass does not
     /// list it twice.
     inflight: HashMap<String, u64>,
+    /// What the last refresh read, so the next reads only what moved.
+    cache: super::rev_cache::RevCache,
 }
 
 /// A monitor slot this node should try: found by [`Scheduler::collect`], run
@@ -416,10 +418,7 @@ impl Scheduler {
             state.owned.clear();
             return Ok(());
         }
-        let mut tenants: Vec<String> = Vec::new();
-        for shard in self.registry.visit_shards()? {
-            tenants.extend(self.registry.tenants(shard)?);
-        }
+        let tenants = state.cache.plan(&self.registry)?;
         let mut held: HashMap<(String, String), Owned> = std::mem::take(&mut state.owned)
             .into_iter()
             .map(|o| ((o.tenant.clone(), o.id.clone()), o))
@@ -427,9 +426,10 @@ impl Scheduler {
         // ALLOC: one body buffer a refresh, MAX_MONITOR_BYTES.
         let mut buf = vec![0u8; MAX_MONITOR_BYTES];
         let mut owned = Vec::new();
-        for tenant in tenants {
+        for (tenant, changed) in tenants {
             let monitors = Monitors::new(&self.store, &self.base, &tenant)?;
-            for (id, entry) in monitors.index()?.iter() {
+            let index = state.cache.index(&monitors, &tenant, changed)?;
+            for (id, entry) in index.iter() {
                 let cron = cron_of(&entry.schedule);
                 let Some(period) = period_ms(&entry.schedule)
                     .or_else(|| cron.as_ref().map(|_| 0))

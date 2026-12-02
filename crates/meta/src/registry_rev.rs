@@ -8,6 +8,8 @@
 //! the two leaves a counter ahead of its shard (one extra re-read) and never
 //! behind it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use oss_blob::SwapOutcome;
 use oss_blob::register::ABSENT_GENERATION;
 use oss_format::{
@@ -17,6 +19,20 @@ use oss_format::{
 
 use crate::error::MetaError;
 use crate::schedule_registry::ScheduleRegistry;
+
+/// Whether registries made from now on keep the counters: set once at node
+/// start; off in a process that never sets it.
+static REVS_DEFAULT: AtomicBool = AtomicBool::new(false);
+
+/// Sets whether registries made from now on keep the per-tenant counters
+/// ([`ScheduleRegistry::with_revs`]).
+pub fn set_revs_default(on: bool) {
+    REVS_DEFAULT.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn revs_default() -> bool {
+    REVS_DEFAULT.load(Ordering::Relaxed)
+}
 
 /// How many times a counter is read and swapped before giving up.
 const ATTEMPTS: u32 = 8;
@@ -65,6 +81,20 @@ impl ScheduleRegistry {
             }
         }
         Err(MetaError::Contended)
+    }
+
+    /// The tenants of shard `shard` and the generation of its register, in one
+    /// read; generation 0 for a shard never written.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError::Format`] for a shard past the count or a damaged register;
+    /// [`MetaError::Blob`].
+    pub fn tenants_at(&self, shard: usize) -> Result<(Vec<String>, u64), MetaError> {
+        let key = registry_shard_key_in(&self.base, &self.namespace, shard)?;
+        let (named, generation) = self.read(&key)?;
+        // ALLOC: one id a tenant, at most MAX_REGISTRY_ENTRIES.
+        Ok((named.tenants().map(str::to_owned).collect(), generation))
     }
 
     /// The counters of shard `shard` and the generation they were read at;

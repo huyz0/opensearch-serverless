@@ -432,6 +432,7 @@ src/notifications_assemble.rs	new		mounts the notifications routes and builds th
 src/plugins/wasm.rs	new		a WASM module as a plugin: its descriptor is its manifest and each call is one call into the extension host
 src/alerting_run/mod.rs	new		the alerting runner's module
 src/alerting_run/schedule.rs	new		which monitors a node runs and the slot each is claimed for (ADR 0075)
+src/alerting_run/rev_cache.rs	new		which tenants a refresh re-reads, from the registry revision counters
 src/boot/alerting_loop.rs	new		the thread that ticks the alerting scheduler on every node
 src/notifications_route/accounts.rs	new		the operator's AWS and SMTP accounts, read from a file and bound to configs by role or relay
 src/notifications_route/aws.rs	new		SNS Publish and SES SendEmail requests signed with SigV4 under an operator account
