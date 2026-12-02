@@ -91,7 +91,7 @@ fn a_holder_with_no_commit_sink_names_no_readers() {
 }
 
 #[test]
-fn the_new_owner_counts_the_readers_it_is_given_in_its_commit_sink() {
+fn note_readers_counts_each_reader_in_the_commit_sink_and_without_one_none() {
     let p = pair(Answer::Role);
     let two = Arc::new(Readers::default());
     assert!(
