@@ -22,14 +22,23 @@ fn answer(
         .ok_or_else(|| RestError::illegal_argument("a task id is required"))?;
     let (status, body) = match service.tasks.route(&text)? {
         Target::Local(number) => {
-            let request = TaskRequest { cancel, number };
+            let request = TaskRequest {
+                cancel,
+                number,
+                actions: None,
+            };
             let TaskResponse { status, body } = service.tasks.call(request, now_millis());
             (status, body)
         }
         Target::Remote { node, number } => {
-            let TaskResponse { status, body } = service
-                .tasks
-                .remote(&node, TaskRequest { cancel, number })?;
+            let TaskResponse { status, body } = service.tasks.remote(
+                &node,
+                TaskRequest {
+                    cancel,
+                    number,
+                    actions: None,
+                },
+            )?;
             (status, body)
         }
     };
@@ -48,10 +57,15 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
         .route(
             Method::Get,
             "/_tasks",
-            &["actions"],
+            &["actions", "nodes"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let actions = req.param("actions");
-                let body = listing.tasks.running_json(actions.as_deref(), now_millis());
+                let all = req.param("nodes").is_some_and(|n| n == "_all");
+                let body = if all {
+                    listing.tasks.list_all(actions.as_deref(), now_millis())
+                } else {
+                    listing.tasks.running_json(actions.as_deref(), now_millis())
+                };
                 resp.send(200, JSON, body.as_bytes())
             },
         )?

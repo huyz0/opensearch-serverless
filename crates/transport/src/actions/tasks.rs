@@ -10,16 +10,22 @@ use crate::stream::{Input, Output};
 /// `internal:serverless/tasks/call`.
 pub const TASKS_ACTION: &str = "internal:serverless/tasks/call";
 
+/// The number a listing request carries; no task has it.
+pub const LIST: u64 = 0;
+
 /// The most bytes of an answer's body.
 const MAX_BODY: usize = 1 << 17;
 
-/// A read or a cancel of one task.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A read or a cancel of one task, or (number 0) a listing of the node's running tasks.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRequest {
     /// Cancel the task rather than read it.
     pub cancel: bool,
     /// The task's number on the node that runs it.
     pub number: u64,
+    /// For a listing (number 0): the action patterns to keep, none for all. Sent
+    /// only with number 0, so a call an older node sent reads as before.
+    pub actions: Option<String>,
 }
 
 impl TaskRequest {
@@ -33,7 +39,21 @@ impl TaskRequest {
         out.vlong(
             i64::try_from(self.number)
                 .map_err(|_| WireError::malformed("a task request", "the number is past i64"))?,
-        )
+        )?;
+        if self.number == LIST {
+            out.optional_string(self.actions.as_deref())?;
+        }
+        Ok(())
+    }
+
+    /// The request for a listing of a node's running tasks.
+    #[must_use]
+    pub fn list(actions: Option<&str>) -> Self {
+        Self {
+            cancel: false,
+            number: LIST,
+            actions: actions.map(str::to_owned),
+        }
     }
 
     /// Reads a request.
@@ -46,7 +66,16 @@ impl TaskRequest {
         let cancel = input.bool(WHAT)?;
         let number = u64::try_from(input.vlong(WHAT)?)
             .map_err(|_| WireError::malformed(WHAT, "a negative number"))?;
-        Ok(Self { cancel, number })
+        let actions = if number == LIST {
+            input.optional_string(WHAT)?
+        } else {
+            None
+        };
+        Ok(Self {
+            cancel,
+            number,
+            actions,
+        })
     }
 }
 

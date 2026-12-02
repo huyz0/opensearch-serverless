@@ -149,6 +149,7 @@ fn a_call_answers_with_the_rest_status_and_body() {
         TaskRequest {
             cancel: false,
             number: id,
+            actions: None,
         },
         1,
     );
@@ -158,6 +159,7 @@ fn a_call_answers_with_the_rest_status_and_body() {
         TaskRequest {
             cancel: true,
             number: id,
+            actions: None,
         },
         1,
     );
@@ -167,6 +169,7 @@ fn a_call_answers_with_the_rest_status_and_body() {
         TaskRequest {
             cancel: false,
             number: 7,
+            actions: None,
         },
         1,
     );

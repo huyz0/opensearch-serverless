@@ -13,6 +13,7 @@ mod reindex;
 mod response;
 mod task_forward;
 mod tasks;
+mod tasks_all;
 mod tasks_route;
 
 use std::sync::Arc;
