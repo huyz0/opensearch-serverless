@@ -80,7 +80,14 @@ fn each_capability_opens_exactly_its_operations() {
         (Capability::MetaTopics, &["meta.register", "meta.changed"]),
     ];
     let all: Vec<&str> = operations().collect();
-    assert_eq!(all.len(), 15);
+    // Every operation is opened by some capability here, so a new one
+    // without a case fails this test rather than a hard-coded count.
+    for op in &all {
+        assert!(
+            cases.iter().any(|(_, opens)| opens.contains(op)),
+            "{op} has no capability case"
+        );
+    }
     for (cap, opens) in cases {
         let grants = [cap.clone()];
         let backend = Echo(Mutex::new(Vec::new()));

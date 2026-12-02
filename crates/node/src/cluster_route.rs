@@ -11,11 +11,13 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_coordinator::cluster::settings::{
-    Setting, Shown, ack_body, parse_update_noted, settings_body,
+    BUCKET_KEY, CHECKPOINT_KEY, REFRESH_VISIBILITY_KEY, REPLICATION_KEY, SEGMENT_PLACEMENT_KEY,
+    Setting, Shown, TAIL_OVERLAY_KEY, ack_body, parse_update_noted, settings_body,
 };
 use oss_format::{ClusterSettings, MAX_CLUSTER_SETTINGS_BYTES, Setting as Held};
 use oss_meta::{ClusterConfig, MetaError};
 use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
+use oss_types::settings::Registry;
 
 use crate::route_util::{flag, refuse, refused};
 
@@ -40,6 +42,61 @@ pub struct ClusterService {
     config: ClusterConfig,
     commit_period_millis: u64,
     remotes: Option<crate::remote_roots::RemoteRoots>,
+    registry: Option<Registry>,
+}
+
+/// The keys the register holds that the Java shell reads and this node's
+/// registry does not define: checked by the coordinator, never warned of.
+const SHELL_KEYS: &[&str] = &[
+    BUCKET_KEY,
+    SEGMENT_PLACEMENT_KEY,
+    TAIL_OVERLAY_KEY,
+    REFRESH_VISIBILITY_KEY,
+    REPLICATION_KEY,
+    CHECKPOINT_KEY,
+];
+
+/// Whether `key` names a replication remote's store, which the remote check reads.
+fn is_remote_store(key: &str) -> bool {
+    key.strip_prefix("cluster.remote.")
+        .and_then(|rest| rest.split_once('.'))
+        .is_some_and(|(alias, field)| !alias.is_empty() && field.starts_with("store"))
+}
+
+/// Checks the settings an update sets against `registry`: a value a
+/// registered setting refuses, and any `index.serverless.` key, refuse the
+/// update; a key that nothing on this node reads is named in a warning.
+fn registry_check(
+    registry: &Registry,
+    settings: &[Setting],
+    warnings: &mut Vec<String>,
+) -> Result<(), RestError> {
+    for (key, value) in settings {
+        // Whether a setting may change while a node runs is not judged here:
+        // the register is read by Java nodes too, which follow keys this
+        // node reads once at boot.
+        let refused = match registry.get(key) {
+            Some(setting) => value.as_deref().and_then(|v| setting.check(v).err()),
+            None if key.starts_with(oss_types::settings::INDEX_PREFIX) => {
+                registry.check_update(key, value.as_deref()).err()
+            }
+            None => None,
+        };
+        if let Some(e) = refused {
+            // ALLOC: error path; the refusal's words.
+            return Err(refuse(400, "illegal_argument_exception", e.message));
+        }
+        if registry.get(key).is_some() || key.starts_with(oss_types::settings::INDEX_PREFIX) {
+            continue;
+        }
+        if value.is_some() && !SHELL_KEYS.contains(&key.as_str()) && !is_remote_store(key) {
+            // ALLOC: one message a key nothing reads, bounded by the body.
+            warnings.push(format!(
+                "[{key}] is stored and not read by this node: it is not a setting this node defines"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn shown(settings: &ClusterSettings) -> Vec<(String, Shown)> {
@@ -90,7 +147,17 @@ impl ClusterService {
             config: ClusterConfig::new(store, base)?,
             commit_period_millis,
             remotes: None,
+            registry: None,
         })
+    }
+
+    /// Checks each update against `registry`: a bad value of a setting it
+    /// defines is refused, and a key it does not define is accepted with a
+    /// warning. Without it every key is accepted silently.
+    #[must_use]
+    pub fn with_registry(mut self, registry: Registry) -> Self {
+        self.registry = Some(registry);
+        self
     }
 
     /// Checks the replication remotes an update names against `remotes`.
@@ -145,13 +212,16 @@ impl ClusterService {
         let body = Self::body(req)?;
         let none = crate::remote_roots::RemoteRoots::default();
         let remotes = self.remotes.as_ref().unwrap_or(&none);
-        let (settings, warnings): (Vec<Setting>, Vec<String>) = parse_update_noted(
+        let (settings, mut warnings): (Vec<Setting>, Vec<String>) = parse_update_noted(
             Some(&body),
             self.commit_period_millis,
             // Only the replication remotes are checked here.
             &|flat: &[Setting]| remotes.check(flat),
         )
         .map_err(refused)?;
+        if let Some(registry) = &self.registry {
+            registry_check(registry, &settings, &mut warnings)?;
+        }
         // ALLOC: one pair of references a setting, bounded by the body.
         let changes: Vec<(&str, Option<&str>)> = settings
             .iter()
@@ -166,7 +236,7 @@ impl ClusterService {
         if warnings.is_empty() {
             return resp.send(200, JSON, body.as_bytes());
         }
-        // ALLOC: one header value, bounded by the body's seed lists.
+        // ALLOC: one header value, bounded by the body's keys.
         let warning = warnings
             .iter()
             .map(|w| format!("299 - \"{}\"", w.replace('"', "'")))

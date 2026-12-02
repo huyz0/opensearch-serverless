@@ -186,3 +186,30 @@ fn a_process_killed_with_the_plugin_active_counts_and_twice_refuses_it() {
     assert!(!guard.admit("echo", "h1"), "crashed twice");
     assert!(guard.admit("echo", "h2"), "a changed entry clears it");
 }
+
+/// The constructors and init of a library run with its marker in place, so a
+/// crash there counts as one in a call does; a load that returns leaves no
+/// marker, so a plugin loaded and never called still costs nothing.
+#[test]
+fn a_load_runs_marked_and_leaves_no_marker_when_it_returns() {
+    let guard = CrashGuard::new(scratch("loading"));
+    assert!(guard.admit("echo", "h1"));
+    let markers = |g: &CrashGuard| {
+        std::fs::read_dir(g.dir())
+            .map(|d| {
+                d.flatten()
+                    .filter(|e| e.path().extension().is_some_and(|x| x == "active"))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    let during = guard.while_loading("echo", "h1", || markers(&guard));
+    assert_eq!(during, 1, "marked while loading");
+    assert_eq!(markers(&guard), 0, "unmarked once loaded");
+    // A process that died inside the load leaves the marker: the next start
+    // counts it.
+    guard.mark("echo", "h1");
+    assert!(guard.admit("echo", "h1"), "one strike still loads");
+    guard.mark("echo", "h1");
+    assert!(!guard.admit("echo", "h1"), "two refuse it");
+}

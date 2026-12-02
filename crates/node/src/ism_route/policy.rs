@@ -444,4 +444,24 @@ mod tests {
         .unwrap_err();
         assert!(e.contains("20 actions"), "{e}");
     }
+
+    #[test]
+    fn a_policy_of_exactly_the_most_states_is_stored_and_one_more_is_refused() {
+        let states = |n: usize| {
+            let list: Vec<String> = (0..n)
+                .map(|i| {
+                    let name = if i == 0 {
+                        "a".to_owned()
+                    } else {
+                        format!("s{i}")
+                    };
+                    format!(r#"{{"name":"{name}","actions":[],"transitions":[]}}"#)
+                })
+                .collect();
+            format!("[{}]", list.join(","))
+        };
+        assert!(checked("p", &put(&states(MAX_STATES)), 9).is_ok());
+        let e = checked("p", &put(&states(MAX_STATES + 1)), 9).unwrap_err();
+        assert!(e.contains("at most 50 states"), "{e}");
+    }
 }

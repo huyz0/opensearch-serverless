@@ -143,3 +143,17 @@ pub(super) fn read(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::flag;
+
+    #[test]
+    fn a_flag_is_exactly_true_or_false() {
+        assert_eq!(flag("true").ok(), Some(true));
+        assert_eq!(flag("false").ok(), Some(false));
+        for bad in ["", "TRUE", "False", "1", "yes"] {
+            assert!(flag(bad).is_err(), "{bad}");
+        }
+    }
+}

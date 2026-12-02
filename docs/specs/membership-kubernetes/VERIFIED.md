@@ -2,7 +2,7 @@
 
 - AC-1: `only_ready_endpoints_are_candidates_with_the_named_port` and `the_pod_name_is_the_node_id_only_when_asked_and_a_missing_port_name_takes_the_first` (node, with the kubernetes feature).
 - AC-2: `poll_answers_from_memory_once_per_change_and_the_request_names_the_service`: poll returns `None` until the set changes; it reads a mutex-held copy and makes no request by construction.
-- AC-3: `a_watch_event_leads_to_a_new_list_and_lists_keep_the_gap` (a two-event answer is one list; consecutive lists are at least the gap apart).
+- AC-3: `a_watch_event_leads_to_a_new_list` and `after_a_watch_ends_the_gap_counts_from_the_last_list` (a two-event answer is one list; consecutive lists are at least the gap apart).
 - AC-4: `failures_back_off_instead_of_looping` and `an_error_event_and_a_gone_watch_list_again_after_a_backoff` (the second failed first, on a backoff that reset after each successful list).
 - AC-5: `a_refused_watch_lists_every_period_and_is_not_asked_again`.
 - AC-6: `poll_answers_from_memory_once_per_change_and_the_request_names_the_service` (namespace, label selector, bearer token) and `the_token_is_read_again_for_each_request`.

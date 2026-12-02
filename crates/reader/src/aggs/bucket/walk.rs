@@ -59,6 +59,7 @@ pub fn any_sub(value: &Value, f: &dyn Fn(&Value) -> bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::aggs::bucket::composite::{CompositeResult, CompositeSpec};
     use crate::aggs::bucket::keyword_terms::KeywordTermsResult;
     use crate::aggs::bucket::sub_values::BucketSubs;
     use crate::aggs::bucket::{
@@ -91,6 +92,18 @@ mod tests {
                 Value::Terms(Box::new(TermsResult {
                     subs: subs(inner.clone()),
                     ..TermsResult::default()
+                })),
+            ),
+            (
+                "composite",
+                Value::Composite(Box::new(CompositeResult {
+                    spec: CompositeSpec {
+                        sources: Vec::new(),
+                        size: 10,
+                        after: None,
+                    },
+                    buckets: Vec::new(),
+                    subs: subs(inner.clone()),
                 })),
             ),
             (

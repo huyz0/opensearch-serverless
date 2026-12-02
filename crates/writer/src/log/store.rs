@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use oss_blob::{BlobError, BlobStore, ByteRange, CreateOutcome, MAX_DELETE_KEYS, SliceSource};
-use oss_format::node_log_format::{PREFIX_BYTES, decode, header_end};
+use oss_format::node_log_format::{FENCE_MAGIC, PREFIX_BYTES, decode, header_end};
 use oss_format::{NodeLogEntry, NodeLogFence, NodeLogHeader, Slice, node_log_key};
 
 use super::LogError;
@@ -155,6 +155,45 @@ impl NodeLogStore {
             }
         }
         Ok(free)
+    }
+
+    /// The first slot from `from` up to `limit` that holds no blob of the
+    /// writer's (free, or a fence), or `limit` when every slot between
+    /// holds one. The writer never skips a slot and stops at the first
+    /// fence, so its blobs are a prefix of any range, whatever fences
+    /// successors put above them. Halves the range with a 4-byte ranged GET
+    /// a probe: about log2 of its length.
+    ///
+    /// # Errors
+    ///
+    /// [`LogError::Blob`] if a read fails.
+    pub(crate) fn writer_end_below(
+        &self,
+        epoch: u64,
+        from: u64,
+        limit: u64,
+    ) -> Result<u64, LogError> {
+        let (mut low, mut high) = (from, limit);
+        while low < high {
+            let mid = low.midpoint(high);
+            if self.holds_writer_blob(epoch, mid)? {
+                // ARITH: mid < high, so mid + 1 <= high.
+                low = mid.saturating_add(1);
+            } else {
+                high = mid;
+            }
+        }
+        Ok(low)
+    }
+
+    /// Whether a slot holds one of the writer's blobs: taken, and not
+    /// starting with the fence magic. One ranged GET of four bytes.
+    fn holds_writer_blob(&self, epoch: u64, ordinal: u64) -> Result<bool, LogError> {
+        let magic = FENCE_MAGIC.to_be_bytes();
+        match self.read_range(&self.key(epoch, ordinal)?, 0, len64(magic.len())) {
+            Err(LogError::Blob(BlobError::NotFound)) => Ok(false),
+            read => Ok(read? != magic),
+        }
     }
 
     fn taken(&self, epoch: u64, ordinal: u64) -> Result<bool, LogError> {

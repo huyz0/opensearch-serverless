@@ -385,3 +385,84 @@ fn a_settings_body_with_no_declared_length_is_bounded_as_it_is_read() {
         413
     );
 }
+
+// docs/specs/cluster-settings-registry AC-1
+#[test]
+fn a_value_a_registered_setting_refuses_is_400_and_writes_nothing() {
+    let r = rig();
+    for (body, words) in [
+        (
+            r#"{"persistent":{"serverless.sql.size_limit":"lots"}}"#,
+            "serverless.sql.size_limit",
+        ),
+        (
+            r#"{"persistent":{"serverless.sql.size_limit":0}}"#,
+            "serverless.sql.size_limit",
+        ),
+        (
+            r#"{"persistent":{"serverless.search.refresh_visibility":"nowhere"}}"#,
+            "serverless.search.refresh_visibility",
+        ),
+        (
+            r#"{"persistent":{"index.serverless.anything":"x"}}"#,
+            "unknown setting [index.serverless.anything]",
+        ),
+    ] {
+        let reply = call(&r, "PUT", "/_cluster/settings", Some(body));
+        assert_eq!(reply.status, 400, "{body}: {}", reply.text());
+        assert!(
+            reply.text().contains("illegal_argument_exception"),
+            "{}",
+            reply.text()
+        );
+        assert!(reply.text().contains(words), "{body}: {}", reply.text());
+    }
+    assert_eq!(
+        get(&r, "/_cluster/settings").text(),
+        r#"{"persistent":{},"transient":{}}"#
+    );
+}
+
+// docs/specs/cluster-settings-registry AC-2
+#[test]
+fn a_good_value_and_a_removal_of_a_registered_setting_pass_with_no_warning() {
+    let r = rig();
+    let set = call(
+        &r,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"serverless.sql.size_limit":500,"serverless.bucket":"auto"}}"#),
+    );
+    assert_eq!(set.status, 200, "{}", set.text());
+    assert_eq!(set.header("warning"), None);
+    let removed = call(
+        &r,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"serverless.sql.size_limit":null}}"#),
+    );
+    assert_eq!(removed.status, 200, "{}", removed.text());
+    assert_eq!(removed.header("warning"), None);
+}
+
+// docs/specs/cluster-settings-registry AC-3
+#[test]
+fn a_key_nothing_reads_is_stored_with_a_warning_naming_it() {
+    let r = rig();
+    let reply = call(
+        &r,
+        "PUT",
+        "/_cluster/settings?flat_settings=true",
+        Some(r#"{"persistent":{"serverless.typo":"1","plugins.alerting.enabled":false}}"#),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let warning = reply.header("warning").expect("a warning");
+    assert!(warning.contains("[serverless.typo]"), "{warning}");
+    assert!(warning.contains("[plugins.alerting.enabled]"), "{warning}");
+    assert!(warning.starts_with("299 - \""), "{warning}");
+    assert!(
+        reply.text().contains(r#""serverless.typo":"1""#),
+        "{}",
+        reply.text()
+    );
+}

@@ -365,3 +365,21 @@ pub(super) fn send_mail(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::base64;
+
+    #[test]
+    fn base64_pads_a_short_last_group_and_wraps_at_76_columns() {
+        assert_eq!(base64(b"", false), "");
+        assert_eq!(base64(b"a", false), "YQ==");
+        assert_eq!(base64(b"ab", false), "YWI=");
+        assert_eq!(base64(b"abc", false), "YWJj");
+        let long = base64(&[0u8; 60], true);
+        let lines: Vec<&str> = long.split("\r\n").collect();
+        assert_eq!(lines.first().map(|l| l.len()), Some(76));
+        assert_eq!(lines.concat(), "A".repeat(80));
+        assert!(!base64(&[0u8; 60], false).contains('\r'));
+    }
+}
