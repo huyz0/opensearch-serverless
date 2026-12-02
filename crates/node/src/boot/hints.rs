@@ -17,6 +17,7 @@ use crate::handlers::{Duplicate, Registry};
 use crate::meta_hint::{
     DigestHandler, Epoch, HINT_GAP, HintHandler, Hinter, Prober, RelaySlot, Seen, Slot, Topics,
 };
+use crate::search::SearchService;
 
 /// What the node's loops read to be hurried, and where components register.
 pub(super) struct Hints {
@@ -33,10 +34,12 @@ pub(super) struct Hints {
 }
 
 impl Hints {
-    /// Has the cluster settings thread read when a peer hints it, and has the
-    /// node tell peers the register generation it has applied.
-    pub(super) fn follow(&self, following: &Following) {
+    /// Has the cluster settings thread read when a peer hints it, the node
+    /// tell peers the register generation it has applied, and `search` read
+    /// its dynamic settings from the snapshot the thread keeps.
+    pub(super) fn follow(&self, following: &Following, search: &SearchService<oss_blob::Shared>) {
         self.settings.set(following.reread());
+        search.set_settings(following.live(), Default::default());
         self.topics.track(TOPIC_SETTINGS, following.generation());
     }
 }

@@ -367,10 +367,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     )?;
     let following = follow::start(assembled.tail_visibility(), Arc::clone(&store), config)?;
     if let Some(following) = &following {
-        hints.follow(following);
-        assembled
-            .search
-            .set_settings(following.live(), Default::default());
+        hints.follow(following, &assembled.search);
     }
     let handler: Arc<dyn oss_transport::server::Handler> = Arc::new(BulkHandler::new(
         Arc::clone(&assembled.role),
