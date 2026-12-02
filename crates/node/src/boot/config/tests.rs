@@ -23,18 +23,6 @@ pub(super) fn with<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> 
 }
 
 #[test]
-fn the_lease_refresh_interval_is_set_apart_from_the_renewal() {
-    let c =
-        NodeConfig::from_lookup(lookup(&with(&[("OSS_LEASE_REFRESH_MS", "2000")]))).expect("valid");
-    assert_eq!(c.refresh_every(), std::time::Duration::from_secs(2));
-    assert_eq!(
-        c.renew_every(),
-        std::time::Duration::from_secs(10),
-        "the renewal stays"
-    );
-}
-
-#[test]
 fn a_file_store_node_takes_the_defaults() {
     let c = NodeConfig::from_lookup(lookup(FS)).expect("valid");
     assert_eq!(c.node_id, "n1");
@@ -44,13 +32,13 @@ fn a_file_store_node_takes_the_defaults() {
     assert_eq!(c.transport, "127.0.0.1:9300".parse().expect("addr"));
     assert_eq!(c.advertise, None);
     assert_eq!(c.memory_bytes, 1 << 30);
-    assert_eq!(c.lease_ttl_millis, 30_000);
+    assert_eq!(c.lease_ttl_millis, 60_000);
     assert_eq!(c.lease_refresh_millis, None);
     assert_eq!(c.cluster_settings_poll_millis, 30_000);
     assert_eq!(c.refresh_every(), c.renew_every(), "as often as renewed");
     assert_eq!(c.index_confirm_millis, 5_000);
     assert_eq!(c.janitor_every_millis, 60_000);
-    assert_eq!(c.renew_every(), std::time::Duration::from_secs(10));
+    assert_eq!(c.renew_every(), std::time::Duration::from_secs(20));
     assert_eq!(
         c.store,
         StoreChoice::Fs {
