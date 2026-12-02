@@ -32,7 +32,7 @@ pub use error::DslError;
 pub use query::{Operator, Query};
 pub use sort::SortKey;
 pub use source::SearchSource;
-pub use tokens::{Recorder, Reserve};
+pub use tokens::{ParseHost, Recorder};
 pub use values::Value;
 
 #[cfg(test)]

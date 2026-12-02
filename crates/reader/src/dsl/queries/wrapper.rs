@@ -18,7 +18,7 @@ use oss_rest::json::{Limits, Tokenizer};
 
 use crate::dsl::error::DslError;
 use crate::dsl::query::{Query, parse_inner};
-use crate::dsl::tokens::{Kind, Parser, Recorder, Reserver};
+use crate::dsl::tokens::{Host, Kind, Parser, Recorder};
 use crate::failure::Failure;
 
 /// `WrapperQueryBuilder.fromXContent` then `doRewrite`: the parser is on the
@@ -39,7 +39,7 @@ pub fn parse(p: &mut Parser<'_>) -> Result<Query, DslError> {
     if kind != Some(Kind::String) {
         return Err(not_binary(p, kind));
     }
-    let Some(reserver) = p.reserver() else {
+    let Some(host) = p.host() else {
         return Err(DslError::unsupported("the [wrapper] query here"));
     };
     let text = p.text().as_bytes();
@@ -48,9 +48,9 @@ pub fn parse(p: &mut Parser<'_>) -> Result<Query, DslError> {
     let decoded = (text.len() / 4).saturating_mul(3);
     let recording = Recorder::nested(p.remaining(), p.depth());
     let charge = decoded.saturating_add(recording.bytes_after(decoded));
-    reserver.0.borrow_mut().reserve(charge)?;
+    host.reserve(charge)?;
     let parsed = held_query(p, text, recording);
-    reserver.0.borrow_mut().release(charge);
+    host.release(charge);
     let query = parsed?;
     p.next_token();
     Ok(query)
@@ -69,7 +69,7 @@ fn held_query(p: &Parser<'_>, text: &[u8], rec: Recorder) -> Result<Query, DslEr
             "query source text cannot be null or empty",
         ));
     }
-    parse_source(&source, rec, p.depth(), p.reserver())
+    parse_source(&source, rec, p.depth(), p.host())
 }
 
 /// Jackson's refusal to read a token other than a string as binary, with
@@ -92,12 +92,12 @@ fn not_binary(p: &Parser<'_>, kind: Option<Kind>) -> DslError {
 }
 
 /// `doRewrite`: the held source parsed as a query, recorded into `rec` at
-/// `depth` containers deep; a wrapper it holds is charged to `reserve`.
+/// `depth` containers deep, leaning on the outer parse's `host`.
 fn parse_source(
     source: &[u8],
     mut rec: Recorder,
     depth: usize,
-    reserve: Option<Reserver<'_>>,
+    host: Option<Host<'_>>,
 ) -> Result<Query, DslError> {
     // `XContentFactory.xContentType`: JSON is the source whose first
     // non-blank byte opens an object. SMILE, YAML and CBOR sources are
@@ -117,8 +117,12 @@ fn parse_source(
     });
     tokenizer.feed(source, &mut rec)?;
     tokenizer.finish(&mut rec)?;
-    let mut inner = match reserve {
-        Some(r) => rec.parser_reserving(r.0),
+    let mut inner = match host {
+        // Rebuilt so its fields take this recording's shorter lifetime.
+        Some(h) => rec.parser_hosted(Host {
+            host: h.host,
+            lookups: h.lookups,
+        }),
         None => rec.parser(),
     };
     parse_inner(&mut inner)
