@@ -66,6 +66,7 @@ src/dsl/match_parse.rs	port	server/src/main/java/org/opensearch/index/query/Matc
 src/dsl/queries/fuzzy_match_tests.rs	new		tests of the fuzziness of a match query
 src/dsl/query.rs	port	server/src/main/java/org/opensearch/index/query/AbstractQueryBuilder.java@3.10.0	parseInnerQueryBuilder, with MatchAllQueryBuilder, TermQueryBuilder, MatchQueryBuilder and RangeQueryBuilder fromXContent
 src/dsl/query_tests.rs	new		tests of query.rs, against messages recorded from OpenSearch
+src/dsl/query_depth_tests.rs	new		tests of the query depth limit against a 2 MiB thread stack
 src/dsl/registered.rs	port	server/src/main/java/org/opensearch/search/SearchModule.java@3.10.0	the registered query names, the suggestion candidates
 src/dsl/bool_query.rs	port	server/src/main/java/org/opensearch/index/query/BoolQueryBuilder.java@3.10.0	BoolQueryBuilder.PARSER and the parts of ObjectParser.parse it uses
 src/dsl/search_after.rs	port	server/src/main/java/org/opensearch/search/searchafter/SearchAfterBuilder.java@3.10.0	fromXContent, buildFieldDoc and convertValueFromSortType; SearchService.parseSource's from and sort checks
