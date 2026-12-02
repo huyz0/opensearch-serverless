@@ -113,3 +113,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0104](0104-the-write-log-window-is-100-ms-by-default.md) | The write-log window is 100 ms by default | Accepted |
 | [0105](0105-discovery-is-a-provider-with-s3-leases-and-kubernetes-built-in-and-a-plugin-point.md) | Discovery is a provider: S3 leases by default, Kubernetes built in, and a `membership` plugin point | Accepted |
 | [0106](0106-the-write-log-window-lengthens-to-hold-a-put-rate-budget.md) | The write-log window lengthens to hold a PUT-rate budget | Accepted |
+| [0107](0107-a-writer-hands-busy-shards-to-their-placement-owner.md) | A writer hands busy shards to their placement owner | Accepted |

@@ -11,6 +11,7 @@ use crate::ad_route::Timing;
 use crate::alerting_route::AlertingService;
 use crate::alerting_run::Scheduler;
 use crate::assemble::Assembled;
+use crate::job_loop::{Driver, Pool};
 
 /// How often the thread asks the scheduler for work. A tick with nothing due
 /// makes no request, so this bounds how late a slot starts and nothing else.
@@ -25,6 +26,7 @@ pub(super) fn run_monitors(
     assembled: &Assembled,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     hint: &Arc<crate::meta_hint::Epoch>,
+    pool: Option<&Arc<Pool>>,
 ) -> Option<Renewal> {
     let descriptors = oss_meta::DescriptorStore::new(
         Arc::clone(store),
@@ -57,12 +59,35 @@ pub(super) fn run_monitors(
     .with_backup_grace(i64::try_from(boot.plugins.alerting_backup_grace_millis).unwrap_or(10_000));
     let (members, clock, hint) = (Arc::clone(membership), Arc::clone(clock), Arc::clone(hint));
     let mut seen = 0;
-    Renewal::spawn_named("alerting-monitors", EVERY, move || {
-        let live: Vec<String> = members
+    let live_nodes = move || -> Vec<String> {
+        members
             .current()
             .iter()
             .map(|lease| lease.node_id.clone())
-            .collect();
+            .collect()
+    };
+    if let Some(pool) = pool {
+        // Due monitors run on the shared pool, a tenant at a time up to its cap.
+        let scheduler = Arc::new(scheduler);
+        let driver = Arc::new(Driver::new(Arc::clone(&scheduler), Arc::clone(pool)));
+        let stop = Arc::clone(&driver);
+        return Renewal::spawn_closing(
+            "alerting-monitors",
+            EVERY,
+            move || {
+                let live = live_nodes();
+                let refs: Vec<&str> = live.iter().map(String::as_str).collect();
+                if hint.moved(&mut seen) {
+                    scheduler.refresh_soon();
+                }
+                let _ = driver.pass(clock.now_millis(), &refs);
+            },
+            move || stop.close(),
+        )
+        .ok();
+    }
+    Renewal::spawn_named("alerting-monitors", EVERY, move || {
+        let live = live_nodes();
         let refs: Vec<&str> = live.iter().map(String::as_str).collect();
         // A failed tick is tried again at the next one.
         if hint.moved(&mut seen) {

@@ -20,6 +20,14 @@ pub struct Switches {
     pub scheduler_refresh_millis: u64,
     /// `OSS_ALERTING_BACKUP_GRACE_MS`: how long a monitor's second claimer waits, then reads before it writes; 0 swaps at once.
     pub alerting_backup_grace_millis: u64,
+    /// `serverless.jobs.enabled` (`OSS_JOBS`): alerting runs its due monitors on the shared job pool; false keeps its own serial loop.
+    pub jobs: bool,
+    /// `OSS_JOBS_WORKERS`: the worker threads of the job pool.
+    pub job_workers: u64,
+    /// `OSS_JOBS_PER_TENANT`: the most items of one tenant that run at once.
+    pub job_per_tenant: u64,
+    /// `OSS_JOBS_QUEUE`: the most due items waiting; a further one is skipped and counted.
+    pub job_queue: u64,
     /// `OSS_REGISTRY_ACTIVE_SHARDS`: registries keep a bitmap of the shards that hold a tenant.
     pub registry_active_shards: bool,
     /// `serverless.ml.enabled` (`OSS_ML`): the ML Commons registry routes.
@@ -51,6 +59,10 @@ pub(super) fn read(
         ad_bounds: ad::read(bounded)?,
         scheduler_refresh_millis: bounded("OSS_SCHEDULER_REFRESH_MS", "300000", 1_000, 3_600_000)?,
         alerting_backup_grace_millis: bounded("OSS_ALERTING_BACKUP_GRACE_MS", "10000", 0, 600_000)?,
+        jobs: flag("OSS_JOBS", "true")?,
+        job_workers: bounded("OSS_JOBS_WORKERS", "8", 1, 256)?,
+        job_per_tenant: bounded("OSS_JOBS_PER_TENANT", "2", 1, 64)?,
+        job_queue: bounded("OSS_JOBS_QUEUE", "64", 1, 100_000)?,
         registry_active_shards: flag("OSS_REGISTRY_ACTIVE_SHARDS", "true")?,
         ml: flag("OSS_ML", "true")?,
         async_search: flag("OSS_ASYNC_SEARCH", "true")?,

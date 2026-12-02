@@ -9,6 +9,7 @@ use oss_janitor::settings::{ORPHAN_SLICE_BUDGET, ORPHAN_SLICE_INTERVAL_MILLIS};
 
 use crate::tail_overlay::REFRESH_VISIBILITY;
 
+mod activation;
 pub(super) mod apply;
 pub(super) mod authoring;
 pub(super) mod commits;
@@ -107,6 +108,8 @@ pub struct NodeConfig {
     pub pinned_indexes: Vec<String>,
     /// `serverless.activation.hand_off.enabled`.
     pub hand_off: bool,
+    /// `serverless.placement.hand_back.enabled`.
+    pub hand_back: bool,
     /// `OSS_COMMIT_STAGING` with `OSS_COMMIT_CHECKPOINT_MS`: the checkpoint age when commits are staged, else none.
     pub commit_checkpoint_millis: Option<u64>,
     /// `OSS_NODE_PACKS` and its two sizes: how small segment blobs are packed, else none.
@@ -318,13 +321,9 @@ impl NodeConfig {
         let max_shards = bounded("OSS_MAX_SHARDS", "0", 0, 1_000_000)?;
         let evict_after_millis = bounded("OSS_EVICT_AFTER_MS", "60000", 0, 604_800_000)?;
         let evict_headroom_percent = bounded("OSS_EVICT_HEADROOM_PCT", "0", 0, 100)?;
-        let pinned_indexes = or("OSS_PINNED_INDEXES", "")
-            .split(',')
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let pinned_indexes = activation::pinned(&or("OSS_PINNED_INDEXES", ""));
         let hand_off = flag("OSS_HAND_OFF", "false")?;
+        let hand_back = flag("OSS_HAND_BACK", "false")?;
         let (commit_checkpoint_millis, commit_logged) = commits::read(&flag, &bounded)?;
         let knn = flag("OSS_KNN", "true")?;
         let pool_sizes = budget::read(&bounded)?;
@@ -445,6 +444,7 @@ impl NodeConfig {
             write_pipeline_depth: bounded("OSS_WRITE_PIPELINE_DEPTH", "8", 1, 64)?,
             pinned_indexes,
             hand_off,
+            hand_back,
             commit_checkpoint_millis,
             commit_logged,
             node_packs: packs::read(&flag, &bounded)?,

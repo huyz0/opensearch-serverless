@@ -12,6 +12,7 @@ use super::ism_loop::run_policies;
 use super::renew::Renewal;
 use crate::assemble::Assembled;
 use crate::assemble::Config;
+use crate::job_loop::Pool;
 use crate::meta_hint::Epoch;
 
 type Loop = Option<Renewal>;
@@ -24,9 +25,17 @@ pub(super) fn start(
     shared: (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     hint: &Arc<Epoch>,
 ) -> (Loop, Loop, Loop) {
+    // One pool for every kind that runs due work, so the tenant cap and the queue bound hold across them.
+    let pool = boot.plugins.jobs.then(|| {
+        Arc::new(Pool::new(
+            usize::try_from(boot.plugins.job_workers).unwrap_or(8),
+            usize::try_from(boot.plugins.job_per_tenant).unwrap_or(2),
+            usize::try_from(boot.plugins.job_queue).unwrap_or(64),
+        ))
+    });
     (
-        run_detectors(node, boot, assembled, shared, hint),
-        run_monitors(boot, assembled, shared, hint),
+        run_detectors(node, boot, assembled, shared, hint, pool.as_ref()),
+        run_monitors(boot, assembled, shared, hint, pool.as_ref()),
         run_policies(boot, node, assembled, shared, hint),
     )
 }

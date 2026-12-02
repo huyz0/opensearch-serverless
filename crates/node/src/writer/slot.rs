@@ -32,6 +32,9 @@ pub(super) struct ShardSlot {
     key: ShardKey,
     term: i64,
     released: bool,
+    /// Handed back to the node placement now names: every later write to
+    /// it goes there instead.
+    moved_to: Option<String>,
     /// Closed by hibernation: the engine's memory is freed and every write
     /// it took is in a published commit.
     asleep: bool,
@@ -87,6 +90,7 @@ impl ShardSlot {
             key,
             term,
             released: false,
+            moved_to: None,
             asleep: false,
             used_at: super::now_millis(),
             pipeline: Arc::default(),
@@ -108,6 +112,18 @@ impl ShardSlot {
     /// so every later write to it is refused.
     pub(super) fn release(&mut self) {
         self.released = true;
+    }
+
+    /// Marks the slot released because its head was given back for `node`
+    /// to take: a write that finds it so goes there.
+    pub(super) fn move_to(&mut self, node: String) {
+        self.released = true;
+        self.moved_to = Some(node);
+    }
+
+    /// The node the slot was handed back for, if it was.
+    pub(super) fn moved_to(&self) -> Option<&str> {
+        self.moved_to.as_deref()
     }
 
     /// Whether the slot was released.

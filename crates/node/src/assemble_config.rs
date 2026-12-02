@@ -156,6 +156,8 @@ pub struct Config {
     pub evict_after_millis: u64,
     /// Whether idle shards are handed to a member with room.
     pub hand_off: bool,
+    /// Whether busy shards go to the node placement names.
+    pub hand_back: bool,
     /// Checkpoint age of staged commits; none writes each register.
     pub commit_checkpoint_millis: Option<u64>,
     /// How small segment blobs are packed; none writes a blob each.
@@ -274,6 +276,7 @@ impl Config {
             max_shards: 0,
             evict_after_millis: 60_000,
             hand_off: false,
+            hand_back: false,
             commit_checkpoint_millis: None,
             commit_logged: crate::boot::Logged::Off,
             node_packs: None,

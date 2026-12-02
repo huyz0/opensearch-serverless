@@ -100,7 +100,19 @@ impl WriterRole {
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
         let outcomes = if self.held(&index.uuid, shard) {
-            self.group(index, shard, group)
+            let outcomes = self.group(index, shard, group);
+            // Handed back while this group waited: nothing of it was
+            // applied, so the node that takes the shard is sent all of it.
+            if let Some(Err(Failure::Moved(to))) = outcomes.first()
+                && outcomes.iter().all(|o| matches!(o, Err(Failure::Moved(_))))
+            {
+                // ALLOC: one id, on a group racing a hand-back.
+                let to = to.clone();
+                return self.forward(&to, index, shard, group);
+            }
+            outcomes
+        } else if let Some(to) = self.handed_to(index, shard) {
+            super::moved(group.len(), &to)
         } else if let Some(holder) = self.redirect(&index.uuid, shard) {
             return self.forward(&holder, index, shard, group);
         } else {
@@ -157,6 +169,18 @@ fn items_of(
                     .with_meta("index", Meta::Str(index.name.clone()))
                     .with_meta("shard", Meta::Str(shard.to_string()))
                     .with_meta("index_uuid", Meta::Str(index.uuid.clone())),
+            },
+            Err(Failure::Moved(node)) => ItemResult::Failed {
+                status: 503,
+                error: Exception::new(
+                    NOT_OWNER,
+                    // ALLOC: error path; one message.
+                    format!("[{}][{shard}] was handed back to node [{node}]", index.name),
+                )
+                // ALLOC: three short fields an item that failed.
+                .with_meta("index", Meta::Str(index.name.clone()))
+                .with_meta("shard", Meta::Str(shard.to_string()))
+                .with_meta("index_uuid", Meta::Str(index.uuid.clone())),
             },
             Err(Failure::Unavailable(reason)) => ItemResult::Failed {
                 status: 503,
