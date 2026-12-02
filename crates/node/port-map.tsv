@@ -686,3 +686,5 @@ src/job_loop/placement_tests.rs	new		the shard placement and its spread at 16, 6
 src/jobs_setting.rs	new		serverless.jobs.placement and serverless.jobs.claimers (job framework, slice 7)
 src/by_query/tasks_wait.rs	new		GET /_tasks/{id}?wait_for_completion: polled wait with a 64-waiter bound
 src/by_query/tasks_wait_tests.rs	new		the wait's tests
+src/search_termvectors.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestTermVectorsAction.java@3.10.0	_termvectors of one stored or artificial document on its routed shard, its parameters, body and TermVectorsResponse#toXContent answer
+src/security_authz_doc_reads.rs	new		the routes that read one document on its shard (_explain, _termvectors) and the transport actions stock's security plugin names for them; split from security_authz.rs to keep it small

@@ -10,6 +10,8 @@ use crate::security_authz_all_access::ALL_ACCESS;
 use crate::security_route::admin_refusal;
 use crate::security_state::SecurityState;
 
+#[path = "security_authz_doc_reads.rs"]
+mod doc_reads;
 #[path = "security_authz_knn.rs"]
 mod knn;
 #[path = "security_authz_maintenance.rs"]
@@ -116,11 +118,6 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         GET,
         "/_cat/count/{index}",
         Rule::Filtered("indices:data/read/search"),
-    ),
-    (
-        GET_POST,
-        "/{index}/_explain/{id}",
-        Rule::Filtered("indices:data/read/explain"),
     ),
     (
         GET_HEAD,

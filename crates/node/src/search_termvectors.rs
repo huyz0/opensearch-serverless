@@ -1,0 +1,335 @@
+//! `GET|POST /{index}/_termvectors[/{id}]`: a document's terms, positions
+//! and offsets, with the shard's field and term statistics.
+//!
+//! Follows `RestTermVectorsAction` and `TermVectorsResponse#toXContent`
+//! (server/src/main/java/org/opensearch/) at OpenSearch 3.10.0
+//! ([termvectors](../../../docs/specs/termvectors/SPEC.md)). No field here
+//! stores term vectors, so each is computed from `_source` as stock
+//! computes one for a field that stores none. The document's shard is found
+//! and opened as `_explain` finds and opens it: no request crosses the
+//! transport, and nothing is read beyond what opening the shard read.
+
+use std::io::Write;
+use std::sync::Arc;
+use std::time::Instant;
+
+use oss_blob::BlobStore;
+use oss_reader::dsl::SearchSource;
+use oss_reader::failure::{SearchError, ShardFailure};
+use oss_reader::termvectors_api::{Doc, FieldAnswer, Found, Want, shard_term_vectors};
+use oss_rest::{
+    JSON, Length, Method, Request, Response, RestError, RouteError, Router, write_json_str,
+};
+use serde_json::Value;
+
+use crate::search::scroll_request::read_body;
+use crate::search::{Answer, SearchService, send};
+
+/// The URL parameters the routes take.
+const PARAMS: &[&str] = &[
+    "fields",
+    "field_statistics",
+    "term_statistics",
+    "offsets",
+    "positions",
+    "payloads",
+    "routing",
+    "realtime",
+    "preference",
+];
+
+/// The most bytes of a request body, as `_mget`'s.
+const MAX_BODY: usize = 1 << 20;
+
+/// What the request asks for.
+struct Ask {
+    fields: Option<Vec<String>>,
+    want: Want,
+    positions: bool,
+    offsets: bool,
+    doc: Option<Vec<u8>>,
+    routing: Option<String>,
+}
+
+/// The routes, by GET and POST, with an id and without one (an artificial
+/// document in the body).
+pub(in crate::search) fn routes<S: BlobStore + 'static>(
+    router: Router,
+    service: &Arc<SearchService<S>>,
+) -> Result<Router, RouteError> {
+    let mut router = router;
+    for path in ["/{index}/_termvectors", "/{index}/_termvectors/{id}"] {
+        for method in [Method::Get, Method::Post] {
+            let service = Arc::clone(service);
+            router = router.route(
+                method,
+                path,
+                PARAMS,
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| match service
+                    .term_vectors(req, resp)
+                {
+                    Ok(()) => Ok(()),
+                    Err(Answer::Rest(e)) => Err(e),
+                    Err(Answer::Search(e)) => send(resp, &e),
+                },
+            )?;
+        }
+    }
+    Ok(router)
+}
+
+impl<S: BlobStore + 'static> SearchService<S> {
+    fn term_vectors(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), Answer> {
+        let started = Instant::now();
+        let ask = ask(req).map_err(Answer::Rest)?;
+        let index = req
+            .path_param("index")
+            .map(|i| i.into_owned())
+            .unwrap_or_default();
+        let id = req.path_param("id").map(|i| i.into_owned());
+        let doc = match (&id, &ask.doc) {
+            (_, Some(doc)) => Doc::Given(doc),
+            (Some(id), None) => Doc::Id(id),
+            (None, None) => {
+                return Err(Answer::Rest(RestError::illegal_argument(
+                    "a term vectors request names a document by id or gives one as [doc]",
+                )));
+            }
+        };
+        let targets = self.resolve_targets(req).map_err(Answer::Rest)?;
+        if !matches!(targets, crate::search::multi::Targets::One) {
+            return Err(Answer::Rest(RestError::illegal_argument(
+                "a term vectors request names one index, and this names several or none",
+            )));
+        }
+        let view = self.security_view(req)?;
+        if view
+            .as_ref()
+            .is_some_and(|v| !v.hidden.is_empty() || !v.masked.is_empty())
+        {
+            return Err(Answer::Rest(RestError::exception(
+                403,
+                oss_rest::Exception::new(
+                    "security_exception",
+                    "term vectors are not served where field-level security hides or masks a field",
+                ),
+            )));
+        }
+        // What document-level security lets the caller see: a document it
+        // hides is not found.
+        let mut visible = SearchSource::default();
+        crate::search::scope::narrow(&mut visible, view.as_ref())?;
+        let _admitted = self.slots.get().and_then(|slots| slots.admit(&index));
+        let routed_id = id.as_deref().unwrap_or("_artificial");
+        let (shard, held) = self.held_for(&index, routed_id, ask.routing.as_deref())?;
+        let (held, fresh) = self.fresh_held(held.0, held.1)?;
+        let open = fresh.as_deref().unwrap_or(&held.shard);
+        let found = shard_term_vectors(
+            open,
+            &index,
+            (doc, visible.query.as_ref()),
+            ask.fields.as_deref(),
+            ask.want,
+            held.pinned.as_deref(),
+        )
+        .map_err(|e| {
+            Answer::Search(Box::new(SearchError::on_shard(
+                e.status,
+                e.failure,
+                ShardFailure {
+                    // ALLOC: error path; the index name.
+                    index: index.clone(),
+                    shard,
+                    // ALLOC: error path; the node id.
+                    node: self.node_id.clone(),
+                },
+            )))
+        })?;
+        let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        write_answer(resp, (&index, id.as_deref()), found.as_ref(), (&ask, took))
+            .map_err(Answer::Rest)
+    }
+}
+
+/// A boolean parameter: `default` when absent, and anything but `false`,
+/// `0`, `off` and `no` true, so a bare `?v` is true.
+fn flag(req: &Request<'_>, name: &str, default: bool) -> bool {
+    req.param(name)
+        .map_or(default, |v| !matches!(&*v, "false" | "0" | "off" | "no"))
+}
+
+/// The request's parameters, then its body's keys over them.
+fn ask(req: &mut Request<'_>) -> Result<Ask, RestError> {
+    let mut ask = Ask {
+        fields: req.param("fields").map(|f| {
+            f.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                // ALLOC: the names in one parameter, bounded by its length.
+                .collect()
+        }),
+        want: Want {
+            field_statistics: flag(req, "field_statistics", true),
+            term_statistics: flag(req, "term_statistics", false),
+        },
+        positions: flag(req, "positions", true),
+        offsets: flag(req, "offsets", true),
+        doc: None,
+        routing: req.param("routing").map(|r| r.into_owned()),
+    };
+    let body = read_body(req, MAX_BODY, "a term vectors body is at most 1 MiB")?;
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(ask);
+    }
+    let Value::Object(keys) = serde_json::from_slice::<Value>(&body)
+        .map_err(|e| RestError::illegal_argument(format!("the body is not JSON: {e}")))?
+    else {
+        return Err(RestError::illegal_argument("the body is not a JSON object"));
+    };
+    let boolean = |key: &str, v: &Value| {
+        v.as_bool()
+            .ok_or_else(|| RestError::illegal_argument(format!("[{key}] takes true or false")))
+    };
+    for (key, value) in keys {
+        match key.as_str() {
+            "doc" => {
+                if !value.is_object() {
+                    return Err(RestError::illegal_argument("[doc] is a JSON object"));
+                }
+                // ALLOC: the artificial document, bounded by the body.
+                ask.doc = Some(value.to_string().into_bytes());
+            }
+            "fields" => {
+                let names = value
+                    .as_array()
+                    .ok_or_else(|| RestError::illegal_argument("[fields] is a list of names"))?;
+                ask.fields = Some(
+                    names
+                        .iter()
+                        .map(|n| n.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(|| {
+                            RestError::illegal_argument("[fields] is a list of names")
+                        })?,
+                );
+            }
+            "field_statistics" => ask.want.field_statistics = boolean(&key, &value)?,
+            "term_statistics" => ask.want.term_statistics = boolean(&key, &value)?,
+            "positions" => ask.positions = boolean(&key, &value)?,
+            "offsets" => ask.offsets = boolean(&key, &value)?,
+            "payloads" => {
+                boolean(&key, &value)?;
+            }
+            "routing" => {
+                ask.routing = Some(
+                    value
+                        .as_str()
+                        .ok_or_else(|| RestError::illegal_argument("[routing] is a string"))?
+                        .to_owned(),
+                );
+            }
+            "filter" | "per_field_analyzer" => {
+                return Err(RestError::illegal_argument(format!(
+                    "[{key}] is not supported by this node yet"
+                )));
+            }
+            other => {
+                return Err(RestError::illegal_argument(format!(
+                    "unknown parameter [{other}] in a term vectors request"
+                )));
+            }
+        }
+    }
+    Ok(ask)
+}
+
+/// Writes the answer as `TermVectorsResponse#toXContent` does.
+fn write_answer(
+    resp: &mut Response<'_>,
+    (index, id): (&str, Option<&str>),
+    found: Option<&Found>,
+    (ask, took): (&Ask, u64),
+) -> Result<(), RestError> {
+    let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
+    out.write_all(b"{\"_index\":")?;
+    write_json_str(&mut out, index)?;
+    if let Some(id) = id {
+        out.write_all(b",\"_id\":")?;
+        write_json_str(&mut out, id)?;
+    }
+    write!(
+        out,
+        ",\"_version\":{},\"found\":{},\"took\":{took}",
+        found.map_or(0, |f| f.version),
+        found.is_some()
+    )?;
+    if let Some(Found { fields, .. }) = found {
+        out.write_all(b",\"term_vectors\":{")?;
+        for (i, field) in fields.iter().enumerate() {
+            if i > 0 {
+                out.write_all(b",")?;
+            }
+            write_field(&mut out, field, ask)?;
+        }
+        out.write_all(b"}")?;
+    }
+    out.write_all(b"}")?;
+    out.flush()?;
+    out.finish()
+}
+
+fn write_field(out: &mut dyn Write, field: &FieldAnswer, ask: &Ask) -> std::io::Result<()> {
+    write_json_str(&mut *out, &field.vector.field)?;
+    out.write_all(b":{")?;
+    if let Some(stats) = &field.field {
+        write!(
+            out,
+            "\"field_statistics\":{{\"sum_doc_freq\":{},\"doc_count\":{},\"sum_ttf\":{}}},",
+            stats.sum_doc_freq, stats.doc_count, stats.sum_total_term_freq
+        )?;
+    }
+    out.write_all(b"\"terms\":{")?;
+    for (i, term) in field.vector.terms.iter().enumerate() {
+        if i > 0 {
+            out.write_all(b",")?;
+        }
+        write_json_str(&mut *out, &String::from_utf8_lossy(&term.term))?;
+        out.write_all(b":{")?;
+        if let Some(Some(stats)) = field.terms.get(i) {
+            write!(
+                out,
+                "\"doc_freq\":{},\"ttf\":{},",
+                stats.doc_freq, stats.total_term_freq
+            )?;
+        }
+        write!(out, "\"term_freq\":{}", term.freq)?;
+        let positions = ask.positions && !term.positions.is_empty();
+        let offsets = ask.offsets && !term.offsets.is_empty();
+        if positions || offsets {
+            out.write_all(b",\"tokens\":[")?;
+            let count = term.positions.len().max(term.offsets.len());
+            for t in 0..count {
+                if t > 0 {
+                    out.write_all(b",")?;
+                }
+                out.write_all(b"{")?;
+                let mut first = true;
+                if positions && let Some(p) = term.positions.get(t) {
+                    write!(out, "\"position\":{p}")?;
+                    first = false;
+                }
+                if offsets && let Some((start, end)) = term.offsets.get(t) {
+                    if !first {
+                        out.write_all(b",")?;
+                    }
+                    write!(out, "\"start_offset\":{start},\"end_offset\":{end}")?;
+                }
+                out.write_all(b"}")?;
+            }
+            out.write_all(b"]")?;
+        }
+        out.write_all(b"}")?;
+    }
+    out.write_all(b"}}")
+}

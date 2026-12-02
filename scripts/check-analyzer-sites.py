@@ -32,6 +32,10 @@ SITES = {
     "crates/reader/src/dsl/queries/query_string_build.rs",
     "crates/reader/src/fetch/highlight.rs",
     "crates/reader/src/pinned.rs",
+    # Builds only the document-level security filter of the lookup, its
+    # pinned fields read through the shard's modules; a field whose analyzer
+    # is pinned is refused before its vectors are computed.
+    "crates/reader/src/termvectors_api.rs",
 }
 ROOTS = ("crates/node/src/", "crates/reader/src/")
 

@@ -35,6 +35,9 @@ pub(super) struct Builder {
     pub(super) doc_values: Vec<StoredField>,
     points: Vec<StoredField>,
     vectors: Vec<DocumentVector>,
+    /// Whether a field that indexes positions is inverted with offsets too,
+    /// for term vectors computed from a source.
+    pub(super) offsets: bool,
 }
 
 impl Builder {
@@ -143,8 +146,15 @@ impl Builder {
         let i = *self.inverted_at.entry(number).or_insert(len);
         if i == len {
             // ALLOC: as above.
+            // Term vectors computed from a source record positions and offsets
+            // of every field, as stock's in-memory index of the document does.
+            let options = if self.offsets {
+                IndexOptions::DocsAndFreqsAndPositionsAndOffsets
+            } else {
+                spec.index_options
+            };
             self.inverted
-                .push(Inverted::new(number, spec.index_options, spec.norms));
+                .push(Inverted::new(number, options, spec.norms));
         }
         &mut self.inverted[i]
     }

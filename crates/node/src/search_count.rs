@@ -82,6 +82,7 @@ pub(super) fn routes<S: BlobStore + 'static>(
     };
     // `_explain` reads one document as a count reads its index.
     let router = super::explain::routes(router, Arc::clone(&service))?;
+    let router = super::explain::termvectors::routes(router, &service)?;
     let get = Arc::clone(&service);
     router
         .route(

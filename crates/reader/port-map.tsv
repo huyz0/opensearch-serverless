@@ -455,3 +455,4 @@ src/shard_files/ahead.rs	new		the descriptor and commit register a search plan r
 src/shard_files/tests.rs	new		tests of the commit register limit, an empty commit and pinned mappings
 src/prune_judge.rs	new		whether a commit digest rules a query out, judged on the query as the shard lowers it
 src/prune_judge_tests.rs	new		tests of prune_judge.rs
+src/termvectors_api.rs	port	server/src/main/java/org/opensearch/index/termvectors/TermVectorsService.java@3.10.0	the document found by its _id term, its vectors generated from _source, and the shard field and term statistics

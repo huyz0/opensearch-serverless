@@ -112,6 +112,31 @@ impl StoredFieldVisitor for Stored<'_> {
 }
 
 /// `,"_ignored":[...]`: the fields a document could not index.
+/// The stored `_source` of document `doc` (numbered across the shard) of
+/// `shard`; none when it stores none.
+pub(crate) fn stored_source<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    doc: i32,
+) -> io::Result<Option<Vec<u8>>> {
+    let readers = shard.reader.segment_readers();
+    let segment = readers
+        .iter()
+        .rev()
+        .find(|r| r.doc_base <= doc)
+        .ok_or_else(|| io::Error::other("a hit outside every segment"))?;
+    // The one source is bounded by the body it was indexed under.
+    let mut grant = |_: usize| Ok(());
+    let mut stored = Stored::new(&mut grant);
+    stored.source_field = segment
+        .field_infos()
+        .field_by_name("_source")
+        .map(|f| f.number);
+    segment
+        .visit_source_document(doc.saturating_sub(segment.doc_base), &mut stored)
+        .map_err(io::Error::other)?;
+    Ok((!stored.source.is_empty()).then_some(stored.source))
+}
+
 fn write_ignored(out: &mut dyn Write, ignored: &[String]) -> io::Result<()> {
     if ignored.is_empty() {
         return Ok(());
