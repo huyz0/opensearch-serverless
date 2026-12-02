@@ -133,3 +133,26 @@ pub(crate) fn matches(query: &Value, id: &str, depth: usize) -> Result<bool, Str
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// `match_all` under `levels` nested `bool` clauses.
+    fn nested(levels: usize) -> Value {
+        (0..levels).fold(
+            json!({"match_all": {}}),
+            |q, _| json!({"bool": {"must": [q]}}),
+        )
+    }
+
+    #[test]
+    fn a_query_nested_to_the_depth_limit_is_served_and_one_more_is_refused() {
+        assert_eq!(matches(&nested(MAX_DEPTH), "d", 0), Ok(true));
+        assert_eq!(
+            matches(&nested(MAX_DEPTH + 1), "d", 0),
+            Err("the query is nested too deeply".to_owned())
+        );
+    }
+}
