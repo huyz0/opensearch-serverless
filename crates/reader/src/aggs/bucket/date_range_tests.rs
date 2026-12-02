@@ -78,8 +78,6 @@ fn bad_bodies_and_unserved_options_fail_by_name() {
         r#"{"field":"n","format":"dd/MM/yyyy","ranges":[{"to":"2002-01-01"}]}"#,
         r#"{"field":"n","format":"nope","ranges":[{"to":1}]}"#,
         r#"{"field":"n","time_zone":"+01:00","ranges":[{"to":1}]}"#,
-        r#"{"field":"n","ranges":[{"to":"now-1d"}]}"#,
-        r#"{"field":"n","ranges":[{"to":"2020-01-01||+1d"}]}"#,
     ] {
         let got = parsed(body).expect_err("refused");
         assert!(
@@ -114,7 +112,7 @@ fn a_format_prints_the_bounds_and_the_keys() {
     );
 }
 
-fn shard(name: &str) -> OpenShard<Emulator> {
+pub(super) fn shard(name: &str) -> OpenShard<Emulator> {
     let config = BudgetConfig::new(4 << 20)
         .with_pool(Pool::Transport, 4 << 20)
         .expect("fits");
