@@ -57,6 +57,24 @@ fn number(settings: &[(String, Json)], key: &str) -> Option<u32> {
     }
 }
 
+/// `index.serverless.split.max_unit_bytes`, flat or nested, when set and
+/// within the setting's bounds.
+fn split_max_bytes(settings: &[(String, Json)]) -> Option<u64> {
+    let setting = &crate::writer::INDEX_SPLIT_MAX_UNIT_BYTES;
+    let value = settings
+        .iter()
+        .find(|(k, _)| k == setting.key())
+        .map(|(_, v)| v)
+        .or_else(|| nested(settings, setting.key()))?;
+    match value {
+        Json::Num(text) | Json::Str(text) => setting
+            .parse(text.trim())
+            .ok()
+            .and_then(|v| u64::try_from(v).ok()),
+        _ => None,
+    }
+}
+
 /// Whether the boolean setting `key` is `true`, as a bool or as text, flat or nested.
 fn is_on(settings: &[(String, Json)], key: &str) -> bool {
     let value = settings
@@ -127,6 +145,10 @@ impl Routes for DescriptorRoutes {
         Some(info)
     }
 
+    fn cached(&self, name: &str) -> Option<IndexInfo> {
+        self.cache.as_deref()?.peek(name)
+    }
+
     fn owner(&self, _: &IndexInfo, _: u32) -> Owner {
         Owner::Local
     }
@@ -183,6 +205,7 @@ impl DescriptorRoutes {
             routing_shards: number(&settings, "index.number_of_routing_shards").unwrap_or(shards),
             routing_required,
             write_block: write_block(&settings),
+            split_max_bytes: split_max_bytes(&settings),
             default_pipeline: text(&settings, "index.default_pipeline"),
             final_pipeline: text(&settings, "index.final_pipeline"),
         })

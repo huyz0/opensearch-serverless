@@ -50,6 +50,7 @@ fn an_index_created_without_settings_has_the_routing_defaults() {
             routing_shards: 3,
             routing_required: false,
             write_block: Default::default(),
+            split_max_bytes: None,
             default_pipeline: None,
             final_pipeline: None,
         }

@@ -49,6 +49,7 @@ fn info(name: &str, shards: u32, routing_required: bool) -> IndexInfo {
         routing_shards: shards,
         routing_required,
         write_block: Default::default(),
+        split_max_bytes: None,
         default_pipeline: None,
         final_pipeline: None,
     }

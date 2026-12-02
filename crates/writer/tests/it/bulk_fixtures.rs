@@ -72,6 +72,7 @@ impl Local {
             routing_shards: get("number_of_routing_shards", shards),
             routing_required: mapping.routing_required(),
             write_block: Default::default(),
+            split_max_bytes: None,
             default_pipeline: None,
             final_pipeline: None,
         };

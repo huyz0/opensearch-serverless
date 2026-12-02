@@ -89,6 +89,7 @@ impl WriterRole {
         let done = self.publish_shard(publishing, &key, &index.name, &slot, false)?;
         if let Some((done, max_seq_no)) = done {
             self.staged(&index.uuid, shard, &done.manifest);
+            self.offer_split(&index.name, &index.uuid, shard, &done.manifest);
             // A register write holds the records, so the tail lets them go
             // and a later refresh is not made to publish for them again.
             if !done.staged
@@ -251,6 +252,7 @@ impl WriterRole {
             match self.publish_shard(publishing, &key, &index, &slot, false) {
                 Ok(Some((done, max_seq_no))) => {
                     self.staged(&key.0, key.1, &done.manifest);
+                    self.offer_split(&index, &key.0, key.1, &done.manifest);
                     if let Some(t) = self.tail.get() {
                         t.published(&key.0, key.1, max_seq_no);
                     }

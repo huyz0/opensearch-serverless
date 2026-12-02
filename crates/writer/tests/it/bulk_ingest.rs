@@ -28,6 +28,7 @@ impl Target for Records {
             routing_shards: 1,
             routing_required: false,
             write_block: Default::default(),
+            split_max_bytes: None,
             default_pipeline: None,
             final_pipeline: None,
         })

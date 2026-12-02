@@ -1,202 +1,16 @@
-//! docs/specs/unit-split-mover AC-3 to AC-5 and AC-7: a node splits a unit
-//! of an adaptive index it writes, through REST, while writes go on, on
-//! real nodes over the emulated S3 front end.
+//! docs/specs/unit-split-mover AC-3 to AC-5 and AC-7, and
+//! docs/specs/unit-split-trigger AC-4: splits asked for through REST.
 
-#![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
-// ARITH: ids and request counts here are small test numbers; an overflow
-// panics the test in a debug build, which fails it.
-#![allow(clippy::arithmetic_side_effects)]
-
-mod suite_rig;
-
-use std::collections::BTreeMap;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 use oss_blob::S3Op;
-use oss_cluster::routing::{UnitLayout, routing_hash};
 use oss_testkit::budget;
-use suite_rig::{Cluster, wait_for};
 
-fn create(cluster: &Cluster, slot: usize, index: &str) {
-    let made = cluster.call(
-        slot,
-        "PUT",
-        &format!("/{index}"),
-        Some(r#"{"settings":{"index.serverless.shard_mode":"adaptive"}}"#),
-    );
-    assert_eq!(made.status, 200, "{}", made.text());
-}
-
-/// Allows unit splits in the cluster register.
-fn allow_splits(cluster: &Cluster, slot: usize) {
-    let put = cluster.call(
-        slot,
-        "PUT",
-        "/_cluster/settings",
-        Some(r#"{"persistent":{"serverless.split.enabled":"true"}}"#),
-    );
-    assert_eq!(put.status, 200, "{}", put.text());
-}
-
-/// The routing a test document `w{n}` is written with: its id, or `r{n}`
-/// for every third.
-fn routing_of(n: u32) -> String {
-    if n.is_multiple_of(3) {
-        format!("r{n}")
-    } else {
-        format!("w{n}")
-    }
-}
-
-/// Writes `w{n}` for each `n` of `ids` in one bulk through `slot`; true
-/// when every item was acknowledged.
-fn bulk(cluster: &Cluster, slot: usize, index: &str, ids: std::ops::Range<u32>) -> bool {
-    let mut body = String::new();
-    for n in ids {
-        let routing = if n.is_multiple_of(3) {
-            format!(",\"routing\":\"r{n}\"")
-        } else {
-            String::new()
-        };
-        body.push_str(&format!(
-            "{{\"index\":{{\"_index\":\"{index}\",\"_id\":\"w{n}\"{routing}}}}}\n{{\"n\":{n}}}\n"
-        ));
-    }
-    let r = cluster.call(slot, "POST", "/_bulk", Some(&body));
-    r.status == 200 && r.text().contains("\"errors\":false")
-}
-
-/// The unit of each hit of a search of `index`, by id.
-fn hits(cluster: &Cluster, slot: usize, index: &str) -> Vec<(String, u32)> {
-    let r = cluster.call(
-        slot,
-        "POST",
-        &format!("/{index}/_search"),
-        Some(r#"{"size":10000,"explain":true,"query":{"match_all":{}}}"#),
-    );
-    let text = r.text();
-    assert_eq!(r.status, 200, "{text}");
-    let mut out = Vec::new();
-    for part in text.split(r#""_shard":"["#).skip(1) {
-        let shard: u32 = part
-            .split('[')
-            .nth(1)
-            .and_then(|s| s.split(']').next())
-            .and_then(|s| s.parse().ok())
-            .expect("a shard number");
-        let id = part
-            .split(r#""_id":""#)
-            .nth(1)
-            .and_then(|s| s.split('"').next())
-            .expect("an id")
-            .to_owned();
-        out.push((id, shard));
-    }
-    out
-}
-
-fn shared_store(cluster: &Cluster) -> std::sync::Arc<dyn oss_blob::BlobStore> {
-    let (endpoint, bucket, region, access, secret) = cluster.store();
-    std::sync::Arc::new(
-        oss_blob::S3Store::new(oss_blob::S3Config::new(
-            &endpoint,
-            bucket,
-            region,
-            oss_blob::Credentials::new(access, secret),
-        ))
-        .expect("a store"),
-    )
-}
-
-fn layout_of(store: &std::sync::Arc<dyn oss_blob::BlobStore>, name: &str) -> UnitLayout {
-    let descriptors = oss_meta::DescriptorStore::new(
-        std::sync::Arc::clone(store),
-        "",
-        oss_meta::DeleteMode::Tombstone,
-    )
-    .expect("descriptors");
-    let mut buf = vec![0u8; 1 << 20];
-    let record = descriptors
-        .get(name, &mut buf)
-        .expect("reads")
-        .expect("an index");
-    UnitLayout::parse(record.unit_layout.expect("a layout")).expect("layout")
-}
-
-/// The ids acknowledged by writers running until `stop`, `batch` at a time
-/// from `first`, through `slot`.
-struct Writes {
-    acked: Mutex<Vec<u32>>,
-    refused: Mutex<Vec<u32>>,
-    stop: AtomicBool,
-}
-
-impl Writes {
-    fn new() -> Self {
-        Self {
-            acked: Mutex::new(Vec::new()),
-            refused: Mutex::new(Vec::new()),
-            stop: AtomicBool::new(false),
-        }
-    }
-
-    fn run(&self, cluster: &Cluster, slot: usize, index: &str, first: u32) {
-        let mut at = first;
-        while !self.stop.load(Ordering::Relaxed) {
-            if bulk(cluster, slot, index, at..at + 10) {
-                self.acked.lock().expect("acked").extend(at..at + 10);
-            } else {
-                self.refused.lock().expect("refused").push(at);
-            }
-            at += 10;
-        }
-    }
-
-    fn acked(&self) -> Vec<u32> {
-        self.acked.lock().expect("acked").clone()
-    }
-}
-
-/// Every acknowledged id is found once, in the live unit its routing
-/// names, and nothing is found twice.
-fn assert_all_once(
-    cluster: &Cluster,
-    slot: usize,
-    index: &str,
-    layout: &UnitLayout,
-    acked: &[u32],
-) {
-    let found = hits(cluster, slot, index);
-    let mut by_id: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-    for (id, unit) in &found {
-        by_id.entry(id.clone()).or_default().push(*unit);
-    }
-    for (id, units) in &by_id {
-        assert_eq!(units.len(), 1, "{id} found in {units:?}");
-        let n: u32 = id[1..].parse().expect("a test id");
-        let hash = routing_hash(&routing_of(n));
-        let unit = layout
-            .units()
-            .iter()
-            .find(|u| u.covers(hash))
-            .expect("a live unit covers it");
-        assert_eq!(units[0], unit.id, "{id} in the unit its routing names");
-    }
-    for n in acked {
-        assert!(
-            by_id.contains_key(&format!("w{n}")),
-            "acknowledged w{n} is lost"
-        );
-    }
-}
-
-fn gets(cluster: &Cluster) -> u64 {
-    [S3Op::Get, S3Op::GetRange, S3Op::Head]
-        .into_iter()
-        .map(|op| cluster.sent(op))
-        .sum()
-}
+use super::suite_rig::{self, Cluster, wait_for};
+use super::{
+    Writes, allow_splits, assert_all_once, bulk, create, gets, layout_of, put_settings,
+    shared_store,
+};
 
 #[test]
 fn a_split_under_writes_keeps_every_acknowledged_document_once_in_the_half_its_routing_names() {
@@ -439,4 +253,46 @@ fn a_quiet_split_costs_its_budget() {
     budget::check("split.unit.gets", spent.0, &detail);
     budget::check("split.unit.puts", spent.1, &detail);
     budget::check("split.unit.lists", spent.2, &detail);
+}
+
+#[test]
+fn a_split_holding_writes_past_its_deadline_gives_way_and_loses_no_write() {
+    let mut cluster = Cluster::new(3_000, 4, false).expect("emulated");
+    // The deadline comes from the node's poll of the cluster register.
+    cluster.set("OSS_CLUSTER_SETTINGS_POLL_MS", "100");
+    cluster.add("n1");
+    wait_for("the node sees itself", 30, || cluster.nodes_seen(0) == 1);
+    create(&cluster, 0, "sp");
+    // A deadline no hold meets: the head read alone takes longer.
+    put_settings(
+        &cluster,
+        0,
+        r#"{"serverless.split.enabled":"true","serverless.split.hold_millis":"1"}"#,
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(bulk(&cluster, 0, "sp", 0..200), "the first writes");
+    let writes = Writes::new();
+    let answer = std::thread::scope(|s| {
+        s.spawn(|| writes.run(&cluster, 0, "sp", 1_000));
+        wait_for("writes run", 30, || writes.acked().len() >= 30);
+        let answer = cluster.call(0, "POST", "/_serverless/split/sp/0", None);
+        let at = writes.acked().len();
+        wait_for("writes after the split", 30, || {
+            writes.acked().len() >= at + 30
+        });
+        writes.stop.store(true, Ordering::Relaxed);
+        answer
+    });
+    let text = answer.text();
+    assert_eq!(answer.status, 409, "{text}");
+    assert!(text.contains("held its writes past 1 ms"), "{text}");
+    let layout = layout_of(&shared_store(&cluster), "sp");
+    assert_eq!(layout.units().len(), 1, "unit 0 is live: {layout:?}");
+    assert!(layout.units().iter().any(|u| u.id == 0));
+    assert!(layout.pending().is_none(), "the pending split was dropped");
+    let mut acked: Vec<u32> = (0..200).collect();
+    acked.extend(writes.acked());
+    let refreshed = cluster.call(0, "POST", "/sp/_refresh", None);
+    assert_eq!(refreshed.status, 200, "{}", refreshed.text());
+    assert_all_once(&cluster, 0, "sp", &layout, &acked);
 }

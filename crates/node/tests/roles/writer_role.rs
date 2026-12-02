@@ -108,6 +108,7 @@ pub(super) fn info(name: &str, shards: u32) -> IndexInfo {
         routing_shards: shards,
         routing_required: false,
         write_block: Default::default(),
+        split_max_bytes: None,
         default_pipeline: None,
         final_pipeline: None,
     }
@@ -485,8 +486,7 @@ fn a_failed_log_append_lowers_the_limit_and_a_landed_one_does_not() {
     assert_eq!(written(&items), 1);
     assert_eq!(limiter.stats().limit, 100, "a fast append never cuts");
 
-    // The first write of a shard records its epoch, which is where the
-    // refusal is raised.
+    // The first write of a shard records its epoch, which is where the refusal is raised.
     let (r, limiter) = limited(100);
     open(&r, "logs", 1);
     r.admission
