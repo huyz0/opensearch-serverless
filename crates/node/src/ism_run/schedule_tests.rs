@@ -313,3 +313,28 @@ fn a_refused_history_write_never_fails_the_step() {
         "Successfully initialized policy: p"
     );
 }
+
+/// docs/specs/job-framework AC-2, AC-9: a listed slot is listed once while it
+/// waits, listing claims nothing, and a released one is listed again.
+#[test]
+fn a_listed_index_is_not_listed_again_and_claims_only_when_it_runs() {
+    let s = store();
+    attach(&s, "logs", 1_000);
+    let n = node(&s, "a");
+    let (_, first) = n.collect(1_000, &["a"]).unwrap();
+    assert_eq!(first.len(), 1);
+    let before = requests(&s);
+    let (_, again) = n.collect(1_001, &["a"]).unwrap();
+    assert!(again.is_empty(), "a waiting slot is not listed twice");
+    assert_eq!(requests(&s), before, "listing makes no request");
+    n.release(&first[0]);
+    let (_, relisted) = n.collect(1_002, &["a"]).unwrap();
+    assert_eq!(relisted.len(), 1);
+    let mut report = super::schedule::TickReport::default();
+    n.execute(&relisted[0], 1_002, &mut report);
+    assert_eq!(report.evaluated, ["logs"]);
+    assert_eq!(
+        record(&s, "logs")["info"]["message"],
+        "Successfully initialized policy: p"
+    );
+}
