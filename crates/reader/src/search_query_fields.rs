@@ -93,6 +93,14 @@ pub(crate) fn scored_fields(query: &BooleanQuery) -> Vec<String> {
                     }
                     // The child query's fields score the parents.
                     ExtendedQuery::ToParentBlockJoin(q) => walk(&q.child, out),
+                    // A span query scores with its field's norms (a masked
+                    // one's, for `span_field_masking`).
+                    ExtendedQuery::Span(n) => {
+                        if let Some(field) = n.field().filter(|f| !out.iter().any(|o| o == f)) {
+                            // ALLOC: one name a scored field, at most the query's terms.
+                            out.push(field.to_owned());
+                        }
+                    }
                     // Its length is the weighted sum of every field's norm.
                     ExtendedQuery::CombinedField(q) => {
                         for (field, _) in &q.fields {
