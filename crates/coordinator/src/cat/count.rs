@@ -22,6 +22,17 @@ const ALIASES: &[(&str, &str)] = &[
     ("docsCount", "count"),
 ];
 
+/// Refuses `h` and `s` naming no column, before the count is run.
+///
+/// # Errors
+///
+/// The words of the refusal of an unknown sort key.
+pub fn check((columns, sort): (Option<&str>, Option<&str>)) -> Result<(), String> {
+    Table::new(COLUMNS)
+        .with_aliases(ALIASES)
+        .shape(columns, sort)
+}
+
 /// The one-row `_cat/count` answer: `count` documents, counted at
 /// `now_secs`. `shape` is the request's `h` and `s`.
 ///

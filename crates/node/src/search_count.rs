@@ -38,27 +38,21 @@ const COUNT_PARAMS: &[&str] = &[
     "expand_wildcards",
 ];
 
-/// What `_cat/count` takes: `_count`'s parameters, the table's options,
-/// and the hints the shell reads and ignores.
+/// What `_cat/count` takes, as stock's cat `RestCountAction` does: the `q`
+/// family, the table's options, and the hints the shell reads and ignores.
 #[cfg(feature = "coordinator")]
 const CAT_COUNT_PARAMS: &[&str] = &[
-    "min_score",
     "q",
     "df",
     "default_operator",
     "analyzer",
     "analyze_wildcard",
     "lenient",
-    "routing",
-    "preference",
-    "ignore_unavailable",
-    "allow_no_indices",
-    "ignore_throttled",
-    "expand_wildcards",
     "format",
     "v",
     "h",
     "s",
+    "help",
     "local",
     "master_timeout",
     "cluster_manager_timeout",
@@ -174,9 +168,15 @@ impl<S: BlobStore + 'static> SearchService<S> {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let format = req.param("format");
-        let verbose = matches!(req.param("v").as_deref(), Some("" | "true"));
+        // `v` reads as the other cat tables read it.
+        let verbose = req
+            .param("v")
+            .is_some_and(|v| !matches!(&*v, "false" | "0" | "off" | "no"));
         let columns = req.param("h");
         let sort = req.param("s");
+        // An unknown column or sort key is refused before anything is read.
+        oss_coordinator::cat::count::check((columns.as_deref(), sort.as_deref()))
+            .map_err(RestError::illegal_argument)?;
         let body = match self.count_body(req)? {
             Ok(body) => body,
             Err(e) => return send(resp, &e),
@@ -231,7 +231,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if source != query_only {
             return Err(Answer::Rest(RestError::illegal_argument(NOT_SUPPORTED)));
         }
-        // Held until the count is answered; a request processor may narrow
+        // Held until the count is built; a request processor may narrow
         // it. No index's default pipeline runs over several indexes.
         let _pipeline = if matches!(targets, Targets::One) {
             self.run_item_pipeline(&index, &mut source)?

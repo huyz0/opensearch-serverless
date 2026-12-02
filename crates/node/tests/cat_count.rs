@@ -28,7 +28,10 @@ fn cat_count_draws_what_count_answers_in_stock_columns() {
     let r = cluster.call(0, "POST", "/_bulk?refresh=true", Some(&bulk));
     assert!(r.text().contains("\"errors\":false"), "{}", r.text());
     wait_for("the count answers", 40, || {
-        cluster.call(0, "GET", "/_cat/count/events?h=count", None).text() == "4\n"
+        cluster
+            .call(0, "GET", "/_cat/count/events?h=count", None)
+            .text()
+            == "4\n"
     });
     let get = |target: &str| cluster.call(0, "GET", target, None);
     assert_eq!(get("/_cat/count/events?h=dc&q=k:v0").text(), "2\n");
@@ -40,12 +43,24 @@ fn cat_count_draws_what_count_answers_in_stock_columns() {
     let row = get("/_cat/count/one").text();
     let cells: Vec<&str> = row.split_whitespace().collect();
     assert_eq!(cells.len(), 3, "{row}");
-    assert!(cells[0].parse::<u64>().is_ok_and(|e| e > 1_700_000_000), "{row}");
+    assert!(
+        cells[0].parse::<u64>().is_ok_and(|e| e > 1_700_000_000),
+        "{row}"
+    );
     assert_eq!(cells[1].len(), 8, "{row}");
     assert_eq!(cells[2], "1", "{row}");
     // `_count` itself answers as before.
     assert!(get("/one/_count").text().starts_with(r#"{"count":1,"#));
     assert_eq!(get("/_cat/count/missing").status, 404);
     assert_eq!(get("/_cat/count/one?s=nope").status, 400);
+    assert_eq!(get("/_cat/count/one?v=1&h=dc").text(), "dc\n1\n");
+    // Stock's cat count takes the `q` family alone.
+    assert_eq!(get("/_cat/count/one?min_score=1").status, 400);
+    // A query that does not parse answers as `_count` does.
+    let bad = get("/_cat/count/events?q=k:(");
+    let plain = get("/events/_count?q=k:(");
+    assert_eq!(bad.status, 400, "{}", bad.text());
+    assert_eq!((bad.status, bad.text()), (plain.status, plain.text()));
+    assert!(get("/events/_count").text().starts_with(r#"{"count":4,"#));
     assert_eq!(get("/_cat/count").status, 400);
 }
