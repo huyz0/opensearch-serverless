@@ -109,21 +109,36 @@ fn h_and_s_are_refused_in_the_shells_words() {
 }
 
 #[test]
-fn the_health_row_names_the_cluster_and_dashes_an_unasked_shard_count() {
+fn the_health_row_has_stock_columns_and_dashes_an_unasked_shard_count() {
     let mut h = Health {
         status: Status::Green,
         nodes: 3,
-        active_shards: 7,
+        active_shards: 6,
         dormant_shards: 2,
+        unservable_shards: 2,
         ..Health::default()
     };
     assert_eq!(
-        health::row("serverless", &h).text(true, None),
-        "cluster    status node.total node.data shards dormant\nserverless green  3          3         -      -\n"
+        health::answer("serverless", &h, None, None, true).body,
+        "cluster    status node.total node.data discovered_cluster_manager shards pri relo init unassign \
+         pending_tasks max_task_wait_time active_shards_percent\n\
+         serverless green  3          3         false                      -      -   0    0    0        \
+         0             -                  100.0%\n"
     );
     h.indices.push(("i".to_owned(), Default::default()));
     h.status = Status::Red;
-    assert_eq!(health::row("c", &h).text(false, None), "c red 3 3 7 2\n");
+    assert_eq!(
+        health::answer("c", &h, Some(90_061), None, false).body,
+        "90061 01:01:01 c red 3 3 false 6 6 0 0 2 0 - 75.0%\n"
+    );
+    let json = health::answer("c", &h, Some(5), Some("json"), false);
+    assert!(json.structured);
+    assert!(
+        json.body
+            .starts_with(r#"[{"epoch":"5","timestamp":"00:00:05","cluster":"c""#),
+        "{}",
+        json.body
+    );
 }
 
 #[test]

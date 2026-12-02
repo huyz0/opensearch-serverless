@@ -26,6 +26,8 @@ Invariant I-13 in [invariants.md](invariants.md) holds the suite to this: `crate
 
 `filter_path` is taken on every route and filters every JSON answer that is not an error, with names, `*` globs and `**`, streamed token by token ([filter-path](specs/filter-path/SPEC.md)). **Refused:** exclusions (`-path`), with 400.
 
+`GET /_cluster/health` with no index takes `wait_for_status=green|yellow` and waits on the control-plane status, and answers the shard counters true without reading an index (0 relocating, initializing, unassigned and delayed, 100 percent active); **differs:** it leaves out `active_shards` and `active_primary_shards`, which would read every index; ask `/_cluster/health/{index}` for them. `_cat/health` draws stock's columns, `shards` and `pri` `-`.
+
 A missing index answers stock's 404 `index_not_found_exception` "no such index [<name>]" with `index`, `resource.id`, `resource.type` and `index_uuid` on every route; the Java shell's own handlers answer `index_not_found` "no such index: <name>" on delete, mapping, point in time, cat and health.
 
 ## `_count` on a reader node

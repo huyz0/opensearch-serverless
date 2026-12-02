@@ -16,7 +16,7 @@ use oss_cluster::LeaseClock;
 use oss_cluster::LivenessOracle;
 use oss_cluster::Membership;
 use oss_cluster::heads::ShardHeadStore;
-use oss_coordinator::cat::health::row;
+use oss_coordinator::cat::health::answer;
 use oss_coordinator::cat::table::unsupported;
 use oss_coordinator::cluster::health::{
     HeadRead, Health, IndexHealth, IndexInput, NodeCondition, Params, ShardState, Status, compute,
@@ -272,14 +272,6 @@ impl HealthService {
                     .collect()
             })
             .unwrap_or_default();
-        if indices.is_empty() && status.is_some() {
-            return Err(error(
-                400,
-                "unscoped_wait_for_status",
-                "wait_for_status needs an index: GET /_cluster/health examines no shard, so there is no \
-                 shard status to wait for; ask /_cluster/health/{index}, or wait_for_nodes for the fleet",
-            ));
-        }
         let timeout = match req.param("timeout") {
             Some(text) => time_millis("timeout", &text)?,
             None => DEFAULT_TIMEOUT_MILLIS,
@@ -308,8 +300,13 @@ impl HealthService {
             return Err(crate::get_route::index_not_found(missing));
         }
         if cat {
-            let table = row(&self.cluster, &health);
-            return send_table(resp, &table.answer(format.as_deref(), verbose, None));
+            let now = flag(req, "ts", true).then(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs())
+            });
+            let table = answer(&self.cluster, &health, now, format.as_deref(), verbose);
+            return send_table(resp, &table);
         }
         let satisfied =
             health.satisfied(ask.wait_for_status.as_deref(), ask.wait_for_nodes.as_ref());
@@ -360,8 +357,12 @@ impl HealthService {
                 d = health.dormant_shards,
             )?;
         } else {
+            // Active shards are not counted without an index (that would read
+            // every one); these are true without reading any: nothing
+            // relocates, initializes or waits for allocation here.
             out.write_all(
-                b",\"complete\":false,\"shard_counts\":\"not reported without an index; ask /_cluster/health/{index}\"",
+                b",\"complete\":false,\"relocating_shards\":0,\"initializing_shards\":0,\"unassigned_shards\":0,\
+                  \"delayed_unassigned_shards\":0,\"active_shards_percent_as_number\":100.0,\"active_shards_percent\":\"100.0%\"",
             )?;
         }
         out.write_all(
