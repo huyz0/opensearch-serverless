@@ -1,8 +1,8 @@
-# Job framework, slice 1: one loop and a bounded fair pool under alerting
+# Job framework, slice 1: one loop and a bounded fair pool under alerting and anomaly detection
 
 ## Serves
 
-[ADR 0103](../../adr/0103-one-job-framework-on-the-schedule-registry-and-node-tasks.md), adoption slice 1. Alerting's scheduler keeps its registry, claims, placement and request counts; the thread that drives it and the way due work runs change. Anomaly detection and ISM are `set` kinds (one marker, one owner by rendezvous; AD's runner decides due itself): they keep their own loops here and join the shared loop in adoption slice 3. [ADR 0103](../../adr/0103-one-job-framework-on-the-schedule-registry-and-node-tasks.md) said AD reads the tenant shards; it does not (amendment there).
+[ADR 0103](../../adr/0103-one-job-framework-on-the-schedule-registry-and-node-tasks.md), adoption slice 1. Alerting's scheduler keeps its registry, claims, placement and request counts; the thread that drives it and the way due work runs change. Anomaly detection and ISM are `set` kinds (one marker, one owner by rendezvous). AD joins in slice 1c through `Runner::is_due`, which asks the runner's own due checks without a request; ISM joins in slice 1d. [ADR 0103](../../adr/0103-one-job-framework-on-the-schedule-registry-and-node-tasks.md) said AD reads the tenant shards; it does not (amendment there).
 
 ## Change
 
@@ -38,3 +38,7 @@ Unchanged: refresh, claim and run requests are the schedulers' own; the loop add
 ## Risks
 
 Parallel runs of one tenant's monitors race on shared services (`AlertingService`): the per-tenant cap of 2 and the service's own locks bound it; a test runs two at once. A refactor of a 300-line tick can drop a branch (cron, backup grace): the existing cron and backup tests pin them.
+
+## Slice 1c: anomaly detection
+
+AD's scheduler splits the same way (`collect` lists owned detectors that `Runner::is_due`, `execute` calls `Runner::run`), its loop queues onto the same shared pool under the one tenant `_default_` (so at most 2 detectors run at once per node by default, against one before), and its graceful-stop checkpoint flush is the kind's `close`. AC-1 to AC-9 hold for it with the AD scheduler tests; AC-9 for AD is `is_due` (no request, false once the slot is run).

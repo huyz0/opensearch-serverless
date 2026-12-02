@@ -230,6 +230,20 @@ impl Runner {
         (state.map(|h| h.generation), state.map(|h| h.slot))
     }
 
+    /// Whether a slot of `id` is due at `now_ms` and not yet run by this node:
+    /// the checks `run` starts with, answered without a request. A detector
+    /// whose interval is invalid counts as due, so `run` reports why.
+    pub fn is_due(&self, id: &str, detector: &Value, now_ms: i64) -> bool {
+        let Ok(period) = windows::interval_ms(detector) else {
+            return true;
+        };
+        let Some(slot) = latest_due(now_ms, period, self.timing) else {
+            return false;
+        };
+        let (_, last) = self.lineage(id);
+        !last.is_some_and(|last| slot <= last)
+    }
+
     /// Drops every model of `id`.
     fn forget(&self, id: &str) {
         self.lock().remove(id);

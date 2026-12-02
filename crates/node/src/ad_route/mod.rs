@@ -25,7 +25,7 @@ mod validate_route;
 pub mod windows;
 
 pub use run::{Flushed, MAX_HELD_MODELS, Outcome, RunError, Runner};
-pub use schedule::{Scheduler, TickReport};
+pub use schedule::{Candidate, Scheduler, TickReport};
 pub use slots::{Timing, latest_due, window};
 pub use source::WindowSearch;
 

@@ -34,7 +34,7 @@ pub(super) fn start(
         ))
     });
     (
-        run_detectors(node, boot, assembled, shared, hint),
+        run_detectors(node, boot, assembled, shared, hint, pool.as_ref()),
         run_monitors(boot, assembled, shared, hint, pool.as_ref()),
         run_policies(boot, node, assembled, shared, hint),
     )

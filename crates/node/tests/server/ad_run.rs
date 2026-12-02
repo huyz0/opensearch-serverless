@@ -410,3 +410,29 @@ fn a_stopped_detector_costs_nothing_after_the_next_refresh() {
         "the stopped detector does not run"
     );
 }
+
+/// docs/specs/job-framework AC-9: whether a detector is due is answered
+/// without a request, and is false once this node has run the slot.
+#[test]
+fn is_due_answers_without_a_request_and_follows_the_slot_run() {
+    let f = fixture();
+    let sink = Arc::new(Written::default());
+    let (run, _search) = runner(&f, &sink);
+    let before = (total(&f.rig, S3Op::Get), total(&f.rig, S3Op::Put));
+    assert!(!run.is_due(&f.id, &f.detector, due(0) - 1));
+    assert!(run.is_due(&f.id, &f.detector, due(0)));
+    assert_eq!(
+        (total(&f.rig, S3Op::Get), total(&f.rig, S3Op::Put)),
+        before,
+        "asking makes no request"
+    );
+    run.run(&f.id, &f.detector, due(0)).unwrap();
+    assert!(
+        !run.is_due(&f.id, &f.detector, due(0) + 1_000),
+        "the slot is run"
+    );
+    assert!(
+        run.is_due(&f.id, &f.detector, due(1)),
+        "the next one is due"
+    );
+}
