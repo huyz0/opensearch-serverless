@@ -3,7 +3,7 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::{JobKind, JobLoop};
+use super::{Driver, JobKind, Pool};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -73,8 +73,7 @@ impl JobKind for Fake {
 fn a_pass_runs_what_the_kind_lists_once() {
     let (tx, rx) = sync_channel(16);
     let kind = Fake::new(&[("a", "m1"), ("b", "m2")], tx);
-    let mut jobs = JobLoop::new(2, 2, 8);
-    jobs.register(Arc::clone(&kind));
+    let jobs = Driver::new(Arc::clone(&kind), Arc::new(Pool::new(2, 2, 8)));
     assert_eq!(jobs.pass(0, &["n1"]), 0);
     let mut seen = vec![
         rx.recv_timeout(WAIT).unwrap(),
@@ -92,8 +91,7 @@ fn a_refused_item_is_released_so_it_is_listed_again() {
     let (tx, _rx) = sync_channel(16);
     let kind = Fake::new(&[("a", "m1"), ("a", "m2"), ("a", "m3")], tx);
     // One worker blocked by nothing: queue of 0 refuses every item.
-    let mut jobs = JobLoop::new(1, 1, 0);
-    jobs.register(Arc::clone(&kind));
+    let jobs = Driver::new(Arc::clone(&kind), Arc::new(Pool::new(1, 1, 0)));
     assert_eq!(jobs.pass(0, &["n1"]), 3);
     assert_eq!(kind.released.load(Ordering::SeqCst), 3);
     assert_eq!(jobs.skipped(), 3);
@@ -102,13 +100,12 @@ fn a_refused_item_is_released_so_it_is_listed_again() {
 }
 
 #[test]
-fn stop_closes_each_kind_after_the_workers_finish() {
+fn close_calls_the_kinds_close() {
     let (tx, rx) = sync_channel(16);
     let kind = Fake::new(&[("a", "m1")], tx);
-    let mut jobs = JobLoop::new(1, 1, 4);
-    jobs.register(Arc::clone(&kind));
+    let jobs = Driver::new(Arc::clone(&kind), Arc::new(Pool::new(1, 1, 4)));
     jobs.pass(0, &["n1"]);
     rx.recv_timeout(WAIT).unwrap();
-    jobs.stop();
+    jobs.close();
     assert_eq!(kind.closed.load(Ordering::SeqCst), 1);
 }

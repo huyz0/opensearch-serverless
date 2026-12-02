@@ -32,76 +32,45 @@ pub trait JobKind: Send + Sync + 'static {
     fn close(&self) {}
 }
 
-/// A kind with its item type hidden, so one loop holds kinds of any item.
-trait Pass: Send + Sync {
-    fn pass(&self, pool: &Pool, now_ms: i64, live: &[&str]) -> usize;
-    fn close(&self);
+/// One kind and the pool it queues onto. Several drivers share one pool, so
+/// the tenant cap and the queue bound hold across kinds.
+pub struct Driver<K: JobKind> {
+    kind: Arc<K>,
+    pool: Arc<Pool>,
 }
 
-impl<K: JobKind> Pass for Arc<K> {
-    fn pass(&self, pool: &Pool, now_ms: i64, live: &[&str]) -> usize {
-        let items = self.collect(now_ms, live);
+impl<K: JobKind> Driver<K> {
+    /// A driver queueing `kind`'s due items onto `pool`.
+    #[must_use]
+    pub fn new(kind: Arc<K>, pool: Arc<Pool>) -> Self {
+        Self { kind, pool }
+    }
+
+    /// One pass: lists what is due and queues it. Returns the items the full
+    /// queue refused; each was released, so a later pass lists it again.
+    pub fn pass(&self, now_ms: i64, live: &[&str]) -> usize {
         let mut skipped = 0_usize;
-        for item in items {
-            let tenant = self.tenant(&item);
-            let (kind, run) = (Arc::clone(self), item.clone());
+        for item in self.kind.collect(now_ms, live) {
+            let tenant = self.kind.tenant(&item);
+            let (kind, run) = (Arc::clone(&self.kind), item.clone());
             let work = Box::new(move || kind.execute(&run, now_ms));
-            if pool.submit(&tenant, work) == Submitted::Skipped {
-                self.release(&item);
+            if self.pool.submit(&tenant, work) == Submitted::Skipped {
+                self.kind.release(&item);
                 skipped = skipped.saturating_add(1);
             }
         }
         skipped
     }
 
-    fn close(&self) {
-        JobKind::close(&**self);
-    }
-}
-
-/// One loop body and one pool for every registered kind.
-pub struct JobLoop {
-    pool: Pool,
-    kinds: Vec<Box<dyn Pass>>,
-}
-
-impl JobLoop {
-    /// A loop over a pool of `workers`, `per_tenant` running for one tenant
-    /// and `max_queued` waiting.
-    #[must_use]
-    pub fn new(workers: usize, per_tenant: usize, max_queued: usize) -> Self {
-        Self {
-            pool: Pool::new(workers, per_tenant, max_queued),
-            kinds: Vec::new(),
-        }
-    }
-
-    /// Adds a kind to the passes.
-    pub fn register<K: JobKind>(&mut self, kind: Arc<K>) {
-        self.kinds.push(Box::new(kind));
-    }
-
-    /// One pass over every kind: lists what is due and queues it. Returns the
-    /// items the full queue refused.
-    pub fn pass(&self, now_ms: i64, live: &[&str]) -> usize {
-        self.kinds
-            .iter()
-            .map(|k| k.pass(&self.pool, now_ms, live))
-            .fold(0, usize::saturating_add)
-    }
-
-    /// The items refused since the loop started.
+    /// The pool's refused count, since it started.
     #[must_use]
     pub fn skipped(&self) -> u64 {
         self.pool.skipped()
     }
 
-    /// Stops the pool, then closes each kind.
-    pub fn stop(self) {
-        let Self { pool, kinds } = self;
-        pool.stop();
-        for k in &kinds {
-            k.close();
-        }
+    /// Calls the kind's `close`. The caller stops the pool first when it owns
+    /// the last reference to it.
+    pub fn close(&self) {
+        self.kind.close();
     }
 }

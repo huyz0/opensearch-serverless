@@ -7,5 +7,5 @@ mod pool;
 #[cfg(test)]
 mod pool_tests;
 
-pub use kind::{JobKind, JobLoop};
+pub use kind::{Driver, JobKind};
 pub use pool::{Pool, Submitted, Work};

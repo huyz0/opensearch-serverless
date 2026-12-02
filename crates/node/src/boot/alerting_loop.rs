@@ -1,6 +1,6 @@
 //! The thread that runs the alerting monitors this node tries.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use oss_blob::BlobStore;
@@ -11,7 +11,7 @@ use crate::ad_route::Timing;
 use crate::alerting_route::AlertingService;
 use crate::alerting_run::Scheduler;
 use crate::assemble::Assembled;
-use crate::job_loop::JobLoop;
+use crate::job_loop::{Driver, Pool};
 
 /// How often the thread asks the scheduler for work. A tick with nothing due
 /// makes no request, so this bounds how late a slot starts and nothing else.
@@ -26,6 +26,7 @@ pub(super) fn run_monitors(
     assembled: &Assembled,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     hint: &Arc<crate::meta_hint::Epoch>,
+    pool: Option<&Arc<Pool>>,
 ) -> Option<Renewal> {
     let descriptors = oss_meta::DescriptorStore::new(
         Arc::clone(store),
@@ -65,18 +66,11 @@ pub(super) fn run_monitors(
             .map(|lease| lease.node_id.clone())
             .collect()
     };
-    if boot.plugins.jobs {
+    if let Some(pool) = pool {
         // Due monitors run on the shared pool, a tenant at a time up to its cap.
         let scheduler = Arc::new(scheduler);
-        let mut jobs = JobLoop::new(
-            usize::try_from(boot.plugins.job_workers).unwrap_or(8),
-            usize::try_from(boot.plugins.job_per_tenant).unwrap_or(2),
-            usize::try_from(boot.plugins.job_queue).unwrap_or(64),
-        );
-        jobs.register(Arc::clone(&scheduler));
-        // The pass and the stop share the loop; both run on the renewal's thread.
-        let jobs = Arc::new(Mutex::new(Some(jobs)));
-        let stop = Arc::clone(&jobs);
+        let driver = Arc::new(Driver::new(Arc::clone(&scheduler), Arc::clone(pool)));
+        let stop = Arc::clone(&driver);
         return Renewal::spawn_closing(
             "alerting-monitors",
             EVERY,
@@ -86,16 +80,9 @@ pub(super) fn run_monitors(
                 if hint.moved(&mut seen) {
                     scheduler.refresh_soon();
                 }
-                if let Some(jobs) = jobs.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
-                    let _ = jobs.pass(clock.now_millis(), &refs);
-                }
+                let _ = driver.pass(clock.now_millis(), &refs);
             },
-            move || {
-                let jobs = stop.lock().unwrap_or_else(PoisonError::into_inner).take();
-                if let Some(jobs) = jobs {
-                    jobs.stop();
-                }
-            },
+            move || stop.close(),
         )
         .ok();
     }
