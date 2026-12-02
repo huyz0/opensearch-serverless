@@ -164,6 +164,14 @@ impl Handler for BulkHandler {
             .ok()
             .filter(|s| *s < index.shards)
             .ok_or_else(|| refuse("shard out of range", "BAD_REQUEST"))?;
+        if self.role.retiring() && !self.role.held(&index.uuid, shard) {
+            // A node that is stopping opens nothing more: the sender asks the
+            // head who holds the shard and places the group there.
+            return Err(refuse(
+                "this node is leaving [serverless:not_owner][serverless:leaving]",
+                "SERVICE_UNAVAILABLE",
+            ));
+        }
         // ALLOC: one input an operation, bounded by the frame the request came in.
         let ops: Vec<Op> = bulk
             .operations

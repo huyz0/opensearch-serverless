@@ -34,3 +34,14 @@ An ingress that sends everything to one pool needs no split: with both roles on 
 
 - An `ingest`-only node is not sent the writers' pushes, so a search through it is not measured against the tail overlay; keep searches on the `search` pool.
 - Readers are not chosen by role for a search fan-out yet: a search is served by the node it reaches.
+
+## Stopping a node: what an operator wires
+
+Client traffic is the operator's to steer; peer traffic the node recovers itself. For a pod under Kubernetes:
+
+1. **`preStop`: `POST /_serverless/drain`.** It marks the node not ready and answers after `OSS_DRAIN_SETTLE_MS`. `GET /_serverless/ready` then answers 503, so the readiness probe fails and the endpoint is removed from external routing. Keep the `preStop` at least that long, so no client reaches the node after it starts to stop.
+2. **`SIGTERM` (sent after `preStop`).** The node, in this order: tells every peer it is leaving (`internal:serverless/lease/leave`, no store request, at most 2 s), so none places a shard on it; stops its HTTP server after the requests in flight; keeps answering peers' forwarded writes while it publishes and gives back each shard it holds, retrying a shard that took a write meanwhile; refuses a late forwarded write for a shard it no longer holds with a not-owner answer, which the sender retries on whoever the head names; answers the requests its transport has taken (up to 2 s); releases its lease; exits `0`. A peer whose forward finds a departed owner refused places the group again once.
+3. **`terminationGracePeriodSeconds`** at least `OSS_RETIRE_TIMEOUT_MS` (default 25 s) plus 5 s of grace, plus the `preStop`. A node cut off earlier leaves its shards to the lease, and peers take them over within about a second of a refused forward (`serverless.lease.early_revoke`), not a lease lifetime.
+4. **Exit status.** `0`: every shard given back or left to the lease (busy shards); `1`: a shard failed to publish or the deadline passed; a second signal ends the process at once with `130`.
+
+A crash (`SIGKILL`, a lost node) needs nothing from the operator: peers revoke the lease on a refused connect and take its shards over; a restart under the same node id takes the lease over when the old port refuses.

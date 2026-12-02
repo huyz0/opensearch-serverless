@@ -398,9 +398,10 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                     // The node said it was leaving and its port is closed now.
                     return failed_all(group, 503, OWNER_GONE, "the owner left");
                 }
-                Err(ForwardError::Gone) => {
+                Err(e @ (ForwardError::Gone | ForwardError::NoPeer)) => {
+                    // The owner's lease is revoked or released: nothing was sent.
                     self.mark_gone(node);
-                    return failed_all(group, 503, OWNER_GONE, &ForwardError::Gone.to_string());
+                    return failed_all(group, 503, OWNER_GONE, &e.to_string());
                 }
                 Err(e) => {
                     let why = e.to_string();

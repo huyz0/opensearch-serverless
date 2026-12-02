@@ -86,20 +86,32 @@ impl WriterRole {
         group: &[Planned<'_>],
         refused: Vec<ItemResult>,
     ) -> Vec<ItemResult> {
-        match self.slot_or_open(index, shard) {
-            Ok(slot) => {
-                let outcomes = self.group_on(slot, index, shard, group);
-                items_of(outcomes, index, shard)
+        // A node that is leaving still names itself on the head of a shard it
+        // has not given back yet: the head is read again until it is, for as
+        // long as the node needs to hand its shards over.
+        let leaving = refused.first().is_some_and(refused_as_leaving);
+        let until = std::time::Instant::now().checked_add(LEAVING_WAIT);
+        loop {
+            match self.slot_or_open(index, shard) {
+                Ok(slot) => {
+                    let outcomes = self.group_on(slot, index, shard, group);
+                    return items_of(outcomes, index, shard);
+                }
+                Err(OpenRefused {
+                    holder: Some(holder),
+                    ..
+                }) if holder != node => {
+                    // ALLOC: one entry a shard another node holds.
+                    lock(&self.redirects).insert((index.uuid.clone(), shard), holder.clone());
+                    return self.routes.forward(&holder, index, shard, group);
+                }
+                Err(OpenRefused {
+                    holder: Some(_), ..
+                }) if leaving && until.is_none_or(|u| std::time::Instant::now() < u) => {
+                    std::thread::sleep(LEAVING_PAUSE);
+                }
+                Err(_) => return refused,
             }
-            Err(OpenRefused {
-                holder: Some(holder),
-                ..
-            }) if holder != node => {
-                // ALLOC: one entry a shard another node holds.
-                lock(&self.redirects).insert((index.uuid.clone(), shard), holder.clone());
-                self.routes.forward(&holder, index, shard, group)
-            }
-            Err(_) => refused,
         }
     }
 
@@ -144,6 +156,17 @@ impl WriterRole {
         items_of(outcomes, index, shard)
     }
 }
+
+/// Whether a node refused a forward because it is stopping.
+fn refused_as_leaving(result: &ItemResult) -> bool {
+    matches!(result, ItemResult::Failed { error, .. } if error.reason().contains("[serverless:leaving]"))
+}
+
+/// The longest a group waits for a leaving node to give its shard back.
+const LEAVING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long it waits between two reads of the head.
+const LEAVING_PAUSE: std::time::Duration = std::time::Duration::from_millis(25);
 
 /// Whether a forward found its owner gone before sending anything.
 fn refused_as_gone(result: &ItemResult) -> bool {

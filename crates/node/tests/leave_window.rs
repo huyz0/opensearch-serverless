@@ -269,9 +269,8 @@ fn run_zone(ttl_ms: u64) {
     let puts0 = cluster.sent(oss_blob::S3Op::Put);
     let mut at_kill = (0, 0);
     std::thread::scope(|scope| {
-        for t in 0..4usize {
+        for target in procs.iter().take(4) {
             let (stop, failures, at, counter) = (&stop, &failures, &at, &counter);
-            let target = &procs[t];
             scope.spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     let n = counter.fetch_add(1, Ordering::Relaxed);
@@ -339,6 +338,10 @@ fn leave_window_meter() {
         run_zone(ttl);
         return;
     }
+    let repeat: usize = std::env::var("LEAVE_REPEAT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
     for mode in [
         "graceful",
         "kill9",
@@ -350,17 +353,32 @@ fn leave_window_meter() {
         if !only.is_empty() && !only.contains(mode) {
             continue;
         }
-        let (sent, failures) = run(mode, ttl);
-        let after: Vec<&Failure> = failures.iter().filter(|(s, _)| *s >= 0.0).collect();
-        let last = after.iter().map(|(s, _)| *s).fold(0.0, f64::max);
-        let first = after.iter().map(|(s, _)| *s).fold(f64::MAX, f64::min);
-        println!(
-            "METER mode={mode} ttl_ms={ttl} sent={sent} failed={} first_s={:.1} last_s={last:.1}",
-            after.len(),
-            if after.is_empty() { 0.0 } else { first }
-        );
-        for (s, why) in after.iter().take(3) {
-            println!("METER   sample t={s:.1}s {why}");
+        for _ in 0..repeat {
+            let (sent, failures) = run(mode, ttl);
+            let after: Vec<&Failure> = failures.iter().filter(|(s, _)| *s >= 0.0).collect();
+            let last = after.iter().map(|(s, _)| *s).fold(0.0, f64::max);
+            let first = after.iter().map(|(s, _)| *s).fold(f64::MAX, f64::min);
+            println!(
+                "METER mode={mode} ttl_ms={ttl} sent={sent} failed={} first_s={:.1} last_s={last:.1}",
+                after.len(),
+                if after.is_empty() { 0.0 } else { first }
+            );
+            for (s, why) in after.iter().take(3) {
+                println!("METER   sample t={s:.1}s {why}");
+            }
         }
     }
+}
+
+/// A node stopped with SIGTERM under write load fails no client request.
+#[test]
+fn a_graceful_stop_under_load_fails_no_request() {
+    let (sent, failures) = run("graceful", 5_000);
+    let after: Vec<&Failure> = failures.iter().filter(|(s, _)| *s >= 0.0).collect();
+    assert!(sent > 0, "no load was sent");
+    assert!(
+        after.is_empty(),
+        "{} of {sent} failed: {after:?}",
+        after.len()
+    );
 }
