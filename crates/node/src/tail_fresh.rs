@@ -128,16 +128,22 @@ impl TailFresh {
     fn current_owner(&self, index: &str, uuid: &str, shard: u32) -> Option<String> {
         let read = self.owner.as_ref()?;
         let now = (self.clock)();
-        let mut owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((at, owner)) = owners.get(&(uuid.to_owned(), shard))
+        if let Some((at, owner)) = self
+            .owners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(uuid.to_owned(), shard))
             && now.saturating_sub(*at) < OWNER_KEEP_MILLIS
         {
             return owner.clone();
         }
+        // Read with no lock held: the heads of other shards are read at once.
+        let owner = read(index, shard);
+        let mut owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
         if owners.len() >= UNOWNED_KEPT {
             owners.clear();
         }
-        let owner = read(index, shard);
+        // ALLOC: one key a shard read, at most UNOWNED_KEPT.
         owners.insert((uuid.to_owned(), shard), (now, owner.clone()));
         owner
     }
@@ -149,16 +155,22 @@ impl TailFresh {
             return false;
         };
         let now = (self.clock)();
-        let mut verdicts = self.verdicts.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((at, unowned)) = verdicts.get(&(uuid.to_owned(), shard))
+        if let Some((at, unowned)) = self
+            .verdicts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(uuid.to_owned(), shard))
             && now.saturating_sub(*at) < UNOWNED_KEEP_MILLIS
         {
             return *unowned;
         }
+        // Read with no lock held: the heads of other shards are read at once.
+        let unowned = read(index, shard);
+        let mut verdicts = self.verdicts.lock().unwrap_or_else(PoisonError::into_inner);
         if verdicts.len() >= UNOWNED_KEPT {
             verdicts.clear();
         }
-        let unowned = read(index, shard);
+        // ALLOC: one key a shard read, at most UNOWNED_KEPT.
         verdicts.insert((uuid.to_owned(), shard), (now, unowned));
         unowned
     }
