@@ -29,7 +29,7 @@ AC-1 `crates/rest/src/router_tests.rs::a_gated_route_is_absent_while_its_gate_is
 
 ## S3 request budget
 
-One GET of the cluster register a node a poll (10 s) and one a change hint, on every node: `cluster_settings.read.requests`. Before, only nodes with the tail overlay on made it, and with the overlay on by default most did. Nothing per index or per request: a request reads one atomic flag.
+One GET of the cluster register a node a poll (10 min) and one a change hint, on every node: `cluster_settings.read.requests`. Before, only nodes with the tail overlay on made it, and with the overlay on by default most did. Nothing per index or per request: a request reads one atomic flag.
 
 ## Switch
 
