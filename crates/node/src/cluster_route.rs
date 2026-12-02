@@ -238,9 +238,13 @@ impl ClusterService {
             .map(|(key, value)| (key.as_str(), value.as_deref()))
             .collect();
         let mut buf = Self::buffer(req)?;
+        // The commit switches are judged as the update leaves the register,
+        // in the attempt that writes it.
         let written = self
             .config
-            .update(&changes, &mut buf)
+            .update_checked(&changes, &mut buf, &|merged| {
+                oss_writer::publish::staging::check_switches(merged)
+            })
             .map_err(|e| failed(&e))?;
         if let Some(gates) = &self.gates {
             gates.apply(&written);

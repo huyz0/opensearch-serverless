@@ -194,8 +194,31 @@ impl Cluster {
         })
     }
 
+    /// The configuration of the node `id`: a knob that moved to the cluster
+    /// register is read from it, as a node's start reads it, and otherwise
+    /// takes what this rig sets for the variable it used to be.
     fn config(&self, id: &str) -> NodeConfig {
-        NodeConfig::from_lookup(|key: &str| self.lookup(id, key)).expect("a valid configuration")
+        use oss_types::settings::Source;
+        let register = oss_node::boot::persisted::register(|k| self.lookup("rig", k))
+            .expect("the register opens");
+        let mut buf = vec![0u8; 6 * oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+        let held = register
+            .read(&mut buf)
+            .expect("the register reads")
+            .settings;
+        let moved = oss_node::boot::persisted::moved();
+        NodeConfig::from_lookup(|key: &str| {
+            moved
+                .iter()
+                .find(|(var, _)| *var == key)
+                .and_then(|(_, setting)| {
+                    held.value(setting.key)
+                        .filter(|v| setting.check(v).is_ok())
+                        .map(str::to_owned)
+                })
+                .or_else(|| self.lookup(id, key))
+        })
+        .expect("a valid configuration")
     }
 
     /// The variable `key` of the node `id`.

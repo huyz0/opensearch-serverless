@@ -86,12 +86,33 @@ impl ClusterConfig {
         changes: &[(&str, Option<&str>)],
         buf: &mut [u8],
     ) -> Result<ClusterSettings, MetaError> {
+        self.update_checked(changes, buf, &|_| Ok(()))
+    }
+
+    /// As [`Self::update`], and `check` judges each result before it is
+    /// written: on the settings as they would stand, read in the same attempt
+    /// that swaps them, so two updates that are each fine alone cannot leave
+    /// together what `check` refuses.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::update`], and [`MetaError::SettingsRefused`] with
+    /// `check`'s reason, before anything is written.
+    pub fn update_checked(
+        &self,
+        changes: &[(&str, Option<&str>)],
+        buf: &mut [u8],
+        check: &dyn Fn(&ClusterSettings) -> Result<(), String>,
+    ) -> Result<ClusterSettings, MetaError> {
         for _ in 0..ATTEMPTS {
             let ConfigValue {
                 generation,
                 mut settings,
             } = self.read(buf)?;
             settings.apply(changes)?;
+            check(&settings).map_err(|reason| {
+                MetaError::SettingsRefused(oss_format::SettingsRefused::Invalid { reason })
+            })?;
             let len = settings.write(buf)?;
             let value = buf.get(..len).unwrap_or_default();
             let outcome = if generation == ABSENT_GENERATION {
