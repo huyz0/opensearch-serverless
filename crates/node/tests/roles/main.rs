@@ -14,6 +14,7 @@ mod index_cache;
 mod orphan_timer;
 mod publish_age;
 mod publish_read;
+mod reclaim_gate;
 mod tombstone_pass;
 mod write_gate;
 mod writer_first;

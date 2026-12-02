@@ -64,6 +64,8 @@ pub mod data_stream_route;
 pub mod descriptor_routes;
 #[cfg(feature = "writer")]
 pub mod doc_route;
+#[cfg(feature = "writer")]
+pub mod drain_gate;
 #[cfg(feature = "extensions")]
 pub mod extension_host;
 #[cfg(all(feature = "extensions", feature = "writer"))]
