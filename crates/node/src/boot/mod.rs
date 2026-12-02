@@ -225,7 +225,10 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             &config.node_id,
             &ephemeral,
         )),
-        CommitterConfig::default(),
+        CommitterConfig {
+            window: std::time::Duration::from_millis(config.log_window_millis),
+            ..CommitterConfig::default()
+        },
     ));
     let takeover = Takeover::from_leases(
         Arc::clone(&store),
