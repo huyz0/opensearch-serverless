@@ -28,6 +28,7 @@ use oss_rest::{
 use oss_reader::dsl::url_params::UrlParams;
 
 use super::multi::{NO_HITS, parse_flag};
+use super::uri_query::route::Route;
 use super::{Answer, SearchService, bad_request};
 
 #[path = "search_msearch_header.rs"]
@@ -236,23 +237,17 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
         Ok(source)
     }
 
-    fn run(&self, targets: &[String], routing: Option<&str>, source: &mut SearchSource) -> Vec<u8> {
+    fn run(&self, targets: &[String], route: Route<'_>, source: &mut SearchSource) -> Vec<u8> {
         let [index] = targets else {
             // No index's default pipeline runs over several indexes.
-            return Self::answered(
-                self.service
-                    .search_bytes_many(targets, source, routing, None),
-            );
+            return Self::answered(self.service.search_bytes_many(targets, source, route, None));
         };
         // Held until the item is answered.
         let _pipeline = match self.service.run_item_pipeline(index, source) {
             Ok(held) => held,
             Err(answer) => return answer_item(answer),
         };
-        Self::answered(
-            self.service
-                .search_bytes_routed(index, source, routing, None),
-        )
+        Self::answered(self.service.search_bytes_routed(index, source, route, None))
     }
 
     fn answered(result: Result<Vec<u8>, Answer>) -> Vec<u8> {
@@ -319,7 +314,7 @@ impl<S: BlobStore + 'static> LineSink for Items<'_, '_, '_, S> {
                 Err(e) => rest_item(&e),
                 Ok(targets) if targets.is_empty() => Self::answered(Ok(NO_HITS.to_vec())),
                 Ok(targets) => match self.item_source() {
-                    Ok(mut source) => self.run(&targets, header.routing.as_deref(), &mut source),
+                    Ok(mut source) => self.run(&targets, header.route(), &mut source),
                     Err(answer) => answer_item(answer),
                 },
             },
@@ -405,22 +400,22 @@ impl<S: BlobStore + 'static> SearchService<S> {
         index: &str,
         source: &SearchSource,
     ) -> Result<Vec<u8>, Answer> {
-        self.search_bytes_routed(index, source, None, None)
+        self.search_bytes_routed(index, source, Route::default(), None)
     }
 
-    /// As [`Self::search_bytes`], over the shards `routing` names.
+    /// As [`Self::search_bytes`], over the shards `route` names.
     pub(super) fn search_bytes_routed(
         &self,
         index: &str,
         source: &SearchSource,
-        routing: Option<&str>,
+        route: Route<'_>,
         stop: Option<super::Stop<'_>>,
     ) -> Result<Vec<u8>, Answer> {
         let started = Instant::now();
         #[cfg(feature = "coordinator")]
         {
             let mut reads = super::plan::PlanReads::default();
-            let (shards, only) = self.shard_plan(index, routing, &mut reads)?;
+            let (shards, only) = self.shard_plan(index, route, &mut reads)?;
             if shards > 1 || only.is_some() {
                 let visit = super::coordinate::Visit {
                     shards,
@@ -434,7 +429,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             }
         }
         #[cfg(not(feature = "coordinator"))]
-        let _ = routing;
+        let _ = route;
         if stop.is_some_and(|stop| stop()) {
             return Err(Answer::Search(super::cancelled()));
         }

@@ -96,7 +96,11 @@ impl PitService {
             Some(v) => time_millis("keep_alive", &v)?,
             None => DEFAULT_KEEP_ALIVE_MILLIS,
         };
-        if req.param("routing").is_some_and(|v| !v.is_empty()) {
+        if req.param("routing").is_some_and(|v| !v.is_empty())
+            || req
+                .param("preference")
+                .is_some_and(|v| v.starts_with("_shards:"))
+        {
             return Err(unsupported(
                 "routing a PIT to a subset of shards is not supported",
             ));

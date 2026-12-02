@@ -70,8 +70,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .expand_names(names.iter().map(String::as_str))
             .map_err(SqlFailure::Rest)?;
         let answer = match indices.as_slice() {
-            [one] => self.search_bytes_routed(one, &source, None, stop),
-            many => self.search_bytes_many(many, &source, None, stop),
+            [one] => self.search_bytes_routed(one, &source, Default::default(), stop),
+            many => self.search_bytes_many(many, &source, Default::default(), stop),
         };
         answer.map_err(failure)
     }

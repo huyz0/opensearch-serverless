@@ -6,6 +6,7 @@ use oss_blob::BlobStore;
 use oss_reader::dsl::SearchSource;
 use oss_rest::{Response, RestError};
 
+use super::super::uri_query::route::{Asked, Route, narrow};
 use super::{Answer, SearchService, Visit};
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -18,18 +19,30 @@ impl<S: BlobStore + 'static> SearchService<S> {
     pub(in super::super) fn shard_plan(
         &self,
         index: &str,
-        routing: Option<&str>,
+        route: Route<'_>,
         reads: &mut super::super::plan::PlanReads,
     ) -> Result<(usize, Option<Vec<u32>>), Answer> {
         let planned = self.plan_indexes(&[index], reads)?;
         let Some(shape) = planned.first().map(|p| &p.shape) else {
             return Ok((0, None));
         };
-        let (count, only) = routed(shape, routing);
+        let (count, only) = routed(shape, route);
         if count == 1 && only.is_none() {
             self.open_shard_ahead(index, 0, false, reads.ahead(index, 0))?;
         }
         Ok((only.as_ref().map_or(count, Vec::len), only))
+    }
+
+    /// [`Self::shard_plan`] of the route `req`'s `routing` and `preference`
+    /// ask for.
+    pub(in super::super) fn asked_plan(
+        &self,
+        index: &str,
+        req: &oss_rest::Request<'_>,
+        reads: &mut super::super::plan::PlanReads,
+    ) -> Result<(usize, Option<Vec<u32>>), Answer> {
+        let asked = Asked::of(req).map_err(Answer::Rest)?;
+        self.shard_plan(index, asked.route(), reads)
     }
 
     /// Answers `source` over the shards `plan` (from [`Self::shard_plan`])
@@ -87,10 +100,20 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 }
 
+/// The shard count of an index of `shape`, and the shards `route` narrows a
+/// search of it to: its routing values on an index of several, then the
+/// shards its preference names.
+pub(in super::super) fn routed(
+    shape: &super::super::plan::Shape,
+    route: Route<'_>,
+) -> (usize, Option<Vec<u32>>) {
+    narrow(by_routing(shape, route.routing), route.shards)
+}
+
 /// The shard count of an index of `shape`, and the shards `routing`
 /// narrows a search of it to when it has several. A shard mode visits its
 /// live units, or each routing value's own.
-pub(in super::super) fn routed(
+fn by_routing(
     shape: &super::super::plan::Shape,
     routing: Option<&str>,
 ) -> (usize, Option<Vec<u32>>) {

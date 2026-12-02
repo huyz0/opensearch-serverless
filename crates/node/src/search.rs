@@ -269,7 +269,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         #[cfg(feature = "coordinator")]
         let mut reads = plan::PlanReads::default();
         #[cfg(feature = "coordinator")]
-        match self.shard_plan(&index, req.param("routing").as_deref(), &mut reads) {
+        match self.asked_plan(&index, req, &mut reads) {
             Ok(plan) if plan.0 > 1 || plan.1.is_some() => {
                 let partial = cold_cap::allow_partial(req)?;
                 return self

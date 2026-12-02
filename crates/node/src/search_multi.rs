@@ -137,12 +137,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
         &self,
         indexes: &[String],
         source: &oss_reader::dsl::SearchSource,
-        routing: Option<&str>,
+        route: super::uri_query::route::Route<'_>,
         stop: Option<super::Stop<'_>>,
     ) -> Result<Vec<u8>, Answer> {
         #[cfg(feature = "coordinator")]
         {
-            let (members, mut reads) = self.members_of(indexes, routing)?;
+            let (members, mut reads) = self.members_of(indexes, route)?;
             let (members, skipped) = self.prune_members(members, source, false, &mut reads)?;
             let visit = Visit {
                 shards: members.len(),
@@ -157,7 +157,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
         #[cfg(not(feature = "coordinator"))]
         {
-            let _ = (indexes, source, routing, stop);
+            let _ = (indexes, source, route, stop);
             Err(Answer::Rest(RestError::illegal_argument(
                 "a search over several indexes needs the coordinator role",
             )))
@@ -192,14 +192,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
         Ok((kept, skipped))
     }
 
-    /// The (index, shard) pairs a search over `indexes` visits, `routing`
+    /// The (index, shard) pairs a search over `indexes` visits, `route`
     /// narrowing each index, with the descriptors read to plan them, every
     /// index's at once.
     #[cfg(feature = "coordinator")]
     pub(super) fn members_of(
         &self,
         indexes: &[String],
-        routing: Option<&str>,
+        route: super::uri_query::route::Route<'_>,
     ) -> Result<(Vec<(String, u32)>, super::plan::PlanReads), Answer> {
         let mut reads = super::plan::PlanReads::default();
         // ALLOC: one reference an index, at most MAX_INDEXES.
@@ -208,7 +208,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         // ALLOC: one entry per shard of every index searched, at most MAX_SHARDS.
         let mut members: Vec<(String, u32)> = Vec::new();
         for (index, plan) in indexes.iter().zip(&planned) {
-            let (count, only) = super::coordinate::routed(&plan.shape, routing);
+            let (count, only) = super::coordinate::routed(&plan.shape, route);
             if members
                 .len()
                 .saturating_add(only.as_ref().map_or(count, Vec::len))
@@ -291,8 +291,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
         #[cfg(feature = "coordinator")]
         {
-            let routing = req.param("routing");
-            let (members, mut reads) = match self.members_of(indexes, routing.as_deref()) {
+            let asked = super::uri_query::route::Asked::of(req)?;
+            let (members, mut reads) = match self.members_of(indexes, asked.route()) {
                 Ok(planned) => planned,
                 Err(Answer::Rest(e)) => return Err(e),
                 Err(Answer::Search(e)) => return send(resp, &e),
