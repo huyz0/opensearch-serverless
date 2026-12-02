@@ -28,6 +28,8 @@ Invariant I-13 in [invariants.md](invariants.md) holds the suite to this: `crate
 
 `GET /_cluster/health` with no index takes `wait_for_status=green|yellow` and waits on the control-plane status, and answers the shard counters true without reading an index (0 relocating, initializing, unassigned and delayed, 100 percent active); **differs:** it leaves out `active_shards` and `active_primary_shards`, which would read every index; ask `/_cluster/health/{index}` for them. `_cat/health` draws stock's columns, `shards` and `pri` `-`.
 
+`GET|POST [/{index}]/_mget` answers a `docs` or `ids` multi get, each document as a get answers it and a failure in its place, with per-document `_source` filters ([multi-get](specs/multi-get/SPEC.md)). **Refused:** `stored_fields`, more than 10,000 documents, and a body over 1 MiB. **Differs:** with security on it needs `all_access`.
+
 A missing index answers stock's 404 `index_not_found_exception` "no such index [<name>]" with `index`, `resource.id`, `resource.type` and `index_uuid` on every route; the Java shell's own handlers answer `index_not_found` "no such index: <name>" on delete, mapping, point in time, cat and health.
 
 ## `_count` on a reader node

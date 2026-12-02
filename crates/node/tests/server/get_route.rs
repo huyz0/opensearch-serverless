@@ -390,3 +390,51 @@ fn a_get_returns_the_routing_a_document_was_indexed_with() {
     let plain = json_of(&call(&r, "GET", "/docs/_doc/plain", None));
     assert!(plain.get("_routing").is_none(), "{plain}");
 }
+
+#[test]
+fn a_multi_get_answers_each_document_as_a_get_and_a_failure_in_its_place() {
+    let r = rig();
+    put(&r, "/docs/_doc/a", r#"{"n":1,"o":{"p":2}}"#);
+    put(&r, "/docs/_doc/b", r#"{"n":2}"#);
+    let body = r#"{"docs":[{"_index":"docs","_id":"a","_source":["o"]},{"_index":"docs","_id":"zz"},{"_index":"nope","_id":"1"},{"_index":"docs","_id":"b","_source":false}]}"#;
+    let reply = call(&r, "POST", "/_mget", Some(body));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let docs = json_of(&reply)["docs"].clone();
+    assert_eq!(
+        docs[0],
+        json!({"_index":"docs","_id":"a","_version":1,"_seq_no":0,"_primary_term":3,
+               "found":true,"_source":{"o":{"p":2}}})
+    );
+    assert_eq!(docs[1], json!({"_index":"docs","_id":"zz","found":false}));
+    assert_eq!(docs[2]["error"]["type"], "index_not_found_exception");
+    assert_eq!(
+        docs[2]["error"]["root_cause"][0]["reason"],
+        "no such index [nope]"
+    );
+    assert_eq!(docs[3].get("_source"), None, "{}", docs[3]);
+    assert_eq!(docs[3]["found"], true);
+
+    let ids = call(
+        &r,
+        "GET",
+        "/docs/_mget?_source_excludes=o",
+        Some(r#"{"ids":["a","b"]}"#),
+    );
+    let ids = json_of(&ids)["docs"].clone();
+    assert_eq!(ids[0]["_source"], json!({"n":1}));
+    assert_eq!(ids[1]["_source"], json!({"n":2}));
+
+    let empty = call(&r, "POST", "/_mget", Some(r#"{"docs":[]}"#));
+    assert_eq!(empty.status, 400, "{}", empty.text());
+    assert!(
+        empty.text().contains("no documents to get"),
+        "{}",
+        empty.text()
+    );
+    let unnamed = call(&r, "POST", "/_mget", Some(r#"{"ids":["a"]}"#));
+    assert!(
+        unnamed.text().contains("index is missing for doc 0"),
+        "{}",
+        unnamed.text()
+    );
+}

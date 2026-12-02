@@ -594,3 +594,4 @@ src/plugins/membership.rs	new		a plugin that serves the membership point as the 
 src/plugins/membership/tests.rs	new		the plugin provider over a linked-in plugin and the real guard
 src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes
 src/info_route.rs	port	server/src/main/java/org/opensearch/rest/action/RestMainAction.java@3.10.0	the body of MainResponse#toXContent rendered once at start; the version is the one the shell builds on, the build hash the lease build version
+src/mget_route.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestMultiGetAction.java@3.10.0	MultiGetRequest#add's docs and ids, each answered by the document get's fetch and writer; failures in place as MultiGetResponse writes them

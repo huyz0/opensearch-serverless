@@ -12,6 +12,7 @@ use oss_rest::{
     write_json_str,
 };
 use oss_writer::bulk::IndexInfo;
+use oss_writer::index::Fetched;
 
 use crate::bulk_route::refresh;
 use crate::writer::WriterRole;
@@ -102,25 +103,42 @@ fn list(req: &Request<'_>, name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The request's [`SourceAsk`].
-pub(crate) fn source_ask(req: &Request<'_>) -> Result<SourceAsk, RestError> {
+impl SourceAsk {
+    /// The source whole, nothing of it (`fetch` false), or filtered.
+    pub(crate) fn new(
+        fetch: bool,
+        includes: &[String],
+        excludes: &[String],
+    ) -> Result<Self, RestError> {
+        // ALLOC: one reference a name.
+        let inc: Vec<&str> = includes.iter().map(String::as_str).collect();
+        // ALLOC: one reference a name.
+        let exc: Vec<&str> = excludes.iter().map(String::as_str).collect();
+        let filter = if fetch {
+            Filter::new(&inc, &exc)?
+        } else {
+            None
+        };
+        Ok(Self { fetch, filter })
+    }
+}
+
+/// The request's `_source`, `_source_includes` and `_source_excludes`: the
+/// fetch flag, the includes and the excludes.
+pub(crate) fn source_params(req: &Request<'_>) -> (bool, Vec<String>, Vec<String>) {
     let (fetch, mut includes) = match req.param("_source").as_deref() {
         None | Some("" | "true") => (true, Vec::new()),
         Some("false") => (false, Vec::new()),
         Some(_) => (true, list(req, "_source")),
     };
     includes.extend(list(req, "_source_includes"));
-    let excludes = list(req, "_source_excludes");
-    // ALLOC: one reference a name.
-    let inc: Vec<&str> = includes.iter().map(String::as_str).collect();
-    // ALLOC: one reference a name.
-    let exc: Vec<&str> = excludes.iter().map(String::as_str).collect();
-    let filter = if fetch {
-        Filter::new(&inc, &exc)?
-    } else {
-        None
-    };
-    Ok(SourceAsk { fetch, filter })
+    (fetch, includes, list(req, "_source_excludes"))
+}
+
+/// The request's [`SourceAsk`].
+fn source_ask(req: &Request<'_>) -> Result<SourceAsk, RestError> {
+    let (fetch, includes, excludes) = source_params(req);
+    SourceAsk::new(fetch, &includes, &excludes)
 }
 
 /// Writes `source`, filtered when `ask` says so.
@@ -162,10 +180,76 @@ pub(crate) fn shard_of(
         .map_err(|_| missing())
 }
 
+/// Writes a get's answer for `id` of `index`: its metadata, and its source
+/// as `source` asks, when it was found.
+pub(crate) fn write_doc(
+    out: &mut dyn Write,
+    index: &str,
+    id: &str,
+    found: Option<&Fetched>,
+    source: SourceAsk,
+) -> std::io::Result<()> {
+    out.write_all(b"{\"_index\":")?;
+    write_json_str(&mut *out, index)?;
+    out.write_all(b",\"_id\":")?;
+    write_json_str(&mut *out, id)?;
+    if let Some(doc) = found {
+        write!(
+            out,
+            ",\"_version\":{},\"_seq_no\":{},\"_primary_term\":{}",
+            doc.version, doc.seq_no, doc.primary_term
+        )?;
+        if let Some(routing) = &doc.routing {
+            out.write_all(b",\"_routing\":")?;
+            write_json_str(&mut *out, routing)?;
+        }
+        out.write_all(b",\"found\":true")?;
+        if source.fetch {
+            out.write_all(b",\"_source\":")?;
+            write_source(out, &doc.source, source)?;
+        }
+    } else {
+        out.write_all(b",\"found\":false")?;
+    }
+    out.write_all(b"}")
+}
+
 impl GetService {
     /// A service reading from `role`.
     pub fn new(role: Arc<WriterRole>) -> Self {
         Self { role }
+    }
+
+    /// The index `name` and the live document `id` in it, from the shard's
+    /// owner; refreshed first when asked.
+    pub(crate) fn fetch(
+        &self,
+        name: &str,
+        id: &str,
+        routing: Option<&str>,
+        realtime: bool,
+        refresh: bool,
+    ) -> Result<(IndexInfo, Option<Fetched>), RestError> {
+        let index = self
+            .role
+            .index_info(name)
+            .ok_or_else(|| index_not_found(name))?;
+        let shard = shard_of(&index, id, routing)?;
+        if refresh {
+            self.role
+                .refresh_owned(&index, shard)
+                .map_err(|e| RestError::simple(500, e))?;
+        }
+        let found = self
+            .role
+            .get_owned(&index, shard, id, realtime)
+            .map_err(|reason| {
+                RestError::exception(
+                    503,
+                    Exception::new("no_shard_available_action_exception", reason),
+                )
+            })?;
+        Ok((index, found))
     }
 
     fn handle(
@@ -179,52 +263,13 @@ impl GetService {
         let realtime = flag(req, "realtime", true)?;
         let refresh = refresh(req.param("refresh").as_deref())?;
         let source = source_ask(req)?;
-        let index = self
-            .role
-            .index_info(&name)
-            .ok_or_else(|| index_not_found(&name))?;
-        let shard = shard_of(&index, &id, req.param("routing").as_deref())?;
-        if refresh {
-            self.role
-                .refresh_owned(&index, shard)
-                .map_err(|e| RestError::simple(500, e))?;
-        }
-        let found = self
-            .role
-            .get_owned(&index, shard, &id, realtime)
-            .map_err(|reason| {
-                RestError::exception(
-                    503,
-                    Exception::new("no_shard_available_action_exception", reason),
-                )
-            })?;
+        let routing = req.param("routing");
+        let (index, found) = self.fetch(&name, &id, routing.as_deref(), realtime, refresh)?;
         match (api, found) {
             (Api::Doc, found) => {
                 let status = if found.is_some() { 200 } else { 404 };
                 let mut out = resp.start(status, Some(JSON), Length::Chunked, &[])?;
-                out.write_all(b"{\"_index\":")?;
-                write_json_str(&mut out, &index.name)?;
-                out.write_all(b",\"_id\":")?;
-                write_json_str(&mut out, &id)?;
-                if let Some(doc) = found {
-                    write!(
-                        out,
-                        ",\"_version\":{},\"_seq_no\":{},\"_primary_term\":{}",
-                        doc.version, doc.seq_no, doc.primary_term
-                    )?;
-                    if let Some(routing) = &doc.routing {
-                        out.write_all(b",\"_routing\":")?;
-                        write_json_str(&mut out, routing)?;
-                    }
-                    out.write_all(b",\"found\":true")?;
-                    if source.fetch {
-                        out.write_all(b",\"_source\":")?;
-                        write_source(&mut out, &doc.source, source)?;
-                    }
-                } else {
-                    out.write_all(b",\"found\":false")?;
-                }
-                out.write_all(b"}")?;
+                write_doc(&mut out, &index.name, &id, found.as_ref(), source)?;
                 out.flush()?;
                 out.finish()
             }
@@ -270,5 +315,7 @@ pub fn routes(router: Router, service: Arc<GetService>) -> Result<Router, RouteE
             )?;
         }
     }
+    #[cfg(feature = "reader")]
+    let router = crate::mget_route::routes(router, &service)?;
     Ok(router)
 }
