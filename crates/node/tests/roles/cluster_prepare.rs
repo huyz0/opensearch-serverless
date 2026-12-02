@@ -1,0 +1,148 @@
+//! docs/specs/placement-warm-move: the holder's ask of the new owner to
+//! prepare a shard, through the cluster routes.
+
+#![cfg(feature = "writer")]
+
+use std::sync::{Arc, Mutex};
+
+use oss_format::NodeLease;
+use oss_node::cluster_owner::{BulkSend, ClusterRoutes, IndexSource};
+use oss_node::forward::ForwardError;
+use oss_node::push_link::Leases;
+use oss_node::writer::Routes;
+use oss_transport::actions::placement::{PrepareRequest, PrepareResponse};
+use oss_transport::actions::write::{BulkRequest, BulkResponse};
+use oss_writer::bulk::IndexInfo;
+
+struct NoLeases;
+
+impl Leases for NoLeases {
+    fn current(&self) -> Arc<[NodeLease]> {
+        Vec::new().into()
+    }
+}
+
+struct NoIndexes;
+
+impl IndexSource for NoIndexes {
+    fn index(&self, _: &str) -> Option<IndexInfo> {
+        None
+    }
+}
+
+/// Answers every prepare with `answer`, and keeps what it was sent.
+struct Preparing {
+    seen: Arc<Mutex<Vec<(String, PrepareRequest)>>>,
+    answer: fn() -> Result<PrepareResponse, ForwardError>,
+}
+
+impl BulkSend for Preparing {
+    fn bulk(&self, _: &str, _: &BulkRequest<'_>) -> Result<BulkResponse, ForwardError> {
+        unreachable!("no bulk is sent")
+    }
+
+    fn prepare(
+        &self,
+        node: &str,
+        request: &PrepareRequest,
+    ) -> Result<PrepareResponse, ForwardError> {
+        self.seen
+            .lock()
+            .expect("lock")
+            .push((node.to_owned(), request.clone()));
+        (self.answer)()
+    }
+}
+
+/// Sends bulks only: the trait's prepare is left as it is.
+struct BulkOnly;
+
+impl BulkSend for BulkOnly {
+    fn bulk(&self, _: &str, _: &BulkRequest<'_>) -> Result<BulkResponse, ForwardError> {
+        unreachable!("no bulk is sent")
+    }
+}
+
+fn info() -> IndexInfo {
+    IndexInfo {
+        name: "logs".into(),
+        uuid: "u1".into(),
+        shards: 4,
+        partition_size: 1,
+        routing_shards: 4,
+        routing_required: false,
+        write_block: Default::default(),
+        default_pipeline: None,
+        final_pipeline: None,
+    }
+}
+
+fn asked(
+    answer: fn() -> Result<PrepareResponse, ForwardError>,
+) -> (Result<String, String>, Vec<(String, PrepareRequest)>) {
+    let seen = Arc::new(Mutex::default());
+    let routes = ClusterRoutes::new(
+        NoIndexes,
+        NoLeases,
+        Preparing {
+            seen: Arc::clone(&seen),
+            answer,
+        },
+        "node-1",
+    );
+    let got = routes.prepare_remote("node-2", &info(), 3, 4, 9);
+    let seen = seen.lock().expect("lock").clone();
+    (got, seen)
+}
+
+#[test]
+fn a_prepare_names_the_shard_its_incarnation_this_node_the_term_and_generation() {
+    let (got, seen) = asked(|| {
+        Ok(PrepareResponse {
+            ephemeral_id: Some("e2".into()),
+            refused: None,
+        })
+    });
+    assert_eq!(got.as_deref(), Ok("e2"));
+    let [(node, request)] = seen.as_slice() else {
+        panic!("one ask: {seen:?}")
+    };
+    assert_eq!(node, "node-2");
+    assert_eq!(
+        (
+            request.shard.index_name.as_str(),
+            request.shard.index_uuid.as_str(),
+            request.shard.shard
+        ),
+        ("logs", "u1", 3)
+    );
+    assert_eq!(
+        (request.from.as_str(), request.term, request.generation),
+        ("node-1", 4, 9)
+    );
+}
+
+#[test]
+fn a_refusal_an_empty_answer_or_a_failed_call_is_an_error() {
+    let (got, _) = asked(|| {
+        Ok(PrepareResponse {
+            ephemeral_id: None,
+            refused: Some("no room".into()),
+        })
+    });
+    assert_eq!(got, Err("no room".to_owned()));
+    let (got, _) = asked(|| Ok(PrepareResponse::default()));
+    assert!(got.is_err());
+    let (got, _) = asked(|| Err(ForwardError::BadAnswer));
+    assert!(got.expect_err("failed").contains("BadAnswer"));
+}
+
+#[test]
+fn a_sender_without_a_transport_asks_no_one() {
+    let routes = ClusterRoutes::new(NoIndexes, NoLeases, BulkOnly, "node-1");
+    assert!(routes.prepare_remote("node-2", &info(), 0, 1, 1).is_err());
+    assert!(matches!(
+        BulkOnly.prepare("node-2", &PrepareRequest::default()),
+        Err(ForwardError::NoPeer)
+    ));
+}

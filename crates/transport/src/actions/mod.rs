@@ -4,6 +4,7 @@
 pub mod async_search;
 pub mod lease;
 pub mod meta;
+pub mod placement;
 pub mod push;
 pub mod read;
 pub mod search_shard;

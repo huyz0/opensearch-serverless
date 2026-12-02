@@ -44,3 +44,4 @@ src/actions/search_shard/aggs_pipeline.rs	port	server/src/main/java/org/opensear
 src/actions/search_shard/aggs_answer.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregations.java@429b4cbc	InternalAggregations.writeTo, split out of aggs.rs
 src/actions/async_search.rs	new		this project's own asynchronous search read and delete, forwarded to the node that runs the search; no Java peer sends or answers it
 src/actions/meta.rs	new		the change hint message; the Java shell has no such action
+src/actions/placement.rs	new		the placement prepare request and answer between Rust nodes; a Java node answers it as an unknown action

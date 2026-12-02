@@ -29,6 +29,7 @@ mod lease;
 mod limit;
 mod logged;
 mod merging;
+mod prepare;
 use limit::unavailable;
 pub use merging::{MergeConfig, SETTINGS as MERGE_SETTINGS};
 mod newest_commit;
@@ -100,6 +101,7 @@ pub use lease::{LoadReport, MembershipLeaseWrite};
 pub use opener::{HeadOpener, OpenRefused, ShardOpener};
 pub use orphan_timer::{BucketMemberSweep, LiveLeases, OrphanParts, OrphanTimer};
 pub use packs::{PackConfig, SETTINGS as PACK_SETTINGS};
+pub use prepare::{PREPARED_KEPT, PREPARED_MILLIS};
 pub use proactive::{
     Config as ProactiveConfig, ProactiveTakeover, Report as ProactiveReport,
     SETTINGS as PROACTIVE_SETTINGS,
@@ -184,6 +186,7 @@ pub struct WriterRole {
     hibernation: hibernate::Hibernation,
     /// Shards handed back to the node placement names.
     hand_back: hand_back::HandBack,
+    prepared: prepare::Prepared,
     /// The most shards held, when set.
     cap: OnceLock<ShardCap>,
     counters: capacity::Counters,
@@ -237,6 +240,7 @@ impl WriterRole {
             redirects: Mutex::new(HashMap::new()),
             hibernation: hibernate::Hibernation::default(),
             hand_back: hand_back::HandBack::default(),
+            prepared: prepare::Prepared::default(),
             cap: OnceLock::new(),
             counters: capacity::Counters::default(),
             pipeline_depth: AtomicUsize::new(1),

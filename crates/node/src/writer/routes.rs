@@ -32,6 +32,24 @@ pub trait Routes: Send + Sync {
         Err("the shard is held by another node".to_owned())
     }
 
+    /// Asks node `node` to prepare `shard` of `index`, held here at `term`
+    /// with its commit at `generation`, before it is handed over: answers
+    /// that node's ephemeral id. A route with no transport cannot ask.
+    ///
+    /// # Errors
+    ///
+    /// The node refused, could not be reached, or does not know the action.
+    fn prepare_remote(
+        &self,
+        _node: &str,
+        _index: &IndexInfo,
+        _shard: u32,
+        _term: i64,
+        _generation: i64,
+    ) -> Result<String, String> {
+        Err("this route cannot ask another node to prepare a shard".to_owned())
+    }
+
     /// Asks the node that owns `shard` for the live document `id`. A route
     /// that never names another owner has nothing to ask.
     fn get_remote(

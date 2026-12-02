@@ -61,6 +61,12 @@ pub trait ShardOpener: Send + Sync {
     fn give_back(&self, _index: &str, _uuid: &str, _shard: u32, _term: i64) -> bool {
         false
     }
+
+    /// The ephemeral id of the process this opener takes heads as; `None`
+    /// for an opener that takes no heads.
+    fn ephemeral_id(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// Reads a bucket member's latest commit and its version: the bucket and the
@@ -160,6 +166,10 @@ const TAKEOVER: &str = "takeover of a shard with a history is not supported by t
 impl ShardOpener for HeadOpener {
     fn open(&self, role: &WriterRole, index: &IndexInfo, shard: u32) -> Result<(), OpenRefused> {
         self.open_shard(role, index, shard)
+    }
+
+    fn ephemeral_id(&self) -> Option<&str> {
+        Some(&self.ephemeral_id)
     }
 
     fn give_back(&self, index: &str, uuid: &str, shard: u32, term: i64) -> bool {
