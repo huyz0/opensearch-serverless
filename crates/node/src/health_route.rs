@@ -444,6 +444,7 @@ pub fn routes(router: Router, service: Arc<HealthService>) -> Result<Router, Rou
     Ok(router)
 }
 
+#[cfg(feature = "reader")]
 impl crate::assemble::Assembled {
     /// Registers `GET /_cluster/health[/{index}]`, `GET /_cat/health`, the
     /// nodes routes over `source`, and `GET|HEAD /`, answering as node `node`
