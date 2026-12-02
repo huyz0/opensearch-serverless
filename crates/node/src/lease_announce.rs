@@ -381,7 +381,29 @@ mod tests {
         }
         .write(&mut Output::new(&mut message, 64))
         .expect("write");
-        let variable = VariableHeader::default();
+        let signed = |sender: &str| {
+            let mut variable = VariableHeader::default();
+            variable.request_headers.push((
+                oss_transport::auth::MAC_HEADER.to_owned(),
+                format!("1:{sender}:1000:nonce:00"),
+            ));
+            variable
+        };
+        // A peer cannot say another process is leaving.
+        let other = signed("c/e9");
+        let forged = Request {
+            action: LeaveHandler::ACTION,
+            variable: &other,
+            message: &message,
+            version: WireVersion::SHELL,
+        };
+        assert!(
+            handler
+                .handle(&forged, &mut Output::new(&mut Vec::new(), 16))
+                .is_err()
+        );
+        assert!(!departed.is("b", "e2"));
+        let variable = signed("b/e2");
         let request = Request {
             action: LeaveHandler::ACTION,
             variable: &variable,
