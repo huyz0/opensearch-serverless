@@ -25,6 +25,33 @@ pub(crate) fn has_points(query: &BooleanQuery) -> bool {
         .any(walk)
 }
 
+/// Whether a query holds a `CombinedFieldQuery`, which the highlighter
+/// does not read terms from yet.
+pub(crate) fn has_combined_field(query: &BooleanQuery) -> bool {
+    fn walk(c: &Clause) -> bool {
+        match c {
+            Clause::Extended(e) => match &**e {
+                ExtendedQuery::CombinedField(_) => true,
+                ExtendedQuery::FunctionScore(q) => walk(q.wrapped_query()),
+                ExtendedQuery::ToParentBlockJoin(q) => walk(&q.child),
+                _ => false,
+            },
+            Clause::Boolean(b) => has_combined_field(b),
+            Clause::Boost(b) => walk(&b.inner),
+            Clause::ConstantScore(c) => walk(&c.inner),
+            Clause::DisjunctionMax(d) => d.disjuncts.iter().any(walk),
+            _ => false,
+        }
+    }
+    query
+        .must
+        .iter()
+        .chain(&query.should)
+        .chain(&query.filter)
+        .chain(&query.must_not)
+        .any(walk)
+}
+
 /// The text fields a query scores, whose norms it reads.
 pub(crate) fn scored_fields(query: &BooleanQuery) -> Vec<String> {
     fn walk(c: &Clause, out: &mut Vec<String>) {
@@ -50,6 +77,15 @@ pub(crate) fn scored_fields(query: &BooleanQuery) -> Vec<String> {
                     }
                     // The child query's fields score the parents.
                     ExtendedQuery::ToParentBlockJoin(q) => walk(&q.child, out),
+                    // Its length is the weighted sum of every field's norm.
+                    ExtendedQuery::CombinedField(q) => {
+                        for (field, _) in &q.fields {
+                            if !out.contains(field) {
+                                // ALLOC: one name a scored field, at most the query's terms.
+                                out.push(field.clone());
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }

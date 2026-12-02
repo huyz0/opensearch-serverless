@@ -154,7 +154,7 @@ fn illegal(reason: String) -> Failure {
 }
 
 /// `MappedFieldType.typeName()` of a type this query refuses.
-fn type_name(ty: &FieldType) -> &'static str {
+pub(super) fn type_name(ty: &FieldType) -> &'static str {
     match ty {
         FieldType::Text => "text",
         FieldType::Keyword => "keyword",

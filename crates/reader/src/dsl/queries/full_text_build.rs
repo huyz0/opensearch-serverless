@@ -132,10 +132,12 @@ pub(crate) fn resolve<'a>(
         };
         if name.contains('*') {
             for field in cx.mapping.names() {
-                let searchable = cx
-                    .mapping
-                    .get(field)
-                    .is_some_and(|f| !matches!(f.ty, FieldType::Unsupported(_)));
+                // A pattern leaves out what no term query can search, as
+                // `resolveMappingField` drops a field whose `termQuery` throws
+                // a `QueryShardException` (a `geo_point`).
+                let searchable = cx.mapping.get(field).is_some_and(|f| {
+                    !matches!(f.ty, FieldType::Unsupported(_) | FieldType::GeoPoint)
+                });
                 if searchable && simple_match(name, field) {
                     add(field, boost);
                 }
