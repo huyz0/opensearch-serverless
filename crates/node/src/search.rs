@@ -165,12 +165,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
         self.pressure.set(pressure).is_ok()
     }
 
-    /// Installs what a cold open asks for a staging writer's newest commit.
-    /// False when one is installed already.
-    pub fn set_newest_source(&self, source: Arc<dyn NewestSource>) -> bool {
-        self.newest.set(source).is_ok()
-    }
-
     /// How many indexes are open.
     pub fn open_indexes(&self) -> usize {
         self.lock().len()
