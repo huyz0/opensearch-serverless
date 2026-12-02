@@ -117,6 +117,14 @@ fn a_shard_moved_warm_is_open_on_its_new_owner_before_any_write_reaches_it() {
     let term = p.term();
     assert_eq!(p.pass(), 1);
     assert!(p.two.role.held(&p.uuid(), 0), "opened on the holder's word");
+    {
+        use oss_transport::actions::held::Place;
+        assert_eq!(
+            p.one.role.place_of(&p.uuid(), 0),
+            Place::Moved("node-2".into())
+        );
+        assert_eq!(p.two.role.place_of(&p.uuid(), 0), Place::Held);
+    }
     assert_eq!(p.two.role.transfer_opens(), (1, 0), "from its standby");
     assert_eq!(p.term(), term + 1, "and no swap at the open");
     assert_eq!(p.pool.in_use(Pool::OpenIndexes), 0, "the standby is spent");

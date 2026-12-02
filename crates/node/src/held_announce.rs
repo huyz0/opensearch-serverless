@@ -23,30 +23,24 @@
 //! action (a Java node) is counted as told, and the reader keeps what it has.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
 use oss_cluster::placement::{ROLE_INGEST, ShardKey, has_role, owner};
 use oss_format::NodeLease;
-use oss_transport::actions::held::{HELD_ACTION, HeldRequest, HeldResponse, MAX_HELD_SHARDS};
+use oss_transport::actions::held::{HeldRequest, HeldResponse, MAX_HELD_SHARDS};
 use oss_transport::actions::tail::ShardRef;
-use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
-use oss_transport::client::{Call, CallError, Client, PeerId};
-use oss_transport::stream::{Input, Output};
 
 use crate::departed::Departed;
 use crate::push_link::Leases;
 use crate::push_sender::LinkError;
 use crate::search::SearchService;
 
-/// How long a writer has to answer: its answer can carry 8 MiB of commits.
-pub const SEND_TIMEOUT: Duration = Duration::from_secs(2);
+mod link;
+mod moved;
 
-/// The largest request: [`MAX_HELD_SHARDS`] shards, each with a name of at
-/// most 255 characters and a uuid.
-pub const MAX_REQUEST_BYTES: usize = 4 << 20;
+pub use link::{MAX_REQUEST_BYTES, SEND_TIMEOUT, TransportHeldLink};
 
 /// How often each writer is reminded of the shards it was told.
 pub const REMIND_EVERY: Duration = Duration::from_secs(60);
@@ -160,6 +154,9 @@ struct State {
     retry_at: Option<Instant>,
     /// When the writers were last reminded.
     reminded: Option<Instant>,
+    /// Shards a writer's answer said another node holds, by index name and
+    /// number, at most `MAX_TOLD`.
+    moved: BTreeMap<(String, i32), moved::Moved>,
 }
 
 /// One request to make: the writer, whether it asks for commits, the shards.
@@ -278,6 +275,9 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
             state
                 .told
                 .retain(|(index, shard), _| keys.contains(&(index.as_str(), *shard)));
+            if remind {
+                state.remind_moved(|(index, shard)| keys.contains(&(index.as_str(), *shard)));
+            }
         }
         state.retry_at = None;
         let mut due: BTreeMap<(String, bool), Vec<ShardRef>> = BTreeMap::new();
@@ -289,9 +289,14 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
                 .get(&key)
                 .filter(|t| t.uuid == shard.index_uuid)
                 .cloned();
-            let writer = match known.clone() {
+            let writer = match (
+                state.hinted(&key, &shard.index_uuid, writers),
+                known.clone(),
+            ) {
+                // A writer said another node holds it in its place.
+                (Some(holder), _) => holder,
                 // The writers have not changed: the one told still writes it.
-                Some(told) if same_writers => told,
+                (None, Some(told)) if same_writers => told,
                 _ => match self.writer_of(&shard, writers) {
                     Some(writer) => writer,
                     None => continue,
@@ -383,7 +388,8 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
             );
             return;
         };
-        if let Some(answer) = answer.filter(|a| a.commits.len() == shards.len()) {
+        let answer = answer.filter(|a| a.commits.len() == shards.len());
+        if let Some(answer) = &answer {
             for (shard, commit) in shards.iter().zip(&answer.commits) {
                 if let Some(commit) = commit {
                     self.open.take(shard, commit);
@@ -403,59 +409,8 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
                 },
             );
         }
-    }
-}
-
-/// Sends the request over the transport client, signed as every forwarded
-/// request is.
-pub struct TransportHeldLink {
-    client: Arc<Client>,
-    auth: Arc<Authenticator>,
-}
-
-impl TransportHeldLink {
-    /// A link calling through `client`, signing with `auth`.
-    pub fn new(client: Arc<Client>, auth: Arc<Authenticator>) -> Self {
-        Self { client, auth }
-    }
-}
-
-impl HeldLink for TransportHeldLink {
-    fn send(&self, lease: &NodeLease, request: &HeldRequest) -> Answer {
-        let address: SocketAddr = lease.address.parse().map_err(|_| LinkError)?;
-        // ALLOC: one request message, at most MAX_REQUEST_BYTES.
-        let mut message = Vec::new();
-        request
-            .write(&mut Output::new(&mut message, MAX_REQUEST_BYTES))
-            .map_err(|_| LinkError)?;
-        let mac = self
-            .auth
-            .sign(
-                HELD_ACTION,
-                &message,
-                &identity(&lease.node_id, &lease.ephemeral_id),
-                &[],
-            )
-            .ok_or(LinkError)?;
-        // ALLOC: the MAC header, one entry.
-        let headers = [(MAC_HEADER.to_owned(), mac)];
-        let peer = PeerId {
-            address,
-            // ALLOC: one ephemeral id a call.
-            ephemeral_id: Some(lease.ephemeral_id.clone()),
-        };
-        let call = Call {
-            action: HELD_ACTION,
-            headers: &headers,
-            compress: false,
-            deadline: Instant::now().checked_add(SEND_TIMEOUT).ok_or(LinkError)?,
-        };
-        match self.client.call(&peer, call, |out| out.bytes(&message)) {
-            Ok(answer) => HeldResponse::read(&mut Input::new(answer.message()))
-                .map(Some)
-                .map_err(|_| LinkError),
-            Err(CallError::Remote(e)) if e.is_action_not_found() => Ok(None),
-            Err(_) => Err(LinkError),
+        if let Some(answer) = answer {
+            state.placed(&lease.node_id, shards, &answer.places, now);
         }
     }
 }
