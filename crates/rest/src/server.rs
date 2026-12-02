@@ -56,8 +56,7 @@ struct Counters {
     accepted: AtomicU64,
 }
 
-/// A running server. Dropping it without [`Server::shutdown`] leaves its
-/// threads running until the process exits.
+/// A running server. Dropping it shuts it down as [`Server::shutdown`] does.
 pub struct Server {
     addr: SocketAddr,
     shared: Arc<Shared>,
@@ -203,7 +202,14 @@ impl Server {
     /// Stops accepting, lets each worker finish the request it is serving,
     /// closes idle connections within one idle poll, and joins every thread.
     pub fn shutdown(mut self) {
-        self.shared.shutdown.store(true, Ordering::Release);
+        self.stop();
+    }
+
+    /// [`Self::shutdown`], once: a second call finds nothing to join.
+    fn stop(&mut self) {
+        if self.shared.shutdown.swap(true, Ordering::AcqRel) {
+            return;
+        }
         // Wake the acceptor, which blocks in `accept`.
         drop(TcpStream::connect(wake_addr(self.addr)));
         if let Some(a) = self.acceptor.take() {
@@ -221,6 +227,12 @@ impl Server {
         if let Some(queue) = &self.shared.queue {
             queue.drain(&self.counters.open);
         }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
