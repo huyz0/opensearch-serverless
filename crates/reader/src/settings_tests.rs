@@ -15,6 +15,7 @@ fn descriptor<'a>(settings: &'a [u8]) -> IndexDescriptor<'a> {
         number_of_shards: 1,
         bucket: None,
         has_unit_layout: false,
+        unit_layout: None,
         mapping_escaped: Some(b"{}"),
         settings: Some(settings),
     }

@@ -11,6 +11,7 @@
 
 mod document;
 mod hash;
+mod index;
 mod layout;
 
 use std::fmt;
@@ -19,6 +20,7 @@ use oss_format::FormatError;
 
 pub use document::{DocumentRouting, normalize, search_routings};
 pub use hash::{declared_shard, first_hash_of, last_hash_of, murmur3_x64_h1, routing_hash};
+pub use index::IndexRouting;
 pub use layout::{Split, Unit, UnitLayout};
 pub use oss_format::ShardMode;
 

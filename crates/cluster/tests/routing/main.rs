@@ -8,6 +8,7 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 mod hashes;
+mod index_routing;
 mod layouts;
 
 use std::path::PathBuf;

@@ -617,3 +617,4 @@ src/boot/placement.rs	new		the placement prepare handler slot, filled once the w
 src/search_scroll.rs	new		scroll over a point in time, a frozen shard a page in _seq_no order; the Java keeps a scroll context in the shard and RestSearchScrollAction and RestClearScrollAction read it
 src/search_scroll_id.rs	new		the scroll id carries the view, the position and the body, so no node keeps a scroll; the Java id names per-shard contexts
 src/search_scroll_request.rs	new		the ids and keep-alive a next page or a clear names, and the search a page runs from the body the id holds
+src/index_route/shard_mode.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexCreation.java@31f9e070	ShardMode.requested/without and withLayout(UnitLayout.initial) at create; the partition refusal is new

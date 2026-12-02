@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
 
-use oss_cluster::routing::DocumentRouting;
 use oss_rest::filter_path::Filter;
 use oss_rest::{
     Exception, JSON, Length, Meta, Method, Request, Response, RestError, RouteError, Router,
@@ -176,7 +175,8 @@ pub(crate) fn shard_of(
     if routing.is_none() && index.routing_required {
         return Err(missing());
     }
-    DocumentRouting::legacy_scaled(index.shards, index.partition_size, index.routing_shards)
+    index
+        .routing()
         .and_then(|r| r.shard_for(id, routing))
         .map_err(|_| missing())
 }

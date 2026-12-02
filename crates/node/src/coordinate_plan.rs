@@ -21,6 +21,18 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let shards = held.shard.meta.number_of_shards;
         let count = usize::try_from(shards).unwrap_or(usize::MAX);
         let values = oss_cluster::routing::search_routings(routing);
+        if let Some(layout) = held.shard.meta.layout.clone() {
+            // A shard mode: the live units, or each routing value's own.
+            let routing = oss_cluster::routing::IndexRouting::Units(layout);
+            let only: Vec<u32> = if values.is_empty() {
+                routing.live_shards()
+            } else {
+                routing
+                    .shards_for_search(&values)
+                    .map_or_else(|| routing.live_shards(), |set| set.into_iter().collect())
+            };
+            return Ok((only.len(), Some(only)));
+        }
         if shards < 2 || values.is_empty() {
             return Ok((count, None));
         }

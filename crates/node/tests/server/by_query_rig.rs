@@ -54,6 +54,7 @@ fn info_of(name: &str) -> IndexInfo {
         name: name.into(),
         uuid: format!("{name}-uuid"),
         shards: 1,
+        layout: None,
         partition_size: 1,
         routing_shards: 1,
         routing_required: false,

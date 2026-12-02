@@ -29,6 +29,7 @@ impl Target for Known {
             name: name.into(),
             uuid: "u".into(),
             shards: 2,
+            layout: None,
             partition_size: 1,
             routing_shards: 2,
             routing_required: false,

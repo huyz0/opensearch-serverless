@@ -121,6 +121,7 @@ fn a_writer_reads_the_incarnation_once_a_window_and_refuses_a_replaced_index() {
             name: name.into(),
             uuid: "u1".into(),
             shards: 1,
+            layout: None,
             partition_size: 1,
             routing_shards: 1,
             routing_required: false,

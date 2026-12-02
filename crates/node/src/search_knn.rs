@@ -117,11 +117,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let mut out = Vec::new();
         for index in names.split(',').filter(|n| !n.is_empty()) {
             self.open(index, 0)?;
-            let count = self
+            // The live units of a shard mode, never a retired one.
+            let shards = self
                 .lock()
                 .peek(&set_key(index, 0))
-                .map_or(1, |held| held.shard.meta.number_of_shards.max(1));
-            out.extend((0..count).map(|shard| (index.to_owned(), shard)));
+                .map_or_else(|| vec![0], |held| held.shard.meta.live_shards());
+            out.extend(shards.into_iter().map(|shard| (index.to_owned(), shard)));
         }
         Ok(out)
     }

@@ -207,6 +207,7 @@ pub fn info_n(shards: u32) -> IndexInfo {
         name: "logs".into(),
         uuid: "u1".into(),
         shards,
+        layout: None,
         partition_size: 1,
         routing_shards: shards,
         routing_required: false,

@@ -36,6 +36,7 @@ fn index_a() -> IndexInfo {
         name: "a".into(),
         uuid: "ua".into(),
         shards: 1,
+        layout: None,
         partition_size: 1,
         routing_shards: 1,
         routing_required: false,

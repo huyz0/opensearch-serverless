@@ -49,3 +49,4 @@ src/provider/mod.rs	new		the membership provider trait and its types (ADR 0105);
 src/provider/s3_lease.rs	new		the default provider: the leases alone, no push
 src/provider/trigger.rs	new		the coalescing gate and candidate retry between a provider and the refresh
 tests/leases/provider.rs	new		a provider-named lease and the poll budget on the emulator
+src/routing/index.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/ops/DocumentRouting.java@31f9e070	one index's owned routing and IndexDescriptor.unitIds (the live shards a fan-out visits)

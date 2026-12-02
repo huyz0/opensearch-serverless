@@ -67,6 +67,7 @@ impl Local {
             name: name.to_owned(),
             uuid: "uuid".into(),
             shards,
+            layout: None,
             partition_size: get("routing_partition_size", 1),
             routing_shards: get("number_of_routing_shards", shards),
             routing_required: mapping.routing_required(),

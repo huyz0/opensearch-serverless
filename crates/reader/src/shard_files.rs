@@ -47,8 +47,12 @@ pub struct FileRange {
 pub struct IndexMeta {
     /// The index's uuid, which shard failures name.
     pub uuid: String,
-    /// How many shards the index has.
+    /// How many shards the index has: with a shard mode, its slots, which
+    /// include retired units.
     pub number_of_shards: u32,
+    /// The unit layout of an index with a shard mode; `None` for one
+    /// without, whose shards are `0..number_of_shards`.
+    pub layout: Option<Arc<oss_cluster::routing::UnitLayout>>,
     /// The index's fields; empty when the descriptor holds no mapping.
     /// Indexes with the same mapping text share one.
     pub mapping: Arc<SharedMapping>,
@@ -306,6 +310,10 @@ pub(crate) fn meta_of(descriptor: &IndexDescriptor<'_>) -> Result<IndexMeta, Rea
         // ALLOC: one uuid an open index.
         uuid: descriptor.uuid.to_string(),
         number_of_shards: descriptor.number_of_shards,
+        layout: descriptor
+            .unit_layout
+            .map(crate::index_layout::layout_of)
+            .transpose()?,
         mapping,
         settings,
     })
@@ -452,6 +460,7 @@ mod tests {
             number_of_shards: 1,
             bucket: None,
             has_unit_layout: false,
+            unit_layout: None,
             mapping_escaped: Some(mapping),
             settings: Some(settings),
         }

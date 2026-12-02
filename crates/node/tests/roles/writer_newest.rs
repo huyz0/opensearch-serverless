@@ -66,6 +66,7 @@ fn info() -> IndexInfo {
         name: "logs".into(),
         uuid: "logs-uuid".into(),
         shards: 1,
+        layout: None,
         partition_size: 1,
         routing_shards: 1,
         routing_required: false,

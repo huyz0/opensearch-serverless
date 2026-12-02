@@ -22,6 +22,7 @@ impl Target for Split {
             name: name.into(),
             uuid: "u".into(),
             shards: 4,
+            layout: None,
             partition_size: 1,
             routing_shards: 4,
             routing_required: false,
