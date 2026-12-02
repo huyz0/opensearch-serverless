@@ -27,5 +27,21 @@ pub const JOBS_CLAIMERS: IntSetting = IntSetting::new(
     "How many nodes list each registry shard when job placement is shard.",
 );
 
+/// `serverless.tasks.wait.max` (`OSS_TASKS_WAIT_MAX_SECS`): the longest, in
+/// seconds, a `GET /_tasks/{id}?wait_for_completion=true` is held; a longer
+/// `timeout` is cut to it.
+pub const TASKS_WAIT_MAX: IntSetting = IntSetting::new(
+    "serverless.tasks.wait.max",
+    300,
+    1,
+    86_400,
+    Scope::Node,
+    "The longest, in seconds, that a wait for a task to end is held.",
+);
+
 /// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[JOBS_PLACEMENT.setting(), JOBS_CLAIMERS.setting()];
+pub static SETTINGS: &[&Setting] = &[
+    JOBS_PLACEMENT.setting(),
+    JOBS_CLAIMERS.setting(),
+    TASKS_WAIT_MAX.setting(),
+];

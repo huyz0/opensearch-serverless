@@ -681,3 +681,5 @@ src/plugins/schedule_tests.rs	new		a plugin registers jobs and the node calls jo
 src/job_loop/placement.rs	new		which live nodes read a registry shard in shard placement (job framework, slice 6)
 src/job_loop/placement_tests.rs	new		the shard placement and its spread at 16, 64 and 128 nodes
 src/jobs_setting.rs	new		serverless.jobs.placement and serverless.jobs.claimers (job framework, slice 7)
+src/by_query/tasks_wait.rs	new		GET /_tasks/{id}?wait_for_completion: polled wait with a 64-waiter bound
+src/by_query/tasks_wait_tests.rs	new		the wait's tests
