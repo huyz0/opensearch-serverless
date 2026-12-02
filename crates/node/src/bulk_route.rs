@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
-use oss_writer::bulk::{Bulk, BulkBudget, Defaults, StreamConfig, stream, write_response};
+use oss_writer::bulk::{
+    Bulk, BulkBudget, ChargedBody, Defaults, StreamConfig, stream, stream_charged, write_response,
+};
 
 use crate::bulk_extra::BeforeItems;
 use crate::id_lanes::IdLanes;
@@ -36,6 +38,8 @@ pub struct BulkService {
 struct BodyRead<'r, 'a> {
     body: &'r mut oss_rest::Body<'a>,
     failure: Option<RestError>,
+    /// The bytes reserved on the body for the items answered so far.
+    items_held: usize,
 }
 
 impl Read for BodyRead<'_, '_> {
@@ -54,6 +58,20 @@ impl Read for BodyRead<'_, '_> {
                 Err(io::Error::other("the request body could not be read"))
             }
         }
+    }
+}
+
+/// The items a bulk answers are held in the request's body reservation, so
+/// a bulk of many small operations is refused by the memory pool rather
+/// than outgrowing it.
+impl ChargedBody for BodyRead<'_, '_> {
+    fn hold_items(&mut self, total: usize) -> Result<(), RestError> {
+        let more = total.saturating_sub(self.items_held);
+        if more > 0 {
+            self.body.reserve(more)?;
+            self.items_held = total;
+        }
+        Ok(())
     }
 }
 
@@ -202,8 +220,9 @@ impl BulkService {
         let mut body = BodyRead {
             body: req.body(),
             failure: None,
+            items_held: 0,
         };
-        let streamed = stream(
+        let streamed = stream_charged(
             &mut body,
             &mut buffer,
             &defaults,

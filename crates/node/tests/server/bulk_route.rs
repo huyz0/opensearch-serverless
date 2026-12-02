@@ -72,6 +72,10 @@ struct Rig {
 }
 
 fn rig(slice_bytes: usize) -> Rig {
+    rig_in(slice_bytes, &MemoryBudget::new(&support::budget_config()))
+}
+
+fn rig_in(slice_bytes: usize, memory: &MemoryBudget) -> Rig {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let log = NodeLogStore::new(store as Arc<dyn BlobStore>, "", "node-1").expect("names");
     let committer = Arc::new(NodeLogCommitter::new(
@@ -104,13 +108,7 @@ fn rig(slice_bytes: usize) -> Rig {
     ));
     let router = routes(Router::new(), Arc::clone(&service)).expect("routes");
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-    let server = Server::start(
-        listener,
-        support::server_config(),
-        router,
-        &MemoryBudget::new(&support::budget_config()),
-    )
-    .expect("starts");
+    let server = Server::start(listener, support::server_config(), router, memory).expect("starts");
     Rig {
         server,
         budget,
@@ -206,6 +204,36 @@ fn a_body_of_several_slices_is_applied_whole() {
         "{text:.300}"
     );
     assert_eq!(r.budget.in_use(), (0, 0), "the budget is free again");
+}
+
+/// The items a bulk answers are held in the request-body pool: a bulk of
+/// many small operations the pool cannot hold the answers of is refused
+/// with 429, and gives the pool back.
+#[test]
+fn a_bulk_whose_answers_outgrow_the_body_pool_is_refused() {
+    let config = oss_mem::BudgetConfig::new(64 << 20)
+        .with_pool(oss_mem::Pool::RequestBodies, 2 << 20)
+        .and_then(|c| c.with_pool(oss_mem::Pool::OpenIndexes, 16 << 20))
+        .expect("fits");
+    let memory = MemoryBudget::new(&config);
+    let r = rig_in(4096, &memory);
+    let body = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("{{\"delete\":{{\"_id\":\"{i}\"}}}}\n"))
+            .collect()
+    };
+    // A few hundred answers fit.
+    let small = post(&r, "POST", "/docs/_bulk", &body(300));
+    assert_eq!(small.status, 200, "{}", small.text());
+    // Fifty thousand answers, from a body well inside the pool's size, do not.
+    let big = body(50_000);
+    assert!(big.len() < 2 << 20);
+    let refused = post(&r, "POST", "/docs/_bulk", &big);
+    assert_eq!(refused.status, 429, "{:.300}", refused.text());
+    assert!(refused.text().contains("circuit_breaking_exception"));
+    let idle = memory.in_use(oss_mem::Pool::RequestBodies);
+    assert!(idle < 1 << 20, "given back: {idle} still held");
+    assert_eq!(r.budget.in_use(), (0, 0), "the bulk budget is free again");
 }
 
 /// The millis a time-based id was made at: its bytes lie as

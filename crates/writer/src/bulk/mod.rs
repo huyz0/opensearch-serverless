@@ -56,8 +56,36 @@ impl Default for StreamConfig {
     }
 }
 
+/// A bulk body that also holds the memory the request's answer grows to.
+pub trait ChargedBody: Read {
+    /// Holds `total` bytes for the items answered so far, reserving what is
+    /// not held yet.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a memory pool that cannot hold them; the request ends.
+    fn hold_items(&mut self, total: usize) -> Result<(), RestError>;
+}
+
+/// A body whose items are not charged: a caller with a small body of its
+/// own, such as a single document's write.
+struct Uncharged<'a>(&'a mut dyn Read);
+
+impl Read for Uncharged<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl ChargedBody for Uncharged<'_> {
+    fn hold_items(&mut self, _total: usize) -> Result<(), RestError> {
+        Ok(())
+    }
+}
+
 /// Reads `body` through `buffer`, a slice at a time, each slice granted
-/// from `budget` before its bytes are read, and applies it to `bulk`.
+/// from `budget` before its bytes are read, and applies it to `bulk`. The
+/// items it answers are not charged; [`stream_charged`] charges them.
 ///
 /// # Errors
 ///
@@ -65,6 +93,25 @@ impl Default for StreamConfig {
 /// time for the budget (429), or the body's read failing.
 pub fn stream<T: Target>(
     body: &mut dyn Read,
+    buffer: &mut [u8],
+    defaults: &Defaults,
+    budget: &BulkBudget,
+    config: StreamConfig,
+    bulk: &mut Bulk<'_, T>,
+) -> Result<(), RestError> {
+    stream_charged(&mut Uncharged(body), buffer, defaults, budget, config, bulk)
+}
+
+/// As [`stream`], and after each slice holds the bytes its items keep
+/// until the answer through [`ChargedBody::hold_items`]: a slice's items
+/// are held once it has applied, so the request keeps at most one slice's
+/// items beyond what its body holds.
+///
+/// # Errors
+///
+/// As [`stream`], and the body's refusal to hold the items.
+pub fn stream_charged<T: Target>(
+    body: &mut dyn ChargedBody,
     buffer: &mut [u8],
     defaults: &Defaults,
     budget: &BulkBudget,
@@ -91,6 +138,7 @@ pub fn stream<T: Target>(
             let ops = reader.take();
             bulk.slice(&ops)?;
             drop(ops);
+            body.hold_items(bulk.items_bytes())?;
             // Back in line for the next slice, behind whoever waits.
             drop(grant);
             grant = budget.acquire(config.slice_bytes, config.max_wait)?;
@@ -100,6 +148,7 @@ pub fn stream<T: Target>(
     let ops = reader.take();
     if !ops.is_empty() {
         bulk.slice(&ops)?;
+        body.hold_items(bulk.items_bytes())?;
     }
     drop(grant);
     Ok(())
