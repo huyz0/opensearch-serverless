@@ -12,6 +12,7 @@
 //! weight for its id, so a model stays on one node; when two nodes disagree
 //! about who is live the claim register decides which runs the slot.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_blob::BlobStore;
@@ -48,6 +49,16 @@ struct State {
     /// Whether the detector set has any change.
     registered: bool,
     owned: Vec<Owned>,
+    /// The detectors queued or running, so a pass does not list one twice.
+    inflight: HashSet<String>,
+}
+
+/// A detector slot this node should run: listed by [`Scheduler::collect`],
+/// run by [`Scheduler::execute`].
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    /// The detector's id.
+    pub id: String,
 }
 
 /// Decides, each tick, which detectors this node runs.
@@ -107,8 +118,24 @@ impl Scheduler {
     ///
     /// [`MetaError`] when the detector set cannot be read.
     pub fn tick(&self, now_ms: i64, live: &[&str]) -> Result<TickReport, MetaError> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut report = TickReport::default();
+        let (refreshed, due) = self.collect(now_ms, live)?;
+        report.refreshed = refreshed;
+        for candidate in &due {
+            self.execute(candidate, now_ms, &mut report);
+        }
+        Ok(report)
+    }
+
+    /// Refreshes when due, then lists the detectors that are due now and not
+    /// already queued or running, each marked in flight. Makes no request
+    /// beyond the refresh; the claim is [`Runner::run`]'s.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError`] when the detector set cannot be read.
+    pub fn collect(&self, now_ms: i64, live: &[&str]) -> Result<(bool, Vec<Candidate>), MetaError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let moved = state
             .live
             .iter()
@@ -117,18 +144,51 @@ impl Scheduler {
         let due = state
             .refreshed_at
             .is_none_or(|at| now_ms.saturating_sub(at) >= self.refresh_ms);
-        if due || moved {
+        let refreshed = due || moved;
+        if refreshed {
             self.refresh(&mut state, now_ms, live)?;
-            report.refreshed = true;
         }
-        for owned in &state.owned {
-            match self.runner.run(&owned.id, &owned.detector, now_ms) {
-                Ok(Outcome::NotDue) => {}
-                Ok(outcome) => report.outcomes.push((owned.id.clone(), outcome)),
-                Err(e) => report.failed.push((owned.id.clone(), e)),
+        let State {
+            owned, inflight, ..
+        } = &mut *state;
+        let mut found = Vec::new();
+        for o in owned.iter() {
+            if !inflight.contains(&o.id) && self.runner.is_due(&o.id, &o.detector, now_ms) {
+                inflight.insert(o.id.clone());
+                found.push(Candidate { id: o.id.clone() });
             }
         }
-        Ok(report)
+        Ok((refreshed, found))
+    }
+
+    /// Runs one listed detector and records what came of it in `report`.
+    /// Always clears the in-flight mark.
+    pub fn execute(&self, candidate: &Candidate, now_ms: i64, report: &mut TickReport) {
+        let detector = {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state
+                .owned
+                .iter()
+                .find(|o| o.id == candidate.id)
+                .map(|o| o.detector.clone())
+        };
+        if let Some(detector) = detector {
+            match self.runner.run(&candidate.id, &detector, now_ms) {
+                Ok(Outcome::NotDue) => {}
+                Ok(outcome) => report.outcomes.push((candidate.id.clone(), outcome)),
+                Err(e) => report.failed.push((candidate.id.clone(), e)),
+            }
+        }
+        self.release(candidate);
+    }
+
+    /// Clears the in-flight mark of `candidate`, so it can be listed again.
+    pub fn release(&self, candidate: &Candidate) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .inflight
+            .remove(&candidate.id);
     }
 
     fn refresh(&self, state: &mut State, now_ms: i64, live: &[&str]) -> Result<(), MetaError> {
@@ -175,5 +235,39 @@ impl Scheduler {
             }
         }
         Ok(())
+    }
+}
+
+impl crate::job_loop::JobKind for Scheduler {
+    type Item = Candidate;
+
+    fn name(&self) -> &'static str {
+        "anomaly-detection"
+    }
+
+    fn collect(&self, now_ms: i64, live: &[&str]) -> Vec<Candidate> {
+        // A failed read is tried again at the next pass.
+        self.collect(now_ms, live)
+            .map(|(_, due)| due)
+            .unwrap_or_default()
+    }
+
+    fn tenant(&self, _: &Candidate) -> String {
+        // Detectors have one tenant until tenants are placed.
+        super::run::TENANT.to_owned()
+    }
+
+    fn execute(&self, item: &Candidate, now_ms: i64) {
+        self.execute(item, now_ms, &mut TickReport::default());
+    }
+
+    fn release(&self, item: &Candidate) {
+        self.release(item);
+    }
+
+    fn close(&self) {
+        // A graceful stop writes the checkpoints of the models fed since their
+        // last one, within the time a stop can spare.
+        let _ = self.runner.flush(std::time::Duration::from_secs(5));
     }
 }
