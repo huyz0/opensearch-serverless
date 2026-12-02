@@ -76,6 +76,9 @@ fn store_reads_each_shard_commit_only_when_drawn() {
     publish(&r, "logs", 1, &[2000, 48]);
     index(&r, "torn", 1);
     put_register(&r, "torn", 0, b"not a manifest");
+    // Nothing published: an empty shard.
+    index(&r, "empty", 1);
+    assert_eq!(get(&r, "/_cat/shards/empty?h=store&bytes=b").text(), "0\n");
     let (reply, asked) = sent(&r, || {
         get(&r, "/_cat/shards/logs,torn?h=index,shard,store&bytes=b")
     });
@@ -94,6 +97,10 @@ fn store_reads_each_shard_commit_only_when_drawn() {
         "1\n0\n"
     );
     assert_eq!(get(&r, "/_cat/shards/logs?h=sto&bytes=zz").status, 400);
+    // A sort key that cannot sort is refused before any commit is read.
+    let (bad, asked) = sent(&r, || get(&r, "/_cat/shards/logs?h=store&s=bogus"));
+    assert_eq!(bad.status, 400, "{}", bad.text());
+    assert_eq!(asked, [(S3Op::Get, 1)], "{asked:?}");
 }
 
 #[test]

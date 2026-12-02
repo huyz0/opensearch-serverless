@@ -69,8 +69,10 @@ impl CatService {
                 format!("these indices have more than {MAX_ROWS} shards: name fewer indices"),
             ));
         }
+        // Shaped with the sort first, so a key that cannot sort is refused
+        // before any commit is read; shaped again once the sizes are in.
         table
-            .shape(columns.as_deref(), None)
+            .shape(columns.as_deref(), sort.as_deref())
             .map_err(RestError::illegal_argument)?;
         let drawn = table.draws(shards::SIZE_COLUMN);
         let unit = if drawn {
