@@ -63,6 +63,11 @@ impl MappingError {
         )
     }
 
+    /// `Float.parseFloat`'s refusal of a blank string.
+    pub fn number_format_empty() -> Self {
+        Self::new("number_format_exception", "empty String")
+    }
+
     /// `ArithmeticException`.
     pub fn arithmetic(reason: &str) -> Self {
         Self::new("arithmetic_exception", reason)

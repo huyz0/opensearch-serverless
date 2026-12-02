@@ -74,6 +74,9 @@ pub struct Field {
     /// A `knn_vector` field's `dimension` and space; its type is unsupported
     /// for every query but `knn`.
     pub knn: Option<KnnField>,
+    /// A `rank_feature` field's `positive_score_impact`; its type is
+    /// unsupported for every query but `rank_feature` and `exists`.
+    pub rank_feature: Option<bool>,
     /// What the `fields` API reads of the field.
     pub fetch: Fetch,
 }
@@ -325,6 +328,7 @@ impl Mapping {
         let mut space = None;
         let mut engine = None;
         let mut model = None;
+        let mut positive = true;
         let (mut analyzer, mut search, mut quote) = (None, None, None);
         while let Some(Kind::FieldName) = p.next_token() {
             let key = p.text();
@@ -338,6 +342,7 @@ impl Mapping {
                 "scaling_factor" => scaling = text.parse::<f64>().ok(),
                 "space_type" => space = Some(text),
                 "model_id" => model = Some(text),
+                "positive_score_impact" => positive = text != "false",
                 "method" if p.current_token() == Some(Kind::StartObject) => {
                     while let Some(Kind::FieldName) = p.next_token() {
                         let inner = p.text();
@@ -422,40 +427,8 @@ impl Mapping {
             }
         }
         let is_knn = ty == "knn_vector";
-        let ty = match (ty, options) {
-            (other, Some(option)) => {
-                // ALLOC: one description a field this reader does not search.
-                FieldType::Unsupported(format!("a [{other}] field with [{option}]"))
-            }
-            ("text", None) => FieldType::Text,
-            ("keyword", None) => FieldType::Keyword,
-            ("byte", None) => FieldType::Int {
-                name: "byte",
-                min: i64::from(i8::MIN),
-                max: i64::from(i8::MAX),
-            },
-            ("short", None) => FieldType::Int {
-                name: "short",
-                min: i64::from(i16::MIN),
-                max: i64::from(i16::MAX),
-            },
-            ("integer", None) => FieldType::Int {
-                name: "integer",
-                min: i64::from(i32::MIN),
-                max: i64::from(i32::MAX),
-            },
-            ("long", None) => FieldType::Long,
-            ("date", None) => FieldType::Date,
-            ("float", None) => FieldType::Float,
-            ("double", None) => FieldType::Double,
-            ("half_float", None) => FieldType::HalfFloat,
-            ("geo_point", None) => FieldType::GeoPoint,
-            ("scaled_float", None) if scaling.is_some_and(|f| f.is_finite() && f > 0.0) => {
-                FieldType::Scaled(scaling.unwrap_or(1.0).to_bits())
-            }
-            // ALLOC: one description a field this reader does not search.
-            (other, None) => FieldType::Unsupported(format!("a [{other}] field")),
-        };
+        let rank_feature = (ty == "rank_feature" && options.is_none()).then_some(positive);
+        let ty = FieldType::of(ty, options, scaling);
         if self.fields.len() >= MAX_FIELDS {
             // ALLOC: error path; one message.
             return Err(MappingError(format!("more than [{MAX_FIELDS}] fields")));
@@ -474,6 +447,7 @@ impl Mapping {
                 analyzer: pinned.map(str::to_owned),
                 indexed,
                 doc_values,
+                rank_feature,
                 fetch: Fetch {
                     // ALLOC: one name a multi-field, at most MAX_FIELDS.
                     parent: multi_of.map(str::to_owned),

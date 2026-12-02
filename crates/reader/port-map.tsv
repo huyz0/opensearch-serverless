@@ -458,3 +458,5 @@ src/shard_files/tests.rs	new		tests of the commit register limit, an empty commi
 src/prune_judge.rs	new		whether a commit digest rules a query out, judged on the query as the shard lowers it
 src/prune_judge_tests.rs	new		tests of prune_judge.rs
 src/termvectors_api.rs	port	server/src/main/java/org/opensearch/index/termvectors/TermVectorsService.java@3.10.0	the document found by its _id term, its vectors generated from _source, and the shard field and term statistics
+src/dsl/queries/rank_feature.rs	port	modules/mapper-extras/src/main/java/org/opensearch/index/query/RankFeatureQueryBuilder.java@3.10.0	parser and doToQuery over the engine FeatureQuery; RankFeatureFieldType existsQuery
+src/dsl/queries/rank_feature_tests.rs	new		tests of the rank_feature query parser
