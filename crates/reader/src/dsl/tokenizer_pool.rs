@@ -52,3 +52,36 @@ impl Drop for PooledTokenizer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dsl::tokens::Recorder;
+
+    fn kept() -> usize {
+        TOKENIZERS.with(|pool| pool.borrow().len())
+    }
+
+    #[test]
+    fn a_thread_keeps_at_most_two_tokenizers() {
+        let (a, b, c) = (pooled_tokenizer(), pooled_tokenizer(), pooled_tokenizer());
+        drop((a, b, c));
+        assert_eq!(kept(), KEPT_TOKENIZERS);
+        drop(pooled_tokenizer());
+        assert_eq!(kept(), KEPT_TOKENIZERS);
+    }
+
+    #[test]
+    fn a_returned_tokenizer_starts_a_new_document() {
+        let mut first = pooled_tokenizer();
+        let mut rec = Recorder::new(1 << 10);
+        // A document left half read, then a malformed one.
+        first.feed(b"{\"a\":[1,", &mut rec).expect("a prefix");
+        drop(first);
+        let mut second = pooled_tokenizer();
+        let mut rec = Recorder::new(1 << 10);
+        second.feed(br#"{"b":2}"#, &mut rec).expect("a document");
+        second.finish(&mut rec).expect("a whole document");
+        assert!(!rec.is_empty());
+    }
+}
