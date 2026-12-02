@@ -367,6 +367,7 @@ pub fn routes<S: BlobStore + 'static>(
     let templating = Arc::clone(&service);
     let ranking = Arc::clone(&service);
     let scrolling = Arc::clone(&service);
+    let explaining = Arc::clone(&service);
     router
         .route(
             Method::Get,
@@ -400,6 +401,7 @@ pub fn routes<S: BlobStore + 'static>(
         .and_then(|router| template::routes(router, templating))
         .and_then(|router| rank_eval::routes(router, ranking))
         .and_then(|router| scroll::routes(router, scrolling))
+        .and_then(|router| explain::routes(router, explaining))
 }
 
 #[path = "search_alias.rs"]
@@ -410,6 +412,8 @@ mod analyze;
 mod body;
 #[path = "search_count.rs"]
 mod count;
+#[path = "search_explain.rs"]
+mod explain;
 #[path = "search_field_caps.rs"]
 mod field_caps;
 #[path = "search_frozen.rs"]

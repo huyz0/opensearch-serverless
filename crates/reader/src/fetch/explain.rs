@@ -70,6 +70,22 @@ fn rewritten(query: &BooleanQuery) -> BooleanQuery {
     q
 }
 
+/// The explanation of document `doc` for `query`, as a hit's is given.
+///
+/// # Errors
+/// The engine's message when the document cannot be explained.
+pub fn explain_doc(
+    searcher: &IndexSearcher<'_, '_>,
+    query: &BooleanQuery,
+    doc: i32,
+) -> Result<Explanation, String> {
+    searcher
+        .explain(&rewritten(query), doc)
+        .map(|e| as_opensearch_names_it(&e))
+        // ALLOC: error path; one message.
+        .map_err(|e| e.to_string())
+}
+
 /// The explanation of each of `hits`, in order, for `query` over `segments`.
 ///
 /// # Errors
@@ -128,7 +144,8 @@ pub fn write_explanation(out: &mut dyn Write, e: &Explanation) -> io::Result<()>
     write_node(out, e)
 }
 
-fn write_node(out: &mut dyn Write, e: &Explanation) -> io::Result<()> {
+/// Writes one explanation as an object: its value, description and details.
+pub fn write_node(out: &mut dyn Write, e: &Explanation) -> io::Result<()> {
     write!(out, "{{\"value\":{},\"description\":", e.value_string())?;
     // OpenSearch scores through its per-field similarity, which names itself.
     write_json_str(

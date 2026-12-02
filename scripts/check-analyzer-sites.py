@@ -21,6 +21,7 @@ SITES = {
     "crates/node/src/search.rs",
     "crates/node/src/search_analyze.rs",
     "crates/node/src/search_count.rs",
+    "crates/reader/src/explain_api.rs",
     "crates/node/src/search_frozen.rs",
     "crates/node/src/search_msearch.rs",
     # Never judges an index that pins an analyzer: its shards are searched.
