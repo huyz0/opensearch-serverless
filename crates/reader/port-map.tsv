@@ -424,3 +424,5 @@ src/dsl/queries/terms_set_tests.rs	new		tests of terms_set parsing, building and
 src/dsl/tokens_tests.rs	new		tests of the token recorder and its pull parser
 src/dsl/source_now.rs	port	server/src/main/java/org/opensearch/search/builder/SearchSourceBuilder.java@3.10.0	the instant now means in a search's date math, resolved into the aggregations' range bounds once for every shard
 src/index_layout.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/IndexDescriptor.java@31f9e070	unitIds(): the live units a search of a moded index visits
+src/shard_files/ahead.rs	new		the descriptor and commit register a search plan read once, handed to the shard opens that follow so each reads neither again
+src/shard_files/tests.rs	new		tests of the commit register limit, an empty commit and pinned mappings

@@ -1,0 +1,266 @@
+//! Planning a search over shards from each index's descriptor, read once,
+//! instead of opening its shard 0.
+//!
+//! A search needs an index's shard count (and its routing settings) before
+//! it fans out. It took them from shard 0, opened for the purpose: a cold
+//! open (descriptor, commit register, opening reads) of a shard the query
+//! may never need, one index after another. The plan reads only the
+//! descriptor, every index's at once, and hands it to the opens that follow,
+//! so a cold shard reads its register and opening files and no second
+//! descriptor.
+//!
+//! What a plan needs of an index, its shape (shard count and routing
+//! layout), is fixed for the life of the index's uuid, so the shape read
+//! from a descriptor is kept, a few thousand indexes at most: a search whose
+//! shard 0 is not open here (routed elsewhere, or refused at the shard
+//! limit) plans again without a request.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use oss_blob::BlobStore;
+use oss_format::Setting;
+use oss_reader::{IndexMeta, ReadAhead, RegisterAhead};
+
+use super::open_shard::{open_failure, set_key};
+use super::{Answer, SearchService};
+
+/// The most descriptors one plan reads at a time.
+const READ_CONCURRENCY: usize = 16;
+
+/// The most index shapes a node keeps; at the bound the kept ones are
+/// dropped together and read again from descriptors as searches need them.
+const SHAPES_KEPT: usize = 4_096;
+
+/// What a plan read ahead of the opens, by index and by shard.
+#[derive(Default)]
+pub(crate) struct PlanReads {
+    /// Each planned index's descriptor register, for an index not open here.
+    descriptors: HashMap<String, Vec<u8>>,
+    /// Commit registers read ahead, by index and shard: `None` for an
+    /// absent one.
+    registers: HashMap<String, HashMap<u32, Option<Vec<u8>>>>,
+}
+
+impl PlanReads {
+    /// What was read ahead for shard `shard` of `index`.
+    pub(crate) fn ahead(&self, index: &str, shard: u32) -> ReadAhead<'_> {
+        ReadAhead {
+            descriptor: self.descriptors.get(index).map(Vec::as_slice),
+            register: self
+                .registers
+                .get(index)
+                .and_then(|shards| shards.get(&shard))
+                .map(|found| match found {
+                    Some(bytes) => RegisterAhead::Value(bytes),
+                    None => RegisterAhead::Absent,
+                }),
+        }
+    }
+}
+
+/// What a plan needs of an index: how many shards it has and how routing
+/// spreads documents over them. Fixed for the life of the index's uuid.
+#[derive(Clone, Debug)]
+pub(crate) struct Shape {
+    /// `index.number_of_shards`.
+    pub(crate) shards: u32,
+    /// `index.routing_partition_size`, 1 when unset or unreadable.
+    pub(crate) partition: u32,
+    /// `index.number_of_routing_shards`, the shard count when unset or
+    /// unreadable.
+    pub(crate) routing_shards: u32,
+    /// The unit layout of an index with a shard mode, which a split
+    /// changes: such a shape is never kept.
+    pub(crate) layout: Option<Arc<oss_cluster::routing::UnitLayout>>,
+}
+
+impl Shape {
+    /// The shape of the index `meta` describes.
+    pub(crate) fn of(meta: &IndexMeta) -> Self {
+        let shards = meta.number_of_shards;
+        let setting = |key: &str, default: u32| match meta.settings.get(key) {
+            Some(Setting::Value(text)) => text.trim().parse().unwrap_or(default),
+            _ => default,
+        };
+        Self {
+            shards,
+            partition: setting("index.routing_partition_size", 1),
+            routing_shards: setting("index.number_of_routing_shards", shards),
+            layout: meta.layout.clone(),
+        }
+    }
+}
+
+/// Index shapes read from descriptors, with the uuid each was read for.
+#[derive(Default)]
+pub(crate) struct Shapes {
+    by_index: HashMap<String, (String, Shape)>,
+}
+
+impl Shapes {
+    /// The shape kept for `index`.
+    fn get(&self, index: &str) -> Option<Shape> {
+        self.by_index.get(index).map(|(_, shape)| shape.clone())
+    }
+
+    /// Keeps `shape` for `index` of `uuid`, dropping every kept shape first
+    /// at the bound.
+    fn keep(&mut self, index: &str, uuid: &str, shape: Shape) {
+        if shape.layout.is_some() {
+            return;
+        }
+        if self.by_index.len() >= SHAPES_KEPT && !self.by_index.contains_key(index) {
+            self.by_index.clear();
+        }
+        // ALLOC: one name and uuid an index planned cold, at most SHAPES_KEPT.
+        self.by_index
+            .insert(index.to_owned(), (uuid.to_owned(), shape));
+    }
+
+    /// Drops the shape kept for `index` unless it was read for `uuid`: an
+    /// open found the index under another uuid, so it was made again.
+    pub(crate) fn check(&mut self, index: &str, uuid: &str) {
+        if self
+            .by_index
+            .get(index)
+            .is_some_and(|(kept, _)| kept != uuid)
+        {
+            self.by_index.remove(index);
+        }
+    }
+
+    /// Drops the shape kept for `index`.
+    pub(crate) fn forget(&mut self, index: &str) {
+        self.by_index.remove(index);
+    }
+}
+
+/// An index as a plan sees it: its shape, from an open shard 0, a kept
+/// shape, or its descriptor.
+pub(crate) struct Planned {
+    pub(crate) shape: Shape,
+}
+
+impl<S: BlobStore + 'static> SearchService<S> {
+    /// The shape of each of `indexes`, in order: an open shard 0's, else a
+    /// kept one, else the descriptor's, every missing one read at once and
+    /// kept in `reads` for the opens that follow.
+    ///
+    /// # Errors
+    ///
+    /// The answer an open of the index's shard 0 would give: 404 for an
+    /// index no descriptor names, and the other refusals of a descriptor.
+    pub(super) fn plan_indexes(
+        &self,
+        indexes: &[&str],
+        reads: &mut PlanReads,
+    ) -> Result<Vec<Planned>, Answer> {
+        // ALLOC: one entry an index, at most the search's index cap.
+        let mut shapes: Vec<Option<Shape>> = indexes
+            .iter()
+            .map(|index| {
+                self.lock()
+                    .peek(&set_key(index, 0))
+                    .map(|held| Shape::of(&held.shard.meta))
+                    .or_else(|| self.shapes().get(index))
+            })
+            .collect();
+        // ALLOC: one entry an index not open here.
+        let cold: Vec<(usize, &str)> = shapes
+            .iter()
+            .zip(indexes)
+            .enumerate()
+            .filter(|(_, (shape, _))| shape.is_none())
+            .map(|(at, (_, index))| (at, *index))
+            .collect();
+        let request = oss_blob::cost::capture();
+        let read = oss_coordinator::fanout::run(READ_CONCURRENCY, &cold, |(_, index)| {
+            let _scope = oss_blob::cost::enter(request.clone());
+            oss_reader::read_descriptor(&self.store, &self.base, index)
+                .map_err(|e| open_failure(index, e))?
+                .ok_or_else(|| {
+                    open_failure(
+                        index,
+                        oss_reader::ReaderError::Blob(oss_blob::BlobError::NotFound),
+                    )
+                })
+        });
+        for ((at, index), outcome) in cold.iter().zip(read) {
+            let (bytes, meta) = match outcome {
+                Ok(found) => found,
+                Err(oss_coordinator::fanout::TaskError::Failed(answer)) => return Err(answer),
+                Err(oss_coordinator::fanout::TaskError::Panicked) => {
+                    return Err(open_failure(
+                        index,
+                        oss_reader::ReaderError::Blob(oss_blob::BlobError::Stream(
+                            "a descriptor read panicked",
+                        )),
+                    ));
+                }
+            };
+            let shape = Shape::of(&meta);
+            self.shapes().keep(index, &meta.uuid, shape.clone());
+            // ALLOC: one name and descriptor an index not open here.
+            reads.descriptors.insert((*index).to_owned(), bytes);
+            if let Some(slot) = shapes.get_mut(*at) {
+                *slot = Some(shape);
+            }
+        }
+        // Every slot was filled above, or the plan returned early.
+        Ok(shapes
+            .into_iter()
+            .flatten()
+            .map(|shape| Planned { shape })
+            .collect())
+    }
+
+    /// The kept index shapes, locked.
+    pub(crate) fn shapes(&self) -> std::sync::MutexGuard<'_, Shapes> {
+        self.shapes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SHAPES_KEPT, Shape, Shapes};
+
+    const ONE: Shape = Shape {
+        shards: 3,
+        partition: 1,
+        routing_shards: 3,
+        layout: None,
+    };
+
+    #[test]
+    fn a_shape_is_kept_until_its_index_is_seen_under_another_uuid() {
+        let mut shapes = Shapes::default();
+        shapes.keep("a", "u1", ONE.clone());
+        shapes.check("a", "u1");
+        assert!(shapes.get("a").is_some_and(|s| s.shards == 3));
+        shapes.check("a", "u2");
+        assert!(shapes.get("a").is_none());
+        shapes.keep("a", "u2", ONE);
+        shapes.forget("a");
+        assert!(shapes.get("a").is_none());
+    }
+
+    #[test]
+    fn the_kept_shapes_are_dropped_together_at_the_bound() {
+        let mut shapes = Shapes::default();
+        for n in 0..SHAPES_KEPT {
+            shapes.keep(&format!("i{n}"), "u", ONE);
+        }
+        shapes.keep("i0", "u", ONE);
+        assert_eq!(
+            shapes.by_index.len(),
+            SHAPES_KEPT,
+            "a kept index is replaced"
+        );
+        shapes.keep("new", "u", ONE);
+        assert_eq!(shapes.by_index.len(), 1);
+        assert!(shapes.get("new").is_some_and(|s| s.shards == 3));
+    }
+}

@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use oss_blob::{BlobError, BlobStore};
 use oss_mem::{Pool, Reservation};
+use oss_reader::commit_push::NewestSource;
 use oss_reader::commit_push::ShardKey;
 use oss_reader::failure::{Failure, Meta, SearchError};
 use oss_reader::open_cost::open_bytes;
-use oss_reader::{ReaderError, ShardFiles, open_located_with};
+use oss_reader::{ReadAhead, ReaderError, ShardFiles, open_located_with};
 use oss_rest::RestError;
 
 use super::{Answer, Held, SearchService};
@@ -80,6 +81,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
         shard: u32,
         single: bool,
     ) -> Result<Arc<Held<S>>, Answer> {
+        self.open_shard_ahead(index, shard, single, ReadAhead::default())
+    }
+
+    /// [`Self::open_shard`], a cold open reading only what `ahead` lacks.
+    pub(super) fn open_shard_ahead(
+        &self,
+        index: &str,
+        shard: u32,
+        single: bool,
+        ahead: ReadAhead<'_>,
+    ) -> Result<Arc<Held<S>>, Answer> {
         let key = set_key(index, shard);
         loop {
             // The lock is released before waiting.
@@ -91,7 +103,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
             }
         }
         let lead = Lead::new(&self.open, &key);
-        let (files, meta, unpublished) = match self.find_commit(index, shard) {
+        let found = self.find_commit(index, shard, ahead);
+        // A kept shape is dropped when the index is gone, has fewer shards,
+        // or was made again under another uuid.
+        #[cfg(feature = "coordinator")]
+        match &found {
+            Ok((_, meta, _)) if shard < meta.number_of_shards => {
+                self.shapes().check(index, &meta.uuid);
+            }
+            _ => self.shapes().forget(index),
+        }
+        let (files, meta, unpublished) = match found {
             Ok(found) => found,
             Err(ReaderError::Format(oss_format::FormatError::NotFollowable {
                 reason: "no such shard",
@@ -211,21 +233,24 @@ impl<S: BlobStore + 'static> SearchService<S> {
 
     /// The latest commit of shard `shard` of `index`: the one its writer pushed
     /// since this node's reader let go of an older one, which costs the
-    /// descriptor's one GET; else the register's, two.
+    /// descriptor's one GET; else the register's, two, less what `ahead`
+    /// already read.
     fn find_commit(
         &self,
         index: &str,
         shard: u32,
+        ahead: ReadAhead<'_>,
     ) -> Result<(ShardFiles, oss_reader::IndexMeta, bool), ReaderError> {
         let key = ShardKey::new(index, shard);
         let taken = lock_pushed(&self.pushed).take(&key, self.now_millis());
         if let Some(taken) = taken
-            && let Ok((files, meta)) = ShardFiles::open_pushed_with_meta(
+            && let Ok((files, meta)) = ShardFiles::open_pushed_ahead_with_meta(
                 &self.store,
                 &self.base,
                 index,
                 shard,
                 &taken.value,
+                ahead.descriptor,
             )
             && meta.uuid == taken.uuid
         {
@@ -234,16 +259,16 @@ impl<S: BlobStore + 'static> SearchService<S> {
         // No push, a push that is no commit, or one for an index since
         // recreated: the register decides, or the newer commit its writer
         // says it staged after it.
-        let opened = match self.newest.get() {
-            Some(source) => ShardFiles::open_asking_with_meta(
-                &self.store,
-                &self.base,
-                index,
-                shard,
-                source.as_ref(),
-            ),
-            None => ShardFiles::open_with_meta(&self.store, &self.base, index, shard),
-        };
+        let opened = ShardFiles::open_ahead_with_meta(
+            &self.store,
+            &self.base,
+            index,
+            shard,
+            ahead,
+            self.newest
+                .get()
+                .map(|source| source.as_ref() as &dyn NewestSource),
+        );
         match opened {
             // The writer took the shard and its first publish has not
             // landed: what it wrote is in its tail, which the overlay and
