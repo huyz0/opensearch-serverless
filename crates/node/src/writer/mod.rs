@@ -99,7 +99,7 @@ pub use incarnation::{DescriptorIncarnation, FENCE_WINDOW, Incarnation};
 pub use janitor_pass::{HeldShard, JanitorPass, JanitorReport, PassLimits};
 pub use janitor_timer::{JanitorTimer, SweepConfig};
 pub use lease::{LoadReport, MembershipLeaseWrite};
-pub use opener::{HeadOpener, OpenRefused, ShardOpener, WARM_FETCH_MAX_BYTES};
+pub use opener::{HandOver, HeadOpener, OpenRefused, ShardOpener, WARM_FETCH_MAX_BYTES};
 pub use orphan_timer::{BucketMemberSweep, LiveLeases, OrphanParts, OrphanTimer};
 pub use packs::{PackConfig, SETTINGS as PACK_SETTINGS};
 pub use prepare::{PREPARED_KEPT, PREPARED_MARKERS, PREPARED_NAME_BYTES, Standby};

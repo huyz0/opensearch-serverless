@@ -25,6 +25,8 @@ pub(in crate::writer) struct Extent {
 pub struct Standby {
     /// The register generation the commit was read at.
     pub(in crate::writer) generation: u64,
+    /// The register's bytes at that generation: the commit's manifest.
+    pub(in crate::writer) manifest: Vec<u8>,
     /// The commit's files, as read.
     pub(in crate::writer) extents: Vec<Extent>,
     /// The restored files.
@@ -72,6 +74,8 @@ pub(in crate::writer) fn restore_standby(
         return Ok(None);
     };
     buf.truncate(read.len);
+    // Kept with the standby: the manifest's length, not the read buffer's.
+    buf.shrink_to_fit();
     let Ok(manifest) = CommitManifest::parse(&buf) else {
         return Ok(None);
     };
@@ -108,6 +112,7 @@ pub(in crate::writer) fn restore_standby(
     }
     Ok(Some(Standby {
         generation: read.generation,
+        manifest: buf,
         extents,
         dir,
         reserved,

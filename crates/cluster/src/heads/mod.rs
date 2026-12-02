@@ -17,7 +17,7 @@ pub use descriptor::{
     Described, DescriptorBucketHeads, Descriptors, MEMBERSHIP_CACHE_MILLIS, OpenShards,
 };
 pub use registers::{HeadAt, HeadRegisters};
-pub use store::{Acquisition, ShardHeadStore};
+pub use store::{Acquisition, ShardHeadStore, TransferRead};
 
 use crate::placement::murmur3;
 

@@ -279,6 +279,13 @@ impl Publishing {
         lock(&self.lazy).published(key.clone(), max_seq_no);
     }
 
+    /// The register generation shard `key`'s publisher last wrote, when
+    /// it has a publisher that remembers one.
+    pub(super) fn last_generation(&self, key: &Key) -> Option<u64> {
+        let publisher = lock(&self.publishers).get(key).map(Arc::clone)?;
+        lock(&publisher).last_generation()
+    }
+
     /// The publisher of `key`, made when it has none.
     ///
     /// # Errors

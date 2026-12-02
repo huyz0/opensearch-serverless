@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
-use oss_cluster::heads::{Acquisition, ShardHeadStore};
-use oss_format::{ShardKey, ShardRef};
+use oss_cluster::heads::{Acquisition, ShardHeadStore, TransferRead};
+use oss_format::{ShardHead, ShardKey, ShardRef};
 use oss_meta::DescriptorStore;
 use oss_writer::bulk::IndexInfo;
 use oss_writer::mapping::MappingInterner;
@@ -19,94 +19,14 @@ use super::prepare::standby::{Standby, restore_standby};
 use oss_mem::MemoryBudget;
 
 mod adopt;
+mod contract;
 mod locks;
 mod restore;
 use super::takeover::Opening;
 use super::{ModuleLoader, ShardSlot, Takeover, WriterRole, lock, publish_age_of};
 pub use adopt::WARM_FETCH_MAX_BYTES;
+pub use contract::{HandOver, OpenRefused, ShardOpener};
 pub(super) use locks::OpenLocks;
-
-/// Why a shard cannot be opened here.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpenRefused {
-    /// Why, as a message.
-    pub reason: String,
-    /// The live node whose head holds the shard, when that is why.
-    pub holder: Option<String>,
-}
-
-impl std::fmt::Display for OpenRefused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.reason)
-    }
-}
-
-impl From<String> for OpenRefused {
-    fn from(reason: String) -> Self {
-        Self {
-            reason,
-            holder: None,
-        }
-    }
-}
-
-/// What a role asks when a write names a shard it does not hold.
-pub trait ShardOpener: Send + Sync {
-    /// Opens `shard` of `index` on `role`.
-    ///
-    /// # Errors
-    ///
-    /// Why the shard cannot be held here, with the holder when another live
-    /// node holds it.
-    fn open(&self, role: &WriterRole, index: &IndexInfo, shard: u32) -> Result<(), OpenRefused>;
-
-    /// Gives back the head of a shard this node closed at `term`, when it
-    /// still names this process; whether it did. An opener with no head to
-    /// give back answers false.
-    fn give_back(&self, _index: &str, _uuid: &str, _shard: u32, _term: i64) -> bool {
-        false
-    }
-
-    /// Hands the head of a shard this node holds at `term` to process
-    /// `to` (node and ephemeral id) in one swap: `Some(true)` when it did,
-    /// `Some(false)` when the swap may have landed before its answer was
-    /// lost, `None` when the head cannot be handed over (an opener with no
-    /// heads, a bucket member, a head that no longer names this process).
-    fn hand_over(&self, _at: (&str, &str, u32), _term: i64, _to: (&str, &str)) -> Option<bool> {
-        None
-    }
-
-    /// Opens `shard` of `index` only when its head was handed to this
-    /// process: whether it did. It never takes a head that was not.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::open`], for a handed-over shard that cannot be opened.
-    fn open_handed(&self, _: &WriterRole, _: &IndexInfo, _: u32) -> Result<bool, OpenRefused> {
-        Ok(false)
-    }
-
-    /// The ephemeral id of the process this opener takes heads as; `None`
-    /// for an opener that takes no heads.
-    fn ephemeral_id(&self) -> Option<&str> {
-        None
-    }
-
-    /// Restores the commit shard `at`'s register names into a standby, its
-    /// bytes reserved from `budget` and at most the bound given with it. An
-    /// opener that reads no store keeps none.
-    ///
-    /// # Errors
-    ///
-    /// No memory for the standby.
-    fn standby(
-        &self,
-        _at: &ShardRef<'_>,
-        _budget: (&MemoryBudget, u64),
-    ) -> Result<Option<Standby>, String> {
-        Ok(None)
-    }
-}
 
 /// Reads a bucket member's latest commit and its version: the bucket and the
 /// index uuid in, `None` before the member's first commit.
@@ -228,8 +148,27 @@ impl ShardOpener for HeadOpener {
             .unwrap_or(false)
     }
 
-    fn hand_over(&self, at: (&str, &str, u32), term: i64, to: (&str, &str)) -> Option<bool> {
-        self.transfer_head(at, term, to)
+    fn hand_over_read(
+        &self,
+        (index, uuid, shard): (&str, &str, u32),
+        term: i64,
+        to_node: &str,
+    ) -> Option<TransferRead> {
+        let from = (self.node_id.as_str(), self.ephemeral_id.as_str());
+        // A read that failed hands nothing over: the shard is given back
+        // and moves cold, as a head that moved does.
+        self.heads
+            .transfer_read(index, shard, from, term, uuid, to_node)
+            .ok()
+            .flatten()
+    }
+
+    fn hand_over(&self, read: TransferRead, to: (&str, &str)) -> HandOver {
+        match self.heads.transfer_swap(read, to) {
+            Ok(Some(head)) => HandOver::Done(head),
+            Ok(None) => HandOver::Cannot,
+            Err(_) => HandOver::Unknown,
+        }
     }
 
     fn open_handed(
@@ -239,6 +178,17 @@ impl ShardOpener for HeadOpener {
         shard: u32,
     ) -> Result<bool, OpenRefused> {
         self.open_handed_here(role, index, shard)
+    }
+
+    fn open_handed_as(
+        &self,
+        role: &WriterRole,
+        index: &IndexInfo,
+        shard: u32,
+        head: ShardHead,
+        generation: Option<u64>,
+    ) -> Result<bool, OpenRefused> {
+        self.open_handed_from(role, index, shard, head, generation)
     }
 }
 
@@ -285,6 +235,9 @@ impl HeadOpener {
                 (ours, handed)
             }
         };
+        // The commit the old holder's word named, when the standby holds it.
+        let mut handed = handed;
+        let known = handed.as_mut().and_then(|h| h.register.take());
         let woke = ours.is_some();
         let won = match ours.or_else(|| handed.as_ref().map(|t| t.head.clone())) {
             Some(head) => Acquisition::Won {
@@ -332,6 +285,8 @@ impl HeadOpener {
         // commit to be judged against and swapped in over.
         let register = if bucketed {
             None
+        } else if known.is_some() {
+            known
         } else {
             let key = at.manifest_key(&self.base).map_err(|e| e.to_string())?;
             // ALLOC: one buffer a shard opened, buffer_bytes.

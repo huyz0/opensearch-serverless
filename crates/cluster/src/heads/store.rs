@@ -10,6 +10,15 @@ use super::shard_head_key;
 use crate::error::ClusterError;
 use crate::lease::{LeaseClock, LivenessOracle};
 
+/// A head read to be handed over: its key, the generation read and the
+/// head as read. Made by [`ShardHeadStore::transfer_read`].
+#[derive(Debug, Clone)]
+pub struct TransferRead {
+    key: String,
+    generation: u64,
+    head: ShardHead,
+}
+
 /// What a take came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Acquisition {
@@ -255,6 +264,8 @@ impl ShardHeadStore {
     /// the head moved, names someone else, or is a bucket's member (those
     /// are given back and taken as before): 2 requests, after the
     /// descriptor read that finds whether the index is bucketed.
+    /// [`Self::transfer_read`] and [`Self::transfer_swap`] are its two
+    /// halves.
     ///
     /// # Errors
     ///
@@ -263,11 +274,36 @@ impl ShardHeadStore {
         &self,
         index: &str,
         shard: u32,
+        from: (&str, &str),
+        term: i64,
+        index_uuid: &str,
+        to: (&str, &str),
+    ) -> Result<Option<ShardHead>, ClusterError> {
+        match self.transfer_read(index, shard, from, term, index_uuid, to.0)? {
+            Some(read) => self.transfer_swap(read, to),
+            None => Ok(None),
+        }
+    }
+
+    /// The first half of [`Self::transfer`]: the head read, when it may be
+    /// handed from `(node_id, ephemeral_id)` at `term` to node `to_node`.
+    /// The holder reads it before it holds its writes back, so the pause
+    /// is the swap alone: a head is written only by its holder until it
+    /// lets go, so the generation read stays the head's. 1 request, after
+    /// the descriptor read that finds whether the index is bucketed.
+    ///
+    /// # Errors
+    ///
+    /// The store failing, or a head that does not parse.
+    pub fn transfer_read(
+        &self,
+        index: &str,
+        shard: u32,
         (node_id, ephemeral_id): (&str, &str),
         term: i64,
         index_uuid: &str,
-        (to_node, to_ephemeral): (&str, &str),
-    ) -> Result<Option<ShardHead>, ClusterError> {
+        to_node: &str,
+    ) -> Result<Option<TransferRead>, ClusterError> {
         if self.member_of(index, shard, Some(index_uuid))?.is_some() {
             return Ok(None);
         }
@@ -286,8 +322,28 @@ impl ShardHeadStore {
         {
             return Ok(None);
         }
-        let mut next = current;
-        next.term = term.saturating_add(1);
+        Ok(Some(TransferRead {
+            key,
+            generation,
+            head: current,
+        }))
+    }
+
+    /// The second half of [`Self::transfer`]: the head `read` written
+    /// naming `to` at its term plus one, conditional on the generation
+    /// read. Answers the head written, or `None` when the head changed
+    /// since: 1 request.
+    ///
+    /// # Errors
+    ///
+    /// The store failing.
+    pub fn transfer_swap(
+        &self,
+        read: TransferRead,
+        (to_node, to_ephemeral): (&str, &str),
+    ) -> Result<Option<ShardHead>, ClusterError> {
+        let mut next = read.head;
+        next.term = next.term.saturating_add(1);
         // ALLOC: the ids of one head a transfer.
         next.owner_node_id = Some(to_node.to_owned());
         next.owner_ephemeral_id = Some(to_ephemeral.to_owned());
@@ -298,7 +354,7 @@ impl ShardHeadStore {
         Ok(
             match self
                 .store
-                .swap_register(&key, generation, &next.to_bytes()?)?
+                .swap_register(&read.key, read.generation, &next.to_bytes()?)?
             {
                 SwapOutcome::Applied(_) => Some(next),
                 SwapOutcome::Conflict(_) => None,

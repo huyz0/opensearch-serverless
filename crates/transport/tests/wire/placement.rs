@@ -1,8 +1,10 @@
 //! The placement messages: a writer handing a busy shard on asks the new
-//! owner to prepare it first. A Rust-only action, so the checks are round
+//! owner to prepare it first, and tells it once the head is handed over. A Rust-only action, so the checks are round
 //! trips and every shorter cut.
 
-use oss_transport::actions::placement::{PREPARE_ACTION, PrepareRequest, PrepareResponse};
+use oss_transport::actions::placement::{
+    HANDED_ACTION, HandedRequest, HandedResponse, PREPARE_ACTION, PrepareRequest, PrepareResponse,
+};
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::error::WireError;
 use oss_transport::stream::{Input, Output, TaskId};
@@ -29,6 +31,7 @@ fn read_whole<T>(encoded: &[u8], read: impl Fn(&mut Input<'_>) -> Result<T, Wire
 #[test]
 fn the_action_is_named_under_the_placement_family() {
     assert_eq!(PREPARE_ACTION, "internal:serverless/placement/prepare");
+    assert_eq!(HANDED_ACTION, "internal:serverless/placement/handed");
 }
 
 #[test]
@@ -118,5 +121,42 @@ fn an_answer_with_both_an_id_and_a_refusal_neither_or_an_empty_id_is_refused() {
             PrepareResponse::read(&mut Input::new(&bytes)).is_err(),
             "{id:?} {refused:?}"
         );
+    }
+}
+
+fn handed(head: &[u8], generation: i64) -> HandedRequest {
+    HandedRequest {
+        parent: TaskId::default(),
+        shard: ShardRef {
+            index_name: "logs".into(),
+            index_uuid: "u1".into(),
+            shard: 3,
+        },
+        from: "node-1".into(),
+        head: head.to_vec(),
+        generation,
+    }
+}
+
+#[test]
+fn a_handed_word_and_its_answer_round_trip_with_a_generation_known_or_not() {
+    for generation in [-1, 0, 42, i64::MAX] {
+        let request = handed(b"a head", generation);
+        let bytes = encode(|out| request.write(out));
+        assert_eq!(read_whole(&bytes, HandedRequest::read), request);
+    }
+    for opened in [true, false] {
+        let answer = HandedResponse { opened };
+        let bytes = encode(|out| answer.write(out));
+        assert_eq!(read_whole(&bytes, HandedResponse::read), answer);
+    }
+}
+
+#[test]
+fn a_handed_word_with_an_empty_head_or_a_generation_below_minus_one_is_refused() {
+    for (head, generation, why) in [(&b""[..], 1, "not empty"), (&b"h"[..], -2, "-1 or more")] {
+        let bytes = encode(|out| handed(head, generation).write(out));
+        let err = HandedRequest::read(&mut Input::new(&bytes)).expect_err("refused");
+        assert!(format!("{err}").contains(why), "{err}");
     }
 }

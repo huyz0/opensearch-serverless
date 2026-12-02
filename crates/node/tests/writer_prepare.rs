@@ -18,10 +18,12 @@ use oss_cluster::{EarlyRevoke, LeaseClock, LeaseConfig, Membership, SystemClock,
 use oss_format::NodeLease;
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::forward::{BulkForwarder, ForwardError};
-use oss_node::prepare_handler::PrepareHandler;
+use oss_node::prepare_handler::{HandedHandler, PrepareHandler};
 use oss_node::push_link::Leases;
 use oss_node::writer::{PREPARED_MARKERS, PREPARED_NAME_BYTES, WriterRole};
-use oss_transport::actions::placement::{PREPARE_ACTION, PrepareRequest};
+use oss_transport::actions::placement::{
+    HANDED_ACTION, HandedRequest, PREPARE_ACTION, PrepareRequest,
+};
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::auth::{AuthConfig, Authenticator, Guarded, SecretSource, Secrets, identity};
 use oss_transport::client::{CallError, Client, ClientConfig};
@@ -185,7 +187,14 @@ fn serve(role: Option<Arc<WriterRole>>) -> Server {
             PREPARE_ACTION.into(),
             Arc::new(Guarded::new(
                 auth(&identity("node-2", "e2")),
-                PrepareHandler::new(role),
+                PrepareHandler::new(Arc::clone(&role)),
+            )),
+        );
+        handlers.insert(
+            HANDED_ACTION.into(),
+            Arc::new(Guarded::new(
+                auth(&identity("node-2", "e2")),
+                HandedHandler::new(role),
             )),
         );
     }
@@ -305,4 +314,45 @@ fn a_node_that_does_not_know_the_prepare_action_refuses_it_and_prepares_nothing(
         "{err}"
     );
     assert_eq!(two.role.prepared("ua", 0), None);
+}
+
+#[test]
+fn a_handed_word_sent_over_the_transport_reads_whether_the_shard_opened() {
+    let (c, _one, two) = two();
+    let server = serve(Some(Arc::clone(&two.role)));
+    let word = |shard: i32, head: &[u8]| HandedRequest {
+        shard: ShardRef {
+            index_name: "a".into(),
+            index_uuid: "ua".into(),
+            shard,
+        },
+        from: "node-1".into(),
+        head: head.to_vec(),
+        generation: -1,
+        ..HandedRequest::default()
+    };
+    // Not prepared there: answered, and nothing opened.
+    let f = holder(&c, &server);
+    let answer = f.handed("node-2", &word(0, b"a head")).expect("answers");
+    assert!(!answer.opened);
+    assert!(!two.role.held("ua", 0));
+    let err = f
+        .handed("node-2", &word(-1, b"a head"))
+        .expect_err("bad shard");
+    assert!(
+        matches!(&err, ForwardError::Failed(CallError::Remote(e)) if !e.is_action_not_found()),
+        "{err}"
+    );
+    let java = serve(None);
+    let err = holder(&c, &java)
+        .handed("node-2", &word(0, b"a head"))
+        .expect_err("unknown action");
+    assert!(
+        matches!(&err, ForwardError::Failed(CallError::Remote(e)) if e.is_action_not_found()),
+        "{err}"
+    );
+    assert!(matches!(
+        f.handed("node-9", &word(0, b"a head")),
+        Err(ForwardError::NoPeer)
+    ));
 }

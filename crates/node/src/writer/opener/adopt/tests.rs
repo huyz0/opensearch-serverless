@@ -45,6 +45,7 @@ fn standby(generation: u64, files: &[(&str, u64)]) -> Standby {
     );
     Standby {
         generation,
+        manifest: bytes.clone(),
         extents,
         dir: ByteBuffersDirectory::new(),
         reserved: budget.try_reserve(Pool::OpenIndexes, 0).expect("room"),
