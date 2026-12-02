@@ -176,9 +176,7 @@ fn the_readers_another_writer_names_are_kept_but_this_node() {
     });
     assert_eq!(
         *kept.0.lock().expect("lock"),
-        [
-            ("logs".to_owned(), 0, "reader-5".to_owned()),
-            ("logs".to_owned(), 0, "writer-2 (reminded)".to_owned())
-        ]
+        [("logs".to_owned(), 0, "reader-5".to_owned())],
+        "the writer that sent them is no reader"
     );
 }

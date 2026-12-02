@@ -93,8 +93,10 @@ impl HeldHandler {
                     self.readers.holds(&shard.index_name, number, reader);
                 }
             }
-            // This node's own reader takes its writer's commits directly.
-            if request.from != self.self_id {
+            // This node's own reader takes its writer's commits directly. A
+            // request naming other readers comes from a writer, not from a
+            // reader that has the shard open.
+            if request.from != self.self_id && request.readers.is_empty() {
                 if request.commits {
                     self.readers.holds(&shard.index_name, number, &request.from);
                 } else {
