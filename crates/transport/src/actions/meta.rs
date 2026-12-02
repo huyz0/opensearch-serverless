@@ -3,6 +3,11 @@
 //! Rust nodes send this to each other only; the Java shell has no such
 //! action, and a node that gets "no handler" for it loses nothing, because
 //! the hint only hurries what the peer's next poll would read.
+//!
+//! A hint carries an id and a hop budget so a peer can pass it on: a peer
+//! that has not seen the id reads, then tells a few peers of its own with one
+//! hop less. A message from an older node has neither, and is read as a hint
+//! that is neither deduplicated nor passed on.
 
 use crate::error::WireError;
 use crate::stream::{Input, Output};
@@ -20,6 +25,11 @@ pub const MAX_TOPIC_BYTES: usize = 128;
 pub struct ChangedRequest {
     /// The topic that changed.
     pub topic: String,
+    /// Names this announcement, chosen by the node that made it; `0` when the
+    /// sender did not name it, which is never deduplicated or passed on.
+    pub id: u64,
+    /// How many more peers-of-peers it may be passed on to.
+    pub ttl: u8,
 }
 
 impl ChangedRequest {
@@ -36,7 +46,9 @@ impl ChangedRequest {
                 self.topic.len(),
             ));
         }
-        out.string(&self.topic)
+        out.string(&self.topic)?;
+        out.long(i64::from_ne_bytes(self.id.to_ne_bytes()))?;
+        out.byte(self.ttl)
     }
 
     /// Reads the message.
@@ -50,7 +62,16 @@ impl ChangedRequest {
         if topic.is_empty() || topic.len() > MAX_TOPIC_BYTES {
             return Err(WireError::malformed("a change hint", "topic length"));
         }
-        Ok(Self { topic })
+        if input.remaining() == 0 {
+            return Ok(Self {
+                topic,
+                id: 0,
+                ttl: 0,
+            });
+        }
+        let id = u64::from_ne_bytes(input.long("a change hint id")?.to_ne_bytes());
+        let ttl = input.byte("a change hint ttl")?;
+        Ok(Self { topic, id, ttl })
     }
 }
 
@@ -63,6 +84,8 @@ mod tests {
         for topic in ["core/cluster-settings", "alerting/monitors"] {
             let request = ChangedRequest {
                 topic: topic.to_owned(),
+                id: u64::MAX - 7,
+                ttl: 6,
             };
             let mut bytes = Vec::new();
             request
@@ -76,12 +99,26 @@ mod tests {
     }
 
     #[test]
+    fn a_hint_from_an_older_node_has_no_id_and_no_hops() {
+        let mut bytes = Vec::new();
+        Output::new(&mut bytes, 64).string("core/x").expect("write");
+        let read = ChangedRequest::read(&mut Input::new(&bytes)).expect("read");
+        assert_eq!((read.id, read.ttl), (0, 0));
+        // An id with no hop count is cut short, not guessed.
+        let mut cut = bytes.clone();
+        Output::new(&mut cut, 64).long(5).expect("write");
+        assert!(ChangedRequest::read(&mut Input::new(&cut)).is_err());
+    }
+
+    #[test]
     fn an_empty_over_long_or_truncated_hint_is_refused() {
         assert!(ChangedRequest::read(&mut Input::new(&[])).is_err());
         assert!(ChangedRequest::read(&mut Input::new(&[0])).is_err());
         assert!(ChangedRequest::read(&mut Input::new(&[5, b'a'])).is_err());
         let long = ChangedRequest {
             topic: "t".repeat(MAX_TOPIC_BYTES + 1),
+            id: 1,
+            ttl: 1,
         };
         assert!(long.write(&mut Output::new(&mut Vec::new(), 512)).is_err());
         let mut bytes = Vec::new();

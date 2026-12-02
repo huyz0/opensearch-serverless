@@ -10,22 +10,20 @@
 //! request that scales with anything, and a topic's reads run at most once a
 //! second.
 
-use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
+mod relay;
+mod send;
+
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_transport::actions::meta::{CHANGED_ACTION, ChangedRequest};
-use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
-use oss_transport::client::{Call, Client, PeerId};
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
 
-use crate::push_link::Leases;
-
-/// The most peers one hint goes to.
-pub const MAX_HINT_PEERS: usize = 256;
+pub use relay::{FANOUT, HOPS, ORIGIN_FANOUT, Relay, RelaySlot, Seen};
+pub use send::Hinter;
 
 /// How long one hint waits for its answer.
 pub const SEND_TIMEOUT: Duration = Duration::from_millis(500);
@@ -184,16 +182,32 @@ impl Topics {
     }
 }
 
-/// Answers the hint on every node.
-pub struct HintHandler(Topics);
+/// Answers the hint on every node: a hint not seen before is read, and passed
+/// on while it has hops left.
+pub struct HintHandler {
+    topics: Topics,
+    seen: Arc<Seen>,
+    relay: Arc<RelaySlot>,
+}
 
 impl HintHandler {
     /// The action it answers.
     pub const ACTION: &'static str = CHANGED_ACTION;
 
-    /// A handler over `topics`.
+    /// A handler over `topics` that reads and does not pass on.
     pub fn new(topics: Topics) -> Self {
-        Self(topics)
+        Self::relaying(topics, Arc::default(), Arc::default())
+    }
+
+    /// A handler that remembers the hints in `seen` (shared with the node's
+    /// own hinter, so a hint it made is dropped when it returns) and passes
+    /// them on through `relay` once that is set.
+    pub fn relaying(topics: Topics, seen: Arc<Seen>, relay: Arc<RelaySlot>) -> Self {
+        Self {
+            topics,
+            seen,
+            relay,
+        }
     }
 }
 
@@ -201,125 +215,19 @@ impl Handler for HintHandler {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
         let hint = ChangedRequest::read(&mut Input::new(request.message))
             .map_err(|_| RemoteException::status("malformed change hint", "BAD_REQUEST"))?;
-        out.bool(self.0.apply(&hint.topic))
+        // A hint with no id is a single message from an older node.
+        let fresh = hint.id == 0 || self.seen.first(&hint.topic, hint.id);
+        let known = if fresh {
+            self.topics.apply(&hint.topic)
+        } else {
+            true
+        };
+        if fresh && hint.id != 0 && hint.ttl > 0 {
+            self.relay
+                .pass_on(&hint.topic, hint.id, hint.ttl.saturating_sub(1));
+        }
+        out.bool(known)
             .map_err(|_| RemoteException::status("change hint answer", "INTERNAL_SERVER_ERROR"))
-    }
-}
-
-#[derive(Default)]
-struct Pending {
-    running: bool,
-    topics: HashSet<String>,
-}
-
-/// Sends the hint, signed as every transport call is, from a thread of its
-/// own: the caller is a request, and never waits on a peer.
-pub struct Hinter<L> {
-    client: Arc<Client>,
-    auth: Arc<Authenticator>,
-    leases: L,
-    node_id: String,
-    pending: Mutex<Pending>,
-}
-
-impl<L: Leases + 'static> Hinter<L> {
-    /// A hinter for the node `node_id`, finding peers in `leases`.
-    pub fn new(client: Arc<Client>, auth: Arc<Authenticator>, leases: L, node_id: &str) -> Self {
-        Self {
-            client,
-            auth,
-            leases,
-            // ALLOC: this node's id, once.
-            node_id: node_id.to_owned(),
-            pending: Mutex::new(Pending::default()),
-        }
-    }
-
-    /// Queues a hint of `topic` for the peers: hints that arrive while one is
-    /// being sent go out together, one a topic. Past [`MAX_TOPICS`] queued
-    /// the hint is dropped, and the peers' polls cover it.
-    pub fn notify(self: &Arc<Self>, topic: &str) {
-        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
-        if pending.topics.len() >= MAX_TOPICS {
-            return;
-        }
-        // ALLOC: one topic name, at most MAX_TOPICS queued.
-        pending.topics.insert(topic.to_owned());
-        if pending.running {
-            return;
-        }
-        pending.running = true;
-        let me = Arc::clone(self);
-        if std::thread::Builder::new()
-            .name("meta-hint".to_owned())
-            .spawn(move || me.drain())
-            .is_err()
-        {
-            pending.running = false;
-        }
-    }
-
-    fn drain(&self) {
-        loop {
-            let topics = {
-                let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
-                if pending.topics.is_empty() {
-                    pending.running = false;
-                    return;
-                }
-                std::mem::take(&mut pending.topics)
-            };
-            for topic in topics {
-                self.send(&topic);
-            }
-        }
-    }
-
-    /// Tells up to [`MAX_HINT_PEERS`] live peers, one after another; gives
-    /// how many answered.
-    pub fn send(&self, topic: &str) -> usize {
-        let leases = self.leases.current();
-        leases
-            .iter()
-            .filter(|l| l.node_id != self.node_id && !l.revoked)
-            .take(MAX_HINT_PEERS)
-            .filter(|l| self.tell(l, topic).is_some())
-            .count()
-    }
-
-    fn tell(&self, lease: &oss_format::NodeLease, topic: &str) -> Option<()> {
-        let address: SocketAddr = lease.address.parse().ok()?;
-        // ALLOC: one hint message, at most MAX_TOPIC_BYTES plus its length.
-        let mut message = Vec::new();
-        ChangedRequest {
-            // ALLOC: the topic name, a message.
-            topic: topic.to_owned(),
-        }
-        .write(&mut Output::new(&mut message, 256))
-        .ok()?;
-        let mac = self.auth.sign(
-            CHANGED_ACTION,
-            &message,
-            &identity(&lease.node_id, &lease.ephemeral_id),
-            &[],
-        )?;
-        // ALLOC: the MAC header, one entry.
-        let headers = [(MAC_HEADER.to_owned(), mac)];
-        let peer = PeerId {
-            address,
-            // ALLOC: one ephemeral id a call.
-            ephemeral_id: Some(lease.ephemeral_id.clone()),
-        };
-        let call = Call {
-            action: CHANGED_ACTION,
-            headers: &headers,
-            compress: false,
-            deadline: Instant::now().checked_add(SEND_TIMEOUT)?,
-        };
-        self.client
-            .call(&peer, call, |out| out.bytes(&message))
-            .ok()
-            .map(drop)
     }
 }
 
@@ -358,6 +266,8 @@ mod tests {
         let mut message = Vec::new();
         ChangedRequest {
             topic: topic.to_owned(),
+            id: 0,
+            ttl: 0,
         }
         .write(&mut Output::new(&mut message, 256))
         .expect("write");
@@ -413,6 +323,76 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(n.load(Ordering::SeqCst), 2);
+    }
+
+    struct Passed(Mutex<Vec<(String, u64, u8)>>);
+
+    impl Relay for Passed {
+        fn pass_on(&self, topic: &str, id: u64, ttl: u8) {
+            self.0.lock().unwrap().push((topic.to_owned(), id, ttl));
+        }
+    }
+
+    fn named(topic: &str, id: u64, ttl: u8) -> Vec<u8> {
+        let mut message = Vec::new();
+        ChangedRequest {
+            topic: topic.to_owned(),
+            id,
+            ttl,
+        }
+        .write(&mut Output::new(&mut message, 256))
+        .expect("write");
+        message
+    }
+
+    fn relaying() -> (HintHandler, Arc<AtomicUsize>, Arc<Passed>) {
+        let topics = Topics::default();
+        let (n, reread) = counter();
+        topics.register("t", Duration::ZERO, reread);
+        let passed = Arc::new(Passed(Mutex::new(Vec::new())));
+        let slot = Arc::new(RelaySlot::default());
+        slot.set(Arc::clone(&passed) as Arc<dyn Relay>);
+        let handler = HintHandler::relaying(topics, Arc::default(), slot);
+        (handler, n, passed)
+    }
+
+    #[test]
+    fn a_new_hint_is_read_and_passed_on_with_one_hop_less() {
+        let (handler, n, passed) = relaying();
+        assert!(ask(&handler, &named("t", 9, 3)).expect("ok"));
+        assert_eq!(n.load(Ordering::SeqCst), 1);
+        assert_eq!(*passed.0.lock().unwrap(), [("t".to_owned(), 9, 2)]);
+    }
+
+    #[test]
+    fn a_hint_seen_before_is_neither_read_nor_passed_on_again() {
+        let (handler, n, passed) = relaying();
+        for _ in 0..5 {
+            assert!(ask(&handler, &named("t", 9, 3)).expect("ok"));
+        }
+        assert_eq!(n.load(Ordering::SeqCst), 1);
+        assert_eq!(passed.0.lock().unwrap().len(), 1);
+        // The same id on another topic is another hint.
+        ask(&handler, &named("u", 9, 3)).expect("ok");
+        assert_eq!(passed.0.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_hint_with_no_hops_or_no_id_is_read_and_ends_there() {
+        let (handler, n, passed) = relaying();
+        ask(&handler, &named("t", 9, 0)).expect("ok");
+        ask(&handler, &named("t", 0, 5)).expect("ok");
+        ask(&handler, &named("t", 0, 5)).expect("ok");
+        assert_eq!(n.load(Ordering::SeqCst), 3, "an id of 0 is never dropped");
+        assert!(passed.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_topic_this_node_does_not_hold_is_still_passed_on() {
+        let (handler, n, passed) = relaying();
+        assert!(!ask(&handler, &named("nobody", 4, 2)).expect("ok"));
+        assert_eq!(n.load(Ordering::SeqCst), 0);
+        assert_eq!(passed.0.lock().unwrap().len(), 1);
     }
 
     #[test]

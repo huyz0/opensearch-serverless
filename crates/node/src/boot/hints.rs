@@ -11,10 +11,14 @@ use oss_transport::client::Client;
 
 use super::support::Held;
 use crate::handlers::{Duplicate, Registry};
-use crate::meta_hint::{Epoch, HINT_GAP, HintHandler, Hinter, Slot, Topics};
+use crate::meta_hint::{Epoch, HINT_GAP, HintHandler, Hinter, RelaySlot, Seen, Slot, Topics};
 
 /// What the node's loops read to be hurried, and where components register.
 pub(super) struct Hints {
+    /// The hints this node has handled, shared with its hinter.
+    seen: Arc<Seen>,
+    /// Where the handler passes a hint on, once the node can send.
+    relay: Arc<RelaySlot>,
     /// Every topic the node answers.
     pub(super) topics: Topics,
     /// The cluster settings read, once the thread that polls them exists.
@@ -36,8 +40,15 @@ pub(super) fn register(registry: &mut Registry) -> Result<Hints, Duplicate> {
     topics.register(TOPIC_SETTINGS, HINT_GAP, Arc::new(move || slot.run()));
     let epoch = Arc::clone(&schedules);
     topics.register(TOPIC_SCHEDULES, HINT_GAP, Arc::new(move || epoch.bump()));
-    registry.add(HintHandler::ACTION, HintHandler::new(topics.clone()))?;
+    let seen = Arc::new(Seen::default());
+    let relay = Arc::new(RelaySlot::default());
+    registry.add(
+        HintHandler::ACTION,
+        HintHandler::relaying(topics.clone(), Arc::clone(&seen), Arc::clone(&relay)),
+    )?;
     Ok(Hints {
+        seen,
+        relay,
         topics,
         settings,
         schedules,
@@ -58,7 +69,9 @@ pub(super) fn start(
         Arc::clone(auth),
         Held(Arc::clone(membership)),
         node_id,
+        Arc::clone(&hints.seen),
     ));
+    hints.relay.set(Arc::new(Arc::clone(&hinter)));
     let topics = hints.topics.clone();
     oss_meta::set_change_hook(Arc::new(move |topic| {
         topics.apply(topic);
