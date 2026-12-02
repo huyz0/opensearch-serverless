@@ -312,6 +312,7 @@ fn a_search_reads_the_live_units_from_the_descriptor_once_unit_0_is_retired_and_
         &mut vec![0u8; 1 << 16],
         &Granted,
         1,
+        &mut |_, _| Ok(()),
     )
     .expect("built");
     assert_eq!(built.left.docs + built.right.docs, 40);

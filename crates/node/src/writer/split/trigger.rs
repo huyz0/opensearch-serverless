@@ -181,6 +181,15 @@ impl Trigger {
     /// Records a failed try: the wait doubles with each failure in a row.
     /// A unit whose wait ended a longest wait ago starts over.
     fn back_off(&self, uuid: &str, unit: u32, now: u64) {
+        self.back_off_by(uuid, unit, now, None);
+    }
+
+    /// Records a try that cannot succeed soon: the longest wait.
+    fn back_off_longest(&self, uuid: &str, unit: u32, now: u64) {
+        self.back_off_by(uuid, unit, now, Some(MAX_BACK_OFF_MILLIS));
+    }
+
+    fn back_off_by(&self, uuid: &str, unit: u32, now: u64, fixed: Option<u64>) {
         let mut failed = lock(&self.failed);
         failed.retain(|_, (until, _)| until.saturating_add(MAX_BACK_OFF_MILLIS) > now);
         // ALLOC: one key a failed split.
@@ -195,11 +204,29 @@ impl Trigger {
         {
             failed.remove(&oldest);
         }
-        let wait = BACK_OFF_MILLIS
-            .saturating_mul(1u64.checked_shl(tries).unwrap_or(u64::MAX))
-            .min(MAX_BACK_OFF_MILLIS);
+        let wait = fixed.unwrap_or_else(|| {
+            BACK_OFF_MILLIS
+                .saturating_mul(1u64.checked_shl(tries).unwrap_or(u64::MAX))
+                .min(MAX_BACK_OFF_MILLIS)
+        });
         // ALLOC: one entry a failed split, at most MAX_BACK_OFFS.
         failed.insert(key, (now.saturating_add(wait), tries.saturating_add(1)));
+    }
+
+    /// Records how a triggered split of `unit` of `uuid` ended: made
+    /// (`failed` none), refused because another split ran, one-sided, or
+    /// failed otherwise.
+    fn after(&self, uuid: &str, unit: u32, failed: Option<&String>, now: u64) {
+        match failed {
+            None => self.forget(uuid, unit),
+            // Another split ran: not this unit's failure.
+            Some(reason) if reason == super::mover::RUNNING => {}
+            // Its documents will not spread soon: the longest wait.
+            Some(reason) if reason.contains(super::reserve::ONE_SIDED) => {
+                self.back_off_longest(uuid, unit, now);
+            }
+            Some(_) => self.back_off(uuid, unit, now),
+        }
     }
 
     /// Forgets a unit's failures: its split was made.
@@ -288,12 +315,8 @@ impl WriterRole {
                 };
                 let trigger = &role.splits.trigger;
                 let _idle = Idle(&trigger.busy);
-                match role.split_unit(&ctx, &index, unit) {
-                    Ok(_) => trigger.forget(&index.uuid, unit),
-                    // Another split ran: not this unit's failure.
-                    Err(reason) if reason == super::mover::RUNNING => {}
-                    Err(_) => trigger.back_off(&index.uuid, unit, now_millis()),
-                }
+                let done = role.split_unit_as(&ctx, &index, unit, true);
+                trigger.after(&index.uuid, unit, done.as_ref().err(), now_millis());
             });
         if spawned.is_err() {
             trigger.busy.store(false, Ordering::Release);
@@ -367,6 +390,9 @@ mod tests {
         );
         trigger.forget("w", 0);
         assert!(!trigger.backing_off("w", 0, 0), "a made split forgets");
+        trigger.back_off_longest("x", 0, 0);
+        assert!(trigger.backing_off("x", 0, super::MAX_BACK_OFF_MILLIS - 1));
+        assert!(!trigger.backing_off("x", 0, super::MAX_BACK_OFF_MILLIS));
         trigger.forget("u", 0);
         for n in 0..super::MAX_BACK_OFFS {
             trigger.back_off("v", u32::try_from(n).expect("small"), 2_000 + n as u64);
@@ -374,6 +400,30 @@ mod tests {
         assert!(!trigger.backing_off("u", 0, 1_001), "the oldest went first");
         assert!(trigger.backing_off("v", 1, 2_000));
         assert!(super::lock(&trigger.failed).len() <= super::MAX_BACK_OFFS);
+    }
+
+    #[test]
+    fn a_split_s_end_decides_the_wait() {
+        let trigger = Trigger::default();
+        let failed = |why: &str| format!("the split of [i][0] failed: {why}");
+        trigger.after("u", 0, Some(&failed("a publish failed")), 0);
+        assert!(trigger.backing_off("u", 0, super::BACK_OFF_MILLIS - 1));
+        assert!(
+            !trigger.backing_off("u", 0, super::BACK_OFF_MILLIS),
+            "the first wait"
+        );
+        trigger.after("u", 1, Some(&failed(super::super::reserve::ONE_SIDED)), 0);
+        assert!(
+            trigger.backing_off("u", 1, super::MAX_BACK_OFF_MILLIS - 1),
+            "the longest"
+        );
+        trigger.after("u", 2, Some(&super::super::mover::RUNNING.to_owned()), 0);
+        assert!(
+            !trigger.backing_off("u", 2, 0),
+            "another split ran: no wait"
+        );
+        trigger.after("u", 0, None, 0);
+        assert!(!trigger.backing_off("u", 0, 0), "made: forgotten");
     }
 
     #[test]
