@@ -28,6 +28,8 @@ mod geo_bounding_wkt;
 pub mod geo_distance;
 pub mod geo_polygon;
 pub mod inner_hits;
+pub mod intervals;
+pub mod intervals_build;
 pub mod knn;
 mod leaf_common;
 pub mod more_like_this;
@@ -85,6 +87,7 @@ pub const NAMES: &[&str] = &[
     "more_like_this",
     "distance_feature",
     "combined_fields",
+    "intervals",
 ];
 
 /// `Fuzziness`: an edit distance, or `AUTO` with its two length bounds.
@@ -287,6 +290,8 @@ pub enum More {
     DistanceFeature(Box<distance_feature::DistanceFeature>, f32),
     /// `CombinedFieldsQueryBuilder`, and its boost.
     CombinedFields(Box<combined_fields::CombinedFields>, f32),
+    /// `IntervalQueryBuilder`, and its boost.
+    Intervals(Box<intervals::Intervals>, f32),
 }
 
 impl More {
@@ -318,6 +323,7 @@ impl More {
             | More::MoreLikeThis(_, boost)
             | More::DistanceFeature(_, boost)
             | More::CombinedFields(_, boost)
+            | More::Intervals(_, boost)
             | More::MatchNone { boost } => *boost,
             More::Knn(q) => q.boost,
             More::GeoBoundingBox(q) => q.boost,
@@ -361,6 +367,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "more_like_this" => more_like_this::parse(p),
         "distance_feature" => distance_feature::parse(p),
         "combined_fields" => combined_fields::parse(p),
+        "intervals" => intervals::parse(p),
         _ => compound::parse_match_none(p),
     }
 }
