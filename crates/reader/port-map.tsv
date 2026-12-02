@@ -12,6 +12,7 @@ src/dsl/uri_query_tests.rs	new		tests of uri_query.rs
 src/dsl/error.rs	port	libs/core/src/main/java/org/opensearch/core/common/ParsingException.java@3.10.0	ParsingException and XContentParseException messages and locations, as Failures
 src/dsl/values.rs	port	libs/core/src/main/java/org/opensearch/core/xcontent/AbstractXContentParser.java@3.10.0	intValue/floatValue/booleanValue coercions; SuggestingErrorOnUnknown's suggestions with Lucene's LevenshteinDistance
 src/fetch/mod.rs	new		the fetch phase's per-hit features
+src/explain_api.rs	port	server/src/main/java/org/opensearch/action/explain/TransportExplainAction.java@3.10.0	the document found by its _id term and explained against the query
 src/fetch/explain.rs	port	server/src/main/java/org/opensearch/search/fetch/subphase/ExplainPhase.java@3.10.0	ExplainPhase.getProcessor's explanation of each hit and SearchHit.toInnerXContent's _explanation
 src/fetch/explain_tests.rs	new		tests of explain.rs
 src/fetch/highlight_parse.rs	port	server/src/main/java/org/opensearch/search/fetch/subphase/highlight/HighlightBuilder.java@3.10.0	fromXContent for the unified highlighter's options and their merge over the highlight's and the defaults

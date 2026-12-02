@@ -124,6 +124,18 @@ fn a_dls_role_sees_only_matching_documents_through_search_and_count() {
     assert_eq!((cat.0, cat.1.as_str()), (200, "2\n"), "{cat:?}");
     let ungranted = send(&n, USER, "GET", "/_cat/count/other?h=count", None);
     assert_eq!(ungranted.0, 403, "{ungranted:?}");
+    // `_explain` finds only what the role sees: a hidden document is 404,
+    // never explained.
+    let kind_a = Some(r#"{"query":{"term":{"kind":"a"}}}"#);
+    let seen = send(&n, USER, "POST", "/docs/_explain/1", kind_a);
+    assert_eq!(seen.0, 200, "{seen:?}");
+    assert!(seen.1.contains(r#""matched":true"#), "{seen:?}");
+    let hidden = send(&n, USER, "POST", "/docs/_explain/3", kind_a);
+    assert_eq!(
+        (hidden.0, hidden.1.as_str()),
+        (404, r#"{"_index":"docs","_id":"3","matched":false}"#),
+        "{hidden:?}"
+    );
     // Nobody else's view changes.
     let admin_all = admin(
         &n,

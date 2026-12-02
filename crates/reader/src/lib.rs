@@ -17,6 +17,7 @@ pub mod dsl;
 mod empty_commit;
 pub mod engine_store;
 pub mod error;
+pub mod explain_api;
 pub mod failure;
 pub mod fetch;
 mod frozen;

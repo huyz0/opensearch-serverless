@@ -87,6 +87,7 @@ src/shard_matches/mod.rs	new		the search half of a document walk, shared by by-q
 src/by_query/reindex.rs	new		the reindex change: a read from the source, the optional script, a write to the destination, through the bulk machinery
 src/writer/publish_age.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/BackgroundReconciler.java	the per-index publish age: refresh_interval bounds the oldest unpublished write; -1 leaves it to the operation count
 src/search_count.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestCountAction.java	_count as the exact total of a size-0 search of the query
+src/search_explain.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestExplainAction.java	_explain of one document on its routed shard, its answer and 404
 src/search_uri_query.rs	port	server/src/main/java/org/opensearch/rest/action/RestActions.java	urlParamsToQueryBuilder: the q URL parameter and its companions as one query_string query
 src/search_validate.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestValidateQueryAction.java	_validate/query as whether the query builds over the mapping, with no explanation
 src/writer/dead_logs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/shard/ShardSettlement.java	collectNodeLog reads: the fenced epochs, the shard names in the headers, the commit checkpoint

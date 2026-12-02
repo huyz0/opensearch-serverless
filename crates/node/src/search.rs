@@ -410,6 +410,8 @@ mod analyze;
 mod body;
 #[path = "search_count.rs"]
 mod count;
+#[path = "search_explain.rs"]
+mod explain;
 #[path = "search_field_caps.rs"]
 mod field_caps;
 #[path = "search_frozen.rs"]
