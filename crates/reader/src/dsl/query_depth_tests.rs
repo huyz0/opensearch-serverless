@@ -43,10 +43,23 @@ struct Kind {
     wrap: fn(&str) -> String,
     per_level: usize,
     leaf: &'static str,
+    /// The query around the nested part, and how deep the nested part's
+    /// root then starts.
+    outer: fn(&str) -> String,
+    base: usize,
+}
+
+fn itself(q: &str) -> String {
+    q.to_owned()
+}
+
+fn intervals(rule: &str) -> String {
+    format!(r#"{{"intervals":{{"x0":{rule}}}}}"#)
 }
 
 const TERM: &str = r#"{"term":{"x0":"w3"}}"#;
 const SPAN: &str = r#"{"span_term":{"x0":"w3"}}"#;
+const RULE: &str = r#"{"match":{"query":"w3"}}"#;
 
 fn kinds() -> Vec<(&'static str, Kind)> {
     vec![
@@ -56,6 +69,8 @@ fn kinds() -> Vec<(&'static str, Kind)> {
                 wrap: |q| format!(r#"{{"bool":{{"must":[{q}]}}}}"#),
                 per_level: 3,
                 leaf: TERM,
+                outer: itself,
+                base: 2,
             },
         ),
         (
@@ -64,6 +79,8 @@ fn kinds() -> Vec<(&'static str, Kind)> {
                 wrap: |q| format!(r#"{{"constant_score":{{"filter":{q}}}}}"#),
                 per_level: 2,
                 leaf: TERM,
+                outer: itself,
+                base: 2,
             },
         ),
         (
@@ -72,6 +89,8 @@ fn kinds() -> Vec<(&'static str, Kind)> {
                 wrap: |q| format!(r#"{{"dis_max":{{"queries":[{q}]}}}}"#),
                 per_level: 3,
                 leaf: TERM,
+                outer: itself,
+                base: 2,
             },
         ),
         (
@@ -80,6 +99,8 @@ fn kinds() -> Vec<(&'static str, Kind)> {
                 wrap: |q| format!(r#"{{"function_score":{{"query":{q}}}}}"#),
                 per_level: 2,
                 leaf: TERM,
+                outer: itself,
+                base: 2,
             },
         ),
         (
@@ -88,6 +109,8 @@ fn kinds() -> Vec<(&'static str, Kind)> {
                 wrap: |q| format!(r#"{{"span_first":{{"match":{q},"end":5}}}}"#),
                 per_level: 2,
                 leaf: SPAN,
+                outer: itself,
+                base: 2,
             },
         ),
         (
@@ -96,29 +119,64 @@ fn kinds() -> Vec<(&'static str, Kind)> {
                 wrap: |q| format!(r#"{{"span_or":{{"clauses":[{q}]}}}}"#),
                 per_level: 3,
                 leaf: SPAN,
+                outer: itself,
+                base: 2,
+            },
+        ),
+        (
+            "bool, one clause as an object",
+            Kind {
+                wrap: |q| format!(r#"{{"bool":{{"filter":{q}}}}}"#),
+                per_level: 2,
+                leaf: TERM,
+                outer: itself,
+                base: 2,
+            },
+        ),
+        (
+            "intervals all_of",
+            Kind {
+                wrap: |r| format!(r#"{{"all_of":{{"intervals":{r}}}}}"#),
+                per_level: 2,
+                leaf: RULE,
+                outer: intervals,
+                base: 4,
+            },
+        ),
+        (
+            "intervals any_of",
+            Kind {
+                wrap: |r| format!(r#"{{"any_of":{{"intervals":[{r}]}}}}"#),
+                per_level: 3,
+                leaf: RULE,
+                outer: intervals,
+                base: 4,
             },
         ),
     ]
 }
 
-/// A search body whose innermost query starts `extra` containers past the
-/// limit (0: exactly at it), with a highlight and, where served, an
+/// A search body nested `extra` levels past the deepest one allowed (0: at
+/// it), with a highlight and, where served, an
 /// explanation.
 fn body(kind: &Kind, extra: usize) -> String {
-    // The body's root and the query object are 2 deep.
-    let levels = (MAX_QUERY_DEPTH - 2) / kind.per_level;
-    assert_eq!(
-        2 + levels * kind.per_level,
-        MAX_QUERY_DEPTH,
-        "a whole level"
-    );
+    let levels = (MAX_QUERY_DEPTH - kind.base) / kind.per_level;
+    // The deepest whole level that starts within the limit.
+    assert!(kind.base + (levels + 1) * kind.per_level > MAX_QUERY_DEPTH);
     let mut q = kind.leaf.to_owned();
     for _ in 0..levels + extra {
         q = (kind.wrap)(&q);
     }
-    // This node does not explain a span query yet.
+    let q = (kind.outer)(&q);
+    // This node does not explain a span or intervals query yet.
     let explain = kind.leaf == TERM;
-    format!(r#"{{"query":{q},"highlight":{{"fields":{{"x0":{{}}}}}},"explain":{explain}}}"#)
+    // Nor highlight an intervals query.
+    let highlight = if kind.leaf == RULE {
+        ""
+    } else {
+        r#","highlight":{"fields":{"x0":{}}}"#
+    };
+    format!(r#"{{"query":{q}{highlight},"explain":{explain}}}"#)
 }
 
 /// Parses, searches and writes `body` on a thread with this node's stack.
@@ -148,10 +206,14 @@ fn the_deepest_query_allowed_runs_on_a_two_mebibyte_stack() {
     for (name, kind) in kinds() {
         let out = run(body(&kind, 0)).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(out.contains(r#""_id":"#), "{name}: {out}");
-        assert!(out.contains("<em>w3</em>"), "{name}: {out}");
+        assert!(
+            kind.leaf == RULE || out.contains("<em>w3</em>"),
+            "{name}: {out}"
+        );
         let e = run(body(&kind, 1)).expect_err(name);
         assert!(
-            e.contains(&format!("past this node's limit of [{MAX_QUERY_DEPTH}]")),
+            e.contains(r#"kind: "illegal_argument_exception", reason: "the query is nested"#)
+                && e.contains(&format!("past this node's limit of [{MAX_QUERY_DEPTH}]")),
             "{name}: {e}"
         );
     }
