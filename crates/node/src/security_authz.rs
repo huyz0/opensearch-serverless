@@ -144,6 +144,7 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         "/{index}",
         Rule::Index("indices:admin/exists"),
     ),
+    (GET, "/{index}", Rule::Index("indices:admin/get")),
     (
         &[Method::Get],
         "/{index}/_mapping",
