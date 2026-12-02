@@ -1,6 +1,9 @@
 //! docs/specs/job-framework slice 5b: a plugin's job set for one tenant.
 
-use oss_format::{FormatError, MAX_JOB_ID_BYTES, MAX_PLUGIN_JOBS, PluginJobs, plugin_jobs_key_in};
+use oss_format::{
+    FormatError, MAX_JOB_ID_BYTES, MAX_PLUGIN_JOBS, MAX_PLUGIN_JOBS_BYTES, PluginJobs,
+    plugin_jobs_key_in,
+};
 
 #[test]
 fn jobs_are_kept_in_byte_order_and_read_back() {
@@ -41,6 +44,9 @@ fn a_damaged_register_is_refused() {
         b"a 05\n",
         b"a 86401\n",
         b"a x\n",
+        b"a +5\n",
+        b"a 123456\n",
+        b"a -5\n",
         b" 5\n",
         b"b 5\na 5\n",
         b"a 5\na 6\n",
@@ -100,4 +106,22 @@ fn the_key_is_derived_from_the_namespace_and_the_tenant() {
     assert!(plugin_jobs_key_in("b/", "n/s", "t").is_err());
     assert!(plugin_jobs_key_in("b/", "ns", "a/b").is_err());
     assert!(plugin_jobs_key_in("b/", "ns", "").is_err());
+}
+
+#[test]
+fn the_largest_register_is_exactly_the_byte_ceiling() {
+    let mut jobs = PluginJobs::new();
+    for n in 0..MAX_PLUGIN_JOBS {
+        jobs.put(&format!("{n:0>width$}", width = MAX_JOB_ID_BYTES), 86_400)
+            .unwrap();
+    }
+    let bytes = jobs.to_bytes();
+    assert_eq!(bytes.len(), MAX_PLUGIN_JOBS_BYTES);
+    assert_eq!(PluginJobs::parse(&bytes).unwrap(), jobs);
+    let mut over = bytes;
+    over.push(b'\n');
+    assert!(matches!(
+        PluginJobs::parse(&over),
+        Err(FormatError::TooLarge { .. })
+    ));
 }
