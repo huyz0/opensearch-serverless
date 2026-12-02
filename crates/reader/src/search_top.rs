@@ -70,6 +70,20 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
     after: Option<&FieldDoc>,
     options: TopOptions,
 ) -> Result<Top, ShardError> {
+    // The sorted, `min_score` and `terminate_after` searches score without
+    // the searcher's rewrite, so a leaf only it rewrites (a common terms or
+    // more like this query) is rewritten here first.
+    let rewritten;
+    let query = if sort.is_some() || options.min_score.is_some() || options.terminate_after > 0 {
+        let searcher = IndexSearcher::new(segments, norms).map_err(ShardError::engine)?;
+        let ctx = lucene_search::values_source::ValuesContext::new(&searcher);
+        // ALLOC: one rewritten copy of the query, when a leaf moved.
+        rewritten = lucene_search::rescorer::rewrite_rescore_clauses(query, &ctx)
+            .map_err(ShardError::engine)?;
+        rewritten.as_ref().unwrap_or(query)
+    } else {
+        query
+    };
     if options.terminate_after > 0 {
         return collect_terminated(
             segments,

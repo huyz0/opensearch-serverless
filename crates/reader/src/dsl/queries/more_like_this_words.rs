@@ -12,7 +12,7 @@ use crate::lucene_query::{QueryContext, unsupported};
 use crate::mapping::FieldType;
 
 /// How a text becomes words.
-pub(super) enum Analysis<'a> {
+pub(in crate::dsl::queries) enum Analysis<'a> {
     /// A built-in analyzer.
     Builtin(&'a lucene_analysis::Analyzer, &'a str),
     /// A pinned analyzer, by name.
@@ -28,17 +28,20 @@ fn analysis_failure(e: impl std::fmt::Display) -> Failure {
 
 impl<'a> Analysis<'a> {
     /// The analyzer `analyzer` names, else the search analyzer of `field`.
-    pub(super) fn new(
+    /// `query` names the query in the refusal of another analyzer.
+    pub(in crate::dsl::queries) fn new(
         cx: &QueryContext<'a>,
         field: &'a str,
         analyzer: Option<&str>,
+        query: &str,
     ) -> Result<Self, Failure> {
         match analyzer {
             Some("standard") => return Ok(Self::Builtin(cx.analyzer, field)),
             Some(_) => {
-                return Err(unsupported(
-                    "[more_like_this] an [analyzer] other than [standard]",
-                ));
+                // ALLOC: error path; one message.
+                return Err(unsupported(&format!(
+                    "[{query}] an [analyzer] other than [standard]"
+                )));
             }
             None => {}
         }
@@ -62,7 +65,11 @@ impl<'a> Analysis<'a> {
     }
 
     /// Calls `each` with every word of `text` until it answers false.
-    fn words(&self, text: &str, mut each: impl FnMut(&str) -> bool) -> Result<(), Failure> {
+    pub(in crate::dsl::queries) fn words(
+        &self,
+        text: &str,
+        mut each: impl FnMut(&str) -> bool,
+    ) -> Result<(), Failure> {
         match self {
             Self::Keyword => {
                 each(text);
