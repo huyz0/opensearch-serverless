@@ -64,6 +64,10 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             crate::jobs_setting::JOBS_CLAIMERS.setting(),
         ),
         (
+            "OSS_TASKS_WAIT_MAX_SECS",
+            crate::jobs_setting::TASKS_WAIT_MAX.setting(),
+        ),
+        (
             "OSS_LEASE_TTL_MS",
             oss_cluster::early_revoke::LEASE_TTL.setting(),
         ),

@@ -231,3 +231,77 @@ fn another_nodes_or_a_malformed_id_is_refused() {
     let param = call(&r, "GET", "/_tasks?detailed=true", None);
     assert_eq!(param.status, 400, "{}", param.text());
 }
+
+// docs/specs/node-tasks AC-10
+#[test]
+fn a_wait_for_completion_read_answers_when_the_task_ends_and_504s_at_its_timeout() {
+    let r = rig();
+    hold_hits(&r);
+    r.matches.close();
+    let id = task_id(&call(
+        &r,
+        "POST",
+        "/docs/_delete_by_query?wait_for_completion=false",
+        Some(QUERY),
+    ));
+    // Held at the gate: the wait times out with core's 504.
+    let started = Instant::now();
+    let timeout = call(
+        &r,
+        "GET",
+        &format!("/_tasks/{id}?wait_for_completion=true&timeout=300ms"),
+        None,
+    );
+    assert_eq!(timeout.status, 504, "{}", timeout.text());
+    assert!(
+        timeout.text().contains("timeout_exception"),
+        "{}",
+        timeout.text()
+    );
+    assert!(
+        timeout
+            .text()
+            .contains(&format!("Timed out waiting for completion of [{id}]")),
+        "{}",
+        timeout.text()
+    );
+    assert!(started.elapsed() >= Duration::from_millis(300));
+    // Released while a wait is held: the wait answers with the finished task.
+    let opener = {
+        let matches = r.matches.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            matches.open();
+        })
+    };
+    let done = call(
+        &r,
+        "GET",
+        &format!("/_tasks/{id}?wait_for_completion=true&timeout=10s"),
+        None,
+    );
+    opener.join().unwrap();
+    assert_eq!(done.status, 200, "{}", done.text());
+    assert!(
+        done.text().contains(r#""completed":true"#),
+        "{}",
+        done.text()
+    );
+    // A kept task answers at once; a bad flag or an unknown task is refused.
+    let again = call(
+        &r,
+        "GET",
+        &format!("/_tasks/{id}?wait_for_completion=true"),
+        None,
+    );
+    assert!(again.text().contains(r#""completed":true"#));
+    let bad = call(
+        &r,
+        "GET",
+        &format!("/_tasks/{id}?wait_for_completion=maybe"),
+        None,
+    );
+    assert_eq!(bad.status, 400, "{}", bad.text());
+    let gone = call(&r, "GET", "/_tasks/node-1:1?wait_for_completion=true", None);
+    assert_eq!(gone.status, 404, "{}", gone.text());
+}

@@ -32,6 +32,8 @@ pub struct Switches {
     pub job_placement: JobPlacement,
     /// `serverless.jobs.claimers`: the nodes that list each registry shard in shard placement, 1 to 4.
     pub job_claimers: u64,
+    /// `serverless.tasks.wait.max` (`OSS_TASKS_WAIT_MAX_SECS`): the longest `GET /_tasks/{id}?wait_for_completion=true` may wait, in seconds.
+    pub tasks_wait_max_secs: u64,
     /// `OSS_REGISTRY_REVS`: registries keep a change counter a tenant, bumped before its shard moves, so a scheduler re-reads only tenants that changed. Off: a change costs two requests more and a refresh reads every tenant.
     pub registry_revs: bool,
     /// `OSS_REGISTRY_ACTIVE_SHARDS`: registries keep a bitmap of the shards that hold a tenant.
@@ -109,6 +111,7 @@ pub(super) fn read(
             crate::jobs_setting::JOBS_PLACEMENT.default(),
         ))?,
         job_claimers: bounded("OSS_JOBS_CLAIMERS", "2", 1, 4)?,
+        tasks_wait_max_secs: bounded("OSS_TASKS_WAIT_MAX_SECS", "300", 1, 86_400)?,
         registry_revs: flag("OSS_REGISTRY_REVS", "false")?,
         registry_active_shards: flag("OSS_REGISTRY_ACTIVE_SHARDS", "true")?,
         ml: flag("OSS_ML", "true")?,

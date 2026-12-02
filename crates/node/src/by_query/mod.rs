@@ -15,6 +15,8 @@ mod task_forward;
 mod tasks;
 mod tasks_all;
 mod tasks_route;
+mod tasks_wait;
+pub use tasks_wait::set_wait_max_secs;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

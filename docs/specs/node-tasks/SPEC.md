@@ -26,6 +26,7 @@ The by-query and reindex follow-up: `wait_for_completion=false` on `_delete_by_q
 - AC-7: an id of another node is 404 naming it, a malformed id 400, and the blob store's request count after a background task equals that of the same request made synchronously.
 - AC-9: a read and a cancel of a task id of another node are answered by that node over the transport and relayed with its status and body (including its 404 for an unknown or finished task); an id of a node with no live lease, or with no forwarding, is 404 naming it.
 - AC-8: `docs/compatibility.md` records each difference: results kept in memory only and lost at restart, this node's tasks only (no forwarding), running tasks only in the listing, no `status` while running.
+- AC-10: `GET /_tasks/{id}?wait_for_completion=true&timeout=` answers the finished task once it ends (at most about a second later), a 504 `timeout_exception` naming the task at the deadline, a 404 or other refusal at once, retries a 503 until the deadline, clamps `timeout` to `serverless.tasks.wait.max` (default 300 s), holds at most 64 waits (the 65th is 429) and releases a slot on every exit; a bad flag is 400 (`by_query::tasks_wait::tests`, `tests/server/tasks_route.rs`). Cost: no blob request; a relayed 30 s wait is about 35 transport calls; one thread a wait, bounded by 64.
 
 ## Test plan
 

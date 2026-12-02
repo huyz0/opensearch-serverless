@@ -6,8 +6,12 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use oss_transport::actions::tasks::{TaskRequest, TaskResponse};
 
+use std::time::Duration;
+
 use super::tasks::Target;
+use super::tasks_wait::{DEFAULT_TIMEOUT, wait_for};
 use super::{ByQueryService, now_millis};
+use crate::time_value::time_millis;
 
 /// Answers a read or a cancel of the task `req` names: here, or by the node
 /// the id names.
@@ -20,29 +24,52 @@ fn answer(
     let text = req
         .path_param("task_id")
         .ok_or_else(|| RestError::illegal_argument("a task id is required"))?;
-    let (status, body) = match service.tasks.route(&text)? {
-        Target::Local(number) => {
-            let request = TaskRequest {
-                cancel,
-                number,
-                actions: None,
-            };
-            let TaskResponse { status, body } = service.tasks.call(request, now_millis());
-            (status, body)
-        }
-        Target::Remote { node, number } => {
-            let TaskResponse { status, body } = service.tasks.remote(
-                &node,
-                TaskRequest {
-                    cancel,
-                    number,
-                    actions: None,
-                },
-            )?;
-            (status, body)
-        }
+    let target = service.tasks.route(&text)?;
+    let read = || -> Result<(u16, String), RestError> {
+        let (number, remote) = match &target {
+            Target::Local(number) => (*number, None),
+            Target::Remote { node, number } => (*number, Some(node)),
+        };
+        let request = TaskRequest {
+            cancel,
+            number,
+            actions: None,
+        };
+        let TaskResponse { status, body } = match remote {
+            None => service.tasks.call(request, now_millis()),
+            Some(node) => service.tasks.remote(node, request)?,
+        };
+        Ok((status, body))
+    };
+    let (status, body) = match wait_of(req, cancel)? {
+        Some(timeout) => wait_for(&text, timeout, read)?,
+        None => read()?,
     };
     resp.send(status, JSON, body.as_bytes())
+}
+
+/// How long `GET /_tasks/{id}` waits for the task to end: none unless
+/// `wait_for_completion=true`, then `timeout` (core's 30 s when not given).
+fn wait_of(req: &Request<'_>, cancel: bool) -> Result<Option<Duration>, RestError> {
+    if cancel {
+        return Ok(None);
+    }
+    let wait = match req.param("wait_for_completion").as_deref() {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(other) => {
+            return Err(RestError::illegal_argument(format!(
+                "Failed to parse value [{other}] as only [true] or [false] are allowed."
+            )));
+        }
+    };
+    if !wait {
+        return Ok(None);
+    }
+    match req.param("timeout") {
+        None => Ok(Some(DEFAULT_TIMEOUT)),
+        Some(text) => Ok(Some(Duration::from_millis(time_millis("timeout", &text)?))),
+    }
 }
 
 /// The task routes added to `router`.
@@ -72,7 +99,7 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
         .route(
             Method::Get,
             "/_tasks/{task_id}",
-            &[],
+            &["wait_for_completion", "timeout"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 answer(&service, req, resp, false)
             },
