@@ -19,7 +19,7 @@ The node serves the four routes under `Config::ingest_pipelines`, beside the pip
 
 - AC-1: the body is read: `docs` required and non-empty and at most 100, each `_source` an object, `_index` and `_id` defaulted; the inline form requires a valid `pipeline`, the stored form refuses one. Tests: `the_body_is_read_and_its_faults_named`, `an_inline_pipeline_the_node_cannot_run_is_refused`.
 - AC-2: the answer runs each document in order, a failing one answers its error alone. Test: `each_document_is_run_and_a_failing_one_does_not_fail_the_rest`.
-- AC-3: the node serves the inline and stored routes over `POST` and `GET`, 404 for a missing stored id, 501 for `verbose=true`, and nothing under `_simulate` is stored. Test: `a_pipeline_is_simulated_inline_and_by_id_without_storing_anything` (crates/node/tests/server/pipeline_route.rs).
+- AC-3: the node serves the inline and stored routes over `POST` and `GET`, 404 for a missing stored id, 501 for `verbose=true`, and nothing under `_simulate` is stored. Test: `a_pipeline_is_simulated_inline_and_by_id_without_storing_anything` (crates/node/tests/process_defaults/pipeline_route.rs).
 - AC-4: a simulation by id is one marker GET of an unchanged set and an inline one no request; never a LIST. Test: `a_simulation_reads_the_set_once_and_an_inline_one_not_at_all` (same file).
 - AC-5: the routes exist only with the setting on (the existing switch). Test: `the_pipeline_routes_are_served_only_when_pipelines_are_on` extended with `_simulate`.
 
