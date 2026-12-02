@@ -23,6 +23,7 @@ SITES = {
     "crates/node/src/search_count.rs",
     "crates/node/src/search_frozen.rs",
     "crates/node/src/search_msearch.rs",
+    "crates/node/src/search_scroll.rs",
     "crates/node/src/search_shard.rs",
     "crates/node/src/search_validate.rs",
     "crates/reader/src/dsl/queries/query_string_build.rs",

@@ -42,6 +42,7 @@ mod rank_eval;
 mod rescore;
 mod script_fields;
 mod script_sort;
+mod scroll;
 mod search;
 mod search_alias;
 mod search_auto_date;

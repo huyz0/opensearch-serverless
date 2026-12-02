@@ -109,6 +109,8 @@ pub struct SearchService<S: BlobStore + 'static> {
     /// Where a request's document-level security filter comes from; none,
     /// and no read is narrowed.
     scope: OnceLock<Arc<dyn scope::ReadScope>>,
+    /// What freezes an index for a scroll; none, and a scroll is refused.
+    scroll: OnceLock<Arc<dyn scroll::ScrollViews>>,
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -145,6 +147,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             templates: OnceLock::new(),
             aliases: OnceLock::new(),
             scope: OnceLock::new(),
+            scroll: OnceLock::new(),
         }
     }
 
@@ -196,12 +199,19 @@ impl<S: BlobStore + 'static> SearchService<S> {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let targets = self.resolve_targets(req)?;
+        let scroll = req.param("scroll");
+        let targets = match scroll {
+            Some(_) => multi::Targets::One,
+            None => self.resolve_targets(req)?,
+        };
         // Held to the end of the search, then the permit, if any, goes back.
         let _admitted = self.slots.get().and_then(|slots| {
             let index = req.path_param("index")?;
             slots.admit(&index)
         });
+        if let Some(keep) = scroll {
+            return self.scroll_start(req, resp, &keep);
+        }
         if !matches!(targets, multi::Targets::One) {
             return self.handle_resolved(req, resp, targets);
         }
@@ -343,6 +353,7 @@ pub fn routes<S: BlobStore + 'static>(
     let validating = Arc::clone(&service);
     let templating = Arc::clone(&service);
     let ranking = Arc::clone(&service);
+    let scrolling = Arc::clone(&service);
     router
         .route(
             Method::Get,
@@ -375,6 +386,7 @@ pub fn routes<S: BlobStore + 'static>(
         .and_then(|router| validate::routes(router, validating))
         .and_then(|router| template::routes(router, templating))
         .and_then(|router| rank_eval::routes(router, ranking))
+        .and_then(|router| scroll::routes(router, scrolling))
 }
 
 #[path = "search_alias.rs"]
@@ -401,6 +413,13 @@ pub(crate) mod open_shard;
 mod rank_eval;
 #[path = "search_scope.rs"]
 pub mod scope;
+#[path = "search_scroll.rs"]
+mod scroll;
+pub use scroll::ScrollViews;
+#[path = "search_scroll_id.rs"]
+mod scroll_id;
+#[path = "search_scroll_request.rs"]
+mod scroll_request;
 #[path = "search_shard.rs"]
 mod shard_query;
 #[cfg(feature = "writer")]

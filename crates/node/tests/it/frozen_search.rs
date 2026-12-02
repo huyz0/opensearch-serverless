@@ -56,7 +56,12 @@ fn shard_of_view(store: &PooledStore<Emulator>, uuid: &str, shard: u32) -> PitSh
 }
 
 /// The view of the index's live commits, as capture would record them.
-fn view(store: &PooledStore<Emulator>, id: &str, shards: usize, expires: u64) -> PointInTime {
+pub(crate) fn view(
+    store: &PooledStore<Emulator>,
+    id: &str,
+    shards: usize,
+    expires: u64,
+) -> PointInTime {
     let (_, meta) = ShardFiles::open_with_meta(store, "", INDEX, 0).expect("open");
     let uuid = meta.uuid.clone();
     PointInTime {
@@ -71,13 +76,18 @@ fn view(store: &PooledStore<Emulator>, id: &str, shards: usize, expires: u64) ->
     }
 }
 
-struct Rig {
-    node: Node,
-    pits: Arc<Emulator>,
+pub(crate) struct Rig {
+    pub(crate) node: Node,
+    pub(crate) pits: Arc<Emulator>,
 }
 
 /// A node whose point-in-time store is a separate emulator holding one view.
-fn rig(shards: usize, expires: u64) -> Rig {
+pub(crate) fn rig(shards: usize, expires: u64) -> Rig {
+    rig_with(shards, expires, &clock())
+}
+
+/// [`rig`] telling the time of its views by `clock`.
+pub(crate) fn rig_with(shards: usize, expires: u64, clock: &PitClock) -> Rig {
     let node = start();
     if shards > 1 {
         // The index has the shards its view names: its descriptor says so
@@ -97,13 +107,14 @@ fn rig(shards: usize, expires: u64) -> Rig {
     }
     let pits = Arc::new(Emulator::new(64 << 20, 1));
     let record = view(&node.store, ID, shards, expires);
-    let store = PointInTimeStore::new(Arc::clone(&pits) as _, "", clock()).expect("store");
+    let store =
+        PointInTimeStore::new(Arc::clone(&pits) as _, "", Arc::clone(clock)).expect("store");
     store
         .create(&record, &mut vec![0u8; 1 << 20])
         .expect("create");
     assert!(node.service.set_point_in_time(
-        PointInTimeStore::new(Arc::clone(&pits) as _, "", clock()).expect("store"),
-        clock(),
+        PointInTimeStore::new(Arc::clone(&pits) as _, "", Arc::clone(clock)).expect("store"),
+        Arc::clone(clock),
         1 << 20,
     ));
     Rig { node, pits }

@@ -244,6 +244,34 @@ impl PitService {
     }
 }
 
+impl crate::search::ScrollViews for PitService {
+    fn capture(
+        &self,
+        req: &mut Request<'_>,
+        index: &str,
+        keep_alive: u64,
+    ) -> Result<oss_format::PointInTime, RestError> {
+        let mut buf = self.buffer(req)?;
+        self.pits
+            .capture(&self.descriptors, index, keep_alive, &mut buf)
+            .map_err(|e| capture_refusal(index, e))
+    }
+
+    fn release(&self, req: &mut Request<'_>, ids: &[String]) -> Result<usize, RestError> {
+        let mut buf = self.buffer(req)?;
+        let mut freed: usize = 0;
+        for id in ids {
+            if looks_like_an_id(id) && self.pits.release(id, &mut buf).map_err(|e| failed(&e))? {
+                freed = freed.saturating_add(1);
+                if let Some(hook) = self.on_release.get() {
+                    hook(id);
+                }
+            }
+        }
+        Ok(freed)
+    }
+}
+
 /// The Java's answer for each way a capture is refused.
 fn capture_refusal(index: &str, e: CaptureError) -> RestError {
     // ALLOC: error path; the answer's words.

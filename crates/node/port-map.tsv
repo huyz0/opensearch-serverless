@@ -614,3 +614,6 @@ src/index_route/get.rs	port	serverless/shell/src/main/java/org/opensearch/server
 src/writer/prepare.rs	new		the new owner remembering the term and generation a holder asked it to prepare, bounded and expiring; the shell has no warm move
 src/prepare_handler.rs	new		the new owner's handler of a placement prepare; a Java node knows no such action
 src/boot/placement.rs	new		the placement prepare handler slot, filled once the writer role exists
+src/search_scroll.rs	new		scroll over a point in time, a frozen shard a page in _seq_no order; the Java keeps a scroll context in the shard and RestSearchScrollAction and RestClearScrollAction read it
+src/search_scroll_id.rs	new		the scroll id carries the view, the position and the body, so no node keeps a scroll; the Java id names per-shard contexts
+src/search_scroll_request.rs	new		the ids and keep-alive a next page or a clear names, and the search a page runs from the body the id holds
