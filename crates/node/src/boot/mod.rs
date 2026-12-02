@@ -272,8 +272,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         })
     };
     // A write another node owns goes to it over the transport; a refused
-    // connect revokes the owner's lease early unless
-    // `OSS_LEASE_EARLY_REVOKE` is off.
+    // connect revokes the owner's lease early (`OSS_LEASE_EARLY_REVOKE`).
     let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
     let forwarder = BulkForwarder::new(
         Arc::clone(&client),

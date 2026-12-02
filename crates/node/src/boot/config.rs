@@ -178,8 +178,7 @@ pub struct NodeConfig {
     pub tenant_default_tier: &'static str,
     /// `OSS_TENANT_TICK_MS`: how often tenant levels are stepped.
     pub tenant_tick_millis: u64,
-    /// `serverless.write.backpressure.*`: what limits the writes waiting on
-    /// the write log.
+    /// `serverless.write.backpressure.*`: what limits the writes waiting on the log.
     pub write_limit: oss_writer::admission::LimiterConfig,
     /// `OSS_SEARCH_*`: the gate that orders searches under pressure; 0 slots is off.
     pub search_slots: crate::search_slots::Config,
