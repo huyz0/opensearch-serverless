@@ -174,6 +174,19 @@ fn a_span_tree_is_held_to_the_clause_limit() {
         "too_many_nested_clauses",
         "maxClauseCount is set to 1024",
     );
+    // A gap counts as one, as Lucene's visitor counts a leaf.
+    let gapped = |n: usize| {
+        format!(
+            r#"{{"span_near":{{"clauses":[{},{{"span_gap":{{"t":1}}}}]}}}}"#,
+            clauses(n)
+        )
+    };
+    assert!(built(&gapped(1023)).is_ok());
+    failure(
+        &gapped(1024),
+        "too_many_nested_clauses",
+        "maxClauseCount is set to 1024",
+    );
 }
 
 /// The highlighter reads a span query's terms, as Java's unified

@@ -352,11 +352,22 @@ fn big_little(p: &mut Parser<'_>, q: &str) -> Result<(Span, f32), DslError> {
             _ => common(p, q, current, &mut boost)?,
         }
     }
+    // `span_within` checks its clauses while parsing; `span_containing`
+    // leaves them to its constructor.
+    let missing = |name: &str| {
+        if q == "span_within" {
+            // ALLOC: error path; one message.
+            DslError::parsing(p.location(), format!("span_within must include [{name}]"))
+        } else {
+            // ALLOC: error path; one message.
+            DslError::illegal(format!("inner clause [{name}] cannot be null."))
+        }
+    };
     let Some(big) = big else {
-        return Err(DslError::illegal("inner clause [big] cannot be null."));
+        return Err(missing("big"));
     };
     let Some(little) = little else {
-        return Err(DslError::illegal("inner clause [little] cannot be null."));
+        return Err(missing("little"));
     };
     let span = if q == "span_containing" {
         Span::Containing(big, little)

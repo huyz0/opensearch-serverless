@@ -200,10 +200,16 @@ fn each_parser_refuses_with_its_builder_s_messages() {
         i,
         "inner clause [big] cannot be null.",
     );
+    // `span_within` checks its clauses while parsing.
     refused(
         r#"{"span_within":{"big":{"span_term":{"f":"a"}}}}"#,
-        i,
-        "inner clause [little] cannot be null.",
+        p,
+        "span_within must include [little]",
+    );
+    refused(
+        r#"{"span_within":{"little":{"span_term":{"f":"a"}}}}"#,
+        p,
+        "span_within must include [big]",
     );
     refused(
         r#"{"span_within":{"big":{"span_term":{"f":"a"}},"little":{"match_all":{}}}}"#,
