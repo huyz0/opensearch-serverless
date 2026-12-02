@@ -38,7 +38,9 @@ impl PluginJobStore {
     /// `/`, or a namespace that is not a plain path segment.
     pub fn new(store: Arc<dyn BlobStore>, base: &str, namespace: &str) -> Result<Self, MetaError> {
         plugin_jobs_key_in(base, namespace, "t")?;
-        let registry = ScheduleRegistry::in_namespace(Arc::clone(&store), base, namespace)?;
+        let mut registry = ScheduleRegistry::in_namespace(Arc::clone(&store), base, namespace)?;
+        // A kind nobody registered a job in is one read, not 256.
+        registry.mark = true;
         Ok(Self {
             store,
             // ALLOC: one copy of the base and of the namespace, once a store.

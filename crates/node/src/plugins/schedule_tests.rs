@@ -1,0 +1,286 @@
+//! docs/specs/job-framework slice 5b: a plugin registers jobs and the node
+//! calls its `job_run` point once per slot.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use oss_blob::{BlobStore, Emulator};
+use oss_ext::CallError;
+use oss_ext::host::{HostError, Who};
+use oss_ext::native::NativeInstance;
+use oss_ext::schedule::{ScheduleSink, decode_run};
+use oss_meta::PluginJobStore;
+
+use super::{PluginJobKind, PluginSchedules, Policy, Registry};
+use crate::job_loop::JobKind;
+use crate::lifecycle_bus::Bus;
+
+const MANIFEST: &str = r#"{"plugin":{"id":"mon","version":"1.0.0","api":"1.0"},
+"points":[{"name":"rest","version":1},{"name":"job_run","version":1}],
+"capabilities":["schedule"],
+"schedules":[{"kind":"monitor","min_interval_s":10,"max_jobs_per_tenant":2}]}"#;
+
+#[derive(Default)]
+struct Mon(Mutex<Vec<(String, Vec<u8>)>>);
+
+impl NativeInstance for Mon {
+    fn manifest(&self) -> Vec<u8> {
+        MANIFEST.as_bytes().to_vec()
+    }
+
+    fn call(&self, point: &str, input: &[u8], _: usize) -> Result<Vec<u8>, CallError> {
+        self.0
+            .lock()
+            .expect("calls")
+            .push((point.to_owned(), input.to_vec()));
+        Ok(Vec::new())
+    }
+}
+
+struct Rig {
+    sink: PluginSchedules,
+    mon: Arc<Mon>,
+    registry: Arc<Registry>,
+    store: Arc<dyn BlobStore>,
+}
+
+fn rig() -> Rig {
+    let mon = Arc::new(Mon::default());
+    let linked: HashMap<String, Arc<dyn NativeInstance>> = HashMap::from([(
+        "mon".to_owned(),
+        Arc::clone(&mon) as Arc<dyn NativeInstance>,
+    )]);
+    let policy = Policy::parse(
+        r#"{"plugins":[{"id":"mon","tier":"native","name":"mon","grants":["schedule"]}]}"#,
+    )
+    .expect("policy");
+    let registry = Arc::new(Registry::load(&policy, &linked, &[]));
+    let bus = Bus::default();
+    bus.set_registry(Arc::clone(&registry));
+    let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(64 << 20, 1));
+    Rig {
+        sink: PluginSchedules::new(Arc::clone(&store), "d/", bus),
+        mon,
+        registry,
+        store,
+    }
+}
+
+fn who<'a>(plugin: &'a str, tenant: &'a str) -> Who<'a> {
+    Who {
+        plugin,
+        tenant,
+        grants: &[],
+    }
+}
+
+fn kind(r: &Rig) -> PluginJobKind {
+    let plugin = Arc::clone(&r.registry.plugins()[0]);
+    let store = r.sink.store("mon", "monitor").expect("declared");
+    PluginJobKind::new(plugin, "monitor", store, 10, || 0)
+}
+
+#[test]
+fn a_plugin_registers_reads_and_deletes_its_own_job() {
+    let r = rig();
+    let w = who("mon", "acme");
+    r.sink.put(&w, "monitor", "m1", 60).expect("put");
+    assert_eq!(r.sink.get(&w, "monitor", "m1"), Ok(60));
+    r.sink.put(&w, "monitor", "m1", 90).expect("replaced");
+    assert_eq!(r.sink.get(&w, "monitor", "m1"), Ok(90));
+    r.sink.delete(&w, "monitor", "m1").expect("deleted");
+    assert_eq!(r.sink.get(&w, "monitor", "m1"), Err(HostError::Invalid));
+    r.sink.delete(&w, "monitor", "m1").expect("again is fine");
+}
+
+#[test]
+fn a_call_is_held_to_what_the_manifest_declared() {
+    let r = rig();
+    let w = who("mon", "acme");
+    // A kind the manifest did not declare, a period under its floor, a plugin
+    // that is not loaded and a call that serves no tenant.
+    assert_eq!(r.sink.put(&w, "other", "m", 60), Err(HostError::Invalid));
+    assert_eq!(r.sink.put(&w, "monitor", "m", 9), Err(HostError::Invalid));
+    assert_eq!(r.sink.put(&w, "monitor", "m", 10), Ok(()));
+    assert_eq!(
+        r.sink.put(&who("ghost", "acme"), "monitor", "m", 60),
+        Err(HostError::Invalid)
+    );
+    assert_eq!(
+        r.sink.put(&who("mon", ""), "monitor", "m", 60),
+        Err(HostError::Invalid)
+    );
+    // The kind's limit is two jobs a tenant; a replacement is not a third.
+    assert_eq!(r.sink.put(&w, "monitor", "n", 60), Ok(()));
+    assert_eq!(r.sink.put(&w, "monitor", "o", 60), Err(HostError::Budget));
+    assert_eq!(r.sink.put(&w, "monitor", "m", 30), Ok(()));
+    // A job id too long for the store, and one that is not a path segment.
+    assert_eq!(
+        r.sink
+            .put(&who("mon", "t2"), "monitor", &"x".repeat(129), 60),
+        Err(HostError::Invalid)
+    );
+    assert_eq!(
+        r.sink.put(&who("mon", "t2"), "monitor", "a/b", 60),
+        Err(HostError::Invalid)
+    );
+}
+
+#[test]
+fn another_tenants_jobs_are_not_visible() {
+    let r = rig();
+    r.sink
+        .put(&who("mon", "a"), "monitor", "m", 60)
+        .expect("put");
+    assert_eq!(
+        r.sink.get(&who("mon", "b"), "monitor", "m"),
+        Err(HostError::Invalid)
+    );
+}
+
+fn calls(r: &Rig) -> Vec<oss_ext::schedule::JobRun> {
+    r.mon
+        .0
+        .lock()
+        .expect("calls")
+        .iter()
+        .filter(|(p, _)| p == "job_run")
+        .map(|(_, b)| decode_run(b).expect("a run"))
+        .collect()
+}
+
+#[test]
+fn a_job_runs_once_for_each_slot_after_the_one_it_was_first_seen_in() {
+    let r = rig();
+    r.sink
+        .put(&who("mon", "acme"), "monitor", "m1", 10)
+        .expect("put");
+    let k = kind(&r);
+    // First sight remembers the slot and lists nothing.
+    assert!(k.collect(25_000, &[]).is_empty());
+    // Inside the listing period nothing is read.
+    assert!(k.collect(26_000, &[]).is_empty());
+    // The next slot lists the job; running it calls the plugin once.
+    let due = k.collect(31_000, &[]);
+    assert_eq!(due.len(), 1);
+    assert_eq!(k.tenant(&due[0]), "acme");
+    k.execute(&due[0], 31_000);
+    let got = calls(&r);
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        (
+            got[0].kind.as_str(),
+            got[0].tenant.as_str(),
+            got[0].id.as_str()
+        ),
+        ("monitor", "acme", "m1")
+    );
+    assert_eq!((got[0].slot_start_ms, got[0].slot_end_ms), (30_000, 40_000));
+    // Another node listing the same slot loses the claim and calls nothing.
+    let other = kind(&r);
+    assert!(other.collect(25_000, &[]).is_empty());
+    let again = other.collect(31_000, &[]);
+    assert_eq!(again.len(), 1);
+    other.execute(&again[0], 31_000);
+    assert_eq!(calls(&r).len(), 1);
+    // The slot after is listed and runs again.
+    let next = k.collect(41_000, &[]);
+    assert_eq!(next.len(), 1);
+    k.execute(&next[0], 41_000);
+    assert_eq!(calls(&r).len(), 2);
+}
+
+#[test]
+fn a_job_the_queue_refused_is_listed_again_and_a_deleted_one_is_not() {
+    let r = rig();
+    let w = who("mon", "acme");
+    r.sink.put(&w, "monitor", "m1", 10).expect("put");
+    let k = kind(&r);
+    k.collect(25_000, &[]);
+    let due = k.collect(31_000, &[]);
+    assert_eq!(due.len(), 1);
+    k.release(&due[0]);
+    assert_eq!(k.collect(37_000, &[]).len(), 1, "listed again in its slot");
+    r.sink.delete(&w, "monitor", "m1").expect("deleted");
+    assert!(k.collect(43_000, &[]).is_empty());
+    assert!(k.collect(55_000, &[]).is_empty());
+}
+
+#[test]
+fn a_node_with_no_plugins_and_an_idle_store_lists_nothing_and_asks_for_nothing() {
+    let r = rig();
+    let k = kind(&r);
+    let before = r.store.meter().count(oss_blob::S3Op::Get);
+    assert!(k.collect(25_000, &[]).is_empty());
+    assert!(r.store.meter().count(oss_blob::S3Op::Get) - before <= 1);
+}
+
+/// A plugin whose `rest` point registers a job through the host, as a real
+/// one would: the grant, the backend chain and the sink all in the path.
+struct Registers(Arc<Mon>);
+
+impl NativeInstance for Registers {
+    fn manifest(&self) -> Vec<u8> {
+        MANIFEST.as_bytes().to_vec()
+    }
+
+    fn call(&self, point: &str, input: &[u8], max_out: usize) -> Result<Vec<u8>, CallError> {
+        self.0.call(point, input, max_out)
+    }
+
+    fn call_host(
+        &self,
+        point: &str,
+        input: &[u8],
+        max_out: usize,
+        host: &dyn oss_ext::host::Host,
+    ) -> Result<Vec<u8>, CallError> {
+        if point != "rest" {
+            return self.call(point, input, max_out);
+        }
+        let put = oss_ext::schedule::encode_put("monitor", "from-host", 60);
+        host.call("schedule.put", &put, 0)
+            .map_err(|_| CallError::trap("put refused"))?;
+        let got = host
+            .call(
+                "schedule.get",
+                &oss_ext::schedule::encode_key("monitor", "from-host"),
+                16,
+            )
+            .map_err(|_| CallError::trap("get refused"))?;
+        Ok(got)
+    }
+}
+
+#[test]
+fn a_plugin_registers_a_job_through_the_host_it_was_given() {
+    use oss_ext::schedule::{ScheduleBackend, decode_interval};
+    let mon = Arc::new(Mon::default());
+    let linked: HashMap<String, Arc<dyn NativeInstance>> = HashMap::from([(
+        "mon".to_owned(),
+        Arc::new(Registers(Arc::clone(&mon))) as Arc<dyn NativeInstance>,
+    )]);
+    let granted =
+        r#"{"plugins":[{"id":"mon","tier":"native","name":"mon","grants":["schedule"]}]}"#;
+    let bus = Bus::default();
+    let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(64 << 20, 1));
+    let sink = Arc::new(PluginSchedules::new(Arc::clone(&store), "d/", bus.clone()));
+    let backend: Arc<dyn oss_ext::host::Backend> = Arc::new(ScheduleBackend::new(
+        sink,
+        Arc::new(oss_ext::host::NoBackend),
+    ));
+    let registry = Arc::new(Registry::load_with(
+        &Policy::parse(granted).expect("policy"),
+        &linked,
+        &[],
+        &backend,
+    ));
+    bus.set_registry(Arc::clone(&registry));
+    let answer = registry.plugins()[0]
+        .call("acme", "rest", b"", 16, || 0)
+        .expect("the plugin registered and read its job");
+    assert_eq!(decode_interval(&answer).expect("period"), 60);
+    // The job is in the store the loop reads.
+    let jobs = PluginJobStore::new(store, "d/", "p-mon-monitor").expect("store");
+    assert_eq!(jobs.get("acme", "from-host").expect("read"), Some(60));
+}

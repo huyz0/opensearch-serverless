@@ -92,8 +92,13 @@ fn a_put_costs_its_register_and_the_registry_and_an_identical_one_costs_a_read()
     for b in all() {
         let s = store(&b);
         let (_, first) = counted(b.meter(), || s.put("acme", "m1", 60, 10).unwrap());
-        assert_eq!(sum(&first, Get), 2, "{:?}: {first:?}", b.kind);
-        assert_eq!(sum(&first, Put), 2, "{:?}: {first:?}", b.kind);
+        // The first job of a kind also writes the marker that says the kind
+        // is in use: one read and one create.
+        assert_eq!(sum(&first, Get), 3, "{:?}: {first:?}", b.kind);
+        assert_eq!(sum(&first, Put), 3, "{:?}: {first:?}", b.kind);
+        let (_, more) = counted(b.meter(), || s.put("acme", "m2", 60, 10).unwrap());
+        assert_eq!(sum(&more, Get), 2, "{:?}: {more:?}", b.kind);
+        assert_eq!(sum(&more, Put), 2, "{:?}: {more:?}", b.kind);
         let (_, same) = counted(b.meter(), || s.put("acme", "m1", 60, 10).unwrap());
         assert_eq!(sum(&same, Get), 1, "{:?}: {same:?}", b.kind);
         assert_eq!(sum(&same, Put), 0, "{:?}: {same:?}", b.kind);

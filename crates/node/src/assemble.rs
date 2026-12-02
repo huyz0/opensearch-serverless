@@ -68,6 +68,9 @@ pub struct Assembled {
     /// The datasource service, whose refresh tick the job loop can adopt.
     #[cfg(feature = "coordinator")]
     pub(crate) ip2geo: Arc<crate::ip2geo_route::Ip2Geo>,
+    /// The jobs plugins registered, for the loops that run them.
+    #[cfg(feature = "coordinator")]
+    pub(crate) schedules: Arc<crate::plugins::PluginSchedules>,
 }
 
 /// A node listening.
@@ -428,12 +431,14 @@ pub fn assemble(
         budget,
         Arc::new(oss_ext::host::NoBackend),
     ));
+    let schedules = crate::plugins::PluginSchedules::for_node(&store, &config.base, &bus);
     let router = crate::plugins::install_configured(
         router,
         &config.plugin_policy,
         &bulk,
         crate::plugins::HostSinks {
             jobs: plugin_jobs,
+            schedules: Arc::clone(&schedules) as _,
             search: Arc::new(crate::plugins::NodeSearch::new(
                 Arc::clone(&search) as _,
                 plugin_search_guard,
@@ -484,6 +489,8 @@ pub fn assemble(
         ism_backend,
         #[cfg(feature = "coordinator")]
         ip2geo,
+        #[cfg(feature = "coordinator")]
+        schedules,
         tail: None,
         budget: budget.clone(),
         cache_records,
