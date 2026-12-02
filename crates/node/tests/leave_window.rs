@@ -52,6 +52,8 @@ fn free_port() -> u16 {
 fn spawn(cluster: &Cluster, id: &str, ttl_ms: u64) -> Proc {
     let (endpoint, bucket, region, access, secret) = cluster.store();
     let http: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().expect("addr");
+    // The process reads its lease lifetime from the register, not the environment.
+    cluster.put_setting("serverless.lease.ttl_millis", &ttl_ms.to_string());
     let mut command = Command::new(env!("CARGO_BIN_EXE_oss-node"));
     command
         .env("OSS_NODE_ID", id)
@@ -63,7 +65,6 @@ fn spawn(cluster: &Cluster, id: &str, ttl_ms: u64) -> Proc {
         .env("OSS_S3_SECRET_KEY", secret)
         .env("OSS_HTTP_ADDR", http.to_string())
         .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{}", free_port()))
-        .env("OSS_LEASE_TTL_MS", ttl_ms.to_string())
         .env("OSS_MEMORY_BYTES", "8589934592")
         .stdout(
             std::fs::OpenOptions::new()
@@ -365,6 +366,10 @@ fn leave_window_meter() {
             );
             for (s, why) in after.iter().take(3) {
                 println!("METER   sample t={s:.1}s {why}");
+            }
+            // The last failure, so a window that never closes shows its reason.
+            if let Some((s, why)) = after.last() {
+                println!("METER   last t={s:.1}s {why}");
             }
         }
     }

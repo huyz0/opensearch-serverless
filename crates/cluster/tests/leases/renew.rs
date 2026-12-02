@@ -104,6 +104,47 @@ fn a_restart_at_another_address_takes_over_when_the_old_port_refuses() {
 }
 
 #[test]
+fn a_restart_at_another_address_is_a_duplicate_when_the_takeover_probe_is_off() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let fleet = Fleet::new();
+    let mut old = lease("n1");
+    old.address = closed.to_string();
+    fleet.node().renew(&old).unwrap();
+    let mut restarted = lease("n1");
+    restarted.ephemeral_id = "e-new".to_owned();
+    restarted.address = "elsewhere".to_owned();
+    let node = fleet.node();
+    node.set_takeover_probe(false);
+    let err = node.renew(&restarted).unwrap_err();
+    assert!(matches!(err, ClusterError::Duplicate { .. }), "{err}");
+    assert_eq!(fleet.lease("n1").unwrap().ephemeral_id, "en1", "not taken");
+}
+
+#[test]
+fn a_port_that_refuses_only_the_second_connect_is_not_a_gone_holder() {
+    // The first connect lands, then the listener goes: one refusal alone is
+    // not taken for a dead process.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let closing = std::thread::spawn(move || {
+        let _ = listener.accept();
+    });
+    let fleet = Fleet::new();
+    let mut old = lease("n1");
+    old.address = address.to_string();
+    fleet.node().renew(&old).unwrap();
+    let mut restarted = lease("n1");
+    restarted.ephemeral_id = "e-new".to_owned();
+    restarted.address = "elsewhere".to_owned();
+    let err = fleet.node().renew(&restarted).unwrap_err();
+    closing.join().unwrap();
+    assert!(matches!(err, ClusterError::Duplicate { .. }), "{err}");
+}
+
+#[test]
 fn a_fast_restart_at_the_same_address_takes_its_lease_over() {
     let fleet = Fleet::new();
     fleet.node().renew(&lease("n1")).unwrap();
