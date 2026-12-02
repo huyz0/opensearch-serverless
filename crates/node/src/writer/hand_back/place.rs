@@ -38,6 +38,8 @@ impl WriterRole {
         let active_millis = self.hand_back.active_millis.load(Ordering::Relaxed);
         // ALLOC: one id a writer, at most the fleet, once a placement.
         let mut ids: Vec<&str> = writers.iter().map(|l| l.node_id.as_str()).collect();
+        // Sorted for the lookups below only; rank ties are broken inside
+        // placement, in Java's order.
         ids.sort_unstable();
         // ALLOC: the writers that joined since, at most the fleet.
         let added: Vec<&str> = ids
