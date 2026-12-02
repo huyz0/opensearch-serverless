@@ -6,7 +6,7 @@ mod pit_support;
 use std::sync::atomic::Ordering;
 
 use oss_format::{IndexRecord, PointInTime};
-use pit_support::{BUF, call, create, id_of, index, rig};
+use pit_support::{BUF, call, create, id_of, index, rig, rig_routed};
 
 #[test]
 fn a_create_freezes_every_shard_and_answers_the_view() {
@@ -342,4 +342,77 @@ fn a_release_tells_the_hook_each_view_it_removed_and_no_other() {
     let mut want = vec![a, b, c];
     want.sort();
     assert_eq!(all, want);
+}
+
+/// Routes that freeze an index and release views through the service as a
+/// scroll does: `POST /{index}/_freeze` answers the view's id, and
+/// `DELETE /_freeze/{id}` how many views were freed.
+fn scroll_routes(
+    router: oss_rest::Router,
+    service: std::sync::Arc<oss_node::pit_route::PitService>,
+) -> oss_rest::Router {
+    use oss_node::search::ScrollViews;
+    use oss_rest::{JSON, Method, Request, Response};
+    let freezing = std::sync::Arc::clone(&service);
+    router
+        .route(
+            Method::Post,
+            "/{index}/_freeze",
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                let index = req.path_param("index").expect("index").into_owned();
+                let view = freezing.capture(req, &index, 60_000)?;
+                resp.send(200, JSON, view.id.as_bytes())
+            },
+        )
+        .expect("route")
+        .route(
+            Method::Delete,
+            "/_freeze/{id}",
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                let id = req.path_param("id").expect("id").into_owned();
+                let freed = service.release(req, &[id, "not an id".to_owned()])?;
+                resp.send(200, JSON, freed.to_string().as_bytes())
+            },
+        )
+        .expect("route")
+}
+
+#[test]
+fn the_service_freezes_an_index_and_releases_its_view_for_a_scroll() {
+    let r = rig_routed(BUF, scroll_routes);
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let hook = std::sync::Arc::clone(&told);
+    assert!(r.service.set_release_hook(std::sync::Arc::new(move |id| {
+        hook.lock().expect("lock").push(id.to_owned());
+    })));
+    index(&r, "logs", 2);
+    let frozen = call(&r, "POST", "/logs/_freeze", None);
+    assert_eq!(frozen.status, 200, "{}", frozen.text());
+    let id = frozen.text();
+    let view = r
+        .pits
+        .read(&id, &mut vec![0u8; BUF])
+        .expect("read")
+        .expect("a view");
+    assert_eq!(view.shards.len(), 2);
+    assert_eq!(view.expires_at_millis, 1_000_000 + 60_000);
+    let missing = call(&r, "POST", "/nope/_freeze", None);
+    assert_eq!(missing.status, 404, "{}", missing.text());
+    assert!(
+        missing.text().contains("index_not_found"),
+        "{}",
+        missing.text()
+    );
+    assert_eq!(
+        call(&r, "DELETE", &format!("/_freeze/{id}"), None).text(),
+        "1"
+    );
+    assert_eq!(*told.lock().expect("lock"), vec![id.clone()]);
+    assert_eq!(
+        call(&r, "DELETE", &format!("/_freeze/{id}"), None).text(),
+        "0"
+    );
+    assert_eq!(told.lock().expect("lock").len(), 1);
 }

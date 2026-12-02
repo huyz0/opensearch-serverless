@@ -47,6 +47,7 @@ pub(super) fn apply(
 /// The query parameters `_search` takes.
 pub(super) const SEARCH_PARAMS: &[&str] = &[
     "size",
+    "scroll",
     "from",
     "search_pipeline",
     "q",

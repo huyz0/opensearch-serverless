@@ -85,11 +85,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 ))));
             }
         }
-        let Some(access) = self.pits.get() else {
-            return Err(Answer::Rest(RestError::illegal_argument(
-                "points in time are not supported by this node",
-            )));
-        };
         let keep_alive = match pit.keep_alive.as_deref() {
             Some(v) => {
                 let millis = time_millis("keep_alive", v).map_err(Answer::Rest)?;
@@ -105,7 +100,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if !looks_like_an_id(&pit.id) {
             return Err(missing(&pit.id));
         }
-        let view = self.read_view(req, access, &pit.id, keep_alive)?;
+        let view = self.read_view(req, &pit.id, keep_alive, false)?;
         let [frozen] = view.shards.as_slice() else {
             #[cfg(feature = "coordinator")]
             return match self.handle_view(resp, &view, &pit.id, source, started) {
@@ -165,7 +160,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             &self.node_id,
             &hits,
             took,
-            Some(&pit.id),
+            Some(("pit_id", &pit.id)),
             &mut reserve,
         )
         .map_err(io)?;
@@ -174,14 +169,21 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     /// The live, unexpired view `id`, its deadline moved to now plus
-    /// `keep_alive` when given. The buffer is charged before it is made.
-    fn read_view(
+    /// `keep_alive` when given; `lazily`, only when less than half of
+    /// `keep_alive` is left, so a scroll read faster than its keep-alive
+    /// writes nothing. The buffer is charged before it is made.
+    pub(super) fn read_view(
         &self,
         req: &mut Request<'_>,
-        access: &PitAccess,
         id: &str,
         keep_alive: Option<u64>,
+        lazily: bool,
     ) -> Result<PointInTime, Answer> {
+        let Some(access) = self.pits.get() else {
+            return Err(Answer::Rest(RestError::illegal_argument(
+                "points in time are not supported by this node",
+            )));
+        };
         req.body()
             .reserve(access.buffer_bytes)
             .map_err(Answer::Rest)?;
@@ -202,6 +204,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .filter(|view| !view.expired_at(now))
             .ok_or_else(|| missing(id))?;
         if let Some(millis) = keep_alive
+            && !(lazily && view.expires_at_millis.saturating_sub(now) >= millis / 2)
             && !access
                 .store
                 .extend(id, now.saturating_add(millis), None, &mut buf)
@@ -246,7 +249,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
 
 /// `SearchContextMissingException`: the view does not exist, was released
 /// or expired.
-fn missing(id: &str) -> Answer {
+pub(super) fn missing(id: &str) -> Answer {
     // ALLOC: error path; one box and one message.
     Answer::Search(Box::new(SearchError::request(
         404,

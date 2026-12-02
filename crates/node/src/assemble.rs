@@ -240,6 +240,7 @@ pub fn assemble(
         Arc::clone(&clock),
         config.pit_buffer_bytes,
     ));
+    search.set_scroll_views(Arc::clone(&pit) as _);
     let closing = Arc::clone(&search);
     pit.set_release_hook(Arc::new(move |id| {
         closing.close_view(id);
