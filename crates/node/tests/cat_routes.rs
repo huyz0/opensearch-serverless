@@ -51,21 +51,6 @@ fn cat_indices_answers_names_lists_and_prefixes_and_refuses_paging() {
 }
 
 #[test]
-fn a_prefix_past_the_pattern_cap_is_refused_rather_than_cut() {
-    let r = rig();
-    for n in 0..1_001 {
-        index(&r, &format!("many-{n:04}"), 1);
-    }
-    let reply = get(&r, "/_cat/indices/many-*");
-    assert_eq!(reply.status, 400, "{}", reply.text());
-    assert!(
-        reply.text().contains("too_many_indices"),
-        "{}",
-        reply.text()
-    );
-}
-
-#[test]
 fn list_indices_pages_in_name_order_and_the_token_resumes() {
     let r = rig();
     for name in ["a1", "a2", "a3", "a4", "a5", "b1"] {

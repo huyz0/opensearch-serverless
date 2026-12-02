@@ -184,6 +184,10 @@ name = "cat_routes"
 required-features = ["writer"]
 
 [[test]]
+name = "cat_pattern_cap"
+required-features = ["writer"]
+
+[[test]]
 name = "resolve_index"
 required-features = ["reader", "writer"]
 
