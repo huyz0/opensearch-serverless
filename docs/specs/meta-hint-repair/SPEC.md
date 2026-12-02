@@ -19,11 +19,12 @@ Decided with the relay by two independent reviews: both chose a pull-based repai
 - AC-3: a digest lists each tracked topic with its generation; tracking is bounded and a held topic can be replaced.
 - AC-4: the handler answers with what it had before the exchange and then reads what the peer had more of; a malformed digest is refused without a read.
 - AC-5: a booted node whose poll is an hour away and that was sent no hint learns of a cluster settings change another node polled in.
+- AC-7: over 10,000 nodes with one informed at the start, probe rounds reach all of them in at most 30 rounds (12 seen), and in at most 6 when the relay told all but 10.
 - AC-6: `OSS_META_PROBE_MS` is a whole number of milliseconds from 1 to 3,600,000, refused by name otherwise.
 
 ## Cost at 10,000 nodes (arithmetic, not measured)
 
 - S3: none. The exchange is transport; the read it causes is the one the poll would make, once per change per node.
 - Messages: one signed call out and one answer a probe, 0.2 a second each way a node (a few hundred bytes), 2,000 calls a second cluster-wide, about 400 bytes each. CPU: one MAC and a map walk of at most 64 entries; no extra thread beyond one timer.
-- Convergence: a change one node has applied spreads as a push-pull rumour, about log2(n) + ln(n) rounds (about 23 at 10,000 nodes, so about 2 minutes at 5 s a round) for the last node; most nodes have it from the hint in under a second.
-- The settings poll can then drop from 10 s to minutes; that is a separate change with its own measurement.
+- Convergence: a change one node has applied spreads as a push-pull rumour, 12 rounds at 10,000 nodes in the model (`a_change_one_node_has_reaches_all_ten_thousand_in_few_probe_rounds`, one node informed at the start, every node probing one random peer a round), so about a minute at 5 s a round for the last node; most nodes have it from the hint in under a second.
+- The settings poll then drops from 10 s to 10 min (0.1 GET a node a minute, 0.6% of an idle node's roughly 16.7 requests a minute, under the 1% Huy set for state, metadata and settings together): it is the last net behind the relayed hint and the probe. Worst case a node that missed the hint and has no peer to probe sees a change at its poll, 10 min.

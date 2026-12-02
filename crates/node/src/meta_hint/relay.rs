@@ -88,7 +88,7 @@ impl Seen {
 
 /// A random number from the standard library's per-process keys: enough to
 /// pick peers and name a hint, nothing to do with secrecy.
-pub(super) fn random() -> u64 {
+pub(crate) fn random() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
