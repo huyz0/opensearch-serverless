@@ -107,3 +107,37 @@ fn cat_nodes_draws_stock_columns_and_refuses_when_the_membership_is_unreadable()
     assert_eq!(get(&r, "/_cat/nodes").status, 503);
     assert_eq!(get(&r, "/_nodes").status, 503);
 }
+
+#[test]
+fn filter_path_keeps_the_named_keys_on_any_route_and_leaves_errors_whole() {
+    let r = two_nodes();
+    let sniff = json(
+        &r,
+        "/_nodes/_all/http?filter_path=nodes.*.http.publish_address",
+    );
+    assert_eq!(
+        sniff,
+        serde_json::json!({"nodes":{"n1":{"http":{"publish_address":"10.0.0.1:9200"}}}})
+    );
+    let health = json(&r, "/_cluster/health?filter_path=status,number_of_*nodes");
+    let keys: Vec<&str> = health
+        .as_object()
+        .expect("object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, ["number_of_data_nodes", "number_of_nodes", "status"]);
+    assert_eq!(json(&r, "/?filter_path=nope"), serde_json::json!({}));
+    let missing = get(&r, "/_cluster/health/nope?filter_path=status");
+    assert_eq!(missing.status, 404);
+    assert!(
+        missing.text().contains("index_not_found_exception"),
+        "{}",
+        missing.text()
+    );
+    let text = get(&r, "/_cat/nodes?filter_path=nope");
+    assert_eq!(text.status, 200);
+    assert!(text.text().contains("10.0.0.1"), "{}", text.text());
+    let excluded = get(&r, "/?filter_path=-name");
+    assert_eq!(excluded.status, 400, "{}", excluded.text());
+}

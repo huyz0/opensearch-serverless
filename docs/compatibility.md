@@ -24,6 +24,8 @@ Invariant I-13 in [invariants.md](invariants.md) holds the suite to this: `crate
 
 `GET /_nodes[/{node_id}[/{metric}]]` answers each live node's name, addresses, version, roles and zone from its lease, and `GET /_cat/nodes` stock's default columns, both with no store request ([stock-discovery](specs/stock-discovery/SPEC.md)). **Differs:** only the asking node has an `http` section (a lease carries no HTTP address, so a sniffing client finds the one node it asked, which suits a cluster behind a load balancer); `os`, `jvm`, `process`, `thread_pool`, `plugins` and the other measured sections are left out, and in `_cat/nodes` the heap, RAM, CPU and load columns are `null`; no node is ever the elected cluster manager.
 
+`filter_path` is taken on every route and filters every JSON answer that is not an error, with names, `*` globs and `**`, streamed token by token ([filter-path](specs/filter-path/SPEC.md)). **Refused:** exclusions (`-path`), with 400.
+
 A missing index answers stock's 404 `index_not_found_exception` "no such index [<name>]" with `index`, `resource.id`, `resource.type` and `index_uuid` on every route; the Java shell's own handlers answer `index_not_found` "no such index: <name>" on delete, mapping, point in time, cat and health.
 
 ## `_count` on a reader node

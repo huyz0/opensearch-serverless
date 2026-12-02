@@ -36,3 +36,6 @@ src/error/tests.rs	new		tests of the error bodies and the root cause
 src/trusted.rs	new		the secret and header names a trusted front uses to vouch for a client-certificate name
 src/tenant.rs	new		the tenant a request names with its securitytenant header, read once and refused when malformed
 src/head_tests.rs	new		tests for head.rs
+src/filter_path.rs	port	libs/core/src/main/java/org/opensearch/core/xcontent/filtering/FilterPathBasedFilter.java@49f238ed	FilterPath's parsing and matching, globs and **; applied to the answer as it streams over the request tokenizer rather than inside a generator; exclusions refused
+src/filter_path_tests.rs	new		tests for filter_path.rs
+src/response_parts.rs	new		reason phrases, a byte counter, a fixed-slice writer and a fixed string, moved out of response.rs

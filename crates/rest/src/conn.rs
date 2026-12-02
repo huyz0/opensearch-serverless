@@ -40,10 +40,10 @@ pub(crate) use crate::shared::{ParkTicket, Replay, Shared};
 use crate::timed::Timed;
 
 /// Query parameters every route takes: they only change how a response is
-/// formatted. `pretty` indentation and `human` units are not applied yet, and
-/// `error_trace` adds nothing: stock adds a Java stack trace to an error, and
-/// there is none to add.
-pub(crate) const GLOBAL_PARAMS: [&str; 3] = ["pretty", "human", "error_trace"];
+/// formatted. `pretty` indentation and `human` units are not applied yet,
+/// `error_trace` adds nothing (stock adds a Java stack trace to an error, and
+/// there is none to add), and `filter_path` filters a JSON answer.
+pub(crate) const GLOBAL_PARAMS: [&str; 4] = ["pretty", "human", "error_trace", "filter_path"];
 
 /// The most unread body bytes read and dropped after a handler to keep the
 /// connection open; past this it closes instead.
@@ -380,8 +380,13 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     if has_body && let Err(e) = content_type(head, buf) {
         return refuse(&mut resp, &e, wants_open, true);
     }
-    if let Err(e) = check_params(params, bound, route, path, query) {
-        return refuse(&mut resp, &e, wants_open, has_body);
+    let filter = check_params(params, bound, route, path, query).and_then(|()| {
+        crate::filter_path::Filter::parse(&params.get(query, "filter_path").unwrap_or_default())
+    });
+    match filter {
+        Ok(Some(f)) => resp.set_filter(f),
+        Ok(None) => {}
+        Err(e) => return refuse(&mut resp, &e, wants_open, has_body),
     }
     if let Some(queue) = &shared.queue {
         match reserved {
