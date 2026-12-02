@@ -117,7 +117,7 @@ pub fn answer(
 }
 
 /// `HH:MM:SS` in UTC for `secs` since the epoch.
-fn clock(secs: u64) -> String {
+pub(super) fn clock(secs: u64) -> String {
     let day = secs % 86_400;
     // ALLOC: one short cell.
     format!("{:02}:{:02}:{:02}", day / 3600, day % 3600 / 60, day % 60)

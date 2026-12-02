@@ -7,7 +7,6 @@
 //! search's own `_shards` object, so a sharded index counts through the
 //! coordinator's merge as a search does.
 
-use std::io::Write;
 #[cfg(feature = "coordinator")]
 use std::time::Instant;
 
@@ -16,7 +15,7 @@ use oss_blob::BlobStore;
 use oss_reader::dsl::SearchSource;
 use oss_reader::failure::{SearchError, ShardFailure};
 use oss_reader::search::{hits_bytes, search_with};
-use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use std::sync::Arc;
 
 use super::multi::Targets;
@@ -39,11 +38,48 @@ const COUNT_PARAMS: &[&str] = &[
     "expand_wildcards",
 ];
 
-/// The routes of `_count` on one index, by GET and POST.
+/// What `_cat/count` takes, as stock's cat `RestCountAction` does: the `q`
+/// family, the table's options, and the hints the shell reads and ignores.
+#[cfg(feature = "coordinator")]
+const CAT_COUNT_PARAMS: &[&str] = &[
+    "q",
+    "df",
+    "default_operator",
+    "analyzer",
+    "analyze_wildcard",
+    "lenient",
+    "format",
+    "v",
+    "h",
+    "s",
+    "help",
+    "local",
+    "master_timeout",
+    "cluster_manager_timeout",
+];
+
+/// The routes of `_count` on one index, by GET and POST, and of
+/// `_cat/count`.
 pub(super) fn routes<S: BlobStore + 'static>(
     router: Router,
     service: Arc<SearchService<S>>,
 ) -> Result<Router, RouteError> {
+    #[cfg(feature = "coordinator")]
+    let router = {
+        let mut router = router;
+        for path in ["/_cat/count", "/_cat/count/{index}"] {
+            let cat = Arc::clone(&service);
+            router = router.route(
+                Method::Get,
+                path,
+                CAT_COUNT_PARAMS,
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                    cat.handle_cat_count(req, resp)
+                },
+            )?;
+        }
+        router
+    };
     let get = Arc::clone(&service);
     router
         .route(
@@ -92,17 +128,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
     fn count_many(
         &self,
         req: &Request<'_>,
-        resp: &mut Response<'_>,
         indexes: &[String],
         source: &SearchSource,
         started: Instant,
-    ) -> Result<(), RestError> {
+    ) -> Result<Vec<u8>, Answer> {
         let routing = req.param("routing");
-        let (members, reads) = match self.members_of(indexes, routing.as_deref()) {
-            Ok(planned) => planned,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
+        let (members, reads) = self.members_of(indexes, routing.as_deref())?;
         let visit = super::coordinate::Visit {
             shards: members.len(),
             only: None,
@@ -112,9 +143,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             skipped: 0,
         };
         let first = indexes.first().map_or("", String::as_str);
-        self.handle_sharded_with(resp, first, visit, source, started, &|bytes| {
-            count_of_search(&bytes)
-        })
+        self.coordinate_bytes(first, visit, source, started)
+            .map(|bytes| count_of_search(&bytes))
     }
 
     /// Handles one `_count`.
@@ -123,67 +153,108 @@ impl<S: BlobStore + 'static> SearchService<S> {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let targets = self.resolve_targets(req)?;
+        match self.count_body(req)? {
+            Ok(body) => resp.send(200, JSON, &body),
+            Err(e) => send(resp, &e),
+        }
+    }
+
+    /// `GET /_cat/count[/{index}]`: the count `_count` answers, drawn as
+    /// stock's one-row table of when it ran and how many matched.
+    #[cfg(feature = "coordinator")]
+    pub fn handle_cat_count(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let format = req.param("format");
+        // `v` reads as the other cat tables read it.
+        let verbose = req
+            .param("v")
+            .is_some_and(|v| !matches!(&*v, "false" | "0" | "off" | "no"));
+        let columns = req.param("h");
+        let sort = req.param("s");
+        // An unknown column or sort key is refused before anything is read.
+        oss_coordinator::cat::count::check((columns.as_deref(), sort.as_deref()))
+            .map_err(RestError::illegal_argument)?;
+        let body = match self.count_body(req)? {
+            Ok(body) => body,
+            Err(e) => return send(resp, &e),
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let answer = oss_coordinator::cat::count::answer(
+            count_in(&body),
+            now,
+            (format.as_deref(), verbose),
+            (columns.as_deref(), sort.as_deref()),
+        )
+        .map_err(RestError::illegal_argument)?;
+        let kind = if answer.structured {
+            JSON
+        } else {
+            "text/plain; charset=UTF-8"
+        };
+        resp.send(200, kind, answer.body.as_bytes())
+    }
+
+    /// The `_count` answer of `req` as its JSON body, or the search
+    /// failure to answer instead.
+    pub(super) fn count_body(
+        &self,
+        req: &mut Request<'_>,
+    ) -> Result<Result<Vec<u8>, Box<SearchError>>, RestError> {
+        match self.count_answer(req) {
+            Ok(body) => Ok(Ok(body)),
+            Err(Answer::Rest(e)) => Err(e),
+            Err(Answer::Search(e)) => Ok(Err(e)),
+        }
+    }
+
+    fn count_answer(&self, req: &mut Request<'_>) -> Result<Vec<u8>, Answer> {
+        let targets = self.resolve_targets(req).map_err(Answer::Rest)?;
         #[cfg(feature = "coordinator")]
         let started = Instant::now();
-        let view = match self.security_view(req) {
-            Ok(view) => view,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
-        let mut source = match read_source(req, view.as_ref(), self.lookup_docs()) {
-            Ok(source) => source,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
+        let view = self.security_view(req)?;
+        let mut source = read_source(req, view.as_ref(), self.lookup_docs())?;
         let Some(index) = req.path_param("index") else {
-            return Err(RestError::illegal_argument(
+            return Err(Answer::Rest(RestError::illegal_argument(
                 "_count without an index is not supported by this node yet",
-            ));
+            )));
         };
-        match uri_query::apply(req, &mut source, true) {
-            Ok(()) => {}
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        }
+        uri_query::apply(req, &mut source, true)?;
         let query_only = SearchSource {
             query: source.query.clone(),
             ..SearchSource::default()
         };
         if source != query_only {
-            return Err(RestError::illegal_argument(NOT_SUPPORTED));
+            return Err(Answer::Rest(RestError::illegal_argument(NOT_SUPPORTED)));
         }
-        // Held until the count is answered; a request processor may narrow
+        // Held until the count is built; a request processor may narrow
         // it. No index's default pipeline runs over several indexes.
         let _pipeline = if matches!(targets, Targets::One) {
-            match self.run_item_pipeline(&index, &mut source) {
-                Ok(held) => held,
-                Err(Answer::Rest(e)) => return Err(e),
-                Err(Answer::Search(e)) => return send(resp, &e),
-            }
+            self.run_item_pipeline(&index, &mut source)?
         } else {
             None
         };
-        source.min_score = min_score_param(req)?;
+        source.min_score = min_score_param(req).map_err(Answer::Rest)?;
         source.size = 0;
         source.track_total_hits = Some(u64::from(i32::MAX.cast_unsigned()));
-        match super::scope::narrow(&mut source, view.as_ref()) {
-            Ok(()) => {}
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        }
+        super::scope::narrow(&mut source, view.as_ref())?;
         if matches!(targets, Targets::Nothing) {
-            return resp.send(200, JSON, NO_COUNT);
+            // ALLOC: one short answer.
+            return Ok(NO_COUNT.to_vec());
         }
         if let Targets::Many(indexes) = &targets {
             #[cfg(feature = "coordinator")]
-            return self.count_many(req, resp, indexes, &source, started);
+            return self.count_many(req, indexes, &source, started);
             #[cfg(not(feature = "coordinator"))]
             {
-                let _ = (resp, indexes);
-                return Err(RestError::illegal_argument(
+                let _ = indexes;
+                return Err(Answer::Rest(RestError::illegal_argument(
                     "a count over several indexes needs the coordinator role",
-                ));
+                )));
             }
         }
         #[cfg(feature = "coordinator")]
@@ -191,38 +262,31 @@ impl<S: BlobStore + 'static> SearchService<S> {
         #[cfg(feature = "coordinator")]
         match self.shard_plan(&index, req.param("routing").as_deref(), &mut reads) {
             Ok((shards, only)) if shards > 1 || only.is_some() => {
-                return self.handle_sharded_with(
-                    resp,
-                    &index,
-                    super::coordinate::Visit {
-                        shards,
-                        only: only.as_deref(),
-                        members: None,
-                        stop: None,
-                        reads: Some(&reads),
-                        skipped: 0,
-                    },
-                    &source,
-                    started,
-                    &|bytes| count_of_search(&bytes),
-                );
+                return self
+                    .coordinate_bytes(
+                        &index,
+                        super::coordinate::Visit {
+                            shards,
+                            only: only.as_deref(),
+                            members: None,
+                            stop: None,
+                            reads: Some(&reads),
+                            skipped: 0,
+                        },
+                        &source,
+                        started,
+                    )
+                    .map(|bytes| count_of_search(&bytes));
             }
             Ok(_) => {}
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
+            Err(e) => return Err(e),
         }
-        let held = match self.shard(&index) {
-            Ok(held) => held,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
-        let (held, view) = match self.fresh_held(held, true) {
-            Ok(opened) => opened,
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
-        };
+        let held = self.shard(&index)?;
+        let (held, view) = self.fresh_held(held, true)?;
         let shard = view.as_deref().unwrap_or(&held.shard);
-        req.body().reserve(hits_bytes(&source, shard))?;
+        req.body()
+            .reserve(hits_bytes(&source, shard))
+            .map_err(Answer::Rest)?;
         let analyzer = Analyzer::standard(None);
         let hits = match search_with(shard, &index, &source, &analyzer, held.pinned.as_deref()) {
             Ok(hits) => hits,
@@ -234,21 +298,34 @@ impl<S: BlobStore + 'static> SearchService<S> {
                     // ALLOC: error path; the node id.
                     node: self.node_id.clone(),
                 };
-                return send(
-                    resp,
-                    &SearchError::on_shard(e.status, e.failure, shard_failure),
-                );
+                return Err(Answer::Search(Box::new(SearchError::on_shard(
+                    e.status,
+                    e.failure,
+                    shard_failure,
+                ))));
             }
         };
-        let mut body = resp.start(200, Some(JSON), Length::Chunked, &[])?;
-        write!(
-            body,
+        // ALLOC: one short answer.
+        Ok(format!(
             "{{\"count\":{},\"_shards\":{{\"total\":1,\"successful\":1,\"skipped\":0,\"failed\":0}}}}",
             hits.total
-        )?;
-        body.flush()?;
-        body.finish()
+        )
+        .into_bytes())
     }
+}
+
+/// The count a `_count` body leads with.
+#[cfg(feature = "coordinator")]
+fn count_in(body: &[u8]) -> u64 {
+    const COUNT: &[u8] = b"{\"count\":";
+    body.strip_prefix(COUNT)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .fold(0u64, |n, d| {
+            n.saturating_mul(10)
+                .saturating_add(u64::from(d.saturating_sub(b'0')))
+        })
 }
 
 /// The `_count` answer for a search response: its exact total and its

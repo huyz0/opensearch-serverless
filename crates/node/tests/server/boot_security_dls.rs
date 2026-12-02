@@ -119,6 +119,11 @@ fn a_dls_role_sees_only_matching_documents_through_search_and_count() {
     let count = send(&n, USER, "POST", "/docs/_count", Some("{}"));
     assert_eq!(count.0, 200, "{count:?}");
     assert!(count.1.contains(r#""count":2"#), "{count:?}");
+    // `_cat/count` is narrowed as `_count` is, and refused off the grant.
+    let cat = send(&n, USER, "GET", "/_cat/count/docs?h=count", None);
+    assert_eq!((cat.0, cat.1.as_str()), (200, "2\n"), "{cat:?}");
+    let ungranted = send(&n, USER, "GET", "/_cat/count/other?h=count", None);
+    assert_eq!(ungranted.0, 403, "{ungranted:?}");
     // Nobody else's view changes.
     let admin_all = admin(
         &n,
