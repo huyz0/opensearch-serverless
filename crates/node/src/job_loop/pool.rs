@@ -90,7 +90,7 @@ impl Pool {
         if first {
             st.order.push_back(tenant.to_owned());
         }
-        st.queued += 1;
+        st.queued = st.queued.saturating_add(1);
         drop(st);
         self.shared.wake.notify_one();
         Submitted::Queued
@@ -110,7 +110,11 @@ impl Pool {
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        st.queued + st.running.values().sum::<usize>()
+        st.queued.saturating_add(
+            st.running
+                .values()
+                .fold(0, |a, n| usize::saturating_add(a, *n)),
+        )
     }
 
     /// Stops accepting work, drops what waits, and joins the workers after the
@@ -161,8 +165,9 @@ fn next(st: &mut State, per_tenant: usize) -> Option<(String, Work)> {
         } else {
             st.order.push_back(tenant.clone());
         }
-        st.queued -= 1;
-        *st.running.entry(tenant.clone()).or_default() += 1;
+        st.queued = st.queued.saturating_sub(1);
+        let n = st.running.entry(tenant.clone()).or_default();
+        *n = n.saturating_add(1);
         return Some((tenant, work));
     }
     None
@@ -204,7 +209,7 @@ impl Drop for Free<'_> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(n) = st.running.get_mut(self.tenant) {
-            *n -= 1;
+            *n = n.saturating_sub(1);
             if *n == 0 {
                 st.running.remove(self.tenant);
             }

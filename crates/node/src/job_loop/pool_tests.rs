@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, sync_channel};
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ const WAIT: Duration = Duration::from_secs(5);
 
 /// An item that reports it started, then blocks until released.
 fn gated(
-    started: &std::sync::mpsc::Sender<String>,
+    started: &SyncSender<String>,
     tag: &str,
     release: &Arc<(Mutex<bool>, std::sync::Condvar)>,
 ) -> super::Work {
@@ -53,7 +53,7 @@ fn gate() -> Gate {
 #[test]
 fn a_tenant_never_runs_more_than_its_cap_and_does_not_starve_another() {
     let pool = Pool::new(4, 2, 64);
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(256);
     let g = gate();
     for n in 0..20 {
         pool.submit("busy", gated(&tx, &format!("busy-{n}"), &g));
@@ -71,7 +71,7 @@ fn a_tenant_never_runs_more_than_its_cap_and_does_not_starve_another() {
 #[test]
 fn a_full_queue_skips_and_counts_without_running_the_item() {
     let pool = Pool::new(1, 1, 2);
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(256);
     let g = gate();
     pool.submit("t", gated(&tx, "running", &g));
     assert_eq!(rx.recv_timeout(WAIT).unwrap(), "running");
@@ -102,7 +102,7 @@ fn a_panicking_item_frees_its_slot() {
 #[test]
 fn stop_drops_waiting_items_and_joins() {
     let pool = Pool::new(1, 1, 8);
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(256);
     let g = gate();
     let ran = Arc::new(AtomicUsize::new(0));
     pool.submit("t", gated(&tx, "running", &g));
