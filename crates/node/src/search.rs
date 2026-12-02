@@ -266,7 +266,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
         #[cfg(feature = "coordinator")]
         match self.shard_plan(&index, req.param("routing").as_deref(), &mut reads) {
             Ok(plan) if plan.0 > 1 || plan.1.is_some() => {
-                return self.handle_planned(resp, &index, &plan, &mut reads, &source, started);
+                let partial = cold_cap::allow_partial(req)?;
+                return self
+                    .handle_planned(resp, &index, &plan, &mut reads, &source, partial, started);
             }
             Ok(_) => {}
             Err(Answer::Rest(e)) => return Err(e),
@@ -448,6 +450,9 @@ mod warm;
 #[path = "search_window.rs"]
 mod window;
 pub use shard_query::ShardQuery;
+#[cfg(feature = "coordinator")]
+#[path = "search_cold_cap.rs"]
+pub mod cold_cap;
 #[cfg(feature = "coordinator")]
 #[path = "coordinate.rs"]
 mod coordinate;

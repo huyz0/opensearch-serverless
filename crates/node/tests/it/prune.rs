@@ -12,6 +12,7 @@ use std::sync::Arc;
 use oss_blob::{BlobStore, Emulator, PooledStore, Rounds, SliceSource};
 use oss_format::ShardHead;
 use oss_mem::MemoryBudget;
+use oss_node::search::cold_cap::MAX_COLD_SHARDS;
 use oss_node::search::prune::PRUNE_ENABLED;
 use oss_node::search::{SearchService, start_reader};
 use oss_rest::Server;
@@ -107,10 +108,40 @@ fn node(on: bool, heads: impl Fn(u32) -> Head<'static>) -> Node {
 
 impl Node {
     fn switch(&self, on: bool, generation: u64) {
+        self.set(generation, &[(PRUNE_ENABLED.key(), &on.to_string())]);
+    }
+
+    /// Puts `values` in the cluster register as its `generation`.
+    fn set(&self, generation: u64, values: &[(&str, &str)]) {
         self.live.replace(Snapshot {
             generation,
-            values: BTreeMap::from([(PRUNE_ENABLED.key().to_owned(), on.to_string())]),
+            values: values
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
         });
+    }
+
+    /// Pruning `on`, and at most `cap` shards not open here a search.
+    fn cap(&self, on: bool, cap: usize, generation: u64) {
+        self.set(
+            generation,
+            &[
+                (PRUNE_ENABLED.key(), &on.to_string()),
+                (MAX_COLD_SHARDS.key(), &cap.to_string()),
+            ],
+        );
+    }
+
+    /// The status and body of `body` over `target`.
+    fn raw(&self, target: &str, body: &str) -> (u16, String) {
+        let r = request(
+            self.server.local_addr(),
+            "POST",
+            target,
+            Some(body.as_bytes()),
+        );
+        (r.status, r.text())
     }
 
     /// The response to `body` over `target`, and the requests it made.
@@ -281,4 +312,54 @@ fn a_ruled_out_shard_that_is_owned_costs_one_head_more_and_is_searched() {
         requests,
         &on.store.store().detail(),
     );
+}
+
+#[test]
+fn past_the_cold_cap_a_search_is_refused_before_any_shard_is_opened() {
+    let on = node(false, |_| QUIET);
+    put_variant(&on.store, "compat-range", "range1", |j| j.to_owned());
+    on.cap(false, 2, 2);
+    for target in ["/range3/_search", "/range3,range1/_search"] {
+        let (status, body) = on.raw(target, IN);
+        assert_eq!(status, 400, "{target}: {body}");
+        assert!(body.contains("allow_partial_activation"), "{body}");
+        assert!(
+            body.contains("serverless.search.max_cold_shards_per_query"),
+            "{body}"
+        );
+        assert_eq!(on.service.open_indexes(), 0, "{target}");
+    }
+}
+
+#[test]
+fn with_partial_activation_the_first_cold_shards_answer_and_the_rest_fail() {
+    let on = node(false, |_| QUIET);
+    on.cap(false, 2, 2);
+    let (status, body) = on.raw("/range3/_search?allow_partial_activation=true", IN);
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        shards(&body).starts_with(r#""_shards":{"total":3,"successful":2,"skipped":0,"failed":1"#),
+        "{body}"
+    );
+    assert!(
+        body.contains("not searched: the query's activation budget of 2 was spent on other shards"),
+        "{body}"
+    );
+    assert_eq!(on.service.open_indexes(), 2);
+}
+
+#[test]
+fn pruned_and_open_shards_do_not_count_against_the_cold_cap() {
+    let pruning = node(true, |_| QUIET);
+    pruning.cap(true, 1, 2);
+    let (body, _) = pruning.search(OUT);
+    assert!(shards(&body).contains(r#""skipped":2"#), "{body}");
+
+    let warm = node(false, |_| QUIET);
+    warm.search(IN);
+    assert_eq!(warm.service.open_indexes(), 3);
+    warm.cap(false, 1, 2);
+    let (body, requests) = warm.search(IN);
+    assert!(shards(&body).contains(r#""failed":0"#), "{body}");
+    assert_eq!(requests, 0, "{}", warm.store.store().detail());
 }

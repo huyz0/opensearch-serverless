@@ -143,7 +143,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         #[cfg(feature = "coordinator")]
         {
             let (members, mut reads) = self.members_of(indexes, routing)?;
-            let (members, skipped) = self.prune_members(members, source, &mut reads);
+            let (members, skipped) = self.prune_members(members, source, false, &mut reads)?;
             let visit = Visit {
                 shards: members.len(),
                 only: None,
@@ -165,14 +165,16 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     /// `members` less the shards a search of `source` skips, with how many
-    /// it skipped.
+    /// it skipped, held to the cold-shard cap (`partial`: past it, answer
+    /// from the shards within it).
     #[cfg(feature = "coordinator")]
     fn prune_members(
         &self,
         members: Vec<(String, u32)>,
         source: &oss_reader::dsl::SearchSource,
+        partial: bool,
         reads: &mut super::plan::PlanReads,
-    ) -> (Vec<(String, u32)>, usize) {
+    ) -> Result<(Vec<(String, u32)>, usize), Answer> {
         // ALLOC: one pair a shard visited, at most MAX_SHARDS.
         let pairs: Vec<(&str, u32)> = members.iter().map(|(i, n)| (i.as_str(), *n)).collect();
         let skip = self.pruned(&pairs, source, reads);
@@ -184,7 +186,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .map(|(member, _)| member)
             .collect();
         let skipped = total.saturating_sub(kept.len());
-        (kept, skipped)
+        // ALLOC: one pair a shard searched, at most MAX_SHARDS.
+        let queried: Vec<(&str, u32)> = kept.iter().map(|(i, n)| (i.as_str(), *n)).collect();
+        self.cap_cold(&queried, partial, reads)?;
+        Ok((kept, skipped))
     }
 
     /// The (index, shard) pairs a search over `indexes` visits, `routing`
@@ -292,7 +297,13 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 Err(Answer::Rest(e)) => return Err(e),
                 Err(Answer::Search(e)) => return send(resp, &e),
             };
-            let (members, skipped) = self.prune_members(members, &source, &mut reads);
+            let partial = super::cold_cap::allow_partial(req)?;
+            let (members, skipped) = match self.prune_members(members, &source, partial, &mut reads)
+            {
+                Ok(kept) => kept,
+                Err(Answer::Rest(e)) => return Err(e),
+                Err(Answer::Search(e)) => return send(resp, &e),
+            };
             let visit = Visit {
                 shards: members.len(),
                 only: None,

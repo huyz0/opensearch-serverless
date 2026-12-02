@@ -42,6 +42,9 @@ pub(crate) struct PlanReads {
     /// Commit registers read ahead, by index and shard: `None` for an
     /// absent one.
     registers: HashMap<String, HashMap<u32, Option<Vec<u8>>>>,
+    /// Cold shards past the search's cap, never opened, and the cap.
+    unsearched: HashMap<String, Vec<u32>>,
+    budget: usize,
 }
 
 impl PlanReads {
@@ -85,6 +88,25 @@ impl PlanReads {
         // ALLOC: one name an index and one register a judged shard, at most the search's shard cap.
         let shards = self.registers.entry(index.to_owned()).or_default();
         shards.insert(shard, bytes);
+    }
+
+    /// Keeps shard `shard` of `index` as past the search's cap of `budget`
+    /// cold shards: it answers as failed, never opened.
+    pub(crate) fn keep_unsearched(&mut self, index: &str, shard: u32, budget: usize) {
+        // ALLOC: one name an index and one number a shard past the cap, at most the search's shard cap.
+        self.unsearched
+            .entry(index.to_owned())
+            .or_default()
+            .push(shard);
+        self.budget = budget;
+    }
+
+    /// The cap shard `shard` of `index` is past, if it is.
+    pub(crate) fn unsearched(&self, index: &str, shard: u32) -> Option<usize> {
+        self.unsearched
+            .get(index)
+            .filter(|shards| shards.contains(&shard))
+            .map(|_| self.budget)
     }
 }
 

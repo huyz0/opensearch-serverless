@@ -33,7 +33,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     /// Answers `source` over the shards `plan` (from [`Self::shard_plan`])
-    /// visits, less those its query rules out, refusing a collapse over them.
+    /// visits, less those its query rules out, refusing a collapse over them
+    /// and a search past the cold-shard cap unless `partial`.
+    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn handle_planned(
         &self,
         resp: &mut Response<'_>,
@@ -41,6 +43,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         plan: &(usize, Option<Vec<u32>>),
         reads: &mut super::super::plan::PlanReads,
         source: &SearchSource,
+        partial: bool,
         started: Instant,
     ) -> Result<(), RestError> {
         if source.collapse.is_some() {
@@ -64,6 +67,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .map(|(n, _)| *n)
             .collect();
         let skipped = shards.len().saturating_sub(kept.len());
+        // ALLOC: one pair a shard searched.
+        let queried: Vec<(&str, u32)> = kept.iter().map(|n| (index, *n)).collect();
+        if let Err(e) = self.cap_cold(&queried, partial, reads) {
+            return match e {
+                Answer::Rest(e) => Err(e),
+                Answer::Search(e) => super::super::send(resp, &e),
+            };
+        }
         let visit = Visit {
             shards: kept.len(),
             only: Some(&kept),

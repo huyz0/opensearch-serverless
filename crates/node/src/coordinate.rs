@@ -123,6 +123,9 @@ impl<S: BlobStore + 'static> Shards for Local<'_, S> {
                 ),
             ),
         };
+        if let Some(budget) = self.reads.and_then(|r| r.unsearched(index, number)) {
+            return Err(ShardError(super::cold_cap::not_searched(budget)));
+        }
         let ahead = self
             .reads
             .map(|reads| reads.ahead(index, number))

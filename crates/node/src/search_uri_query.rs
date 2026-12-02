@@ -73,6 +73,7 @@ pub(super) const SEARCH_PARAMS: &[&str] = &[
     "rest_total_hits_as_int",
     "typed_keys",
     "include_named_queries_score",
+    "allow_partial_activation",
     // Accepted and without effect: one serving path, no shard copies to tune.
     "timeout",
     "request_cache",
