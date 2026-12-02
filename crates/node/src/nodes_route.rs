@@ -93,6 +93,12 @@ const CAT_ALIASES: &[(&str, &str)] = &[
     ("n", "name"),
 ];
 
+/// `_cat/cluster_manager`'s columns (`RestClusterManagerAction`).
+const MANAGER_COLUMNS: [&str; 4] = ["id", "host", "ip", "node"];
+
+/// Stock's other names for the cluster manager columns.
+const MANAGER_ALIASES: &[(&str, &str)] = &[("h", "host"), ("n", "node")];
+
 /// The answer to the nodes routes, over a [`HealthSource`]'s leases.
 pub struct NodesService {
     source: Arc<dyn HealthSource>,
@@ -229,6 +235,20 @@ impl NodesService {
         send_table(resp, &table.answer(format.as_deref(), verbose, None))
     }
 
+    /// `_cat/cluster_manager`: no node is elected, as `_cat/nodes` and
+    /// `_cat/health` say, so the one row is stock's for a cluster with none.
+    fn cat_manager(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let format = req.param("format");
+        let verbose = flag(req, "v", false);
+        let mut table = Table::new(MANAGER_COLUMNS).with_aliases(MANAGER_ALIASES);
+        // ALLOC: four short cells.
+        table.row(std::array::from_fn(|_| "-".to_owned()));
+        table
+            .shape(req.param("h").as_deref(), req.param("s").as_deref())
+            .map_err(RestError::illegal_argument)?;
+        send_table(resp, &table.answer(format.as_deref(), verbose, None))
+    }
+
     fn members(&self) -> Result<Vec<NodeLease>, RestError> {
         self.source.members().ok_or_else(|| {
             refuse(
@@ -345,7 +365,8 @@ fn abbreviations(roles: &[String]) -> String {
 }
 
 /// Registers `GET /_nodes`, `GET /_nodes/{node_id}`, `GET
-/// /_nodes/{node_id}/{metric}` and `GET /_cat/nodes`.
+/// /_nodes/{node_id}/{metric}`, `GET /_cat/nodes` and `GET
+/// /_cat/cluster_manager` (and stock's older `/_cat/master`).
 ///
 /// # Errors
 ///
@@ -359,6 +380,15 @@ pub fn routes(router: Router, service: Arc<NodesService>) -> Result<Router, Rout
             path,
             INFO_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.info(req, resp),
+        )?;
+    }
+    for path in ["/_cat/cluster_manager", "/_cat/master"] {
+        let service = Arc::clone(&service);
+        router = router.route(
+            Method::Get,
+            path,
+            CAT_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.cat_manager(req, resp),
         )?;
     }
     router.route(

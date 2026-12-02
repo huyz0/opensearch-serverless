@@ -126,6 +126,15 @@ fn cat_nodes_draws_stock_columns_and_refuses_when_the_membership_is_unreadable()
     let columns = get(&r, "/_cat/nodes?h=n,r,i&s=n:desc");
     assert_eq!(columns.status, 200, "{}", columns.text());
     assert_eq!(columns.text(), "n2 s  10.0.0.2\nn1 is 10.0.0.1\n");
+    // No node is elected cluster manager: stock's row for a cluster with none.
+    let (manager, requests) = sent(&r, || get(&r, "/_cat/cluster_manager?v"));
+    assert!(requests.is_empty(), "{requests:?}");
+    assert_eq!(manager.text(), "id host ip node\n-  -    -  -\n");
+    assert_eq!(get(&r, "/_cat/master?h=n,h").text(), "- -\n");
+    assert_eq!(
+        get(&r, "/_cat/cluster_manager?format=json").text(),
+        r#"[{"id":"-","host":"-","ip":"-","node":"-"}]"#
+    );
     r.fake.unreadable.store(true, Ordering::SeqCst);
     assert_eq!(get(&r, "/_cat/nodes").status, 503);
     assert_eq!(get(&r, "/_nodes").status, 503);

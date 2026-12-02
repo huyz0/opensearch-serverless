@@ -49,6 +49,8 @@ const GET_POST: &[Method] = &[Method::Get, Method::Post];
 const GET_HEAD: &[Method] = &[Method::Get, Method::Head];
 const SQL: Rule = Rule::Body("indices:data/read/search");
 const NODES_INFO: Rule = Rule::Cluster("cluster:monitor/nodes/info");
+/// What stock's `_cat/cluster_manager` asks for: the cluster state.
+const CLUSTER_STATE: Rule = Rule::Cluster("cluster:monitor/state");
 const WRITES: &[Method] = &[Method::Put, Method::Post];
 
 /// The rules: methods, pattern, rule. A pattern in [`ALL_ACCESS`] is
@@ -80,6 +82,8 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     (GET, "/_nodes/{node_id}", NODES_INFO),
     (GET, "/_nodes/{node_id}/{metric}", NODES_INFO),
     (GET, "/_cat/nodes", NODES_INFO),
+    (GET, "/_cat/cluster_manager", CLUSTER_STATE),
+    (GET, "/_cat/master", CLUSTER_STATE),
     (
         &[Method::Put],
         "/_cluster/settings",
