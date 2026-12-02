@@ -106,7 +106,7 @@ impl Refusal {
     }
 
     /// Stock's `IndexNotFoundException` for `index`: 404
-    /// `index_not_found_exception`, "no such index [<index>]".
+    /// `index_not_found_exception`, `"no such index [<index>]"`.
     pub fn index_not_found(index: &str) -> Self {
         // ALLOC: error path; one message and the name.
         let reason = format!("no such index [{index}]");
