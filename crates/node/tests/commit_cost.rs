@@ -60,6 +60,9 @@ fn show(label: &str, c: &[u64]) {
 }
 
 fn set_mode(cluster: &mut Cluster, mode: Mode) {
+    // The hot writers' pace (about a quarter second a write, so the publishes
+    // between two checkpoints) is the 250 ms log window's.
+    cluster.set("OSS_LOG_WINDOW_MILLIS", "250");
     // The commit modes are measured over blob placement, as they were when it
     // was the default; `Packs` is the node-pack default against them.
     cluster.set(
