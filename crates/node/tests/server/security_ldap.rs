@@ -420,7 +420,15 @@ fn a_hung_directory_does_not_take_the_slots_of_stored_users() {
             let admit = &admit;
             scope.spawn(move || admit(&format!("hung{i}"), "pw"));
         }
-        std::thread::sleep(Duration::from_millis(1500));
+        // Each hung login holds its slot once the directory has its connection.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while r.dir.connections.load(Ordering::SeqCst) < 4 {
+            assert!(
+                Instant::now() < deadline,
+                "the hung logins never reached the directory"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
         // A fifth directory login is refused at once, and a stored user still gets in.
         assert_eq!(admit("fifth", "pw").err(), Some(Refusal::Throttled));
         assert!(admit("admin", "Adm1n!Password").is_ok());

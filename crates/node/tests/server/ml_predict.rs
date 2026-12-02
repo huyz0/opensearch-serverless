@@ -441,8 +441,17 @@ fn a_remote_error_a_slow_remote_a_big_response_and_a_full_queue_are_each_bounded
 
     // One call in flight and no queue: a second at the same time is 429.
     let (r2, m2) = (Arc::clone(&r), m.clone());
+    let before = calls.load(Ordering::SeqCst);
     let held = std::thread::spawn(move || predict(&r2, &m2, json!({"input": "slow"})).status);
-    std::thread::sleep(Duration::from_millis(200));
+    // The remote has the slow call, so its slot is held until the timeout.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while calls.load(Ordering::SeqCst) == before {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the slow call never reached the remote"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
     refused(
         &predict(&r, &m, json!({"input": "fine"})),
         429,
