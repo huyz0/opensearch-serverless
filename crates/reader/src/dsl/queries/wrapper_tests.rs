@@ -331,3 +331,25 @@ fn base64_decodes_padded_text_as_jackson_does() {
     assert_eq!(base64_decode(b"=QQQ"), None);
     assert_eq!(base64_decode(b"Y-Q="), None);
 }
+
+/// A held query's depth counts the containers around the wrapper, so a
+/// wrapper cannot carry a query past the query depth limit.
+#[test]
+fn a_held_query_counts_toward_the_query_depth_limit() {
+    let nested = |levels: usize| {
+        let mut q = r#"{"term":{"f":"a"}}"#.to_owned();
+        for _ in 0..levels {
+            q = format!(r#"{{"constant_score":{{"filter":{q}}}}}"#);
+        }
+        q
+    };
+    let held = |levels: usize| {
+        let (parsed, _) = parse_with(&wrapped(&nested(levels)), usize::MAX);
+        parsed.map_err(|e| format!("{:?}", e.into_failure()))
+    };
+    // The held body's root is 4 deep and each level adds 2: 62 levels put
+    // the term at exactly 128.
+    assert!(held(62).is_ok());
+    let e = held(63).expect_err("refused");
+    assert!(e.contains("past this node's limit of [128]"), "{e}");
+}

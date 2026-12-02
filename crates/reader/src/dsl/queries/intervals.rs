@@ -226,6 +226,8 @@ fn provider(p: &mut Parser<'_>) -> Result<Rule, DslError> {
 
 /// `parseInnerIntervals`: one rule in an object of its own.
 fn inner(p: &mut Parser<'_>) -> Result<Rule, DslError> {
+    // Rules nest without passing through `parse_inner`.
+    crate::dsl::query::check_depth(p)?;
     let kind = p.next_token();
     if kind != Some(Kind::FieldName) {
         return Err(expected(p, "FIELD_NAME", kind));

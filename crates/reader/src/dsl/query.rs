@@ -91,6 +91,37 @@ pub struct Named {
     pub query: Query,
 }
 
+/// How many objects and arrays deep, from the body's root, a query (or an
+/// `intervals` rule) may start. Every parser, builder and engine walk over
+/// a query recurses once a level, so this bound keeps the deepest walk
+/// within a 2 MiB thread stack (the default for this node's threads): 63
+/// levels of a query holding one in an object (`constant_score`,
+/// `span_first`, `bool` with one clause as an object), 42 of one holding
+/// it in an array (`bool` with `must: [..]`). The query parsers' group
+/// limit is the same 128. OpenSearch has no such limit; a JVM node
+/// overflows its stack instead.
+pub const MAX_QUERY_DEPTH: usize = 128;
+
+/// Refuses a query object, or a rule inside one, that starts past
+/// [`MAX_QUERY_DEPTH`]: every recursive parser of the DSL calls this once
+/// a level.
+///
+/// # Errors
+/// The depth refusal.
+pub fn check_depth(p: &Parser<'_>) -> Result<(), DslError> {
+    let depth = p.depth();
+    if depth > MAX_QUERY_DEPTH {
+        return Err(DslError::illegal(
+            // ALLOC: error path; one message.
+            format!(
+                "the query is nested [{depth}] objects and arrays deep, past this node's limit of \
+                 [{MAX_QUERY_DEPTH}]"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// `parseInnerQueryBuilder`: the parser is on (or just before) the query
 /// object's start; afterwards it is on the query object's end.
 pub fn parse_inner(p: &mut Parser<'_>) -> Result<Query, DslError> {
@@ -100,6 +131,7 @@ pub fn parse_inner(p: &mut Parser<'_>) -> Result<Query, DslError> {
             "[_na] query malformed, must start with start_object",
         ));
     }
+    check_depth(p)?;
     if p.next_token() == Some(Kind::EndObject) {
         let at = p.location();
         return Err(DslError::illegal(
@@ -440,3 +472,7 @@ fn range_format(p: &Parser<'_>, date: DateSpec) -> Result<DateSpec, DslError> {
 #[cfg(test)]
 #[path = "query_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "query_depth_tests.rs"]
+mod depth_tests;

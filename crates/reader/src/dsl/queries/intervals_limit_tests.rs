@@ -63,7 +63,8 @@ fn past_the_clause_limit_a_query_is_refused_before_it_is_built() {
 #[test]
 fn nested_phrases_over_disjunctions_stop_at_the_limit() {
     let mut inner = r#"{"match":{"query":"t"}}"#.to_owned();
-    for _ in 0..30 {
+    // 20 levels: as deep as the query depth limit allows, past the clause limit.
+    for _ in 0..20 {
         inner = format!(
             r#"{{"match":{{"query":"t","filter":{{"containing":{{"all_of":{{"mode":"ordered","max_gaps":0,
             "intervals":[{{"any_of":{{"intervals":[{{"match":{{"query":"a b","mode":"ordered","max_gaps":0}}}},
