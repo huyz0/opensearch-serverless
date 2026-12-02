@@ -6,15 +6,15 @@ Availability: a node must not abort on a request. ADR 0004 (bounded memory). Fou
 
 ## Change
 
-`check_depth` (`crates/reader/src/dsl/query.rs`), called by `parse_inner` and by the `intervals` rule parser (whose rules nest without `parse_inner`), refuses a query or rule that starts more than `MAX_QUERY_DEPTH` (128) objects and arrays deep from the body's root, counting the containers around a `wrapper` that holds it. The refusal is a 400 `illegal_argument_exception`: "the query is nested [<depth>] objects and arrays deep, past this node's limit of [128]"; a parent that wraps a field's failure, as Java wraps it (`bool`: `x_content_parse_exception` "[bool] failed to parse field [must]"), carries it as the cause.
+`check_depth` (`crates/reader/src/dsl/query.rs`), called by `parse_inner`, by the `intervals` rule parser (whose rules nest without `parse_inner`) and, through `check_depth_of` with its own message, by the aggregations parser before it reads sub-aggregations, refuses a query or rule that starts more than `MAX_QUERY_DEPTH` (128) objects and arrays deep from the body's root, counting the containers around a `wrapper` that holds it. The refusal is a 400 `illegal_argument_exception`: "the query is nested [<depth>] objects and arrays deep, past this node's limit of [128]"; a parent that wraps a field's failure, as Java wraps it (`bool`: `x_content_parse_exception` "[bool] failed to parse field [must]"), carries it as the cause.
 
 Measured before the change (debug test build, 2 MiB thread stack, parse, build and search): nested `bool`, `constant_score` and `span_first` answered at 100 levels and aborted the process between 100 and 200 levels, `span_first` while parsing at 150. The only bound was the tokenizer's JSON depth of 1,000.
 
 ## Acceptance criteria
 
 - AC-1: on a thread with a 2 MiB stack, in the debug test build, the deepest query allowed of each compound kind (`bool` with clauses in an array and as an object, `constant_score`, `dis_max`, `function_score`, `span_first`, `span_or`, and `intervals` rules nested in `all_of` and `any_of`) is parsed, searched and, where this node serves it, highlighted and explained; one level deeper is refused with the message above.
-- AC-3: an `aggs` object that starts more than 128 objects and arrays deep is refused with "the aggregations object is nested [<depth>] objects and arrays deep, past this node's limit of [128]" before its sub-aggregations are parsed, so a chain of any depth the tokenizer allows (400 levels here) is refused on a 2 MiB stack; a chain within the limit is refused, as before, as nested more than four levels.
 - AC-2: a `wrapper`'s query counts the containers around the wrapper: a held query whose innermost clause starts at depth 128 is read, and one level deeper is refused.
+- AC-3: an `aggs` object that starts more than 128 objects and arrays deep is refused with "the aggregations object is nested [<depth>] objects and arrays deep, past this node's limit of [128]" before its sub-aggregations are parsed, so a chain of any depth the tokenizer allows (400 levels here) is refused on a 2 MiB stack; a chain within the depth limit but deeper than four levels of aggregations is refused, as before, with "aggregations nested more than 3 levels".
 
 ## Test plan
 
@@ -34,6 +34,6 @@ None: a safety bound like the 1 MiB body recording. OpenSearch has no such limit
 
 ## Risks
 
-A legitimate query nested past 42 levels of `bool` with clauses in arrays is refused (Elasticsearch's own default limit is 30 levels of `bool`). Aggregation nesting was refused past four levels only after the whole chain was parsed, so a chain of 200 nested `global` aggregations aborted the process while parsing (measured in review, debug build); the aggregations parser now makes the same depth check before it recurses (AC-3). A query inside a filter aggregation counts the aggregation containers above it. The frame sizes were measured in a debug build only; a release build was not measured.
+A legitimate query nested past 42 levels of `bool` with clauses in arrays is refused (Elasticsearch's own default limit is 30 levels of `bool`). Aggregation nesting was refused past four levels only after the whole chain was parsed, so a chain of 200 nested `global` aggregations aborted the process while parsing (measured in review, debug build); the aggregations parser now makes the same depth check before it recurses (AC-3). A query inside a filter aggregation counts the aggregation containers above it; running it under up to four levels of collectors at the deepest allowed query is not measured. Scripts (the Painless compiler) parse their source recursively and are outside this check. The frame sizes were measured in a debug build only; a release build was not measured.
 
 Reviews: two independent code reviews. Both found that `intervals` rules nest without `parse_inner` (300 levels of `all_of` aborted the process): fixed with the same check and tested. One found the `bool` counts and the error type misstated (corrected here and in the compatibility table, and the object form of `bool` added to AC-1); one found the release-frame claim unmeasured (removed).

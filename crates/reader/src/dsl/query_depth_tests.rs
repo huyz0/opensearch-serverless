@@ -238,6 +238,7 @@ fn deep_aggregations_are_refused_without_overflowing_the_stack() {
     let e = run(nested_aggs(63)).expect_err("too deep to aggregate");
     assert!(e.contains("aggregations nested more than 3 levels"), "{e}");
     let e = run(nested_aggs(64)).expect_err("past the depth limit");
+    assert!(e.contains(r#"kind: "illegal_argument_exception""#), "{e}");
     assert!(
         e.contains(&format!(
             "the aggregations object is nested [{}] objects and arrays deep, past this node's \
