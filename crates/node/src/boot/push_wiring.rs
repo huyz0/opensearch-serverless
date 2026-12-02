@@ -84,7 +84,9 @@ pub(super) fn wire_commit_push(
         &config.node_id,
     );
     slots.held.set(Arc::new(held)).ok();
-    assembled.role.set_commit_sink(sink);
+    assembled
+        .role
+        .set_commit_sink(Arc::clone(&sink) as Arc<dyn crate::writer::CommitSink>);
     let announcer = crate::held_announce::HeldAnnouncer::new(
         Held(Arc::clone(membership)),
         Arc::clone(&assembled.search),
@@ -96,6 +98,14 @@ pub(super) fn wire_commit_push(
         // With nothing pushed to other nodes, telling a writer is moot.
         return Ok(None);
     }
+    let elsewhere = crate::held_elsewhere::ReadersToHolder::start(
+        sink.readers(),
+        Held(Arc::clone(membership)),
+        crate::held_announce::TransportHeldLink::new(Arc::clone(client), Arc::clone(auth)),
+        &config.node_id,
+    )
+    .map_err(|e| BootError::Cluster(format!("held-elsewhere thread: {e}")))?;
+    sink.set_elsewhere(Arc::new(elsewhere));
     Renewal::spawn_named("held-readers", ANNOUNCE_EVERY, move || {
         announcer.pass(std::time::Instant::now());
     })

@@ -103,6 +103,8 @@ pub mod handlers;
 pub mod health_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod held_announce;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod held_elsewhere;
 #[cfg(feature = "writer")]
 pub mod held_handler;
 #[cfg(feature = "writer")]

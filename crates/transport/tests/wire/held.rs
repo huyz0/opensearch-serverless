@@ -48,6 +48,7 @@ fn a_held_request_and_its_answer_round_trip() {
         from: "reader-3".into(),
         shards: vec![shard(0), shard(7)],
         commits: true,
+        readers: Vec::new(),
     };
     let bytes = encode(|out| request.write(out));
     assert_eq!(read_whole(&bytes, HeldRequest::read), request);
@@ -67,6 +68,7 @@ fn more_shards_than_the_bound_are_refused_both_ways() {
             .map(shard)
             .collect(),
         commits: false,
+        readers: Vec::new(),
     };
     let bytes = encode(|out| request.write(out));
     assert!(HeldRequest::read(&mut Input::new(&bytes)).is_err());
@@ -123,4 +125,56 @@ fn places_that_do_not_line_up_or_an_unknown_place_are_refused() {
     });
     bytes.push(3);
     assert!(HeldResponse::read(&mut Input::new(&bytes)).is_err());
+}
+
+#[test]
+fn a_request_names_other_readers_after_its_flag() {
+    let bare = HeldRequest {
+        from: "writer-2".into(),
+        shards: vec![shard(4)],
+        commits: false,
+        readers: Vec::new(),
+    };
+    let without = encode(|out| bare.write(out));
+    let with = HeldRequest {
+        readers: vec!["reader-5".into(), "reader-6".into()],
+        ..bare.clone()
+    };
+    let bytes = encode(|out| with.write(out));
+    assert_eq!(&bytes[..without.len()], &without[..]);
+    for cut in 0..bytes.len() {
+        let read = HeldRequest::read(&mut Input::new(&bytes[..cut]));
+        if cut == without.len() {
+            assert_eq!(read.unwrap(), bare, "a sender that names none");
+        } else {
+            assert!(read.is_err(), "a cut at {cut} reads");
+        }
+    }
+    let mut input = Input::new(&bytes);
+    assert_eq!(HeldRequest::read(&mut input).unwrap(), with);
+    assert_eq!(input.remaining(), 0);
+}
+
+#[test]
+fn more_readers_than_the_bound_are_refused_both_ways() {
+    let over = HeldRequest {
+        from: "w".into(),
+        shards: vec![shard(0)],
+        commits: false,
+        readers: vec!["r".into(); MAX_HELD_SHARDS + 1],
+    };
+    let mut buf = Vec::new();
+    assert!(over.write(&mut Output::new(&mut buf, 1 << 20)).is_err());
+    let mut bytes = encode(|out| {
+        HeldRequest {
+            readers: Vec::new(),
+            ..over.clone()
+        }
+        .write(out)
+    });
+    bytes.extend(encode(|out| {
+        out.count(MAX_HELD_SHARDS + 1)?;
+        (0..=MAX_HELD_SHARDS).try_for_each(|_| out.string("r"))
+    }));
+    assert!(HeldRequest::read(&mut Input::new(&bytes)).is_err());
 }

@@ -36,6 +36,12 @@ pub struct HeldRequest {
     /// Whether the answer carries commits: a reader that only reminds the
     /// writer of what it already told asks for none.
     pub commits: bool,
+    /// Other readers that have the shards open, named by a writer that
+    /// learned the receiver holds them: at most [`MAX_HELD_SHARDS`]. Written
+    /// only when there are some, so a request without them is the bytes it
+    /// was before the field existed, and a writer that does not know it
+    /// reads the rest and ignores it.
+    pub readers: Vec<String>,
 }
 
 impl HeldRequest {
@@ -50,14 +56,29 @@ impl HeldRequest {
         for shard in &self.shards {
             shard.write(out)?;
         }
-        out.bool(self.commits)
+        out.bool(self.commits)?;
+        if self.readers.is_empty() {
+            return Ok(());
+        }
+        if self.readers.len() > MAX_HELD_SHARDS {
+            return Err(WireError::malformed(
+                "a held-shards request",
+                "at most 4096 readers",
+            ));
+        }
+        out.count(self.readers.len())?;
+        for reader in &self.readers {
+            out.string(reader)?;
+        }
+        Ok(())
     }
 
     /// Reads a request.
     ///
     /// # Errors
     ///
-    /// As the reads it makes, and more than [`MAX_HELD_SHARDS`] shards.
+    /// As the reads it makes, and more than [`MAX_HELD_SHARDS`] shards or
+    /// readers.
     pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
         const WHAT: &str = "a held-shards request";
         let from = input.string(WHAT)?;
@@ -71,10 +92,24 @@ impl HeldRequest {
             shards.push(ShardRef::read(input, WHAT)?);
         }
         let commits = input.bool(WHAT)?;
+        // ALLOC: none from a sender that names no other reader, else one id
+        // a reader, at most MAX_HELD_SHARDS.
+        let mut readers = Vec::new();
+        if input.remaining() > 0 {
+            let count = input.count(1, WHAT)?;
+            if count > MAX_HELD_SHARDS {
+                return Err(WireError::malformed(WHAT, "at most 4096 readers"));
+            }
+            readers.reserve_exact(count);
+            for _ in 0..count {
+                readers.push(input.string(WHAT)?);
+            }
+        }
         Ok(Self {
             from,
             shards,
             commits,
+            readers,
         })
     }
 }

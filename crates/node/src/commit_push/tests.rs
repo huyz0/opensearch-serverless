@@ -250,3 +250,47 @@ fn the_readers_a_sink_is_told_hold_a_shard_are_the_ones_it_names_open() {
     assert_eq!(push.readers().open("logs", 4), ["node-5"]);
     push.stop();
 }
+
+/// Records each holder learned.
+#[derive(Default)]
+struct Learned(Mutex<Vec<(String, String, u32, String)>>);
+
+impl Elsewhere for Learned {
+    fn learned(&self, index: &str, uuid: &str, shard: u32, holder: &str) {
+        self.0.lock().expect("lock").push((
+            index.to_owned(),
+            uuid.to_owned(),
+            shard,
+            holder.to_owned(),
+        ));
+    }
+}
+
+#[test]
+fn a_holder_learned_goes_to_the_one_elsewhere_set() {
+    let locals = Arc::new(Locals(Mutex::new(Vec::new())));
+    let (entered, _entered_rx) = sync_channel(512);
+    let (_release_tx, release) = sync_channel(512);
+    let link = Gate {
+        entered,
+        release: Mutex::new(release),
+        sent: Arc::new(AtomicUsize::new(0)),
+    };
+    let push = CommitPush::start(
+        PushSender::new(One, link, true),
+        Arc::clone(&locals) as Arc<dyn LocalTake>,
+        true,
+    )
+    .expect("starts");
+    // None set: nothing to tell, and nothing fails.
+    push.held_elsewhere("logs", "u1", 3, "w2");
+    let learned = Arc::new(Learned::default());
+    assert!(push.set_elsewhere(Arc::clone(&learned) as Arc<dyn Elsewhere>));
+    assert!(!push.set_elsewhere(Arc::new(Learned::default())));
+    push.held_elsewhere("logs", "u1", 3, "w2");
+    assert_eq!(
+        *learned.0.lock().expect("lock"),
+        [("logs".to_owned(), "u1".to_owned(), 3, "w2".to_owned())]
+    );
+    push.stop();
+}

@@ -4,13 +4,14 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
 use oss_blob::BlobStore;
 use oss_types::settings::{BoolSetting, Scope, Setting};
 
+use crate::held_elsewhere::Elsewhere;
 use crate::push_sender::{HoldsReaders, Published, PushLink, PushSender, PushTargets};
 use crate::search::SearchService;
 use crate::writer::CommitSink;
@@ -67,6 +68,8 @@ pub struct CommitPush {
     worker: Mutex<Option<JoinHandle<()>>>,
     dropped: AtomicU64,
     readers: Arc<dyn HoldsReaders>,
+    /// Told of each holder learned of a shard routed here, when set.
+    elsewhere: OnceLock<Arc<dyn Elsewhere>>,
 }
 
 impl CommitPush {
@@ -98,6 +101,7 @@ impl CommitPush {
             worker: Mutex::new(Some(worker)),
             dropped: AtomicU64::new(0),
             readers: sender,
+            elsewhere: OnceLock::new(),
         }))
     }
 
@@ -138,6 +142,13 @@ impl CommitPush {
         Arc::clone(&self.readers)
     }
 
+    /// Names the readers of each shard routed here to the node this node
+    /// learns holds it, through `elsewhere`. False, and nothing changed,
+    /// when one is set already.
+    pub fn set_elsewhere(&self, elsewhere: Arc<dyn Elsewhere>) -> bool {
+        self.elsewhere.set(elsewhere).is_ok()
+    }
+
     /// How many commits were dropped because the queue was full.
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
@@ -167,6 +178,12 @@ impl CommitSink for CommitPush {
 
     fn holds(&self, index: &str, shard: u32, reader: &str) {
         self.readers.holds(index, shard, reader);
+    }
+
+    fn held_elsewhere(&self, index: &str, uuid: &str, shard: u32, holder: &str) {
+        if let Some(elsewhere) = self.elsewhere.get() {
+            elsewhere.learned(index, uuid, shard, holder);
+        }
     }
 
     fn published(&self, index: &str, uuid: &str, shard: u32, manifest: &[u8], taken_over: bool) {

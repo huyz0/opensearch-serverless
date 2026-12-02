@@ -75,6 +75,7 @@ fn each_named_shard_keeps_its_reader_and_a_held_one_answers_its_newest_commit() 
         from: "reader-2".into(),
         shards: vec![shard(0), shard(1)],
         commits: true,
+        readers: Vec::new(),
     });
     assert_eq!(answer.commits, [Some(b"c0".to_vec()), None]);
     assert_eq!(
@@ -96,6 +97,7 @@ fn the_answer_carries_commits_up_to_its_bound_and_empty_entries_past_it() {
         from: "reader-2".into(),
         shards: vec![shard(0), shard(1), shard(2), shard(-1)],
         commits: true,
+        readers: Vec::new(),
     });
     let sizes: Vec<Option<usize>> = answer
         .commits
@@ -118,6 +120,7 @@ fn this_nodes_own_reader_is_not_kept() {
         from: "writer-1".into(),
         shards: vec![shard(0)],
         commits: true,
+        readers: Vec::new(),
     });
     assert!(kept.0.lock().expect("lock").is_empty());
 }
@@ -130,6 +133,7 @@ fn a_reminder_keeps_its_reader_and_carries_no_commit() {
         from: "reader-2".into(),
         shards: vec![shard(0)],
         commits: false,
+        readers: Vec::new(),
     });
     assert_eq!(answer.commits, [None]);
     assert_eq!(answer.places, [Place::Held]);
@@ -147,6 +151,7 @@ fn the_answer_says_where_each_shard_is() {
         from: "reader-2".into(),
         shards: vec![shard(0), shard(5), shard(1), shard(-1)],
         commits: true,
+        readers: Vec::new(),
     });
     assert_eq!(
         answer.places,
@@ -155,6 +160,25 @@ fn the_answer_says_where_each_shard_is() {
             Place::Moved("writer-9".into()),
             Place::Unknown,
             Place::Unknown
+        ]
+    );
+}
+
+#[test]
+fn the_readers_another_writer_names_are_kept_but_this_node() {
+    let kept = Arc::new(Kept::default());
+    let handler = handler(&[(0, b"c0")], &kept);
+    handler.answer(&HeldRequest {
+        from: "writer-2".into(),
+        shards: vec![shard(0)],
+        commits: false,
+        readers: vec!["reader-5".into(), "writer-1".into()],
+    });
+    assert_eq!(
+        *kept.0.lock().expect("lock"),
+        [
+            ("logs".to_owned(), 0, "reader-5".to_owned()),
+            ("logs".to_owned(), 0, "writer-2 (reminded)".to_owned())
         ]
     );
 }

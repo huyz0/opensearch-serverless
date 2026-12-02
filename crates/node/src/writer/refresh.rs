@@ -57,8 +57,7 @@ impl WriterRole {
                 }) => {
                     // A live node holds it: the refresh goes where a write
                     // would have, and the next call finds it.
-                    // ALLOC: one entry a shard another node holds.
-                    lock(&self.redirects).insert((index.uuid.clone(), shard), holder.clone());
+                    self.learn_holder(index, shard, &holder);
                     let done = self.routes.refresh_remote(&holder, index, shard);
                     if done.is_err() {
                         lock(&self.redirects).remove(&(index.uuid.clone(), shard));
