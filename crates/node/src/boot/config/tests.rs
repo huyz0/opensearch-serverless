@@ -34,7 +34,8 @@ fn a_file_store_node_takes_the_defaults() {
     assert_eq!(c.memory_bytes, 1 << 30);
     assert_eq!(c.lease_ttl_millis, 60_000);
     assert_eq!(c.lease_refresh_millis, None);
-    assert_eq!(c.cluster_settings_poll_millis, 10_000);
+    assert_eq!(c.meta.poll_millis, 10_000);
+    assert_eq!(c.meta.probe_millis, 5_000);
     assert_eq!(c.refresh_every(), c.renew_every(), "as often as renewed");
     assert_eq!(c.index_confirm_millis, 5_000);
     assert_eq!(c.janitor_every_millis, 60_000);
@@ -145,6 +146,7 @@ fn what_cannot_be_used_is_refused_by_name() {
         &with(&[("OSS_LEASE_REFRESH_MS", "0")]),
         "OSS_LEASE_REFRESH_MS",
     );
+    refused(&with(&[("OSS_META_PROBE_MS", "0")]), "OSS_META_PROBE_MS");
     refused(
         &with(&[("OSS_CLUSTER_SETTINGS_POLL_MS", "0")]),
         "OSS_CLUSTER_SETTINGS_POLL_MS",

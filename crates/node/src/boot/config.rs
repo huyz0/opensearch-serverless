@@ -222,8 +222,8 @@ pub struct NodeConfig {
     pub tail_overlay: bool,
     /// `serverless.search.refresh_visibility`: `owner`, `serving` or `everywhere`.
     pub refresh_visibility: &'static str,
-    /// `OSS_CLUSTER_SETTINGS_POLL_MS`: how often the cluster settings register is read, ms.
-    pub cluster_settings_poll_millis: u64,
+    /// How often the node reads cluster state and swaps a digest with a peer.
+    pub meta: meta_timing::MetaTiming,
 }
 
 impl NodeConfig {
@@ -393,8 +393,7 @@ impl NodeConfig {
         )?;
         let search_shard_max_concurrent =
             bounded("OSS_SEARCH_SHARD_ACTION_MAX_CONCURRENT", "2", 1, 256)?;
-        let cluster_settings_poll_millis =
-            bounded("OSS_CLUSTER_SETTINGS_POLL_MS", "10000", 1, 3_600_000)?;
+        let meta = meta_timing::parse(&bounded)?;
         let refresh_visibility = REFRESH_VISIBILITY
             .parse(&or("OSS_REFRESH_VISIBILITY", REFRESH_VISIBILITY.default()))
             .map_err(|e| format!("OSS_REFRESH_VISIBILITY: {e}"))?;
@@ -490,11 +489,12 @@ impl NodeConfig {
             search_shard_max_concurrent: usize::try_from(search_shard_max_concurrent).unwrap_or(2),
             tail_overlay,
             refresh_visibility,
-            cluster_settings_poll_millis,
+            meta,
         })
     }
 }
 mod budget;
 mod lease_timing;
+pub(crate) mod meta_timing;
 #[cfg(test)]
 mod tests;

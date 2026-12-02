@@ -367,7 +367,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     )?;
     let following = follow::start(assembled.tail_visibility(), Arc::clone(&store), config)?;
     if let Some(following) = &following {
-        hints.settings.set(following.reread());
+        hints.follow(following);
     }
     let handler: Arc<dyn oss_transport::server::Handler> = Arc::new(BulkHandler::new(
         Arc::clone(&assembled.role),
@@ -389,12 +389,13 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     readiness.stamp(&mut lease_for_enrolment);
     membership.renew(&lease_for_enrolment).map_err(cluster)?;
     shard_action.age.mark();
-    hints::start(
+    let probe = hints::start(
         &hints,
         Arc::clone(&client),
         &auth,
         &membership,
         &config.node_id,
+        Duration::from_millis(config.meta.probe_millis),
     );
     let farewell = join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
     let listener = TcpListener::bind(config.http)
@@ -402,11 +403,12 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let role = Arc::clone(&assembled.role);
     let fleet = support::FleetTick::new(&role, load, &clock, config)
         .with_ramp(&readiness, ramp_ledger.as_ref());
-    let loops = loops::start(
+    let mut loops = loops::start(
         (&node_config, config, &assembled),
         (&store, &membership, &clock),
         &hints.schedules,
     );
+    loops.extend(probe);
     let events = assembled.events.clone();
     let running = assembled
         .start(listener, config.rest_config(), &budget)
