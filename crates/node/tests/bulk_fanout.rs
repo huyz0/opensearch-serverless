@@ -63,3 +63,39 @@ fn a_bulk_over_many_shards_waits_for_one_window_not_one_a_shard() {
         "a bulk over 8 shards took {many} ms against {one} ms over 1"
     );
 }
+
+#[test]
+fn a_bulk_over_many_shards_answers_its_items_in_request_order() {
+    let dir = TempDir::new("bulk-fanout-order");
+    let root = dir.path().display().to_string();
+    let lookup = |key: &str| match key {
+        "OSS_NODE_ID" => Some("n1".to_owned()),
+        "OSS_STORE" => Some("fs".to_owned()),
+        "OSS_FS_ROOT" => Some(root.clone()),
+        "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+        _ => None,
+    };
+    let node = start(&NodeConfig::from_lookup(lookup).expect("valid")).expect("starts");
+    let addr = node.addr();
+    let r = support::request(
+        addr,
+        "PUT",
+        "/ordered",
+        Some(br#"{"settings":{"number_of_shards":8}}"#),
+    );
+    assert!((200..300).contains(&r.status), "{} {}", r.status, r.text());
+    let body: String = (0..64)
+        .map(|d| format!("{{\"index\":{{\"_id\":\"k{d:02}\"}}}}\n{{\"n\":{d}}}\n"))
+        .collect();
+    let r = support::request(addr, "POST", "/ordered/_bulk", Some(body.as_bytes()));
+    assert!((200..300).contains(&r.status), "{} {}", r.status, r.text());
+    let text = r.text();
+    let mut at = 0;
+    for d in 0..64 {
+        let id = format!("\"_id\":\"k{d:02}\"");
+        let found = text[at..]
+            .find(&id)
+            .unwrap_or_else(|| panic!("{id} missing or out of order in {text}"));
+        at += found + id.len();
+    }
+}

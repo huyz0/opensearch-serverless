@@ -67,9 +67,18 @@ impl Target for RoleTarget<'_> {
     /// the jobs.
     fn dispatch(&mut self, jobs: &[GroupJob<'_>]) -> Vec<Vec<ItemResult>> {
         let role = self.role;
+        // Only a local group takes the limiter's room; a forwarded one is
+        // admitted on the node that owns it.
+        let forwarded = jobs
+            .iter()
+            .filter(|job| matches!(job.owner, Owner::Node(_)))
+            .count();
+        let room = role
+            .admission_room()
+            .map(|room| room.saturating_add(forwarded));
         fanout::fan_out(
             jobs,
-            fanout::width(jobs.len(), role.admission_room()),
+            fanout::width(jobs.len(), room),
             &role.fanout_threads,
             fanout::NODE_THREADS,
             &|job| match &job.owner {
