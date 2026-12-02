@@ -1,18 +1,20 @@
 # 0106: the write-log window lengthens to hold a PUT-rate budget
 
-**Status:** Accepted
+**Status:** Accepted, amended 2026-12-02: the budget is off by default
+
+**Amendment.** The owner turned the default off the same day: a booted node runs the flat 100 ms window (`OSS_LOG_MAX_PUTS_PER_SECOND` 0), and the budget is an opt-in, for example 5. The measurements below show what it buys (about 25% fewer PUTs at 8 to 16 bulks/s) and costs (p99 up to 2.4 times), and an operator who wants fewer PUTs over p99 turns it on. Where the text below says the default is 5, read 0.
 
 ## Context
 
-[ADR 0104](0104-the-write-log-window-is-100-ms-by-default.md) made the window 100 ms: lower latency, but a busy node PUTs its log up to 10 times a second where 250 ms allowed 4. Below about 4 bulks a second the window length does not change the PUT count (one PUT a bulk either way), so a long window there only adds latency. Above about 8 bulks a second a long window saves PUTs. The owner chose (2026-12-02) a window that stays short while arrivals are light and lengthens when the log would exceed a PUT-rate budget, default about 5 a second.
+[ADR 0104](0104-the-write-log-window-is-100-ms-by-default.md) made the window 100 ms: lower latency, but a busy node PUTs its log up to 10 times a second where 250 ms allowed 4. Below about 4 bulks a second the window length does not change the PUT count (one PUT a bulk either way), so a long window there only adds latency. Above about 8 bulks a second a long window saves PUTs. The owner chose (2026-12-02) a window that stays short while arrivals are light and lengthens when the log would exceed a PUT-rate budget, default about 5 a second (turned off by the amendment above).
 
 ## Decision
 
 `CommitterConfig` gains `put_interval` (zero: off) and `max_window` (250 ms). When a window opens it closes at `max(now + window, min(last_log_PUT_start + put_interval, now + max_window))`. A node whose last PUT began long ago keeps the short window; a busy node's windows start about `put_interval` apart, never more than `max_window` long. No timer, no state beyond the start time of the last PUT already kept, and no extra request.
 
-The budget is the setting `serverless.wal.node_log.max_puts_per_second` (0 to 1,000, default 5, `put_interval` = 1,000 / budget ms; 0 is off and every window is `window_millis`). Like the window setting, only the environment variable `OSS_LOG_MAX_PUTS_PER_SECOND` is read at boot. `CommitterConfig::default()` has no budget, so test rigs keep their fixed window.
+The budget is the setting `serverless.wal.node_log.max_puts_per_second` (0 to 1,000, default 0 after the amendment, 5 as first chosen, `put_interval` = 1,000 / budget ms; 0 is off and every window is `window_millis`). Like the window setting, only the environment variable `OSS_LOG_MAX_PUTS_PER_SECOND` is read at boot. `CommitterConfig::default()` has no budget, so test rigs keep their fixed window.
 
-This is a switch with a measured downside (higher p99 on a busy node), so it is a setting. The default is on at 5 because the owner chose that default and the numbers below show fewer PUTs a second, p50 within 14% of the 100 ms window and p99 up to about 2.4 times higher at 8 bulks/s. With `idle_flush` on, its rule (close at the last blob plus the window) decides and the budget does not apply; idle flush is off by default. [ADR 0104](0104-the-write-log-window-is-100-ms-by-default.md) is amended: a booted node's default log rate is no longer one PUT a window.
+This is a switch with a measured downside (higher p99 on a busy node), so it is a setting. The default was on at 5 because the owner chose that default and the numbers below show fewer PUTs a second, p50 within 14% of the 100 ms window and p99 up to about 2.4 times higher at 8 bulks/s. With `idle_flush` on, its rule (close at the last blob plus the window) decides and the budget does not apply; idle flush is off by default. [ADR 0104](0104-the-write-log-window-is-100-ms-by-default.md) is amended: a booted node's default log rate is no longer one PUT a window.
 
 ## Measurements
 

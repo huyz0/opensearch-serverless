@@ -4,7 +4,8 @@
 //!
 //! `OSS_LOG_MAX_PUTS_PER_SECOND` is the PUT-rate budget: a node whose log
 //! would PUT faster than this lengthens its windows (up to 250 ms) to hold
-//! the rate; 5 by default, 0 keeps every window at the set length.
+//! the rate; 0 by default (off: every window is the set length), so the
+//! budget is an opt-in.
 
 /// The window lengths the node accepts, milliseconds.
 const ALLOWED: [u64; 3] = [100, 200, 250];
@@ -12,8 +13,8 @@ const ALLOWED: [u64; 3] = [100, 200, 250];
 /// The default window, milliseconds.
 const DEFAULT: u64 = 100;
 
-/// The default PUT-rate budget, log PUTs a second.
-const DEFAULT_BUDGET: u64 = 5;
+/// The default PUT-rate budget, log PUTs a second; 0 is no budget.
+const DEFAULT_BUDGET: u64 = 0;
 
 /// The most a budget may be set to.
 const MAX_BUDGET: u64 = 1_000;
@@ -95,10 +96,11 @@ mod tests {
     }
 
     #[test]
-    fn the_budget_is_5_a_second_unless_set_and_0_is_off() {
-        assert_eq!(budget(None), Ok(5));
-        assert_eq!(budget(Some("")), Ok(5));
+    fn the_budget_is_off_unless_set() {
+        assert_eq!(budget(None), Ok(0));
+        assert_eq!(budget(Some("")), Ok(0));
         assert_eq!(budget(Some("0")), Ok(0));
+        assert_eq!(budget(Some("5")), Ok(5));
         assert_eq!(budget(Some("1000")), Ok(1000));
         assert!(budget(Some("1001")).is_err());
         let e = budget(Some("many")).expect_err("refused");
@@ -121,7 +123,10 @@ mod tests {
     fn the_committer_gets_the_window_and_the_interval_of_the_budget() {
         let default = committer_with(None);
         assert_eq!(default.window, std::time::Duration::from_millis(100));
-        assert_eq!(default.put_interval, std::time::Duration::from_millis(200));
+        assert_eq!(default.put_interval, std::time::Duration::ZERO);
+        let five = committer_with(Some("5"));
+        assert_eq!(five.put_interval, std::time::Duration::from_millis(200));
+        assert_eq!(five.window, std::time::Duration::from_millis(100));
         let four = committer_with(Some("4"));
         assert_eq!(four.put_interval, std::time::Duration::from_millis(250));
         let off = committer_with(Some("0"));
