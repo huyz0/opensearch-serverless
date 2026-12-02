@@ -575,3 +575,6 @@ src/writer/fanout.rs	new		groups of one bulk slice applied together, bounded by 
 src/ip2geo/schedule.rs	new		when each datasource refreshes: the schedule registry names and one claim a slot
 src/ip2geo_route/tick.rs	new		the hourly tick that starts the refresh of each datasource whose slot this node wins
 tests/ip2geo_schedule.rs	new		tests of the datasource refresh schedule
+src/job_loop/mod.rs	new		the one loop and pool that run due scheduled work (ADR 0103)
+src/job_loop/pool.rs	new		the bounded tenant-fair worker pool: a per-tenant running cap, round-robin across tenants, a bounded queue that skips and counts
+src/job_loop/pool_tests.rs	new		the pool: the cap, the full queue, a panicking item, stop
