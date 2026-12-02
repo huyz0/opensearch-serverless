@@ -25,24 +25,16 @@ pub(crate) fn has_points(query: &BooleanQuery) -> bool {
         .any(walk)
 }
 
-/// Whether a query holds a `CombinedFieldQuery`, which the highlighter
-/// does not read terms from yet.
-pub(crate) fn has_combined_field(query: &BooleanQuery) -> bool {
-    fn walk(c: &Clause) -> bool {
-        match c {
-            Clause::Extended(e) => match &**e {
-                ExtendedQuery::CombinedField(_) => true,
-                ExtendedQuery::FunctionScore(q) => walk(q.wrapped_query()),
-                ExtendedQuery::ToParentBlockJoin(q) => walk(&q.child),
-                _ => false,
-            },
-            Clause::Boolean(b) => has_combined_field(b),
-            Clause::Boost(b) => walk(&b.inner),
-            Clause::ConstantScore(c) => walk(&c.inner),
-            Clause::DisjunctionMax(d) => d.disjuncts.iter().any(walk),
-            _ => false,
-        }
-    }
+/// The DSL name of a query the highlighter does not read terms from yet,
+/// when the query holds one: a `CombinedFieldQuery` or an `IntervalQuery`.
+pub(crate) fn unhighlightable(query: &BooleanQuery) -> Option<&'static str> {
+    let mut found = None;
+    has_unhighlightable(query, &mut found);
+    found
+}
+
+fn has_unhighlightable(query: &BooleanQuery, found: &mut Option<&'static str>) -> bool {
+    let walk = |c: &Clause| walk_unhighlightable(c, found);
     query
         .must
         .iter()
@@ -50,6 +42,30 @@ pub(crate) fn has_combined_field(query: &BooleanQuery) -> bool {
         .chain(&query.filter)
         .chain(&query.must_not)
         .any(walk)
+}
+
+fn walk_unhighlightable(c: &Clause, found: &mut Option<&'static str>) -> bool {
+    let mut walk = |c: &Clause| walk_unhighlightable(c, found);
+    match c {
+        Clause::Extended(e) => match &**e {
+            ExtendedQuery::CombinedField(_) => {
+                *found = Some("a [combined_fields]");
+                true
+            }
+            ExtendedQuery::Interval(_) => {
+                *found = Some("an [intervals]");
+                true
+            }
+            ExtendedQuery::FunctionScore(q) => walk(q.wrapped_query()),
+            ExtendedQuery::ToParentBlockJoin(q) => walk(&q.child),
+            _ => false,
+        },
+        Clause::Boolean(b) => has_unhighlightable(b, found),
+        Clause::Boost(b) => walk(&b.inner),
+        Clause::ConstantScore(c) => walk(&c.inner),
+        Clause::DisjunctionMax(d) => d.disjuncts.iter().any(walk),
+        _ => false,
+    }
 }
 
 /// The text fields a query scores, whose norms it reads.
