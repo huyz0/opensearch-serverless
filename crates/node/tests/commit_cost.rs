@@ -80,6 +80,15 @@ fn set_mode(cluster: &mut Cluster, mode: Mode) {
             "false"
         },
     );
+    // Staging, logging and opening from logged commits are on by default:
+    // each mode says what it runs with.
+    for name in [
+        "OSS_COMMIT_STAGING",
+        "OSS_COMMIT_LOGGED",
+        "OSS_COMMIT_OPEN_FROM_LOGGED",
+    ] {
+        cluster.set(name, "false");
+    }
     if matches!(mode, Mode::Staging | Mode::Logged | Mode::PacksLogged) {
         cluster.set("OSS_COMMIT_STAGING", "true");
         cluster.set("OSS_COMMIT_CHECKPOINT_MS", CHECKPOINT_MS);

@@ -123,13 +123,14 @@ pub type Send = h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>;
 
 /// A QUIC connection to `addr`. A handshake whose first packets were lost on a loaded
 /// runner is tried again, as a client does, instead of waiting out the whole
-/// connect timeout; a refusal or any other error fails at once.
+/// connect timeout: whether our wait or QUIC's own handshake timer gave up
+/// first. A refusal or any other error fails at once.
 async fn established(endpoint: &quinn::Endpoint, addr: SocketAddr) -> quinn::Connection {
     for _ in 0..3 {
         let connecting = endpoint.connect(addr, "localhost").expect("connecting");
         match tokio::time::timeout(std::time::Duration::from_secs(8), connecting).await {
+            Ok(Err(quinn::ConnectionError::TimedOut)) | Err(_) => continue,
             Ok(connected) => return connected.expect("connected"),
-            Err(_) => continue,
         }
     }
     endpoint

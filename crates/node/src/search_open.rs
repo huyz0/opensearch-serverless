@@ -139,7 +139,19 @@ impl<S: BlobStore + 'static> SearchService<S> {
             return Err(out_of_range(index, shard));
         }
         let held = self.open_held(index, shard, files, meta, true, unpublished)?;
-        Ok(lead.opened(held))
+        // A commit pushed while this opened, newer than the one it read, makes
+        // it stale: it serves this search, and the next opens on the push.
+        Ok(lead.opened_if(held, move |held| self.still_current(index, shard, held)))
+    }
+
+    /// Whether `held`, an open of shard `shard` of `index`, is still the
+    /// newest commit this node knows of: no newer one was pushed meanwhile.
+    pub(super) fn still_current(&self, index: &str, shard: u32, held: &Held<S>) -> bool {
+        !lock_pushed(&self.pushed).holds_newer(
+            &ShardKey::new(index, shard),
+            &held.stage,
+            self.now_millis(),
+        )
     }
 
     /// Charges `files`' open to the `open_indexes` pool and opens them as
@@ -416,7 +428,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
 }
 
 /// Locks the pushed commits, taking them over if a push panicked holding
-/// them: every change to them is one whole step.
+/// them: every change to them is one whole step. Taken inside the open set's
+/// lock where both are held (a push's keep, an open's end), never the other
+/// way round.
 pub(crate) fn lock_pushed(
     pushed: &Mutex<PushedCommits>,
 ) -> std::sync::MutexGuard<'_, PushedCommits> {

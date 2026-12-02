@@ -7,8 +7,11 @@
 //! older commit takes the index out of the open set and keeps the pushed
 //! commit, so the next search opens on it with one GET. Nothing is opened
 //! here: an index nobody searches again makes no request, which is what the
-//! shell's eager move cannot say. A push for an index not open, or for the
-//! commit already open, is dropped: the open that follows reads the register.
+//! shell's eager move cannot say. A push for the commit already open is
+//! dropped. One for an index not open is dropped too, and the open that
+//! follows reads the register, unless an open is under way or an older pushed
+//! commit waits: then it is kept, and an open that ends with a newer commit
+//! waiting serves its own search and is not kept.
 
 use std::sync::Arc;
 
@@ -27,7 +30,27 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// open here as a reader, which is what the writer asks.
     pub fn take_push(&self, index: &str, uuid: &str, shard: u32, commit: &[u8]) -> bool {
         let key = crate::search::open_shard::set_key(index, shard);
-        let open = self.lock().peek(&key).cloned();
+        let open = {
+            let set = self.lock();
+            let open = set.peek(&key).cloned();
+            if open.is_none() {
+                // An open under way may have read an older commit, and a
+                // commit already waiting is older than this one: either way
+                // this one is kept, under the set's lock so no open can end
+                // or start between the look and the keep. The open under way
+                // is not kept if this is newer than what it read. Answered
+                // as open while one is under way: the writer remembers this
+                // reader, and its next push corrects that if the open fails.
+                let opening = set.is_opening(&key);
+                let shard_key = ShardKey::new(index, shard);
+                let mut pushed = lock_pushed(&self.pushed);
+                if opening || pushed.holds(&shard_key, self.now_millis()) {
+                    let _ = pushed.push(&shard_key, uuid, commit, self.now_millis());
+                }
+                return opening;
+            }
+            open
+        };
         let Some(held) = open else {
             return false;
         };

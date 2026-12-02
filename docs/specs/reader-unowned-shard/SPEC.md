@@ -18,6 +18,7 @@
 - AC-4: with no head reader wired, the refusal is as before.
 - AC-5: over three real nodes with a cap, a search on an evicted shard answers with every document (by hand, `--ignored`).
 - AC-6: a writer that says it does not hold the shard while the head names another node sends the search to that node: its claim decides, and a commit behind it still refuses.
+- AC-7: the heads of different shards are read at once: no lock is held while one is read, so a search over many shards whose writer is gone waits for one round of head reads, not one a shard.
 
 ## Test plan
 

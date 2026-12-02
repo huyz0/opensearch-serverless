@@ -45,8 +45,10 @@ mod ad_checkpoint;
 mod alerts;
 mod alias_mutations;
 mod alias_restore;
+mod bitmap;
 mod change_hook;
 mod changes;
+mod claim;
 mod cluster_config;
 mod commit_bytes;
 mod descriptors;
@@ -60,6 +62,7 @@ mod names;
 mod pit;
 mod probe;
 mod ranged_source;
+mod registry_rev;
 mod repositories;
 mod routing;
 mod schedule_registry;
@@ -83,6 +86,7 @@ pub use alerts::Alerts;
 pub use alias_mutations::{AliasAt, AliasClock, AliasMutations};
 pub use change_hook::{TOPIC_SCHEDULES, TOPIC_SETTINGS, announce_change, set_change_hook};
 pub use changes::{ChangeStripes, Snapshot};
+pub use claim::Claim;
 pub use cluster_config::{ClusterConfig, ConfigValue};
 pub use descriptors::{
     BUCKET_MILLIS, DEFAULT_QUARANTINE_MILLIS, DeleteMode, DescriptorStore, Listener,
@@ -109,7 +113,7 @@ pub use routing::{
     DEFAULT_ROUTING_CACHE_BYTES, DEFAULT_ROUTING_CACHE_MILLIS, DEFAULT_ROUTING_CACHE_PRUNE_ABOVE,
     RoutingCache,
 };
-pub use schedule_registry::{AlertRegistry, Claim, ScheduleRegistry, set_active_shards_default};
+pub use schedule_registry::{AlertRegistry, ScheduleRegistry, set_active_shards_default};
 pub use snapshot_capture::DescribedIndex;
 pub use snapshot_restore::{CopyBuffers, RestoreError, SnapshotRestorer};
 pub use snapshot_take::{Reservation, SnapshotTaker, TakeError};

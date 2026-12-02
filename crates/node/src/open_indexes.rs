@@ -121,6 +121,11 @@ impl<T> OpenSet<T> {
         }
     }
 
+    /// Whether a first open of `index` is under way.
+    pub fn is_opening(&self, index: &str) -> bool {
+        self.opening.contains_key(index)
+    }
+
     /// The total `size` of the open indexes no search holds: what closing
     /// every one of them would free.
     pub fn idle_bytes(&self, size: impl Fn(&T) -> usize) -> usize {
@@ -201,12 +206,18 @@ impl<T> OpenSet<T> {
     }
 }
 
+/// Whether an opened index is still current as its open ends.
+type Current<'a, T> = Box<dyn Fn(&T) -> bool + 'a>;
+
 /// Ends a first open when dropped, so a search that fails or panics while
 /// opening never leaves the others waiting.
 pub struct Lead<'a, T> {
     set: &'a Mutex<OpenSet<T>>,
     index: &'a str,
     held: Option<Arc<T>>,
+    /// Whether the opened index is still current, asked under the set's
+    /// lock as the open ends.
+    current: Option<Current<'a, T>>,
 }
 
 impl<'a, T> Lead<'a, T> {
@@ -216,6 +227,7 @@ impl<'a, T> Lead<'a, T> {
             set,
             index,
             held: None,
+            current: None,
         }
     }
 
@@ -224,11 +236,27 @@ impl<'a, T> Lead<'a, T> {
         self.held = Some(Arc::clone(&held));
         held
     }
+
+    /// As [`Lead::opened`], kept only if `current` says so as the open ends:
+    /// under the set's lock, so nothing that would make it stale can land
+    /// between the answer and the keep. Either way `held` serves the search
+    /// that opened it.
+    pub fn opened_if(mut self, held: Arc<T>, current: impl Fn(&T) -> bool + 'a) -> Arc<T> {
+        self.current = Some(Box::new(current));
+        self.held = Some(Arc::clone(&held));
+        held
+    }
 }
 
 impl<T> Drop for Lead<'_, T> {
     fn drop(&mut self) {
-        lock(self.set).finish(self.index, self.held.take());
+        let mut set = lock(self.set);
+        let current = self.current.take();
+        let held = self
+            .held
+            .take()
+            .filter(|held| current.as_ref().is_none_or(|current| current(held)));
+        set.finish(self.index, held);
     }
 }
 
@@ -241,6 +269,21 @@ pub fn lock<T>(set: &Mutex<OpenSet<T>>) -> MutexGuard<'_, OpenSet<T>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_open_no_longer_current_as_it_ends_is_not_kept() {
+        let set: Mutex<OpenSet<u8>> = Mutex::default();
+        assert!(!lock(&set).is_opening("a"));
+        assert!(matches!(lock(&set).find("a"), Found::Lead));
+        assert!(lock(&set).is_opening("a"));
+        let served = Lead::new(&set, "a").opened_if(Arc::new(1), |v| *v > 1);
+        assert_eq!(*served, 1, "it serves its own search");
+        assert!(lock(&set).peek("a").is_none(), "the stale open is not kept");
+        assert!(!lock(&set).is_opening("a"));
+        assert!(matches!(lock(&set).find("a"), Found::Lead));
+        drop(Lead::new(&set, "a").opened_if(Arc::new(2), |v| *v > 1));
+        assert!(matches!(lock(&set).find("a"), Found::Open(v) if *v == 2));
+    }
 
     #[test]
     fn the_least_recently_found_closes_first() {

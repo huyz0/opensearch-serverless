@@ -278,6 +278,20 @@ impl PushedCommits {
         Ok(true)
     }
 
+    /// Whether a commit [`newer`] than `stage` waits for `key`.
+    pub fn holds_newer(&self, key: &ShardKey, stage: &Stage, now_millis: u64) -> bool {
+        self.held
+            .get(key)
+            .is_some_and(|held| !held.expired(now_millis) && newer(&held.stage, stage))
+    }
+
+    /// Whether a commit waits for `key`.
+    pub fn holds(&self, key: &ShardKey, now_millis: u64) -> bool {
+        self.held
+            .get(key)
+            .is_some_and(|held| !held.expired(now_millis))
+    }
+
     /// The commit pushed for `key`, once: it is not kept after. Nothing when
     /// none came or it is past its keep time.
     pub fn take(&mut self, key: &ShardKey, now_millis: u64) -> Option<Taken> {

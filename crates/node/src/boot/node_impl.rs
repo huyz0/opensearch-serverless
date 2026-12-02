@@ -36,6 +36,13 @@ impl Node {
     pub fn refresh_visibility(&self) -> Option<crate::writer::RefreshVisibility> {
         self.following.as_ref().map(follow::Following::mode)
     }
+
+    /// Whether the node's searches prune cold shards, by the cluster
+    /// register it follows; `None` on a node not running.
+    #[cfg(all(feature = "reader", feature = "coordinator"))]
+    pub fn search_prunes(&self) -> Option<bool> {
+        self.running.as_ref().map(|r| r.search.prune_enabled())
+    }
 }
 
 impl Drop for Node {

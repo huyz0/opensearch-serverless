@@ -9,4 +9,4 @@ Emulator behind the in-process S3 front end, so request counts are exact and any
 - AC-5: `a_commit_key_is_not_a_shard` and `a_successor_is_not_told_of_a_commit_key_as_a_shard` in crates/writer/tests/it/log_commit.rs
 - AC-6: `with_logging_off_nothing_is_logged_and_no_request_is_added` in crates/node/tests/roles/writer_logged.rs
 - AC-7: `a_successor_is_not_told_of_a_commit_key_as_a_shard` in crates/writer/tests/it/log_commit.rs (the janitor reads the same list)
-- AC-8: `commit_logging_is_off_by_default_and_needs_staging` in crates/node/src/boot/config/commit_tests.rs; `the_nodes_settings_form_a_valid_registry` in crates/node/src/settings.rs
+- AC-8: `commit_logging_and_opening_are_on_by_default_and_logging_needs_staging` in crates/node/src/boot/config/commit_tests.rs; `the_nodes_settings_form_a_valid_registry` in crates/node/src/settings.rs

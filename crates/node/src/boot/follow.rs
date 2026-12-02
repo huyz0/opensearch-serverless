@@ -17,6 +17,7 @@ use crate::writer::RefreshVisibility;
 /// The thread that reads the cluster register, and what it changes.
 pub(super) struct Following {
     handle: VisibilityHandle,
+    live: Arc<Live>,
     reread: Arc<dyn Fn() + Send + Sync>,
     /// The generation of the register this node has put in force.
     generation: Generation,
@@ -32,6 +33,12 @@ impl Following {
     /// What gives the generation of the register this node has applied.
     pub(super) fn generation(&self) -> Generation {
         Arc::clone(&self.generation)
+    }
+
+    /// The cluster register's snapshot in force, which the poll replaces;
+    /// the search service reads its dynamic settings from it.
+    pub(super) fn live(&self) -> Arc<Live> {
+        Arc::clone(&self.live)
     }
 
     /// The mode the writer is in.
@@ -54,9 +61,10 @@ pub(super) fn start(
     };
     let feed = ClusterFeed::new(store, &config.base, Arc::new(Live::new()))
         .map_err(|e| BootError::Cluster(e.to_string()))?;
-    let node = node_mode(config.refresh_visibility);
     let live = Arc::clone(feed.live());
-    let generation: Generation = Arc::new(move || live.current().generation);
+    let node = node_mode(config.refresh_visibility);
+    let applied = Arc::clone(&live);
+    let generation: Generation = Arc::new(move || applied.current().generation);
     let tick: Arc<dyn Fn() + Send + Sync> = {
         let handle = handle.clone();
         Arc::new(move || {
@@ -77,6 +85,7 @@ pub(super) fn start(
     .map_err(|e| BootError::Cluster(format!("cluster settings thread: {e}")))?;
     Ok(Some(Following {
         handle,
+        live,
         reread: tick,
         generation,
         _thread: thread,
