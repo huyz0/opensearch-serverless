@@ -320,3 +320,29 @@ fn an_index_mapping_call_without_an_index_is_noted_and_the_model_asks_again() {
     assert!(last.contains("\"tool_calls\""), "{last}");
     assert!(!last.contains("\"role\":\"tool\""), "{last}");
 }
+
+#[test]
+fn an_agent_may_list_as_many_tools_as_its_steps_and_no_more() {
+    let f = chat_model();
+    let limits = AgentLimits {
+        max_steps: 1,
+        ..AgentLimits::default()
+    };
+    let (r, m) = rig(&f, limits, None);
+    let id = chat_agent(&r, &m, false, "WriteToScratchPadTool");
+    let out = ok(&execute(&r, &id, &json!({"question": "note hello"})));
+    assert_eq!(answer(&out), "all done", "{out}");
+    let two = agent_of(
+        &r,
+        &json!({"name": "b", "type": "conversational", "description": "d",
+            "llm": {"model_id": m, "parameters": {"max_iteration": "5"}},
+            "parameters": {"_llm_interface": OPENAI},
+            "tools": [{"type": "WriteToScratchPadTool", "name": "pad"},
+                      {"type": "ReadFromScratchPadTool", "name": "read"}]}),
+    );
+    refused(
+        &execute(&r, &two, &json!({"question": "q"})),
+        400,
+        "The agent lists 2 tools, over the limit of 1 steps",
+    );
+}

@@ -180,6 +180,7 @@ mod reports_routes;
 mod restore_flags;
 mod restore_settings;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
+mod rollover_names;
 mod rollover_route;
 mod rollover_shape;
 mod rustfs_rig;
