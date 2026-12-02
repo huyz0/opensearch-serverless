@@ -14,9 +14,8 @@
   adds a crate (a new crates/*/Cargo.toml), or
   its Risk tier section says `high`. A high-risk PR must link an ADR
   (`docs/adr/NNNN-...`) in its body or add one, must say `high` in Risk tier,
-  and gets the `needs-huy` label (the pr workflow adds it). The label does
-  not block the merge: it flags the change for the owner's review after it
-  lands.
+  (no label and no owner gate: a high-risk change is decided by two
+  independent subagent reviews, see the git-workflow skill).
 
 - The body carries no AI attribution: no "Generated with Claude Code"
   footer, no session link, no `claude-projects-attribution` header and no
@@ -37,7 +36,6 @@ ATTRIBUTION = re.compile(
     r"Generated (?:with|by) \[?Claude|claude\.ai/code|claude-projects-attribution|^_?Requested by \*\*",
     re.I | re.M)
 SUBJECT = re.compile(r"(feat|fix|docs|test|chore|refactor|perf|build|ci)(\([a-z0-9-]+\))?: [a-z].*")
-LABEL = "needs-huy"  # a review flag, not a merge block
 # The footer the tool layer appends to every PR body a thread writes, which
 # the owner allows: exactly this line, with the rule above it, and nothing
 # more. A session link, the "Generated with" form or a header is still refused.
@@ -137,8 +135,6 @@ def main():
         adr_added = any(re.match(r"docs/adr/\d{4}-.*\.md$", p) for p in added)
         if not (adr_linked or adr_added):
             hits.append("high-risk PR: link an ADR (docs/adr/NNNN-...) or add one")
-        if LABEL not in labels:
-            print(f"high-risk PR: the '{LABEL}' label flags it for the owner's review")
     return report("check-pr", hits)
 
 
