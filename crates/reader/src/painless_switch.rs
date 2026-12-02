@@ -51,3 +51,20 @@ thread_local! {
 pub(crate) fn set_for_this_thread(on: bool) {
     THIS_THREAD.with(|c| c.set(Some(on)));
 }
+
+#[cfg(test)]
+mod tests {
+    use lucene_painless::arena;
+
+    // The limits are process-wide; the statement limits are the ones no other
+    // test of this crate reads, so setting and lifting them here races nothing.
+    #[test]
+    fn the_switch_sets_the_statement_limits_and_lifts_them() {
+        super::set_limits(true);
+        let on = (arena::steps_limit(), arena::search_steps_limit());
+        super::set_limits(false);
+        let off = (arena::steps_limit(), arena::search_steps_limit());
+        assert_eq!(on, (arena::DEFAULT_STEPS, arena::DEFAULT_SEARCH_STEPS));
+        assert_eq!(off, (u64::MAX, u64::MAX));
+    }
+}
