@@ -393,3 +393,51 @@ fn a_takeover_with_nothing_to_replay_swaps_the_adopted_commit_in_without_a_new_c
         assert!(manifest.file(f).is_some(), "{f}");
     }
 }
+
+#[test]
+fn a_record_replayed_over_an_adopted_commit_is_published_with_it() {
+    use oss_format::WalRecord;
+    use oss_writer::takeover::{Engine, ShardEngine};
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let left = predecessor(&store, &dir, &mut s);
+    let (generation, _) = register(&store);
+    let mut two = publisher(&store, false);
+    two.adopt_commit(&left.staged, generation, BootInstant::now())
+        .expect("adopts");
+    let mut engine = ShardEngine::new(&mut s, &dir, &mut two, "node-2", 2);
+    let record = WalRecord::index("c".to_owned(), r#"{"n":3}"#.to_owned(), 9, 3, 1);
+    assert!(engine.replay(&record).expect("applies"));
+    let done = engine.publish(4).expect("publishes");
+    assert!(
+        !done.blobs.is_empty(),
+        "the replayed record's segment is uploaded"
+    );
+    let (_, bytes) = register(&store);
+    let manifest = CommitManifest::parse(&bytes).expect("parses");
+    assert!(
+        manifest
+            .files()
+            .iter()
+            .any(|f| !left.files.iter().any(|n| n == f.name.as_ref())),
+        "the register names a file the adopted commit did not"
+    );
+}
+
+#[test]
+fn a_publish_with_no_adopted_commit_commits_what_the_shard_holds() {
+    use oss_writer::takeover::{Engine, ShardEngine};
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let mut p = publisher(&store, false);
+    s.index("a", br#"{"n":1}"#, false, &Expect::default())
+        .expect("indexed");
+    let mut engine = ShardEngine::new(&mut s, &dir, &mut p, "node-2", 2);
+    let done = engine.publish(4).expect("publishes");
+    assert!(
+        !done.blobs.is_empty(),
+        "the indexed document's segment is uploaded"
+    );
+}
