@@ -4,7 +4,7 @@
 //! Follows `RestFlushAction`, `RestForceMergeAction` and
 //! `RestClearIndicesCacheAction` (server/src/main/java/org/opensearch/rest/
 //! action/admin/indices/) at huyz0/OpenSearch@49f238ed for their paths,
-//! parameters and answer. Each has nothing to do here, so each is free:
+//! parameters and answer. Each has nothing to do here:
 //! - a flush makes acknowledged writes durable, and they already are, in the
 //!   node's write log;
 //! - the writer already runs its bounded merge after every commit, and a
@@ -13,8 +13,9 @@
 //! - every cache is keyed by an immutable blob, so none is stale, and
 //!   dropping one only buys re-reads.
 //!
-//! None makes a store request; an index is looked up as `_refresh` looks it
-//! up, so an unknown one is 404. The index-less `/_flush` and `/_forcemerge`
+//! The index is looked up as `_refresh` looks it up, so an unknown one is
+//! 404: no store request when its descriptor is cached, one descriptor read
+//! when it is not. Nothing else is read or written. The index-less `/_flush` and `/_forcemerge`
 //! are refused with 501: their `_shards` count would need every index, and
 //! `/_refresh` has no index-less form either. `/_cache/clear` needs no count
 //! of its own and is answered.
@@ -90,9 +91,7 @@ impl MaintenanceService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        if call == Call::ForceMerge {
-            check_merge(req)?;
-        }
+        check(call, req)?;
         let shards = match req.path_param("index") {
             Some(name) => {
                 self.role
@@ -108,32 +107,41 @@ impl MaintenanceService {
     }
 }
 
-/// Refuses what stock's `ForceMergeRequest` refuses: a segment count that is
-/// not a number, below -1 or 0, or one asked for beside
-/// `only_expunge_deletes`.
-fn check_merge(req: &Request<'_>) -> Result<(), RestError> {
-    let Some(text) = req.param("max_num_segments") else {
-        return Ok(());
-    };
-    let n: i64 = text.parse().map_err(|_| {
-        RestError::illegal_argument(format!(
-            "failed to parse [max_num_segments] with value [{text}] as a number"
-        ))
-    })?;
-    if n == 0 || n < -1 {
-        return Err(RestError::illegal_argument(format!(
-            "max_num_segments must be -1 or at least 1, got [{n}]"
-        )));
+/// The boolean parameters `call` takes, each read as stock's
+/// `paramAsBoolean` reads it.
+fn booleans(call: Call) -> &'static [&'static str] {
+    match call {
+        Call::Flush => &["force", "wait_if_ongoing"],
+        Call::ForceMerge => &[
+            "only_expunge_deletes",
+            "flush",
+            "primary_only",
+            "wait_for_completion",
+        ],
+        Call::ClearCache => &["query", "fielddata", "request", "file"],
     }
-    let expunge = req
-        .param("only_expunge_deletes")
-        .is_some_and(|v| !matches!(&*v, "false" | "0" | "off" | "no"));
-    if expunge && n != -1 {
-        return Err(refuse(
-            400,
-            "action_request_validation_exception",
-            "Validation Failed: 1: cannot set only_expunge_deletes and max_num_segments at the same time;",
-        ));
+}
+
+/// Refuses what stock's REST action refuses: a boolean other than `true`,
+/// `false` or empty, and a `max_num_segments` that is not an int. Any int
+/// is taken, as stock takes it (at most 0 merges as needed).
+fn check(call: Call, req: &Request<'_>) -> Result<(), RestError> {
+    for name in booleans(call) {
+        if let Some(v) = req.param(name)
+            && !matches!(&*v, "" | "true" | "false")
+        {
+            return Err(RestError::illegal_argument(format!(
+                "Failed to parse value [{v}] as only [true] or [false] are allowed."
+            )));
+        }
+    }
+    if call == Call::ForceMerge
+        && let Some(text) = req.param("max_num_segments")
+        && text.parse::<i32>().is_err()
+    {
+        return Err(RestError::illegal_argument(format!(
+            "Failed to parse int parameter [max_num_segments] with value [{text}]"
+        )));
     }
     Ok(())
 }
