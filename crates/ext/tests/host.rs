@@ -64,7 +64,7 @@ fn an_operation_needs_its_capability() {
 
 #[test]
 fn each_capability_opens_exactly_its_operations() {
-    let cases: [(Capability, &[&str]); 9] = [
+    let cases: [(Capability, &[&str]); 10] = [
         (Capability::StateRead, &["state.get"]),
         (Capability::StateWrite, &["state.put", "state.delete"]),
         (Capability::Search, &["search"]),
@@ -77,9 +77,10 @@ fn each_capability_opens_exactly_its_operations() {
         (Capability::Identity, &["identity"]),
         (Capability::Log, &["log"]),
         (Capability::Metrics, &["metrics"]),
+        (Capability::MetaTopics, &["meta.register", "meta.changed"]),
     ];
     let all: Vec<&str> = operations().collect();
-    assert_eq!(all.len(), 13);
+    assert_eq!(all.len(), 15);
     for (cap, opens) in cases {
         let grants = [cap.clone()];
         let backend = Echo(Mutex::new(Vec::new()));

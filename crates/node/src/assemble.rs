@@ -456,7 +456,7 @@ pub fn assemble(
                     crate::notifications_route::Limits::default(),
                 ),
             ))),
-            behind: state,
+            behind: crate::plugins::topic_backend(config.plugin_topics.clone(), &bus, state),
         },
         &bus,
         &modules,

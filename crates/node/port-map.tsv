@@ -592,3 +592,5 @@ src/membership_k8s/api.rs	new		the endpoint slice requests and what an answer sa
 src/membership_k8s/tests.rs	new		the provider against a fake API server on a loopback socket
 src/plugins/membership.rs	new		a plugin that serves the membership point as the node provider
 src/plugins/membership/tests.rs	new		the plugin provider over a linked-in plugin and the real guard
+src/plugins/topics.rs	new		a plugin's change-hint topics filed in the core registry, each end held to one run a gap
+src/plugins/topics_tests.rs	new		a plugin's topics: the event, the per-plugin bound, the gap

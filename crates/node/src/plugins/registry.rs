@@ -227,6 +227,7 @@ fn name_of(c: &Capability) -> String {
         Capability::Egress(h) => format!("egress:{h}"),
         Capability::Identity => "identity".to_owned(),
         Capability::IndexWrite => "index.write".to_owned(),
+        Capability::MetaTopics => "meta.topics".to_owned(),
         Capability::Log => "log".to_owned(),
         Capability::Metrics => "metrics".to_owned(),
     }

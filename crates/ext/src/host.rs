@@ -198,6 +198,16 @@ const OPS: &[Op] = &[
         |c| matches!(c, Capability::Identity),
         Spends::Nothing,
     ),
+    (
+        "meta.register",
+        |c| matches!(c, Capability::MetaTopics),
+        Spends::Nothing,
+    ),
+    (
+        "meta.changed",
+        |c| matches!(c, Capability::MetaTopics),
+        Spends::Nothing,
+    ),
     ("log", |c| matches!(c, Capability::Log), Spends::Nothing),
     (
         "metrics",

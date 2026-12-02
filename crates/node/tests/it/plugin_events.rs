@@ -14,7 +14,7 @@ use oss_node::plugins::{Dispatcher, Policy, QUEUE, Registry};
 
 const MANIFEST: &str = r#"{"plugin":{"id":"watch","version":"1.0.0","api":"1.0"},
 "points":[{"name":"lifecycle","version":1}],
-"events":["index.created","index.deleted"]}"#;
+"events":["index.created","index.deleted","meta.changed"]}"#;
 
 /// Records every index it is told of; when `gate` is set, waits on it first.
 struct Watch {
@@ -78,6 +78,22 @@ fn events_arrive_in_the_order_they_happened_and_only_the_subscribed_kinds() {
     assert_eq!(*watch.seen.lock().expect("seen"), want);
     assert_eq!(d.counts("watch").expect("lane").dropped, 0);
     assert!(d.counts("nobody").is_none());
+}
+
+// docs/specs/plugin-change-hint AC-3: a plugin's own topic reaches that plugin alone.
+#[test]
+fn a_targeted_event_reaches_only_the_plugin_it_names_and_only_when_it_subscribed() {
+    let watch = Arc::new(Watch {
+        seen: Mutex::new(Vec::new()),
+        gate: Mutex::new(None),
+    });
+    let d = dispatcher(&watch);
+    d.publish_to("other", &event("meta.changed", "not-mine"));
+    d.publish_to("watch", &event("meta.changed", "mine"));
+    d.publish_to("watch", &event("node.stopping", "unsubscribed"));
+    until(|| d.counts("watch").expect("lane").delivered == 1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(*watch.seen.lock().expect("seen"), ["mine"]);
 }
 
 #[test]

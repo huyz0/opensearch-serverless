@@ -27,6 +27,7 @@ const EVENTS: &[&str] = &[
     "node.stopping",
     "index.created",
     "index.deleted",
+    "meta.changed",
 ];
 
 /// Why a manifest was refused.

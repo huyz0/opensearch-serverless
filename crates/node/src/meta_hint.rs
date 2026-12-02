@@ -84,14 +84,14 @@ struct Window {
 
 /// Runs a read at most once a gap: the first now, the rest as one read when
 /// the gap ends.
-struct Coalesce {
+pub(crate) struct Coalesce {
     gap: Duration,
     reread: Reread,
     window: Arc<Mutex<Window>>,
 }
 
 impl Coalesce {
-    fn new(gap: Duration, reread: Reread) -> Self {
+    pub(crate) fn new(gap: Duration, reread: Reread) -> Self {
         Self {
             gap,
             reread,
@@ -103,7 +103,7 @@ impl Coalesce {
     }
 
     /// Reads now, or queues the one read the gap allows.
-    fn fire(&self) {
+    pub(crate) fn fire(&self) {
         let mut window = self.window.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
         let wait = window
@@ -144,6 +144,13 @@ pub const MAX_TOPICS: usize = 64;
 /// topic as changed.
 #[derive(Clone, Default)]
 pub struct Topics(Arc<Mutex<HashMap<String, Arc<Coalesce>>>>);
+
+impl std::fmt::Debug for Topics {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let held = self.0.lock().unwrap_or_else(PoisonError::into_inner).len();
+        write!(f, "Topics({held})")
+    }
+}
 
 impl Topics {
     /// Registers the read for `topic`, run at most once a `gap`; replaces an
