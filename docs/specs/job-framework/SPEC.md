@@ -42,3 +42,7 @@ Parallel runs of one tenant's monitors race on shared services (`AlertingService
 ## Slice 1c: anomaly detection
 
 AD's scheduler splits the same way (`collect` lists owned detectors that `Runner::is_due`, `execute` calls `Runner::run`), its loop queues onto the same shared pool under the one tenant `_default_` (so at most 2 detectors run at once per node by default, against one before), and its graceful-stop checkpoint flush is the kind's `close`. AC-1 to AC-9 hold for it with the AD scheduler tests; AC-9 for AD is `is_due` (no request, false once the slot is run).
+
+## Slice 1d: index state management
+
+ISM's scheduler splits the same way (`collect` lists owned managed indices whose `next_eval` is due and not held or in flight; `execute` claims and evaluates, re-reading the record as before), with the one tenant `_default_`; on a failed claim `tick` still stops at the first error and releases what it had listed. Its refresh stays at 60 s on the managed-set marker. AC-1 to AC-9 hold with the ISM scheduler tests; AC-9 for ISM is the new `a_listed_index_is_not_listed_again_and_claims_only_when_it_runs`.
