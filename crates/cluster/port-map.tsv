@@ -45,3 +45,7 @@ src/heads/bucket.rs	port	serverless/shell/src/main/java/org/opensearch/serverles
 src/heads/descriptor.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/bucket/DescriptorBucketHeads.java@429b4cbc	note, forget, register, bucketOf with the one-hour cache, othersOpenOn; the node's descriptor reader is later wiring
 src/placement/ramp.rs	new		a joining reader's slow start: ramp from lease and clock, admission, controller; the Java shell computes the same in cluster/ReaderRamp.java (one shared fixture)
 tests/placement/ramp.rs	new		the slow start in the ranking and the shared ramp fixture
+src/provider/mod.rs	new		the membership provider trait and its types (ADR 0105); the Java shell has no provider
+src/provider/s3_lease.rs	new		the default provider: the leases alone, no push
+src/provider/trigger.rs	new		the coalescing gate and candidate retry between a provider and the refresh
+tests/leases/provider.rs	new		a provider-named lease and the poll budget on the emulator

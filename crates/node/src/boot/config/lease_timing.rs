@@ -28,6 +28,15 @@ pub(super) fn refresh_millis(get: &impl Fn(&str) -> Option<String>) -> Result<Op
     Ok(Some(millis))
 }
 
+/// `OSS_DRAIN_SETTLE_MS`: two thirds of the lease lifetime unless set, 1 to 60,000.
+pub(super) fn drain_settle(
+    ttl_millis: i64,
+    bounded: &impl Fn(&str, &str, u64, u64) -> Result<u64, String>,
+) -> Result<u64, String> {
+    let default = (ttl_millis.saturating_mul(2) / 3).clamp(1, 60_000);
+    bounded("OSS_DRAIN_SETTLE_MS", &default.to_string(), 1, 60_000)
+}
+
 impl super::NodeConfig {
     /// How often the lease is renewed: a third of its lifetime.
     pub fn renew_every(&self) -> Duration {
