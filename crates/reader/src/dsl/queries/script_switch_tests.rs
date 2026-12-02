@@ -1,6 +1,6 @@
 //! Tests of the Painless switch on `script_score` and the `script` query;
-//! compiled only under `#[cfg(test)]`. One test toggles the process-wide
-//! switch, because tests of the library run in parallel.
+//! compiled only under `#[cfg(test)]`. The switch is set for this test's
+//! thread alone, so other tests running in parallel never see it flip.
 
 use super::function_score::{Function, FunctionScore};
 use super::*;
@@ -38,13 +38,13 @@ fn script_of(body: &str) -> super::function_score_script::ScriptScore {
     }
 }
 
-// docs/specs/painless-script-score AC-1: one test, because the switch is
-// process-wide and tests of the library run in parallel.
+// docs/specs/painless-script-score AC-1.
 #[test]
 fn painless_is_served_only_while_the_switch_is_on() {
     use super::function_score_script::{Lang, Param};
     let painless = r#"{"functions":[{"script_score":{"script":{"source":"params.a + params.s.length()","params":{"a":2,"b":3000000000,"c":1.5,"s":"x","t":true}}}}]}"#;
     let refusal = "[script] runs only lang [expression] on this node";
+    crate::painless_switch::set_for_this_thread(false);
     assert!(!crate::painless_switch::native_compile());
     assert_eq!(reason(painless), refusal);
     assert_eq!(
@@ -54,7 +54,7 @@ fn painless_is_served_only_while_the_switch_is_on() {
     // An expression takes numbers alone, on or off.
     let text = r#"{"functions":[{"script_score":{"script":{"lang":"expression","source":"1","params":{"s":"x"}}}}]}"#;
     assert!(reason(text).contains("a param that is not a number"));
-    crate::painless_switch::set_native_compile(true);
+    crate::painless_switch::set_for_this_thread(true);
     let s = script_of(painless);
     assert_eq!(s.lang, Lang::Painless);
     assert_eq!(
@@ -111,7 +111,7 @@ fn painless_is_served_only_while_the_switch_is_on() {
             .expect_err("refused")
             .contains("does not support [x]")
     );
-    crate::painless_switch::set_native_compile(false);
+    crate::painless_switch::set_for_this_thread(false);
     assert!(!crate::painless_switch::native_compile());
     assert!(
         query(one)
