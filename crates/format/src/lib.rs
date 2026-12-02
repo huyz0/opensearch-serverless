@@ -64,6 +64,7 @@ mod pack_index;
 mod pack_retired;
 mod pack_seed;
 mod pack_sidecar;
+mod plugin_jobs;
 mod point_in_time;
 mod pruning_digest;
 mod reclaim_intent;
@@ -150,6 +151,9 @@ pub use pack_retired::{PackRetired, pack_retired_key};
 pub use pack_seed::{PackSeed, pack_seed_key};
 pub use pack_sidecar::{
     MAX_SIDECAR_EPOCHS, ORDINALS_PER_EPOCH, PackSidecar, SIDECAR_EPOCH_BYTES, SidecarEpoch,
+};
+pub use plugin_jobs::{
+    MAX_JOB_ID_BYTES, MAX_PLUGIN_JOBS, MAX_PLUGIN_JOBS_BYTES, PluginJobs, plugin_jobs_key_in,
 };
 pub use point_in_time::{MAX_POINT_IN_TIME_BYTES, PitFile, PitShard, PointInTime, RELEASED};
 pub use pruning_digest::{

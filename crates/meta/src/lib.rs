@@ -60,6 +60,7 @@ mod listing;
 mod monitors;
 mod names;
 mod pit;
+mod plugin_jobs;
 mod probe;
 mod ranged_source;
 mod registry_rev;
@@ -107,6 +108,7 @@ pub use oss_format::{
     ReclaimIntent, STRIPES, Setting, SettingsRefused,
 };
 pub use pit::{CaptureError, PitClock, PointInTimeStore, new_id};
+pub use plugin_jobs::PluginJobStore;
 pub use probe::PROBE_PREFIX;
 pub use registry_rev::set_revs_default;
 pub use repositories::{MAX_SNAPSHOT_MARKERS, Removal, RepositoryWriteError, RepositoryWriter};
