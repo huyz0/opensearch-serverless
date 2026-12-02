@@ -113,6 +113,13 @@ pub(super) fn submit(
             "wait_for_completion_timeout" => out.wait_ms = wait(value)?,
             "keep_on_completion" => out.keep = flag(value)?,
             "keep_alive" => out.keep_alive_ms = Some(keep_alive(value, max_keep_alive_ms)?),
+            // A view of every shard would answer what the preference leaves out.
+            "preference" if value.starts_with("_shards:") => {
+                return Err(RestError::illegal_argument(
+                    "a [preference] of [_shards:] on an asynchronous search is not supported by \
+                     this node yet",
+                ));
+            }
             n if SEARCH_PARAMS.contains(&n) => out.search.push((name.clone(), value.clone())), // ALLOC: at most the parameters of a request.
             _ => return Err(unknown(path, name)),
         }

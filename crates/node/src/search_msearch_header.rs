@@ -6,6 +6,7 @@ use oss_reader::dsl::Recorder;
 use oss_reader::dsl::tokens::Kind;
 use oss_rest::RestError;
 
+use super::super::uri_query::route::{Route, preferred};
 use super::{not_supported, parse_flag, rest_item};
 
 /// Header keys accepted without effect, whose value is any one scalar.
@@ -26,6 +27,7 @@ pub(super) fn header_index(
 ) -> Result<Header, Vec<u8>> {
     let mut named: Option<String> = None;
     let mut routing: Option<String> = None;
+    let mut shards: Option<Vec<u32>> = None;
     let mut ignore_unavailable = false;
     if parts {
         let mut p = rec.parser();
@@ -69,6 +71,9 @@ pub(super) fn header_index(
             match key.as_str() {
                 "index" => named = Some(p.text().to_owned()),
                 "routing" => routing = Some(p.text().to_owned()),
+                "preference" => {
+                    shards = preferred(Some(p.text())).map_err(|e| rest_item(&e))?;
+                }
                 "ignore_unavailable" => {
                     ignore_unavailable = parse_flag(Some(p.text())).map_err(|e| rest_item(&e))?;
                 }
@@ -78,7 +83,7 @@ pub(super) fn header_index(
                         "an _msearch [expand_wildcards] other than open",
                     ));
                 }
-                // No shard has a copy to prefer.
+                // No shard has another copy to prefer.
                 _ => {}
             }
             p.skip_children();
@@ -93,6 +98,7 @@ pub(super) fn header_index(
     Ok(Header {
         index,
         routing,
+        shards,
         ignore_unavailable,
     })
 }
@@ -114,5 +120,17 @@ pub(super) fn check_search_type(text: &str) -> Result<(), RestError> {
 pub(super) struct Header {
     pub(super) index: String,
     pub(super) routing: Option<String>,
+    /// The shards a `preference` of `_shards:` names.
+    pub(super) shards: Option<Vec<u32>>,
     pub(super) ignore_unavailable: bool,
+}
+
+impl Header {
+    /// The item's routing and preferred shards.
+    pub(super) fn route(&self) -> Route<'_> {
+        Route {
+            routing: self.routing.as_deref(),
+            shards: self.shards.as_deref(),
+        }
+    }
 }

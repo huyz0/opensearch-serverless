@@ -135,8 +135,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
         source: &SearchSource,
         started: Instant,
     ) -> Result<Vec<u8>, Answer> {
-        let routing = req.param("routing");
-        let (members, reads) = self.members_of(indexes, routing.as_deref())?;
+        let asked = super::uri_query::route::Asked::of(req).map_err(Answer::Rest)?;
+        let (members, reads) = self.members_of(indexes, asked.route())?;
         let visit = super::coordinate::Visit {
             shards: members.len(),
             only: None,
@@ -263,7 +263,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         #[cfg(feature = "coordinator")]
         let mut reads = super::plan::PlanReads::default();
         #[cfg(feature = "coordinator")]
-        match self.shard_plan(&index, req.param("routing").as_deref(), &mut reads) {
+        match self.asked_plan(&index, req, &mut reads) {
             Ok((shards, only)) if shards > 1 || only.is_some() => {
                 return self
                     .coordinate_bytes(
