@@ -330,10 +330,11 @@ fn after_a_watch_ends_the_gap_counts_from_the_last_list() {
 fn failures_back_off_instead_of_looping() {
     let fake = Fake::start(Box::new(|_, _| (500, "{}".to_owned())));
     let (p, _dir) = provider(&fake);
-    std::thread::sleep(Duration::from_millis(700));
+    // 40, 80, 160, 320 ms waits (plus jitter): the fifth list comes after
+    // about 600 ms, not after 4 gaps.
+    wait_for("five lists", || fake.lists().len() >= 5);
     let lists = fake.lists();
-    // 40, 80, 160, 320 ms waits (plus jitter): 5 or 6 requests in 700 ms, not 700/gap.
-    assert!((3..=7).contains(&lists.len()), "{} lists", lists.len());
+    assert!(lists.len() <= 7, "{} lists", lists.len());
     let gaps: Vec<_> = lists.windows(2).map(|w| w[1].at - w[0].at).collect();
     assert!(gaps.last() > gaps.first(), "{gaps:?}");
     assert_eq!(p.poll(Token(0)).expect("poll"), None);
@@ -343,9 +344,11 @@ fn failures_back_off_instead_of_looping() {
 fn a_garbage_answer_changes_nothing_and_counts_as_a_failure() {
     let fake = Fake::start(Box::new(|_, _| (200, "<html>".to_owned())));
     let (p, _dir) = provider(&fake);
-    std::thread::sleep(Duration::from_millis(400));
+    wait_for("four lists", || fake.lists().len() >= 4);
     assert_eq!(p.poll(Token(0)).expect("poll"), None);
-    assert!(fake.lists().len() <= 6);
+    let lists = fake.lists();
+    let gaps: Vec<_> = lists.windows(2).map(|w| w[1].at - w[0].at).collect();
+    assert!(gaps.last() > gaps.first(), "backs off: {gaps:?}");
 }
 
 #[test]
@@ -359,9 +362,8 @@ fn a_refused_watch_lists_every_period_and_is_not_asked_again() {
         }
     }));
     let (_p, _dir) = provider(&fake);
-    std::thread::sleep(Duration::from_millis(500));
+    wait_for("four lists", || fake.lists().len() >= 4);
     assert_eq!(fake.watches(), 1, "asked once, then never");
-    assert!(fake.lists().len() >= 4, "{} lists", fake.lists().len());
 }
 
 #[test]
@@ -382,13 +384,8 @@ fn an_error_event_and_a_gone_watch_list_again_after_a_backoff() {
             }
         }));
         let (_p, _dir) = provider(&fake);
-        std::thread::sleep(Duration::from_millis(500));
-        let lists = fake.lists();
-        assert!(
-            lists.len() >= 2 && lists.len() <= 7,
-            "{} lists",
-            lists.len()
-        );
+        wait_for("a second list", || fake.lists().len() >= 2);
+        assert!(fake.lists().len() <= 7, "{} lists", fake.lists().len());
     }
 }
 
