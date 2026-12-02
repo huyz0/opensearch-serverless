@@ -351,7 +351,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         Arc::clone(&clock),
     ));
     let mut assembled = assemble::assemble(&node_config, Arc::clone(&store), &budget, writer)
-        .and_then(|a| a.with_health(health, (&config.node_id, &config.cluster)))
+        .and_then(|a| a.with_health(health, (&config.node_id, &config.cluster, config.http)))
         .and_then(|a| a.with_lifecycle(Arc::clone(&readiness), config.drain_settle()))
         .map(|a| crate::search_queue::install(a, config))
         .and_then(|a| usage_route::attach(a, usage, config, &clock, &budget))

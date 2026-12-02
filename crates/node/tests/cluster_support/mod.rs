@@ -21,6 +21,7 @@ use oss_node::cat_route::{self, CatService};
 use oss_node::cluster_route::{self, ClusterService};
 use oss_node::health_route::{self, HealthService, HealthSource};
 use oss_node::info_route::{self, InfoService};
+use oss_node::nodes_route::{self, NodesService};
 use oss_rest::{Router, Server};
 
 pub const BUF: usize = 1 << 16;
@@ -31,6 +32,7 @@ pub struct Fake {
     pub nodes: AtomicUsize,
     pub unreadable: AtomicBool,
     pub indices: Mutex<HashMap<String, IndexInput>>,
+    pub members: Mutex<Vec<oss_format::NodeLease>>,
 }
 
 impl HealthSource for Fake {
@@ -45,6 +47,11 @@ impl HealthSource for Fake {
             .get(name)
             .cloned()
             .unwrap_or(IndexInput::Missing)
+    }
+
+    fn members(&self) -> Option<Vec<oss_format::NodeLease>> {
+        (!self.unreadable.load(Ordering::SeqCst))
+            .then(|| self.members.lock().expect("lock").clone())
     }
 }
 
@@ -71,6 +78,13 @@ pub fn rig() -> Rig {
     let router = health_route::routes(router, health).expect("health");
     let router =
         info_route::routes(router, Arc::new(InfoService::new("n1", "test-cluster"))).expect("info");
+    let nodes = NodesService::new(
+        Arc::clone(&fake) as Arc<dyn HealthSource>,
+        "n1",
+        "test-cluster",
+        Some("0.0.0.0:9200".parse().expect("addr")),
+    );
+    let router = nodes_route::routes(router, Arc::new(nodes)).expect("nodes");
     let server = Server::start(
         TcpListener::bind("127.0.0.1:0").expect("binds"),
         support::server_config(),

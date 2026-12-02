@@ -70,6 +70,9 @@ pub trait HealthSource: Send + Sync {
 
     /// What the heads of `name` say.
     fn index(&self, name: &str) -> IndexInput;
+
+    /// The live nodes' leases, or nothing when the control plane cannot be read.
+    fn members(&self) -> Option<Vec<oss_format::NodeLease>>;
 }
 
 /// A [`HealthSource`] over the stores: the node count from the membership's
@@ -111,6 +114,19 @@ impl HealthSource for StoreHealth {
                 .iter()
                 .filter(|lease| !lease.is_expired_at(now))
                 .count(),
+        )
+    }
+
+    fn members(&self) -> Option<Vec<oss_format::NodeLease>> {
+        let now = self.clock.now_millis();
+        Some(
+            self.membership
+                .current()
+                .iter()
+                .filter(|lease| !lease.is_expired_at(now))
+                .cloned()
+                // ALLOC: one lease a live node, bounded by the cluster's nodes.
+                .collect(),
         )
     }
 
@@ -429,9 +445,9 @@ pub fn routes(router: Router, service: Arc<HealthService>) -> Result<Router, Rou
 }
 
 impl crate::assemble::Assembled {
-    /// Registers `GET /_cluster/health[/{index}]` and `GET /_cat/health` over
-    /// `source`, and `GET|HEAD /`, answering as node `node` of the cluster
-    /// named `cluster`. The assembly does not make a source: it needs the
+    /// Registers `GET /_cluster/health[/{index}]`, `GET /_cat/health`, the
+    /// nodes routes over `source`, and `GET|HEAD /`, answering as node `node`
+    /// of the cluster named `cluster`, serving HTTP on `http`. The assembly does not make a source: it needs the
     /// node's membership, which the caller has once it has enrolled.
     ///
     /// # Errors
@@ -440,12 +456,19 @@ impl crate::assemble::Assembled {
     pub fn with_health(
         mut self,
         source: Arc<dyn HealthSource>,
-        (node, cluster): (&str, &str),
+        (node, cluster, http): (&str, &str, std::net::SocketAddr),
     ) -> Result<Self, crate::assemble::AssembleError> {
         let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
+        let nodes = Arc::new(crate::nodes_route::NodesService::new(
+            Arc::clone(&source),
+            node,
+            cluster,
+            Some(http),
+        ));
         let health = Arc::new(HealthService::new(source, cluster));
         self.router = routes(self.router, health)
             .and_then(|r| crate::info_route::routes(r, info))
+            .and_then(|r| crate::nodes_route::routes(r, nodes))
             .map_err(crate::assemble::AssembleError::Route)?;
         Ok(self)
     }

@@ -175,6 +175,8 @@ pub mod nested_setting;
 pub mod newest;
 #[cfg(feature = "reader")]
 pub mod newest_ask;
+#[cfg(feature = "writer")]
+pub mod nodes_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod notifications_assemble;
 #[cfg(all(feature = "reader", feature = "writer"))]
