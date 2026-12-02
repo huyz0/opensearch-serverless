@@ -4,7 +4,7 @@
 
 use oss_rest::Method;
 
-use super::{ALL_ACCESS, HANDLER, RULES, Rule, knn};
+use super::{ALL_ACCESS, HANDLER, RULES, Rule, knn, maintenance};
 
 /// What a pattern resolves to; built once, so a request finds its rule by a
 /// hash of its pattern and not by a scan of every row.
@@ -22,7 +22,11 @@ pub(super) fn table() -> &'static std::collections::HashMap<&'static str, Entry>
     TABLE.get_or_init(|| {
         // ALLOC: once per process, one entry a pattern of the tables.
         let mut map = std::collections::HashMap::new();
-        for (methods, pattern, rule) in RULES.iter().chain(knn::RULES.iter()) {
+        for (methods, pattern, rule) in RULES
+            .iter()
+            .chain(knn::RULES.iter())
+            .chain(maintenance::RULES.iter())
+        {
             if let Entry::Rows(rows) = map
                 .entry(*pattern)
                 .or_insert_with(|| Entry::Rows(Vec::new()))
