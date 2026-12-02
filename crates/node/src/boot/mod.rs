@@ -368,9 +368,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let following = follow::start(assembled.tail_visibility(), Arc::clone(&store), config)?;
     if let Some(following) = &following {
         hints.settings.set(following.reread());
-        assembled
-            .search
-            .set_settings(following.live(), Default::default());
+        let search = &assembled.search;
+        search.set_settings(following.live(), Default::default());
     }
     let handler: Arc<dyn oss_transport::server::Handler> = Arc::new(BulkHandler::new(
         Arc::clone(&assembled.role),
@@ -383,6 +382,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     tasks::wire(&assembled, &late_tasks_slot, &client, &auth, &membership);
     placement::wire(&assembled, &late_prepare);
     async_search::wire(&assembled, &late_search, &client, &auth, &membership);
+    search_shard::wire_layouts(&assembled.search, descriptor_routes()?);
     let push = crate::push::PushHandler::new(Arc::clone(&assembled.search));
     late_push_slot.set(Arc::new(push)).ok();
     shard_action.install(&assembled.role, &assembled.search, config, &budget);
