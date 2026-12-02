@@ -400,19 +400,22 @@ mod tests {
         }
         drop(timer);
         let after = count.load(Ordering::SeqCst);
-        // The thread is joined: nothing can flush any more.
-        std::thread::yield_now();
-        assert_eq!(count.load(Ordering::SeqCst), after);
+        // Twenty intervals: a thread left running would flush in them.
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(count.load(Ordering::SeqCst), after, "the thread stopped");
     }
 
     #[test]
     fn dropping_a_timer_stops_it_before_its_interval_and_nothing_flushed_early() {
         let (count, flush) = counting();
         let timer = FlushTimer::spawn(flush, Duration::from_secs(3600));
-        let started = Instant::now();
-        drop(timer);
+        let (done, dropped) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            drop(timer);
+            let _ = done.send(());
+        });
         assert!(
-            started.elapsed() < Duration::from_secs(60),
+            dropped.recv_timeout(Duration::from_secs(30)).is_ok(),
             "woken at once, not at the hour"
         );
         assert_eq!(
