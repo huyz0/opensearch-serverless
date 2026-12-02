@@ -95,6 +95,14 @@ impl PlanReads {
         self.metas.insert(index.to_owned(), meta.into());
     }
 
+    /// Drops what was read ahead for `index`: its descriptor, what it
+    /// describes, and its shards' registers.
+    pub(crate) fn forget_descriptor(&mut self, index: &str) {
+        self.descriptors.remove(index);
+        self.metas.remove(index);
+        self.registers.remove(index);
+    }
+
     /// Keeps the commit register read for shard `shard` of `index`: `None`
     /// for an absent one.
     pub(crate) fn keep_register(&mut self, index: &str, shard: u32, bytes: Option<Vec<u8>>) {

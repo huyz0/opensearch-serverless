@@ -91,11 +91,16 @@ the same keep as a released head's freshness verdict):
   mapping change, a restore under the same name (a new uuid) or a shard count change is never judged
   on what was kept.
 - Each skipped shard's commit term and digest, with when its head was last read quiet. The digest is
-  *verified* once a register read after a quiet head at its term is still at that term: a quiet head
+  *verified* once a register read that started after a quiet head read finished is still at that
+  term (a sight another search took during the read proves nothing of it): a quiet head
   takes no later publish at its term, so that register holds every write of it. A verified digest
   that rules the query out skips its shard with no request while its quiet head is younger than the
-  keep, and with one head read after it. An unverified one reads the register again. A head that is
+  keep, and with one head read after it; a sight refreshes only an entry at its own term and uuid,
+  and the keep counts from when the head read started. An unverified one reads the register again. A head that is
   not quiet, or a register whose digest no longer rules the query out, forgets the shard.
+- A kept descriptor judges, never opens: when a shard of its index is not skipped and not open
+  here, the descriptor is read again before the open; other bytes replace it and drop the registers
+  read under it.
 - Bounded: 4,096 indexes or shards, 8 MiB of descriptor and register bytes; at either bound all is
   dropped. With a keep of 0 nothing stands in for a descriptor or head read, but a verified digest
   still saves the register.
@@ -153,7 +158,9 @@ the descriptor (step 1) and the reuse of its read (step 4) win everywhere and ar
 - AC-15: a commit published at the term a head was seen quiet, before that head read, is judged on
   the new register, never on the kept digest; a verified shard whose head was taken since is
   searched.
-- AC-16: a descriptor whose bytes change drops what was kept for its shards.
+- AC-16: a descriptor whose bytes change drops what was kept for its shards; a shard opened within
+  the keep opens on a descriptor read in that search, not the kept one; a quiet sight taken after a
+  register read started does not verify it.
 - AC-13: a search with `suggest`, a `global` aggregation, a `terms` with `min_doc_count: 0`, or over an
   index that pins analyzers is not judged.
 
@@ -221,7 +228,13 @@ cached verdict without it could skip a shard just taken and written; 2 s matches
 released-head verdict in the freshness check, so a skip is no staler than a search of an open
 shard; the register is the only read whose answer cannot change while its head is quiet at the
 same term, so it is the one to stop reading, but only after a register read that follows a quiet
-head (this also closes the register-then-head window above for kept shards). Hazards they named
+head (this also closes the register-then-head window above for kept shards). The implementation's own two reviews (both BLOCK on the first cut) found three holes, now
+closed: overlapping searches let a quiet sight taken after a register read verify it, so a stale
+digest skipped with no time limit (now: a sight must finish before the read starts); a quiet sight
+refreshed an entry another search had replaced at a later term (now: term and uuid must match);
+a kept descriptor fed the opens of shards not skipped (now: read again before an open). They also
+asked that the ADR record the accepted keep (amended), that the keep count from the head read's
+start, and that an entry past the byte bound be refused. Hazards named
 and the tests that hold them: a commit published at the seen term (AC-15), a restore or mapping
 change under the same name (AC-16), a head taken since (AC-15), the bound (unit tests in
 crates/node/src/search_prune_kept.rs).

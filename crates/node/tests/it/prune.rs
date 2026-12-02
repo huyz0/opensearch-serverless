@@ -24,7 +24,7 @@ use crate::support::{budget_config, loaded, put_shard_copy, put_variant, request
 pub(crate) type Store = Arc<PooledStore<Rounds<Emulator>>>;
 
 pub(crate) const OUT: &str = r#"{"query":{"range":{"year":{"gt":2010}}}}"#;
-const IN: &str = r#"{"query":{"range":{"year":{"gte":2005}}}}"#;
+pub(crate) const IN: &str = r#"{"query":{"range":{"year":{"gte":2005}}}}"#;
 
 /// What a head of shard `shard` holds.
 #[derive(Clone, Copy)]

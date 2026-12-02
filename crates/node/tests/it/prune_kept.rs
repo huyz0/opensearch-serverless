@@ -5,7 +5,7 @@
 use oss_blob::{BlobStore, SliceSource};
 use oss_node::search::prune::{PRUNE_ENABLED, PRUNE_KEEP_MILLIS};
 
-use crate::prune::{Head, Node, OUT, QUIET, Store, node, put_head, shards};
+use crate::prune::{Head, IN, Node, OUT, QUIET, Store, node, put_head, shards};
 use crate::support::put_variant;
 
 /// A pruning node keeping a quiet head and a descriptor `keep` ms.
@@ -103,4 +103,20 @@ fn a_verified_shard_whose_head_was_taken_since_is_searched() {
     put_head(&on.store, 1, &taken);
     let (body, _) = on.search(OUT);
     assert!(shards(&body).contains(r#""skipped":1"#), "{body}");
+}
+
+#[test]
+fn a_kept_descriptor_judges_but_a_shard_opened_reads_it_again() {
+    let on = keeping(60_000);
+    on.search(OUT);
+    // Restored under the same name inside the keep: a new uuid, whose
+    // shards hold no commit.
+    put_variant(&on.store, "compat-range", "range3", |j| {
+        j.replace(r#""number_of_shards":1"#, r#""number_of_shards":3"#)
+            .replace("compat-range-uuid", "compat-range-restored")
+    });
+    let (body, _) = on.search(IN);
+    // Shards 1 and 2 open under the new descriptor and find no commit; on
+    // the kept one they would open the old uuid's, each with a hit.
+    assert!(body.contains(r#""total":{"value":1,"#), "{body}");
 }

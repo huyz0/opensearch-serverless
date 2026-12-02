@@ -14,13 +14,14 @@ A search over an alias of daily indexes, or a many-shard index, with a range fil
 - A search plans from the index descriptor (one GET an index) instead of opening shard 0, and a cold shard opens from the descriptor and register bytes the plan read. Not switched: it wins everywhere.
 - With `serverless.search.prune.enabled`, a cold shard whose register digest excludes the query, judged on the query as the shard's own `to_lucene` lowers it, and whose head (read uncached) names no owner or writer at the manifest's term and the index's uuid, is skipped and reported in `_shards.skipped`. Off by default.
 - `serverless.search.max_cold_shards_per_query` (default 1,024) refuses a search with more cold shards after pruning, or with `allow_partial_activation=true` answers from those within it.
+- **Amended 2026-12-02 (two more independent reviews):** what pruning reads is kept between searches (`serverless.search.prune.keep_millis`, default 2 s, 0 to 60 s). A skipped shard's term and digest are kept, and *verified* once a register read that started after a quiet head read finished is still at that term. A verified digest skips its shard with no request while its quiet head sight is younger than the keep, and with one head read after it. A kept descriptor judges but never opens; a shard that is opened reads it again. This accepts, within the keep, the staleness the first bullet under "Alternatives rejected" refused: a shard taken and written inside the keep can be skipped with that write. The keep matches the reader's own 2 s released-head verdict, so a skip is no staler than a search of an open shard, and 0 turns it off for heads and descriptors.
 - The Java's prefix-group rollups are not ported: the Rust node refuses wildcard patterns and caps a search at 64 indexes.
 
 ## Alternatives rejected
 
 - Judging the DSL with a second parser of ranges and dates, as the Java does: two parsers drift; lowering once with the shard's own code makes exclusive bounds, date math, time zones and coercion exactly the query's.
 - Judging warm shards: their BKD root test is already in memory, so it saves nothing.
-- A cached head verdict (the reader's 2 s unowned cache): a shard taken and written inside the window would be pruned with its refreshed write; the term check makes an uncached read in manifest-then-head order safe.
+- A cached head verdict (the reader's 2 s unowned cache): a shard taken and written inside the window would be pruned with its refreshed write; the term check makes an uncached read in manifest-then-head order safe. (Since amended: a quiet sight is kept for `keep_millis`, see Decision.)
 - Pruning on by default: under the default config writers never give heads back, so excluded shards stay owned, prune nothing, and cost one head GET each.
 
 ## Consequences

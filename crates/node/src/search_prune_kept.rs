@@ -44,8 +44,12 @@ pub(crate) struct KeptShard {
     /// Whether the register this came from was read after a quiet head at
     /// `term`.
     pub(crate) verified: bool,
-    /// When a head at `term` with no owner and no writer was last read.
+    /// When the last read of a head at `term` with no owner and no writer
+    /// started: what its freshness counts from.
     pub(crate) quiet_at: Instant,
+    /// When that read finished: what a register read must start after to
+    /// be verified by it.
+    pub(crate) quiet_done: Instant,
     /// The bytes of the register read, for the bound.
     size: usize,
 }
@@ -69,6 +73,7 @@ impl KeptShard {
             digest: Arc::new(digest),
             verified,
             quiet_at,
+            quiet_done: quiet_at,
             size,
         }
     }
@@ -125,6 +130,9 @@ impl<M> Kept<M> {
             self.indexes.remove(index);
             self.forget_index(index);
         }
+        if bytes.len() > KEPT_BYTES {
+            return;
+        }
         self.make_room(bytes.len());
         self.bytes = self.bytes.saturating_add(bytes.len());
         self.indexes.insert(
@@ -145,20 +153,53 @@ impl<M> Kept<M> {
         self.shards.get(&(index.to_owned(), shard))
     }
 
+    /// When shard `shard` of `index`'s head was seen quiet at `term` under
+    /// `uuid` before `read_from`, the start of a register read at `term`:
+    /// that sight verifies the register. A sight after the read started
+    /// proves nothing of what it read.
+    pub(crate) fn quiet_before(
+        &self,
+        index: &str,
+        shard: u32,
+        uuid: &str,
+        term: u64,
+        read_from: Instant,
+    ) -> Option<Instant> {
+        self.shard(index, shard)
+            .filter(|k| k.uuid == uuid && k.term == term && k.quiet_done < read_from)
+            .map(|k| k.quiet_at)
+    }
+
     /// Keeps `kept` for shard `shard` of `index`.
     pub(crate) fn keep_shard(&mut self, index: &str, shard: u32, kept: KeptShard) {
         self.forget_shard(index, shard);
+        if kept.size > KEPT_BYTES {
+            return;
+        }
         self.make_room(kept.size);
         self.bytes = self.bytes.saturating_add(kept.size);
         // ALLOC: one name a kept shard, at most KEPT_ENTRIES.
         self.shards.insert((index.to_owned(), shard), kept);
     }
 
-    /// Notes that shard `shard` of `index`'s head was read quiet at `now`.
-    pub(crate) fn seen_quiet(&mut self, index: &str, shard: u32, now: Instant) {
+    /// Notes that shard `shard` of `index`'s head was read quiet, at `term`
+    /// under `uuid`, by a read from `started` to `done`: an entry kept since
+    /// at another term or uuid is left as it is.
+    pub(crate) fn seen_quiet(
+        &mut self,
+        index: &str,
+        shard: u32,
+        uuid: &str,
+        term: u64,
+        (started, done): (Instant, Instant),
+    ) {
         // ALLOC: one name a lookup, dropped at once.
-        if let Some(kept) = self.shards.get_mut(&(index.to_owned(), shard)) {
-            kept.quiet_at = now;
+        if let Some(kept) = self.shards.get_mut(&(index.to_owned(), shard))
+            && kept.term == term
+            && kept.uuid == uuid
+        {
+            kept.quiet_at = started;
+            kept.quiet_done = done;
         }
     }
 
@@ -246,7 +287,25 @@ mod tests {
                 .shard("i", 0)
                 .is_some_and(|s| s.quiet_within(keep, later))
         );
-        kept.seen_quiet("i", 0, later);
+        kept.seen_quiet("i", 0, "u", 2, (later, later));
+        assert!(
+            !kept
+                .shard("i", 0)
+                .is_some_and(|s| s.quiet_within(keep, later))
+        );
+        kept.seen_quiet("i", 0, "v", 1, (later, later));
+        assert!(
+            !kept
+                .shard("i", 0)
+                .is_some_and(|s| s.quiet_within(keep, later))
+        );
+        kept.seen_quiet("i", 0, "u", 1, (now, later));
+        assert!(
+            !kept
+                .shard("i", 0)
+                .is_some_and(|s| s.quiet_within(keep, later))
+        );
+        kept.seen_quiet("i", 0, "u", 1, (later, later));
         assert!(
             kept.shard("i", 0)
                 .is_some_and(|s| s.quiet_within(keep, later))
@@ -273,5 +332,35 @@ mod tests {
         assert!(kept.shard("j", 0).is_some());
         kept.keep_index("k", b"x", &meta(), now);
         assert_eq!(kept.shards.len(), 0);
+    }
+
+    #[test]
+    fn only_a_quiet_sight_before_the_register_read_verifies_it() {
+        let now = Instant::now();
+        let mut kept = Kept::<()>::default();
+        let later = now + Duration::from_millis(5);
+        kept.keep_shard("i", 0, shard(1, later));
+        assert_eq!(kept.quiet_before("i", 0, "u", 1, now), None);
+        assert_eq!(kept.quiet_before("i", 0, "u", 1, later), None);
+        let after = later + Duration::from_millis(1);
+        assert_eq!(kept.quiet_before("i", 0, "u", 1, after), Some(later));
+        assert_eq!(kept.quiet_before("i", 0, "u", 2, after), None);
+        assert_eq!(kept.quiet_before("i", 0, "v", 1, after), None);
+        // A read that started before the register read but ended after it.
+        kept.seen_quiet("i", 0, "u", 1, (now, after));
+        assert_eq!(kept.quiet_before("i", 0, "u", 1, after), None);
+    }
+
+    #[test]
+    fn an_entry_past_the_byte_bound_is_not_kept() {
+        let now = Instant::now();
+        let mut kept = Kept::<()>::default();
+        kept.keep_shard("i", 0, shard(1, now));
+        kept.keep_shard("i", 1, shard(KEPT_BYTES + 1, now));
+        assert!(kept.shard("i", 1).is_none());
+        assert!(kept.shard("i", 0).is_some());
+        kept.keep_index("k", &vec![0; KEPT_BYTES + 1], &meta(), now);
+        assert!(kept.index("k", Duration::from_secs(1), now).is_none());
+        assert_eq!(kept.bytes, 1);
     }
 }

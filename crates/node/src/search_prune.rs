@@ -121,7 +121,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
         let keep = self.prune_keep();
         let now = Instant::now();
-        self.read_cold_descriptors(members, reads, keep, now);
+        let judged_only = self.read_cold_descriptors(members, reads, keep, now);
         let analyzer = Analyzer::standard(None);
         let rules_out = |meta: &IndexMeta, digest: &PruningDigest| {
             oss_reader::prune_judge::excludes(
@@ -160,6 +160,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 _ => unread.push(judged),
             }
         }
+        // A kept quiet sight verifies a register only when it came first:
+        // one another search took during the read proves nothing of it.
+        let registers_from = Instant::now();
         for (at, register) in self.read_registers(&unread) {
             let Some(&(index, shard)) = members.get(at) else {
                 continue;
@@ -176,10 +179,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 Some((term, digest, size, meta)) => {
                     let mut kept = self.kept();
                     // Read after a head seen quiet at its term: verified.
-                    let quiet = kept
-                        .shard(index, shard)
-                        .filter(|k| k.uuid == meta.uuid && k.term == term)
-                        .map(|k| k.quiet_at);
+                    let quiet = kept.quiet_before(index, shard, &meta.uuid, term, registers_from);
                     let fresh = KeptShard::new(
                         &meta.uuid,
                         term,
@@ -211,6 +211,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         {
             *first = false;
         }
+        self.refresh_opened(members, &skip, &judged_only, reads);
         skip
     }
 
@@ -228,6 +229,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if excluded.is_empty() {
             return;
         }
+        let started = Instant::now();
         let heads = fanout::run(READ_CONCURRENCY, &excluded, |e| {
             let Some((index, shard)) = members.get(e.at) else {
                 return Ok(None);
@@ -239,7 +241,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 None => Ok(None),
             }
         });
-        let now = Instant::now();
+        let done = Instant::now();
         for (e, head) in excluded.into_iter().zip(heads) {
             let Some(&(index, shard)) = members.get(e.at) else {
                 continue;
@@ -259,10 +261,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
             let mut kept = self.kept();
             match (quiet, e.keep) {
                 (true, Some(mut fresh)) => {
-                    fresh.quiet_at = now;
+                    fresh.quiet_at = started;
+                    fresh.quiet_done = done;
                     kept.keep_shard(index, shard, fresh);
                 }
-                (true, None) => kept.seen_quiet(index, shard, now),
+                (true, None) => kept.seen_quiet(index, shard, &meta.uuid, e.term, (started, done)),
                 (false, _) => kept.forget_shard(index, shard),
             }
             if let Some(slot) = skip.get_mut(e.at) {
@@ -295,13 +298,16 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// open here: one the plan read, else one kept younger than `keep`,
     /// else read now, every one at once. Each the plan read or read now is
     /// kept. One that fails is left unread, and its shards are searched.
-    fn read_cold_descriptors(
+    /// Answers the indexes whose descriptor came from what was kept.
+    fn read_cold_descriptors<'m>(
         &self,
-        members: &[(&str, u32)],
+        members: &[(&'m str, u32)],
         reads: &mut PlanReads,
         keep: Duration,
         now: Instant,
-    ) {
+    ) -> Vec<&'m str> {
+        // ALLOC: one name an index judged from what was kept, at most the search's index cap.
+        let mut from_kept: Vec<&str> = Vec::new();
         // ALLOC: one name an index to read, at most the search's index cap.
         let mut wanted: Vec<&str> = Vec::new();
         // ALLOC: one name an index the plan read, at most the search's index cap.
@@ -318,7 +324,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 continue;
             }
             match self.kept().index(index, keep, now) {
-                Some((bytes, meta)) => reads.keep_descriptor(index, bytes, meta),
+                Some((bytes, meta)) => {
+                    reads.keep_descriptor(index, bytes, meta);
+                    from_kept.push(index);
+                }
                 None => wanted.push(index),
             }
         }
@@ -335,6 +344,50 @@ impl<S: BlobStore + 'static> SearchService<S> {
         for index in planned {
             if let (Some(bytes), Some(meta)) = (reads.descriptor(index), reads.meta(index)) {
                 kept.keep_index(index, bytes, meta, now);
+            }
+        }
+        from_kept
+    }
+
+    /// Reads again the descriptor of each of `indexes`, judged from what was
+    /// kept, that has a shard of `members` not skipped: a kept descriptor
+    /// judges, never opens. Same bytes keep the registers read under it;
+    /// other bytes replace it and drop them, so the open reads its register
+    /// under the new one; a failed read leaves the open to read both.
+    fn refresh_opened(
+        &self,
+        members: &[(&str, u32)],
+        skip: &[bool],
+        indexes: &[&str],
+        reads: &mut PlanReads,
+    ) {
+        // ALLOC: one name an index, at most the search's index cap.
+        let opened: Vec<&str> = indexes
+            .iter()
+            .copied()
+            .filter(|index| {
+                members.iter().zip(skip).any(|((name, shard), skipped)| {
+                    name == index && !skipped && self.lock().peek(&set_key(name, *shard)).is_none()
+                })
+            })
+            .collect();
+        let read = fanout::run(READ_CONCURRENCY, &opened, |index| {
+            oss_reader::read_descriptor(&self.store, &self.base, index)
+        });
+        let now = Instant::now();
+        for (index, outcome) in opened.iter().zip(read) {
+            let same = match (&outcome, reads.descriptor(index)) {
+                (Ok(Some((bytes, _))), Some(kept)) => bytes.as_slice() == kept,
+                _ => false,
+            };
+            if same {
+                continue;
+            }
+            reads.forget_descriptor(index);
+            if let Ok(Some((bytes, meta))) = outcome {
+                let meta = Arc::new(meta);
+                self.kept().keep_index(index, &bytes, &meta, now);
+                reads.keep_descriptor(index, bytes, meta);
             }
         }
     }
