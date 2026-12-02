@@ -52,9 +52,11 @@ pub struct Table<const N: usize> {
     /// Other names a column answers to: (alias, header).
     aliases: &'static [(&'static str, &'static str)],
     rows: Vec<[String; N]>,
-    /// The columns drawn, each with the name it is headed by; every column
-    /// under its own name when nothing was selected.
+    /// The columns drawn, each with the name it is headed by; the default
+    /// columns under their own names when nothing was selected.
     shown: Option<Vec<(usize, &'static str)>>,
+    /// The columns drawn when `h` selects none; every column when empty.
+    defaults: &'static [&'static str],
 }
 
 impl<const N: usize> Table<N> {
@@ -67,6 +69,38 @@ impl<const N: usize> Table<N> {
             // ALLOC: empty until rows are added.
             rows: Vec::new(),
             shown: None,
+            defaults: &[],
+        }
+    }
+
+    /// The table drawing only `defaults` unless `h` selects others: a
+    /// column that costs a read to fill is drawn only when asked for.
+    #[must_use]
+    pub fn with_defaults(mut self, defaults: &'static [&'static str]) -> Self {
+        self.defaults = defaults;
+        self
+    }
+
+    /// Whether column `header` is drawn.
+    #[must_use]
+    pub fn draws(&self, header: &str) -> bool {
+        self.columns()
+            .iter()
+            .any(|(i, _)| self.headers.get(*i).is_some_and(|h| *h == header))
+    }
+
+    /// Sets column `header` of each row to what `cell` makes of the row,
+    /// `null` when it makes nothing.
+    pub fn fill(&mut self, header: &str, mut cell: impl FnMut(&[String; N]) -> Option<String>) {
+        let Some(i) = self.headers.iter().position(|h| *h == header) else {
+            return;
+        };
+        for row in &mut self.rows {
+            // ALLOC: one cell a row, replacing the one there.
+            let value = cell(row).unwrap_or_else(|| "null".to_owned());
+            if let Some(slot) = row.get_mut(i) {
+                *slot = value;
+            }
         }
     }
 
@@ -159,7 +193,14 @@ impl<const N: usize> Table<N> {
         match &self.shown {
             Some(shown) => shown.clone(),
             // ALLOC: one entry a column, N.
-            None => self.headers.iter().copied().enumerate().collect(),
+            None => self
+                .headers
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|(_, h)| self.defaults.is_empty() || self.defaults.contains(h))
+                // ALLOC: one entry a column, at most N.
+                .collect(),
         }
     }
 

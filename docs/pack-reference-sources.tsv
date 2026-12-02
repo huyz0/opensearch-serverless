@@ -15,6 +15,7 @@ crates/format/src/manifest.rs	format
 crates/format/src/snapshot_restore.rs	format	
 crates/janitor/src/gc/mod.rs	source	
 crates/janitor/src/gc/point_in_time.rs	source	
+crates/meta/src/commit_bytes.rs	source	reads a shard's live manifest for its file lengths; persists and copies nothing
 crates/meta/src/pit/capture.rs	source	
 crates/meta/src/snapshot_capture.rs	source	
 crates/meta/src/snapshot_restore.rs	source	
