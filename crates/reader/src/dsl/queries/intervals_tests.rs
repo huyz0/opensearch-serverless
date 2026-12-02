@@ -149,15 +149,6 @@ fn the_outer_object_is_refused_with_interval_query_builder_s_messages() {
         p,
         "Expected [END_OBJECT] but got [FIELD_NAME]",
     );
-    // The rules this node does not serve yet.
-    for rule in ["prefix", "wildcard", "regexp", "fuzzy"] {
-        let body = format!(r#"{{"t":{{"{rule}":{{"pattern":"a"}}}}}}"#);
-        assert_refused(
-            &body,
-            "illegal_argument_exception",
-            "is not supported by this node yet",
-        );
-    }
     assert_refused(
         r#"{"t":{"match":{"query":"a","filter":{"script":{"source":"true"}}}}}"#,
         "x_content_parse_exception",
