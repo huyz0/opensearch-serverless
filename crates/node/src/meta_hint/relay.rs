@@ -61,7 +61,7 @@ struct Ring {
     held: HashSet<u64>,
 }
 
-/// The hints this node has handled, the last [`SEEN`] of them: a hint that
+/// The hints this node has handled, the last 4,096 of them: a hint that
 /// comes back by another route is dropped, which ends every loop.
 #[derive(Default)]
 pub struct Seen(Mutex<Ring>);
