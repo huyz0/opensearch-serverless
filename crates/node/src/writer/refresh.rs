@@ -68,10 +68,21 @@ impl WriterRole {
                 Err(refused) => return Err(refused.reason),
             },
         };
-        lock(&slot).refresh()?;
+        let (committed, max_seq_no) = {
+            let mut held = lock(&slot);
+            (held.refresh()?, held.max_seq_no())
+        };
         let Some(publishing) = &self.publishing else {
             return Ok(());
         };
+        // ALLOC: one key a refresh.
+        let key = (index.uuid.clone(), shard);
+        if !committed && max_seq_no >= 0 && !publishing.unpublished(&key, max_seq_no) {
+            // No new commit, and a published one holds every write: nothing
+            // to upload, and readers already see them. A commit of a merge
+            // alone is still published.
+            return Ok(());
+        }
         let visibility = self.refresh_visibility();
         if visibility.waits() {
             // Outside the shard lock: the wait is for readers, and writes
@@ -84,8 +95,6 @@ impl WriterRole {
                 return Ok(());
             }
         }
-        // ALLOC: one key a refresh.
-        let key = (index.uuid.clone(), shard);
         let done = self.publish_shard(publishing, &key, &index.name, &slot, false)?;
         if let Some((done, max_seq_no)) = done {
             self.staged(&index.uuid, shard, &done.manifest);

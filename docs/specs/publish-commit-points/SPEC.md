@@ -16,7 +16,7 @@ A refresh that wrote a new `segments_N` and no new segment file (a shard refresh
 
 ## Test plan
 
-`crates/writer/tests/it/publish.rs`: `a_commit_with_no_fresh_segment_still_publishes_its_commit_point` (red before the change: the manifest lacks `segments_N`).
+`crates/writer/tests/it/publish.rs`: `a_commit_with_no_fresh_segment_still_publishes_its_commit_point` (red before the change: the manifest lacks `segments_N`). Since a refresh with nothing new writes no commit point ([idle-budgets](../idle-budgets/SPEC.md) AC-4), the test's commit with no fresh segment is a shard's first, which writes only commit data.
 
 ## S3 request budget
 

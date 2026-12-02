@@ -261,8 +261,13 @@ impl ShardSlot {
             .with_dependent_mut(|_, shard| shard.replay(record).map_err(|e| format!("{e:?}")))
     }
 
-    /// Refreshes the engine so its writes are visible to its own reads.
-    pub(super) fn refresh(&mut self) -> Result<(), String> {
-        self.cell.with_dependent_mut(|_, shard| shard.refresh())
+    /// Refreshes the engine so its writes are visible to its own reads;
+    /// whether it wrote a commit (new writes, or a merge).
+    pub(super) fn refresh(&mut self) -> Result<bool, String> {
+        self.cell.with_dependent_mut(|_, shard| {
+            let before = shard.commit_generation();
+            shard.refresh()?;
+            Ok(shard.commit_generation() != before)
+        })
     }
 }

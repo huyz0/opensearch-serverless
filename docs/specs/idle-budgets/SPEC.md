@@ -13,6 +13,7 @@ Two request-budget rows become `enforced`: `held_idle.index_requests_target` (he
 - AC-1: an hour of passes over four held, published, swept shards makes no request.
 - AC-2: the same hour over the same shards asleep makes no request.
 - AC-3: the shards are still held (AC-1) or asleep (AC-2) after the hour, so the zero is not an empty role.
+- AC-4: a refresh of a held shard whose writes a published commit already holds makes no request: the shard writes no new `segments_N` when nothing is buffered and its commit data is unchanged, and the role publishes nothing when the refresh wrote no commit and the lazy policy has every sequence number published. A write since then is published by the next refresh as before, and so is a commit the refresh wrote for a merge alone (one an earlier refresh's gate refused). (Found by the stock-compat sweep: each such `_refresh` cost a `segments_N` blob, a manifest PUT and a register swap, 32 requests for twelve refreshes of four shards on the emulator.)
 
 ## Test plan
 
