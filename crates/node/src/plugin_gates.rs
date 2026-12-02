@@ -88,6 +88,28 @@ impl PluginGates {
         }
     }
 
+    /// Sets each flag from a node's start configuration, before the register
+    /// is first read.
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    pub(crate) fn start_from(&self, config: &crate::boot::NodeConfig) {
+        let plugins = &config.plugins;
+        for (flag, on) in [
+            (&self.knn, config.knn),
+            (&self.nested, config.nested),
+            (&self.ltr, config.ltr),
+            (&self.sql, config.sql),
+            (&self.ppl, config.ppl),
+            (&self.ism, plugins.ism),
+            (&self.ad, plugins.ad),
+            (&self.ml, plugins.ml),
+            (&self.async_search, plugins.async_search),
+            (&self.observability, plugins.observability),
+            (&self.reports, plugins.reports),
+        ] {
+            Self::set(flag, on);
+        }
+    }
+
     /// Whether `flag` is on now.
     #[must_use]
     pub fn on(flag: &AtomicBool) -> bool {
