@@ -639,3 +639,7 @@ src/lease_announce/leave.rs	new		a peer answers that a node is leaving; the Java
 src/boot/push_wiring.rs	new		starts the commit push at boot; the Java has no such action
 src/writer/split/mod.rs	new		the split fences a writer keeps: which units of a layout open, and the drop of a pending split by the parent's next writer; the Java shell's ShardSplitService fences
 src/writer/split/layout_cas.rs	new		swaps an index's unit layout by descriptor compare-and-swap, moving number_of_shards with it; the Java shell's descriptor layout update
+src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
+src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
+src/boot/persisted.rs	new		the knobs moved from the environment to the cluster register, read once at start; the Java reads its node settings from opensearch.yml and the register through ClusterSettings
+src/boot/persisted_tests.rs	new		tests of the moved knobs over a file store register

@@ -1,0 +1,151 @@
+//! The knobs that moved from the environment to the cluster register.
+//!
+//! A moved knob is read from the register once at start, or takes its
+//! registered default; the environment variable it used to be is ignored and
+//! named in a warning. The order is the register, then the default, with no
+//! environment layer between them, so the register is the one place an
+//! operator sets it. Everything else is still read from the environment, as
+//! `opensearch.yml` is in stock: where the store is, who the node is, how
+//! much memory it has.
+
+use std::sync::Arc;
+
+use oss_blob::BlobStore;
+use oss_format::MAX_CLUSTER_SETTINGS_BYTES;
+use oss_meta::ClusterConfig;
+use oss_types::settings::{Kind, Setting, Source};
+
+use super::config::NodeConfig;
+use super::support::store_of;
+
+/// Each moved environment variable and the setting that replaces it.
+#[must_use]
+pub fn moved() -> Vec<(&'static str, &'static Setting)> {
+    // ALLOC: one entry a moved knob, at start.
+    #[cfg_attr(not(feature = "coordinator"), allow(unused_mut))]
+    let mut all = vec![
+        ("OSS_AD", crate::ad_setting::AD_ENABLED.setting()),
+        ("OSS_ISM", crate::ism_setting::ISM_ENABLED.setting()),
+        ("OSS_ISM_HISTORY", crate::ism_setting::ISM_HISTORY.setting()),
+        ("OSS_ML", crate::ml_setting::ML_ENABLED.setting()),
+        ("OSS_SQL", crate::sql_setting::SQL_ENABLED.setting()),
+        ("OSS_PPL", crate::sql_setting::PPL_ENABLED.setting()),
+        ("OSS_LTR", crate::ltr_setting::LTR_ENABLED.setting()),
+        (
+            "OSS_ASYNC_SEARCH",
+            crate::async_search_setting::ASYNC_SEARCH_ENABLED.setting(),
+        ),
+        (
+            "OSS_NOTIFICATIONS",
+            crate::notifications_setting::NOTIFICATIONS_ENABLED.setting(),
+        ),
+        (
+            "OSS_OBSERVABILITY",
+            crate::observability_setting::OBSERVABILITY_ENABLED.setting(),
+        ),
+        (
+            "OSS_REPORTS",
+            crate::reports_setting::REPORTS_ENABLED.setting(),
+        ),
+        (
+            "OSS_PLUGINS_GRPC",
+            crate::plugins_grpc_setting::PLUGINS_GRPC_ENABLED.setting(),
+        ),
+        (
+            "OSS_PLUGINS_NATIVE",
+            crate::plugins_native_setting::NATIVE_ENABLED.setting(),
+        ),
+    ];
+    #[cfg(feature = "coordinator")]
+    all.extend([
+        ("OSS_KNN", crate::knn_setting::KNN_ENABLED.setting()),
+        (
+            "OSS_NESTED",
+            crate::nested_setting::NESTED_ENABLED.setting(),
+        ),
+    ]);
+    all
+}
+
+/// The environment, with each moved variable answered from `held` or, when
+/// `held` does not set it or sets a value its setting refuses, by its default.
+pub fn over<'a>(
+    env: impl Fn(&str) -> Option<String> + 'a,
+    held: &'a dyn Source,
+) -> impl Fn(&str) -> Option<String> + 'a {
+    let moved = moved();
+    move |name| match moved.iter().find(|(var, _)| *var == name) {
+        Some((_, setting)) => Some(
+            held.value(setting.key)
+                .filter(|v| setting.check(v).is_ok())
+                .map_or_else(|| default_text(setting.kind), str::to_owned),
+        ),
+        None => env(name),
+    }
+}
+
+/// A setting's default as the environment would spell it.
+fn default_text(kind: Kind) -> String {
+    // ALLOC: one short value a moved knob, at start.
+    match kind {
+        Kind::Bool { default } => default.to_string(),
+        Kind::Int { default, .. } => default.to_string(),
+        Kind::Long { default, .. } => default.to_string(),
+        Kind::Str { default } | Kind::Choice { default, .. } => default.to_owned(),
+    }
+}
+
+/// A warning for each moved variable `env` still sets, and for each moved
+/// key `held` sets to a value its setting refuses.
+#[must_use]
+pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<String> {
+    // ALLOC: one line a warning, at start.
+    let mut out = Vec::new();
+    for (var, setting) in moved() {
+        if env(var).is_some() {
+            out.push(format!(
+                "{var} is ignored: {} is a cluster setting now; set it with PUT /_cluster/settings",
+                setting.key
+            ));
+        }
+        if let Some(value) = held.value(setting.key)
+            && let Err(e) = setting.check(value)
+        {
+            out.push(format!(
+                "the cluster setting [{}] is ignored and its default used: {}",
+                setting.key, e.message
+            ));
+        }
+    }
+    out
+}
+
+/// The node's configuration: the environment for what stays there, and one
+/// read of the cluster register for what moved. The warnings name what was
+/// ignored.
+///
+/// # Errors
+///
+/// The environment's own refusal, or a store or register that cannot be
+/// read: a node does not start on defaults the cluster may have turned off.
+pub fn node_config(
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<(NodeConfig, Vec<String>), String> {
+    let none = oss_format::ClusterSettings::default();
+    let bootstrap = NodeConfig::from_lookup(over(&env, &none))?;
+    let store: Arc<dyn BlobStore> = store_of(&bootstrap.store).map_err(|e| e.to_string())?;
+    let register = ClusterConfig::new(store, &bootstrap.base).map_err(|e| e.to_string())?;
+    // ALLOC: one buffer at start; written, a control character takes six bytes.
+    let mut buf = vec![0u8; 6 * MAX_CLUSTER_SETTINGS_BYTES];
+    let held = register
+        .read(&mut buf)
+        .map_err(|e| format!("cluster settings: {e}"))?
+        .settings;
+    let warned = warnings(&env, &held);
+    let config = NodeConfig::from_lookup(over(&env, &held))?;
+    Ok((config, warned))
+}
+
+#[cfg(test)]
+#[path = "persisted_tests.rs"]
+mod tests;

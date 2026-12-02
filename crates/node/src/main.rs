@@ -3,8 +3,13 @@
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 fn main() -> std::process::ExitCode {
-    let config = match oss_node::boot::NodeConfig::from_lookup(|key| std::env::var(key).ok()) {
-        Ok(config) => config,
+    let config = match oss_node::boot::persisted::node_config(|key| std::env::var(key).ok()) {
+        Ok((config, warnings)) => {
+            for warning in warnings {
+                eprintln!("opensearch-serverless node: {warning}");
+            }
+            config
+        }
         Err(why) => {
             eprintln!("opensearch-serverless node: {why}");
             return std::process::ExitCode::from(2);
