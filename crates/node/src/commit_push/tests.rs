@@ -188,3 +188,39 @@ fn without_the_send_every_commit_still_goes_to_the_readers_of_another_build() {
         ["other-build", "this-build"]
     );
 }
+
+/// Loses the first send, takes the rest; tells of each send.
+struct LosesFirst {
+    sends: SyncSender<bool>,
+    count: AtomicUsize,
+}
+
+impl PushLink for LosesFirst {
+    fn send(&self, _: &str, _: &PushRequest) -> Result<bool, LinkError> {
+        let first = self.count.fetch_add(1, Ordering::SeqCst) == 0;
+        let _ = self.sends.send(!first);
+        if first { Err(LinkError) } else { Ok(true) }
+    }
+}
+
+#[test]
+fn the_worker_sends_a_lost_push_again_with_no_new_commit() {
+    let locals = Arc::new(Locals(Mutex::new(Vec::new())));
+    let (sends, seen) = sync_channel(16);
+    let link = LosesFirst {
+        sends,
+        count: AtomicUsize::new(0),
+    };
+    let push = CommitPush::start(
+        PushSender::new(One, link, true),
+        Arc::clone(&locals) as Arc<dyn LocalTake>,
+        true,
+    )
+    .expect("starts");
+    push.published("logs", "u1", 0, b"c", false);
+    let wait = std::time::Duration::from_secs(10);
+    assert_eq!(seen.recv_timeout(wait), Ok(false), "the first is lost");
+    assert_eq!(seen.recv_timeout(wait), Ok(true), "and sent again");
+    push.stop();
+    assert!(seen.try_recv().is_err(), "once answered, not again");
+}

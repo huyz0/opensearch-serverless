@@ -106,6 +106,12 @@ impl<L: Leases> PushTargets for PlacementTargets<L> {
             .map(str::to_owned)
             .collect()
     }
+
+    fn is_member(&self, reader: &str) -> bool {
+        self.staying()
+            .iter()
+            .any(|l| l.node_id == reader && !l.revoked)
+    }
 }
 
 /// Sends pushes over the transport client, signed.

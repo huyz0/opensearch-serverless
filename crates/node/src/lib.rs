@@ -223,6 +223,8 @@ pub mod push;
 #[cfg(feature = "writer")]
 pub mod push_link;
 #[cfg(feature = "writer")]
+pub(crate) mod push_retry;
+#[cfg(feature = "writer")]
 pub mod push_sender;
 #[cfg(feature = "writer")]
 pub mod read_forward;
