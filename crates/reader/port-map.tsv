@@ -419,3 +419,4 @@ src/dsl/queries/wrapper_tests.rs	new		tests of the wrapper query, its refusals, 
 src/dsl/queries/terms_set.rs	port	server/src/main/java/org/opensearch/index/query/TermsSetQueryBuilder.java@3.10.0	fromXContent, the setters' checks and doToQuery over the engine's CoveringQuery, FirstValueSource and PainlessMinimum
 src/dsl/queries/terms_set_tests.rs	new		tests of terms_set parsing, building and searching against a brute-force count
 src/dsl/tokens_tests.rs	new		tests of the token recorder and its pull parser
+src/dsl/source_now.rs	port	server/src/main/java/org/opensearch/search/builder/SearchSourceBuilder.java@3.10.0	the instant now means in a search's date math, resolved into the aggregations' range bounds once for every shard
