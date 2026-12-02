@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use oss_cluster::lease::{LeaseClock, Membership};
 
+use super::super::config::plugins::JobPlacement;
 use super::super::renew::Renewal;
 use crate::assemble::Assembled;
 use crate::job_loop::Pool;
@@ -21,26 +22,32 @@ const EVERY: Duration = Duration::from_secs(5);
 #[cfg(feature = "coordinator")]
 pub(super) fn run_plugin_jobs(
     (assembled, node): (&Assembled, &str),
+    placement: (JobPlacement, u64),
     (membership, clock): (&Arc<Membership>, &Arc<dyn LeaseClock>),
     pool: Option<&Arc<Pool>>,
 ) -> Vec<Renewal> {
     let Some(pool) = pool else {
         return Vec::new();
     };
+    let by_shard = placement.0.by_shard();
+    let claimers = usize::try_from(placement.1).unwrap_or(2);
     let mut out = Vec::new();
     for (plugin, schedule) in assembled.schedules.kinds() {
         let Some(store) = assembled.schedules.store(plugin.id(), schedule.kind()) else {
             continue;
         };
         let name = format!("plugin-jobs-{}-{}", plugin.id(), schedule.kind());
-        let kind = Arc::new(crate::plugins::PluginJobKind::new(
-            plugin,
-            schedule.kind(),
-            store,
-            (schedule.min_interval_s(), schedule.discovery()),
-            node,
-            crate::clock::now_millis,
-        ));
+        let kind = Arc::new(
+            crate::plugins::PluginJobKind::new(
+                plugin,
+                schedule.kind(),
+                store,
+                (schedule.min_interval_s(), schedule.discovery()),
+                node,
+                crate::clock::now_millis,
+            )
+            .with_policy(by_shard, claimers),
+        );
         let driver = crate::job_loop::Driver::new(kind, Arc::clone(pool))
             .with_optional_tasks(super::run_tasks(assembled));
         let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
@@ -64,6 +71,7 @@ pub(super) fn run_plugin_jobs(
 #[cfg(not(feature = "coordinator"))]
 pub(super) fn run_plugin_jobs(
     _: (&Assembled, &str),
+    _: (JobPlacement, u64),
     _: (&Arc<Membership>, &Arc<dyn LeaseClock>),
     _: Option<&Arc<Pool>>,
 ) -> Vec<Renewal> {

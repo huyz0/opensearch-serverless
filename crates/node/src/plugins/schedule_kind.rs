@@ -32,17 +32,18 @@ pub struct Due {
     interval_ms: u64,
 }
 
-/// The nodes that try a registry shard in `shard` placement: this many.
-const CLAIMERS: usize = 2;
-
 /// One plugin's one kind.
 pub struct PluginJobKind {
     plugin: Arc<Plugin>,
     kind: String,
     store: Arc<PluginJobStore>,
     every_ms: i64,
-    /// Whether the kind declared `shard` discovery, and this node's id.
+    /// This node's id and the kind's namespace, for `shard` placement.
     placement: Option<(String, String)>,
+    /// Whether this node lists only the shards it claims.
+    by_shard: bool,
+    /// The nodes that list each registry shard in `shard` placement.
+    claimers: usize,
     last: AtomicI64,
     /// The last slot this node listed for each job it has seen.
     marks: Mutex<HashMap<(String, String), u64>>,
@@ -62,8 +63,7 @@ impl PluginJobKind {
         now: fn() -> u64,
     ) -> Self {
         // ALLOC: a copy of the node id and the namespace, once a kind.
-        let placement = (discovery == Discovery::Shard)
-            .then(|| (node.to_owned(), format!("p-{}-{kind}", plugin.id())));
+        let placement = Some((node.to_owned(), format!("p-{}-{kind}", plugin.id())));
         Self {
             plugin,
             // ALLOC: one copy of the kind's name, once a kind.
@@ -73,10 +73,23 @@ impl PluginJobKind {
                 .saturating_mul(500)
                 .max(MIN_EVERY_MS),
             placement,
+            by_shard: discovery == Discovery::Shard,
+            claimers: 2,
             last: AtomicI64::new(0),
             marks: Mutex::new(HashMap::new()),
             now,
         }
+    }
+
+    /// Applies the cluster's placement and claimer count over what the kind
+    /// declared: `manifest` keeps the declared discovery.
+    #[must_use]
+    pub fn with_policy(mut self, placement: Option<bool>, claimers: usize) -> Self {
+        if let Some(by_shard) = placement {
+            self.by_shard = by_shard;
+        }
+        self.claimers = claimers.clamp(1, 4);
+        self
     }
 
     fn marks(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), u64>> {
@@ -96,8 +109,9 @@ impl PluginJobKind {
             // In `shard` placement a node reads the shards it is one of the
             // claimers of; with no live list it reads them all.
             if let Some((node, namespace)) = &self.placement
+                && self.by_shard
                 && !live.is_empty()
-                && !shard_nodes(namespace, shard, live, CLAIMERS).contains(&node.as_str())
+                && !shard_nodes(namespace, shard, live, self.claimers).contains(&node.as_str())
             {
                 continue;
             }

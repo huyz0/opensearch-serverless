@@ -180,3 +180,50 @@ fn counters_add_one_read_and_one_write_to_a_change_and_none_when_off() {
         );
     }
 }
+
+/// docs/specs/job-framework slice 2a: a reader racing a writer's `touch`
+/// never sees the shard move without the counter having moved at least as
+/// often. Every generation the reader observes is one swap, and every swap is
+/// preceded by a bump, so the counter read after the shard is at least the
+/// starting counter plus the distinct moves seen.
+#[test]
+fn a_reader_racing_touches_never_sees_the_shard_ahead_of_its_counter() {
+    const TOUCHES: u32 = 40;
+    for b in all() {
+        let writer = revs_registry(&b);
+        writer.register("acme").unwrap();
+        let shard = registry_shard_of("acme");
+        let start = rev_of(&writer, "acme").expect("counted");
+        let (_, mut seen) = writer.tenants_at(shard).unwrap();
+        let reader = revs_registry(&b);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for _ in 0..TOUCHES {
+                    writer.touch("acme").unwrap();
+                }
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            let mut moves = 0u32;
+            loop {
+                let finished = done.load(std::sync::atomic::Ordering::SeqCst);
+                let (_, generation) = reader.tenants_at(shard).unwrap();
+                if generation != seen {
+                    seen = generation;
+                    moves += 1;
+                    let rev = rev_of(&reader, "acme").expect("counted");
+                    assert!(
+                        rev >= start + moves,
+                        "{:?}: {moves} moves but counter {rev} from {start}",
+                        b.kind
+                    );
+                }
+                if finished {
+                    break;
+                }
+            }
+            assert!(moves > 0, "{:?}: the reader saw no move", b.kind);
+        });
+        assert_eq!(rev_of(&reader, "acme"), Some(start + TOUCHES));
+    }
+}
