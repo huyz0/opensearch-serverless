@@ -18,6 +18,10 @@ The goal is real compatibility with OpenSearch, scoped to the serverless capabil
 
 Invariant I-13 in [invariants.md](invariants.md) holds the suite to this: `crates/compat/tests/node_search.rs` replays every `_search` step of `fixtures/compat/search/` against a reader node over the shell's blobs of the same indices ([fixtures/compat-blobs/](../fixtures/compat-blobs/README.md)).
 
+## `GET /` and `error_trace`
+
+`GET /` answers stock's info body (`name`, `cluster_name`, `cluster_uuid` `_na_`, `version` with `number` 3.10.0 and `distribution` `opensearch`, `tagline`) and `HEAD /` 200, from values fixed at start; `error_trace` is taken on every route and adds nothing, there being no Java stack trace to add ([stock-discovery](specs/stock-discovery/SPEC.md)). **Differs:** `build_hash` is the build version `oss-rust/<version>` and `build_date` the epoch.
+
 ## `_count` on a reader node
 
 `GET|POST /{index}/_count` with a body of `query` alone, or none, answers `count` (the exact total of that query's search) and the search's `_shards`, over one shard or several ([count-api](specs/count-api/SPEC.md)). The URL parameter `min_score` counts only matches scoring at least it (`-1` is none), and `q` with `df`, `default_operator`, `analyzer`, `analyze_wildcard` and `lenient` counts a Lucene query string when the body gives no query ([uri-query](specs/uri-query/SPEC.md)). The wildcard options `allow_no_indices`, `ignore_throttled` and `expand_wildcards=open` are accepted and change nothing, here and on `_search` ([count-pit-url-params](specs/count-pit-url-params/SPEC.md)). **Refused:** `/_count` without an index, every URL parameter but `min_score`, the `q` family, `routing`, `preference`, `ignore_unavailable` and those (`terminate_after` and the rest), and any body key other than `query`, as 400 `illegal_argument_exception` where OpenSearch answers a `parsing_exception` for an unknown key.

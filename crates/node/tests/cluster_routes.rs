@@ -385,3 +385,44 @@ fn a_settings_body_with_no_declared_length_is_bounded_as_it_is_read() {
         413
     );
 }
+
+#[test]
+fn the_root_answers_the_stock_info_body_and_head_with_no_store_request() {
+    let r = rig();
+    let (reply, requests) = cluster_support::sent(&r, || get(&r, "/"));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert!(requests.is_empty(), "{requests:?}");
+    let v: serde_json::Value = serde_json::from_str(&reply.text()).expect("JSON");
+    assert_eq!(v["name"], "n1");
+    assert_eq!(v["cluster_name"], "test-cluster");
+    assert_eq!(v["version"]["number"], "3.10.0");
+    assert_eq!(v["version"]["distribution"], "opensearch");
+    for key in ["cluster_uuid", "tagline"] {
+        assert!(v[key].is_string(), "{key}: {v}");
+    }
+    for key in [
+        "build_type",
+        "build_hash",
+        "build_date",
+        "lucene_version",
+        "minimum_wire_compatibility_version",
+        "minimum_index_compatibility_version",
+    ] {
+        assert!(v["version"][key].is_string(), "{key}: {v}");
+    }
+    let (head, requests) = cluster_support::sent(&r, || call(&r, "HEAD", "/", None));
+    assert_eq!(head.status, 200);
+    assert!(head.text().is_empty(), "{}", head.text());
+    assert!(requests.is_empty(), "{requests:?}");
+}
+
+#[test]
+fn error_trace_is_taken_on_any_route_and_changes_nothing() {
+    let r = rig();
+    for target in ["/", "/_cluster/settings", "/_cluster/health"] {
+        let plain = get(&r, target);
+        let traced = get(&r, &format!("{target}?error_trace=true"));
+        assert_eq!(traced.status, plain.status, "{target}: {}", traced.text());
+        assert_eq!(traced.text(), plain.text(), "{target}");
+    }
+}

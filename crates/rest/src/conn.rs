@@ -40,8 +40,10 @@ pub(crate) use crate::shared::{ParkTicket, Replay, Shared};
 use crate::timed::Timed;
 
 /// Query parameters every route takes: they only change how a response is
-/// formatted. `pretty` indentation and `human` units are not applied yet.
-pub(crate) const GLOBAL_PARAMS: [&str; 2] = ["pretty", "human"];
+/// formatted. `pretty` indentation and `human` units are not applied yet, and
+/// `error_trace` adds nothing: stock adds a Java stack trace to an error, and
+/// there is none to add.
+pub(crate) const GLOBAL_PARAMS: [&str; 3] = ["pretty", "human", "error_trace"];
 
 /// The most unread body bytes read and dropped after a handler to keep the
 /// connection open; past this it closes instead.

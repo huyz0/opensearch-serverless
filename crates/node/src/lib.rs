@@ -106,6 +106,8 @@ pub mod index_route;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_templates;
 #[cfg(feature = "writer")]
+pub mod info_route;
+#[cfg(feature = "writer")]
 pub mod ingest_run;
 pub mod ip2geo;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]

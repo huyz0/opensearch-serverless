@@ -432,3 +432,26 @@ pub fn routes(router: Router, service: Arc<HealthService>) -> Result<Router, Rou
     }
     Ok(router)
 }
+
+impl crate::assemble::Assembled {
+    /// Registers `GET /_cluster/health[/{index}]` and `GET /_cat/health` over
+    /// `source`, and `GET|HEAD /`, answering as node `node` of the cluster
+    /// named `cluster`. The assembly does not make a source: it needs the
+    /// node's membership, which the caller has once it has enrolled.
+    ///
+    /// # Errors
+    ///
+    /// [`AssembleError::Route`](crate::assemble::AssembleError::Route) when one of these routes is registered twice.
+    pub fn with_health(
+        mut self,
+        source: Arc<dyn HealthSource>,
+        (node, cluster): (&str, &str),
+    ) -> Result<Self, crate::assemble::AssembleError> {
+        let info = Arc::new(crate::info_route::InfoService::new(node, cluster));
+        let health = Arc::new(HealthService::new(source, cluster));
+        self.router = routes(self.router, health)
+            .and_then(|r| crate::info_route::routes(r, info))
+            .map_err(crate::assemble::AssembleError::Route)?;
+        Ok(self)
+    }
+}
