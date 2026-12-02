@@ -631,3 +631,4 @@ src/search_cold_cap.rs	port	serverless/shell/src/main/java/org/opensearch/server
 src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
 src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/departed.rs	new		the processes a node places no shard on: ones that said they are leaving and ones whose lease was revoked after a refused forward; the Java has no early placement exclusion
+src/lease_announce/leave.rs	new		a peer answers that a node is leaving; the Java has no such action
