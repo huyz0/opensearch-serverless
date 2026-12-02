@@ -34,7 +34,7 @@ impl Node {
     /// The refresh visibility the node is in, which follows the cluster
     /// register; `None` while the tail overlay is off.
     pub fn refresh_visibility(&self) -> Option<crate::writer::RefreshVisibility> {
-        self.following.as_ref().map(follow::Following::mode)
+        self.following.as_ref().and_then(follow::Following::mode)
     }
 
     /// Whether the node's searches prune cold shards, by the cluster

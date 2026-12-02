@@ -56,6 +56,7 @@ mod boot_log_window;
 mod boot_ml_containers;
 mod boot_ml_memory;
 mod boot_page_cache;
+mod boot_plugin_switches;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_ready_drain;
 mod boot_retire;

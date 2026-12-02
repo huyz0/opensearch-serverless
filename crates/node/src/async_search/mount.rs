@@ -11,17 +11,14 @@ use crate::clock::now_millis;
 use crate::jobs::{Jobs, Limits};
 use crate::sql_route::SqlBackend;
 
-/// Registers the routes over the node's own search when the setting is on;
-/// with it off those paths answer as an unknown route.
+/// Registers the routes over the node's own search, served while the setting
+/// is on; while it is off those paths answer as an unknown route.
 pub(crate) fn mount(
     router: Router,
     config: &Config,
     budget: &MemoryBudget,
     search: Arc<dyn SqlBackend>,
 ) -> Result<(Router, Option<Arc<Service>>), AssembleError> {
-    if !config.async_search {
-        return Ok((router, None));
-    }
     // Results are query output, and the plugin pool is empty on a node that
     // runs no extension, so they are reserved from the query pool.
     let limits = Limits {
@@ -35,6 +32,11 @@ pub(crate) fn mount(
         "opensearch",
         &config.node_id,
     ));
-    let router = super::routes(router, &service).map_err(AssembleError::Route)?;
+    let router = super::routes(
+        router.gated(Some(Arc::clone(&config.live.async_search))),
+        &service,
+    )
+    .map_err(AssembleError::Route)?
+    .gated(None);
     Ok((router, Some(service)))
 }

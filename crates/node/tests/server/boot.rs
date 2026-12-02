@@ -486,7 +486,7 @@ fn a_booted_node_follows_the_cluster_registers_refresh_visibility() {
     wait_for("removing it returns to the node's", || {
         node.refresh_visibility() == Some(Owner)
     });
-    // Off, there is nothing to follow and nothing is read.
+    // Off, the overlay has no mode to follow.
     let dir = TempDir::new("boot-follow-off");
     let node = start(&config_tail(
         dir.path(),

@@ -1,0 +1,13 @@
+# Live plugin switches: verified
+
+Run on 2026-12-02 in a Linux sandbox:
+- `cargo test -p oss-rest --lib router` (10 passed); AC-1's test was first seen to fail with every route live.
+- `cargo test -p oss-node --all-features --test server -- boot_plugin_switches` (2 passed); both were first seen to fail with the register never applied to the flags.
+- `cargo test -p oss-node --all-features --test server -- boot::a_booted_node_follows plugins_idle sql_ ppl_ reports_ async_search observability ml_ boot_plugin_switches` (166 passed).
+- `cargo test -p oss-node --all-features --lib plugin_gates` (2 passed).
+- `cargo clippy -p oss-node -p oss-rest --all-features --all-targets -- -D warnings`.
+
+- AC-1: `a_gated_route_is_absent_while_its_gate_is_off`
+- AC-2: `a_plugin_turned_off_in_the_register_stops_answering_and_comes_back_on`
+- AC-3: `a_peer_follows_the_switch_at_its_next_read`
+- AC-4: `the_register_turns_a_plugin_off_and_on_and_an_unset_key_is_its_default`, `a_value_the_setting_refuses_leaves_the_flag`

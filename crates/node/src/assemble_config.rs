@@ -36,10 +36,9 @@ pub struct Config {
     pub search_pipelines: bool,
     /// `serverless.ltr.enabled`: serve the learning to rank store and its routes.
     pub ltr: bool,
-    /// `serverless.sql.enabled`: serve the SQL endpoint.
-    pub sql: bool,
-    /// `serverless.ppl.enabled`: serve the PPL endpoint.
-    pub ppl: bool,
+    /// The plugin switches a running node follows (SQL, PPL, ML, async search,
+    /// observability, reports).
+    pub live: crate::plugin_gates::PluginGates,
     /// `serverless.sql.size_limit`: the most rows a statement returns.
     pub sql_size_limit: usize,
     /// `serverless.sql.max_request_bytes`: the largest request body.
@@ -48,18 +47,10 @@ pub struct Config {
     pub sql_max_buckets: usize,
     /// `serverless.ism.enabled`: serve the index state management policy routes.
     pub ism: bool,
-    /// `serverless.async_search.enabled`: serve the asynchronous search routes.
-    pub async_search: bool,
-    /// `serverless.ml.enabled`: serve the ML Commons model group routes.
-    pub ml: bool,
     /// `serverless.notifications.enabled`: serve the notifications config routes.
     pub notifications: bool,
     /// `serverless.ad.enabled`: serve the anomaly detection detector routes.
     pub ad: bool,
-    /// `serverless.observability.enabled`: serve the observability object routes.
-    pub observability: bool,
-    /// `serverless.reports.enabled`: serve the report definition routes.
-    pub reports: bool,
     /// `OSS_PLUGINS`: the plugin policy text; empty names no plugin.
     pub plugin_policy: String,
     /// `serverless.plugins.grpc.enabled`: load the gRPC plugins the policy names.
@@ -216,18 +207,17 @@ impl Config {
             geo_max_buckets: 64,
             search_pipelines: false,
             ltr: false,
-            sql: false,
-            ppl: false,
+            live: {
+                let live = crate::plugin_gates::PluginGates::default();
+                crate::plugin_gates::PluginGates::set(&live.async_search, true);
+                live
+            },
             sql_size_limit: 200,
             sql_max_request_bytes: 1 << 20,
             sql_max_buckets: 10_000,
             ism: false,
-            async_search: true,
-            ml: false,
             notifications: true,
             ad: false,
-            observability: false,
-            reports: false,
             plugin_policy: String::new(),
             plugins_grpc: true,
             plugins_native: true,

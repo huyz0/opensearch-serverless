@@ -1,0 +1,107 @@
+//! The plugin switches a running node follows: each is a flag its routes
+//! read on every request, set from the cluster register at each read of it.
+//!
+//! Turning a plugin off answers its paths as a path nothing serves (SQL and
+//! PPL answer with the plugin's own "setting is false" error, as stock does);
+//! turning it on serves them again. A switch costs one atomic load a request.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use oss_types::settings::{BoolSetting, Source};
+
+/// The flags, shared by the routes and the thread that reads the register.
+#[derive(Clone, Debug, Default)]
+pub struct PluginGates {
+    /// `serverless.sql.enabled`.
+    pub sql: Arc<AtomicBool>,
+    /// `serverless.ppl.enabled`.
+    pub ppl: Arc<AtomicBool>,
+    /// `serverless.ml.enabled`.
+    pub ml: Arc<AtomicBool>,
+    /// `serverless.async_search.enabled`.
+    pub async_search: Arc<AtomicBool>,
+    /// `serverless.observability.enabled`.
+    pub observability: Arc<AtomicBool>,
+    /// `serverless.reports.enabled`.
+    pub reports: Arc<AtomicBool>,
+}
+
+impl PluginGates {
+    /// Each flag with the setting that sets it.
+    fn pairs(&self) -> [(&Arc<AtomicBool>, &'static BoolSetting); 6] {
+        [
+            (&self.sql, &crate::sql_setting::SQL_ENABLED),
+            (&self.ppl, &crate::sql_setting::PPL_ENABLED),
+            (&self.ml, &crate::ml_setting::ML_ENABLED),
+            (
+                &self.async_search,
+                &crate::async_search_setting::ASYNC_SEARCH_ENABLED,
+            ),
+            (
+                &self.observability,
+                &crate::observability_setting::OBSERVABILITY_ENABLED,
+            ),
+            (&self.reports, &crate::reports_setting::REPORTS_ENABLED),
+        ]
+    }
+
+    /// Sets each flag from `held`: its value there, or its default when
+    /// `held` does not set it. A value the setting refuses leaves the flag as
+    /// it is, as the update that wrote it would have been refused here.
+    pub fn apply(&self, held: &dyn Source) {
+        for (flag, setting) in self.pairs() {
+            if let Ok(on) = setting.get(held) {
+                flag.store(on, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Whether `flag` is on now.
+    #[must_use]
+    pub fn on(flag: &AtomicBool) -> bool {
+        flag.load(Ordering::Relaxed)
+    }
+
+    /// Sets `flag`, as a node's configuration does at start.
+    pub fn set(flag: &AtomicBool, on: bool) {
+        flag.store(on, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::PluginGates;
+    use oss_types::settings::Source;
+
+    struct Held(BTreeMap<&'static str, &'static str>);
+
+    impl Source for Held {
+        fn value(&self, key: &str) -> Option<&str> {
+            self.0.get(key).copied()
+        }
+    }
+
+    #[test]
+    fn the_register_turns_a_plugin_off_and_on_and_an_unset_key_is_its_default() {
+        let gates = PluginGates::default();
+        PluginGates::set(&gates.reports, true);
+        gates.apply(&Held([("serverless.reports.enabled", "false")].into()));
+        assert!(!PluginGates::on(&gates.reports));
+        assert!(PluginGates::on(&gates.sql), "unset: the default, true");
+        gates.apply(&Held(BTreeMap::new()));
+        assert!(PluginGates::on(&gates.reports));
+    }
+
+    #[test]
+    fn a_value_the_setting_refuses_leaves_the_flag() {
+        let gates = PluginGates::default();
+        gates.apply(&Held([("serverless.ml.enabled", "maybe")].into()));
+        assert!(!PluginGates::on(&gates.ml));
+        PluginGates::set(&gates.ml, true);
+        gates.apply(&Held([("serverless.ml.enabled", "maybe")].into()));
+        assert!(PluginGates::on(&gates.ml));
+    }
+}

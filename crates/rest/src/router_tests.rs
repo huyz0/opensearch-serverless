@@ -313,3 +313,36 @@ fn the_trie_resolves_like_the_full_scan() {
         }
     }
 }
+
+#[test]
+fn a_gated_route_is_absent_while_its_gate_is_off() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let gate = Arc::new(AtomicBool::new(false));
+    let r = Router::new()
+        .route(Method::Get, "/_plain", &[], ok)
+        .map(|r| r.gated(Some(Arc::clone(&gate))))
+        .and_then(|r| r.route(Method::Get, "/_plugins/_x", &[], ok))
+        .and_then(|r| r.prefix("/_plugins/_y", ok))
+        .map(|r| r.gated(None))
+        .and_then(|r| r.route(Method::Get, "/_after", &[], ok))
+        .expect("routes register");
+    let mut bound = Vec::new();
+    assert!(matches!(
+        r.resolve(Some(Method::Get), "/_plugins/_x", &mut bound),
+        Resolved::NotFound
+    ));
+    assert!(matches!(
+        r.resolve(Some(Method::Post), "/_plugins/_x", &mut bound),
+        Resolved::NotFound
+    ));
+    assert!(found(&r, Method::Get, "/_plugins/_y/z").is_none());
+    assert!(found(&r, Method::Get, "/_plain").is_some());
+    assert!(
+        found(&r, Method::Get, "/_after").is_some(),
+        "None ends the gate"
+    );
+    gate.store(true, Ordering::Relaxed);
+    assert!(found(&r, Method::Get, "/_plugins/_x").is_some());
+    assert!(found(&r, Method::Get, "/_plugins/_y/z").is_some());
+}
