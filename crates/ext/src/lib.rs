@@ -24,6 +24,7 @@ pub mod manifest;
 mod manifest_native;
 mod manifest_routes;
 mod manifest_wasm;
+pub mod membership;
 pub mod native;
 pub mod pin;
 pub mod rest;

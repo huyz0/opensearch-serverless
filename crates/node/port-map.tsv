@@ -590,3 +590,5 @@ src/boot/provider/tests.rs	new		the provider loop on a simulated clock
 src/membership_k8s/mod.rs	new		the Kubernetes membership provider: a thread that lists and watches endpoint slices
 src/membership_k8s/api.rs	new		the endpoint slice requests and what an answer says
 src/membership_k8s/tests.rs	new		the provider against a fake API server on a loopback socket
+src/plugins/membership.rs	new		a plugin that serves the membership point as the node provider
+src/plugins/membership/tests.rs	new		the plugin provider over a linked-in plugin and the real guard

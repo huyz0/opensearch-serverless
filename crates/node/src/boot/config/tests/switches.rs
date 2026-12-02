@@ -185,3 +185,18 @@ fn the_kubernetes_provider_needs_its_service_and_reads_its_settings() {
             .is_none()
     );
 }
+
+#[test]
+fn a_plugin_provider_is_named_plugin_colon_its_id() {
+    let c = NodeConfig::from_lookup(lookup(&with(&[(
+        "OSS_MEMBERSHIP_PROVIDER",
+        "plugin:kube-1",
+    )])))
+    .expect("valid");
+    assert_eq!(c.membership.provider, "plugin:kube-1");
+    for bad in ["plugin:", "plugin:K", "plugin:a b", "plugin:1x", "plugin:x"] {
+        let err = NodeConfig::from_lookup(lookup(&with(&[("OSS_MEMBERSHIP_PROVIDER", bad)])))
+            .expect_err(bad);
+        assert!(err.contains("OSS_MEMBERSHIP_PROVIDER"), "{err}");
+    }
+}

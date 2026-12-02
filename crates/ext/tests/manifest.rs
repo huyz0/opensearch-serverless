@@ -316,7 +316,7 @@ fn the_catalogue_names_each_point_tier_and_ceiling() {
         oss_ext::point("analyzer").unwrap().determinism,
         oss_ext::Determinism::Pure
     );
-    assert_eq!(oss_ext::POINTS.len(), 8);
+    assert_eq!(oss_ext::POINTS.len(), 9);
 }
 
 // docs/specs/plugin-system AC-1
@@ -413,7 +413,7 @@ fn counts_are_bounded_and_bytes_must_be_text() {
 #[test]
 fn every_point_has_its_exact_ceilings() {
     const MIB: u32 = 1024 * 1024;
-    let want: [(&str, u32, u32); 8] = [
+    let want: [(&str, u32, u32); 9] = [
         ("rest", MIB, 4 * MIB),
         ("lifecycle", 16 * 1024, 0),
         ("analyzer", MIB, 4 * MIB),
@@ -422,6 +422,7 @@ fn every_point_has_its_exact_ceilings() {
         ("pipeline_agg", 4 * MIB, 4 * MIB),
         ("script", MIB, MIB),
         ("agg", 4 * MIB, 4 * MIB),
+        ("membership", 4 * 1024, MIB),
     ];
     for (name, max_in, max_out) in want {
         let p = oss_ext::point(name).expect("point exists");

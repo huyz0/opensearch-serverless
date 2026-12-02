@@ -103,12 +103,47 @@ impl ProviderLoop {
 }
 
 /// The provider the settings name.
-fn build(config: &NodeConfig) -> Result<Arc<dyn MembershipProvider>, BootError> {
+fn build(
+    config: &NodeConfig,
+    events: &crate::lifecycle_bus::Bus,
+) -> Result<Option<Arc<dyn MembershipProvider>>, BootError> {
     let name = &config.membership.provider;
-    if name == super::config::membership::KUBERNETES {
-        return kubernetes(config);
+    if let Some(id) = name.strip_prefix(super::config::membership::PLUGIN) {
+        return Ok(plugin(id, config, events));
     }
-    by_name(name).ok_or_else(|| BootError::Cluster(format!("membership provider [{name}]")))
+    if name == super::config::membership::KUBERNETES {
+        return kubernetes(config).map(Some);
+    }
+    by_name(name)
+        .map(Some)
+        .ok_or_else(|| BootError::Cluster(format!("membership provider [{name}]")))
+}
+
+/// The plugin `id` as the provider, or none with the reason on stderr: a
+/// provider that cannot be had leaves the node on its own lease reads.
+fn plugin(
+    id: &str,
+    config: &NodeConfig,
+    events: &crate::lifecycle_bus::Bus,
+) -> Option<Arc<dyn MembershipProvider>> {
+    let made = events
+        .registry()
+        .ok_or_else(|| "the plugin system is not installed".to_owned())
+        .and_then(|registry| {
+            crate::plugins::PluginProvider::of(
+                &registry,
+                id,
+                config.membership.poll,
+                crate::clock::now_millis,
+            )
+        });
+    match made {
+        Ok(provider) => Some(Arc::new(provider)),
+        Err(why) => {
+            eprintln!("membership provider plugin:{id}: {why}; the node runs on its leases");
+            None
+        }
+    }
 }
 
 #[cfg(feature = "kubernetes")]
@@ -156,8 +191,11 @@ pub(super) fn start(
     membership: &Arc<Membership>,
     config: &NodeConfig,
     advertise: &str,
+    events: &crate::lifecycle_bus::Bus,
 ) -> Result<Option<Renewal>, BootError> {
-    let provider = build(config)?;
+    let Some(provider) = build(config, events)? else {
+        return Ok(None);
+    };
     let me = Candidate {
         node_id: Some(config.node_id.clone()),
         address: advertise.to_owned(),
