@@ -238,8 +238,12 @@ fn a_warming_node_has_no_search_role_in_its_lease_until_it_is_ready() {
     let a = boot(&root, "n1", tier_a.path(), true);
     wait_ready(&a);
     // Enough pages for several batches, so the copy, paced below, outlasts
-    // several lease refreshes.
-    let body = r#"{"settings":{"index":{"number_of_shards":8}}}"#;
+    // several lease refreshes. A batch is 64 pages of about 1 KiB here, and
+    // the node is let in as soon as 90% is copied: with 8 shards the hot set
+    // fitted in one batch and the node was ready about 100 ms after it
+    // started, too soon for a loaded machine to poll it. 32 shards make
+    // four batches, and three paced pauses of about a second each.
+    let body = r#"{"settings":{"index":{"number_of_shards":32}}}"#;
     assert_eq!(call(&a, "PUT", "/logs", Some(body)).status, 200);
     for chunk in (0..16_000).collect::<Vec<_>>().chunks(2000) {
         let mut bulk = String::new();
