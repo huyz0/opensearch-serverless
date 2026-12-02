@@ -59,6 +59,10 @@ impl Target for View {
     }
 }
 
+fn reads() -> Arc<ReadClock> {
+    Arc::new(ReadClock::default())
+}
+
 fn me() -> Candidate {
     Candidate {
         node_id: Some("a".to_owned()),
@@ -80,13 +84,20 @@ fn listing(ids: &[&str]) -> Candidates {
 }
 
 fn run(provider: Arc<Fake>, view: &Arc<View>) -> ProviderLoop {
-    ProviderLoop::new(provider, Arc::clone(view) as Arc<dyn Target>, me(), 512).expect("a loop")
+    ProviderLoop::new(
+        provider,
+        Arc::clone(view) as Arc<dyn Target>,
+        me(),
+        512,
+        reads(),
+    )
+    .expect("a loop")
 }
 
 #[test]
 fn a_provider_with_no_period_gets_no_loop() {
     let view: Arc<dyn Target> = Arc::new(View::default());
-    assert!(ProviderLoop::new(Arc::new(S3LeaseProvider), view, me(), 512).is_none());
+    assert!(ProviderLoop::new(Arc::new(S3LeaseProvider), view, me(), 512, reads()).is_none());
 }
 
 #[test]
@@ -207,6 +218,7 @@ mod hour {
             membership as Arc<dyn Target>,
             me(),
             16,
+            reads(),
         )
         .expect("a loop");
         let before = store.meter().total();
@@ -249,4 +261,43 @@ fn a_plugin_provider_with_no_plugin_system_is_none_and_not_an_error() {
     let config = NodeConfig::from_lookup(lookup).expect("valid");
     let bus = crate::lifecycle_bus::Bus::default();
     assert!(build(&config, &bus).expect("not an error").is_none());
+}
+
+#[test]
+fn a_read_an_announce_just_made_holds_the_provider_refresh() {
+    let provider = Fake::new(Duration::from_secs(2), vec![Ok(Some(listing(&["b"])))]);
+    let view = Arc::new(View::default());
+    let shared = reads();
+    let mut looping = ProviderLoop::new(
+        provider as Arc<dyn MembershipProvider>,
+        Arc::clone(&view) as Arc<dyn Target>,
+        me(),
+        512,
+        Arc::clone(&shared),
+    )
+    .expect("a loop");
+    looping.step(0);
+    shared.stamp();
+    looping.step(2_000);
+    assert!(view.asked.lock().expect("lock").is_empty());
+}
+
+#[test]
+fn a_refresh_the_provider_runs_stamps_the_shared_clock() {
+    let provider = Fake::new(Duration::from_secs(2), vec![Ok(Some(listing(&["b"])))]);
+    let view = Arc::new(View::default());
+    let shared = reads();
+    let mut looping = ProviderLoop::new(
+        provider as Arc<dyn MembershipProvider>,
+        Arc::clone(&view) as Arc<dyn Target>,
+        me(),
+        512,
+        Arc::clone(&shared),
+    )
+    .expect("a loop");
+    assert!(shared.since().is_none());
+    looping.step(0);
+    looping.step(2_000);
+    assert_eq!(view.asked.lock().expect("lock").len(), 1);
+    assert!(shared.since().is_some());
 }

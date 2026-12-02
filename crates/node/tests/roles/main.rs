@@ -21,6 +21,7 @@ mod writer_first;
 mod writer_heads;
 mod writer_janitor;
 mod writer_logged;
+mod writer_mixed_bulk;
 mod writer_newest;
 mod writer_open_crash;
 mod writer_open_logged;

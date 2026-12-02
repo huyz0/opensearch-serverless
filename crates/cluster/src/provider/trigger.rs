@@ -79,6 +79,11 @@ impl Trigger {
         }
     }
 
+    /// A refresh ran at `at` without this trigger: the gap counts from it.
+    pub fn note_run(&mut self, at: u64) {
+        self.last_run = Some(self.last_run.map_or(at, |last| last.max(at)));
+    }
+
     /// The node ids to read the leases of if a refresh is to run now, or
     /// `None` when none is wanted or the gap has not passed. An empty list
     /// is a refresh that names no one.
@@ -168,6 +173,17 @@ mod tests {
 
     fn never(_: &str) -> bool {
         false
+    }
+
+    #[test]
+    fn a_refresh_run_elsewhere_holds_the_gap_and_never_moves_it_back() {
+        let mut t = trigger();
+        t.changed(0, &listing(&["b"]));
+        t.note_run(5_000);
+        assert_eq!(t.due(5_500), None, "inside the gap");
+        t.note_run(1_000);
+        assert_eq!(t.due(5_900), None, "an older read changes nothing");
+        assert_eq!(t.due(6_000), Some(vec!["b".to_owned()]));
     }
 
     #[test]

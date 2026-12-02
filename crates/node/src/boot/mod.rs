@@ -173,7 +173,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
-    join::register(&mut registry, &membership).map_err(|e| BootError::Cluster(e.to_string()))?;
+    let read_clock = join::register(&mut registry, &membership)?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
     let shard_action = search_shard::register(&mut registry, config)?;
     let mut handlers = registry.into_handlers();
@@ -482,7 +482,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     Ok(Node {
         edge,
         transport: Some(transport_server),
-        provider_loop: provider::start(&membership, config, &advertise, &events)?,
+        provider_loop: provider::start(&membership, config, &advertise, &events, &read_clock)?,
         running: Some(running),
         renewal: Some(renewal),
         dead_logs: Some(dead_logs),

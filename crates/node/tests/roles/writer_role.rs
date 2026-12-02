@@ -53,20 +53,21 @@ impl ShardAdmission for Admission {
 }
 
 #[derive(Default)]
-struct Cluster {
-    forwarded: Mutex<Vec<(String, u32, usize)>>,
-    owner: Mutex<Option<String>>,
+pub(super) struct Cluster {
+    pub(super) forwarded: Mutex<Vec<(String, u32, usize)>>,
+    pub(super) owner: Mutex<Option<String>>,
+    pub(super) mixed: super::writer_mixed_bulk::Mixed,
 }
 
 impl Routes for Cluster {
     fn index(&self, name: &str) -> Option<IndexInfo> {
-        Some(info(name, 1))
+        Some(info(name, self.mixed.shard_count()))
     }
 
-    fn owner(&self, _: &IndexInfo, _: u32) -> Owner {
+    fn owner(&self, _: &IndexInfo, shard: u32) -> Owner {
         match self.owner.lock().expect("lock").clone() {
             Some(node) => Owner::Node(node),
-            None => Owner::Local,
+            None => self.mixed.owner(shard),
         }
     }
 
@@ -81,6 +82,7 @@ impl Routes for Cluster {
             .lock()
             .expect("lock")
             .push((node.to_owned(), shard, group.len()));
+        self.rendezvous(); // writer_mixed_bulk
         group
             .iter()
             .map(|_| ItemResult::Written {
@@ -96,7 +98,7 @@ impl Routes for Cluster {
     }
 }
 
-fn info(name: &str, shards: u32) -> IndexInfo {
+pub(super) fn info(name: &str, shards: u32) -> IndexInfo {
     IndexInfo {
         name: name.into(),
         uuid: format!("{name}-uuid"),
@@ -115,7 +117,7 @@ pub(super) struct Rig {
     log: NodeLogStore,
     lease: Arc<Lease>,
     admission: Arc<Admission>,
-    cluster: Arc<Cluster>,
+    pub(super) cluster: Arc<Cluster>,
     pub(super) role: WriterRole,
 }
 
@@ -378,7 +380,7 @@ fn a_write_waiting_on_a_shard_whose_stage_failed_is_refused_too() {
     assert!(!r.role.held("logs-uuid", 0));
 }
 
-fn limited(max: usize) -> (Rig, oss_writer::admission::WriteLimiter) {
+pub(super) fn limited(max: usize) -> (Rig, oss_writer::admission::WriteLimiter) {
     let r = rig();
     let limiter = oss_writer::admission::LimiterConfig {
         min_in_flight: 1,
