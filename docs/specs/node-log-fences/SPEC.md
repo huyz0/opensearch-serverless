@@ -21,6 +21,7 @@ Parity plan R5.3 (roadmap stage 3, [roadmap](../../roadmap.md)). Invariant I-7: 
 - AC-4: an epoch with nothing above its trim point names no shard, and reads no blob below its trim point: one write (the fence) and one GET, the fence's look at the slot below it; no header is read.
 - AC-5: an unfenced reader writes nothing, the writer's next commit lands, and its ends are each epoch's first free slot.
 - AC-6: a failed fence or a failed lease reread fails the call and caches nothing; the next call succeeds.
+- AC-7: a lease that deletes past the fence on every one of `MAX_REFENCES` rereads fails the call with `StillMoving` and caches nothing, rather than going on from a fence no reread checked; the next call tries again (`a_lease_that_keeps_deleting_past_the_fence_fails_the_takeover`).
 
 ## Test plan
 

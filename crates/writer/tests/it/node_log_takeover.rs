@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use common::committer::{Rig, rec, rig, shard, window};
 use oss_blob::{BlobStore, S3Op};
 use oss_format::NodeLogEpoch;
-use oss_writer::log::{CommitError, LeaseReader, NodeLogTakeover, Refusal, TakeoverError};
+use oss_writer::log::{
+    CommitError, LeaseReader, MAX_REFENCES, NodeLogTakeover, Refusal, TakeoverError,
+};
 
 fn count(r: &Rig, op: S3Op) -> u64 {
     r.store.meter().count(op)
@@ -255,5 +257,36 @@ fn a_fence_moved_once_reads_the_lease_twice() {
         reads.load(Ordering::SeqCst),
         2,
         "once to find the hole, once to see the new fence is safe"
+    );
+}
+
+/// A lease that deletes past every fence the takeover places, round after
+/// round, fails the takeover after `MAX_REFENCES` rereads and caches
+/// nothing, rather than going on from a fence nobody checked.
+#[test]
+fn a_lease_that_keeps_deleting_past_the_fence_fails_the_takeover() {
+    let r = rig(window(0));
+    commit(&r, 1, "a", 0).expect("lands");
+    let lease = r.committer.positions();
+    let rereads = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let counted = Arc::clone(&rereads);
+    let moving: Box<dyn LeaseReader> = Box::new(move || -> Result<Vec<NodeLogEpoch>, Refusal> {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![NodeLogEpoch {
+            epoch: 7,
+            trim: 1 << 40,
+            landed: 0,
+        }])
+    });
+    let takeover = NodeLogTakeover::rereading(r.log.clone(), lease, "node-2", 2, moving);
+    assert!(matches!(takeover.ends(), Err(TakeoverError::StillMoving)));
+    assert_eq!(
+        rereads.load(Ordering::SeqCst),
+        MAX_REFENCES,
+        "one reread a round"
+    );
+    assert!(
+        matches!(takeover.ends(), Err(TakeoverError::StillMoving)),
+        "nothing cached: the next call tries again"
     );
 }
