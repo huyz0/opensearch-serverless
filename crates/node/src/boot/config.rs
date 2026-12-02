@@ -467,7 +467,7 @@ impl NodeConfig {
             vector_warm_at_open: flag("OSS_VECTOR_WARM_AT_OPEN", "false")?,
             log_window_millis: write_limit::log_window::read(&get)?,
             reader_ramp: reader_ramp::read(&get)?,
-            membership: membership::read(&or, &bounded)?,
+            membership: membership::read(&or, &flag, &bounded)?,
             painless_native_compile: flag("OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE", "false")?,
             pool_sizes,
             extensions_replay_factor,

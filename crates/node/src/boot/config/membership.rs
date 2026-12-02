@@ -13,20 +13,66 @@ pub struct Settings {
     /// `serverless.membership.poll_ms` (`OSS_MEMBERSHIP_POLL_MS`): how often a
     /// provider that has something to poll is asked, 1 to 30 seconds.
     pub poll: Duration,
+    /// The Kubernetes provider's settings, read when it is the provider.
+    pub kubernetes: Option<Kubernetes>,
+}
+
+/// The name that selects the Kubernetes provider.
+pub const KUBERNETES: &str = "kubernetes";
+
+/// `OSS_MEMBERSHIP_K8S_*`: which service lists the fleet and how to reach the API.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kubernetes {
+    /// `_SERVICE`: the headless service.
+    pub service: String,
+    /// `_NAMESPACE`; none reads the service account's namespace file.
+    pub namespace: Option<String>,
+    /// `_API`: the API server's base URL.
+    pub api: String,
+    /// `_TOKEN_FILE`.
+    pub token_file: String,
+    /// `_CA_FILE`.
+    pub ca_file: String,
+    /// `_PORT_NAME`: the transport port's name in a slice.
+    pub port_name: String,
+    /// `_POD_NAME_IS_NODE_ID`: the deployer sets `node.name` from the pod name.
+    pub pod_is_node_id: bool,
 }
 
 /// Reads the provider's name and its period.
 pub(super) fn read(
     or: &impl Fn(&str, &str) -> String,
+    flag: &impl Fn(&str, &str) -> Result<bool, String>,
     bounded: &impl Fn(&str, &str, u64, u64) -> Result<u64, String>,
 ) -> Result<Settings, String> {
     let provider = or("OSS_MEMBERSHIP_PROVIDER", PROVIDER_NAMES[0]);
-    if !PROVIDER_NAMES.contains(&provider.as_str()) {
+    if provider != KUBERNETES && !PROVIDER_NAMES.contains(&provider.as_str()) {
         return Err(format!(
-            "OSS_MEMBERSHIP_PROVIDER [{provider}] is not one of {}",
+            "OSS_MEMBERSHIP_PROVIDER [{provider}] is not one of {}, {KUBERNETES}",
             PROVIDER_NAMES.join(", ")
         ));
     }
+    let kubernetes = if provider == KUBERNETES {
+        let service = or("OSS_MEMBERSHIP_K8S_SERVICE", "");
+        if service.is_empty() {
+            return Err(
+                "OSS_MEMBERSHIP_K8S_SERVICE is required with the kubernetes provider".to_owned(),
+            );
+        }
+        let mount = "/var/run/secrets/kubernetes.io/serviceaccount";
+        let namespace = or("OSS_MEMBERSHIP_K8S_NAMESPACE", "");
+        Some(Kubernetes {
+            service,
+            namespace: (!namespace.is_empty()).then_some(namespace),
+            api: or("OSS_MEMBERSHIP_K8S_API", "https://kubernetes.default.svc"),
+            token_file: or("OSS_MEMBERSHIP_K8S_TOKEN_FILE", &format!("{mount}/token")),
+            ca_file: or("OSS_MEMBERSHIP_K8S_CA_FILE", &format!("{mount}/ca.crt")),
+            port_name: or("OSS_MEMBERSHIP_K8S_PORT_NAME", "transport"),
+            pod_is_node_id: flag("OSS_MEMBERSHIP_K8S_POD_NAME_IS_NODE_ID", "false")?,
+        })
+    } else {
+        None
+    };
     let millis = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
     let poll = bounded(
         "OSS_MEMBERSHIP_POLL_MS",
@@ -37,5 +83,6 @@ pub(super) fn read(
     Ok(Settings {
         provider,
         poll: Duration::from_millis(poll),
+        kubernetes,
     })
 }

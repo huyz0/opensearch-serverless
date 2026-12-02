@@ -158,3 +158,30 @@ fn an_unknown_membership_provider_or_a_period_outside_bounds_is_refused() {
         assert!(err.contains(key), "{err}");
     }
 }
+
+#[test]
+fn the_kubernetes_provider_needs_its_service_and_reads_its_settings() {
+    let err = NodeConfig::from_lookup(lookup(&with(&[("OSS_MEMBERSHIP_PROVIDER", "kubernetes")])))
+        .expect_err("no service");
+    assert!(err.contains("OSS_MEMBERSHIP_K8S_SERVICE"), "{err}");
+    let c = NodeConfig::from_lookup(lookup(&with(&[
+        ("OSS_MEMBERSHIP_PROVIDER", "kubernetes"),
+        ("OSS_MEMBERSHIP_K8S_SERVICE", "oss"),
+        ("OSS_MEMBERSHIP_K8S_POD_NAME_IS_NODE_ID", "true"),
+    ])))
+    .expect("valid");
+    let k = c.membership.kubernetes.expect("kubernetes");
+    assert_eq!(
+        (k.service.as_str(), k.namespace, k.port_name.as_str()),
+        ("oss", None, "transport")
+    );
+    assert!(k.pod_is_node_id);
+    assert!(k.token_file.ends_with("serviceaccount/token"));
+    assert!(
+        NodeConfig::from_lookup(lookup(FS))
+            .expect("valid")
+            .membership
+            .kubernetes
+            .is_none()
+    );
+}
