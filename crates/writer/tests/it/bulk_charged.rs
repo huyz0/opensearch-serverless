@@ -22,10 +22,15 @@ struct Holding<'a> {
     bytes: &'a [u8],
     holds: Vec<usize>,
     limit: usize,
+    /// Whether reading past the bytes fails rather than ends.
+    broken: bool,
 }
 
 impl std::io::Read for Holding<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.broken && self.bytes.is_empty() {
+            return Err(std::io::Error::other("the connection dropped"));
+        }
         self.bytes.read(buf)
     }
 }
@@ -51,6 +56,10 @@ struct Held {
 }
 
 fn held(body: &str, slice_bytes: usize, limit: usize) -> Held {
+    held_from(body, slice_bytes, limit, false)
+}
+
+fn held_from(body: &str, slice_bytes: usize, limit: usize, broken: bool) -> Held {
     let budget = BulkBudget::new(1 << 20, 2);
     let config = StreamConfig {
         slice_bytes,
@@ -63,6 +72,7 @@ fn held(body: &str, slice_bytes: usize, limit: usize) -> Held {
         bytes: body.as_bytes(),
         holds: Vec::new(),
         limit,
+        broken,
     };
     let defaults = Defaults::default();
     let mut bulk = Bulk::new(&mut target, &mut ids, 1, false);
@@ -368,6 +378,7 @@ fn a_later_slice_refused_the_budget_answers_what_applied_and_fails_the_rest() {
         bytes: body.as_bytes(),
         holds: Vec::new(),
         limit: usize::MAX,
+        broken: false,
     };
     let mut out = Vec::new();
     {
@@ -410,4 +421,27 @@ fn a_later_slice_refused_the_budget_answers_what_applied_and_fails_the_rest() {
             assert_eq!(item["error"]["type"], "rejected_execution_exception");
         }
     }
+}
+
+#[test]
+fn a_body_that_fails_in_the_rest_ends_the_list_with_one_failed_item() {
+    let body: String = (0..20).map(|n| doc("i1", &format!("d{n}"))).collect();
+    let limit = 2 * std::mem::size_of::<Item>();
+    let Held { items, answer, .. } = held_from(&body, 64, limit, true);
+    let applied = items.unwrap().len();
+    assert!(applied < 20, "{applied}");
+    let answer = answer.unwrap();
+    let listed = answer["items"].as_array().unwrap();
+    assert_eq!(
+        listed.len(),
+        21,
+        "every operation read, then the failure: {answer}"
+    );
+    for (n, item) in listed[applied..20].iter().enumerate() {
+        assert_eq!(item["index"]["_id"], format!("d{}", n + applied));
+        assert_eq!(item["index"]["status"], 429);
+    }
+    let last = &listed[20]["index"];
+    assert_eq!(last["status"], 400, "{last}");
+    assert_eq!(last["error"]["type"], "parse_exception", "{last}");
 }

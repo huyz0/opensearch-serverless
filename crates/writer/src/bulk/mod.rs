@@ -169,27 +169,13 @@ pub fn stream_charged<'d, T: Target>(
             continue;
         }
         if let Some(error) = refused.take() {
-            return Ok(Some(Unapplied::new(
-                reader,
-                ops,
-                error,
-                Some(grant),
-                config,
-                ended,
-            )));
+            return Ok(Some(Unapplied::new(reader, ops, error, Some(grant), ended)));
         }
         if let Err(error) = hold(body, bulk.items_bytes_with(ops.len())) {
             if !bulk.applied_any() {
                 return Err(error);
             }
-            return Ok(Some(Unapplied::new(
-                reader,
-                ops,
-                error,
-                Some(grant),
-                config,
-                ended,
-            )));
+            return Ok(Some(Unapplied::new(reader, ops, error, Some(grant), ended)));
         }
         bulk.slice(&ops)?;
         drop(ops);
@@ -213,7 +199,6 @@ pub fn stream_charged<'d, T: Target>(
                         Vec::new(),
                         error,
                         None,
-                        config,
                         ended,
                     )));
                 }
@@ -231,16 +216,16 @@ fn unreadable(e: &std::io::Error) -> RestError {
 
 /// The operations a charged bulk did not apply once its body refused to
 /// hold more items, or a later slice waited past its time for the budget:
-/// those of the slice in hand and the rest of the body. It keeps the slice's
-/// grant, so writing the rest never waits once the answer has started.
+/// those of the slice in hand and the rest of the body. Writing them never
+/// waits for the budget once the answer has started: the rest is written as
+/// each read is parsed, holding no slice.
 pub struct Unapplied<'d> {
     reader: BodyReader<'d>,
     pending: Vec<Op>,
     error: RestError,
-    /// The grant the slice held; none when the next one was not granted,
-    /// and the rest is then parsed in slices of the configured size.
+    /// The grant the slice in hand held; none when the next one was not
+    /// granted. Given back once that slice is written.
     grant: Option<Grant>,
-    slice_bytes: usize,
     ended: bool,
 }
 
@@ -250,7 +235,6 @@ impl<'d> Unapplied<'d> {
         pending: Vec<Op>,
         error: RestError,
         grant: Option<Grant>,
-        config: StreamConfig,
         ended: bool,
     ) -> Self {
         Self {
@@ -258,7 +242,6 @@ impl<'d> Unapplied<'d> {
             pending,
             error,
             grant,
-            slice_bytes: config.slice_bytes,
             ended,
         }
     }
@@ -269,9 +252,9 @@ impl<'d> Unapplied<'d> {
     }
 
     /// Writes a failed item, carrying the refusal, for each operation not
-    /// applied, reading the rest of `body` a slice at a time; each item
-    /// starts with a comma, to follow the applied ones. Nothing is held per
-    /// item beyond the slice in hand, and nothing waits.
+    /// applied, reading the rest of `body` and writing each read's
+    /// operations as they are parsed; each item starts with a comma, to
+    /// follow the applied ones. Nothing waits.
     ///
     /// The answer has started, so a rest the Java would refuse (a malformed
     /// line) or a body that fails to read ends the list with one failed item
@@ -299,11 +282,9 @@ impl<'d> Unapplied<'d> {
         if self.ended {
             return Ok(());
         }
-        let slice = self
-            .grant
-            .as_ref()
-            .map_or(self.slice_bytes, Grant::bytes)
-            .max(1);
+        // The rest is written as each read is parsed, so what is held is one
+        // read's operations and a partial line: no slice, and no grant.
+        drop(self.grant.take());
         let failed = loop {
             let n = match body.read(buffer) {
                 Ok(0) => break self.reader.finish().err(),
@@ -314,10 +295,8 @@ impl<'d> Unapplied<'d> {
             if let Err(e) = self.reader.feed(buffer.get(..n).unwrap_or_default()) {
                 break Some(e);
             }
-            if self.reader.held() >= slice {
-                let ops = self.reader.take();
-                response::write_unapplied(out, &ops, status, &error)?;
-            }
+            let ops = self.reader.take();
+            response::write_unapplied(out, &ops, status, &error)?;
         };
         let ops = self.reader.take();
         response::write_unapplied(out, &ops, status, &error)?;
@@ -329,7 +308,6 @@ impl<'d> Unapplied<'d> {
             );
             response::write_failed_rest(out, e.status(), &exception)?;
         }
-        drop(self.grant);
         Ok(())
     }
 }
