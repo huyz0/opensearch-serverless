@@ -234,3 +234,51 @@ fn a_pattern_skips_a_deleted_name_and_a_name_asked_for_is_refused() {
     let by_name = get(&r, "/_cat/indices/gone");
     assert_eq!(by_name.status, 404, "{}", by_name.text());
 }
+
+#[test]
+fn cat_health_is_one_row_in_text_or_json() {
+    let r = rig();
+    let text = get(&r, "/_cat/health?ts=false");
+    assert_eq!(text.status, 200);
+    assert_eq!(
+        text.text(),
+        "test-cluster green 3 3 false - - 0 0 0 0 - 100.0%\n"
+    );
+    let stamped = get(&r, "/_cat/health");
+    let cells: Vec<String> = stamped
+        .text()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(cells.len(), 15, "{}", stamped.text());
+    assert!(
+        cells[0].parse::<u64>().is_ok_and(|e| e > 1_700_000_000),
+        "{}",
+        cells[0]
+    );
+    assert_eq!(cells[1].len(), 8, "{}", cells[1]);
+    assert!(
+        text.header("content-type")
+            .is_some_and(|t| t.starts_with("text/plain")),
+        "{:?}",
+        text.header("content-type")
+    );
+    assert!(get(&r, "/_cat/health?v=true&ts=false").text().starts_with(
+        "cluster      status node.total node.data discovered_cluster_manager shards pri "
+    ));
+    // The cat route names no index, so it counts no shard.
+    let by_index = get(&r, "/_cat/health/logs");
+    assert_eq!(by_index.status, 400, "{}", by_index.text());
+    let named = get(&r, "/_cat/health?format=json&ts=false");
+    assert_eq!(
+        named.text(),
+        r#"[{"cluster":"test-cluster","status":"green","node.total":"3","node.data":"3","discovered_cluster_manager":"false","shards":"-","pri":"-","relo":"0","init":"0","unassign":"0","pending_tasks":"0","max_task_wait_time":"-","active_shards_percent":"100.0%"}]"#
+    );
+    assert!(
+        named
+            .header("content-type")
+            .is_some_and(|t| t.starts_with("application/json"))
+    );
+    assert_eq!(get(&r, "/_cat/health?h=status").status, 501);
+    assert_eq!(get(&r, "/_cat/health?s=status").status, 501);
+}

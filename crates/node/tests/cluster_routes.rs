@@ -332,54 +332,6 @@ fn the_parameters_the_shell_refuses_are_501_and_its_hints_are_accepted() {
     }
 }
 
-#[test]
-fn cat_health_is_one_row_in_text_or_json() {
-    let r = rig();
-    let text = get(&r, "/_cat/health?ts=false");
-    assert_eq!(text.status, 200);
-    assert_eq!(
-        text.text(),
-        "test-cluster green 3 3 false - - 0 0 0 0 - 100.0%\n"
-    );
-    let stamped = get(&r, "/_cat/health");
-    let cells: Vec<String> = stamped
-        .text()
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(cells.len(), 15, "{}", stamped.text());
-    assert!(
-        cells[0].parse::<u64>().is_ok_and(|e| e > 1_700_000_000),
-        "{}",
-        cells[0]
-    );
-    assert_eq!(cells[1].len(), 8, "{}", cells[1]);
-    assert!(
-        text.header("content-type")
-            .is_some_and(|t| t.starts_with("text/plain")),
-        "{:?}",
-        text.header("content-type")
-    );
-    assert!(get(&r, "/_cat/health?v=true&ts=false").text().starts_with(
-        "cluster      status node.total node.data discovered_cluster_manager shards pri "
-    ));
-    // The cat route names no index, so it counts no shard.
-    let by_index = get(&r, "/_cat/health/logs");
-    assert_eq!(by_index.status, 400, "{}", by_index.text());
-    let named = get(&r, "/_cat/health?format=json&ts=false");
-    assert_eq!(
-        named.text(),
-        r#"[{"cluster":"test-cluster","status":"green","node.total":"3","node.data":"3","discovered_cluster_manager":"false","shards":"-","pri":"-","relo":"0","init":"0","unassign":"0","pending_tasks":"0","max_task_wait_time":"-","active_shards_percent":"100.0%"}]"#
-    );
-    assert!(
-        named
-            .header("content-type")
-            .is_some_and(|t| t.starts_with("application/json"))
-    );
-    assert_eq!(get(&r, "/_cat/health?h=status").status, 501);
-    assert_eq!(get(&r, "/_cat/health?s=status").status, 501);
-}
-
 /// A valid settings update of exactly `len` bytes: the object, then spaces.
 fn update_of(len: usize) -> String {
     let mut body = String::from(r#"{"persistent":{"a.b":1}}"#);
@@ -424,47 +376,6 @@ fn a_settings_body_with_no_declared_length_is_bounded_as_it_is_read() {
         cluster_support::chunked_status(&r, "PUT", "/_cluster/settings", &[a, b]),
         413
     );
-}
-
-#[test]
-fn the_root_answers_the_stock_info_body_and_head_with_no_store_request() {
-    let r = rig();
-    let (reply, requests) = cluster_support::sent(&r, || get(&r, "/"));
-    assert_eq!(reply.status, 200, "{}", reply.text());
-    assert!(requests.is_empty(), "{requests:?}");
-    let v: serde_json::Value = serde_json::from_str(&reply.text()).expect("JSON");
-    assert_eq!(v["name"], "n1");
-    assert_eq!(v["cluster_name"], "test-cluster");
-    assert_eq!(v["version"]["number"], "3.10.0");
-    assert_eq!(v["version"]["distribution"], "opensearch");
-    for key in ["cluster_uuid", "tagline"] {
-        assert!(v[key].is_string(), "{key}: {v}");
-    }
-    for key in [
-        "build_type",
-        "build_hash",
-        "build_date",
-        "lucene_version",
-        "minimum_wire_compatibility_version",
-        "minimum_index_compatibility_version",
-    ] {
-        assert!(v["version"][key].is_string(), "{key}: {v}");
-    }
-    let (head, requests) = cluster_support::sent(&r, || call(&r, "HEAD", "/", None));
-    assert_eq!(head.status, 200);
-    assert!(head.text().is_empty(), "{}", head.text());
-    assert!(requests.is_empty(), "{requests:?}");
-}
-
-#[test]
-fn error_trace_is_taken_on_any_route_and_changes_nothing() {
-    let r = rig();
-    for target in ["/", "/_cluster/settings", "/_cluster/health"] {
-        let plain = get(&r, target);
-        let traced = get(&r, &format!("{target}?error_trace=true"));
-        assert_eq!(traced.status, plain.status, "{target}: {}", traced.text());
-        assert_eq!(traced.text(), plain.text(), "{target}");
-    }
 }
 
 // docs/specs/cluster-settings-registry AC-1

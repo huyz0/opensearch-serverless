@@ -1,6 +1,6 @@
 # Stock discovery calls: verified
 
-Run on 2026-12-02 in a Linux sandbox, emulator numbers provisional: `cargo test -p oss-node --features reader,writer --test cluster_routes` and `cargo test -p oss-node --features reader,writer --lib info_route`.
+Run on 2026-12-02 in a Linux sandbox, emulator numbers provisional: `cargo test -p oss-node --features reader,writer --test cluster_routes --test nodes_routes` and `cargo test -p oss-node --features reader,writer --lib info_route`.
 
 - AC-1: `the_root_answers_the_stock_info_body_and_head_with_no_store_request`, and `the_body_has_every_key_clients_read` for every key and its value.
 - AC-2: `the_root_answers_the_stock_info_body_and_head_with_no_store_request`.
@@ -11,5 +11,5 @@ Run on 2026-12-02 in a Linux sandbox, emulator numbers provisional: `cargo test 
 - AC-7: `nodes_info_filters_by_node_and_metric_as_stock_reads_the_path`, and `one_segment_is_metrics_only_when_every_name_is_one`.
 - AC-8: `cat_nodes_draws_stock_columns_and_refuses_when_the_membership_is_unreadable`.
 - AC-9: `nodes_info_answers_each_live_node_with_no_store_request`, `nodes_info_filters_by_node_and_metric_as_stock_reads_the_path` and `cat_nodes_draws_stock_columns_and_refuses_when_the_membership_is_unreadable`, each asserting no store request. Run: `cargo test -p oss-node --features writer --test nodes_routes` and `cargo test -p oss-node --features writer --lib nodes_route`.
-- AC-10: `wait_for_nodes_waits_and_a_wait_that_ran_out_is_408` (the unscoped status wait), `an_unscoped_health_answers_the_node_half_and_says_it_is_partial` (the counters), `cat_health_is_one_row_in_text_or_json` and `the_health_row_has_stock_columns_and_dashes_an_unasked_shard_count` (the columns). Run: `cargo test -p oss-node --features writer --test cluster_routes`, `cargo test -p oss-coordinator --test it cat`.
+- AC-10: `wait_for_nodes_waits_and_a_wait_that_ran_out_is_408` (the unscoped status wait), `an_unscoped_health_answers_the_node_half_and_says_it_is_partial` (the counters), `cat_health_is_one_row_in_text_or_json` and `the_health_row_has_stock_columns_and_dashes_an_unasked_shard_count` (the columns). Run: `cargo test -p oss-node --features reader,writer --test cluster_routes --test cat_routes`, `cargo test -p oss-coordinator --test it cat`.
 - AC-11: `the_discovery_routes_are_cluster_monitor_actions_and_a_multi_get_needs_all_access` (`cargo test -p oss-node --features reader,writer,coordinator --lib security_authz`).
