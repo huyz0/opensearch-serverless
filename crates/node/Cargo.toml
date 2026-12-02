@@ -196,6 +196,10 @@ name = "cluster_suite"
 required-features = ["reader", "writer", "coordinator"]
 
 [[test]]
+name = "meta_live"
+required-features = ["reader", "writer", "coordinator"]
+
+[[test]]
 name = "shard_modes"
 required-features = ["reader", "writer", "coordinator"]
 
