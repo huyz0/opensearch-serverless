@@ -15,6 +15,7 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use crate::route_util::read_body;
 
+mod cat;
 mod change;
 mod parse;
 pub(crate) use change::add_alias;
@@ -338,6 +339,7 @@ pub fn routes(router: Router, service: Arc<AliasService>) -> Result<Router, Rout
         Arc::clone(&service),
         Arc::clone(&service),
     );
+    let cat = Arc::clone(&service);
     let (acts, one, head, idx, idx_one) = (
         Arc::clone(&service),
         Arc::clone(&service),
@@ -379,6 +381,22 @@ pub fn routes(router: Router, service: Arc<AliasService>) -> Result<Router, Rout
                     "listing every alias needs a listing: name the alias or the index",
                 ))
             },
+        )?
+        .route(
+            Method::Get,
+            "/_cat/aliases",
+            cat::PARAMS,
+            move |_req: &mut Request<'_>, _resp: &mut Response<'_>| {
+                Err(unsupported(
+                    "listing every alias needs a listing: name the alias",
+                ))
+            },
+        )?
+        .route(
+            Method::Get,
+            "/_cat/aliases/{name}",
+            cat::PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| cat.cat(req, resp),
         )?
         .route(
             Method::Get,

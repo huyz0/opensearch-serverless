@@ -259,3 +259,31 @@ fn the_runner_adds_and_removes_an_alias_as_the_route_does() {
         .expect_err("absent");
     assert!(absent.contains("missing"), "{absent}");
 }
+
+// docs/specs/cat-aliases AC-1
+#[test]
+fn cat_aliases_draws_a_named_alias_a_row_a_member_and_refuses_listing_every_alias() {
+    let r = rig();
+    let body = r#"{"actions":[{"add":{"index":"a","alias":"all"}},{"add":{"index":"b","alias":"all","is_write_index":true}}]}"#;
+    assert_eq!(call(&r, "POST", "/_aliases", Some(body)).status, 200);
+    let table = call(&r, "GET", "/_cat/aliases/all?v", None);
+    assert_eq!(table.status, 200, "{}", table.text());
+    assert_eq!(
+        table.text(),
+        "alias index filter routing.index routing.search is_write_index\n\
+         all   a     -      -             -              false\n\
+         all   b     -      -             -              true\n"
+    );
+    let json = call(
+        &r,
+        "GET",
+        "/_cat/aliases/all?format=json&h=index,is_write_index&s=index:desc",
+        None,
+    );
+    assert_eq!(
+        json.text(),
+        r#"[{"index":"b","is_write_index":"true"},{"index":"a","is_write_index":"false"}]"#
+    );
+    assert_eq!(call(&r, "GET", "/_cat/aliases/nope", None).text(), "");
+    assert_eq!(call(&r, "GET", "/_cat/aliases", None).status, 501);
+}

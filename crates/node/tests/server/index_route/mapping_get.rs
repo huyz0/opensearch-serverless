@@ -48,9 +48,17 @@ fn what_is_not_an_index_is_refused_before_it_costs_more_than_a_read() {
     for name in ["nothing", "a", "logs,other", "log*"] {
         let reply = call(&r, "GET", &format!("/{name}/_mapping"), None);
         assert_eq!(reply.status, 404, "{name}: {}", reply.text());
-        assert!(reply.text().contains("index_not_found"), "{}", reply.text());
         assert!(
-            reply.text().contains(&format!("no such index: {name}")),
+            reply
+                .text()
+                .contains(r#""type":"index_not_found_exception""#),
+            "{}",
+            reply.text()
+        );
+        assert!(
+            reply.text().contains(&format!(
+                r#""reason":"no such index [{name}]","index":"{name}""#
+            )),
             "{}",
             reply.text()
         );

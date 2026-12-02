@@ -158,9 +158,9 @@ fn route_one<'a, T: Targets>(
         Ok(None) => {
             return Err(fail(
                 404,
-                "index_not_found",
+                "index_not_found_exception",
                 // ALLOC: one reason per failed item.
-                format!("no such index: {name}"),
+                format!("no such index [{name}]"),
             ));
         }
         Ok(Some(target)) => target,

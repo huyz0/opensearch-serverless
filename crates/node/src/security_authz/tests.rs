@@ -40,6 +40,30 @@ fn a_route_with_no_row_and_a_prefix_route_need_all_access() {
 
 // docs/specs/stock-snapshot-restore AC-7: registering a stock repository
 // is a cluster-admin act, as every repository and snapshot route is.
+// docs/specs/stock-discovery: the discovery routes are cluster monitor
+// actions, as stock's are; a multi get names its indices in the body and no
+// handler checks them, so it needs all_access.
+#[test]
+fn the_discovery_routes_are_cluster_monitor_actions_and_a_multi_get_needs_all_access() {
+    for method in [Method::Get, Method::Head] {
+        assert_eq!(
+            rule_of(false, Some(method), "/"),
+            Rule::Cluster("cluster:monitor/main")
+        );
+    }
+    for pattern in [
+        "/_nodes",
+        "/_nodes/{node_id}",
+        "/_nodes/{node_id}/{metric}",
+        "/_cat/nodes",
+    ] {
+        assert_eq!(rule_of(false, Some(Method::Get), pattern), NODES_INFO);
+    }
+    for pattern in ["/_mget", "/{index}/_mget"] {
+        assert_eq!(rule_of(false, Some(Method::Post), pattern), Rule::AllAccess);
+    }
+}
+
 #[test]
 fn every_repository_and_snapshot_route_needs_all_access() {
     for method in [Method::Put, Method::Post, Method::Get, Method::Delete] {

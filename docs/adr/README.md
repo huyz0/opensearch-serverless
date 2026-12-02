@@ -114,3 +114,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0105](0105-discovery-is-a-provider-with-s3-leases-and-kubernetes-built-in-and-a-plugin-point.md) | Discovery is a provider: S3 leases by default, Kubernetes built in, and a `membership` plugin point | Accepted |
 | [0106](0106-the-write-log-window-lengthens-to-hold-a-put-rate-budget.md) | The write-log window lengthens to hold a PUT-rate budget | Accepted |
 | [0107](0107-a-writer-hands-busy-shards-to-their-placement-owner.md) | A writer hands busy shards to their placement owner | Accepted |
+| [0108](0108-a-moving-shard-is-opened-before-its-head-changes-hands.md) | A moving shard is opened before its head changes hands | Accepted |

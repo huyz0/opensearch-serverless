@@ -17,6 +17,55 @@ pub struct RangeDef {
     pub from: f64,
     /// The exclusive upper bound; positive infinity for none.
     pub to: f64,
+    /// A `date_range` bound in date math (`now-1d/d`, `2020-01-01||+1d`),
+    /// `from` then `to`, left to be read at the request's instant by
+    /// [`RangeSpec::resolve_now`]; the bound beside it holds nothing until
+    /// then.
+    pub math: Option<Box<(Option<String>, Option<String>)>>,
+}
+
+impl RangeSpec {
+    /// Whether a bound is still date math.
+    #[must_use]
+    pub fn pending(&self) -> bool {
+        self.ranges.iter().any(|r| r.math.is_some())
+    }
+
+    /// Reads each date math bound at `now` (epoch milliseconds), as
+    /// `DateRangeAggregationBuilder` does with the shard's `nowInMillis`
+    /// (not rounded up), then sorts the ranges as [`sort_ranges`] does.
+    pub fn resolve_now(&mut self, now: i64) {
+        if !self.pending() {
+            return;
+        }
+        // ARITH: none; a date's milliseconds are far below 2^53.
+        #[allow(clippy::cast_precision_loss)]
+        let at = |text: &str, unread: f64| {
+            crate::date_math::parse_at(text, false, Some(now)).map_or(unread, |m| m as f64)
+        };
+        for range in &mut self.ranges {
+            if let Some(math) = range.math.take() {
+                let (from, to) = *math;
+                if let Some(text) = from {
+                    range.from = at(&text, range.from);
+                }
+                if let Some(text) = to {
+                    range.to = at(&text, range.to);
+                }
+            }
+        }
+        sort_ranges(&mut self.ranges);
+    }
+}
+
+/// `AbstractRangeBuilder.sortRanges`: a stable sort by `from`, then `to`, as
+/// `Double.compare`.
+pub fn sort_ranges(ranges: &mut [RangeDef]) {
+    ranges.sort_by(|a, b| {
+        a.from
+            .total_cmp(&b.from)
+            .then_with(|| a.to.total_cmp(&b.to))
+    });
 }
 
 /// What a `range` aggregation asks for.

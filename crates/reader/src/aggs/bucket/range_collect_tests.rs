@@ -126,6 +126,7 @@ fn more_ranges_than_the_bucket_limit_fail_the_shard() {
                 key: None,
                 from: i as f64,
                 to: f64::INFINITY,
+                math: None,
             })
             .collect();
         search(&shard, "idx", &source, &Analyzer::standard(None)).map(|h| h.aggregations)

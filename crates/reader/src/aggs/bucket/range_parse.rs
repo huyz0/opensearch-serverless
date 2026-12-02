@@ -3,7 +3,7 @@
 //! `ranges`) and `RangeAggregator.Range.PARSER`, at OpenSearch 3.10.0, and
 //! `AbstractRangeBuilder.sortRanges`.
 
-use crate::aggs::bucket::range::{RangeDef, RangeSpec};
+use crate::aggs::bucket::range::{RangeDef, RangeSpec, sort_ranges};
 use crate::aggs::metric::percentiles::double_value;
 use crate::date_pattern::DatePattern;
 use crate::dsl::error::DslError;
@@ -135,12 +135,10 @@ fn parse_body(p: &mut Parser<'_>, name: &str, agg: &str) -> Result<(String, Rang
             format!("No [ranges] specified for the [{name}] aggregation"),
         ));
     }
-    // `sortRanges`: a stable sort by `from`, then `to`, as `Double.compare`.
-    spec.ranges.sort_by(|a, b| {
-        a.from
-            .total_cmp(&b.from)
-            .then_with(|| a.to.total_cmp(&b.to))
-    });
+    // Ranges with date math sort once it is read at the request's instant.
+    if !spec.pending() {
+        sort_ranges(&mut spec.ranges);
+    }
     Ok((field, spec))
 }
 
@@ -215,6 +213,7 @@ fn parse_range(
         key: None,
         from: f64::NEG_INFINITY,
         to: f64::INFINITY,
+        math: None,
     };
     let mut key = "";
     let mut key_at = p.location();
@@ -257,13 +256,26 @@ fn parse_range(
                 }
             }
             ("from" | "to", Kind::String) if agg == "date_range" => {
-                let value = date_bound(p, key, agg)?;
-                // ALLOC: one text a text bound, bounded by the body's recording.
-                texts.push((value, p.text().to_owned()));
-                if key == "from" {
-                    def.from = value;
-                } else {
-                    def.to = value;
+                match date_bound(p, key, agg)? {
+                    Some(value) => {
+                        // ALLOC: one text a text bound, bounded by the body's recording.
+                        texts.push((value, p.text().to_owned()));
+                        if key == "from" {
+                            def.from = value;
+                        } else {
+                            def.to = value;
+                        }
+                    }
+                    None => {
+                        // ALLOC: one pair a range with date math, and its text.
+                        let math = def.math.get_or_insert_with(Box::default);
+                        let text = Some(p.text().to_owned());
+                        if key == "from" {
+                            math.0 = text;
+                        } else {
+                            math.1 = text;
+                        }
+                    }
                 }
             }
             ("from" | "to", Kind::String) => {
@@ -288,18 +300,20 @@ fn parse_range(
 }
 
 /// A `date_range` bound given as text, the parser on it: a date in the
-/// default format as epoch milliseconds. Date math (`now`, `||`) needs the
-/// request's instant and is not served.
-fn date_bound(p: &Parser<'_>, key: &str, agg: &str) -> Result<f64, DslError> {
+/// default format as epoch milliseconds, or nothing for date math (`now`,
+/// `||`), which is checked here and read at the request's instant later.
+fn date_bound(p: &Parser<'_>, key: &str, agg: &str) -> Result<Option<f64>, DslError> {
     let text = p.text();
-    match crate::date::parse_to_millis(text, false) {
+    let parsed = match crate::date::parse_to_millis(text, false) {
+        Err(crate::date::DateError::Math) => {
+            crate::date_math::parse_at(text, false, Some(0)).map(|_| None)
+        }
         // ARITH: none; a date's milliseconds are far below 2^53.
         #[allow(clippy::cast_precision_loss)]
-        Ok(millis) => Ok(millis as f64),
-        Err(crate::date::DateError::Math) => Err(DslError::unsupported(
-            // ALLOC: error path; one message.
-            &format!("date math in the [{agg}] bound [{text}]"),
-        )),
+        other => other.map(|millis| Some(millis as f64)),
+    };
+    match parsed {
+        Ok(bound) => Ok(bound),
         Err(e) => Err(DslError::xcontent(
             p.location(),
             // ALLOC: error path; one message.

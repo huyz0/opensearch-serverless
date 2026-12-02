@@ -192,6 +192,7 @@ src/warm_setting.rs	new		the per-index switch that leaves an index out of warm c
 src/alias_route/mod.rs	new		alias add, remove and read routes over the alias mutation protocol; names are literal, the Java's patterns need a listing
 src/alias_route/change.rs	new		one alias change: add or remove a member by compare-and-swap, retried while another writer swaps the alias
 src/alias_route/parse.rs	new		the names, write flag and action list an alias request asks for
+src/alias_route/cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestAliasAction.java@3.10.0	the columns and aliases of the cat alias table for one named alias, from the alias read; the bare route needs a listing and is refused
 src/boot/config/tests/resident.rs	new		tests for the resident page bound and search queue settings
 src/data_stream_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/DataStreamHandler.java	the put, get and delete routes over the stream's alias record; names are literal, the Java's patterns and comma lists need a listing, and the backing index has no `_data_stream_timestamp` mapper
 src/data_stream_route/render.rs	new		the body of a stream read as core renders it
@@ -286,6 +287,7 @@ src/search_shard_action/tests/rare_multi.rs	new		tests of rare.rs and multi.rs a
 src/ltr_route/stats.rs	new		_stats and _clearcache of the learning to rank plugin, for this node
 src/by_query/plan.rs	new		a validated by-query or reindex request, run inline or as a task
 src/by_query/tasks.rs	new		the node-local task registry, bounded, with no blob request
+src/by_query/tasks/slot.rs	new		the guard a background task holds and how scheduled runs register as tasks
 src/by_query/tasks_route.rs	new		GET /_tasks, GET /_tasks/{id} and cancel
 src/by_query/tasks/tests.rs	new		the registry bounds, with the clock passed in
 src/by_query/task_forward.rs	new		forwards a task read or cancel to the node that runs the task
@@ -468,6 +470,7 @@ src/boot/config/replication.rs	new		replication is new: the stock plugin has no 
 src/remote_roots.rs	new		the allow-list check of a replication remote, over oss_blob::SourceRoots
 src/ism_run/action_tests.rs	new		tests of the rollover and snapshot actions
 src/boot/ism_loop.rs	new		the thread that evaluates the managed indices a node owns
+src/boot/ip2geo_loop.rs	new		the thread that lists the datasources due a refresh onto the shared job pool
 src/knn_model_refs.rs	new		which indices name a k-NN model: per-model reference and tombstone document sets for the delete 409
 src/knn_model_refs_tests.rs	new		tests of the model references; compiled only under cfg(test)
 src/ad_route/run/checkpointing.rs	new		a runner's checkpoints: restore on takeover, write every interval, drop the model on a lost write; no Java counterpart (anomaly-detection ADR 0078)
@@ -574,6 +577,7 @@ src/boot/config/geo.rs	new		the geospatial switch and bucket bound read from the
 src/writer/fanout.rs	new		groups of one bulk slice applied together, bounded by the write limiter
 src/ip2geo/schedule.rs	new		when each datasource refreshes: the schedule registry names and one claim a slot
 src/ip2geo_route/tick.rs	new		the hourly tick that starts the refresh of each datasource whose slot this node wins
+src/ip2geo_route/job.rs	new		the datasource refresh as a kind on the shared job loop (ADR 0103)
 tests/ip2geo_schedule.rs	new		tests of the datasource refresh schedule
 src/job_loop/mod.rs	new		the one loop and pool that run due scheduled work (ADR 0103)
 src/job_loop/pool.rs	new		the bounded tenant-fair worker pool: a per-tenant running cap, round-robin across tenants, a bounded queue that skips and counts
@@ -600,5 +604,10 @@ src/plugins/topic_route.rs	new		the route a plugin with no host call names a cha
 tests/it/plugin_topics.rs	new		the declared topics and the announce route through a real server
 src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
 src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
+src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes
+src/info_route.rs	port	server/src/main/java/org/opensearch/rest/action/RestMainAction.java@3.10.0	the body of MainResponse#toXContent rendered once at start; the version is the one the shell builds on, the build hash the lease build version
+src/mget_route.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestMultiGetAction.java@3.10.0	MultiGetRequest#add's docs and ids, each answered by the document get's fetch and writer; failures in place as MultiGetResponse writes them
 src/boot/config/activation.rs	new		the pinned indexes setting parsed beside the rest of the configuration
 src/index_route/get.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexDescriptorRendering.java	GET /{index} and the index settings reads rendered from the descriptor; wildcards and _all are 501, include_defaults lists the registered index settings
+src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
+src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again

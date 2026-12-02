@@ -30,24 +30,51 @@ pub struct Paging {
     pub size: usize,
 }
 
-/// The empty index table.
+/// Stock's other names for the index table's columns (`RestIndicesAction`).
+const ALIASES: &[(&str, &str)] = &[
+    ("h", "health"),
+    ("s", "status"),
+    ("i", "index"),
+    ("idx", "index"),
+    ("id", "uuid"),
+    ("p", "pri"),
+    ("shards.primary", "pri"),
+    ("shardsPrimary", "pri"),
+    ("r", "rep"),
+    ("shards.replica", "rep"),
+    ("shardsReplica", "rep"),
+];
+
+/// The empty index table, stock's leading columns first.
 #[must_use]
-pub fn table() -> Table<6> {
-    Table::new(["index", "uuid", "pri", "rep", "status", "mapping_version"])
+pub fn table() -> Table<7> {
+    Table::new([
+        "health",
+        "status",
+        "index",
+        "uuid",
+        "pri",
+        "rep",
+        "mapping_version",
+    ])
+    .with_aliases(ALIASES)
 }
 
-/// Adds an index's row: always `open` with no replicas, as there is no closed
-/// state and no replica to report.
-pub fn row(table: &mut Table<6>, name: &str, uuid: &str, shards: u32, mapping_version: u64) {
-    // ALLOC: the six cells of one row, bounded by the name and uuid.
+/// Adds an index's row: always `green` and `open` with no replicas, as there
+/// is no closed state, no replica to report and nothing unassigned.
+pub fn row(table: &mut Table<7>, name: &str, uuid: &str, shards: u32, mapping_version: u64) {
+    // ALLOC: the seven cells of one row, bounded by the name and uuid.
     table.row([
+        // ALLOC: constant cells.
+        "green".to_owned(),
+        "open".to_owned(),
+        // ALLOC: the name and uuid cells.
         name.to_owned(),
         uuid.to_owned(),
         // ALLOC: the numeric cells of one row.
         shards.to_string(),
-        // ALLOC: constant cells.
+        // ALLOC: constant cell.
         "0".to_owned(),
-        "open".to_owned(),
         // ALLOC: the version cell.
         mapping_version.to_string(),
     ]);

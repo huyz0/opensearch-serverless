@@ -12,7 +12,7 @@ R10.6: the create, delete and list routes of a point in time, in the Java's Poin
 - `DELETE /_search/point_in_time` with a body naming `pit_id` (one id or an array, `_all` meaning every view), `DELETE /_search/point_in_time/_all`, `DELETE /_search/point_in_time/{id}` and `DELETE /_pit/{id}`: release views and answer `pits`, one `{successful, pit_id}` an id, a repeated id once. Naming ids of which none existed is 404 `pit_not_found`. `_all` releases the views that are finished, never a capture still running.
 - `GET /_search/point_in_time/_all`: `pits`, one `{pit_id, keep_alive (milliseconds left), index}` a finished view.
 
-Refusals as the Java's: a list or pattern of indices, an alias, a bucketed index and `routing` are 501 `unsupported_point_in_time` (`preference` is taken and has no effect: a shard has no copies); an absent index is 404 `index_not_found`; a shard that published nothing is 409 `nothing_published`.
+Refusals as the Java's: a list or pattern of indices, an alias, a bucketed index and `routing` are 501 `unsupported_point_in_time` (`preference` is taken and has no effect: a shard has no copies); an absent index is 404 `index_not_found_exception`; a shard that published nothing is 409 `nothing_published`.
 
 Not here: closing the frozen shards this node holds open for a view (there is no cache of them yet, R7), searching a view, the system-index refusal, and the janitor pass reading the views.
 

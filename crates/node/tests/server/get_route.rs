@@ -57,6 +57,9 @@ fn info(name: &str, shards: u32, routing_required: bool) -> IndexInfo {
 /// `remote` has a shard another node owns.
 struct Cluster;
 
+/// The refreshes asked of `node-4`, which owns only `counted`.
+static COUNTED_REFRESHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Routes for Cluster {
     fn index(&self, name: &str) -> Option<IndexInfo> {
         match name {
@@ -65,6 +68,7 @@ impl Routes for Cluster {
             "routed" => Some(info("routed", 1, true)),
             "remote" => Some(info("remote", 2, false)),
             "dead" => Some(info("dead", 1, false)),
+            "counted" => Some(info("counted", 1, false)),
             _ => None,
         }
     }
@@ -72,6 +76,8 @@ impl Routes for Cluster {
     fn owner(&self, index: &IndexInfo, shard: u32) -> Owner {
         if index.name == "remote" && shard == 1 {
             Owner::Node("node-2".into())
+        } else if index.name == "counted" {
+            Owner::Node("node-4".into())
         } else if index.name == "dead" {
             Owner::Node("node-3".into())
         } else {
@@ -80,6 +86,10 @@ impl Routes for Cluster {
     }
 
     fn refresh_remote(&self, node: &str, _: &IndexInfo, _: u32) -> Result<(), String> {
+        if node == "node-4" {
+            COUNTED_REFRESHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Ok(());
+        }
         (node == "node-2")
             .then_some(())
             .ok_or_else(|| "no answer".to_owned())
@@ -100,7 +110,7 @@ impl Routes for Cluster {
                 source: br#"{"far":true}"#.to_vec(),
                 routing: None,
             })),
-            ("node-2", _) => Ok(None),
+            ("node-2" | "node-4", _) => Ok(None),
             _ => Err("no answer".to_owned()),
         }
     }
@@ -230,7 +240,7 @@ fn a_deleted_or_unknown_id_is_not_found_and_head_has_no_body() {
 }
 
 #[test]
-fn source_false_leaves_the_source_out_and_other_values_are_refused() {
+fn source_false_leaves_the_source_out_and_lists_filter_it() {
     let r = rig();
     put(&r, "/docs/_doc/a", r#"{"n":1}"#);
     let bare = json_of(&call(&r, "GET", "/docs/_doc/a?_source=false", None));
@@ -240,7 +250,26 @@ fn source_false_leaves_the_source_out_and_other_values_are_refused() {
     assert_eq!(kept["_source"], json!({"n":1}));
     let empty = json_of(&call(&r, "GET", "/docs/_doc/a?_source=", None));
     assert_eq!(empty["_source"], json!({"n":1}), "{empty}");
-    assert_eq!(call(&r, "GET", "/docs/_doc/a?_source=n", None).status, 400);
+    put(&r, "/docs/_doc/f", r#"{"n":1,"o":{"p":2,"q":3},"s":"x"}"#);
+    let source = |target: &str| json_of(&call(&r, "GET", target, None))["_source"].clone();
+    assert_eq!(
+        source("/docs/_doc/f?_source=n,o.p"),
+        json!({"n":1,"o":{"p":2}})
+    );
+    assert_eq!(
+        source("/docs/_doc/f?_source_includes=o"),
+        json!({"o":{"p":2,"q":3}})
+    );
+    assert_eq!(
+        source("/docs/_doc/f?_source_excludes=o.q,s"),
+        json!({"n":1,"o":{"p":2}})
+    );
+    assert_eq!(
+        source("/docs/_doc/f?_source_includes=o&_source_excludes=o.p"),
+        json!({"o":{"q":3}})
+    );
+    let alone = call(&r, "GET", "/docs/_source/f?_source_excludes=o", None);
+    assert_eq!(json_of(&alone), json!({"n":1,"s":"x"}));
 }
 
 #[test]
@@ -370,4 +399,70 @@ fn a_get_returns_the_routing_a_document_was_indexed_with() {
     );
     let plain = json_of(&call(&r, "GET", "/docs/_doc/plain", None));
     assert!(plain.get("_routing").is_none(), "{plain}");
+}
+
+#[test]
+fn a_multi_get_answers_each_document_as_a_get_and_a_failure_in_its_place() {
+    let r = rig();
+    put(&r, "/docs/_doc/a", r#"{"n":1,"o":{"p":2}}"#);
+    put(&r, "/docs/_doc/b", r#"{"n":2}"#);
+    let body = r#"{"docs":[{"_index":"docs","_id":"a","_source":["o"]},{"_index":"docs","_id":"zz"},{"_index":"nope","_id":"1"},{"_index":"docs","_id":"b","_source":false}]}"#;
+    let reply = call(&r, "POST", "/_mget", Some(body));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let docs = json_of(&reply)["docs"].clone();
+    assert_eq!(
+        docs[0],
+        json!({"_index":"docs","_id":"a","_version":1,"_seq_no":0,"_primary_term":3,
+               "found":true,"_source":{"o":{"p":2}}})
+    );
+    assert_eq!(docs[1], json!({"_index":"docs","_id":"zz","found":false}));
+    assert_eq!(docs[2]["error"]["type"], "index_not_found_exception");
+    assert_eq!(
+        docs[2]["error"]["root_cause"][0]["reason"],
+        "no such index [nope]"
+    );
+    assert_eq!(docs[3].get("_source"), None, "{}", docs[3]);
+    assert_eq!(docs[3]["found"], true);
+
+    let ids = call(
+        &r,
+        "GET",
+        "/docs/_mget?_source_excludes=o",
+        Some(r#"{"ids":["a","b"]}"#),
+    );
+    let ids = json_of(&ids)["docs"].clone();
+    assert_eq!(ids[0]["_source"], json!({"n":1}));
+    assert_eq!(ids[1]["_source"], json!({"n":2}));
+
+    let empty = call(&r, "POST", "/_mget", Some(r#"{"docs":[]}"#));
+    assert_eq!(empty.status, 400, "{}", empty.text());
+    assert!(
+        empty.text().contains("no documents to get"),
+        "{}",
+        empty.text()
+    );
+    let unnamed = call(&r, "POST", "/_mget", Some(r#"{"ids":["a"]}"#));
+    assert!(
+        unnamed.text().contains("index is missing for doc 0"),
+        "{}",
+        unnamed.text()
+    );
+}
+
+// docs/specs/multi-get AC-5
+#[test]
+fn a_multi_get_with_refresh_refreshes_each_shard_once() {
+    let r = rig();
+    let reply = call(
+        &r,
+        "GET",
+        "/counted/_mget?refresh=true",
+        Some(r#"{"ids":["1","2","3","4"]}"#),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(json_of(&reply)["docs"][3]["found"], false);
+    assert_eq!(
+        COUNTED_REFRESHES.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
 }

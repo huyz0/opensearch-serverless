@@ -13,6 +13,7 @@ mod edge;
 mod error;
 mod follow;
 mod hints;
+mod ip2geo_loop;
 mod ism_loop;
 mod join;
 mod limits;
@@ -86,9 +87,8 @@ pub struct Node {
     dead_logs: Option<Renewal>,
     orphan_sweep: Option<OrphanTimer>,
     pack_collect: Option<Renewal>,
-    ad_loop: Option<Renewal>,
-    alerting_loop: Option<Renewal>,
-    ism_loop: Option<Renewal>,
+    /// The loops that run due scheduled work, dropped in order.
+    loops: Vec<Renewal>,
     provider_loop: Option<Renewal>,
     following: Option<follow::Following>,
     membership: Arc<Membership>,
@@ -351,7 +351,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         Arc::clone(&clock),
     ));
     let mut assembled = assemble::assemble(&node_config, Arc::clone(&store), &budget, writer)
-        .and_then(|a| a.with_health(health, &config.cluster))
+        .and_then(|a| a.with_health(health, (&config.node_id, &config.cluster, config.http)))
         .and_then(|a| a.with_lifecycle(Arc::clone(&readiness), config.drain_settle()))
         .map(|a| crate::search_queue::install(a, config))
         .and_then(|a| usage_route::attach(a, usage, config, &clock, &budget))
@@ -404,7 +404,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let role = Arc::clone(&assembled.role);
     let fleet = support::FleetTick::new(&role, load, &clock, config)
         .with_ramp(&readiness, ramp_ledger.as_ref());
-    let (ad_loop, alerting_loop, ism_loop) = loops::start(
+    let loops = loops::start(
         (&node_config, config, &assembled),
         (&store, &membership, &clock),
         &hints.schedules,
@@ -487,9 +487,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         renewal: Some(renewal),
         dead_logs: Some(dead_logs),
         orphan_sweep,
-        ad_loop,
-        alerting_loop,
-        ism_loop,
+        loops,
         pack_collect: collect_packs(&node_config, config, &store, &membership, &clock, &budget),
         following,
         membership,

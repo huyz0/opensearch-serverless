@@ -29,11 +29,7 @@ pub struct TakeRequest {
 }
 
 fn refuse(status: u16, kind: &'static str, reason: String) -> Refusal {
-    Refusal {
-        status,
-        kind,
-        reason,
-    }
+    Refusal::new(status, kind, reason)
 }
 
 fn text(value: &Json) -> String {
@@ -226,12 +222,7 @@ pub fn name_too_long(repo: &str, name: &str) -> Refusal {
 /// The refusal for an index that is not there.
 #[must_use]
 pub fn index_not_found(index: &str) -> Refusal {
-    refuse(
-        404,
-        "index_not_found",
-        // ALLOC: error path; one message.
-        format!("no such index [{index}]"),
-    )
+    Refusal::index_not_found(index)
 }
 
 /// The refusal for a system index.
@@ -404,7 +395,7 @@ mod tests {
                 400,
                 "invalid_snapshot_name_exception",
             ),
-            (index_not_found("i"), 404, "index_not_found"),
+            (index_not_found("i"), 404, "index_not_found_exception"),
             (system_index("i"), 403, "system_index"),
             (is_alias("a"), 400, "illegal_argument_exception"),
             (unsupported_layout("i"), 501, "unsupported_snapshot_layout"),

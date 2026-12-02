@@ -109,3 +109,79 @@ fn close_calls_the_kinds_close() {
     jobs.close();
     assert_eq!(kind.closed.load(Ordering::SeqCst), 1);
 }
+
+/// A task registry that counts what began and ended, and cancels on demand.
+struct Registry {
+    begun: AtomicUsize,
+    ended: Arc<AtomicUsize>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    refuse: bool,
+}
+
+impl super::RunTasks for Registry {
+    fn begin(&self, _: &str, _: &str) -> Option<super::RunTask> {
+        if self.refuse {
+            return None;
+        }
+        self.begun.fetch_add(1, Ordering::SeqCst);
+        let ended = Arc::clone(&self.ended);
+        Some(super::RunTask::new(Arc::clone(&self.cancel), move || {
+            ended.fetch_add(1, Ordering::SeqCst);
+        }))
+    }
+}
+
+fn registry(refuse: bool) -> Arc<Registry> {
+    Arc::new(Registry {
+        begun: AtomicUsize::new(0),
+        ended: Arc::new(AtomicUsize::new(0)),
+        cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        refuse,
+    })
+}
+
+#[test]
+fn a_run_registers_as_a_task_and_ends_it() {
+    let (tx, rx) = sync_channel(16);
+    let kind = Fake::new(&[("a", "m1")], tx);
+    let tasks = registry(false);
+    let jobs = Driver::new(Arc::clone(&kind), Arc::new(Pool::new(1, 1, 4)))
+        .with_tasks(Arc::clone(&tasks) as _);
+    jobs.pass(0, &["n1"]);
+    rx.recv_timeout(WAIT).unwrap();
+    for _ in 0..50 {
+        if tasks.ended.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(tasks.begun.load(Ordering::SeqCst), 1);
+    assert_eq!(tasks.ended.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_cancelled_run_is_not_executed_and_its_slot_is_not_listed_again() {
+    let (tx, rx) = sync_channel(16);
+    let kind = Fake::new(&[("a", "m1")], tx);
+    let tasks = registry(false);
+    tasks.cancel.store(true, Ordering::SeqCst);
+    let jobs = Driver::new(Arc::clone(&kind), Arc::new(Pool::new(1, 1, 4)))
+        .with_tasks(Arc::clone(&tasks) as _);
+    jobs.pass(0, &["n1"]);
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    assert_eq!(kind.released.load(Ordering::SeqCst), 0);
+    // Still marked in flight: the next pass lists nothing.
+    assert_eq!(jobs.pass(1, &["n1"]), 0);
+    assert_eq!(tasks.begun.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_refused_registration_skips_and_releases_the_run() {
+    let (tx, rx) = sync_channel(16);
+    let kind = Fake::new(&[("a", "m1")], tx);
+    let jobs = Driver::new(Arc::clone(&kind), Arc::new(Pool::new(1, 1, 4)))
+        .with_tasks(registry(true) as _);
+    assert_eq!(jobs.pass(0, &["n1"]), 1);
+    assert_eq!(kind.released.load(Ordering::SeqCst), 1);
+    assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+}

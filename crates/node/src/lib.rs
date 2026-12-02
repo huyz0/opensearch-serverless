@@ -106,6 +106,8 @@ pub mod index_route;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_templates;
 #[cfg(feature = "writer")]
+pub mod info_route;
+#[cfg(feature = "writer")]
 pub mod ingest_run;
 pub mod ip2geo;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
@@ -163,6 +165,8 @@ pub mod meta_hint;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod metadata_block;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod mget_route;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ml_memory_store;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ml_route;
@@ -173,6 +177,8 @@ pub mod nested_setting;
 pub mod newest;
 #[cfg(feature = "reader")]
 pub mod newest_ask;
+#[cfg(feature = "writer")]
+pub mod nodes_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod notifications_assemble;
 #[cfg(all(feature = "reader", feature = "writer"))]

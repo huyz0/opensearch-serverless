@@ -16,9 +16,8 @@ use crate::clock::now_millis;
 use crate::doc_route::{self, DocService};
 use crate::get_route::{self, GetService};
 use crate::handlers::Registry;
-use crate::health_route::{self, HealthService, HealthSource};
 #[cfg(feature = "coordinator")]
-use crate::index_delete::{self, DrainTimer};
+use crate::index_delete;
 #[cfg(feature = "coordinator")]
 use crate::index_route;
 use crate::pit_route::{self, PitService};
@@ -34,13 +33,7 @@ pub use crate::assemble_error::AssembleError;
 /// Buffers the store's bodies stream through, a node's worth.
 const STORE_BUFFERS: usize = 16;
 
-/// The reclaim drain, present when the node serves index admin.
-#[cfg(feature = "coordinator")]
-type Drain = Option<DrainTimer>;
-#[cfg(not(feature = "coordinator"))]
-type Drain = Option<()>;
-
-pub use crate::assemble_writer::Writer;
+pub use crate::assemble_writer::{Drain, Writer};
 
 /// A node built and not yet listening.
 pub struct Assembled {
@@ -72,6 +65,9 @@ pub struct Assembled {
     /// What the index state management runner's actions run through.
     #[cfg(feature = "coordinator")]
     pub(crate) ism_backend: Arc<crate::ism_run::node_backend::NodeBackend>,
+    /// The datasource service, whose refresh tick the job loop can adopt.
+    #[cfg(feature = "coordinator")]
+    pub(crate) ip2geo: Arc<crate::ip2geo_route::Ip2Geo>,
 }
 
 /// A node listening.
@@ -112,24 +108,6 @@ impl Assembled {
     #[must_use]
     pub fn ism_backend(&self) -> Arc<crate::ism_run::node_backend::NodeBackend> {
         Arc::clone(&self.ism_backend)
-    }
-
-    /// Registers `GET /_cluster/health[/{index}]` and `GET /_cat/health` over
-    /// `source`, answering as the cluster named `cluster`. The assembly does
-    /// not make a source: it needs the node's membership, which the caller
-    /// has once it has enrolled.
-    ///
-    /// # Errors
-    ///
-    /// [`AssembleError::Route`] when a health route is registered twice.
-    pub fn with_health(
-        mut self,
-        source: Arc<dyn HealthSource>,
-        cluster: &str,
-    ) -> Result<Self, AssembleError> {
-        let service = Arc::new(HealthService::new(source, cluster));
-        self.router = health_route::routes(self.router, service).map_err(AssembleError::Route)?;
-        Ok(self)
     }
 
     /// Turns the tail overlay on when `parts` say so, and gives the
@@ -335,7 +313,7 @@ pub fn assemble(
         crate::async_search::mount(router, config, budget, Arc::clone(&search) as _)?;
     let bus = crate::lifecycle_bus::Bus::default();
     #[cfg(feature = "coordinator")]
-    let (router, drain, tasks, ism_backend) = {
+    let (router, drain, tasks, ism_backend, ip2geo) = {
         use crate::index_assemble::{index_service, pin_policy, restore_routes, stream_routes};
         let pins = pin_policy(config, &store, budget, sec)?;
         let indices = index_service(config, &store, &clock, bucket_wiring.as_ref(), pins, &bus)?;
@@ -350,7 +328,7 @@ pub fn assemble(
             &bus,
         )?;
         let (router, restores) = restore_routes(router, config, &store, &clock, &deletes, budget)?;
-        let drain = DrainTimer::spawn_gated(
+        let drain = index_delete::DrainTimer::spawn_gated(
             Arc::clone(&deletes),
             config.reclaim_every,
             config.reclaim_gate.clone(),
@@ -372,7 +350,7 @@ pub fn assemble(
         ));
         let router =
             crate::geojson_upload::routes(router, uploads).map_err(AssembleError::Route)?;
-        let router = crate::ip2geo_route::mount(router, &store, &config.base)?;
+        let (router, ip2geo) = crate::ip2geo_route::mount(router, &store, &config.base)?;
         let router = crate::ml_route::mount(
             router,
             &store,
@@ -399,7 +377,7 @@ pub fn assemble(
             .with_scripts(Arc::clone(&script_source) as _),
         );
         let router = crate::by_query::routes(router, by_query).map_err(AssembleError::Route)?;
-        (router, Some(drain), tasks, ism_backend)
+        (router, Some(drain), tasks, ism_backend, ip2geo)
     };
     #[cfg(not(feature = "coordinator"))]
     let drain: Option<()> = None;
@@ -493,6 +471,8 @@ pub fn assemble(
         tasks,
         #[cfg(feature = "coordinator")]
         ism_backend,
+        #[cfg(feature = "coordinator")]
+        ip2geo,
         tail: None,
         budget: budget.clone(),
         cache_records,

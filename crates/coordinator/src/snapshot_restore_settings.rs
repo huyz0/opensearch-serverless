@@ -21,11 +21,7 @@ const FIXED: [&str; 5] = [
 const INDEX_PREFIX: &str = "index.";
 
 fn refuse(status: u16, kind: &'static str, reason: String) -> Refusal {
-    Refusal {
-        status,
-        kind,
-        reason,
-    }
+    Refusal::new(status, kind, reason)
 }
 
 fn illegal(reason: String) -> Refusal {

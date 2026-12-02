@@ -48,6 +48,7 @@ pub fn global_state_too_large(set: &str, limit: &str) -> Refusal {
         reason: format!(
             "restoring the global state would leave [{set}] with more than {limit}; nothing was restored"
         ),
+        index: None,
     }
 }
 
