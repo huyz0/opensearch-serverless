@@ -2259,6 +2259,7 @@ dependencies = [
  "oss-rest",
  "oss-testkit",
  "oss-types",
+ "smallvec",
  "ureq",
 ]
 

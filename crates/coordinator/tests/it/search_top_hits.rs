@@ -29,7 +29,7 @@ fn top(scores: &[f32]) -> TopHitsResult {
         .map(|(i, s)| Hit {
             doc: i as i32,
             score: Some(*s),
-            sort: Vec::new(),
+            sort: Default::default(),
         })
         .collect();
     result
