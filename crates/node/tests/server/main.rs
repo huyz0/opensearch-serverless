@@ -102,10 +102,11 @@ mod index_route;
 mod ingest_run;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ism_delete_action;
-mod ism_managed;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod ism_node_actions;
+// Shared with `process_defaults`, whose ISM test uses the rest of it.
 #[cfg(all(feature = "reader", feature = "writer"))]
+#[allow(dead_code)]
 mod ism_rig;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ism_routes;
@@ -166,8 +167,6 @@ mod pinned_shard;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod pipeline_assemble;
 mod pipeline_geo;
-#[cfg(all(feature = "reader", feature = "writer"))]
-mod pipeline_route;
 mod plugins_builtin;
 mod plugins_idle;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -229,7 +228,6 @@ mod snapshot_route;
 mod snapshot_take;
 mod snapshot_take_size;
 mod sql_names;
-mod sql_routes;
 mod stock_export;
 mod stock_export_budget;
 mod stock_export_refusals;
