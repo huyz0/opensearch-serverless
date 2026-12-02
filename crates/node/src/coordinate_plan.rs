@@ -11,45 +11,24 @@ use super::{Answer, SearchService, Visit};
 impl<S: BlobStore + 'static> SearchService<S> {
     /// What a search of `index` visits: its shard count, and the shards
     /// `routing` narrows it to on an index of several. A routing partition
-    /// or a shard mode visits every shard.
+    /// or a shard mode visits every shard. The count comes from an open
+    /// shard 0, else from the descriptor, one GET kept in `reads` for the
+    /// opens; an index of one shard is opened now, on that read, since the
+    /// search runs on it next.
     pub(in super::super) fn shard_plan(
         &self,
         index: &str,
         routing: Option<&str>,
+        reads: &mut super::super::plan::PlanReads,
     ) -> Result<(usize, Option<Vec<u32>>), Answer> {
-        let held = self.open_shard(index, 0, false)?;
-        let shards = held.shard.meta.number_of_shards;
-        let count = usize::try_from(shards).unwrap_or(usize::MAX);
-        let values = oss_cluster::routing::search_routings(routing);
-        if let Some(layout) = held.shard.meta.layout.clone() {
-            // A shard mode: the live units, or each routing value's own.
-            let routing = oss_cluster::routing::IndexRouting::Units(layout);
-            let only: Vec<u32> = if values.is_empty() {
-                routing.live_shards()
-            } else {
-                routing
-                    .shards_for_search(&values)
-                    .map_or_else(|| routing.live_shards(), |set| set.into_iter().collect())
-            };
-            return Ok((only.len(), Some(only)));
-        }
-        if shards < 2 || values.is_empty() {
-            return Ok((count, None));
-        }
-        let setting = |key: &str, default: u32| match held.shard.meta.settings.get(key) {
-            Some(oss_format::Setting::Value(text)) => text.trim().parse().unwrap_or(default),
-            _ => default,
+        let planned = self.plan_indexes(&[index], reads)?;
+        let Some(shape) = planned.first().map(|p| &p.shape) else {
+            return Ok((0, None));
         };
-        let layout = oss_cluster::routing::DocumentRouting::legacy_scaled(
-            shards,
-            setting("index.routing_partition_size", 1),
-            setting("index.number_of_routing_shards", shards),
-        );
-        // ALLOC: one number per shard visited.
-        let only: Option<Vec<u32>> = layout
-            .ok()
-            .and_then(|l| l.shards_for_search(&values))
-            .map(|set| set.into_iter().collect());
+        let (count, only) = routed(shape, routing);
+        if count == 1 && only.is_none() {
+            self.open_shard_ahead(index, 0, false, reads.ahead(index, 0))?;
+        }
         Ok((only.as_ref().map_or(count, Vec::len), only))
     }
 
@@ -60,6 +39,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         resp: &mut Response<'_>,
         index: &str,
         plan: &(usize, Option<Vec<u32>>),
+        reads: &super::super::plan::PlanReads,
         source: &SearchSource,
         started: Instant,
     ) -> Result<(), RestError> {
@@ -73,7 +53,46 @@ impl<S: BlobStore + 'static> SearchService<S> {
             only: plan.1.as_deref(),
             members: None,
             stop: None,
+            reads: Some(reads),
         };
         self.handle_sharded(resp, index, visit, source, started)
     }
+}
+
+/// The shard count of an index of `shape`, and the shards `routing`
+/// narrows a search of it to when it has several. A shard mode visits its
+/// live units, or each routing value's own.
+pub(in super::super) fn routed(
+    shape: &super::super::plan::Shape,
+    routing: Option<&str>,
+) -> (usize, Option<Vec<u32>>) {
+    let shards = shape.shards;
+    let count = usize::try_from(shards).unwrap_or(usize::MAX);
+    let values = oss_cluster::routing::search_routings(routing);
+    if let Some(layout) = shape.layout.clone() {
+        let routing = oss_cluster::routing::IndexRouting::Units(layout);
+        // ALLOC: one number per live unit visited.
+        let only: Vec<u32> = if values.is_empty() {
+            routing.live_shards()
+        } else {
+            routing
+                .shards_for_search(&values)
+                .map_or_else(|| routing.live_shards(), |set| set.into_iter().collect())
+        };
+        return (only.len(), Some(only));
+    }
+    if shards < 2 || values.is_empty() {
+        return (count, None);
+    }
+    let layout = oss_cluster::routing::DocumentRouting::legacy_scaled(
+        shards,
+        shape.partition,
+        shape.routing_shards,
+    );
+    // ALLOC: one number per shard visited.
+    let only: Option<Vec<u32>> = layout
+        .ok()
+        .and_then(|l| l.shards_for_search(&values))
+        .map(|set| set.into_iter().collect());
+    (count, only)
 }

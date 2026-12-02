@@ -27,6 +27,7 @@ use super::{Answer, SearchService, ShardQuery, Stop, cancelled, send};
 
 #[path = "coordinate_plan.rs"]
 mod plan;
+pub(super) use plan::routed;
 
 /// A search to run once the response's buffers can be reserved: given the
 /// `took` it reports and what grants a buffer.
@@ -44,6 +45,8 @@ pub(super) struct Visit<'a> {
     /// Asked before each shard is queried; none for a search that is never
     /// cancelled.
     pub(super) stop: Option<Stop<'a>>,
+    /// What the plan read ahead of the opens; none, and each open reads all.
+    pub(super) reads: Option<&'a super::plan::PlanReads>,
 }
 
 /// A shard's error, as the text a failure lists.
@@ -83,6 +86,8 @@ struct Local<'a, S: BlobStore + 'static> {
     members: Option<&'a [(String, u32)]>,
     /// Asked before each shard is queried.
     stop: Option<Stop<'a>>,
+    /// What the plan read ahead of the opens.
+    reads: Option<&'a super::plan::PlanReads>,
 }
 
 impl<S: BlobStore + 'static> Shards for Local<'_, S> {
@@ -106,18 +111,22 @@ impl<S: BlobStore + 'static> Shards for Local<'_, S> {
                 .query_frozen_reserving(view, id, number, &self.source, self.reserve)
                 .map_err(ShardError);
         }
-        if let Some((index, number)) = self.members.and_then(|m| m.get(shard)) {
-            return self
-                .service
-                .query_shard_reserving(index, *number, &self.source, self.reserve)
-                .map_err(ShardError);
-        }
-        let shard = self.only.map_or_else(
-            || u32::try_from(shard).unwrap_or(u32::MAX),
-            |only| only.get(shard).copied().unwrap_or(u32::MAX),
-        );
+        let (index, number) = match self.members.and_then(|m| m.get(shard)) {
+            Some((index, number)) => (index.as_str(), *number),
+            None => (
+                self.index,
+                self.only.map_or_else(
+                    || u32::try_from(shard).unwrap_or(u32::MAX),
+                    |only| only.get(shard).copied().unwrap_or(u32::MAX),
+                ),
+            ),
+        };
+        let ahead = self
+            .reads
+            .map(|reads| reads.ahead(index, number))
+            .unwrap_or_default();
         self.service
-            .query_shard_reserving(self.index, shard, &self.source, self.reserve)
+            .query_shard_ahead(index, number, &self.source, self.reserve, ahead)
             .map_err(ShardError)
     }
 
@@ -230,6 +239,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 only: None,
                 members: None,
                 stop: None,
+                reads: None,
             },
             source,
             took_ms,
@@ -258,6 +268,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 only: None,
                 members: None,
                 stop: None,
+                reads: None,
             },
             source,
             took_ms,
@@ -279,6 +290,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             only,
             members,
             stop,
+            reads,
         } = visit;
         let params = Params {
             from: source.from,
@@ -313,6 +325,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             only,
             members,
             stop,
+            reads,
         };
         search(&local, shards, &params)
     }

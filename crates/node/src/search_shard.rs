@@ -122,7 +122,32 @@ impl<S: BlobStore + 'static> SearchService<S> {
         source: &SearchSource,
         reserve: &dyn Fn(usize) -> std::io::Result<()>,
     ) -> Result<ShardQuery<S>, Box<SearchError>> {
-        let held = self.open_shard(index, shard, false).map_err(into_error)?;
+        self.query_shard_ahead(
+            index,
+            shard,
+            source,
+            reserve,
+            oss_reader::ReadAhead::default(),
+        )
+    }
+
+    /// [`Self::query_shard_reserving`], a cold open reading only what
+    /// `ahead` lacks.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::query_shard_reserving`].
+    pub fn query_shard_ahead(
+        &self,
+        index: &str,
+        shard: u32,
+        source: &SearchSource,
+        reserve: &dyn Fn(usize) -> std::io::Result<()>,
+        ahead: oss_reader::ReadAhead<'_>,
+    ) -> Result<ShardQuery<S>, Box<SearchError>> {
+        let held = self
+            .open_shard_ahead(index, shard, false, ahead)
+            .map_err(into_error)?;
         self.query_held(held, index, shard, source, reserve, true)
     }
 
