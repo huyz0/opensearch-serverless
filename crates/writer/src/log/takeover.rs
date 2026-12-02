@@ -58,6 +58,10 @@ pub enum TakeoverError {
     Log(LogError),
     /// The predecessor's lease could not be read again.
     Lease(Refusal),
+    /// The predecessor's lease kept moving its trim point past the fence
+    /// for [`MAX_REFENCES`] rereads: the fence may sit in a hole, so nothing
+    /// is cached and a later call tries again.
+    StillMoving,
 }
 
 impl fmt::Display for TakeoverError {
@@ -65,6 +69,10 @@ impl fmt::Display for TakeoverError {
         match self {
             Self::Log(e) => write!(f, "the predecessor's log: {e}"),
             Self::Lease(e) => write!(f, "the predecessor's lease: {e}"),
+            Self::StillMoving => write!(
+                f,
+                "the predecessor's lease deleted past the fence {MAX_REFENCES} times in a row"
+            ),
         }
     }
 }
@@ -224,6 +232,7 @@ impl NodeLogTakeover {
             ends.insert(epoch, self.end_of(epoch, lease_slot(entry.landed))?);
         }
         if let Some(reread) = &self.reread {
+            let mut settled = false;
             for _ in 0..MAX_REFENCES {
                 let mut moved = false;
                 for now in reread.epochs().map_err(TakeoverError::Lease)? {
@@ -243,8 +252,14 @@ impl NodeLogTakeover {
                     }
                 }
                 if !moved {
+                    settled = true;
                     break;
                 }
+            }
+            // A fence placed in the last round was never checked against a
+            // newer lease: it may be in a hole the writer never reaches.
+            if !settled {
+                return Err(TakeoverError::StillMoving);
             }
         }
         // ALLOC: one header an epoch the lease names, a handful.
