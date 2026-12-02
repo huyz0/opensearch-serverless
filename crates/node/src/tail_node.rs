@@ -191,14 +191,15 @@ impl TailSink for Sink {
     }
 }
 
-/// Flushes queued pushes every interval until dropped.
+/// Runs a flush every interval until dropped; dropping it stops the thread
+/// at once, not at the next tick.
 struct FlushTimer {
     stop: Arc<(Mutex<bool>, Condvar)>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl FlushTimer {
-    fn spawn(push: Arc<TailPush>, every: Duration) -> Self {
+    fn spawn(flush: impl Fn() + Send + 'static, every: Duration) -> Self {
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let signal = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
@@ -214,7 +215,7 @@ impl FlushTimer {
                         return;
                     }
                     drop(stopped);
-                    push.flush();
+                    flush();
                 }
             })
             .ok();
@@ -357,7 +358,7 @@ pub fn wire<S: oss_blob::BlobStore + 'static>(
         keep: Arc::clone(&keep),
         push: Arc::clone(&push),
     }));
-    let timer = FlushTimer::spawn(push, parts.flush_every);
+    let timer = FlushTimer::spawn(move || push.flush(), parts.flush_every);
     let visibility = VisibilityHandle {
         role: Arc::clone(role),
         fresh,
@@ -371,4 +372,56 @@ pub fn wire<S: oss_blob::BlobStore + 'static>(
         },
         registry,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Instant;
+
+    use super::*;
+
+    fn counting() -> (Arc<AtomicU32>, impl Fn() + Send + 'static) {
+        let count = Arc::new(AtomicU32::new(0));
+        let seen = Arc::clone(&count);
+        (count, move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+
+    #[test]
+    fn a_timer_flushes_each_interval_and_never_after_it_is_dropped() {
+        let (count, flush) = counting();
+        let timer = FlushTimer::spawn(flush, Duration::from_millis(1));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while count.load(Ordering::SeqCst) < 3 {
+            assert!(Instant::now() < deadline, "the timer flushes");
+            std::thread::yield_now();
+        }
+        drop(timer);
+        let after = count.load(Ordering::SeqCst);
+        // Twenty intervals: a thread left running would flush in them.
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(count.load(Ordering::SeqCst), after, "the thread stopped");
+    }
+
+    #[test]
+    fn dropping_a_timer_stops_it_before_its_interval_and_nothing_flushed_early() {
+        let (count, flush) = counting();
+        let timer = FlushTimer::spawn(flush, Duration::from_secs(3600));
+        let (done, dropped) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            drop(timer);
+            let _ = done.send(());
+        });
+        assert!(
+            dropped.recv_timeout(Duration::from_secs(30)).is_ok(),
+            "woken at once, not at the hour"
+        );
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            0,
+            "no flush before the interval"
+        );
+    }
 }
