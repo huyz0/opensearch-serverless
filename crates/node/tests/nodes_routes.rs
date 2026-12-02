@@ -101,8 +101,10 @@ fn cat_nodes_draws_stock_columns_and_refuses_when_the_membership_is_unreadable()
     let text = get(&r, "/_cat/nodes?v");
     assert!(text.text().starts_with("ip "), "{}", text.text());
     assert!(text.text().contains(" name\n"), "{}", text.text());
-    let columns = get(&r, "/_cat/nodes?h=ip");
-    assert_eq!(columns.status, 501, "{}", columns.text());
+    // docs/specs/cat-columns AC-4
+    let columns = get(&r, "/_cat/nodes?h=n,r,i&s=n:desc");
+    assert_eq!(columns.status, 200, "{}", columns.text());
+    assert_eq!(columns.text(), "n2 s  10.0.0.2\nn1 is 10.0.0.1\n");
     r.fake.unreadable.store(true, Ordering::SeqCst);
     assert_eq!(get(&r, "/_cat/nodes").status, 503);
     assert_eq!(get(&r, "/_nodes").status, 503);

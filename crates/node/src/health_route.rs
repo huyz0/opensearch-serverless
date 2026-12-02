@@ -17,7 +17,6 @@ use oss_cluster::LivenessOracle;
 use oss_cluster::Membership;
 use oss_cluster::heads::ShardHeadStore;
 use oss_coordinator::cat::health::answer;
-use oss_coordinator::cat::table::unsupported;
 use oss_coordinator::cluster::health::{
     HeadRead, Health, IndexHealth, IndexInput, NodeCondition, Params, ShardState, Status, compute,
     refuse,
@@ -230,14 +229,11 @@ impl HealthService {
         let cat = req.raw_path().starts_with("/_cat");
         let status = req.param("wait_for_status");
         let level = req.param("level");
-        let columns = req.param("h");
-        let sort = req.param("s");
         let events = req.param("wait_for_events");
         let active = req.param("wait_for_active_shards");
-        let cat_unsupported = unsupported(columns.as_deref(), sort.as_deref());
         let params = Params {
             cat,
-            cat_unsupported,
+            cat_unsupported: None,
             wait_for_status: status.as_deref(),
             wait_for_active_shards: active.as_deref(),
             wait_for_events: events.as_deref(),
@@ -305,7 +301,14 @@ impl HealthService {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs())
             });
-            let table = answer(&self.cluster, &health, now, format.as_deref(), verbose);
+            let table = answer(
+                &self.cluster,
+                &health,
+                now,
+                (format.as_deref(), verbose),
+                (req.param("h").as_deref(), req.param("s").as_deref()),
+            )
+            .map_err(RestError::illegal_argument)?;
             return send_table(resp, &table);
         }
         let satisfied =

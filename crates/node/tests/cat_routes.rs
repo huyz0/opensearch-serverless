@@ -19,16 +19,16 @@ fn cat_indices_answers_names_lists_and_prefixes_and_refuses_paging() {
     assert_eq!(all.status, 200, "{}", all.text());
     assert_eq!(
         all.text(),
-        "docs   docs-uuid   3 0 open 1\nlogs-a logs-a-uuid 2 0 open 1\nlogs-b logs-b-uuid 1 0 open 1\n"
+        "green open docs   docs-uuid   3 0 1\ngreen open logs-a logs-a-uuid 2 0 1\ngreen open logs-b logs-b-uuid 1 0 1\n"
     );
     let prefix = get(&r, "/_cat/indices/logs-*?format=json");
     assert_eq!(
         prefix.text(),
-        r#"[{"index":"logs-a","uuid":"logs-a-uuid","pri":"2","rep":"0","status":"open","mapping_version":"1"},{"index":"logs-b","uuid":"logs-b-uuid","pri":"1","rep":"0","status":"open","mapping_version":"1"}]"#
+        r#"[{"health":"green","status":"open","index":"logs-a","uuid":"logs-a-uuid","pri":"2","rep":"0","mapping_version":"1"},{"health":"green","status":"open","index":"logs-b","uuid":"logs-b-uuid","pri":"1","rep":"0","mapping_version":"1"}]"#
     );
     assert_eq!(
         get(&r, "/_cat/indices/docs,logs-b?v=true").text(),
-        "index  uuid        pri rep status mapping_version\ndocs   docs-uuid   3   0   open   1\nlogs-b logs-b-uuid 1   0   open   1\n"
+        "health status index  uuid        pri rep mapping_version\ngreen  open   docs   docs-uuid   3   0   1\ngreen  open   logs-b logs-b-uuid 1   0   1\n"
     );
     assert_eq!(get(&r, "/_cat/indices/zzz-*").text(), "");
     let absent = get(&r, "/_cat/indices/docs,nope");
@@ -142,8 +142,7 @@ fn list_indices_refuses_what_plan_refuses() {
         assert_eq!(reply.status, 400, "{target}: {}", reply.text());
         assert!(reply.text().contains(words), "{target}: {}", reply.text());
     }
-    assert_eq!(get(&r, "/_list/indices?h=index").status, 501);
-    assert_eq!(get(&r, "/_cat/indices?s=index").status, 501);
+    assert_eq!(get(&r, "/_list/indices?s=index").status, 501);
 }
 
 #[test]
@@ -190,9 +189,9 @@ fn an_alias_stands_for_its_members_each_listed_once() {
             &mut vec![0u8; cluster_support::BUF],
         )
         .expect("alias");
-    let row = |n: &str| format!("{n} {n}-uuid 1 0 open 1\n");
+    let row = |n: &str| format!("green open {n} {n}-uuid 1 0 1\n");
     let names = |target: &str| {
-        get(&r, target)
+        get(&r, &format!("{target}?h=index"))
             .text()
             .lines()
             .map(|l| l.split(' ').next().unwrap_or_default().to_owned())
@@ -230,7 +229,10 @@ fn a_pattern_skips_a_deleted_name_and_a_name_asked_for_is_refused() {
     // The tombstone is listed under the prefix but is no index: the pattern drops it.
     let by_pattern = get(&r, "/_cat/indices/gone*");
     assert_eq!(by_pattern.status, 200, "{}", by_pattern.text());
-    assert_eq!(by_pattern.text(), "gone-too gone-too-uuid 1 0 open 1\n");
+    assert_eq!(
+        by_pattern.text(),
+        "green open gone-too gone-too-uuid 1 0 1\n"
+    );
     let by_name = get(&r, "/_cat/indices/gone");
     assert_eq!(by_name.status, 404, "{}", by_name.text());
 }
@@ -279,6 +281,55 @@ fn cat_health_is_one_row_in_text_or_json() {
             .header("content-type")
             .is_some_and(|t| t.starts_with("application/json"))
     );
-    assert_eq!(get(&r, "/_cat/health?h=status").status, 501);
-    assert_eq!(get(&r, "/_cat/health?s=status").status, 501);
+    assert_eq!(get(&r, "/_cat/health?h=status").text(), "green\n");
+    assert_eq!(get(&r, "/_cat/health?s=status").status, 200);
+}
+
+// docs/specs/cat-columns AC-4
+#[test]
+fn the_cat_tables_take_h_and_s_and_a_list_walk_refuses_s() {
+    let r = rig();
+    for (name, shards) in [("logs-a", 2), ("logs-b", 1), ("docs", 3)] {
+        index(&r, name, shards);
+    }
+    let picked = get(&r, "/_cat/indices?h=i,p,h&s=p:desc&v");
+    assert_eq!(picked.status, 200, "{}", picked.text());
+    assert_eq!(
+        picked.text(),
+        "i      p h\ndocs   3 green\nlogs-a 2 green\nlogs-b 1 green\n"
+    );
+    let unknown = get(&r, "/_cat/indices?s=nope");
+    assert_eq!(unknown.status, 400, "{}", unknown.text());
+    assert!(
+        unknown
+            .text()
+            .contains("Unable to sort by unknown sort key `nope`"),
+        "{}",
+        unknown.text()
+    );
+    assert_eq!(
+        get(&r, "/_list/indices?h=index").text(),
+        "docs\nlogs-a\nlogs-b\nnext_token null\n"
+    );
+    assert_eq!(get(&r, "/_list/indices?s=index").status, 501);
+    assert_eq!(
+        get(&r, "/_cat/indices?health=green&h=i").text(),
+        "docs\nlogs-a\nlogs-b\n"
+    );
+    assert_eq!(get(&r, "/_cat/indices?health=yellow").text(), "");
+    assert_eq!(get(&r, "/_cat/indices?health=blue").status, 400);
+    assert_eq!(
+        get(&r, "/_cat/health?h=st,t,cluster&ts=false").text(),
+        "green - test-cluster\n"
+    );
+    let stamped = get(&r, "/_cat/health?h=t");
+    assert!(
+        stamped
+            .text()
+            .trim()
+            .parse::<u64>()
+            .is_ok_and(|e| e > 1_700_000_000),
+        "{}",
+        stamped.text()
+    );
 }

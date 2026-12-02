@@ -2,6 +2,8 @@
 //! caller that asked for a structured format, whole or as one page of a
 //! `_list` walk.
 
+use std::cmp::Ordering;
+
 use oss_doc::mapping::json::write_str;
 
 /// The words of the refusal when `h` selects columns.
@@ -47,7 +49,12 @@ pub struct Answer {
 #[derive(Clone, Debug)]
 pub struct Table<const N: usize> {
     headers: [&'static str; N],
+    /// Other names a column answers to: (alias, header).
+    aliases: &'static [(&'static str, &'static str)],
     rows: Vec<[String; N]>,
+    /// The columns drawn, each with the name it is headed by; every column
+    /// under its own name when nothing was selected.
+    shown: Option<Vec<(usize, &'static str)>>,
 }
 
 impl<const N: usize> Table<N> {
@@ -56,8 +63,103 @@ impl<const N: usize> Table<N> {
     pub fn new(headers: [&'static str; N]) -> Self {
         Self {
             headers,
+            aliases: &[],
             // ALLOC: empty until rows are added.
             rows: Vec::new(),
+            shown: None,
+        }
+    }
+
+    /// The table with these other names for its columns, as (alias, header).
+    #[must_use]
+    pub fn with_aliases(mut self, aliases: &'static [(&'static str, &'static str)]) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// The column `name` names, by its header or an alias.
+    fn column(&self, name: &str) -> Option<(usize, &'static str)> {
+        if let Some(i) = self.headers.iter().position(|h| *h == name) {
+            return self.headers.get(i).map(|h| (i, *h));
+        }
+        self.aliases
+            .iter()
+            .filter(|(a, _)| *a == name)
+            .find_map(|(alias, header)| {
+                let i = self.headers.iter().position(|h| h == header)?;
+                Some((i, *alias))
+            })
+    }
+
+    /// Selects and orders what is drawn, as `RestTable` does: `columns` (the
+    /// `h` parameter) names columns by header, alias or `*` glob, in the
+    /// order given, each once, dropping a name no column has; `sort` (the
+    /// `s` parameter) orders the rows by columns named or aliased, each
+    /// `:asc` (the default) or `:desc`, numbers as numbers and `null` first,
+    /// rows that tie keeping their order.
+    ///
+    /// # Errors
+    ///
+    /// The words of the refusal of a sort key no column has.
+    pub fn shape(&mut self, columns: Option<&str>, sort: Option<&str>) -> Result<(), String> {
+        if let Some(sort) = sort {
+            // ALLOC: one key a sort column, bounded by the parameter.
+            let mut keys = Vec::new();
+            for key in sort.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+                let (name, desc) = match key.strip_suffix(":desc") {
+                    Some(name) => (name, true),
+                    None => (key.strip_suffix(":asc").unwrap_or(key), false),
+                };
+                let Some((i, _)) = self.column(name) else {
+                    // ALLOC: error path; one message.
+                    return Err(format!("Unable to sort by unknown sort key `{name}`"));
+                };
+                keys.push((i, desc));
+            }
+            self.rows.sort_by(|a, b| {
+                keys.iter()
+                    .map(|&(i, desc)| {
+                        let o = compare(&a[i], &b[i]);
+                        if desc { o.reverse() } else { o }
+                    })
+                    .find(|o| o.is_ne())
+                    .unwrap_or(Ordering::Equal)
+            });
+        }
+        if let Some(columns) = columns {
+            // ALLOC: one entry a column, at most N.
+            let mut shown: Vec<(usize, &'static str)> = Vec::new();
+            let mut add = |c: (usize, &'static str)| {
+                if !shown.iter().any(|s| s.1 == c.1) {
+                    shown.push(c);
+                }
+            };
+            for name in columns.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                if name.contains('*') {
+                    for (i, header) in self.headers.iter().enumerate() {
+                        let aliased = self
+                            .aliases
+                            .iter()
+                            .any(|(a, h)| h == header && glob(name, a));
+                        if glob(name, header) || aliased {
+                            add((i, header));
+                        }
+                    }
+                } else if let Some(c) = self.column(name) {
+                    add(c);
+                }
+            }
+            self.shown = Some(shown);
+        }
+        Ok(())
+    }
+
+    /// The columns drawn, with the names they are headed by.
+    fn columns(&self) -> Vec<(usize, &'static str)> {
+        match &self.shown {
+            Some(shown) => shown.clone(),
+            // ALLOC: one entry a column, N.
+            None => self.headers.iter().copied().enumerate().collect(),
         }
     }
 
@@ -94,24 +196,30 @@ impl<const N: usize> Table<N> {
     /// `verbose`; a page ends with its `next_token` line.
     #[must_use]
     pub fn text(&self, verbose: bool, page: Option<Page<'_>>) -> String {
-        let mut widths = [0usize; N];
+        let columns = self.columns();
+        // ALLOC: one width a column drawn, at most N.
+        let mut widths = vec![0usize; columns.len()];
         if verbose {
-            for (w, h) in widths.iter_mut().zip(&self.headers) {
+            for (w, (_, h)) in widths.iter_mut().zip(&columns) {
                 *w = width(h);
             }
         }
         for row in &self.rows {
-            for (w, cell) in widths.iter_mut().zip(row) {
-                *w = (*w).max(width(cell));
+            for (w, (i, _)) in widths.iter_mut().zip(&columns) {
+                *w = (*w).max(width(&row[*i]));
             }
         }
         // ALLOC: one string, bounded by the rows the caller read.
         let mut out = String::new();
         if verbose {
-            line(&mut out, &self.headers, &widths);
+            // ALLOC: one name a column drawn, at most N.
+            let names: Vec<&str> = columns.iter().map(|(_, h)| *h).collect();
+            line(&mut out, &names, &widths);
         }
         for row in &self.rows {
-            line(&mut out, row, &widths);
+            // ALLOC: one reference a column drawn, at most N.
+            let cells: Vec<&str> = columns.iter().map(|(i, _)| row[*i].as_str()).collect();
+            line(&mut out, &cells, &widths);
         }
         if let Some(page) = page {
             out.push_str("next_token ");
@@ -137,19 +245,20 @@ impl<const N: usize> Table<N> {
             write_str(&mut out, page.entity);
             out.push(':');
         }
+        let columns = self.columns();
         out.push('[');
         for (n, row) in self.rows.iter().enumerate() {
             if n > 0 {
                 out.push(',');
             }
             out.push('{');
-            for (i, (header, cell)) in self.headers.iter().zip(row).enumerate() {
-                if i > 0 {
+            for (n, (i, header)) in columns.iter().enumerate() {
+                if n > 0 {
                     out.push(',');
                 }
                 write_str(&mut out, header);
                 out.push(':');
-                write_str(&mut out, cell);
+                write_str(&mut out, &row[*i]);
             }
             out.push('}');
         }
@@ -158,6 +267,31 @@ impl<const N: usize> Table<N> {
             out.push('}');
         }
         out
+    }
+}
+
+/// How two cells sort: `null` first, numbers as numbers, else as text.
+fn compare(a: &str, b: &str) -> Ordering {
+    match (a, b) {
+        ("null", "null") => Ordering::Equal,
+        ("null", _) => Ordering::Less,
+        (_, "null") => Ordering::Greater,
+        _ => match (a.parse::<f64>(), b.parse::<f64>()) {
+            (Ok(x), Ok(y)) => x.total_cmp(&y),
+            _ => a.cmp(b),
+        },
+    }
+}
+
+/// Whether `name` matches `glob`, `*` matching any run, as `Regex.simpleMatch`.
+fn glob(glob: &str, name: &str) -> bool {
+    match glob.split_once('*') {
+        None => glob == name,
+        Some((head, rest)) => name.strip_prefix(head).is_some_and(|tail| {
+            (0..=tail.len())
+                .filter(|&i| tail.is_char_boundary(i))
+                .any(|i| self::glob(rest, &tail[i..]))
+        }),
     }
 }
 

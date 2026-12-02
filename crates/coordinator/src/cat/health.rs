@@ -20,30 +20,77 @@ const COLUMNS: [&str; 13] = [
     "active_shards_percent",
 ];
 
+/// Stock's other names for the columns (`RestHealthAction`, `Table`); `t`
+/// is the epoch while there is one, else the shard count.
+const ALIASES: &[(&str, &str)] = &[
+    ("t", "epoch"),
+    ("time", "epoch"),
+    ("ts", "timestamp"),
+    ("hms", "timestamp"),
+    ("hhmmss", "timestamp"),
+    ("cl", "cluster"),
+    ("st", "status"),
+    ("nt", "node.total"),
+    ("nodeTotal", "node.total"),
+    ("nd", "node.data"),
+    ("nodeData", "node.data"),
+    ("dcm", "discovered_cluster_manager"),
+    ("dm", "discovered_cluster_manager"),
+    ("discovered_master", "discovered_cluster_manager"),
+    ("t", "shards"),
+    ("sh", "shards"),
+    ("shards.total", "shards"),
+    ("shardsTotal", "shards"),
+    ("p", "pri"),
+    ("shards.primary", "pri"),
+    ("shardsPrimary", "pri"),
+    ("r", "relo"),
+    ("shards.relocating", "relo"),
+    ("shardsRelocating", "relo"),
+    ("i", "init"),
+    ("shards.initializing", "init"),
+    ("shardsInitializing", "init"),
+    ("u", "unassign"),
+    ("shards.unassigned", "unassign"),
+    ("shardsUnassigned", "unassign"),
+    ("pt", "pending_tasks"),
+    ("pendingTasks", "pending_tasks"),
+    ("mtwt", "max_task_wait_time"),
+    ("maxTaskWaitTime", "max_task_wait_time"),
+    ("asp", "active_shards_percent"),
+    ("activeShardsPercent", "active_shards_percent"),
+];
+
 /// The one-row `_cat/health` answer for `cluster` in stock's columns
 /// (`RestHealthAction`): `epoch` and `timestamp` from `now_secs` when given
 /// (`ts` not false), then the status, the node count as total and as data
 /// nodes, no cluster manager, and the shard counts. Without an index asked
 /// about, `shards` and `pri` are `-`; the counts nothing here has (relocating,
-/// initializing, pending tasks) are 0, as they always are.
-#[must_use]
+/// initializing, pending tasks) are 0, as they always are. `shape` is the
+/// request's `h` and `s`.
+///
+/// # Errors
+///
+/// The words of the refusal of an unknown sort key.
 pub fn answer(
     cluster: &str,
     health: &Health,
     now_secs: Option<u64>,
-    format: Option<&str>,
-    verbose: bool,
-) -> Answer {
+    (format, verbose): (Option<&str>, bool),
+    (columns, sort): (Option<&str>, Option<&str>),
+) -> Result<Answer, String> {
     let cells = cells(cluster, health);
     match now_secs {
         None => {
-            let mut table = Table::new(COLUMNS);
+            let mut table = Table::new(COLUMNS).with_aliases(ALIASES);
             table.row(cells);
-            table.answer(format, verbose, None)
+            table.shape(columns, sort)?;
+            Ok(table.answer(format, verbose, None))
         }
         Some(now) => {
             let mut headers = ["epoch", "timestamp"].iter().chain(&COLUMNS).copied();
-            let mut table = Table::new(std::array::from_fn(|_| headers.next().unwrap_or("")));
+            let mut table = Table::new(std::array::from_fn(|_| headers.next().unwrap_or("")))
+                .with_aliases(ALIASES);
             let [a, b, c, d, e, f, g, h, i, j, k, l, m] = cells;
             // ALLOC: the two time cells.
             table.row([
@@ -63,7 +110,8 @@ pub fn answer(
                 l,
                 m,
             ]);
-            table.answer(format, verbose, None)
+            table.shape(columns, sort)?;
+            Ok(table.answer(format, verbose, None))
         }
     }
 }

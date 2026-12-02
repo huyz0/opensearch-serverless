@@ -14,7 +14,7 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use oss_coordinator::cat::table::{Table, unsupported};
+use oss_coordinator::cat::table::Table;
 use oss_format::NodeLease;
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
 
@@ -69,6 +69,24 @@ const CAT_COLUMNS: [&str; 11] = [
     "node.roles",
     "cluster_manager",
     "name",
+];
+
+/// Stock's other names for the cat nodes columns (`RestNodesAction`).
+const CAT_ALIASES: &[(&str, &str)] = &[
+    ("i", "ip"),
+    ("hp", "heap.percent"),
+    ("heapPercent", "heap.percent"),
+    ("rp", "ram.percent"),
+    ("ramPercent", "ram.percent"),
+    ("l", "load_1m"),
+    ("r", "node.role"),
+    ("role", "node.role"),
+    ("nodeRole", "node.role"),
+    ("rs", "node.roles"),
+    ("cm", "cluster_manager"),
+    ("m", "cluster_manager"),
+    ("master", "cluster_manager"),
+    ("n", "name"),
 ];
 
 /// The answer to the nodes routes, over a [`HealthSource`]'s leases.
@@ -183,12 +201,9 @@ impl NodesService {
     }
 
     fn cat(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        if let Some(reason) = unsupported(req.param("h").as_deref(), req.param("s").as_deref()) {
-            return Err(refuse(501, "unsupported_cat_parameter", reason));
-        }
         let format = req.param("format");
         let verbose = flag(req, "v", false);
-        let mut table = Table::new(CAT_COLUMNS);
+        let mut table = Table::new(CAT_COLUMNS).with_aliases(CAT_ALIASES);
         for lease in self.members()?.iter() {
             table.row_opt([
                 Some(host_of(&lease.address).to_owned()),
@@ -204,6 +219,9 @@ impl NodesService {
                 Some(lease.display_name().to_owned()),
             ]);
         }
+        table
+            .shape(req.param("h").as_deref(), req.param("s").as_deref())
+            .map_err(RestError::illegal_argument)?;
         send_table(resp, &table.answer(format.as_deref(), verbose, None))
     }
 
