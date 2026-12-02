@@ -427,6 +427,52 @@ fn a_group_the_limiter_refuses_is_neither_applied_nor_logged_and_answers_429() {
     assert_eq!(limiter.stats().in_flight, 0, "the slot is given back");
 }
 
+// docs/adr/0102 limiter: a bulk over many shards applied together is
+// refused per item when the limiter has no room, and logs nothing.
+#[test]
+fn a_many_shard_bulk_the_limiter_has_no_room_for_is_refused_item_by_item() {
+    let (r, limiter) = limited(1);
+    open(&r, "logs", 8);
+    let held = limiter.admit(0).expect("the slot");
+    let before = puts(&r);
+    let items = bulk(&r, "logs", &docs((0..64).map(|d| format!("k{d:02}"))));
+    assert_eq!(items.len(), 64);
+    for item in &items {
+        let ItemResult::Failed { status, .. } = &item.result else {
+            panic!("refused");
+        };
+        assert_eq!(*status, 429);
+    }
+    assert_eq!(puts(&r), before, "nothing logged");
+    drop(held);
+    assert_eq!(limiter.stats().in_flight, 0, "no slot is kept");
+}
+
+// docs/adr/0102 limiter: a limit below the shard count narrows the fan-out
+// without refusing or losing an item.
+#[test]
+fn a_many_shard_bulk_over_a_narrow_limit_lands_every_item() {
+    let (r, limiter) = limited(2);
+    open(&r, "logs", 8);
+    let ids: Vec<String> = (0..64).map(|d| format!("k{d:02}")).collect();
+    let items = bulk(&r, "logs", &docs(ids.iter().cloned()));
+    assert_eq!(items.len(), 64);
+    assert_eq!(written(&items), 64, "none refused for a narrow limit");
+    assert_eq!(limiter.stats().in_flight, 0, "every slot is given back");
+}
+
+// docs/adr/0102: applying the groups together adds no log PUT a shard.
+#[test]
+fn a_many_shard_bulk_puts_at_most_one_log_blob_a_group() {
+    let r = rig();
+    open(&r, "logs", 8);
+    let before = puts(&r);
+    let items = bulk(&r, "logs", &docs((0..64).map(|d| format!("k{d:02}"))));
+    assert_eq!(written(&items), 64);
+    let used = puts(&r) - before;
+    assert!(used <= 8, "{used} PUTs for 8 groups");
+}
+
 // docs/specs/write-backpressure AC-2
 #[test]
 fn a_failed_log_append_lowers_the_limit_and_a_landed_one_does_not() {
