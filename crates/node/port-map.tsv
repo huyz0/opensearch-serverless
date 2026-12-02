@@ -192,6 +192,7 @@ src/warm_setting.rs	new		the per-index switch that leaves an index out of warm c
 src/alias_route/mod.rs	new		alias add, remove and read routes over the alias mutation protocol; names are literal, the Java's patterns need a listing
 src/alias_route/change.rs	new		one alias change: add or remove a member by compare-and-swap, retried while another writer swaps the alias
 src/alias_route/parse.rs	new		the names, write flag and action list an alias request asks for
+src/alias_route/cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestAliasAction.java@3.10.0	the columns and aliases of the cat alias table for one named alias, from the alias read; the bare route needs a listing and is refused
 src/boot/config/tests/resident.rs	new		tests for the resident page bound and search queue settings
 src/data_stream_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/DataStreamHandler.java	the put, get and delete routes over the stream's alias record; names are literal, the Java's patterns and comma lists need a listing, and the backing index has no `_data_stream_timestamp` mapper
 src/data_stream_route/render.rs	new		the body of a stream read as core renders it

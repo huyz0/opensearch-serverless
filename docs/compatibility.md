@@ -30,6 +30,8 @@ Invariant I-13 in [invariants.md](invariants.md) holds the suite to this: `crate
 
 The cat tables take `h` (names, stock's aliases, `*` globs) and `s` (`:asc`, `:desc`), and `_cat/indices` leads with stock's `health status index uuid pri rep`, then `mapping_version`, and filters by `health` ([cat-columns](specs/cat-columns/SPEC.md)). **Differs:** `_cat/indices` has no `docs.count` or size columns (they are shard facts, and reading every shard to draw a table costs a request an index); an unknown sort key is 400, not stock's 500; `_list/indices` refuses `s`, as a walk is ordered by name.
 
+`GET /_cat/aliases/{name}` draws a named alias, a row a member with its write flag ([cat-aliases](specs/cat-aliases/SPEC.md)). **Differs:** the bare `_cat/aliases` is refused with 501, as `GET /_alias` is, since every alias would need a listing.
+
 `GET|POST [/{index}]/_mget` answers a `docs` or `ids` multi get, each document as a get answers it and a failure in its place, with per-document `_source` filters ([multi-get](specs/multi-get/SPEC.md)). **Refused:** `stored_fields`, more than 10,000 documents, and a body over 1 MiB. **Differs:** with security on it needs `all_access`.
 
 A missing index answers stock's 404 `index_not_found_exception` "no such index [<name>]" with `index`, `resource.id`, `resource.type` and `index_uuid` on every route; the Java shell's own handlers answer `index_not_found` "no such index: <name>" on delete, mapping, point in time, cat and health.
