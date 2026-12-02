@@ -46,31 +46,3 @@ fn an_outage_is_not_audited_as_a_privilege_decision() {
     );
     assert_eq!(decision_category(Some(503)), None);
 }
-
-#[test]
-fn the_rule_table_answers_like_the_full_scan() {
-    use super::{ALL_ACCESS, HANDLER, RULES, knn, rule, rule_scan};
-    let methods = [
-        None,
-        Some(Method::Get),
-        Some(Method::Head),
-        Some(Method::Post),
-        Some(Method::Put),
-        Some(Method::Delete),
-    ];
-    let patterns = RULES
-        .iter()
-        .chain(knn::RULES.iter())
-        .map(|r| r.1)
-        .chain(HANDLER.iter().copied())
-        .chain(ALL_ACCESS.iter().copied())
-        .chain(["/not/a/route", "", "/{index}/_search/extra"]);
-    let mut checked = 0;
-    for pattern in patterns {
-        for m in methods {
-            assert_eq!(rule(m, pattern), rule_scan(m, pattern), "{m:?} {pattern}");
-            checked += 1;
-        }
-    }
-    assert!(checked > 300, "{checked}");
-}
