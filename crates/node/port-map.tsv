@@ -586,6 +586,8 @@ src/job_loop/mod.rs	new		the one loop and pool that run due scheduled work (ADR 
 src/job_loop/pool.rs	new		the bounded tenant-fair worker pool: a per-tenant running cap, round-robin across tenants, a bounded queue that skips and counts
 src/job_loop/pool_tests.rs	new		the pool: the cap, the full queue, a panicking item, stop
 src/meta_hint.rs	new		a peer that changed the cluster settings or a schedule registry hints the others to read it now; the Java has no such action
+src/meta_hint/relay.rs	new		a hint carries an id and hops and is passed on to random peers, each node dropping one it has seen; the Java has no such action
+src/meta_hint/send.rs	new		the thread that sends a hint to random live peers, signed as every transport call; the Java has no such action
 src/boot/hints.rs	new		wires the change hint at boot; the Java has none
 src/boot/loops.rs	new		starts the plugin schedule loops together; the Java runs them as plugin jobs
 src/job_loop/kind.rs	new		the kind a scheduler implements and the loop that drives every kind on one pool (ADR 0103)
