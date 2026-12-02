@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use oss_format::{ShardKey, WalRecord};
 
-use super::{CommitError, Inner, NodeLogCommitter};
+use super::{CommitError, CommitterConfig, Inner, NodeLogCommitter};
 use crate::log::window::{Counted, Latch, Window};
 
 impl NodeLogCommitter {
@@ -107,7 +107,7 @@ impl NodeLogCommitter {
                 .is_none_or(|w| w.full(max_bytes, max_records))
         {
             let now = Instant::now();
-            let mut closes_at = now.checked_add(self.config.window).unwrap_or(now);
+            let mut closes_at = paced_close(&self.config, now, inner.last_flush_started);
             if self.idle_flush.load(Ordering::Relaxed) {
                 // Paced by the last blob: a record finding the log quiet for
                 // a whole window goes at once.
@@ -129,6 +129,24 @@ impl NodeLogCommitter {
     }
 }
 
+/// When a window opened at `now` closes: `window` after it, or later, up to
+/// `max_window`, when the last log PUT began less than `put_interval` ago,
+/// so a busy node's log PUTs stay under the rate that interval names while a
+/// node writing lightly keeps the short window.
+pub(super) fn paced_close(
+    config: &CommitterConfig,
+    now: Instant,
+    last_started: Option<Instant>,
+) -> Instant {
+    let base = now.checked_add(config.window).unwrap_or(now);
+    let (Some(last), false) = (last_started, config.put_interval.is_zero()) else {
+        return base;
+    };
+    let ceiling = now.checked_add(config.max_window).unwrap_or(base);
+    let paced = last.checked_add(config.put_interval).unwrap_or(base);
+    base.max(paced.min(ceiling))
+}
+
 /// Encodes each record once, with the bytes of id and source a window
 /// counts for it (the Java's `contentBytes`).
 pub(super) fn encode_all(records: &[WalRecord<'_>]) -> Result<Vec<Counted>, CommitError> {
@@ -143,4 +161,66 @@ pub(super) fn encode_all(records: &[WalRecord<'_>]) -> Result<Vec<Counted>, Comm
         })
         // ALLOC: one encoded record a record given, which the caller holds already.
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    fn config(put_interval: u64) -> CommitterConfig {
+        CommitterConfig {
+            window: ms(100),
+            max_window: ms(250),
+            put_interval: ms(put_interval),
+            ..CommitterConfig::default()
+        }
+    }
+
+    #[test]
+    fn without_a_budget_every_window_is_the_short_one() {
+        let now = Instant::now();
+        assert_eq!(paced_close(&config(0), now, Some(now)), now + ms(100));
+        assert_eq!(paced_close(&config(0), now, None), now + ms(100));
+    }
+
+    #[test]
+    fn a_node_writing_lightly_keeps_the_short_window() {
+        let now = Instant::now();
+        // The last PUT began a second ago, past a 200 ms interval.
+        assert_eq!(
+            paced_close(&config(200), now + ms(1_000), Some(now)),
+            now + ms(1_100)
+        );
+        assert_eq!(
+            paced_close(&config(200), now, None),
+            now + ms(100),
+            "the first window"
+        );
+    }
+
+    #[test]
+    fn a_busy_node_lengthens_the_window_to_the_interval() {
+        let now = Instant::now();
+        // The last PUT began 50 ms ago: the next may start 150 ms from now,
+        // which is past the 100 ms window and within 250 ms.
+        assert_eq!(
+            paced_close(&config(200), now + ms(50), Some(now)),
+            now + ms(200)
+        );
+    }
+
+    #[test]
+    fn the_window_never_passes_the_maximum_or_drops_below_the_minimum() {
+        let now = Instant::now();
+        // An interval of a second would ask 1 s; the cap is 250 ms.
+        assert_eq!(paced_close(&config(1_000), now, Some(now)), now + ms(250));
+        // A 10 ms interval is under the 100 ms window.
+        assert_eq!(paced_close(&config(10), now, Some(now)), now + ms(100));
+    }
 }
