@@ -142,6 +142,14 @@ pub(crate) fn scan(buf: &[u8], limits: &HeadLimits) -> Result<Scan, RestError> {
     }
 }
 
+/// Whether `value` is a legal header value: UTF-8 with no control byte but
+/// tab. The ASCII check is vectorised and settles nearly every value; UTF-8
+/// is validated only for one holding a byte above 0x7F.
+fn valid_value(value: &[u8]) -> bool {
+    !value.iter().any(|&b| b < 0x20 && b != b'\t')
+        && (value.is_ascii() || std::str::from_utf8(value).is_ok())
+}
+
 fn trim_cr(line: &[u8]) -> &[u8] {
     line.strip_suffix(b"\r").unwrap_or(line)
 }
@@ -172,7 +180,7 @@ impl Head {
         self.headers.clear();
         let start = leading_blank(buf);
         let head = &buf[start..end];
-        let line_len = head.iter().position(|&b| b == b'\n').unwrap_or(head.len());
+        let line_len = memchr::memchr(b'\n', head).unwrap_or(head.len());
         let line = trim_cr(&head[..line_len]);
         let mut parts = line.split(|&b| b == b' ');
         let (Some(method), Some(target), Some(version), None) =
@@ -197,10 +205,7 @@ impl Head {
         self.target = offset(start, target_at..target_at.saturating_add(target.len()));
         let mut pos = line_len.saturating_add(1);
         while pos < head.len() {
-            let nl = head[pos..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .unwrap_or(head.len().saturating_sub(pos));
+            let nl = memchr::memchr(b'\n', &head[pos..]).unwrap_or(head.len().saturating_sub(pos));
             let line = trim_cr(&head[pos..pos.saturating_add(nl)]);
             let line_at = pos;
             pos = pos.saturating_add(nl).saturating_add(1);
@@ -210,7 +215,7 @@ impl Head {
             if line[0] == b' ' || line[0] == b'\t' {
                 return Err(bad("obsolete header line folding is not supported"));
             }
-            let Some(colon) = line.iter().position(|&b| b == b':') else {
+            let Some(colon) = memchr::memchr(b':', line) else {
                 return Err(bad("invalid HTTP header"));
             };
             let name = &line[..colon];
@@ -225,8 +230,7 @@ impl Head {
                 .take_while(|&&b| b == b' ' || b == b'\t')
                 .count();
             let value = &raw[lead..raw.len().saturating_sub(trail)];
-            if std::str::from_utf8(value).is_err() || value.iter().any(|&b| b < 0x20 && b != b'\t')
-            {
+            if !valid_value(value) {
                 return Err(bad("invalid HTTP header value"));
             }
             if self.headers.len() == self.max_headers {
@@ -321,6 +325,49 @@ mod tests {
         let mut h = Head::new(4);
         h.parse(raw, end).expect("parses");
         h
+    }
+
+    /// `cargo test -p oss-rest --release --lib head_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing only"]
+    fn head_bench() {
+        let raw = b"POST /logs-2026/_search?size=10&q=a%20b HTTP/1.1\r\nHost: search.example.com:9200\r\nUser-Agent: opensearch-py/2.4.2 (Python 3.12.1)\r\nAccept: application/json\r\nContent-Type: application/json\r\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ0ZW5hbnQtMSJ9.abcdefghijklmnopqrstuvwxyz0123456789\r\nX-Opaque-Id: req-8f14e45f-ceea-467f-a0e6-12ab34cd56ef\r\nContent-Length: 128\r\nAccept-Encoding: identity\r\n\r\n";
+        let limits = HeadLimits {
+            max_initial_line: 4096,
+            max_header_bytes: 16384,
+        };
+        let mut h = Head::new(100);
+        let n = 500_000;
+        let t = std::time::Instant::now();
+        let mut sink = 0usize;
+        for _ in 0..n {
+            let raw = std::hint::black_box(&raw[..]);
+            let Ok(Scan::Complete(end)) = scan(raw, &limits) else {
+                panic!("complete");
+            };
+            h.parse(raw, end).expect("parses");
+            sink += h.header_count();
+        }
+        println!(
+            "ns/head={} ({} bytes) {sink}",
+            t.elapsed().as_nanos() / n as u128,
+            raw.len()
+        );
+    }
+
+    #[test]
+    fn a_header_value_is_utf8_without_control_bytes_but_tab() {
+        assert!(valid_value(b""));
+        assert!(valid_value(b"plain text 123"));
+        assert!(valid_value(b"a\tb"));
+        assert!(valid_value("caf\u{e9} \u{1f600}".as_bytes()));
+        assert!(!valid_value(b"a\x00b"));
+        assert!(!valid_value(b"a\x1fb"));
+        assert!(valid_value(b"a\x7fb"));
+        assert!(!valid_value(b"bad \xc3\x28"));
+        assert!(!valid_value(b"\xff"));
+        // A control byte beside valid non-ASCII is still refused.
+        assert!(!valid_value("caf\u{e9}\n".as_bytes()));
     }
 
     #[test]
