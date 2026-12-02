@@ -115,7 +115,7 @@ impl ScheduleRegistry {
             // ALLOC: one copy of the base and of the namespace, once a registry.
             base: base.to_owned(),
             namespace: namespace.to_owned(),
-            revs: false,
+            revs: crate::registry_rev::revs_default(),
             marked: AtomicBool::new(false),
             mark: false,
             active: None,
