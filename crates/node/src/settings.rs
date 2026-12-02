@@ -106,38 +106,6 @@ mod tests {
             assert!(keys.contains(&"serverless.store.type"), "{keys:?}");
             let writer = cfg!(feature = "writer");
             let reader = cfg!(feature = "reader");
-            // The plugins' settings are counted from their own modules, so a
-            // plugin adding a setting does not edit this number and collide
-            // with another plugin doing the same.
-            let plugins: usize = [
-                crate::security_setting::SETTINGS,
-                crate::ad_setting::SETTINGS,
-                crate::ism_setting::SETTINGS,
-                crate::async_search_setting::SETTINGS,
-                crate::plugins_grpc_setting::SETTINGS,
-                crate::plugins_native_setting::SETTINGS,
-                crate::ml_setting::SETTINGS,
-                crate::notifications_setting::SETTINGS,
-                crate::ltr_setting::SETTINGS,
-                crate::sql_setting::SETTINGS,
-                crate::observability_setting::SETTINGS,
-                crate::reports_setting::SETTINGS,
-                crate::geospatial_setting::SETTINGS,
-            ]
-            .iter()
-            .map(|s| s.len())
-            .sum();
-            assert_eq!(
-                keys.len(),
-                oss_blob::settings::SETTINGS.len()
-                    + plugins
-                    + 10 * usize::from(reader)
-                    + if writer { 53 + usize::from(reader) } else { 0 }
-                    + usize::from(reader && writer)
-                    + 2 * usize::from(writer && cfg!(feature = "coordinator"))
-                    + 3 * usize::from(reader && cfg!(feature = "coordinator"))
-                    + usize::from(cfg!(feature = "extensions"))
-            );
             assert_eq!(
                 keys.contains(&"serverless.extensions.pins.allowed"),
                 cfg!(feature = "extensions")
@@ -204,5 +172,68 @@ mod tests {
         } else {
             assert!(keys.is_empty());
         }
+    }
+
+    /// Every setting a crate lists for the registry is collected by a node
+    /// built with every role, so a new setting or provider needs no count
+    /// edited here.
+    #[test]
+    #[cfg(all(
+        feature = "reader",
+        feature = "writer",
+        feature = "coordinator",
+        feature = "extensions"
+    ))]
+    // A test reads each source file whole: they are small, and only here.
+    #[allow(clippy::disallowed_methods)]
+    fn every_provided_setting_in_the_workspace_is_registered() {
+        /// The keys each `*Setting::new(` in `text` defines.
+        fn defined(text: &str) -> Vec<String> {
+            text.split("Setting::new(")
+                .skip(1)
+                .filter_map(|rest| rest.trim_start().strip_prefix('"'))
+                .filter_map(|rest| rest.split_once('"').map(|(key, _)| key.to_owned()))
+                .collect()
+        }
+
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("reads").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+
+        let registry = registry().expect("registry");
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        sources(&crates, &mut files);
+        let mut seen = std::collections::BTreeSet::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("reads");
+            let provides = text
+                .lines()
+                .any(|l| l.starts_with("pub static ") && l.contains("SETTINGS: &[&Setting]"));
+            if !provides {
+                continue;
+            }
+            for key in defined(&text) {
+                assert!(
+                    registry.get(&key).is_some(),
+                    "{key}, defined in {}, is not in the node's registry: add its SETTINGS to providers()",
+                    file.display()
+                );
+                seen.insert(key);
+            }
+        }
+        let registered: std::collections::BTreeSet<String> =
+            registry.all().map(|s| s.key.to_owned()).collect();
+        assert_eq!(
+            seen, registered,
+            "every registered key is defined in a provider's file"
+        );
     }
 }
