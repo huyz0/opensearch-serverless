@@ -70,6 +70,9 @@ impl WriterRole {
         };
         let (committed, max_seq_no) = {
             let mut held = lock(&slot);
+            // ACKED: the raw mark is at least the acknowledged one, so a write
+            // still in flight only makes the shard look unpublished, and the
+            // skip below then errs toward publishing.
             (held.refresh()?, held.max_seq_no())
         };
         let Some(publishing) = &self.publishing else {
