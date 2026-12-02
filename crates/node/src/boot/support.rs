@@ -157,9 +157,9 @@ pub(super) fn orphan_sweep(
     clock: Arc<dyn LeaseClock>,
     dry_run: bool,
     buckets: Option<Arc<crate::writer::BucketWiring>>,
-) -> (Option<OrphanTimer>, Arc<LiveLeases>) {
-    let live = Arc::new(LiveLeases::default());
-    let timer = OrphanTimer::spawn(
+    live: Arc<LiveLeases>,
+) -> Option<OrphanTimer> {
+    OrphanTimer::spawn(
         OrphanParts {
             store: Arc::clone(store),
             base: config.base.clone(),
@@ -172,9 +172,8 @@ pub(super) fn orphan_sweep(
             buckets,
             bucket_grace_millis: BUCKET_MEMBER_GRACE_MILLIS,
         },
-        Arc::clone(&live),
-    );
-    (timer, live)
+        live,
+    )
 }
 
 /// The janitor's rhythm and switch and the hibernation threshold, from the

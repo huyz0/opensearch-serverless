@@ -62,8 +62,8 @@ impl Target for RoleTarget<'_> {
     /// Applies the slice's groups together, so their records share the log
     /// window they wait for: a bulk over many shards takes one window, not
     /// one a shard. As many at once as the limiter has room to admit, at
-    /// most [`fanout::SLICE_THREADS`] more threads a slice and
-    /// [`fanout::NODE_THREADS`] a node. Answers are kept in the order of
+    /// most `fanout::SLICE_THREADS` more threads a slice and
+    /// `fanout::NODE_THREADS` a node. Answers are kept in the order of
     /// the jobs.
     fn dispatch(&mut self, jobs: &[GroupJob<'_>]) -> Vec<Vec<ItemResult>> {
         let role = self.role;

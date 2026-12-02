@@ -350,8 +350,12 @@ pub fn assemble(
             &bus,
         )?;
         let (router, restores) = restore_routes(router, config, &store, &clock, &deletes, budget)?;
-        let drain =
-            DrainTimer::spawn(Arc::clone(&deletes), config.reclaim_every).with_restores(restores);
+        let drain = DrainTimer::spawn_gated(
+            Arc::clone(&deletes),
+            config.reclaim_every,
+            config.reclaim_gate.clone(),
+        )
+        .with_restores(restores);
         let (router, settings) =
             crate::index_assemble::settings_routes(router, config, &store, &role)?;
         let ism_backend = Arc::new(crate::ism_run::node_backend::NodeBackend::new(
