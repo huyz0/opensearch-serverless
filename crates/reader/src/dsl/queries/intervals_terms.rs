@@ -116,6 +116,9 @@ struct Read {
     prefix_length: Option<i32>,
     transpositions: Option<bool>,
     fuzziness: Option<Fuzziness>,
+    /// `flags` was ALL (or empty, which `RegexpFlag.resolveValue` reads as ALL).
+    flags_all: Option<bool>,
+    flags_value: Option<i32>,
 }
 
 /// The `PARSER` of rule `name`: the parser is on the rule's name, and ends
@@ -168,19 +171,11 @@ pub fn parse(p: &mut Parser<'_>, name: &str) -> Result<Rule, DslError> {
                 );
             }
             ("flags", Some(Kind::String)) => {
-                if !p.text().eq_ignore_ascii_case("ALL") {
-                    return Err(DslError::unsupported(
-                        "a [regexp] interval rule with [flags] other than [ALL]",
-                    ));
-                }
+                let flags = p.text();
+                read.flags_all = Some(flags.is_empty() || flags.eq_ignore_ascii_case("ALL"));
             }
             ("flags_value", Some(Kind::Number | Kind::String)) => {
-                // `RegexpFlag.ALL.value()`.
-                if as_int(p)? != 0xffff {
-                    return Err(DslError::unsupported(
-                        "a [regexp] interval rule with [flags_value] other than ALL",
-                    ));
-                }
+                read.flags_value = Some(as_int(p)?);
             }
             _ => return Err(type_error(p, rule, field, kind)),
         }
@@ -189,6 +184,19 @@ pub fn parse(p: &mut Parser<'_>, name: &str) -> Result<Rule, DslError> {
         // ALLOC: error path; one message.
         return Err(DslError::illegal(format!("Required [{required}]")));
     };
+    // `flags_value` wins over `flags`; only `RegExp.ALL` is served.
+    let all = match (read.flags_value, read.flags_all) {
+        (Some(v), _) => v == lucene_util::automaton::RegExp::ALL,
+        (None, Some(all)) => all,
+        (None, None) => true,
+    };
+    if !all {
+        return Err(DslError::unsupported(
+            "a [regexp] interval rule with syntax flags other than [ALL]",
+        ));
+    }
+    // `Wildcard` and `Regexp` read a `max_expansions` of 0 or less as none.
+    let max_expansions = read.max_expansions.filter(|n| *n > 0);
     let term = match rule {
         "prefix" => TermRule::Prefix {
             prefix: text,
@@ -199,12 +207,12 @@ pub fn parse(p: &mut Parser<'_>, name: &str) -> Result<Rule, DslError> {
             pattern: text,
             analyzer: read.analyzer,
             use_field: read.use_field,
-            max_expansions: read.max_expansions,
+            max_expansions,
         },
         "regexp" => TermRule::Regexp {
             pattern: text,
             use_field: read.use_field,
-            max_expansions: read.max_expansions,
+            max_expansions,
             case_insensitive: read.case_insensitive,
         },
         _ => TermRule::Fuzzy {
@@ -250,7 +258,7 @@ pub fn source(
             ..
         } => {
             let term = normalized(cx, analyzer.as_deref(), target, pattern)?;
-            Src::wildcard(term, expansions(*max_expansions)?).map_err(engine)?
+            Src::wildcard(term, expansions(*max_expansions)).map_err(engine)?
         }
         TermRule::Regexp {
             pattern,
@@ -258,7 +266,7 @@ pub fn source(
             case_insensitive,
             ..
         } => {
-            let max = expansions(*max_expansions)?;
+            let max = expansions(*max_expansions);
             if *case_insensitive {
                 let automaton = super::case_insensitive::regexp_automaton(pattern)?;
                 Src::multiterm(automaton, false, max, pattern).map_err(engine)?
@@ -295,15 +303,11 @@ pub fn source(
     })
 }
 
-/// `max_expansions`, or the default; Lucene refuses one past the clause
-/// limit, and a negative one is not a count.
-fn expansions(max: Option<i32>) -> Result<usize, Failure> {
-    match max {
-        None => Ok(DEFAULT_MAX_EXPANSIONS),
-        Some(n) => usize::try_from(n)
-            // ALLOC: error path; one message.
-            .map_err(|_| illegal(format!("maxExpansions must be positive, got {n}"))),
-    }
+/// `max_expansions` (positive, as the parser keeps it), or the default;
+/// the engine refuses one past the clause limit.
+fn expansions(max: Option<i32>) -> usize {
+    max.and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(DEFAULT_MAX_EXPANSIONS)
 }
 
 /// `analyzer.normalize(field, text)` with the field's search analyzer or the

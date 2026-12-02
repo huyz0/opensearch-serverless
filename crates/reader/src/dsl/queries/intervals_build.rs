@@ -82,7 +82,22 @@ fn source(cx: &QueryContext<'_>, rule: &Rule, field: &str) -> Result<IntervalsSo
         }
         Rule::AllOf(a) => all_of(cx, a, field),
         Rule::Terms(t) => {
-            super::intervals_terms::source(cx, t, field, |f| text_field(cx, f).map(|_| ()))
+            super::intervals_terms::source(cx, t, field, |f| {
+                if matches!(**t, super::intervals_terms::TermRule::Prefix { .. }) {
+                    // `MappedFieldType.intervals`, which names the type.
+                    return text_field(cx, f).map(|_| ());
+                }
+                // `checkPositions`: only an indexed text field has positions.
+                match cx.mapping.get(f) {
+                    Some(m) if matches!(m.ty, FieldType::Text) && m.indexed => Ok(()),
+                    _ => Err(illegal(
+                        // ALLOC: error path; one message.
+                        format!(
+                            "Cannot create intervals over field [{f}] with no positions indexed"
+                        ),
+                    )),
+                }
+            })
         }
     }
 }

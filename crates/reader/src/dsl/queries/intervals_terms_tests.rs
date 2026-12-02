@@ -115,7 +115,7 @@ fn each_rule_is_read_with_opensearch_s_defaults() {
     );
     assert_eq!(
         rule(
-            r#"{"t":{"regexp":{"pattern":"a.c","flags":"all","flags_value":65535,"case_insensitive":true}}}"#
+            r#"{"t":{"regexp":{"pattern":"a.c","flags":"INTERSECTION","flags_value":255,"case_insensitive":true}}}"#
         ),
         TermRule::Regexp {
             pattern: "a.c".into(),
@@ -124,6 +124,23 @@ fn each_rule_is_read_with_opensearch_s_defaults() {
             case_insensitive: true
         }
     );
+    // `flags_value` wins over `flags`; an empty `flags` is ALL; a
+    // `max_expansions` of 0 or less is none.
+    for body in [
+        r#"{"t":{"regexp":{"pattern":"a","flags":"","max_expansions":0}}}"#,
+        r#"{"t":{"regexp":{"pattern":"a","flags":"ALL","max_expansions":-1}}}"#,
+    ] {
+        assert_eq!(
+            rule(body),
+            TermRule::Regexp {
+                pattern: "a".into(),
+                use_field: None,
+                max_expansions: None,
+                case_insensitive: false
+            },
+            "{body}"
+        );
+    }
     assert_eq!(
         rule(r#"{"t":{"fuzzy":{"term":"abc"}}}"#),
         TermRule::Fuzzy {
@@ -192,10 +209,10 @@ fn each_rule_is_refused_with_its_constructing_parser_s_messages() {
     refused(
         r#"{"t":{"regexp":{"pattern":"a","flags":"INTERSECTION"}}}"#,
         "illegal_argument_exception",
-        "a [regexp] interval rule with [flags] other than [ALL] is not supported by this node yet",
+        "a [regexp] interval rule with syntax flags other than [ALL] is not supported by this node yet",
     );
     refused(
-        r#"{"t":{"regexp":{"pattern":"a","flags_value":1}}}"#,
+        r#"{"t":{"regexp":{"pattern":"a","flags":"ALL","flags_value":1}}}"#,
         "illegal_argument_exception",
         "is not supported by this node yet",
     );
@@ -251,9 +268,30 @@ fn each_rule_refuses_what_java_and_this_node_refuse() {
         "maxExpansions [2000] cannot be greater than BooleanQuery.getMaxClauseCount [1024]",
     );
     build_failure(
-        r#"{"t":{"wildcard":{"pattern":"a*","max_expansions":-1}}}"#,
+        r#"{"t":{"regexp":{"pattern":"a","max_expansions":2000}}}"#,
         "illegal_argument_exception",
-        "maxExpansions must be positive, got -1",
+        "maxExpansions [2000] cannot be greater than BooleanQuery.getMaxClauseCount [1024]",
+    );
+    // `use_field`'s positions, type and analyzer are the ones checked.
+    build_failure(
+        r#"{"t":{"prefix":{"prefix":"a","use_field":"off"}}}"#,
+        "illegal_argument_exception",
+        "Cannot create intervals over field [off] with no positions indexed",
+    );
+    build_failure(
+        r#"{"t":{"fuzzy":{"term":"a","use_field":"tag"}}}"#,
+        "illegal_argument_exception",
+        "Cannot create intervals over field [tag] with no positions indexed",
+    );
+    // A pinned field with a `use_field` that is not pinned is served.
+    assert_eq!(
+        tree(r#"{"p":{"wildcard":{"pattern":"A*","use_field":"t"}}}"#),
+        "p:FIELD(t,MultiTerm(a*))"
+    );
+    build_failure(
+        r#"{"t":{"wildcard":{"pattern":"a","use_field":"p"}}}"#,
+        "illegal_argument_exception",
+        "a term-expanding [intervals] rule on field [p], which pins the analyzer [ext_s] is not supported by this node yet",
     );
     build_failure(
         r#"{"t":{"prefix":{"prefix":"a","analyzer":"keyword"}}}"#,
@@ -270,10 +308,16 @@ fn each_rule_refuses_what_java_and_this_node_refuse() {
         "illegal_argument_exception",
         "Cannot create intervals over field [off] with no positions indexed",
     );
+    // `prefix` names the type; the others check positions only.
+    build_failure(
+        r#"{"tag":{"prefix":{"prefix":"a"}}}"#,
+        "illegal_argument_exception",
+        "Can only use interval queries on text fields - not on [tag] which is of type [keyword]",
+    );
     build_failure(
         r#"{"tag":{"fuzzy":{"term":"a"}}}"#,
         "illegal_argument_exception",
-        "Can only use interval queries on text fields - not on [tag] which is of type [keyword]",
+        "Cannot create intervals over field [tag] with no positions indexed",
     );
     // A pattern that does not parse fails as `RegExp` does.
     let Err(f) = built(r#"{"t":{"regexp":{"pattern":"a["}}}"#) else {
@@ -352,6 +396,16 @@ fn each_rule_finds_the_documents_holding_its_terms() {
     assert_eq!(
         q(r#"{"fuzzy":{"term":"w12","fuzziness":1}}"#),
         want(|a, b| near(a) || near(b))
+    );
+    // A shared first character: `u12` is left out.
+    assert_eq!(
+        q(r#"{"fuzzy":{"term":"w12","fuzziness":1,"prefix_length":1}}"#),
+        want(|a, b| (near(a) && a != "u12") || (near(b) && b != "u12"))
+    );
+    // `max_expansions` 0 is the default, not a limit of none.
+    assert_eq!(
+        q(r#"{"wildcard":{"pattern":"w1*","max_expansions":0}}"#),
+        w1
     );
     // Without transpositions `w21` is two edits away.
     assert_eq!(
