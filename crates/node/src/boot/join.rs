@@ -11,6 +11,13 @@ use super::support::Held;
 use crate::handlers::{Duplicate, Registry};
 use crate::lease_announce::{ANNOUNCE_GAP, AnnounceHandler, Announcer, Fleet};
 
+/// When the joiner tells a peer again that did not answer: a peer still
+/// starting, a lost message, a slow call.
+const ANNOUNCE_RETRIES: [std::time::Duration; 2] = [
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(3),
+];
+
 /// Has the node answer a peer's announce.
 ///
 /// # Errors
@@ -48,7 +55,7 @@ pub(super) fn announce(
     std::thread::Builder::new()
         .name("lease-announce".to_owned())
         .spawn(move || {
-            announcer.announce();
+            announcer.announce(&ANNOUNCE_RETRIES);
         })
         .map(drop)
         .map_err(|e| BootError::Cluster(format!("lease announce thread: {e}")))
