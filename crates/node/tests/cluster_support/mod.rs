@@ -59,7 +59,11 @@ pub fn rig() -> Rig {
     let fake = Arc::new(Fake::default());
     fake.nodes.store(3, Ordering::SeqCst);
     let names = || DescriptorStore::new(Arc::clone(&store), "", DeleteMode::Conditional);
-    let cluster = Arc::new(ClusterService::new(Arc::clone(&store), "", 250).expect("cluster"));
+    let cluster = Arc::new(
+        ClusterService::new(Arc::clone(&store), "", 250)
+            .expect("cluster")
+            .with_registry(oss_node::settings::registry().expect("registry")),
+    );
     let cat = Arc::new(CatService::new(names().expect("names")));
     let health = Arc::new(HealthService::new(
         Arc::clone(&fake) as Arc<dyn HealthSource>,

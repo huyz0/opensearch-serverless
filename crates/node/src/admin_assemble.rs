@@ -52,7 +52,10 @@ pub(crate) fn register(
     let store_error = |e: oss_meta::MetaError| AssembleError::Store(e.to_string());
     let settings = ClusterService::new(Arc::clone(store), &config.base, config.publish_tick_millis)
         .map_err(store_error)?
-        .with_remotes(crate::remote_roots::RemoteRoots::of(config));
+        .with_remotes(crate::remote_roots::RemoteRoots::of(config))
+        .with_registry(
+            crate::settings::registry().map_err(|e| AssembleError::Settings(e.to_string()))?,
+        );
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(store_error)?;
     let router = cluster_route::routes(router, Arc::new(settings)).map_err(AssembleError::Route)?;
