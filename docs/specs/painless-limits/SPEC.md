@@ -6,7 +6,7 @@
 
 ## Change
 
-lucene-rust's `lucene_painless::arena` charges every string, array and list a script builds to a per-thread invocation counter and fails the run (a `PainlessError`) at its next loop iteration or its end when it passed a limit; `front::source::compile` refuses a script over the IR node cap. The limits are unlimited until set. A node with `serverless.scripting.painless.native_compile` on sets them when it builds its search service: 4 MiB an invocation, 1 MiB a string or collection, 20,000 IR nodes. With the switch off it sets them back to unlimited. The engine is pinned to the lucene-rust commit that holds them (huyz0/lucene-rust#616, `dbb34e98`).
+lucene-rust's `lucene_painless::arena` charges every string, array and list a script builds to a per-thread invocation counter and fails the run (a `PainlessError`) at its next loop iteration or its end when it passed a limit; `front::source::compile` refuses a script over the IR node cap. The limits are unlimited until set. A node with `serverless.scripting.painless.native_compile` on sets them when it builds its search service: 4 MiB an invocation, 1 MiB a string or collection, 20,000 IR nodes. It also sets the statement limits: 10 million statements (loop turns and function calls) an invocation, counted across every call, and one billion for a search's script on a segment. Memory is checked at the call that built a value, not only at the next loop turn. With the switch off it sets them all back to unlimited. The engine is pinned to a lucene-rust commit that holds them (huyz0/lucene-rust#616 for memory, #675 for growth charges, #676 for statements, `28df0048` or later).
 
 ## Acceptance criteria
 
@@ -15,6 +15,7 @@ lucene-rust's `lucene_painless::arena` charges every string, array and list a sc
 - AC-3: a script over 20,000 IR nodes is refused with a 400 and the count.
 - AC-4: after a failure the next search is served and the process's resident memory after 200 failing requests is within 10% of before.
 - AC-5: with the switch off nothing is limited and no script runs (Painless is refused as before).
+- AC-6: with the switch on, a recursive script with no loop that would make 2^30 calls fails with a 400 naming the statement limit instead of running on.
 
 ## Test plan
 
@@ -30,4 +31,4 @@ Part of `serverless.scripting.painless.native_compile`; the limits are constants
 
 ## Risks
 
-The charge is total allocated in the invocation, not live bytes: a script that makes many short-lived strings can fail where Painless would not. Not charged: growth of a list or map by add and put, a StringBuilder's appends. The peak is the limit plus one operation, and the 4 MiB is not reserved from the node pool.
+The charge is total allocated in the invocation, not live bytes: a script that makes many short-lived strings can fail where Painless would not. Growth of a list or map by add and put and a StringBuilder's appends are charged (lucene-rust#675). The peak is the limit plus one operation, and the 4 MiB is not reserved from the node pool.
