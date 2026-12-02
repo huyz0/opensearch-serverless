@@ -220,6 +220,107 @@ fn run(mode: &str, ttl_ms: u64) -> (u64, Vec<Failure>) {
     (sent.load(Ordering::Relaxed), failures)
 }
 
+/// Six real processes, a third of them (two) killed at once, as a zone lost:
+/// failed writes, the store requests of the minute after, and each
+/// survivor's resident memory before and after.
+fn run_zone(ttl_ms: u64) {
+    let cluster = Cluster::new(ttl_ms, 4, false).expect("a store");
+    let mut procs: Vec<Proc> = ["a", "b", "c", "d", "e", "f"]
+        .iter()
+        .map(|id| {
+            let p = spawn(&cluster, id, ttl_ms);
+            std::thread::sleep(Duration::from_millis(400));
+            p
+        })
+        .collect();
+    let made = procs[0].call(
+        "PUT",
+        "/logs",
+        Some(r#"{"settings":{"index":{"number_of_shards":24}},"mappings":{"properties":{"n":{"type":"integer"}}}}"#),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    wait_for("six see six", 90, || {
+        procs.iter().all(|p| {
+            p.call("GET", "/_cluster/health", None)
+                .text()
+                .contains("\"number_of_nodes\":6")
+        })
+    });
+    for i in 0..120 {
+        let r = procs[i % 4].call("POST", "/_bulk", Some(&doc(&format!("w{i}"))));
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    let rss = |p: &Proc| -> u64 {
+        std::fs::read_to_string(format!("/proc/{}/status", p.child.id()))
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .find(|l| l.starts_with("VmRSS:"))
+                    .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
+            })
+            .unwrap_or(0)
+    };
+    let before: Vec<u64> = procs[..4].iter().map(rss).collect();
+    let stop = Arc::new(AtomicBool::new(false));
+    let counter = Arc::new(AtomicU64::new(0));
+    let failures: Arc<Mutex<Vec<f64>>> = Arc::default();
+    let at: Arc<Mutex<Option<Instant>>> = Arc::default();
+    let gets0 = cluster.sent(oss_blob::S3Op::Get);
+    let puts0 = cluster.sent(oss_blob::S3Op::Put);
+    let mut at_kill = (0, 0);
+    std::thread::scope(|scope| {
+        for t in 0..4usize {
+            let (stop, failures, at, counter) = (&stop, &failures, &at, &counter);
+            let target = &procs[t];
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let n = counter.fetch_add(1, Ordering::Relaxed);
+                    let r = target.call("POST", "/_bulk", Some(&doc(&format!("m{n}"))));
+                    if !(r.status == 200 && r.text().contains("\"errors\":false")) {
+                        let since = at
+                            .lock()
+                            .unwrap()
+                            .map_or(-1.0, |s| s.elapsed().as_secs_f64());
+                        failures.lock().unwrap().push(since);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+        }
+        std::thread::sleep(Duration::from_secs(5));
+        at_kill = (
+            cluster.sent(oss_blob::S3Op::Get),
+            cluster.sent(oss_blob::S3Op::Put),
+        );
+        *at.lock().unwrap() = Some(Instant::now());
+        procs[4].signal("KILL");
+        procs[5].signal("KILL");
+        std::thread::sleep(Duration::from_millis(ttl_ms * 2 + 10_000));
+        stop.store(true, Ordering::Relaxed);
+    });
+    let after = (
+        cluster.sent(oss_blob::S3Op::Get),
+        cluster.sent(oss_blob::S3Op::Put),
+    );
+    let _ = procs.split_off(4);
+    let f = failures.lock().unwrap().clone();
+    let post: Vec<&f64> = f.iter().filter(|s| **s >= 0.0).collect();
+    let last = post.iter().map(|s| **s).fold(0.0, f64::max);
+    println!(
+        "METER mode=zone nodes=6 killed=2 ttl_ms={ttl_ms} failed={} last_s={last:.1} get_before_kill_per_5s={} put_before_kill_per_5s={} get_after={} put_after={} window_s={}",
+        post.len(),
+        at_kill.0 - gets0,
+        at_kill.1 - puts0,
+        after.0 - at_kill.0,
+        after.1 - at_kill.1,
+        ttl_ms * 2 / 1000 + 10,
+    );
+    println!(
+        "METER   survivor_rss_kb before={before:?} after={:?}",
+        procs.iter().map(rss).collect::<Vec<_>>()
+    );
+}
+
 fn doc(id: &str) -> String {
     format!("{{\"index\":{{\"_index\":\"logs\",\"_id\":\"{id}\"}}}}\n{{\"n\":1}}\n")
 }
@@ -234,6 +335,10 @@ fn leave_window_meter() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(10_000);
     let only = std::env::var("LEAVE_MODES").unwrap_or_default();
+    if only == "zone" {
+        run_zone(ttl);
+        return;
+    }
     for mode in [
         "graceful",
         "kill9",
