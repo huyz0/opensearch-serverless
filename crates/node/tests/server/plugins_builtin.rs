@@ -3,7 +3,12 @@
 //! plugin status route, and drops learning to rank once
 //! `serverless.ltr.enabled` is off.
 
-#![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+#![cfg(all(
+    feature = "edge",
+    feature = "reader",
+    feature = "writer",
+    feature = "coordinator"
+))]
 
 use oss_node::boot::{Node, NodeConfig, start};
 use oss_testkit::TempDir;
