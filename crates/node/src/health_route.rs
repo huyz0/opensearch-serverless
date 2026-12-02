@@ -455,7 +455,7 @@ pub fn routes(router: Router, service: Arc<HealthService>) -> Result<Router, Rou
 #[cfg(feature = "reader")]
 impl crate::assemble::Assembled {
     /// Registers `GET /_cluster/health[/{index}]`, `GET /_cat/health`, the
-    /// nodes routes over `source`, and `GET|HEAD /`, answering as node `node`
+    /// nodes routes over `source`, `GET /_cat/plugins`, and `GET|HEAD /`, answering as node `node`
     /// of the cluster named `cluster`, serving HTTP on `http`. The assembly does not make a source: it needs the
     /// node's membership, which the caller has once it has enrolled.
     ///
@@ -478,6 +478,7 @@ impl crate::assemble::Assembled {
         self.router = routes(self.router, health)
             .and_then(|r| crate::info_route::routes(r, info))
             .and_then(|r| crate::nodes_route::routes(r, nodes))
+            .and_then(|r| crate::plugins::cat_routes(r, node))
             .map_err(crate::assemble::AssembleError::Route)?;
         Ok(self)
     }

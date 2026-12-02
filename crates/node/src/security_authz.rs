@@ -82,6 +82,7 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     (GET, "/_nodes/{node_id}", NODES_INFO),
     (GET, "/_nodes/{node_id}/{metric}", NODES_INFO),
     (GET, "/_cat/nodes", NODES_INFO),
+    (GET, "/_cat/plugins", NODES_INFO),
     (GET, "/_cat/cluster_manager", CLUSTER_STATE),
     (GET, "/_cat/master", CLUSTER_STATE),
     (

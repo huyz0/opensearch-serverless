@@ -396,6 +396,7 @@ src/jobs/manage.rs	new		extending, deleting and counting jobs
 src/security_route/admin.rs	new		securityconfig, permissionsinfo, closed routes and the cache flush
 src/plugins/assemble.rs	new		reading the policy, loading the registry and mounting the plugins and the status route
 src/plugins/builtin.rs	new		the built-in plugins, core code served by its own handlers and listed beside the policy's plugins: learning to rank
+src/plugins/cat_route.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestPluginsAction.java@3.10.0	the columns and their names; rows for the answering node's built-in plugins only, under the stock plugin names
 src/boot/config/plugin_policy.rs	new		the OSS_PLUGINS variable
 src/plugins/events.rs	new		delivering lifecycle events to subscribed plugins from bounded queues
 src/alerting_route/search.rs	new		the monitor search route over a tenant's monitors (ADR 0075)
@@ -618,7 +619,7 @@ tests/it/plugin_topics.rs	new		the declared topics and the announce route throug
 src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
 src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/writer/hand_back/warm.rs	new		the warm move's first half, before the pause: the owed commit published and the new owner asked to prepare the shard; the shell has no warm move
-src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes
+src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes; RestClusterManagerAction's row with no elected manager
 src/info_route.rs	port	server/src/main/java/org/opensearch/rest/action/RestMainAction.java@3.10.0	the body of MainResponse#toXContent rendered once at start; the version is the one the shell builds on, the build hash the lease build version
 src/mget_route.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestMultiGetAction.java@3.10.0	MultiGetRequest#add's docs and ids, each answered by the document get's fetch and writer; failures in place as MultiGetResponse writes them
 src/boot/config/activation.rs	new		the pinned indexes setting parsed beside the rest of the configuration

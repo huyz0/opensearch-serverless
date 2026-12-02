@@ -4,6 +4,8 @@
 
 mod assemble;
 pub mod builtin;
+#[cfg(feature = "writer")]
+mod cat_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod egress;
 #[cfg(test)]
@@ -61,6 +63,8 @@ pub use assemble::release_crash_markers;
 #[cfg(feature = "writer")]
 pub(crate) use assemble::{HostSinks, configured_modules, install_configured};
 pub use assemble::{InstallError, STATUS_PATH, install};
+#[cfg(feature = "writer")]
+pub use cat_route::{CAT_PLUGINS_PATH, cat_routes};
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use egress::NodeEgress;
 pub use events::{Counts, Dispatcher, QUEUE};

@@ -12,17 +12,28 @@ pub struct Builtin {
     pub id: &'static str,
     /// The path prefixes its routes live under, on whole segments.
     pub prefixes: &'static [&'static str],
+    /// The stock plugin's name, as `_cat/plugins` shows it.
+    pub component: &'static str,
 }
 
 /// Learning to rank: the feature store routes, `sltr` and `ltr_log`.
 pub const LTR: Builtin = Builtin {
     id: "ltr",
     prefixes: &["/_ltr", "/_plugins/_ltr"],
+    component: "opensearch-ltr",
 };
 
 /// A stock plugin served natively under its own route roots.
-const fn stock(id: &'static str, prefixes: &'static [&'static str]) -> Builtin {
-    Builtin { id, prefixes }
+const fn stock(
+    id: &'static str,
+    component: &'static str,
+    prefixes: &'static [&'static str],
+) -> Builtin {
+    Builtin {
+        id,
+        prefixes,
+        component,
+    }
 }
 
 /// Every built-in plugin this build knows: the stock OpenSearch plugins the
@@ -30,10 +41,12 @@ const fn stock(id: &'static str, prefixes: &'static [&'static str]) -> Builtin {
 pub const BUILTINS: &[Builtin] = &[
     stock(
         "alerting",
+        "opensearch-alerting",
         &["/_plugins/_alerting", "/_opendistro/_alerting"],
     ),
     stock(
         "anomaly_detection",
+        "opensearch-anomaly-detection",
         &[
             "/_plugins/_anomaly_detection",
             "/_opendistro/_anomaly_detection",
@@ -41,22 +54,44 @@ pub const BUILTINS: &[Builtin] = &[
     ),
     stock(
         "asynchronous_search",
+        "opensearch-asynchronous-search",
         &[
             "/_plugins/_asynchronous_search",
             "/_opendistro/_asynchronous_search",
         ],
     ),
-    stock("geospatial", &["/_plugins/_geospatial"]),
-    stock("ism", &["/_plugins/_ism", "/_opendistro/_ism"]),
-    stock("knn", &["/_plugins/_knn"]),
+    stock(
+        "geospatial",
+        "opensearch-geospatial",
+        &["/_plugins/_geospatial"],
+    ),
+    stock(
+        "ism",
+        "opensearch-index-management",
+        &["/_plugins/_ism", "/_opendistro/_ism"],
+    ),
+    stock("knn", "opensearch-knn", &["/_plugins/_knn"]),
     LTR,
-    stock("ml", &["/_plugins/_ml"]),
-    stock("notifications", &["/_plugins/_notifications"]),
-    stock("observability", &["/_plugins/_observability"]),
-    stock("reports", &["/_plugins/_reports"]),
-    stock("security", &["/_plugins/_security"]),
+    stock("ml", "opensearch-ml", &["/_plugins/_ml"]),
+    stock(
+        "notifications",
+        "opensearch-notifications",
+        &["/_plugins/_notifications"],
+    ),
+    stock(
+        "observability",
+        "opensearch-observability",
+        &["/_plugins/_observability"],
+    ),
+    stock(
+        "reports",
+        "opensearch-reports-scheduler",
+        &["/_plugins/_reports"],
+    ),
+    stock("security", "opensearch-security", &["/_plugins/_security"]),
     stock(
         "sql",
+        "opensearch-sql",
         &[
             "/_plugins/_sql",
             "/_plugins/_ppl",
@@ -136,6 +171,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn each_built_in_carries_the_stock_plugins_name() {
+        let stock = [
+            ("alerting", "opensearch-alerting"),
+            ("anomaly_detection", "opensearch-anomaly-detection"),
+            ("asynchronous_search", "opensearch-asynchronous-search"),
+            ("geospatial", "opensearch-geospatial"),
+            ("ism", "opensearch-index-management"),
+            ("knn", "opensearch-knn"),
+            ("ltr", "opensearch-ltr"),
+            ("ml", "opensearch-ml"),
+            ("notifications", "opensearch-notifications"),
+            ("observability", "opensearch-observability"),
+            ("reports", "opensearch-reports-scheduler"),
+            ("security", "opensearch-security"),
+            ("sql", "opensearch-sql"),
+        ];
+        let named: Vec<(&str, &str)> = super::BUILTINS
+            .iter()
+            .map(|b| (b.id, b.component))
+            .collect();
+        assert_eq!(named, stock);
     }
 
     #[test]
