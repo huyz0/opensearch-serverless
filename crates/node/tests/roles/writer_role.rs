@@ -386,34 +386,19 @@ fn forwarded_groups_run_together_under_a_limiter_with_no_room_and_local_ones_are
     drop(held);
 }
 
-// docs/adr/0102 limiter: in a mixed bulk every forwarded item lands, every
-// local item either lands or is refused with 429 (never lost), and every
-// slot is given back. The fan-out is as wide as the limiter's room plus the
-// forwarded groups, so local groups beyond the room may be refused.
+// docs/adr/0102 limiter: a mixed bulk over a limit of one lands every item,
+// local and forwarded: its local groups wait for the one slot in turn rather
+// than being refused by each other. Every slot is given back.
 #[test]
-fn a_mixed_bulk_over_a_narrow_limit_loses_no_item_and_gives_every_slot_back() {
+fn a_mixed_bulk_over_a_limit_of_one_lands_every_item_and_gives_the_slot_back() {
     let (r, limiter) = limited(1);
     open_local_of_mixed(&r);
     let items = bulk(&r, "logs", &docs((0..64).map(|d| format!("k{d:02}"))));
     assert_eq!(items.len(), 64);
-    let forwarded = r.cluster.forwarded.lock().expect("lock").clone();
-    assert_eq!(forwarded.len(), 4, "one forward a remote shard");
-    let sent: usize = forwarded.iter().map(|f| f.2).sum();
-    let refused = items
-        .iter()
-        .filter(|i| matches!(&i.result, ItemResult::Failed { status: 429, .. }))
-        .count();
-    assert_eq!(
-        written(&items) + refused,
-        64,
-        "each item is written or refused with 429"
-    );
-    assert!(written(&items) >= sent, "every forwarded item landed");
-    assert!(
-        written(&items) > sent,
-        "the one slot admitted a local group"
-    );
-    assert_eq!(limiter.stats().in_flight, 0, "every slot is given back");
+    assert_eq!(written(&items), 64, "no group refused by its own bulk");
+    assert_eq!(r.cluster.forwarded.lock().expect("lock").len(), 4);
+    assert_eq!(limiter.stats().refused, 0);
+    assert_eq!(limiter.stats().in_flight, 0, "the slot is given back");
 }
 
 #[test]
