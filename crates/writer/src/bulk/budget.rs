@@ -91,6 +91,11 @@ impl BulkBudget {
         (s.used, s.holders)
     }
 
+    /// The slices waiting for a grant now.
+    pub fn waiting(&self) -> usize {
+        lock(&self.inner.state).queue.len()
+    }
+
     /// Waits for `bytes`, in arrival order, for at most `wait`.
     ///
     /// # Errors

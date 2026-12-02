@@ -212,6 +212,21 @@ pub(super) fn write_unapplied(
     Ok(())
 }
 
+/// Writes, after a comma, the one failed item that ends a list whose rest
+/// could not be read: it names no operation, so its index and id are empty.
+pub(super) fn write_failed_rest(
+    out: &mut dyn Write,
+    status: u16,
+    error: &Exception,
+) -> io::Result<()> {
+    write!(
+        out,
+        ",{{\"index\":{{\"_index\":\"\",\"_id\":\"\",\"status\":{status},\"error\":{{"
+    )?;
+    error.write_members(out, true)?;
+    out.write_all(b"}}}")
+}
+
 /// The HTTP status of the single-document answer for `item`.
 pub fn doc_status(item: &Item) -> u16 {
     match &item.result {

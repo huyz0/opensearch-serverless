@@ -1,7 +1,6 @@
 //! What each bulk item and the request answer: the refresh a write asks
 //! for, the checks on an item of a later slice, the index an item names
-//! that does not exist, the sizes an id may have, and the bytes the items
-//! are held at.
+//! that does not exist, and the sizes an id may have.
 
 // ARITH: test counts and sizes are small; an overflow panics the test.
 #![allow(clippy::arithmetic_side_effects)]
@@ -9,8 +8,8 @@
 use std::time::Duration;
 
 use oss_writer::bulk::{
-    Bulk, BulkBudget, ChargedBody, Defaults, IdGenerator, IndexInfo, Item, ItemResult, Owner,
-    Planned, StreamConfig, Target, stream, stream_charged, write_open, write_response,
+    Bulk, BulkBudget, Defaults, IdGenerator, IndexInfo, ItemResult, Owner, Planned, StreamConfig,
+    Target, stream, write_response,
 };
 use oss_writer::index::{Outcome, Refused, Written};
 use serde_json::Value;
@@ -18,7 +17,7 @@ use serde_json::Value;
 /// Accepts every write to indexes named `i...`, refuses to know any other
 /// index, and remembers the shards it was asked to refresh.
 #[derive(Default)]
-struct Known {
+pub(super) struct Known {
     refreshed: Vec<(String, u32)>,
     /// Whether deletes find nothing.
     delete_misses: bool,
@@ -95,7 +94,7 @@ fn run(body: &str, slice_bytes: usize, refresh: bool) -> (Value, Vec<(String, u3
     (serde_json::from_slice(&out).unwrap(), target.refreshed)
 }
 
-fn doc(index: &str, id: &str) -> String {
+pub(super) fn doc(index: &str, id: &str) -> String {
     format!("{{\"index\":{{\"_index\":\"{index}\",\"_id\":\"{id}\"}}}}\n{{\"n\":1}}\n")
 }
 
@@ -194,209 +193,4 @@ fn an_id_may_be_512_bytes_and_not_more() {
     let result = std::panic::catch_unwind(|| run(&doc("ia", &long), 1 << 20, false));
     // The whole request is refused, so `run` (which unwraps) panics.
     assert!(result.is_err());
-}
-
-/// A body that records each hold's running total and refuses one past `limit`.
-struct Holding<'a> {
-    bytes: &'a [u8],
-    holds: Vec<usize>,
-    limit: usize,
-}
-
-impl std::io::Read for Holding<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.bytes.read(buf)
-    }
-}
-
-impl ChargedBody for Holding<'_> {
-    fn hold_more(&mut self, bytes: usize) -> Result<(), oss_rest::RestError> {
-        assert!(bytes > 0, "a hold adds something");
-        let total = self.holds.last().copied().unwrap_or(0) + bytes;
-        if total > self.limit {
-            return Err(oss_rest::RestError::simple(429, "full"));
-        }
-        self.holds.push(total);
-        Ok(())
-    }
-}
-
-/// What a charged bulk of `body` answers with holds refused past `limit`:
-/// the items it applied, the whole answer, and each hold's running total.
-struct Held {
-    items: Result<Vec<Item>, oss_rest::RestError>,
-    answer: Option<Value>,
-    holds: Vec<usize>,
-}
-
-fn held(body: &str, slice_bytes: usize, limit: usize) -> Held {
-    let budget = BulkBudget::new(1 << 20, 2);
-    let config = StreamConfig {
-        slice_bytes,
-        max_wait: Duration::from_secs(5),
-    };
-    let mut target = Known::default();
-    let mut ids = IdGenerator::new(0, [0; 6]);
-    let mut buffer = [0u8; 64];
-    let mut source = Holding {
-        bytes: body.as_bytes(),
-        holds: Vec::new(),
-        limit,
-    };
-    let defaults = Defaults::default();
-    let mut bulk = Bulk::new(&mut target, &mut ids, 1, false);
-    let streamed = stream_charged(
-        &mut source,
-        &mut buffer,
-        &defaults,
-        &budget,
-        config,
-        &mut bulk,
-    );
-    let (items, unapplied) = match streamed {
-        Ok(unapplied) => (bulk.finish(), unapplied),
-        Err(e) => (Err(e), None),
-    };
-    let answer = items.as_ref().ok().map(|items| {
-        let mut out = Vec::new();
-        write_open(&mut out, 0, items, unapplied.is_some()).unwrap();
-        if let Some(rest) = unapplied {
-            rest.write_rest(&mut source, &mut buffer, &budget, config, &mut out)
-                .unwrap();
-        }
-        out.extend_from_slice(b"]}");
-        serde_json::from_slice(&out).unwrap()
-    });
-    Held {
-        items,
-        answer,
-        holds: source.holds,
-    }
-}
-
-#[test]
-fn the_items_are_held_at_their_list_and_texts_and_the_list_before_it_grows() {
-    // Long ids and a missing index's failures: the texts are a large part.
-    let id = "x".repeat(300);
-    let body: String = (0..40)
-        .map(|n| {
-            doc(
-                if n % 2 == 0 { "i1" } else { "missing" },
-                &format!("{id}{n}"),
-            )
-        })
-        .collect();
-    let Held { items, holds, .. } = held(&body, 256, usize::MAX);
-    let items = items.unwrap();
-    let size = std::mem::size_of::<Item>();
-    let texts: usize = items.iter().map(Item::held_bytes).sum();
-    for item in &items {
-        let failure = if item.failed() { 1 } else { 0 };
-        assert!(
-            item.held_bytes() >= item.index.len() + item.id.len() + failure,
-            "{item:?}"
-        );
-    }
-    assert!(
-        items
-            .iter()
-            .filter(|i| i.failed())
-            .all(|i| i.held_bytes() > i.index.len() + i.id.len())
-    );
-    assert_eq!(
-        holds.last().copied(),
-        Some(items.capacity() * size + texts),
-        "the last hold is the list and every item's texts"
-    );
-    assert!(
-        holds.windows(2).all(|w| w[0] < w[1]),
-        "holds only grow: {holds:?}"
-    );
-    // The first hold comes before any item exists: the list alone.
-    assert!(holds[0] > 0 && holds[0] % size == 0, "{holds:?}");
-    assert!(
-        holds.len() >= 4,
-        "a hold before and after each slice: {holds:?}"
-    );
-}
-
-#[test]
-fn a_body_that_cannot_hold_the_first_slice_ends_the_request() {
-    let body: String = (0..20).map(|n| doc("i1", &format!("d{n}"))).collect();
-    // Room for less than one item.
-    let limit = std::mem::size_of::<Item>() - 1;
-    let Held { items, holds, .. } = held(&body, 128, limit);
-    assert_eq!(items.unwrap_err().status(), 429);
-    assert!(holds.iter().all(|h| *h <= limit), "{holds:?}");
-}
-
-#[test]
-fn a_hold_refused_after_a_slice_applied_answers_it_and_fails_the_rest() {
-    let body: String = (0..20).map(|n| doc("i1", &format!("d{n}"))).collect();
-    let limit = 4 * std::mem::size_of::<Item>();
-    let Held {
-        items,
-        answer,
-        holds,
-    } = held(&body, 128, limit);
-    let applied = items.unwrap().len();
-    assert!(
-        (1..20).contains(&applied),
-        "some, not all, applied: {applied}"
-    );
-    assert!(holds.iter().all(|h| *h <= limit), "{holds:?}");
-    let answer = answer.unwrap();
-    assert_eq!(answer["errors"], true);
-    let listed = answer["items"].as_array().unwrap();
-    assert_eq!(listed.len(), 20, "one item an operation: {answer}");
-    for (n, item) in listed.iter().enumerate() {
-        let item = &item["index"];
-        assert_eq!(item["_index"], "i1");
-        assert_eq!(item["_id"], format!("d{n}"), "in request order");
-        if n < applied {
-            assert_eq!(item["status"], 201, "{item}");
-            assert!(item.get("error").is_none(), "{item}");
-        } else {
-            assert_eq!(item["status"], 429, "{item}");
-            assert_eq!(
-                item["error"]["type"], "circuit_breaking_exception",
-                "{item}"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_hold_refused_for_a_slice_s_texts_fails_only_what_follows() {
-    let id = "x".repeat(300);
-    let body: String = (0..6).map(|n| doc("i1", &format!("{id}{n}"))).collect();
-    // The list for the first item fits; its 300-byte id does not.
-    let limit = std::mem::size_of::<Item>() + 10;
-    let Held {
-        items,
-        answer,
-        holds,
-    } = held(&body, 64, limit);
-    assert_eq!(items.unwrap().len(), 1, "the first slice applied");
-    assert_eq!(holds, vec![std::mem::size_of::<Item>()]);
-    let listed = answer.unwrap()["items"].as_array().unwrap().clone();
-    assert_eq!(listed.len(), 6);
-    assert_eq!(listed[0]["index"]["status"], 201);
-    assert!(
-        listed[1..].iter().all(|i| i["index"]["status"] == 429),
-        "{listed:?}"
-    );
-}
-
-#[test]
-fn a_hold_refused_for_the_last_slice_s_texts_answers_whole() {
-    let id = "x".repeat(300);
-    let body: String = (0..3).map(|n| doc("i1", &format!("{id}{n}"))).collect();
-    // One slice; its list fits and its texts do not.
-    let limit = 4 * std::mem::size_of::<Item>();
-    let Held { items, answer, .. } = held(&body, 1 << 20, limit);
-    assert_eq!(items.unwrap().len(), 3);
-    let answer = answer.unwrap();
-    assert_eq!(answer["errors"], false, "{answer}");
-    assert_eq!(answer["items"].as_array().unwrap().len(), 3);
 }

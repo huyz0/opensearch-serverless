@@ -239,7 +239,7 @@ impl BulkService {
         let answer = |out: &mut dyn Write| -> Result<(), RestError> {
             write_open(out, took, &items, more_failed)?;
             if let Some(rest) = unapplied {
-                rest.write_rest(&mut body, &mut buffer, &self.budget, config, out)?;
+                rest.write_rest(&mut body, &mut buffer, out)?;
             }
             out.write_all(b"]}")?;
             Ok(())
@@ -251,9 +251,8 @@ impl BulkService {
             answer(&mut extra)?;
             extra.flush()?;
         }
-        if let Some(e) = body.failure.take() {
-            return Err(e);
-        }
+        // A body that failed while the rest was written ended the list with
+        // a failed item; the answer is whole.
         out.flush()?;
         out.finish()
     }

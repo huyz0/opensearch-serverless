@@ -140,6 +140,9 @@ pub fn stream_charged<'d, T: Target>(
         Ok(())
     };
     let mut ended = false;
+    // A refused hold for a slice's texts, after that slice applied: the
+    // operations that follow, if any, are not applied.
+    let mut refused: Option<RestError> = None;
     loop {
         if !ended {
             let n = match body.read(buffer) {
@@ -160,41 +163,62 @@ pub fn stream_charged<'d, T: Target>(
         }
         let ops = reader.take();
         if ops.is_empty() {
-            break;
+            if ended {
+                break;
+            }
+            continue;
+        }
+        if let Some(error) = refused.take() {
+            return Ok(Some(Unapplied::new(
+                reader,
+                ops,
+                error,
+                Some(grant),
+                config,
+                ended,
+            )));
         }
         if let Err(error) = hold(body, bulk.items_bytes_with(ops.len())) {
             if !bulk.applied_any() {
                 return Err(error);
             }
-            return Ok(Some(Unapplied {
+            return Ok(Some(Unapplied::new(
                 reader,
-                pending: ops,
+                ops,
                 error,
+                Some(grant),
+                config,
                 ended,
-            }));
+            )));
         }
         bulk.slice(&ops)?;
         drop(ops);
         if let Err(error) = hold(body, bulk.items_bytes()) {
-            if ended {
-                // Every operation applied: the answer is whole, and its
-                // texts are freed once written.
-                break;
-            }
-            return Ok(Some(Unapplied {
-                reader,
-                // ALLOC: none; an empty list.
-                pending: Vec::new(),
-                error,
-                ended,
-            }));
+            // Read on with the same grant: only an operation that follows
+            // makes the answer a partial one.
+            refused = Some(error);
         }
         if ended {
             break;
         }
-        // Back in line for the next slice, behind whoever waits.
-        drop(grant);
-        grant = budget.acquire(config.slice_bytes, config.max_wait)?;
+        if refused.is_none() {
+            // Back in line for the next slice, behind whoever waits.
+            drop(grant);
+            grant = match budget.acquire(config.slice_bytes, config.max_wait) {
+                Ok(next) => next,
+                Err(error) => {
+                    return Ok(Some(Unapplied::new(
+                        reader,
+                        // ALLOC: none; an empty list.
+                        Vec::new(),
+                        error,
+                        None,
+                        config,
+                        ended,
+                    )));
+                }
+            };
+        }
     }
     drop(grant);
     Ok(None)
@@ -206,15 +230,39 @@ fn unreadable(e: &std::io::Error) -> RestError {
 }
 
 /// The operations a charged bulk did not apply once its body refused to
-/// hold more items: those of the slice in hand and the rest of the body.
+/// hold more items, or a later slice waited past its time for the budget:
+/// those of the slice in hand and the rest of the body. It keeps the slice's
+/// grant, so writing the rest never waits once the answer has started.
 pub struct Unapplied<'d> {
     reader: BodyReader<'d>,
     pending: Vec<Op>,
     error: RestError,
+    /// The grant the slice held; none when the next one was not granted,
+    /// and the rest is then parsed in slices of the configured size.
+    grant: Option<Grant>,
+    slice_bytes: usize,
     ended: bool,
 }
 
-impl Unapplied<'_> {
+impl<'d> Unapplied<'d> {
+    fn new(
+        reader: BodyReader<'d>,
+        pending: Vec<Op>,
+        error: RestError,
+        grant: Option<Grant>,
+        config: StreamConfig,
+        ended: bool,
+    ) -> Self {
+        Self {
+            reader,
+            pending,
+            error,
+            grant,
+            slice_bytes: config.slice_bytes,
+            ended,
+        }
+    }
+
     /// The refusal each operation left fails with.
     pub fn error(&self) -> &RestError {
         &self.error
@@ -223,59 +271,74 @@ impl Unapplied<'_> {
     /// Writes a failed item, carrying the refusal, for each operation not
     /// applied, reading the rest of `body` a slice at a time; each item
     /// starts with a comma, to follow the applied ones. Nothing is held per
-    /// item beyond the slice in hand.
+    /// item beyond the slice in hand, and nothing waits.
+    ///
+    /// The answer has started, so a rest the Java would refuse (a malformed
+    /// line) or a body that fails to read ends the list with one failed item
+    /// carrying that error, after the operations read before it: the answer
+    /// stays whole JSON and lists every operation it read.
     ///
     /// # Errors
     ///
-    /// The rest of the body refused as the Java refuses it, a slice that
-    /// waited past its time for the budget, or the body's or `out`'s
-    /// failure. The answer has started, so the caller can only end it.
+    /// `out`'s failure.
     pub fn write_rest(
         mut self,
         body: &mut dyn Read,
         buffer: &mut [u8],
-        budget: &BulkBudget,
-        config: StreamConfig,
         out: &mut dyn std::io::Write,
-    ) -> Result<(), RestError> {
+    ) -> std::io::Result<()> {
         let status = self.error.status();
-        let error = self.error.as_exception().cloned().unwrap_or_else(|| {
-            oss_rest::Exception::new(
-                "circuit_breaking_exception",
-                "the request could not be held",
-            )
-        });
-        // ALLOC: error path; one message.
-        let written = |e: std::io::Error| RestError::simple(500, e.to_string());
+        let error = exception_of(
+            &self.error,
+            "circuit_breaking_exception",
+            "the request could not be held",
+        );
         let pending = std::mem::take(&mut self.pending);
-        response::write_unapplied(out, &pending, status, &error).map_err(written)?;
+        response::write_unapplied(out, &pending, status, &error)?;
         drop(pending);
         if self.ended {
             return Ok(());
         }
-        let mut grant = budget.acquire(config.slice_bytes, config.max_wait)?;
-        loop {
+        let slice = self
+            .grant
+            .as_ref()
+            .map_or(self.slice_bytes, Grant::bytes)
+            .max(1);
+        let failed = loop {
             let n = match body.read(buffer) {
-                Ok(0) => break,
+                Ok(0) => break self.reader.finish().err(),
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(unreadable(&e)),
+                Err(e) => break Some(unreadable(&e)),
             };
-            self.reader.feed(buffer.get(..n).unwrap_or_default())?;
-            if self.reader.held() >= grant.bytes() {
-                let ops = self.reader.take();
-                response::write_unapplied(out, &ops, status, &error).map_err(written)?;
-                drop(ops);
-                drop(grant);
-                grant = budget.acquire(config.slice_bytes, config.max_wait)?;
+            if let Err(e) = self.reader.feed(buffer.get(..n).unwrap_or_default()) {
+                break Some(e);
             }
-        }
-        self.reader.finish()?;
+            if self.reader.held() >= slice {
+                let ops = self.reader.take();
+                response::write_unapplied(out, &ops, status, &error)?;
+            }
+        };
         let ops = self.reader.take();
-        response::write_unapplied(out, &ops, status, &error).map_err(written)?;
-        drop(grant);
+        response::write_unapplied(out, &ops, status, &error)?;
+        if let Some(e) = failed {
+            let exception = exception_of(
+                &e,
+                "parse_exception",
+                "the rest of the bulk body could not be read",
+            );
+            response::write_failed_rest(out, e.status(), &exception)?;
+        }
+        drop(self.grant);
         Ok(())
     }
+}
+
+/// `e`'s exception, or one of `kind` with `reason` for an error without one.
+fn exception_of(e: &RestError, kind: &'static str, reason: &'static str) -> oss_rest::Exception {
+    e.as_exception()
+        .cloned()
+        .unwrap_or_else(|| oss_rest::Exception::new(kind, reason))
 }
 
 #[cfg(test)]
