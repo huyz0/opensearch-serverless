@@ -257,4 +257,14 @@ fn the_commit_switches_are_read_from_the_register_and_their_variables_ignored() 
         derived[1].contains("commits.open_from_logged"),
         "{derived:?}"
     );
+    let logged_off = held(&[("serverless.wal.node_log.commits.logged", "false")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &logged_off)).expect("valid");
+    assert_eq!(c.commit_checkpoint_millis, Some(60_000), "staging stays on");
+    assert!(!c.commit_logged.writes(), "logging is off");
+    let derived = warnings(&env(&[]), &logged_off);
+    assert_eq!(derived.len(), 1, "only opening is derived off: {derived:?}");
+    assert!(
+        derived[0].contains("commits.open_from_logged"),
+        "{derived:?}"
+    );
 }

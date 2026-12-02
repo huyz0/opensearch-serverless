@@ -6,7 +6,7 @@ Two follow-ups from the Rust-vs-Java default reviews ([commit-cost-soak](../comm
 
 ## Change
 
-- `serverless.wal.node_log.commits.checkpoint_millis` in the cluster register is the age a node that stages commits uses for its next publish. Removing it returns to 60,000. A value out of bounds is refused by `PUT /_cluster/settings` (400) and, if the register holds one anyway, the node keeps the age in force and says so on stderr. `OSS_COMMIT_CHECKPOINT_MS` is no longer read: a node that has it set starts at the default and warns that the setting moved. 
+- `serverless.wal.node_log.commits.checkpoint_millis` in the cluster register is the age a node that stages commits uses for its next publish. Removing it returns to 60,000. A value out of bounds is refused by `PUT /_cluster/settings` (400) and, if the register holds one anyway, the node keeps the age in force and says so on stderr. `OSS_COMMIT_CHECKPOINT_MS` is no longer read: a node that has it set starts at the default and warns that the setting moved.
 - Five dynamic node-scope settings bound a Painless script, each at most the engine's default and at least 1, so the register can only tighten them:
 
   | Setting | Default and most |
