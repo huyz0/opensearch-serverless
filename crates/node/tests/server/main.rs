@@ -169,6 +169,8 @@ mod pipeline_assemble;
 mod pipeline_geo;
 mod plugins_builtin;
 mod plugins_idle;
+#[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
+mod plugins_off_reads;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ppl_routes;
 #[cfg(feature = "reader")]

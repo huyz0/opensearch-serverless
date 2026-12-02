@@ -11,6 +11,7 @@ Run on 2026-12-02 in a Linux sandbox:
 - AC-3's test with a node of another cluster started last, holding the process's change hook: first seen to fail with the writer waiting for its poll, then passing once the update route applies what it writes.
 - `cargo test -p oss-node --all-features --test frozen_process` (1 passed), its process reading the 3 s lease from the register.
 - `cargo clippy -p oss-node -p oss-rest -p oss-cluster --all-features --all-targets -- -D warnings`.
+- `cargo test -p oss-node --all-features --test server -- plugins_off_reads` (1 passed); AC-8's test was first seen to fail with `/ad/detectors/_version` and `/ism/managed/_version` read while off, from the job-pool passes, which did not check the switches.
 
 - AC-1: `a_gated_route_is_absent_while_its_gate_is_off`
 - AC-2: `a_plugin_turned_off_in_the_register_stops_answering_and_comes_back_on`
@@ -19,3 +20,4 @@ Run on 2026-12-02 in a Linux sandbox:
 - AC-5: `ism_ad_ltr_knn_and_nested_turn_off_and_on_while_the_node_runs`
 - AC-6: `an_assembled_node_holds_the_sender_and_it_sends_nothing_while_notifications_are_off`
 - AC-7: `a_built_in_turned_off_keeps_its_routes_and_is_listed_once_turned_on`
+- AC-8: `ism_and_ad_read_nothing_while_off_and_read_again_once_on`

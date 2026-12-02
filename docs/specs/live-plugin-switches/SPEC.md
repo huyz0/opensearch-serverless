@@ -21,11 +21,12 @@ Not changed: ISM history, gRPC and native plugins are still read at start. The d
 - AC-5: ISM, AD, LTR and k-NN routes turn absent and back, and a create refuses `nested` and `knn_vector` and accepts them again, as the register says, on a running node.
 - AC-6: an assembled node's notifier sends nothing while notifications are off.
 - AC-7: a built-in plugin's routes stay taken while its switch is off, so an external plugin claiming one is refused and the node starts; the plugin status lists the built-in only while its switch is on.
+- AC-8: while ISM and anomaly detection are off in the register, a running node's ISM and AD loops make no store request, on the shared job pool (the default) as on their own threads; turned on, both read again.
 - AC-4: the register sets each flag: its value, or its default when unset; a value the setting refuses leaves the flag as it was.
 
 ## Test plan
 
-AC-1 `crates/rest/src/router_tests.rs::a_gated_route_is_absent_while_its_gate_is_off`, seen red with every route live. AC-2 and AC-3 `crates/node/tests/server/boot_plugin_switches.rs`, seen red with the flags never applied. AC-4 `crates/node/src/plugin_gates.rs` tests. AC-5 `boot_plugin_switches.rs::ism_ad_ltr_knn_and_nested_turn_off_and_on_while_the_node_runs`, seen red with those flags never applied. AC-6 `notifications_notifier.rs::an_assembled_node_holds_the_sender_and_it_sends_nothing_while_notifications_are_off`. AC-7 `crates/node/tests/it/plugin_builtin.rs::a_built_in_turned_off_keeps_its_routes_and_is_listed_once_turned_on`, seen red with the taken list built from the live routes only.
+AC-1 `crates/rest/src/router_tests.rs::a_gated_route_is_absent_while_its_gate_is_off`, seen red with every route live. AC-2 and AC-3 `crates/node/tests/server/boot_plugin_switches.rs`, seen red with the flags never applied. AC-4 `crates/node/src/plugin_gates.rs` tests. AC-5 `boot_plugin_switches.rs::ism_ad_ltr_knn_and_nested_turn_off_and_on_while_the_node_runs`, seen red with those flags never applied. AC-6 `notifications_notifier.rs::an_assembled_node_holds_the_sender_and_it_sends_nothing_while_notifications_are_off`. AC-8 `crates/node/tests/server/plugins_off_reads.rs::ism_and_ad_read_nothing_while_off_and_read_again_once_on`, seen red with the job-pool passes ignoring the switches (`/ad/detectors/_version` and `/ism/managed/_version` read while off). AC-7 `crates/node/tests/it/plugin_builtin.rs::a_built_in_turned_off_keeps_its_routes_and_is_listed_once_turned_on`, seen red with the taken list built from the live routes only.
 
 ## S3 request budget
 
