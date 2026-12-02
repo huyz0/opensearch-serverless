@@ -151,3 +151,20 @@ pub static POINTS: &[PointSpec] = &[
 pub fn point(name: &str) -> Option<&'static PointSpec> {
     POINTS.iter().find(|p| p.name == name)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{POINTS, point};
+
+    /// Every point is found by its own name and no name is listed twice,
+    /// however many points there are.
+    #[test]
+    fn every_point_is_found_by_its_unique_name() {
+        assert!(!POINTS.is_empty());
+        for p in POINTS {
+            let same = POINTS.iter().filter(|q| q.name == p.name).count();
+            assert_eq!((point(p.name).map(|q| q.name), same), (Some(p.name), 1));
+        }
+        assert!(point("no-such-point").is_none());
+    }
+}

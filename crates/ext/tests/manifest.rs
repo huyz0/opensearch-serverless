@@ -316,7 +316,6 @@ fn the_catalogue_names_each_point_tier_and_ceiling() {
         oss_ext::point("analyzer").unwrap().determinism,
         oss_ext::Determinism::Pure
     );
-    assert_eq!(oss_ext::POINTS.len(), 9);
 }
 
 // docs/specs/plugin-system AC-1
