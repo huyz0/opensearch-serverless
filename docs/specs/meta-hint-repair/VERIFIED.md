@@ -8,3 +8,4 @@
 - AC-6: `what_cannot_be_used_is_refused_by_name` in crates/node/src/boot/config/tests.rs.
 
 Not covered here: a live multi-node run over RustFS, and convergence time (the 23-round figure is arithmetic).
+- AC-7: `a_change_one_node_has_reaches_all_ten_thousand_in_few_probe_rounds` in crates/node/src/meta_hint/digest.rs (a model of the probes, not a live cluster; 12 rounds seen at 10,000 nodes).

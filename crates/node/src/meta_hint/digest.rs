@@ -170,6 +170,8 @@ impl<L: Leases> Prober<L> {
 }
 
 #[cfg(test)]
+// ARITH: the model counts rounds and indexes over a few thousand nodes.
+#[allow(clippy::arithmetic_side_effects)]
 mod tests {
     use super::*;
     use oss_transport::frame::VariableHeader;
@@ -230,6 +232,40 @@ mod tests {
         }
         assert!(!topics.track("one-more", Arc::clone(&nothing)));
         assert!(topics.track("a", nothing), "a held topic can be replaced");
+    }
+
+    /// Plays probe rounds over `n` nodes of which `informed` have applied a
+    /// change: each round every node swaps with one random other node and both
+    /// end up with it if either had it. Gives the rounds until all have it.
+    fn rounds_to_all(n: usize, informed: usize) -> usize {
+        let mut has: Vec<bool> = (0..n).map(|i| i < informed).collect();
+        let mut rounds = 0;
+        while has.iter().any(|h| !h) {
+            rounds += 1;
+            assert!(rounds < 200, "{n} nodes never converge");
+            let before = has.clone();
+            for i in 0..n {
+                let span = u64::try_from(n - 1).expect("small");
+                let step = usize::try_from(super::super::relay::random() % span).expect("small");
+                let peer = (i + 1 + step) % n;
+                if before[i] || before[peer] {
+                    has[i] = true;
+                    has[peer] = true;
+                }
+            }
+        }
+        rounds
+    }
+
+    #[test]
+    fn a_change_one_node_has_reaches_all_ten_thousand_in_few_probe_rounds() {
+        // The worst case for the push: it reached no one, the poll is not due.
+        let alone = rounds_to_all(10_000, 1);
+        println!("10,000 nodes, one informed: {alone} probe rounds");
+        assert!(alone <= 30, "one informed node: {alone} rounds");
+        // The usual case: the relay told all but a few.
+        assert!(rounds_to_all(10_000, 9_990) <= 6);
+        assert!(rounds_to_all(300, 1) <= 22);
     }
 
     fn ask(handler: &DigestHandler, message: &[u8]) -> Result<Digest, RemoteException> {

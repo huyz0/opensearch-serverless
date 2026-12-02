@@ -7,7 +7,7 @@ Parity plan R9.3: `serverless.search.refresh_visibility` was read once, from `OS
 ## Change
 
 - `serverless.search.refresh_visibility` is a dynamic setting: a value in the cluster register (`PUT /_cluster/settings`) overrides the node's (`OSS_REFRESH_VISIBILITY`), and removing it returns to the node's. A value that is not one of `owner`, `serving`, `everywhere` is ignored (the node keeps the one in force; the update route refuses it before it is stored).
-- A node with the tail overlay on reads the register on a thread of its own, every `OSS_CLUSTER_SETTINGS_POLL_MS` (default 10,000: a settings change reaches the 256 peers a hint covers at once, the rest within one poll), puts the snapshot in force (`oss_types::settings::Live`) and applies the mode it names to the writer role (its refresh wait) and the reader's freshness check (its grants) without a restart. A node with the overlay off starts no thread and makes no request: nothing it runs reads a dynamic setting.
+- A node with the tail overlay on reads the register on a thread of its own, every `OSS_CLUSTER_SETTINGS_POLL_MS` (default 600,000: a settings change reaches nearly every node through the relayed hint in seconds and the rest through the digest probe, see meta-hint-relay and meta-hint-repair; the poll is the last net), puts the snapshot in force (`oss_types::settings::Live`) and applies the mode it names to the writer role (its refresh wait) and the reader's freshness check (its grants) without a restart. A node with the overlay off starts no thread and makes no request: nothing it runs reads a dynamic setting.
 - `oss_node::cluster_live::ClusterFeed` is the read: one register GET into a `Live`, the node's code taking the snapshot from it.
 
 ## Acceptance criteria
@@ -16,7 +16,7 @@ Parity plan R9.3: `serverless.search.refresh_visibility` was read once, from `OS
 - AC-2: the mode in force is the cluster's value when it is a valid choice, else the node's.
 - AC-3: `TailFresh` changes between `owner`, `serving` and `everywhere` while running: grants and the apply of held records follow the mode set last.
 - AC-4: a mode set on the node's handle reaches the writer role's refresh visibility and the reader's check together.
-- AC-5: `OSS_CLUSTER_SETTINGS_POLL_MS` is a whole number of milliseconds above zero, refused by name otherwise; default 10,000.
+- AC-5: `OSS_CLUSTER_SETTINGS_POLL_MS` is a whole number of milliseconds above zero, refused by name otherwise; default 600,000.
 - AC-6: in a booted node with the overlay on, a `PUT /_cluster/settings` changing the setting reaches that node's writer and reader checks within two polls, and removing it goes back to the node's value.
 - AC-7: a booted node with the overlay off makes no cluster settings request.
 - AC-8: the search service of a booted node with the overlay on reads its dynamic settings (`serverless.search.prune.enabled`, `serverless.search.max_cold_shards_per_query`, open prefetch) from the same snapshot: a change to the register is in force without a restart, and no request is added.

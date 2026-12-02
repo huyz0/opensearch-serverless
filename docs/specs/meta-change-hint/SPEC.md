@@ -2,7 +2,7 @@
 
 ## Serves
 
-The rule that requests scale with nodes and bytes, and the question of how late a node sees a change. The cluster settings register is polled every 10 s (30 s before) and the schedulers' registries every 300 s (`OSS_SCHEDULER_REFRESH_MS`), so a monitor created on one node starts on another up to 5 minutes later, and a refresh-visibility change up to 30 s later.
+The rule that requests scale with nodes and bytes, and the question of how late a node sees a change. The cluster settings register is polled every 10 min (30 s before the hint, 10 s before the relay) and the schedulers' registries every 300 s (`OSS_SCHEDULER_REFRESH_MS`), so a monitor created on one node starts on another up to 5 minutes later, and a refresh-visibility change up to 30 s later.
 
 ## Change
 

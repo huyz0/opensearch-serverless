@@ -17,7 +17,7 @@ pub(super) fn parse(
     bounded: &impl Fn(&str, &str, u64, u64) -> Result<u64, String>,
 ) -> Result<MetaTiming, String> {
     Ok(MetaTiming {
-        poll_millis: bounded("OSS_CLUSTER_SETTINGS_POLL_MS", "10000", 1, 3_600_000)?,
+        poll_millis: bounded("OSS_CLUSTER_SETTINGS_POLL_MS", "600000", 1, 3_600_000)?,
         probe_millis: bounded("OSS_META_PROBE_MS", "5000", 1, 3_600_000)?,
     })
 }
