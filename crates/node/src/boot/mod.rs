@@ -43,7 +43,7 @@ use oss_transport::actions::write::BULK_ACTION;
 use oss_transport::auth::{AuthConfig, Authenticator};
 use oss_transport::client::{Client, ClientConfig};
 use oss_transport::server::{Server as TransportServer, ServerConfig as TransportConfig};
-use oss_writer::log::{CommitterConfig, LeaseKeeper, NodeLogCommitter, NodeLogStore};
+use oss_writer::log::{LeaseKeeper, NodeLogCommitter, NodeLogStore};
 
 use crate::assemble::{self, Config, Running, Writer};
 use crate::bulk_handler::BulkHandler;
@@ -225,10 +225,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             &config.node_id,
             &ephemeral,
         )),
-        CommitterConfig {
-            window: std::time::Duration::from_millis(config.log_window_millis),
-            ..CommitterConfig::default()
-        },
+        config::write_limit::log_window::committer(config),
     ));
     let takeover = Takeover::from_leases(
         Arc::clone(&store),

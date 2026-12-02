@@ -8,6 +8,16 @@ const ALLOWED: [u64; 3] = [100, 200, 250];
 /// The default window, milliseconds.
 const DEFAULT: u64 = 100;
 
+/// The committer's configuration with this node's window.
+pub(in crate::boot) fn committer(
+    config: &super::super::NodeConfig,
+) -> oss_writer::log::CommitterConfig {
+    oss_writer::log::CommitterConfig {
+        window: std::time::Duration::from_millis(config.log_window_millis),
+        ..oss_writer::log::CommitterConfig::default()
+    }
+}
+
 pub(in crate::boot) fn read(get: &impl Fn(&str) -> Option<String>) -> Result<u64, String> {
     let Some(text) = get("OSS_LOG_WINDOW_MILLIS").filter(|v| !v.is_empty()) else {
         return Ok(DEFAULT);
