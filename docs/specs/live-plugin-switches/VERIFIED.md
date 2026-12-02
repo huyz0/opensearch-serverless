@@ -12,6 +12,7 @@ Run on 2026-12-02 in a Linux sandbox:
 - `cargo test -p oss-node --all-features --test frozen_process` (1 passed), its process reading the 3 s lease from the register.
 - `cargo clippy -p oss-node -p oss-rest -p oss-cluster --all-features --all-targets -- -D warnings`.
 - `cargo test -p oss-node --all-features --test server -- plugins_off_reads` (1 passed); AC-8's test was first seen to fail with `/ad/detectors/_version` and `/ism/managed/_version` read while off, from the job-pool passes, which did not check the switches.
+- `cargo test -p oss-node --features reader,writer,coordinator --test plugins_off_memory` (1 passed, three runs, the same bytes each time: on 24,897,716, off at start 24,897,677, turned off 24,899,379; debug build, provisional); first seen to fail with 64 KiB planted in the off node.
 
 - AC-1: `a_gated_route_is_absent_while_its_gate_is_off`
 - AC-2: `a_plugin_turned_off_in_the_register_stops_answering_and_comes_back_on`
@@ -21,3 +22,4 @@ Run on 2026-12-02 in a Linux sandbox:
 - AC-6: `an_assembled_node_holds_the_sender_and_it_sends_nothing_while_notifications_are_off`
 - AC-7: `a_built_in_turned_off_keeps_its_routes_and_is_listed_once_turned_on`
 - AC-8: `ism_and_ad_read_nothing_while_off_and_read_again_once_on`
+- AC-9: `plugins_switched_off_hold_no_more_heap_than_on`

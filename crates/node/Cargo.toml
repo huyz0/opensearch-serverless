@@ -231,3 +231,7 @@ required-features = ["writer"]
 [[test]]
 name = "scripted_metric_shards"
 required-features = ["coordinator"]
+
+[[test]]
+name = "plugins_off_memory"
+required-features = ["reader", "writer", "coordinator"]
