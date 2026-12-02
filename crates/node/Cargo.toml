@@ -188,6 +188,10 @@ name = "cat_pattern_cap"
 required-features = ["writer"]
 
 [[test]]
+name = "cluster_state"
+required-features = ["writer", "coordinator"]
+
+[[test]]
 name = "cat_shards"
 required-features = ["writer"]
 

@@ -1,5 +1,5 @@
 //! A rig for the cluster route tests: a server over the emulator with the
-//! settings, cat, health, info and resolve routes, a fake health source, and a metered call.
+//! settings, cat, cluster state, health, info and resolve routes, a fake health source, and a metered call.
 
 // Each test file uses part of the rig.
 #![allow(dead_code)]
@@ -65,6 +65,11 @@ pub struct Rig {
 }
 
 pub fn rig() -> Rig {
+    rig_with(None)
+}
+
+/// The rig, its cluster state answers refused past `state_bytes` when given.
+pub fn rig_with(state_bytes: Option<usize>) -> Rig {
     let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 28, 5));
     let fake = Arc::new(Fake::default());
     fake.nodes.store(3, Ordering::SeqCst);
@@ -80,6 +85,21 @@ pub fn rig() -> Rig {
         "test-cluster",
     ));
     let router = cluster_route::routes(Router::new(), cluster).expect("settings");
+    #[cfg(feature = "coordinator")]
+    let router = {
+        let state = oss_node::cluster_state_route::ClusterStateService::new(
+            Arc::clone(&cat),
+            Arc::clone(&fake) as Arc<dyn HealthSource>,
+            "test-cluster",
+        );
+        let state = match state_bytes {
+            Some(bytes) => state.with_max_body(bytes),
+            None => state,
+        };
+        oss_node::cluster_state_route::routes(router, Arc::new(state)).expect("cluster state")
+    };
+    #[cfg(not(feature = "coordinator"))]
+    let _ = state_bytes;
     let router = cat_route::routes(router, cat).expect("cat");
     let router = health_route::routes(router, health).expect("health");
     let router =

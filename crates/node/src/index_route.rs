@@ -31,6 +31,7 @@ use crate::lifecycle_bus::Bus;
 use crate::pin_policy::{PinPolicy, with_members};
 use crate::route_util::read_body;
 pub use created::Created;
+pub(crate) use get::{settings_of, write_settings};
 pub use model_refs::ModelRefHooks;
 
 /// The most bytes of a create body.
