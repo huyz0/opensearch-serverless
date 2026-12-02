@@ -4,7 +4,9 @@
 //! The read is repeated on a schedule, every 100 ms at first and doubling to
 //! once a second, so a wait makes no request to the store and a relayed one is
 //! about 35 transport calls in 30 s. At most [`MAX_WAITERS`] waits are
-//! held at once (a thread each); one more is refused with 429.
+//! held at once (a server worker each); one more is refused with 429. The
+//! REST server has 128 workers by default, so the bound leaves half of them
+//! for every other request; a smaller pool must lower it.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -63,7 +65,8 @@ impl Drop for Slot {
     }
 }
 
-/// Whether a task's answer says it has ended.
+/// Whether a task's answer says it has ended. The body is `Tasks::get`'s,
+/// which opens with `completed`; the REST test pins that end to end.
 pub(super) fn ended(body: &str) -> bool {
     body.starts_with(r#"{"completed":true"#)
 }
