@@ -628,8 +628,6 @@ src/search_plan.rs	new		plans a search over shards from each index's descriptor,
 src/search_start.rs	new		starts a reader node: the search service, its routes and the server
 src/search_prune.rs	new		skips the cold shards whose commit digest rules the query out, after an uncached head read shows nothing unpublished; the Java shell prunes from the same digest
 src/search_cold_cap.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/ops/SearchFanout.java	the activation budget: the cold shards a search queries after pruning past serverless.search.max_cold_shards_per_query refuse it, or with allow_partial_activation answer as failed shards; the shell names the setting max_activations_per_query
-src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
-src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/departed.rs	new		the processes a node places no shard on: ones that said they are leaving and ones whose lease was revoked after a refused forward; the Java has no early placement exclusion
 src/lease_announce/leave.rs	new		a peer answers that a node is leaving; the Java has no such action
 src/boot/push_wiring.rs	new		starts the commit push at boot; the Java has no such action
