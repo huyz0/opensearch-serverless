@@ -184,6 +184,21 @@ const OPS: &[Op] = &[
         Spends::Nothing,
     ),
     (
+        "schedule.put",
+        |c| matches!(c, Capability::Schedule),
+        Spends::Nothing,
+    ),
+    (
+        "schedule.get",
+        |c| matches!(c, Capability::Schedule),
+        Spends::Nothing,
+    ),
+    (
+        "schedule.delete",
+        |c| matches!(c, Capability::Schedule),
+        Spends::Nothing,
+    ),
+    (
         "index.docs",
         |c| matches!(c, Capability::IndexWrite),
         Spends::Index,

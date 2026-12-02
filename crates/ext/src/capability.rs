@@ -31,6 +31,9 @@ pub enum Capability {
     /// Name a change of the plugin's own state to its peers, and be told of
     /// theirs, by topic.
     MetaTopics,
+    /// Register scheduled jobs the host calls the plugin's `job_run` point
+    /// for, once per slot ([ADR 0103](../../../docs/adr/0103-one-job-framework-on-the-schedule-registry-and-node-tasks.md)).
+    Schedule,
     /// Write rate-limited log lines.
     Log,
     /// Add plugin-labelled counters.
@@ -48,6 +51,7 @@ impl Capability {
             "job" => Some(Self::Job),
             "identity" => Some(Self::Identity),
             "meta.topics" => Some(Self::MetaTopics),
+            "schedule" => Some(Self::Schedule),
             "log" => Some(Self::Log),
             "metrics" => Some(Self::Metrics),
             other => {
@@ -60,11 +64,11 @@ impl Capability {
 
     /// Whether a plugin on `tier` may hold it. An out-of-process plugin gets
     /// no host capability: it is told who is calling and nothing else. `job`
-    /// is for a native plugin only: the host's thread is not offered to a
-    /// sandbox.
+    /// and `schedule` are for a native plugin only: the host's thread and the
+    /// host's registry are not offered to a sandbox yet.
     pub fn allowed_on(&self, tier: Tier) -> bool {
         match self {
-            Self::Job => tier == Tier::Native,
+            Self::Job | Self::Schedule => tier == Tier::Native,
             _ => tier != Tier::Grpc || matches!(self, Self::Identity),
         }
     }
