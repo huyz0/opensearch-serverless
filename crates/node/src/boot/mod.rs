@@ -22,6 +22,7 @@ mod node_impl;
 mod pack_collect;
 mod placement;
 mod provider;
+mod push_wiring;
 mod renew;
 mod retire;
 mod search_shard;
@@ -382,7 +383,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let push = crate::push::PushHandler::new(Arc::clone(&assembled.search));
     late_push_slot.set(Arc::new(push)).ok();
     shard_action.install(&assembled.role, &assembled.search, config, &budget);
-    support::wire_commit_push(&assembled, &client, &auth, &membership, config, &departed)?;
+    push_wiring::wire_commit_push(&assembled, &client, &auth, &membership, config, &departed)?;
     // Enrolled last: a peer that sees the lease can reach everything it names.
     // A node still warming enrols without the search role, as its renewals do.
     readiness.stamp(&mut lease_for_enrolment);
