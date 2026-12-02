@@ -45,6 +45,7 @@ mod ad_checkpoint;
 mod alerts;
 mod alias_mutations;
 mod alias_restore;
+mod change_hook;
 mod changes;
 mod cluster_config;
 mod descriptors;
@@ -79,6 +80,7 @@ mod sweep;
 pub use ad_checkpoint::{CheckpointStore, Loaded, Written};
 pub use alerts::Alerts;
 pub use alias_mutations::{AliasAt, AliasClock, AliasMutations};
+pub use change_hook::{TOPIC_SCHEDULES, TOPIC_SETTINGS, announce_change, set_change_hook};
 pub use changes::{ChangeStripes, Snapshot};
 pub use cluster_config::{ClusterConfig, ConfigValue};
 pub use descriptors::{

@@ -24,6 +24,7 @@ pub(super) fn run_monitors(
     boot: &super::NodeConfig,
     assembled: &Assembled,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
+    hint: &Arc<crate::meta_hint::Epoch>,
 ) -> Option<Renewal> {
     let descriptors = oss_meta::DescriptorStore::new(
         Arc::clone(store),
@@ -54,7 +55,8 @@ pub(super) fn run_monitors(
     )
     .ok()?
     .with_backup_grace(i64::try_from(boot.plugins.alerting_backup_grace_millis).unwrap_or(10_000));
-    let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
+    let (members, clock, hint) = (Arc::clone(membership), Arc::clone(clock), Arc::clone(hint));
+    let mut seen = 0;
     Renewal::spawn_named("alerting-monitors", EVERY, move || {
         let live: Vec<String> = members
             .current()
@@ -63,6 +65,9 @@ pub(super) fn run_monitors(
             .collect();
         let refs: Vec<&str> = live.iter().map(String::as_str).collect();
         // A failed tick is tried again at the next one.
+        if hint.moved(&mut seen) {
+            scheduler.refresh_soon();
+        }
         let _ = scheduler.tick(clock.now_millis(), &refs);
     })
     .ok()

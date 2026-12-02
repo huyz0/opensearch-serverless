@@ -27,6 +27,7 @@ pub(super) fn run_policies(
     node_config: &crate::assemble::Config,
     assembled: &Assembled,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
+    hint: &Arc<crate::meta_hint::Epoch>,
 ) -> Option<Renewal> {
     use std::time::Duration;
 
@@ -54,7 +55,8 @@ pub(super) fn run_policies(
     if boot.plugins.ism_history {
         scheduler = scheduler.with_history(Arc::clone(&assembled.bulk) as _);
     }
-    let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
+    let (members, clock, hint) = (Arc::clone(membership), Arc::clone(clock), Arc::clone(hint));
+    let mut seen = 0;
     Renewal::spawn_named("ism-runner", EVERY, move || {
         let live: Vec<String> = members
             .current()
@@ -63,6 +65,9 @@ pub(super) fn run_policies(
             .collect();
         let refs: Vec<&str> = live.iter().map(String::as_str).collect();
         // A failed tick is tried again at the next one.
+        if hint.moved(&mut seen) {
+            scheduler.refresh_soon();
+        }
         let _ = scheduler.tick(clock.now_millis(), &refs);
     })
     .ok()

@@ -100,6 +100,7 @@ impl ClusterConfig {
                 self.store.swap_register(&self.key, generation, value)?
             };
             if matches!(outcome, SwapOutcome::Applied(_)) {
+                crate::change_hook::announce_change(crate::change_hook::TOPIC_SETTINGS);
                 return Ok(settings);
             }
         }

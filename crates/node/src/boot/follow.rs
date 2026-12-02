@@ -16,10 +16,16 @@ use crate::writer::RefreshVisibility;
 /// The thread that reads the cluster register, and what it changes.
 pub(super) struct Following {
     handle: VisibilityHandle,
+    reread: Arc<dyn Fn() + Send + Sync>,
     _thread: Renewal,
 }
 
 impl Following {
+    /// Reads the register now, as a peer's change hint asks.
+    pub(super) fn reread(&self) -> Arc<dyn Fn() + Send + Sync> {
+        Arc::clone(&self.reread)
+    }
+
     /// The mode the writer is in.
     pub(super) fn mode(&self) -> RefreshVisibility {
         self.handle.writer_mode()
@@ -41,23 +47,27 @@ pub(super) fn start(
     let feed = ClusterFeed::new(store, &config.base, Arc::new(Live::new()))
         .map_err(|e| BootError::Cluster(e.to_string()))?;
     let node = node_mode(config.refresh_visibility);
-    let tick = {
+    let tick: Arc<dyn Fn() + Send + Sync> = {
         let handle = handle.clone();
-        move || {
+        Arc::new(move || {
             if let Ok(true) = feed.read() {
                 handle.set(visibility(&*feed.live().current(), node));
             }
-        }
+        })
     };
     tick();
     let thread = Renewal::spawn_named(
         "cluster-settings",
         Duration::from_millis(config.cluster_settings_poll_millis),
-        tick,
+        {
+            let tick = Arc::clone(&tick);
+            move || tick()
+        },
     )
     .map_err(|e| BootError::Cluster(format!("cluster settings thread: {e}")))?;
     Ok(Some(Following {
         handle,
+        reread: tick,
         _thread: thread,
     }))
 }
