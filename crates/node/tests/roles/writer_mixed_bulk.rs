@@ -42,18 +42,19 @@ impl Cluster {
         if meet > 0 {
             {
                 let mut running = self.mixed.running.lock().expect("lock");
-                running.0 += 1;
+                running.0 = running.0.saturating_add(1);
                 running.1 = running.1.max(running.0);
             }
-            let until = std::time::Instant::now() + Duration::from_secs(2);
+            let began = std::time::Instant::now();
             while self.mixed.running.lock().expect("lock").0 < meet
-                && std::time::Instant::now() < until
+                && began.elapsed() < Duration::from_secs(2)
             {
                 std::thread::sleep(Duration::from_millis(2));
             }
             // Every forward has met the others (or timed out) before any leaves.
             std::thread::sleep(Duration::from_millis(20));
-            self.mixed.running.lock().expect("lock").0 -= 1;
+            let mut running = self.mixed.running.lock().expect("lock");
+            running.0 = running.0.saturating_sub(1);
         }
     }
 }
