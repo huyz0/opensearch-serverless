@@ -52,6 +52,10 @@ pub mod cluster_live;
 pub mod cluster_owner;
 #[cfg(feature = "writer")]
 pub mod cluster_route;
+#[cfg(all(feature = "writer", feature = "coordinator"))]
+mod cluster_state_index;
+#[cfg(all(feature = "writer", feature = "coordinator"))]
+pub mod cluster_state_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod commit_push;
 #[cfg(all(feature = "writer", feature = "coordinator"))]

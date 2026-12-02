@@ -3,7 +3,9 @@
 //! Rust-only action, so the checks are round trips, every shorter cut, and
 //! the bound.
 
-use oss_transport::actions::held::{HELD_ACTION, HeldRequest, HeldResponse, MAX_HELD_SHARDS};
+use oss_transport::actions::held::{
+    HELD_ACTION, HeldRequest, HeldResponse, MAX_HELD_SHARDS, Place,
+};
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::error::WireError;
 use oss_transport::stream::{Input, Output};
@@ -51,6 +53,7 @@ fn a_held_request_and_its_answer_round_trip() {
     assert_eq!(read_whole(&bytes, HeldRequest::read), request);
     let answer = HeldResponse {
         commits: vec![Some(b"commit-0".to_vec()), None],
+        places: Vec::new(),
     };
     let bytes = encode(|out| answer.write(out));
     assert_eq!(read_whole(&bytes, HeldResponse::read), answer);
@@ -69,7 +72,55 @@ fn more_shards_than_the_bound_are_refused_both_ways() {
     assert!(HeldRequest::read(&mut Input::new(&bytes)).is_err());
     let answer = HeldResponse {
         commits: vec![None; MAX_HELD_SHARDS + 1],
+        places: Vec::new(),
     };
     let bytes = encode(|out| answer.write(out));
+    assert!(HeldResponse::read(&mut Input::new(&bytes)).is_err());
+}
+
+#[test]
+fn an_answer_says_where_each_shard_is_after_its_commits() {
+    let bare = HeldResponse {
+        commits: vec![Some(b"commit-0".to_vec()), None, None],
+        places: Vec::new(),
+    };
+    let without = encode(|out| bare.write(out));
+    let with = HeldResponse {
+        places: vec![Place::Held, Place::Moved("writer-9".into()), Place::Unknown],
+        ..bare.clone()
+    };
+    let bytes = encode(|out| with.write(out));
+    // The places follow the bytes an answer without them is.
+    assert_eq!(&bytes[..without.len()], &without[..]);
+    for cut in 0..bytes.len() {
+        let read = HeldResponse::read(&mut Input::new(&bytes[..cut]));
+        if cut == without.len() {
+            // A writer that does not say: it reads as no places.
+            assert_eq!(read.unwrap(), bare);
+        } else {
+            assert!(read.is_err(), "a cut at {cut} reads");
+        }
+    }
+    let mut input = Input::new(&bytes);
+    assert_eq!(HeldResponse::read(&mut input).unwrap(), with);
+    assert_eq!(input.remaining(), 0);
+}
+
+#[test]
+fn places_that_do_not_line_up_or_an_unknown_place_are_refused() {
+    let answer = HeldResponse {
+        commits: vec![None, None],
+        places: vec![Place::Held],
+    };
+    let mut buf = Vec::new();
+    assert!(answer.write(&mut Output::new(&mut buf, 1 << 20)).is_err());
+    let mut bytes = encode(|out| {
+        HeldResponse {
+            commits: vec![None],
+            places: Vec::new(),
+        }
+        .write(out)
+    });
+    bytes.push(3);
     assert!(HeldResponse::read(&mut Input::new(&bytes)).is_err());
 }

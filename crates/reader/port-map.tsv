@@ -437,6 +437,8 @@ src/dsl/queries/spans_build.rs	port	server/src/main/java/org/opensearch/index/qu
 src/dsl/queries/spans_tests.rs	new		tests of the span queries: their parameters and refusals
 src/dsl/queries/spans_build_tests.rs	new		tests of the span queries: built trees, refusals, the clause limit and highlighting
 src/dsl/queries/spans_search_tests.rs	new		tests of the span queries: searches of a shard and span term scores
+src/dsl/queries/span_multi.rs	port	server/src/main/java/org/opensearch/index/query/SpanMultiTermQueryBuilder.java@3.10.0	fromXContent and doToQuery, with TextFieldMapper.spanPrefixQuery and MappedFieldType.spanPrefixQuery's refusal
+src/dsl/queries/span_multi_tests.rs	new		tests of span_multi: parameters, refusals, built trees and searches of a shard
 src/dsl/queries/intervals_tests.rs	new		tests of intervals: its parameters, refusals and built trees
 src/dsl/queries/intervals_limit_tests.rs	new		tests of intervals: the clause limit, checked before a tree is built
 src/dsl/queries/intervals_search_tests.rs	new		tests of intervals: searches of a shard and the highlight refusal

@@ -109,7 +109,7 @@ pub use proactive::{
 };
 pub use publish_age::publish_age_of;
 pub use publish_timer::PublishTimer;
-pub use publishing::{PublishPass, Publishing};
+pub use publishing::{CheckpointAge, PublishPass, Publishing};
 pub use routes::{NOT_OWNER, PrepareOutcome, Routes};
 pub use split::{INDEX_SPLIT_MAX_UNIT_BYTES, SPLIT_ENABLED, SPLIT_SETTINGS};
 pub use split::{SplitContext, SplitDone, SplitSwitch};

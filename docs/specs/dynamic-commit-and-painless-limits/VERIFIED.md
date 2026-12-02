@@ -1,0 +1,8 @@
+# Verified: dynamic-commit-and-painless-limits
+
+- AC-1: `the_registers_age_is_put_in_force_and_its_removal_returns_the_default`, `an_age_out_of_bounds_keeps_the_one_in_force` and `an_age_under_two_commit_periods_keeps_the_one_in_force` in crates/node/src/writer/publishing/checkpoint_age.rs
+- AC-2: `the_checkpoint_variable_is_ignored_with_a_warning_whatever_it_says` in crates/node/src/boot/config/commit_tests.rs
+- AC-3: `a_register_with_no_limit_names_the_defaults`, `each_limit_set_is_the_one_in_force`, `a_value_out_of_bounds_keeps_the_limit_in_force` and `the_bounds_reach_at_most_the_engine_defaults` in crates/node/src/painless_setting.rs; `the_switch_sets_the_statement_limits_and_lifts_them` in crates/reader/src/painless_switch.rs
+- AC-4: `a_running_node_follows_the_checkpoint_age_and_the_painless_limits` in crates/node/tests/follow_settings.rs (seen red, timing out, with the snapshot's settings not applied)
+- AC-5: `a_node_starts_with_what_the_register_names_and_follows_it_with_the_overlay_off` in crates/node/tests/follow_settings.rs (seen red, the node at 60 s, with the settings not applied)
+- AC-6: `the_commit_switches_cost_no_more_than_the_defaults` in crates/node/tests/commit_cost.rs

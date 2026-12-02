@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use oss_rest::{Exception, Meta};
+use oss_transport::actions::held::Place;
 use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, item_result};
 use oss_writer::index::Written;
 
@@ -27,6 +28,21 @@ impl WriterRole {
                 owner @ Owner::Node(_) => owner,
             }
         }
+    }
+
+    /// Where shard `shard` of index `uuid` is, as this node knows from
+    /// memory alone: held here; else held by the node it lately handed the
+    /// shard to, the holder a write here was refused for, or the node it
+    /// steered the shard to; else not known. No head is read, so asking
+    /// costs no request.
+    pub fn place_of(&self, uuid: &str, shard: u32) -> Place {
+        if self.held(uuid, shard) {
+            return Place::Held;
+        }
+        self.handed_lately(uuid, shard)
+            .or_else(|| self.redirect(uuid, shard))
+            .or_else(|| self.steered_to(uuid, shard))
+            .map_or(Place::Unknown, Place::Moved)
     }
 
     /// The live node known to hold a shard this node does not.

@@ -97,4 +97,19 @@ impl WriterRole {
                 .handed_remote(to, (name, &key.0), key.1, &head, generation);
         }
     }
+
+    /// The node this node handed shard `shard` of index `uuid` to within
+    /// the last `HANDED_KEEP_MILLIS`, from memory: no head is read.
+    pub(in crate::writer) fn handed_lately(&self, uuid: &str, shard: u32) -> Option<String> {
+        let handed = lock(&self.hand_back.handed);
+        if handed.is_empty() {
+            return None;
+        }
+        let now = super::now_millis();
+        // ALLOC: one key a lookup, only once something was handed back.
+        handed
+            .get(&(uuid.to_owned(), shard))
+            .filter(|(_, until)| *until > now)
+            .map(|(to, _)| to.clone())
+    }
 }

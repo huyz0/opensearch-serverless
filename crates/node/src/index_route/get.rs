@@ -98,7 +98,9 @@ fn wanted_key(key: &str, wanted: &str) -> bool {
 
 /// The settings a descriptor stands for, by dotted key: what the descriptor
 /// records about the index, then what was set on it.
-fn settings_of(record: &oss_format::IndexRecord<'_>) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn settings_of(
+    record: &oss_format::IndexRecord<'_>,
+) -> Result<BTreeMap<String, String>, String> {
     // ALLOC: one entry a stored setting, bounded by the descriptor.
     let mut out = BTreeMap::new();
     let layout = record

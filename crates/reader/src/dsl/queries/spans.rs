@@ -1,6 +1,7 @@
 //! The span queries: `span_term`, `span_near` (with `span_gap`), `span_or`,
-//! `span_not`, `span_first`, `span_containing`, `span_within` and
-//! `span_field_masking` (also `field_masking_span`).
+//! `span_not`, `span_first`, `span_containing`, `span_within`,
+//! `span_field_masking` (also `field_masking_span`) and, through
+//! [`span_multi`](super::span_multi), `span_multi`.
 //!
 //! Ported from the builders' `fromXContent` (server/src/main/java/org/
 //! opensearch/index/query/Span*QueryBuilder.java and
@@ -50,6 +51,8 @@ pub enum Span {
     Masking(Box<Span>, String),
     /// `span_gap`: a field and a width, only within a `span_near`.
     Gap(String, i32),
+    /// `span_multi`: its multi-term query.
+    Multi(Box<Query>),
 }
 
 /// Parses span query `name`: the parser is on the query object's start,
@@ -64,6 +67,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "span_containing" => big_little(p, "span_containing")?,
         "span_within" => big_little(p, "span_within")?,
         "span_gap" => (gap(p)?, 1.0),
+        "span_multi" => super::span_multi::parse(p)?,
         _ => masking(p)?,
     };
     // ALLOC: one box a span query, bounded by the body's recording.

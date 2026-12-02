@@ -236,6 +236,7 @@ impl CatService {
         let mut table = indices::table();
         self.each_named(expression, buf, &mut |record| {
             row(&mut table, sized, record);
+            Ok(())
         })?;
         Ok(table)
     }
@@ -243,12 +244,25 @@ impl CatService {
     /// Calls `each` with every index `expression` (names, a list, prefix
     /// patterns) stands for, once each, in the order asked: a pattern's
     /// matches in name order, an alias's members in its order. Refused past
-    /// the pattern cap, and for a name asked for that does not exist.
+    /// the pattern cap, and for a name asked for that does not exist. The
+    /// first error `each` returns ends the reads and is returned.
     pub(crate) fn each_named(
         &self,
         expression: &str,
         buf: &mut [u8],
-        each: &mut dyn FnMut(&IndexRecord<'_>),
+        each: &mut dyn FnMut(&IndexRecord<'_>) -> Result<(), RestError>,
+    ) -> Result<(), RestError> {
+        self.each_found(expression, buf, false, each)
+    }
+
+    /// [`Self::each_named`], a name asked for that does not exist skipped
+    /// when `missing_ok`.
+    pub(crate) fn each_found(
+        &self,
+        expression: &str,
+        buf: &mut [u8],
+        missing_ok: bool,
+        each: &mut dyn FnMut(&IndexRecord<'_>) -> Result<(), RestError>,
     ) -> Result<(), RestError> {
         // ALLOC: one entry a name or match, bounded by the expression and the cap a request.
         let mut order: Vec<(String, bool)> = Vec::new();
@@ -293,7 +307,7 @@ impl CatService {
                 .resolve(&name, buf)
                 .map_err(|e| unavailable(&e))?;
             match found.target {
-                Target::Index(record) => each(&record),
+                Target::Index(record) => each(&record)?,
                 Target::Alias(alias) => {
                     // ALLOC: the members' names, bounded by the alias record.
                     let members: Vec<String> =
@@ -307,12 +321,13 @@ impl CatService {
                             .get(&member, buf)
                             .map_err(|e| unavailable(&e))?
                         {
-                            each(&record);
+                            each(&record)?;
                         }
                     }
                 }
-                // A pattern filters what exists; a name asked for does not.
-                Target::Absent if from_pattern => {}
+                // A pattern filters what exists; a name asked for does not,
+                // unless the caller skips it.
+                Target::Absent if from_pattern || missing_ok => {}
                 Target::Absent => {
                     return Err(crate::get_route::index_not_found(&name));
                 }

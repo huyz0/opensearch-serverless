@@ -354,9 +354,7 @@ fn malformed_query_objects() {
         reason(r#"{"query":{"matc":{}}}"#),
         "unknown query [matc] did you mean [match]?"
     );
-    assert!(
-        reason(r#"{"query":{"span_multi":{}}}"#).contains("[span_multi] query is not supported")
-    );
+    assert!(reason(r#"{"query":{"percolate":{}}}"#).contains("[percolate] query is not supported"));
     assert_eq!(
         reason(r#"{"query":{"match_all":1}}"#),
         "[match_all] query malformed, no start_object after query name"
