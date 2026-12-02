@@ -407,3 +407,77 @@ fn a_date_histogram_source_needs_one_valid_interval() {
         .contains("is not supported by this node yet")
     );
 }
+
+#[test]
+fn a_body_of_the_wrong_shape_is_refused_where_it_goes_wrong() {
+    let src = |body: &str| format!(r#"{{"sources":[{{"a":{{"terms":{{"field":"x",{body}}}}}}}]}}"#);
+    for (body, want) in [
+        (
+            r#"{"sources":[{"a":"terms"}]}"#.to_owned(),
+            "expecting token of type [START_OBJECT] but found [VALUE_STRING]",
+        ),
+        (
+            r#"{"sources":[1]}"#.to_owned(),
+            "expecting token of type [START_OBJECT] but found [VALUE_NUMBER]",
+        ),
+        (
+            r#"{"sources":[{"a":{"terms":{"field":"x"},"b":1}}]}"#.to_owned(),
+            "expecting token of type [END_OBJECT] but found [FIELD_NAME]",
+        ),
+        (
+            r#"{"sources":[{"a":{"terms":{"field":"x"}}}],"size":true}"#.to_owned(),
+            "[composite] size doesn't support values of type: VALUE_BOOLEAN",
+        ),
+        (
+            r#"{"sources":{}}"#.to_owned(),
+            "[composite] sources doesn't support values of type: START_OBJECT",
+        ),
+        (
+            r#"{"sources":[{"a":{"terms":{"field":"x"}}}],"size":"many"}"#.to_owned(),
+            "[composite] failed to parse field [size]",
+        ),
+        (
+            src(r#""order":{}"#),
+            "[terms] order doesn't support values of type: START_OBJECT",
+        ),
+        (
+            src(r#""missing_bucket":true,"missing_order":"middle""#),
+            "Unknown MissingOrder [middle]",
+        ),
+        (
+            src(r#""missing_bucket":"perhaps""#),
+            "[terms] failed to parse field [missing_bucket]",
+        ),
+    ] {
+        let got = reason(&body);
+        assert!(got.contains(want), "{body}: {got}");
+    }
+    let hist = r#"{"sources":[{"a":{"histogram":{"field":"n","interval":"wide"}}}]}"#;
+    assert!(
+        reason(hist).contains("[histogram] failed to parse field [interval]"),
+        "{}",
+        reason(hist)
+    );
+}
+
+#[test]
+fn every_missing_order_and_a_numeric_zone_and_offset_are_read() {
+    for (order, want) in [
+        ("first", MissingOrder::First),
+        ("LAST", MissingOrder::Last),
+        ("default", MissingOrder::Default),
+    ] {
+        let s = spec(&format!(
+            r#"{{"sources":[{{"a":{{"terms":{{"field":"x","missing_bucket":true,"missing_order":"{order}","order":"desc"}}}}}}]}}"#
+        ));
+        assert_eq!(s.sources[0].missing_order, want, "{order}");
+        assert!(s.sources[0].missing_bucket && s.sources[0].desc);
+    }
+    let s = spec(
+        r#"{"sources":[{"d":{"date_histogram":{"field":"ts","fixed_interval":"1h","time_zone":-3,"offset":60000}}}]}"#,
+    );
+    let SourceKind::DateHistogram { rounding } = s.sources[0].kind else {
+        panic!("not a date_histogram");
+    };
+    assert_eq!((rounding.zone_ms, rounding.offset), (-10_800_000, 60_000));
+}
