@@ -1,5 +1,5 @@
-# Paths whose change makes a PR high-risk: it then needs an ADR link, and the
-# pr workflow labels it needs-huy so the owner reviews it after it merges.
+# Paths whose change makes a PR high-risk: it then needs an ADR link and
+# two independent subagent reviews before it merges.
 # Format: <glob> <reason>. `**` matches across directories.
 # A dependency change alone is not listed: the owner left those to the writing
 # thread (ADR 0002). A new workspace crate is high-risk through check-pr.py,
