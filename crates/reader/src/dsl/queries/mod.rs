@@ -51,6 +51,7 @@ pub mod sltr;
 pub mod span_multi;
 pub mod spans;
 pub mod spans_build;
+pub mod template_query;
 pub mod term_level;
 pub mod terms_lookup;
 pub mod terms_set;

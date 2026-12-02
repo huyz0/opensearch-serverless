@@ -17,6 +17,8 @@ mod members;
 mod parse;
 mod request;
 mod val;
+
+pub(crate) use val::json_escape;
 mod visit;
 
 pub use request::{TemplateRequest, read_val};

@@ -176,6 +176,8 @@ pub fn parse_inner(p: &mut Parser<'_>) -> Result<Query, DslError> {
         "bool" => Query::Bool(Box::new(parse_bool(p)?)),
         // The query a wrapper holds, parsed in its place.
         "wrapper" => crate::dsl::queries::wrapper::parse(p)?,
+        // The query a template holds, parsed in its place.
+        "template" => crate::dsl::queries::template_query::parse(p)?,
         // ALLOC: one box a script query, nested at most as deep as the tokenizer allows.
         "script" if crate::painless_switch::native_compile() => {
             Query::More(Box::new(crate::dsl::queries::script_query::parse(p)?))
