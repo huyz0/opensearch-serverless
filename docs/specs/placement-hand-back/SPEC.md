@@ -35,6 +35,7 @@ Not changed: the head, its terms and fencing (the release is the existing condit
 - AC-14: a fleet of three under write and search load gains a fourth node: with the setting on, the joiner holds its placement share of the busy shards within two settle periods, no request fails, no LIST is added; reported against the setting off (by hand, `--ignored`).
 - AC-15: writes racing a move, at pipeline depths 1 and 8, all succeed exactly once: the move lands while they run, those after it are forwarded to the new owner, and the new owner's sequence numbers start past every one the old holder acknowledged.
 - AC-16: a joiner one shard below its cap is sent one shard by the lowest-id of its two senders, and none by the other.
+- AC-17: a pass out of its time budget moves nothing more, and the next pass moves the rest. The budget's 50 ms floor (`PASS_FLOOR_MILLIS`) can be set, so tests that settle in 0 ms do not depend on the runner's speed.
 
 ## Test plan
 

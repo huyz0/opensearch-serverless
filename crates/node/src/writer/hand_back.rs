@@ -53,6 +53,10 @@ pub const ACTIVE_MILLIS: u64 = 60_000;
 /// sender's remembered holder to be corrected by that answer.
 pub const HANDED_KEEP_MILLIS: u64 = 30_000;
 
+/// The least time a pass may spend moving shards: a twelfth of the settle
+/// period, but never less than this.
+pub const PASS_FLOOR_MILLIS: u64 = 50;
+
 /// How many settle periods pass before shards opened since the last
 /// membership change are placed again.
 pub const RECHECK: i64 = 10;
@@ -71,6 +75,8 @@ pub(super) struct HandBack {
     on: AtomicBool,
     /// How recently a shard must have been written to move.
     active_millis: AtomicU64,
+    /// The least time a pass may spend moving shards.
+    pass_floor_millis: AtomicU64,
     seen: Mutex<HashMap<String, (String, i64)>>,
     handed: Mutex<HashMap<Key, (String, u64)>>,
     moved: AtomicU64,
@@ -113,6 +119,7 @@ impl Default for HandBack {
         Self {
             on: AtomicBool::new(false),
             active_millis: AtomicU64::new(ACTIVE_MILLIS),
+            pass_floor_millis: AtomicU64::new(PASS_FLOOR_MILLIS),
             seen: Mutex::default(),
             handed: Mutex::default(),
             moved: AtomicU64::new(0),
@@ -135,6 +142,14 @@ impl WriterRole {
     /// Whether busy shards are handed to the node placement names.
     pub fn set_hand_back(&self, on: bool) {
         self.hand_back.on.store(on, Ordering::Relaxed);
+    }
+
+    /// The least time one pass may spend moving shards, whatever the settle
+    /// period; [`PASS_FLOOR_MILLIS`] unless set.
+    pub fn set_hand_back_pass_floor_millis(&self, millis: u64) {
+        self.hand_back
+            .pass_floor_millis
+            .store(millis, Ordering::Relaxed);
     }
 
     /// How recently a shard must have been written to be handed back;
@@ -202,7 +217,9 @@ impl WriterRole {
         };
         let settled = self.settled(&writers, lease_now, settle_millis, local);
         let budget = std::time::Duration::from_millis(
-            u64::try_from(settle_millis / 12).unwrap_or(0).max(50),
+            u64::try_from(settle_millis / 12)
+                .unwrap_or(0)
+                .max(self.hand_back.pass_floor_millis.load(Ordering::Relaxed)),
         );
         let now = now_millis();
         let active_millis = self.hand_back.active_millis.load(Ordering::Relaxed);

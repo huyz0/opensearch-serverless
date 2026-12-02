@@ -167,6 +167,18 @@ fn one_pass_moves_at_most_its_share_and_the_next_pass_moves_the_rest() {
 }
 
 #[test]
+fn a_pass_out_of_time_moves_nothing_more_and_the_next_moves_the_rest() {
+    let names = placed_on("node-2", 3);
+    let (_c, one) = writing(&names, true);
+    let members = fleet(&[member("node-2", 0, 0)]);
+    // A settle of 0 ms and no floor leave a pass no time at all.
+    one.role.set_hand_back_pass_floor_millis(0);
+    assert_eq!(one.role.hand_back(&members, 0, 0, "node-1"), 0);
+    one.role.set_hand_back_pass_floor_millis(60_000);
+    assert_eq!(one.role.hand_back(&members, 1, 0, "node-1"), 3);
+}
+
+#[test]
 fn a_pass_over_an_unchanged_fleet_with_nothing_to_move_asks_nothing() {
     let names = placed_on("node-2", 1);
     let (c, one) = writing(&names, true);
