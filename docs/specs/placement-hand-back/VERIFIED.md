@@ -16,6 +16,9 @@
 - AC-14: `a_fleet_under_load_gains_a_node` in crates/node/tests/scale_out_evidence.rs (`--ignored`), results below.
 - AC-15: `writes_racing_a_hand_back_land_once_and_none_is_lost` in crates/node/tests/writer_hand_back_race.rs; 15 runs in a row passed. Without the depth-1 path stepping aside, depth 1 moved only after all 160 writes (0 forwarded), which the test now fails.
 - AC-16: `a_joiner_one_below_its_cap_is_sent_one_shard_by_one_of_two_senders` in crates/node/tests/writer_hand_back.rs
+- AC-17: `a_pass_out_of_time_moves_nothing_more_and_the_next_moves_the_rest` in crates/node/tests/writer_hand_back.rs. `one_pass_moves_at_most_its_share_and_the_next_pass_moves_the_rest` failed in CI (7 moved, not 8) when eight moves took longer than the 50 ms floor; the tests now lift the floor.
+- AC-18: `a_shard_placed_here_goes_to_a_writer_that_joins_later` in crates/node/tests/writer_hand_back.rs, and `an_owner_placed_again_over_joiners_is_the_owner_over_the_whole_fleet` in crates/cluster/tests/placement/joiners.rs (2,000 keys, 64 members and 5 joiners; fails when a joiner is compared by weight alone, the wrong way).
+- AC-19: `a_shard_whose_owner_leaves_is_placed_again_over_every_writer` in crates/node/tests/writer_hand_back.rs; fails when a kept owner that left is not dropped.
 
 Evidence for AC-14, provisional: debug build, one 4-core machine, in-process S3 front end with the Java test kit's latency (GET 20-30 ms, PUT 40-60 ms), lease 3 s, 8 indexes of 6 shards, two writers (30-document bulks every 20 ms, entry node round-robin) and two searchers (match query, round-robin, the joiner added once seen). 10 s steady, then n4 joins, 30 s observed. Three runs each way.
 

@@ -17,6 +17,7 @@ pub(super) fn run_policies(
     _: &Assembled,
     _: (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     _: &Arc<crate::meta_hint::Epoch>,
+    _: Option<&Arc<crate::job_loop::Pool>>,
 ) -> Option<Renewal> {
     None
 }
@@ -29,6 +30,7 @@ pub(super) fn run_policies(
     assembled: &Assembled,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     hint: &Arc<crate::meta_hint::Epoch>,
+    pool: Option<&Arc<crate::job_loop::Pool>>,
 ) -> Option<Renewal> {
     use std::time::Duration;
 
@@ -58,6 +60,25 @@ pub(super) fn run_policies(
     }
     let (members, clock, hint) = (Arc::clone(membership), Arc::clone(clock), Arc::clone(hint));
     let mut seen = 0;
+    if let Some(pool) = pool {
+        // Due evaluations run on the shared pool.
+        let scheduler = Arc::new(scheduler);
+        let driver = crate::job_loop::Driver::new(Arc::clone(&scheduler), Arc::clone(pool))
+            .with_optional_tasks(super::loops::run_tasks(assembled));
+        return Renewal::spawn_named("ism-runner", EVERY, move || {
+            let live: Vec<String> = members
+                .current()
+                .iter()
+                .map(|lease| lease.node_id.clone())
+                .collect();
+            let refs: Vec<&str> = live.iter().map(String::as_str).collect();
+            if hint.moved(&mut seen) {
+                scheduler.refresh_soon();
+            }
+            let _ = driver.pass(clock.now_millis(), &refs);
+        })
+        .ok();
+    }
     Renewal::spawn_named("ism-runner", EVERY, move || {
         let live: Vec<String> = members
             .current()

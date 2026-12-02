@@ -60,6 +60,35 @@ pub struct Exception {
 }
 
 impl Exception {
+    /// About how many heap bytes the exception holds beyond its own size:
+    /// its texts, metadata and causes. A bound for charging memory, not an
+    /// exact count.
+    pub fn held_bytes(&self) -> usize {
+        let owned = |text: &Cow<'static, str>| match text {
+            Cow::Owned(s) => s.capacity(),
+            Cow::Borrowed(_) => 0,
+        };
+        let metadata = self.metadata.iter().fold(0usize, |sum, (key, value)| {
+            let text = match value {
+                Meta::Str(s) => s.capacity(),
+                Meta::Int(_) | Meta::EmptyList => 0,
+            };
+            sum.saturating_add(owned(key)).saturating_add(text)
+        });
+        let cause = self.cause.as_ref().map_or(0, |c| {
+            std::mem::size_of::<Self>().saturating_add(c.held_bytes())
+        });
+        let list = self
+            .metadata
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(Cow<'static, str>, Meta)>());
+        owned(&self.kind)
+            .saturating_add(self.reason.capacity())
+            .saturating_add(list)
+            .saturating_add(metadata)
+            .saturating_add(cause)
+    }
+
     /// An exception of `kind` (the underscore-case type, such as
     /// `illegal_argument_exception`) with `reason`.
     pub fn new(kind: impl Into<Cow<'static, str>>, reason: impl Into<String>) -> Self {

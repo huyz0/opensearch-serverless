@@ -57,6 +57,8 @@ pub struct Bulk<'t, T: Target> {
     now_millis: u64,
     refresh: bool,
     items: Vec<Item>,
+    /// The heap bytes the items hold beyond the list itself.
+    items_held: usize,
     indexes: HashMap<String, Option<IndexInfo>>,
     written: Vec<(String, u32)>,
 }
@@ -81,6 +83,7 @@ impl<'t, T: Target> Bulk<'t, T> {
             refresh,
             // ALLOC: one item an operation; a few dozen bytes each, bounded by the body.
             items: Vec::new(),
+            items_held: 0,
             // ALLOC: one entry an index the request names.
             indexes: HashMap::new(),
             // ALLOC: one entry a shard written.
@@ -206,7 +209,38 @@ impl<'t, T: Target> Bulk<'t, T> {
                 self.written.push((name, shard));
             }
         }
+        let added: usize = self
+            .items
+            .get(base..)
+            .unwrap_or_default()
+            .iter()
+            .map(Item::held_bytes)
+            .sum();
+        self.items_held = self.items_held.saturating_add(added);
         Ok(())
+    }
+
+    /// [`Bulk::items_bytes`] once `more` items are added: the list grown to
+    /// hold them, as a `Vec` grows, before their texts exist.
+    pub fn items_bytes_with(&self, more: usize) -> usize {
+        let len = self.items.len().saturating_add(more);
+        let capacity = if len <= self.items.capacity() {
+            self.items.capacity()
+        } else {
+            len.max(self.items.capacity().saturating_mul(2))
+        };
+        capacity
+            .saturating_mul(std::mem::size_of::<Item>())
+            .saturating_add(self.items_held)
+    }
+
+    /// About how many bytes the items answered so far hold, the list's
+    /// capacity included: what the request keeps until it answers.
+    pub fn items_bytes(&self) -> usize {
+        self.items
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Item>())
+            .saturating_add(self.items_held)
     }
 
     /// Refreshes the shards written when the request asked, and answers its

@@ -9,6 +9,7 @@ use oss_cluster::lease::{LeaseClock, Membership};
 use super::renew::Renewal;
 use crate::ad_route::{Runner, Scheduler, Timing};
 use crate::assemble::Assembled;
+use crate::job_loop::{Driver, Pool};
 
 /// How often the thread asks the scheduler for work. A tick with nothing due
 /// makes no request, so this bounds how late a slot starts and nothing else.
@@ -25,6 +26,7 @@ pub(super) fn run_detectors(
     assembled: &Assembled,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     hint: &Arc<crate::meta_hint::Epoch>,
+    pool: Option<&Arc<Pool>>,
 ) -> Option<Renewal> {
     if !node.ad {
         return None;
@@ -61,6 +63,32 @@ pub(super) fn run_detectors(
     let mut seen = 0;
     let scheduler = Arc::new(scheduler);
     let closing = Arc::clone(&scheduler);
+    if let Some(pool) = pool {
+        // Due detectors run on the shared pool; the stop flushes through the kind's close.
+        let driver = Arc::new(
+            Driver::new(Arc::clone(&scheduler), Arc::clone(pool))
+                .with_optional_tasks(super::loops::run_tasks(assembled)),
+        );
+        let stop = Arc::clone(&driver);
+        return Renewal::spawn_closing(
+            "ad-detectors",
+            EVERY,
+            move || {
+                let live: Vec<String> = members
+                    .current()
+                    .iter()
+                    .map(|lease| lease.node_id.clone())
+                    .collect();
+                let refs: Vec<&str> = live.iter().map(String::as_str).collect();
+                if hint.moved(&mut seen) {
+                    scheduler.refresh_soon();
+                }
+                let _ = driver.pass(clock.now_millis(), &refs);
+            },
+            move || stop.close(),
+        )
+        .ok();
+    }
     Renewal::spawn_closing(
         "ad-detectors",
         EVERY,

@@ -1,8 +1,8 @@
-# Job framework, slice 1: one loop and a bounded fair pool under alerting
+# Job framework, slice 1: one loop and a bounded fair pool under alerting and anomaly detection
 
 ## Serves
 
-[ADR 0103](../../adr/0103-one-job-framework-on-the-schedule-registry-and-node-tasks.md), adoption slice 1. Alerting's scheduler keeps its registry, claims, placement and request counts; the thread that drives it and the way due work runs change. Anomaly detection and ISM are `set` kinds (one marker, one owner by rendezvous; AD's runner decides due itself): they keep their own loops here and join the shared loop in adoption slice 3. [ADR 0103](../../adr/0103-one-job-framework-on-the-schedule-registry-and-node-tasks.md) said AD reads the tenant shards; it does not (amendment there).
+[ADR 0103](../../adr/0103-one-job-framework-on-the-schedule-registry-and-node-tasks.md), adoption slice 1. Alerting's scheduler keeps its registry, claims, placement and request counts; the thread that drives it and the way due work runs change. Anomaly detection and ISM are `set` kinds (one marker, one owner by rendezvous). AD joins in slice 1c through `Runner::is_due`, which asks the runner's own due checks without a request; ISM joins in slice 1d. [ADR 0103](../../adr/0103-one-job-framework-on-the-schedule-registry-and-node-tasks.md) said AD reads the tenant shards; it does not (amendment there).
 
 ## Change
 
@@ -38,3 +38,26 @@ Unchanged: refresh, claim and run requests are the schedulers' own; the loop add
 ## Risks
 
 Parallel runs of one tenant's monitors race on shared services (`AlertingService`): the per-tenant cap of 2 and the service's own locks bound it; a test runs two at once. A refactor of a 300-line tick can drop a branch (cron, backup grace): the existing cron and backup tests pin them.
+
+## Slice 1c: anomaly detection
+
+AD's scheduler splits the same way (`collect` lists owned detectors that `Runner::is_due`, `execute` calls `Runner::run`), its loop queues onto the same shared pool under the one tenant `_default_` (so at most 2 detectors run at once per node by default, against one before), and its graceful-stop checkpoint flush is the kind's `close`. AC-1 to AC-9 hold for it with the AD scheduler tests; AC-9 for AD is `is_due` (no request, false once the slot is run).
+
+## Slice 1d: index state management
+
+ISM's scheduler splits the same way (`collect` lists owned managed indices whose `next_eval` is due and not held or in flight; `execute` claims and evaluates, re-reading the record as before), with the one tenant `_default_`; on a failed claim `tick` still stops at the first error and releases what it had listed. Its refresh stays at 60 s on the managed-set marker. AC-1 to AC-9 hold with the ISM scheduler tests; AC-9 for ISM is the new `a_listed_index_is_not_listed_again_and_claims_only_when_it_runs`.
+
+## Slice 4a: scheduled runs are node tasks
+
+Serves ADR 0103 section 1. Each run a `Driver` queues registers with the node's task registry (`RunTasks`, implemented by the by-query `Tasks`) as `cluster:scheduled/<kind>` when it is queued, and ends when the run ends. `GET /_tasks` lists it (`actions=cluster:scheduled/*` filters), `POST /_tasks/{id}/_cancel` sets its flag. A run cancelled while queued is not executed, not claimed, and its slot is not listed again by this node (its in-flight mark stays; the next slot is listed as usual); a run that already started is not interrupted. Scheduled runs are counted apart from the 32 by-query tasks (at most 1,024 registered, 1 KiB each from the request-body pool), keep no result and are not kept after they end. A refused registration skips the run like a full queue.
+
+- AC-10: a scheduled run is listed, cancellable and ends with no kept entry, and does not count against the 32 running by-query tasks (`a_scheduled_run_is_listed_cancellable_uncounted_and_leaves_nothing`).
+- AC-11: a driver with tasks registers a run, ends it, does not execute a run cancelled while queued, and skips (releasing) a run whose registration is refused (three `kind_tests`).
+- Request budget: unchanged (no request). Switch: none; the node-level addition has no downside to measure (ADR 0103 section 6).
+
+## Slice 3: datasource refresh (ip2geo)
+
+The hourly refresh tick becomes a kind on the shared loop. `collect` lists the datasources at most once a period (`OSS_GEOSPATIAL_REFRESH_TICK_SECS`, default 3,600 s; the first pass only starts the clock), making the same reads the ticker made: one of the schedule and one of each definition. `execute` claims the slot with `Schedule::due` (one compare-and-swap) and, on a win, refreshes on the worker instead of on a thread of its own. A node's ticker thread stands down once the kind has adopted the tick; with `OSS_JOBS=false` nothing adopts it and the old ticker runs. The tenant is `_default_`. A refused item is listed again at the next period, still inside its slot, so `release` clears nothing.
+
+- AC-12: the kind lists once a period (none before the first period, none inside it), adopts the tick from the ticker, and of two nodes listing the same datasource at a slot exactly one runs the refresh (`the_kind_lists_once_a_period_and_a_slot_is_won_by_one_node`). The existing tick tests hold unchanged.
+- S3 cost: unchanged. Per node per period one read of the schedule register and one per datasource, and one compare-and-swap per datasource per listed pass; an idle minute makes none.

@@ -53,6 +53,19 @@ pub struct Item {
 }
 
 impl Item {
+    /// About how many heap bytes the item holds beyond its own size: its
+    /// index and id, and a failure's exception.
+    pub fn held_bytes(&self) -> usize {
+        let error = match &self.result {
+            ItemResult::Failed { error, .. } => error.held_bytes(),
+            ItemResult::Written { .. } | ItemResult::Noop { .. } => 0,
+        };
+        self.index
+            .capacity()
+            .saturating_add(self.id.capacity())
+            .saturating_add(error)
+    }
+
     /// Whether the item failed.
     pub fn failed(&self) -> bool {
         matches!(self.result, ItemResult::Failed { .. })

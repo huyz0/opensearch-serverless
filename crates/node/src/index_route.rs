@@ -17,6 +17,7 @@ use oss_writer::bucket::policy;
 mod backing;
 mod created;
 mod ensure;
+mod get;
 mod mapping;
 mod mapping_field;
 mod model_refs;
@@ -478,6 +479,7 @@ pub fn routes(router: Router, service: Arc<IndexService>) -> Result<Router, Rout
             move |req: &mut Request<'_>, resp: &mut Response<'_>| exists.exists(req, resp),
         )
         .and_then(|router| mapping::routes(router, &service))
+        .and_then(|router| get::routes(router, &service))
 }
 
 /// Whether `key` sets an extension analyzer pin; other analysis settings
