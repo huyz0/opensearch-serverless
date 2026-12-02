@@ -18,7 +18,7 @@ use lucene_search::extended_query::{
 use lucene_search::spans::SpanNode;
 
 use super::More;
-use super::build::{to_clause, type_name};
+use super::build::{not_on_a_pin, to_clause, type_name};
 use super::case_insensitive::Kind as CaseKind;
 use super::spans::Span;
 use crate::dsl::error::DslError;
@@ -109,10 +109,16 @@ pub fn node(cx: &QueryContext<'_>, inner: &Query) -> Result<SpanNode, Failure> {
                 value,
                 ..
             } => prefix(cx, field, value),
-            More::Fuzzy { .. } => Err(unsupported("a [fuzzy] query inside [span_multi]")),
+            // `FuzzyQueryBuilder.doRewrite`: an unmapped field matches nothing.
+            More::Fuzzy { field, .. } => match field_type(cx, field)? {
+                // ALLOC: the field name, once a span_multi.
+                None => Ok(SpanNode::no_match(field.as_str())),
+                Some(_) => Err(unsupported("a [fuzzy] query inside [span_multi]")),
+            },
             other => wrap(to_clause(other, cx)?, field_of(inner)),
         },
         Query::Range { field, .. } => match build(inner, cx)? {
+            // ALLOC: the field name, once a span_multi.
             Clause::MatchNoDocs(_) => Ok(SpanNode::no_match(field.as_str())),
             _ => Err(unsupported("a [range] query inside [span_multi]")),
         },
@@ -123,10 +129,14 @@ pub fn node(cx: &QueryContext<'_>, inner: &Query) -> Result<SpanNode, Failure> {
 /// `TextFieldType.spanPrefixQuery` (with no `index_prefixes`), and
 /// `MappedFieldType.spanPrefixQuery`'s refusal for every other type.
 fn prefix(cx: &QueryContext<'_>, field: &str, value: &str) -> Result<SpanNode, Failure> {
+    // A field that pins its analyzer is refused as for a plain `prefix`.
+    not_on_a_pin(cx, "prefix", field)?;
     match field_type(cx, field)? {
         // `PrefixQueryBuilder.doRewrite`: an unmapped field matches nothing.
+        // ALLOC: the field name, once a span_multi.
         None => Ok(SpanNode::no_match(field)),
         Some(FieldType::Text) => Ok(spans_of(MultiTermSource::Prefix(
+            // ALLOC: the field and the prefix, once a span_multi.
             lucene_search::PrefixQuery::new(field, value.as_bytes()),
         ))),
         Some(other) => Err(Failure::plain(
@@ -154,17 +164,12 @@ fn field_of(q: &Query) -> &str {
     }
 }
 
-/// The built inner query with its constant-score and boost wrappers taken
-/// off (the inner boost is dropped), as a span wrapper.
-fn wrap(mut clause: Clause, field: &str) -> Result<SpanNode, Failure> {
-    let clause = loop {
-        match clause {
-            Clause::ConstantScore(c) => clause = *c.inner,
-            Clause::Boost(b) => clause = *b.inner,
-            other => break other,
-        }
-    };
+/// The built inner query as a span wrapper. Java first takes off a
+/// constant-score or boost wrapper; the reader builds wildcard and regexp
+/// queries bare, their boost outside [`to_clause`], so there is none here.
+fn wrap(clause: Clause, field: &str) -> Result<SpanNode, Failure> {
     let source = match clause {
+        // ALLOC: the field name, once a span_multi.
         Clause::MatchNoDocs(_) => return Ok(SpanNode::no_match(field)),
         Clause::Wildcard(q) => MultiTermSource::Wildcard(q),
         Clause::Regexp(q) => MultiTermSource::Regexp(q),

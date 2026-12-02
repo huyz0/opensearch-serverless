@@ -177,10 +177,23 @@ fn span_multi_builds_lucene_s_wrapper() {
         tree(&multi(r#"{"regexp":{"t":"a.c"}}"#)),
         "SpanMultiTermQueryWrapper(t:/a.c/)"
     );
+    // `case_insensitive` wildcard and regexp wrap their automaton query.
+    for inner in [
+        r#"{"wildcard":{"t":{"value":"A*","case_insensitive":true}}}"#,
+        r#"{"regexp":{"t":{"value":"A.*","case_insensitive":true}}}"#,
+    ] {
+        assert!(
+            tree(&multi(inner)).starts_with("SpanMultiTermQueryWrapper("),
+            "{inner}"
+        );
+    }
     // An unmapped field matches nothing, reporting the inner query's field.
     for inner in [
         r#"{"prefix":{"absent":"a"}}"#,
         r#"{"wildcard":{"absent":"a*"}}"#,
+        r#"{"regexp":{"absent":"a.*"}}"#,
+        r#"{"wildcard":{"absent":{"value":"A*","case_insensitive":true}}}"#,
+        r#"{"fuzzy":{"absent":"ab"}}"#,
         r#"{"range":{"absent":{"gte":1}}}"#,
     ] {
         assert_eq!(
@@ -188,6 +201,24 @@ fn span_multi_builds_lucene_s_wrapper() {
             "SpanMatchNoDocsQuery(absent)",
             "{inner}"
         );
+    }
+    // The outer boost boosts the span query.
+    let boosted_body = r#"{"query":{"span_multi":{"match":{"prefix":{"t":"a"}},"boost":2}}}"#;
+    let boosted = parse_chunks([boosted_body.as_bytes()]).expect("parses");
+    let mapping = Mapping::from_json(MAPPING).expect("mapping");
+    let analyzer = Analyzer::standard(None);
+    let cx = QueryContext {
+        mapping: &mapping,
+        analyzer: &analyzer,
+        max_doc: 5,
+        knn: None,
+        pinned: None,
+        now_millis: None,
+        shard: None,
+    };
+    match build(boosted.query.as_ref().expect("a query"), &cx) {
+        Ok(Clause::Boost(b)) => assert_eq!(b.boost, 2.0),
+        other => panic!("{other:?}"),
     }
     // Inside other span queries, with the same field rules.
     let near = format!(
@@ -298,6 +329,58 @@ fn span_multi_finds_the_documents_its_terms_match_in_place() {
         multi(r#"{"wildcard":{"x0":"u?"}}"#)
     );
     assert_eq!(q(&ordered), want(|a, b| a.starts_with("w1") && u(b)));
+    // The reverse order finds none: the wrapper keeps each term's position.
+    let reversed = format!(
+        r#"{{"span_near":{{"clauses":[{},{w1}],"slop":0,"in_order":true}}}}"#,
+        multi(r#"{"wildcard":{"x0":"u?"}}"#)
+    );
+    assert!(q(&reversed).is_empty());
+    // Under `function_score` and `bool`, the same documents.
+    let scored = format!(r#"{{"function_score":{{"query":{w1},"boost_mode":"replace"}}}}"#);
+    assert_eq!(q(&scored), w1_docs);
+    assert_eq!(q(&format!(r#"{{"bool":{{"must":[{w1}]}}}}"#)), w1_docs);
     // Nothing matches on an unmapped field.
     assert!(q(&multi(r#"{"prefix":{"absent":"w"}}"#)).is_empty());
+}
+
+/// A field that pins an analyzer refuses `prefix`, `wildcard` and `regexp`
+/// inside `span_multi` as it refuses them alone.
+#[test]
+fn span_multi_is_refused_on_a_field_that_pins_an_analyzer() {
+    let mapping = Mapping::from_json_pinned(
+        r#"{"properties":{"t":{"type":"text","analyzer":"ext_a"},"title":{"type":"text"}}}"#,
+        &["ext_a".to_owned()],
+    )
+    .expect("mapping");
+    let analyzer = Analyzer::standard(None);
+    let cx = QueryContext {
+        mapping: &mapping,
+        analyzer: &analyzer,
+        max_doc: 5,
+        knn: None,
+        pinned: None,
+        now_millis: None,
+        shard: None,
+    };
+    let on = |inner: &str| match parsed(&multi(inner)).expect("parses") {
+        More::Span(s, _) => build_span(&cx, &s),
+        other => panic!("{other:?}"),
+    };
+    for (kind, inner) in [
+        ("prefix", r#"{"prefix":{"t":"zz"}}"#),
+        ("wildcard", r#"{"wildcard":{"t":"zz*"}}"#),
+        ("regexp", r#"{"regexp":{"t":"zz.*"}}"#),
+    ] {
+        let Err(f) = on(inner) else {
+            panic!("{kind} built")
+        };
+        assert_eq!(
+            f.reason,
+            format!(
+                "a [{kind}] query on field [t], which pins the analyzer [ext_a] is not supported \
+                 by this node yet"
+            )
+        );
+    }
+    assert!(on(r#"{"prefix":{"title":"zz"}}"#).is_ok());
 }
