@@ -122,7 +122,6 @@ fn the_binary_retires_on_sigterm_and_exits_zero() {
         .env("OSS_FS_ROOT", dir.path())
         .env("OSS_HTTP_ADDR", "127.0.0.1:0")
         .env("OSS_TRANSPORT_ADDR", "127.0.0.1:0")
-        .env("OSS_LEASE_TTL_MS", "60000")
         .stdout(Stdio::piped())
         .spawn()
         .expect("spawns");

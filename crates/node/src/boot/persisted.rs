@@ -124,6 +124,19 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
     out
 }
 
+/// The cluster register of the store the bootstrap variables in `env`
+/// name, opened without a request.
+///
+/// # Errors
+///
+/// The environment's own refusal, or a store that cannot be opened.
+pub fn register(env: impl Fn(&str) -> Option<String>) -> Result<ClusterConfig, String> {
+    let none = oss_format::ClusterSettings::default();
+    let bootstrap = NodeConfig::from_lookup(over(&env, &none))?;
+    let store: Arc<dyn BlobStore> = store_of(&bootstrap.store).map_err(|e| e.to_string())?;
+    ClusterConfig::new(store, &bootstrap.base).map_err(|e| e.to_string())
+}
+
 /// The node's configuration: the environment for what stays there, and one
 /// read of the cluster register for what moved. The warnings name what was
 /// ignored.
@@ -135,10 +148,7 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
 pub fn node_config(
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<(NodeConfig, Vec<String>), String> {
-    let none = oss_format::ClusterSettings::default();
-    let bootstrap = NodeConfig::from_lookup(over(&env, &none))?;
-    let store: Arc<dyn BlobStore> = store_of(&bootstrap.store).map_err(|e| e.to_string())?;
-    let register = ClusterConfig::new(store, &bootstrap.base).map_err(|e| e.to_string())?;
+    let register = register(&env)?;
     // ALLOC: one buffer at start; written, a control character takes six bytes.
     let mut buf = vec![0u8; 6 * MAX_CLUSTER_SETTINGS_BYTES];
     let held = register

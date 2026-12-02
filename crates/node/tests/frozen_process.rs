@@ -56,6 +56,8 @@ fn free_port() -> u16 {
 }
 
 fn spawn(cluster: &Cluster, id: &str) -> Proc {
+    // The process reads its lease lifetime from the register, not the environment.
+    cluster.put_setting("serverless.lease.ttl_millis", &TTL_MS.to_string());
     let (endpoint, bucket, region, access, secret) = cluster.store();
     let http: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().expect("addr");
     let child = Command::new(env!("CARGO_BIN_EXE_oss-node"))
@@ -68,7 +70,6 @@ fn spawn(cluster: &Cluster, id: &str) -> Proc {
         .env("OSS_S3_SECRET_KEY", secret)
         .env("OSS_HTTP_ADDR", http.to_string())
         .env("OSS_TRANSPORT_ADDR", format!("127.0.0.1:{}", free_port()))
-        .env("OSS_LEASE_TTL_MS", TTL_MS.to_string())
         .env("OSS_MEMORY_BYTES", "8589934592")
         .env("OSS_TAIL_OVERLAY", "true")
         .env("OSS_REFRESH_VISIBILITY", "everywhere")

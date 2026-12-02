@@ -18,6 +18,7 @@ Not changed: the switches are still read once, at start (making them live is the
 - AC-4: a variable that did not move is still read from the environment.
 - AC-5: every moved knob is registered, and the configuration built with nothing set is the same before and after the move (no default changed).
 - AC-7: the lease lifetime comes from `serverless.lease.ttl_millis` at start, or its 60 s default, and the renewal cadence follows it; `OSS_LEASE_TTL_MS` is ignored.
+- AC-8: a lease lifetime under 3 s in the register is refused and named, and the default taken: each renewal is one register swap, so the register cannot set a node to renew every millisecond.
 - AC-6: `node_config` reads the register through the configured store: a value written there decides the knob; no register gives the defaults; a register that cannot be read, or an environment the configuration refuses, stops the start.
 
 ## Test plan

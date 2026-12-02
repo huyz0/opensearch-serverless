@@ -195,31 +195,33 @@ impl Cluster {
     }
 
     fn config(&self, id: &str) -> NodeConfig {
+        NodeConfig::from_lookup(|key: &str| self.lookup(id, key)).expect("a valid configuration")
+    }
+
+    /// The variable `key` of the node `id`.
+    fn lookup(&self, id: &str, key: &str) -> Option<String> {
         let ttl = self.ttl.to_string();
-        let lookup = |key: &str| {
-            if let Some((_, value)) = self.settings.iter().find(|(k, _)| k == key) {
-                return Some(value.clone());
+        if let Some((_, value)) = self.settings.iter().find(|(k, _)| k == key) {
+            return Some(value.clone());
+        }
+        Some(
+            match key {
+                "OSS_NODE_ID" => id,
+                "OSS_STORE" => "s3",
+                "OSS_S3_ENDPOINT" => self.endpoint.as_str(),
+                "OSS_S3_BUCKET" => BUCKET,
+                "OSS_S3_REGION" => REGION,
+                "OSS_S3_ACCESS_KEY" => ACCESS,
+                "OSS_S3_SECRET_KEY" => SECRET,
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_LEASE_TTL_MS" => ttl.as_str(),
+                "OSS_MEMORY_BYTES" => "8589934592",
+                // The soak turns merging on for its Rust nodes from the environment.
+                "OSS_WRITER_MERGE" => return std::env::var(key).ok(),
+                _ => return None,
             }
-            Some(
-                match key {
-                    "OSS_NODE_ID" => id,
-                    "OSS_STORE" => "s3",
-                    "OSS_S3_ENDPOINT" => self.endpoint.as_str(),
-                    "OSS_S3_BUCKET" => BUCKET,
-                    "OSS_S3_REGION" => REGION,
-                    "OSS_S3_ACCESS_KEY" => ACCESS,
-                    "OSS_S3_SECRET_KEY" => SECRET,
-                    "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
-                    "OSS_LEASE_TTL_MS" => ttl.as_str(),
-                    "OSS_MEMORY_BYTES" => "8589934592",
-                    // The soak turns merging on for its Rust nodes from the environment.
-                    "OSS_WRITER_MERGE" => return std::env::var(key).ok(),
-                    _ => return None,
-                }
-                .to_owned(),
-            )
-        };
-        NodeConfig::from_lookup(lookup).expect("a valid configuration")
+            .to_owned(),
+        )
     }
 
     /// Sets `key` (an `OSS_*` variable) for the nodes started after this.
@@ -374,6 +376,18 @@ impl Cluster {
             target,
             body.map(str::as_bytes),
         )
+    }
+
+    /// Writes the cluster setting `key` into the register, as a
+    /// `PUT /_cluster/settings` does, for a process started after this: a
+    /// process reads its lease lifetime there, not from the environment.
+    pub fn put_setting(&self, key: &str, value: &str) {
+        let register = oss_node::boot::persisted::register(|k| self.lookup("rig", k))
+            .expect("the register opens");
+        let mut buf = vec![0u8; 6 * oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+        register
+            .update(&[(key, Some(value))], &mut buf)
+            .expect("the register takes the setting");
     }
 
     /// The S3 endpoint, bucket, region and credentials the nodes share, for

@@ -343,18 +343,18 @@ fn a_gated_route_is_absent_while_its_gate_is_off() {
         "None ends the gate"
     );
     assert_eq!(
-        r.routes(),
-        [
-            (Some(Method::Get), "/_plain"),
-            (Some(Method::Get), "/_after")
-        ]
-    );
-    gate.store(true, Ordering::Relaxed);
-    assert_eq!(
         r.routes().len(),
         4,
-        "a listing names the gated routes once on"
+        "a listing names every route registered, gate off or on"
     );
+    let gated: Vec<_> = r
+        .gated_routes()
+        .into_iter()
+        .filter(|(_, _, g)| g.is_some())
+        .map(|(_, p, _)| p)
+        .collect();
+    assert_eq!(gated, ["/_plugins/_x", "/_plugins/_y"], "with its gate");
+    gate.store(true, Ordering::Relaxed);
     assert!(found(&r, Method::Get, "/_plugins/_x").is_some());
     assert!(found(&r, Method::Get, "/_plugins/_y/z").is_some());
 }

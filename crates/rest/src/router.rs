@@ -238,17 +238,6 @@ impl Router {
         self.authorizer.as_deref()
     }
 
-    /// Every route served now: its method (none for a prefix route, which
-    /// takes any) and pattern; a gated route whose gate is off is left out.
-    pub fn routes(&self) -> Vec<(Option<Method>, &'static str)> {
-        let live = self.routes.iter().filter(|r| r.live());
-        let prefixes = self.prefixes.iter().filter(|r| r.live());
-        live.map(|r| (Some(r.method), r.pattern))
-            .chain(prefixes.map(|r| (None, r.pattern)))
-            // ALLOC: a test or startup listing, one entry a route.
-            .collect()
-    }
-
     /// Whether a guard is set.
     pub fn has_guard(&self) -> bool {
         self.guard.is_some()
@@ -470,6 +459,9 @@ fn under(route: &Route, path: &str) -> bool {
     })
 }
 
+#[path = "router_list.rs"]
+mod router_list;
+pub use router_list::GatedRoute;
 #[path = "router_split.rs"]
 mod router_split;
 pub(crate) use router_split::split;

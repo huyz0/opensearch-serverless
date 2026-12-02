@@ -97,9 +97,10 @@ impl Running {
 }
 
 impl Assembled {
-    /// Every route registered: its method (none for a prefix route) and pattern.
-    pub fn routes(&self) -> Vec<(Option<oss_rest::Method>, &'static str)> {
-        self.router.routes()
+    /// The router this node serves, for a listing of its routes.
+    #[must_use]
+    pub fn router(&self) -> &oss_rest::Router {
+        &self.router
     }
 
     /// The backend the index state management runner's actions run through,

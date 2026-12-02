@@ -57,7 +57,8 @@ const LOGS_RW: &str = r#"{"cluster_permissions":["indices:data/write/bulk"],
 fn every_registered_route_has_an_action_row() {
     let config = secured();
     let (node, _, _) = assembled_with(&config, 256 << 20);
-    let routes = node.routes();
+    // The plugins this configuration serves; one switched off has no row to check.
+    let routes = node.router().live_routes();
     assert!(routes.len() > 100, "{}", routes.len());
     let missing: Vec<String> = routes
         .iter()
@@ -225,7 +226,7 @@ fn every_management_route_refuses_a_user_without_the_administrator_role() {
     make_user(&r, "u", "Zz9!longEnough");
     // Every method registered on a management pattern, not a list written here.
     let (node, _, _) = assembled_with(&secured(), 256 << 20);
-    let routes = node.routes();
+    let routes = node.router().routes();
     let mut sent = 0;
     for (method, pattern) in routes.iter().filter(|(_, p)| HANDLER.contains(p)) {
         let Some(method) = method else { continue };

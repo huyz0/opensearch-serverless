@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::net::TcpListener;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use oss_ext::CallError;
 use oss_ext::native::NativeInstance;
@@ -33,17 +34,25 @@ impl NativeInstance for Claimer {
 
 /// A router holding learning to rank's store routes, as the node mounts them.
 fn with_ltr() -> Router {
+    gated_ltr(None)
+}
+
+/// [`with_ltr`], its routes gated on `gate`.
+fn gated_ltr(gate: Option<Arc<AtomicBool>>) -> Router {
     let ok = |_: &mut Request<'_>, r: &mut Response<'_>| -> Result<(), RestError> {
         r.send(200, oss_rest::JSON, b"{}")
     };
     Router::new()
+        .gated(gate)
         .route(Method::Get, "/_ltr", &[], ok)
         .and_then(|r| r.route(Method::Get, "/_ltr/{store}", &[], ok))
         .and_then(|r| r.route(Method::Get, "/_plugins/_ltr/_stats", &[], ok))
+        .map(|r| r.gated(None))
         .expect("routes")
 }
 
-fn status(router: Router, policy: &str) -> serde_json::Value {
+/// A server over `router` with the claimer installed under `policy`.
+fn serve(router: Router, policy: &str) -> Server {
     let linked: HashMap<String, Arc<dyn NativeInstance>> = HashMap::from([(
         "claimer".to_owned(),
         Arc::new(Claimer) as Arc<dyn NativeInstance>,
@@ -59,16 +68,25 @@ fn status(router: Router, policy: &str) -> serde_json::Value {
     .expect("installs");
     let budget = MemoryBudget::new(&support::budget_config());
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-    let server =
-        Server::start(listener, support::server_config(), router, &budget).expect("starts");
+    Server::start(listener, support::server_config(), router, &budget).expect("starts")
+}
+
+/// What the status route answers.
+fn listed(server: &Server) -> serde_json::Value {
     let r = support::request(
         server.local_addr(),
         "GET",
         "/_plugins/_serverless/plugins",
         None,
     );
-    server.shutdown();
     serde_json::from_str(&r.text()).expect("json")
+}
+
+fn status(router: Router, policy: &str) -> serde_json::Value {
+    let server = serve(router, policy);
+    let v = listed(&server);
+    server.shutdown();
+    v
 }
 
 #[test]
@@ -100,4 +118,24 @@ fn learning_to_rank_is_listed_as_a_built_in_plugin_and_keeps_its_routes_and_id()
 fn a_node_that_does_not_serve_learning_to_rank_lists_no_built_in_plugin() {
     let v = status(Router::new(), "");
     assert_eq!(v, serde_json::json!({"plugins": []}));
+}
+
+#[test]
+fn a_built_in_turned_off_keeps_its_routes_and_is_listed_once_turned_on() {
+    let gate = Arc::new(AtomicBool::new(false));
+    let policy = r#"{"plugins":[{"id":"claimer","tier":"native","claim":["/_ltr"]}]}"#;
+    let server = serve(gated_ltr(Some(Arc::clone(&gate))), policy);
+    let off = listed(&server);
+    let list = off["plugins"].as_array().expect("array");
+    assert_eq!(list.len(), 1, "{off}");
+    assert_eq!(list[0]["id"], "claimer", "{off}");
+    assert_eq!(
+        list[0]["state"], "refused",
+        "its route is still taken: {off}"
+    );
+    gate.store(true, Ordering::Relaxed);
+    let on = listed(&server);
+    server.shutdown();
+    assert_eq!(on["plugins"][0]["id"], "ltr", "{on}");
+    assert_eq!(on["plugins"][0]["routes"], 3, "{on}");
 }

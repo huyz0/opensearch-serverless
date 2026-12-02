@@ -6,7 +6,10 @@ Run on 2026-12-02 in a Linux sandbox:
 - `cargo test -p oss-reader --lib ltr::models`.
 - `cargo test -p oss-node --all-features --test server -- boot::a_booted_node_follows plugins_idle sql_ ppl_ reports_ async_search observability ml_ boot_plugin_switches` (166 passed).
 - `cargo test -p oss-node --all-features --lib plugin_gates` (2 passed).
-- `cargo clippy -p oss-node -p oss-rest --all-features --all-targets -- -D warnings`.
+- `cargo test -p oss-node --all-features --test it -- plugin_builtin` (3 passed); AC-7's test was first seen to fail with `Duplicate` from the router when the taken list held only live routes.
+- `cargo test -p oss-node --all-features --test server -- security_authz plugins_builtin boot_plugin_switches boot_retire` (24 passed).
+- `cargo test -p oss-node --all-features --test frozen_process` (1 passed), its process reading the 3 s lease from the register.
+- `cargo clippy -p oss-node -p oss-rest -p oss-cluster --all-features --all-targets -- -D warnings`.
 
 - AC-1: `a_gated_route_is_absent_while_its_gate_is_off`
 - AC-2: `a_plugin_turned_off_in_the_register_stops_answering_and_comes_back_on`
@@ -14,3 +17,4 @@ Run on 2026-12-02 in a Linux sandbox:
 - AC-4: `the_register_turns_a_plugin_off_and_on_and_an_unset_key_is_its_default`, `a_value_the_setting_refuses_leaves_the_flag`
 - AC-5: `ism_ad_ltr_knn_and_nested_turn_off_and_on_while_the_node_runs`
 - AC-6: `an_assembled_node_holds_the_sender_and_it_sends_nothing_while_notifications_are_off`
+- AC-7: `a_built_in_turned_off_keeps_its_routes_and_is_listed_once_turned_on`

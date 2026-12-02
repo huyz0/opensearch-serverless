@@ -171,3 +171,20 @@ fn the_lease_lifetime_is_read_from_the_register_at_start() {
     assert_eq!(c.lease_ttl_millis, 45_000);
     assert_eq!(c.renew_every(), std::time::Duration::from_secs(15));
 }
+
+#[test]
+fn a_lease_lifetime_under_three_seconds_is_refused_from_the_register() {
+    let at = held(&[("serverless.lease.ttl_millis", "3000")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &at)).expect("valid");
+    assert_eq!(c.lease_ttl_millis, 3_000, "the floor is taken");
+    let under = held(&[("serverless.lease.ttl_millis", "2999")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &under)).expect("valid");
+    assert_eq!(c.lease_ttl_millis, 60_000, "below it, the default");
+    let named = warnings(&env(&[]), &under);
+    assert!(
+        named
+            .iter()
+            .any(|w| w.contains("serverless.lease.ttl_millis")),
+        "{named:?}"
+    );
+}

@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use oss_ext::host::Backend;
 use oss_ext::native::NativeInstance;
@@ -38,6 +39,16 @@ fn tier_name(t: PolicyTier) -> &'static str {
 /// The status document: each plugin, whether it serves, why not, and its
 /// breaker, and what its event queue has delivered and dropped (null when it
 /// subscribed to no event). Answered from memory; it makes no store request.
+/// The built-in plugins with a route served now, and how many each has.
+fn served(routes: &[oss_rest::GatedRoute]) -> Vec<(&'static Builtin, usize)> {
+    super::builtin::present(
+        routes
+            .iter()
+            .filter(|(_, _, gate)| gate.as_ref().is_none_or(|g| g.load(Ordering::Relaxed)))
+            .map(|(_, pattern, _)| *pattern),
+    )
+}
+
 fn status(
     builtins: &[(&'static Builtin, usize)],
     registry: &Registry,
@@ -109,11 +120,12 @@ pub fn install(
     } else {
         Policy::parse(policy_text).map_err(|e| InstallError::Policy(e.to_string()))?
     };
-    let routes = router.routes();
-    let builtins = super::builtin::present(routes.iter().map(|(_, p)| &**p));
+    // Every built-in route stays taken whatever its switch says: it is
+    // registered, and the switch can turn it on while the node runs.
+    let routes = router.gated_routes();
     let builtin: Vec<Taken> = routes
         .iter()
-        .map(|(method, pattern)| Taken {
+        .map(|(method, pattern, _)| Taken {
             method: method.map(|m| m.as_str().to_owned()),
             pattern: (*pattern).to_owned(),
             holder: super::builtin::holder(pattern).map_or_else(
@@ -142,7 +154,9 @@ pub fn install(
                 resp.send(
                     200,
                     JSON,
-                    status(&builtins, &seen, &lanes).to_string().as_bytes(),
+                    status(&served(&routes), &seen, &lanes)
+                        .to_string()
+                        .as_bytes(),
                 )
             },
         )

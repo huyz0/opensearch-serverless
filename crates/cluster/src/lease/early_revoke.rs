@@ -62,11 +62,11 @@ pub const EARLY_REVOKE: BoolSetting = BoolSetting::new(
 pub const LEASE_TTL: LongSetting = LongSetting::new(
     "serverless.lease.ttl_millis",
     60_000,
-    3,
+    3_000,
     3_600_000,
     Scope::Node,
-    "How long a node's lease lives, in milliseconds; it renews every third of it. Read when a \
-     node starts.",
+    "How long a node's lease lives, in milliseconds, at least 3 s: it renews every third of it, \
+     one register swap a renewal. Read when a node starts.",
 );
 
 /// Every setting this crate defines, for the node's registry.
