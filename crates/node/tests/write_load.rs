@@ -103,6 +103,13 @@ fn bulk_writes_through_a_node() {
     let secs = start_at.elapsed().as_secs_f64();
     let mut l = latencies.into_inner().unwrap();
     l.sort_unstable();
+    let rss = std::fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    println!("{rss}");
     let total = docs * bulks * clients;
     let m = support::request(addr, "GET", "/_prometheus/metrics", None).text();
     let puts: f64 = m
