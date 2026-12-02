@@ -327,8 +327,9 @@ pub fn routes(router: Router, service: Arc<ClusterStateService>) -> Result<Route
 
 #[cfg(feature = "reader")]
 impl crate::assemble::Assembled {
-    /// Registers the `_cluster/state` routes over `store`'s descriptors and
-    /// `source`'s leases, answering for the cluster named `cluster`.
+    /// Registers the `_cluster/state` and `_search_shards` routes over
+    /// `store`'s descriptors and `source`'s leases, answering for the
+    /// cluster named `cluster`.
     ///
     /// # Errors
     ///
@@ -345,9 +346,12 @@ impl crate::assemble::Assembled {
         let descriptors =
             oss_meta::DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
                 .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
-        let service =
-            ClusterStateService::new(Arc::new(CatService::new(descriptors)), source, cluster);
+        let cat = Arc::new(CatService::new(descriptors));
+        let shards = crate::search_shards_route::SearchShardsService::new(Arc::clone(&cat));
+        let service = ClusterStateService::new(cat, source, cluster);
         self.router = routes(self.router, Arc::new(service))
+            .map_err(crate::assemble::AssembleError::Route)?;
+        self.router = crate::search_shards_route::routes(self.router, &Arc::new(shards))
             .map_err(crate::assemble::AssembleError::Route)?;
         Ok(self)
     }

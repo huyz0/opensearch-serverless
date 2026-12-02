@@ -10,6 +10,7 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_msearch",
     "/_msearch/template",
     "/_search",
+    "/_search_shards",
     "/_rank_eval",
     "/_render/template",
     "/_render/template/{id}",
