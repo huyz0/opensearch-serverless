@@ -172,6 +172,7 @@ pub fn check_switches(source: &dyn Source) -> Result<(), String> {
     let key = |s: &BoolSetting| s.setting().key;
     let reason = match (unmatched.logged, unmatched.open) {
         (false, false) => return Ok(()),
+        // ALLOC: one message, once, on a refused update.
         (true, true) => format!(
             "[{}] and [{}] need [{}]: logging logs staged commits only, and opening opens \
              logged ones only; set [{}] and [{}] to false in the same update",
@@ -181,12 +182,14 @@ pub fn check_switches(source: &dyn Source) -> Result<(), String> {
             key(&LOGGED),
             key(&OPEN_FROM_LOGGED)
         ),
+        // ALLOC: one message, once, on a refused update.
         (true, false) => format!(
             "[{}] needs [{}]: it logs staged commits only; set [{}] to false in the same update",
             key(&LOGGED),
             key(&STAGING),
             key(&LOGGED)
         ),
+        // ALLOC: one message, once, on a refused update.
         (false, true) => format!(
             "[{}] needs [{}]: it opens from logged commits only; set [{}] to false in the same \
              update",
@@ -195,7 +198,6 @@ pub fn check_switches(source: &dyn Source) -> Result<(), String> {
             key(&OPEN_FROM_LOGGED)
         ),
     };
-    // ALLOC: one message, once, on a refused update.
     Err(reason)
 }
 

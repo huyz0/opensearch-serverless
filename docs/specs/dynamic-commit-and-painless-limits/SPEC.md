@@ -43,7 +43,7 @@ Moving the three commit switches had its own two reviews; both chose a read at s
 
 ## Test plan
 
-AC-1: `crates/node/src/writer/publishing/checkpoint_age.rs`. AC-2: `crates/node/src/boot/config/commit_tests.rs`. AC-3: `crates/node/src/painless_setting.rs` and `crates/reader/src/painless_switch.rs`. AC-4, AC-5: `crates/node/tests/follow_settings.rs`, a process of its own since the limits are process-wide. AC-6: `crates/node/tests/commit_cost.rs`. AC-7, AC-8: `crates/node/src/boot/persisted_tests.rs` and `crates/node/src/boot/config/commit_tests.rs`. AC-9: `crates/meta/tests/descriptors/cluster_config.rs`. AC-10: `crates/writer/src/publish/staging.rs` and `crates/node/tests/cluster_routes.rs`. AC-11: `crates/node/tests/commit_cost.rs` over `crates/node/tests/suite_rig/mod.rs`.
+AC-1: `crates/node/src/writer/publishing/checkpoint_age.rs`. AC-2: `crates/node/src/boot/config/commit_tests.rs`. AC-3: `crates/node/src/painless_setting.rs` and `crates/reader/src/painless_switch.rs`. AC-4, AC-5: `crates/node/tests/follow_settings.rs`, a process of its own since the limits are process-wide. AC-6: `crates/node/tests/commit_cost.rs`. AC-7, AC-8: `crates/node/src/boot/persisted_tests.rs` and `crates/node/src/boot/config/commit_tests.rs`. AC-9: `crates/meta/tests/descriptors/cluster_config.rs`. AC-10: `crates/writer/src/publish/staging.rs` and `crates/node/tests/cluster_commit_switches.rs`. AC-11: `crates/node/tests/commit_cost.rs` over `crates/node/tests/suite_rig/mod.rs`.
 
 ## S3 request budget
 
