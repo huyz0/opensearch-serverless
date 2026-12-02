@@ -53,29 +53,21 @@ impl ShardAdmission for Admission {
 }
 
 #[derive(Default)]
-struct Cluster {
-    forwarded: Mutex<Vec<(String, u32, usize)>>,
-    owner: Mutex<Option<String>>,
-    /// The shards handed to node `n2` when no whole-index owner is set.
-    remote: Mutex<BTreeSet<u32>>,
-    /// The shard count `index` answers; 0 is one.
-    shards: Mutex<u32>,
-    /// How many forwarded groups run at once, and the most that did.
-    running: Mutex<(usize, usize)>,
-    /// Forwarded groups a forward waits to meet before answering; 0 waits for none.
-    meet: Mutex<usize>,
+pub(super) struct Cluster {
+    pub(super) forwarded: Mutex<Vec<(String, u32, usize)>>,
+    pub(super) owner: Mutex<Option<String>>,
+    pub(super) mixed: super::writer_mixed_bulk::Mixed,
 }
 
 impl Routes for Cluster {
     fn index(&self, name: &str) -> Option<IndexInfo> {
-        Some(info(name, (*self.shards.lock().expect("lock")).max(1)))
+        Some(info(name, self.mixed.shard_count()))
     }
 
     fn owner(&self, _: &IndexInfo, shard: u32) -> Owner {
         match self.owner.lock().expect("lock").clone() {
             Some(node) => Owner::Node(node),
-            None if self.remote.lock().expect("lock").contains(&shard) => Owner::Node("n2".into()),
-            None => Owner::Local,
+            None => self.mixed.owner(shard),
         }
     }
 
@@ -90,21 +82,7 @@ impl Routes for Cluster {
             .lock()
             .expect("lock")
             .push((node.to_owned(), shard, group.len()));
-        let meet = *self.meet.lock().expect("lock");
-        if meet > 0 {
-            {
-                let mut running = self.running.lock().expect("lock");
-                running.0 += 1;
-                running.1 = running.1.max(running.0);
-            }
-            let until = std::time::Instant::now() + Duration::from_secs(2);
-            while self.running.lock().expect("lock").0 < meet && std::time::Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            // Every forward has met the others (or timed out) before any leaves.
-            std::thread::sleep(Duration::from_millis(20));
-            self.running.lock().expect("lock").0 -= 1;
-        }
+        self.rendezvous(); // writer_mixed_bulk
         group
             .iter()
             .map(|_| ItemResult::Written {
@@ -120,7 +98,7 @@ impl Routes for Cluster {
     }
 }
 
-fn info(name: &str, shards: u32) -> IndexInfo {
+pub(super) fn info(name: &str, shards: u32) -> IndexInfo {
     IndexInfo {
         name: name.into(),
         uuid: format!("{name}-uuid"),
@@ -139,7 +117,7 @@ pub(super) struct Rig {
     log: NodeLogStore,
     lease: Arc<Lease>,
     admission: Arc<Admission>,
-    cluster: Arc<Cluster>,
+    pub(super) cluster: Arc<Cluster>,
     pub(super) role: WriterRole,
 }
 
@@ -332,75 +310,6 @@ fn a_foreign_shard_is_forwarded_once_and_logs_nothing_here() {
     assert_eq!(puts(&r), 0);
 }
 
-fn open_local_of_mixed(r: &Rig) {
-    *r.cluster.shards.lock().expect("lock") = 8;
-    r.cluster.remote.lock().expect("lock").extend(4..8);
-    let local = info("logs", 8);
-    for s in 0..4 {
-        r.role
-            .open_shard(
-                &local,
-                s,
-                3,
-                Mapping::parse(br#"{"properties":{"n":{"type":"integer"}}}"#).expect("mapping"),
-            )
-            .expect("opens");
-    }
-}
-
-// docs/adr/0102 limiter: only a local group takes the limiter's room, so
-// groups bound for other nodes run together even when the limiter has none.
-#[test]
-fn forwarded_groups_run_together_under_a_limiter_with_no_room_and_local_ones_are_refused() {
-    let (r, limiter) = limited(1);
-    open_local_of_mixed(&r);
-    *r.cluster.meet.lock().expect("lock") = 4;
-    let held = limiter.admit(0).expect("the slot");
-    let before = puts(&r);
-    let items = bulk(&r, "logs", &docs((0..64).map(|d| format!("k{d:02}"))));
-    assert_eq!(items.len(), 64);
-    let forwarded = r.cluster.forwarded.lock().expect("lock").clone();
-    assert_eq!(
-        forwarded.len(),
-        4,
-        "one forward a remote shard: {forwarded:?}"
-    );
-    let sent: usize = forwarded.iter().map(|f| f.2).sum();
-    assert_eq!(
-        written(&items),
-        sent,
-        "the forwarded items are the written ones"
-    );
-    assert!(sent > 0 && sent < 64, "a mixed bulk: {sent} forwarded");
-    for item in &items {
-        if let ItemResult::Failed { status, .. } = &item.result {
-            assert_eq!(*status, 429, "a local group the limiter had no room for");
-        }
-    }
-    assert_eq!(
-        r.cluster.running.lock().expect("lock").1,
-        4,
-        "the four forwarded groups ran at once"
-    );
-    assert_eq!(puts(&r), before, "nothing logged here");
-    drop(held);
-}
-
-// docs/adr/0102 limiter: a mixed bulk over a limit of one lands every item,
-// local and forwarded: its local groups wait for the one slot in turn rather
-// than being refused by each other. Every slot is given back.
-#[test]
-fn a_mixed_bulk_over_a_limit_of_one_lands_every_item_and_gives_the_slot_back() {
-    let (r, limiter) = limited(1);
-    open_local_of_mixed(&r);
-    let items = bulk(&r, "logs", &docs((0..64).map(|d| format!("k{d:02}"))));
-    assert_eq!(items.len(), 64);
-    assert_eq!(written(&items), 64, "no group refused by its own bulk");
-    assert_eq!(r.cluster.forwarded.lock().expect("lock").len(), 4);
-    assert_eq!(limiter.stats().refused, 0);
-    assert_eq!(limiter.stats().in_flight, 0, "the slot is given back");
-}
-
 #[test]
 fn a_shard_nobody_holds_fails_and_logs_nothing() {
     let r = rig();
@@ -471,7 +380,7 @@ fn a_write_waiting_on_a_shard_whose_stage_failed_is_refused_too() {
     assert!(!r.role.held("logs-uuid", 0));
 }
 
-fn limited(max: usize) -> (Rig, oss_writer::admission::WriteLimiter) {
+pub(super) fn limited(max: usize) -> (Rig, oss_writer::admission::WriteLimiter) {
     let r = rig();
     let limiter = oss_writer::admission::LimiterConfig {
         min_in_flight: 1,
