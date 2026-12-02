@@ -36,6 +36,8 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_resolve/index/{index}",
     "/_cat/indices",
     "/_cat/indices/{index}",
+    "/_cat/shards",
+    "/_cat/shards/{index}",
     "/_list/indices",
     "/_list/indices/{index}",
     "/_cluster/health/{index}",

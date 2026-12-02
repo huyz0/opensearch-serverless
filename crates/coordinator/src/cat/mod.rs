@@ -4,5 +4,6 @@
 pub mod count;
 pub mod health;
 pub mod indices;
+pub mod shards;
 pub mod table;
 mod token;
