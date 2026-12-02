@@ -148,9 +148,15 @@ fn a_running_task_shows_its_counts_so_far_and_a_listing_shows_them_only_when_det
     let (uid, _) = t
         .start("indices:data/write/update/byquery", "u", 0)
         .expect("room");
-    t.progress_of(id).expect("walk").set(&walk_of(40, 30));
-    t.progress_of(rid).expect("walk").set(&walk_of(5, 4));
-    t.progress_of(uid).expect("walk").set(&walk_of(7, 6));
+    t.progress_of(id)
+        .expect("walk")
+        .set(&walk_of(40, 30), (0, 0, 30));
+    t.progress_of(rid)
+        .expect("walk")
+        .set(&walk_of(5, 4), (1, 3, 0));
+    t.progress_of(uid)
+        .expect("walk")
+        .set(&walk_of(7, 6), (4, 0, 2));
     let read = t.get(id, 1).expect("read");
     assert!(
         read.contains(
@@ -161,17 +167,19 @@ fn a_running_task_shows_its_counts_so_far_and_a_listing_shows_them_only_when_det
     assert!(
         t.get(rid, 1)
             .expect("read")
-            .contains(r#""updated":0,"created":4,"deleted":0"#)
+            .contains(r#""updated":1,"created":3,"deleted":0"#)
     );
     assert!(
         t.get(uid, 1)
             .expect("read")
-            .contains(r#""updated":6,"created":0,"deleted":0"#)
+            .contains(r#""updated":4,"created":0,"deleted":2"#)
     );
     // A listing and a cancel leave it out unless asked, as core's do.
     assert!(!t.running_json(None, 1).contains("status"));
     assert!(!t.cancel(id, 1).expect("cancel").contains(r#""status""#));
     assert!(t.listing(None, true, 1).contains(r#""total":40"#));
+    assert!(t.list_all(None, true, 1).contains(r#""total":40"#));
+    assert!(!t.list_all(None, false, 1).contains(r#""total":40"#));
     assert!(!t.listing(None, false, 1).contains(r#""total":40"#));
     // Once a cancel was asked for the status says so; once it ends the read
     // still shows the counts.

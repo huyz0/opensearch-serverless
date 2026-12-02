@@ -72,7 +72,7 @@ impl ByQueryService {
                     &shards,
                     (params.max_docs, params.refresh, params.abort_on_conflict),
                     &mut change,
-                    &mut |counts| progress.set(counts),
+                    &mut |counts, split| progress.set(counts, split),
                 )?;
                 Ok(response::mark_cancelled(
                     cancel,
@@ -120,7 +120,7 @@ impl ByQueryService {
                     &shards,
                     (params.max_docs, params.refresh, params.abort_on_conflict),
                     &mut change,
-                    &mut |counts| progress.set(counts),
+                    &mut |counts, split| progress.set(counts, split),
                 )?;
                 let counts = (change.updated, change.deleted);
                 Ok(response::mark_cancelled(
@@ -188,7 +188,7 @@ impl ByQueryService {
                     &shards,
                     (params.max_docs, params.refresh, params.abort_on_conflict),
                     &mut change,
-                    &mut |counts| progress.set(counts),
+                    &mut |counts, split| progress.set(counts, split),
                 )?;
                 let counts = (change.created, change.updated, change.deleted);
                 Ok(response::mark_cancelled(

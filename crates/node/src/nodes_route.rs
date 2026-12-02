@@ -324,7 +324,6 @@ fn split(
     Ok((nodes, metrics))
 }
 
-/// The host part of a `host:port` or `[v6]:port` address.
 /// A node's description as a task listing writes it, core's
 /// `DiscoveryNode` fields: `"name":..,"transport_address":..,"host":..,
 /// "ip":..,"roles":[..]` and `"attributes":{..}` when the node has any.
@@ -356,6 +355,7 @@ pub(crate) fn task_node_fields(lease: &NodeLease) -> String {
     out
 }
 
+/// The host part of a `host:port` or `[v6]:port` address.
 fn host_of(address: &str) -> &str {
     let host = address.rsplit_once(':').map_or(address, |(h, _)| h);
     host.trim_start_matches('[').trim_end_matches(']')

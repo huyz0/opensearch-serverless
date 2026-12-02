@@ -51,6 +51,10 @@ pub struct Walk {
     pub batches: u32,
 }
 
+/// What a walk's observer is told: the counts so far and how the changed
+/// documents split into `(updated, created, deleted)`.
+pub type Observer<'a> = dyn FnMut(&Walk, (u64, u64, u64)) + 'a;
+
 /// What the walk needs from the node's search and memory accounting.
 pub trait Source {
     /// A failure to search or to admit a page.
@@ -102,6 +106,12 @@ pub trait Change {
     ///
     /// A failure other than a conflict.
     fn apply(&mut self, hit: &Hit, refresh: bool) -> Result<Applied, Self::Error>;
+
+    /// How the `changed` documents so far split into `(updated, created,
+    /// deleted)`; all deleted unless the change says otherwise.
+    fn split(&self, changed: u64) -> (u64, u64, u64) {
+        (0, 0, changed)
+    }
 }
 
 /// The bytes a page is admitted for.
@@ -135,12 +145,13 @@ where
         shards,
         (max_docs, refresh, abort_on_conflict),
         change,
-        &mut |_| {},
+        &mut |_, _| {},
     )
 }
 
-/// [`walk`], telling `observe` the counts so far after each page is asked
-/// for and after each document is changed, so a reader can show a walk's
+/// [`walk`], telling `observe` the counts so far, and how the changed
+/// documents split into (updated, created, deleted), after each page is
+/// asked for and after each document is changed, so a reader can show a walk's
 /// progress while it runs.
 ///
 /// # Errors
@@ -151,7 +162,7 @@ pub fn walk_observed<S, C>(
     shards: &[u32],
     (max_docs, refresh, abort_on_conflict): (u64, bool, bool),
     change: &mut C,
-    observe: &mut dyn FnMut(&Walk),
+    observe: &mut Observer<'_>,
 ) -> Result<Walk, S::Error>
 where
     S: Source,
@@ -184,7 +195,7 @@ where
                 break;
             }
             out.batches = out.batches.saturating_add(1);
-            observe(&out);
+            observe(&out, change.split(out.changed));
             let count = u64::try_from(hits.len()).unwrap_or(u64::MAX);
             let last_page = count < want || out.visited.saturating_add(count) >= max_docs;
             // A page of changes is a page of writes, accounted as one.
@@ -201,12 +212,12 @@ where
                         if abort_on_conflict {
                             out.aborted_on = Some(hit.id.clone());
                             out.conflict = Some(message);
-                            observe(&out);
+                            observe(&out, change.split(out.changed));
                             return Ok(out);
                         }
                     }
                 }
-                observe(&out);
+                observe(&out, change.split(out.changed));
             }
             after = hits.last().map(|hit| hit.seq_no);
             if last_page {

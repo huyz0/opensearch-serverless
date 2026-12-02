@@ -26,8 +26,8 @@ impl Tasks {
     /// The body of `GET /_tasks?nodes=_all`: this node's tasks and each peer's,
     /// those of `actions` when given, and `node_failures` naming each peer that
     /// did not answer in time or answered badly.
-    pub(super) fn list_all(&self, actions: Option<&str>, now: u64) -> String {
-        let local = self.running_json(actions, now);
+    pub(super) fn list_all(&self, actions: Option<&str>, detailed: bool, now: u64) -> String {
+        let local = self.listing(actions, detailed, now);
         let Some(forward) = self.forwarder() else {
             return local;
         };

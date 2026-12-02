@@ -461,9 +461,7 @@ impl Tasks {
         if let (true, Some(progress)) = (status, &entry.progress) {
             out.pop();
             out.push_str(r#","status":"#);
-            out.push_str(
-                &progress.status_json(&entry.action, entry.cancel.load(Ordering::Relaxed)),
-            );
+            out.push_str(&progress.status_json(entry.cancel.load(Ordering::Relaxed)));
             out.push('}');
         }
         out

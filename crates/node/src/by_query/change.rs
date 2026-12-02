@@ -120,6 +120,10 @@ impl<'a> UpdateChange<'a> {
 impl Change for UpdateChange<'_> {
     type Error = RestError;
 
+    fn split(&self, _: u64) -> (u64, u64, u64) {
+        (self.updated, 0, self.deleted)
+    }
+
     fn apply(&mut self, hit: &Hit, refresh: bool) -> Result<Applied, RestError> {
         let name = self.index.name.to_string(); // ALLOC: one name a hit, bounded by the page.
         let shard = crate::get_route::shard_of(self.index, &hit.id, None)?;

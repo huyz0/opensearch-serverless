@@ -98,7 +98,9 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
                     }
                 };
                 let body = if all {
-                    listing.tasks.list_all(actions.as_deref(), now_millis())
+                    listing
+                        .tasks
+                        .list_all(actions.as_deref(), detailed, now_millis())
                 } else {
                     listing
                         .tasks

@@ -65,7 +65,7 @@ fn every_node_answers_in_one_body_and_a_silent_one_is_named() {
     let (id, _) = t
         .start_scheduled("cluster:scheduled/x", "x", 5)
         .expect("room");
-    let body = t.list_all(Some("cluster:*"), 6);
+    let body = t.list_all(Some("cluster:*"), false, 6);
     let v: serde_json::Value = serde_json::from_str(&body).expect("one json document");
     let nodes = v["nodes"].as_object().expect("nodes");
     let mut names: Vec<&String> = nodes.keys().collect();
@@ -90,7 +90,7 @@ fn every_node_answers_in_one_body_and_a_silent_one_is_named() {
 #[test]
 fn with_no_peers_the_answer_is_this_nodes_alone_and_has_no_failures() {
     let t = tasks(Peers(vec![("n1", None)]));
-    let body = t.list_all(None, 6);
+    let body = t.list_all(None, false, 6);
     assert!(!body.contains("node_failures"), "{body}");
     assert_eq!(body, t.running_json(None, 6));
 }

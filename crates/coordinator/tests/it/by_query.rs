@@ -308,3 +308,41 @@ fn reaching_max_docs_makes_that_page_the_last_so_the_refresh_rides_it() {
         [("a".to_owned(), false), ("b".to_owned(), true)]
     );
 }
+
+/// `walk_observed` tells its observer the counts after each page is asked
+/// for and after each document, the last equal to what it returns, with the
+/// change's own split of the changed documents; the abort path is observed
+/// too.
+#[test]
+fn an_observer_sees_the_counts_after_each_page_and_document_and_on_an_abort() {
+    use oss_coordinator::docs::by_query::walk_observed;
+    let fake = Fake::new(vec![(0, vec![("a", 1), ("b", 2), ("c", 3)])]);
+    let mut change = recorder(&fake);
+    change.noop_on = &["b"];
+    let mut seen: Vec<(u64, u64, u64, u64)> = Vec::new();
+    let out = walk_observed(
+        &fake,
+        &[0],
+        (100, false, false),
+        &mut change,
+        &mut |w, split| seen.push((w.visited, w.changed, w.noops, split.2)),
+    )
+    .expect("walk");
+    // One page: counted when asked for, then after each of three documents.
+    assert_eq!(
+        seen,
+        [(0, 0, 0, 0), (1, 1, 0, 1), (2, 1, 1, 1), (3, 2, 1, 2)]
+    );
+    assert_eq!((out.visited, out.changed, out.noops), (3, 2, 1));
+    // An abort on a conflict is observed with the conflict counted.
+    let fake = Fake::new(vec![(0, vec![("a", 1), ("b", 2), ("c", 3)])]);
+    let mut change = recorder(&fake);
+    change.conflict_on = &["b"];
+    let mut last = None;
+    let out = walk_observed(&fake, &[0], (100, false, true), &mut change, &mut |w, _| {
+        last = Some((w.visited, w.conflicts));
+    })
+    .expect("walk");
+    assert_eq!(last, Some((out.visited, out.conflicts)));
+    assert_eq!(last, Some((2, 1)));
+}
