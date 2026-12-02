@@ -11,5 +11,12 @@ if ! cargo llvm-cov --version >/dev/null 2>&1; then
   echo "coverage: cargo-llvm-cov is not installed: cargo install cargo-llvm-cov --locked" >&2
   exit 1
 fi
-exec cargo llvm-cov --workspace --all-features \
+# Under nextest every test is its own process, the way the suites run in CI. The
+# nightly's coverage run of `cargo test` failed 450 of the node's 969 server
+# tests within a minute and then lost its runner (nightly 46743471786); the
+# cause was not established, and one process per test rules out state shared
+# between tests. Doctests are not run by nextest: the PR's tests step has them.
+runner=(llvm-cov)
+if cargo nextest --version >/dev/null 2>&1; then runner=(llvm-cov nextest); fi
+exec cargo "${runner[@]}" --workspace --all-features \
   --ignore-filename-regex '(^|[/\])src[/\]main\.rs$' "$@"
