@@ -231,6 +231,22 @@ fn the_kubernetes_provider_is_refused_in_a_build_without_it() {
         _ => None,
     };
     let config = NodeConfig::from_lookup(lookup).expect("valid");
-    let err = build(&config).err().expect("refused");
+    let err = build(&config, &crate::lifecycle_bus::Bus::default())
+        .err()
+        .expect("refused");
     assert!(err.to_string().contains("kubernetes"), "{err}");
+}
+
+#[test]
+fn a_plugin_provider_with_no_plugin_system_is_none_and_not_an_error() {
+    let lookup = |k: &str| match k {
+        "OSS_NODE_ID" => Some("n1".to_owned()),
+        "OSS_STORE" => Some("fs".to_owned()),
+        "OSS_FS_ROOT" => Some("/data".to_owned()),
+        "OSS_MEMBERSHIP_PROVIDER" => Some("plugin:kube".to_owned()),
+        _ => None,
+    };
+    let config = NodeConfig::from_lookup(lookup).expect("valid");
+    let bus = crate::lifecycle_bus::Bus::default();
+    assert!(build(&config, &bus).expect("not an error").is_none());
 }

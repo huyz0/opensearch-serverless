@@ -68,6 +68,7 @@ impl PointSpec {
 const ALL: &[Tier] = &[Tier::Native, Tier::Wasm, Tier::Grpc];
 const IN_PROCESS: &[Tier] = &[Tier::Native, Tier::Wasm];
 const NATIVE: &[Tier] = &[Tier::Native];
+const NATIVE_GRPC: &[Tier] = &[Tier::Native, Tier::Grpc];
 const MIB: u32 = 1024 * 1024;
 
 /// Every point, as ADR 0080's catalogue lists them.
@@ -135,6 +136,14 @@ pub static POINTS: &[PointSpec] = &[
         tiers: NATIVE,
         max_in: 4 * MIB,
         max_out: 4 * MIB,
+    },
+    PointSpec {
+        name: "membership",
+        version: 1,
+        determinism: Determinism::Effectful,
+        tiers: NATIVE_GRPC,
+        max_in: 4 * 1024,
+        max_out: MIB,
     },
 ];
 

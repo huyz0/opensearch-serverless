@@ -17,6 +17,17 @@ pub struct Settings {
     pub kubernetes: Option<Kubernetes>,
 }
 
+/// The prefix that names a membership plugin: `plugin:<id>`.
+pub const PLUGIN: &str = "plugin:";
+
+/// Whether `id` has the plugin system's form, `[a-z][a-z0-9_-]{1,40}`.
+fn plugin_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    (2..=41).contains(&id.len())
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
 /// The name that selects the Kubernetes provider.
 pub const KUBERNETES: &str = "kubernetes";
 
@@ -46,9 +57,15 @@ pub(super) fn read(
     bounded: &impl Fn(&str, &str, u64, u64) -> Result<u64, String>,
 ) -> Result<Settings, String> {
     let provider = or("OSS_MEMBERSHIP_PROVIDER", PROVIDER_NAMES[0]);
-    if provider != KUBERNETES && !PROVIDER_NAMES.contains(&provider.as_str()) {
+    if let Some(id) = provider.strip_prefix(PLUGIN) {
+        if !plugin_id(id) {
+            return Err(format!(
+                "OSS_MEMBERSHIP_PROVIDER [{provider}]: a plugin id is [a-z][a-z0-9_-]{{1,40}}"
+            ));
+        }
+    } else if provider != KUBERNETES && !PROVIDER_NAMES.contains(&provider.as_str()) {
         return Err(format!(
-            "OSS_MEMBERSHIP_PROVIDER [{provider}] is not one of {}, {KUBERNETES}",
+            "OSS_MEMBERSHIP_PROVIDER [{provider}] is not one of {}, {KUBERNETES}, {PLUGIN}<id>",
             PROVIDER_NAMES.join(", ")
         ));
     }

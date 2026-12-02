@@ -17,12 +17,32 @@ pub trait Events: Send + Sync {
 
 /// A shared, fill-once handle to the event sink.
 #[derive(Clone, Default)]
-pub struct Bus(Arc<OnceLock<Arc<dyn Events>>>);
+pub struct Bus(Arc<OnceLock<Arc<dyn Events>>>, Arc<Slot>);
+
+/// Where the loaded plugins are kept for the host threads that call a
+/// point themselves (the membership provider).
+#[derive(Default)]
+struct Slot {
+    #[cfg(feature = "reader")]
+    registry: OnceLock<Arc<crate::plugins::Registry>>,
+}
 
 impl Bus {
     /// Sets where events go. Only the first call has an effect; whether it did.
     pub fn set(&self, events: Arc<dyn Events>) -> bool {
         self.0.set(events).is_ok()
+    }
+
+    /// Keeps the loaded plugins. Only the first call has an effect.
+    #[cfg(feature = "reader")]
+    pub fn set_registry(&self, registry: Arc<crate::plugins::Registry>) {
+        let _ = self.1.registry.set(registry);
+    }
+
+    /// The loaded plugins, once the plugin system is installed.
+    #[cfg(feature = "reader")]
+    pub fn registry(&self) -> Option<Arc<crate::plugins::Registry>> {
+        self.1.registry.get().cloned()
     }
 
     /// Publishes one event of `kind` that happened to `index` at `at_ms`,

@@ -74,7 +74,6 @@ use support::{
 
 /// The most members a node's membership view holds.
 const MAX_MEMBERS: usize = 1024;
-
 /// The buffer a descriptor, a head or a lease is read through.
 const READ_BUFFER: usize = 1 << 20;
 
@@ -410,6 +409,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         (&store, &membership, &clock),
         &hints.schedules,
     );
+    let events = assembled.events.clone();
     let running = assembled
         .start(listener, config.rest_config(), &budget)
         .map_err(BootError::Assemble)?;
@@ -482,6 +482,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     Ok(Node {
         edge,
         transport: Some(transport_server),
+        provider_loop: provider::start(&membership, config, &advertise, &events)?,
         running: Some(running),
         renewal: Some(renewal),
         dead_logs: Some(dead_logs),
@@ -489,7 +490,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         ad_loop,
         alerting_loop,
         ism_loop,
-        provider_loop: provider::start(&membership, config, &advertise)?,
         pack_collect: collect_packs(&node_config, config, &store, &membership, &clock, &budget),
         following,
         membership,
