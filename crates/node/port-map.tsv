@@ -664,3 +664,4 @@ src/held_handler.rs	new		the writer side of the held-shards exchange: keeps the 
 src/held_handler/tests.rs	new		the held-shards handler's unit tests
 src/push_open.rs	new		the writer's open readers, changed under one lock and bounded by a lookup; the shell keeps them in CommitPush's map
 src/push_open/tests.rs	new		the open readers' unit tests
+src/writer/split/reserve.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitMover.java@31f9e070	the split's reserve by descriptor CAS, made once the build knows what each half keeps; a split by size that would leave a half empty is declined first, with no request (the Java reserves before it builds and has no such check)

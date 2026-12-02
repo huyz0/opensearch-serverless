@@ -2,11 +2,12 @@
 //!
 //! 1. The unit is held here and pinned in the node log, so every record
 //!    past the commit the halves are built from stays readable.
-//! 2. The split is reserved in the descriptor by CAS: its halves may open,
-//!    and a node that opens the unit drops it.
-//! 3. The halves are built from the unit's published commit, opened here,
-//!    and given the unit's tail; then the unit's writes are held back, the
-//!    rest of the tail is read, and the halves are published again.
+//! 2. The unit's published commit is restored and what each half keeps
+//!    decided; then the split is reserved in the descriptor by CAS: its
+//!    halves may open, and a node that opens the unit drops it.
+//! 3. The halves are built, opened here, and given the unit's tail; then
+//!    the unit's writes are held back, the rest of the tail is read, and
+//!    the halves are published again.
 //! 4. The layout is switched by CAS, its commit point. A switch that does
 //!    not land leaves the unit as it was and the halves are let go.
 //! 5. The unit is let go; its waiting writes, and for a window every write
@@ -43,7 +44,7 @@ const COPY_BUFFER: usize = 1 << 20;
 pub(super) const RUNNING: &str = "a split is running on this node already";
 
 /// The halves opened here, with their slots.
-struct Halves {
+pub(super) struct Halves {
     left: Arc<Mutex<ShardSlot>>,
     right: Arc<Mutex<ShardSlot>>,
 }
@@ -64,6 +65,20 @@ impl WriterRole {
         ctx: &SplitContext,
         index: &IndexInfo,
         unit: u32,
+    ) -> Result<SplitDone, String> {
+        self.split_unit_as(ctx, index, unit, false)
+    }
+
+    /// [`Self::split_unit`]; with `whole_halves`, a split that would leave
+    /// a half with no document is declined before it is reserved or either
+    /// half written: the unit's documents sit under routing values one half
+    /// covers, and the other half would be past the size again at once.
+    pub(super) fn split_unit_as(
+        &self,
+        ctx: &SplitContext,
+        index: &IndexInfo,
+        unit: u32,
+        whole_halves: bool,
     ) -> Result<SplitDone, String> {
         let publishing = self
             .publishing
@@ -96,7 +111,7 @@ impl WriterRole {
             ctx,
             publishing,
             (index, &layout, &mapping),
-            (unit, &log_key),
+            (unit, &log_key, whole_halves),
             &parent,
         );
         self.committer.unpin(&log_key, pin);
@@ -114,7 +129,7 @@ impl WriterRole {
         ctx: &SplitContext,
         publishing: &Publishing,
         (index, layout, mapping): (&IndexInfo, &UnitLayout, &Mapping),
-        (unit, log_key): (u32, &ShardKey),
+        (unit, log_key, whole_halves): (u32, &ShardKey, bool),
         parent: &Arc<Mutex<ShardSlot>>,
     ) -> Result<(SplitDone, Option<Position>), String> {
         // ALLOC: one key a split.
@@ -124,10 +139,18 @@ impl WriterRole {
         if publishing.unpublished(&key, owed) {
             self.publish_and_note(publishing, &key, &index.name, parent)?;
         }
-        let split = self.reserve(ctx, index, unit)?;
+        // Planned from the layout just read; reserved once the build knows
+        // what each half keeps, before either is written.
+        let split = layout.plan_split(unit).map_err(|e| e.to_string())?;
         // Hibernation, hand-back and eviction leave the unit and its halves
         // be until the split ends.
         let _moving = self.splits.moving(&index.uuid, &split);
+        let mut reserved = false;
+        let mut admit = |left: u64, right: u64| {
+            self.admit(ctx, index, split, whole_halves, (left, right))?;
+            reserved = true;
+            Ok(())
+        };
         let scratch = std::env::temp_dir().join(format!(
             // ALLOC: one path a split.
             "oss-split-{}-{unit}-{}",
@@ -158,12 +181,15 @@ impl WriterRole {
                     &mut copy,
                     gate,
                     now_millis(),
+                    &mut admit,
                 )
                 .map_err(|e| e.to_string())
             });
         let _ = std::fs::remove_dir_all(&scratch);
         let built = match built {
             Ok(built) => built,
+            // Declined or failed before the reserve: nothing to undo.
+            Err(e) if !reserved => return Err(e),
             Err(e) => return Err(self.abandon(ctx, index, split, None, &e)),
         };
         let halves = match self.open_halves(index, split) {
@@ -307,29 +333,6 @@ impl WriterRole {
         ))
     }
 
-    /// Reserves the split of `unit` in the descriptor: one GET and one PUT.
-    fn reserve(&self, ctx: &SplitContext, index: &IndexInfo, unit: u32) -> Result<Split, String> {
-        let swapped = swap_layout(&ctx.descriptors, &index.name, &index.uuid, &|layout| {
-            if layout.pending().is_some() {
-                // ALLOC: error path; one message.
-                return Err(format!("a split of [{}] is pending already", index.name));
-            }
-            let split = layout.plan_split(unit).map_err(|e| e.to_string())?;
-            layout
-                .with_pending(split)
-                .map(Some)
-                .map_err(|e| e.to_string())
-        })?;
-        match swapped {
-            Swapped::Applied(layout) => layout
-                .pending()
-                .copied()
-                .ok_or_else(|| "the reserved split is not pending".to_owned()),
-            // ALLOC: error path; one message.
-            _ => Err(format!("[{}] has no unit layout", index.name)),
-        }
-    }
-
     fn open_halves(&self, index: &IndexInfo, split: Split) -> Result<Halves, String> {
         let left = self
             .slot_or_open(index, split.left.id)
@@ -441,7 +444,7 @@ impl WriterRole {
     /// Undoes a split that will not switch: the halves are let go (their
     /// blobs are orphans the janitor takes), and the pending split dropped
     /// when it is still this one. Answers `why`.
-    fn abandon(
+    pub(super) fn abandon(
         &self,
         ctx: &SplitContext,
         index: &IndexInfo,

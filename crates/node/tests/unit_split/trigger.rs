@@ -6,7 +6,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::suite_rig::{Cluster, wait_for};
-use super::{Writes, assert_all_once, bulk, create, layout_of, put_settings, shared_store};
+use super::{
+    Writes, assert_all_once, bulk, bulk_same, create, gets, layout_of, put_settings, shared_store,
+};
 
 /// A node that reads the cluster register every 100 ms.
 fn one_node() -> Cluster {
@@ -147,6 +149,113 @@ fn with_splits_off_a_unit_past_its_size_stays_whole() {
     refresh(&cluster, "grows");
     std::thread::sleep(Duration::from_millis(500));
     let layout = layout_of(&shared_store(&cluster), "grows");
+    assert_eq!(layout.units().len(), 1, "{layout:?}");
+    assert!(layout.pending().is_none(), "{layout:?}");
+}
+
+/// The next unit id `index`'s layout gives: each split reserved, made or
+/// dropped, takes two, and ids are never reused.
+fn next_id(store: &std::sync::Arc<dyn oss_blob::BlobStore>, index: &str) -> u32 {
+    layout_of(store, index).next_unit_id()
+}
+
+/// Writes and refreshes `index` until a triggered split was tried and
+/// dropped, then for `rounds` more; gives the layout's next unit id after
+/// the try and at the end.
+fn tried_once_then(
+    cluster: &Cluster,
+    index: &str,
+    write: &dyn Fn(std::ops::Range<u32>),
+    rounds: u32,
+) -> (u32, u32) {
+    let store = shared_store(cluster);
+    // A new adaptive index's next id is 1: the first try takes 1 and 2.
+    let mut at = 1_000;
+    wait_for("a split is tried and dropped", 60, || {
+        write(at..at + 50);
+        at += 50;
+        refresh(cluster, index);
+        let layout = layout_of(&store, index);
+        layout.next_unit_id() >= 3 && layout.pending().is_none()
+    });
+    let tried = next_id(&store, index);
+    for _ in 0..rounds {
+        write(at..at + 50);
+        at += 50;
+        refresh(cluster, index);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    (tried, next_id(&store, index))
+}
+
+/// The reads `rounds` rounds of writes and a refresh of `index` make.
+fn reads_over(
+    cluster: &Cluster,
+    index: &str,
+    at: &mut u32,
+    rounds: u32,
+    write: &dyn Fn(std::ops::Range<u32>),
+) -> u64 {
+    let before = gets(cluster);
+    for _ in 0..rounds {
+        write(*at..*at + 50);
+        *at += 50;
+        refresh(cluster, index);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    gets(cluster) - before
+}
+
+#[test]
+fn a_unit_under_one_routing_value_is_not_split_and_its_try_is_not_repeated() {
+    let cluster = one_node();
+    create(&cluster, 0, "one");
+    let write = |ids: std::ops::Range<u32>| bulk_same(&cluster, "one", ids);
+    write(0..200);
+    put_settings(&cluster, 0, r#"{"serverless.split.max_unit_bytes":"4096"}"#);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut at = 1_000;
+    // What the writes alone read, with no split tried.
+    let alone = reads_over(&cluster, "one", &mut at, 10, &write);
+    put_settings(&cluster, 0, r#"{"serverless.split.enabled":"true"}"#);
+    std::thread::sleep(Duration::from_millis(500));
+    // The first publish past the size tries a split: its build restores
+    // the unit, then declines it.
+    let tried = reads_over(&cluster, "one", &mut at, 10, &write);
+    let again = reads_over(&cluster, "one", &mut at, 10, &write);
+    assert!(
+        tried >= alone + 2,
+        "no build read the unit: {tried} reads against {alone} with no split"
+    );
+    assert!(
+        again <= alone + 1,
+        "the split was tried again: {again} reads against {alone} with no split"
+    );
+    let store = shared_store(&cluster);
+    // Declined before the reserve: no unit id taken, nothing pending.
+    assert_eq!(next_id(&store, "one"), 1, "a split was reserved");
+    let layout = layout_of(&store, "one");
+    assert_eq!(layout.units().len(), 1, "no half left empty: {layout:?}");
+    assert!(layout.pending().is_none(), "{layout:?}");
+}
+
+#[test]
+fn a_split_that_keeps_failing_is_not_tried_again_on_each_publish() {
+    let cluster = one_node();
+    create(&cluster, 0, "fails");
+    assert!(bulk(&cluster, 0, "fails", 0..200), "the first writes");
+    // A deadline no hold meets: every try fails before its switch.
+    put_settings(
+        &cluster,
+        0,
+        r#"{"serverless.split.enabled":"true","serverless.split.max_unit_bytes":"4096","serverless.split.hold_millis":"1"}"#,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let write = |ids: std::ops::Range<u32>| assert!(bulk(&cluster, 0, "fails", ids), "writes");
+    let (tried, last) = tried_once_then(&cluster, "fails", &write, 20);
+    assert_eq!(tried, 3, "one try");
+    assert_eq!(tried, last, "the split was tried again within its back-off");
+    let layout = layout_of(&shared_store(&cluster), "fails");
     assert_eq!(layout.units().len(), 1, "{layout:?}");
     assert!(layout.pending().is_none(), "{layout:?}");
 }

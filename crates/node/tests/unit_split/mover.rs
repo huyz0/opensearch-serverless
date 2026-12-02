@@ -8,7 +8,7 @@ use oss_testkit::budget;
 
 use super::suite_rig::{self, Cluster, wait_for};
 use super::{
-    Writes, allow_splits, assert_all_once, bulk, create, gets, layout_of, put_settings,
+    Writes, allow_splits, assert_all_once, bulk, bulk_same, create, gets, layout_of, put_settings,
     shared_store,
 };
 
@@ -295,4 +295,19 @@ fn a_split_holding_writes_past_its_deadline_gives_way_and_loses_no_write() {
     let refreshed = cluster.call(0, "POST", "/sp/_refresh", None);
     assert_eq!(refreshed.status, 200, "{}", refreshed.text());
     assert_all_once(&cluster, 0, "sp", &layout, &acked);
+}
+
+#[test]
+fn a_split_asked_for_is_made_even_when_a_half_is_left_empty() {
+    let mut cluster = Cluster::new(3_000, 4, false).expect("emulated");
+    cluster.add("n1");
+    wait_for("the node sees itself", 30, || cluster.nodes_seen(0) == 1);
+    create(&cluster, 0, "sp");
+    allow_splits(&cluster, 0);
+    bulk_same(&cluster, "sp", 0..200);
+    let answer = cluster.call(0, "POST", "/_serverless/split/sp/0", None);
+    let text = answer.text();
+    assert_eq!(answer.status, 200, "{text}");
+    assert!(text.contains("\"docs\":0"), "one half is empty: {text}");
+    assert_eq!(layout_of(&shared_store(&cluster), "sp").units().len(), 2);
 }

@@ -10,6 +10,7 @@
 #[path = "../suite_rig/mod.rs"]
 mod suite_rig;
 
+mod evidence;
 mod mover;
 mod trigger;
 
@@ -73,6 +74,22 @@ fn bulk(cluster: &Cluster, slot: usize, index: &str, ids: std::ops::Range<u32>) 
     }
     let r = cluster.call(slot, "POST", "/_bulk", Some(&body));
     r.status == 200 && r.text().contains("\"errors\":false")
+}
+
+/// Writes `w{n}` for each `n` of `ids` under the one routing value `same`.
+fn bulk_same(cluster: &Cluster, index: &str, ids: std::ops::Range<u32>) {
+    let mut body = String::new();
+    for n in ids {
+        body.push_str(&format!(
+            "{{\"index\":{{\"_index\":\"{index}\",\"_id\":\"w{n}\",\"routing\":\"same\"}}}}\n{{\"n\":{n}}}\n"
+        ));
+    }
+    let r = cluster.call(0, "POST", "/_bulk", Some(&body));
+    assert!(
+        r.status == 200 && r.text().contains("\"errors\":false"),
+        "{}",
+        r.text()
+    );
 }
 
 /// The unit of each hit of a search of `index`, by id.
