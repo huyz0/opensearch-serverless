@@ -236,10 +236,10 @@ pub fn plan(request: &RestoreRequest, captured: &[String]) -> Result<Vec<Target>
     // ALLOC: one entry an index, at most MAX_TAKE_INDICES.
     let mut targets: Vec<Target> = Vec::with_capacity(requested.len());
     for source in requested {
-        // ALLOC: one name an index, at most MAX_TAKE_INDICES.
         let target = request
             .rename
             .as_ref()
+            // ALLOC: one name an index, at most MAX_TAKE_INDICES.
             .map_or_else(|| source.to_owned(), |r| r.apply(source));
         if let Some(first) = targets.iter().find(|t| t.target == target) {
             return Err(refuse(
