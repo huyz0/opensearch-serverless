@@ -365,7 +365,9 @@ fn refusal(why: &str) -> (u16, &'static str) {
 
 pub(super) fn open_failure(index: &str, e: ReaderError) -> Answer {
     match e {
-        ReaderError::Blob(BlobError::NotFound) | ReaderError::Deleted => {
+        // An alias's name holds the registry's alias record: no index by
+        // that name, so a search goes on to read its members.
+        ReaderError::Blob(BlobError::NotFound) | ReaderError::Deleted | ReaderError::Alias => {
             // ALLOC: error path; one box.
             Answer::Search(Box::new(index_not_found(index)))
         }

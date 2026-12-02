@@ -22,6 +22,7 @@ The "alias in a search path" gap of [compatibility](../../compatibility.md): the
 - AC-5: a warm search of a concrete index makes no object-store request more than before; a search of an alias costs one GET for the failed open of its own name and the alias register's one GET, on top of the index's.
 - AC-6: a name that is neither an index nor an alias is 404 as today, with no alias read when no source is installed.
 - AC-7: `GET /{alias}/_field_caps?fields=*` of an alias of one index answers what the index answers, `indices` naming the index; an alias of several is 501.
+- AC-8: on a booted node, whose alias registry writes the alias's own name as an alias record, `_search` of an alias of one index and of several answers their documents: the alias record opens as no index, not as a failure.
 
 ## S3 request budget
 
