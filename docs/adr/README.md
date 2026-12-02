@@ -111,3 +111,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0102](0102-write-path-speedups-that-change-no-byte-and-no-request.md) | Write-path speedups that change no byte on disk and no request | Accepted |
 | [0103](0103-one-job-framework-on-the-schedule-registry-and-node-tasks.md) | One job framework: scheduled runs are node tasks, claimed through the schedule registry | Accepted |
 | [0104](0104-the-write-log-window-is-100-ms-by-default.md) | The write-log window is 100 ms by default | Accepted |
+| [0105](0105-discovery-is-a-provider-with-s3-leases-and-kubernetes-built-in-and-a-plugin-point.md) | Discovery is a provider: S3 leases by default, Kubernetes built in, and a `membership` plugin point | Accepted |
