@@ -598,7 +598,6 @@ src/plugins/topics.rs	new		a plugin's change-hint topics filed in the core regis
 src/plugins/topics_tests.rs	new		a plugin's topics: the event, the per-plugin bound, the gap
 src/plugins/topic_route.rs	new		the route a plugin with no host call names a change through, and the registration of its declared topics
 tests/it/plugin_topics.rs	new		the declared topics and the announce route through a real server
-src/writer/hand_back.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
 src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
 src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/boot/config/activation.rs	new		the pinned indexes setting parsed beside the rest of the configuration
