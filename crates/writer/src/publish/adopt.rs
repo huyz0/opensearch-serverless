@@ -35,21 +35,23 @@ impl ShardPublisher {
         Ok(())
     }
 
-    /// As [`Self::adopt_commit`], for a shard handed to this writer: every
-    /// publish until one swap lands builds on `generation` and nothing
-    /// else, and one that cannot (a swap lost, or the commit dropped) is
-    /// [`PublishError::AdoptionLost`], as is every publish after it.
+    /// Makes `manifest`, read at register `generation`, the commit a shard
+    /// handed to this writer builds on. Unlike [`Self::adopt_commit`] it is
+    /// not spent by one publish: a publish that fails before its swap (an
+    /// upload error, say) leaves it for the next, however late, since the
+    /// register names its packs. A swap lost over it is
+    /// [`PublishError::AdoptionLost`], and so is every publish after it,
+    /// so no publish ever reads the moved register and writes over it.
     ///
     /// # Errors
     ///
     /// As [`Self::adopt_commit`].
-    pub fn adopt_handed(
-        &mut self,
-        manifest: &[u8],
-        generation: u64,
-        packed_at: BootInstant,
-    ) -> Result<(), PublishError> {
-        self.adopt_commit(manifest, generation, packed_at)?;
+    pub fn adopt_handed(&mut self, manifest: &[u8], generation: u64) -> Result<(), PublishError> {
+        let last = last_of(manifest, generation)?;
+        let parsed = CommitManifest::parse(manifest)?;
+        self.sequence = self.sequence.max(parsed.stage_sequence);
+        self.last = Some(last);
+        self.adopted = None;
         self.strict = true;
         Ok(())
     }

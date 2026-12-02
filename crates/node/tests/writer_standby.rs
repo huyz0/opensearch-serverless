@@ -82,15 +82,28 @@ fn a_standby_with_no_room_in_the_pool_is_refused_and_holds_nothing() {
 }
 
 #[test]
-fn a_shard_with_no_published_commit_is_refused() {
+fn a_shard_with_no_published_commit_is_prepared_with_no_standby() {
     let pool = budget(64 << 20);
     let c = cluster();
     create(&c, "b", "ub");
     let two = node(&c, "node-2", 1, false, None);
     two.role.set_standby_budget(&pool);
-    let why = two.role.prepare(("b", "ub"), 0, 1, 1).expect_err("nothing");
-    assert!(why.contains("no published commit"), "{why}");
-    assert_eq!(two.role.prepared("ub", 0), None);
+    assert_eq!(two.role.prepare(("b", "ub"), 0, 1, 1).as_deref(), Ok("e2"));
+    assert_eq!(two.role.prepared("ub", 0), Some((1, 1)));
+    assert_eq!(two.role.standby_of("ub", 0), None);
+}
+
+#[test]
+fn a_commit_that_cannot_be_read_is_prepared_with_no_standby_and_holds_nothing() {
+    let pool = budget(64 << 20);
+    let (c, _one, two) = published(&pool);
+    c.store.fail_next(S3Op::Get, 64);
+    let answer = two.role.prepare(("a", "ua"), 0, 1, 1);
+    c.store.fail_next(S3Op::Get, 0);
+    assert_eq!(answer.as_deref(), Ok("e2"), "not refused: the move goes on");
+    assert_eq!(two.role.prepared("ua", 0), Some((1, 1)));
+    assert_eq!(two.role.standby_of("ua", 0), None);
+    assert_eq!(pool.in_use(Pool::OpenIndexes), 0);
 }
 
 #[test]

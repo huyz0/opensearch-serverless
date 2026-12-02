@@ -250,15 +250,15 @@ fn a_handed_over_shard_whose_adoption_is_lost_is_let_go_and_reopened_by_a_swap()
     assert!(two.role.refresh(&info, 0).is_err(), "the adoption is lost");
     assert!(!two.role.held("ua", 0), "let go");
     let moved = register(&c);
+    let adopted_term = head(&c).0.term;
     // The swap names this node among the writers, so the take fences its
     // own log epoch: the write in that window answers a retriable 503, and
     // the next opens a new epoch.
     let first = write_in(&two.role, "a", "4");
-    if !matches!(first, ItemResult::Written { .. }) {
-        assert!(format!("{first:?}").contains("fenced"), "{first:?}");
-        let again = write_in(&two.role, "a", "4");
-        assert!(matches!(again, ItemResult::Written { .. }), "{again:?}");
-    }
+    assert!(format!("{first:?}").contains("fenced"), "{first:?}");
+    assert!(head(&c).0.term > adopted_term, "taken by a swap");
+    let again = write_in(&two.role, "a", "4");
+    assert!(matches!(again, ItemResult::Written { .. }), "{again:?}");
     two.role
         .refresh(&info, 0)
         .expect("publishes after the swap");

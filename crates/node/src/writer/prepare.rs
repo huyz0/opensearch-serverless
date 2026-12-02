@@ -103,7 +103,9 @@ impl WriterRole {
     /// register names into a standby when standbys have a budget, and
     /// answers this process's ephemeral id, or why not (no opener that takes
     /// heads, the shard held here already, a name too long, a newer term
-    /// prepared, too many prepared, or the standby not restored). Past
+    /// prepared, too many prepared, or no memory for the standby). A commit
+    /// past [`STANDBY_MAX_BYTES`], or one that cannot be read, is prepared
+    /// with no standby. Past
     /// [`PREPARED_KEPT`] standbys the prepare keeps none, and the open that
     /// follows restores the whole commit.
     ///
@@ -140,7 +142,7 @@ impl WriterRole {
                     uuid: index_uuid,
                     shard,
                 };
-                Some(opener.standby(&at, (budget, STANDBY_MAX_BYTES))?)
+                opener.standby(&at, (budget, STANDBY_MAX_BYTES))?
             }
             None => None,
         };
@@ -154,10 +156,17 @@ impl WriterRole {
         let mut shards = lock(&self.prepared.shards);
         // Checked again under the lock the entry goes in by: a prepare that
         // raced this one, or an open of the shard, wins.
-        Self::room_in(&mut shards, &key, term, now)?;
+        // A standby restored while others filled the cap is dropped, after
+        // the lock is let go.
+        let room = Self::room_in(&mut shards, &key, term, now)?;
         if self.held(index_uuid, shard) {
             return Err("the shard is held here already".to_owned());
         }
+        let (standby, spare) = if room {
+            (standby, None)
+        } else {
+            (None, standby)
+        };
         shards.insert(
             key,
             Prep {
@@ -168,6 +177,7 @@ impl WriterRole {
             },
         );
         drop(shards);
+        drop(spare);
         // ALLOC: the id, once an answer.
         Ok(ephemeral.to_owned())
     }
@@ -283,14 +293,14 @@ impl WriterRole {
     }
 
     /// Keeps a prepare `millis` when no open follows, rather than
-    /// [`PREPARED_MARKER_MILLIS`]; for prepares made from now on. A standby
+    /// `PREPARED_MARKER_MILLIS`; for prepares made from now on. A standby
     /// is never kept longer than its prepare.
     pub fn set_prepared_millis(&self, millis: u64) {
         self.prepared.kept_millis.store(millis, Ordering::Relaxed);
     }
 
     /// Keeps a prepared shard's standby `millis` when no transfer follows,
-    /// rather than [`PREPARED_MILLIS`]; for prepares made from now on.
+    /// rather than `PREPARED_MILLIS`; for prepares made from now on.
     pub fn set_standby_millis(&self, millis: u64) {
         self.prepared
             .standby_millis

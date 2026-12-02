@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 
 use lucene_store::ByteBuffersDirectory;
 use oss_format::{ShardHead, ShardKey};
-use oss_writer::boot_clock::BootInstant;
 use oss_writer::bulk::IndexInfo;
 use oss_writer::mapping::Mapping;
 use oss_writer::publish::Published;
@@ -174,7 +173,7 @@ impl WriterRole {
             if let Some((manifest, generation)) = adopt {
                 let adopted = p.with_publisher(&key, &index.name, |publisher, _, _| {
                     publisher
-                        .adopt_handed(manifest, generation, BootInstant::now())
+                        .adopt_handed(manifest, generation)
                         .map_err(|e| e.to_string())
                 });
                 if let Err(e) = adopted {

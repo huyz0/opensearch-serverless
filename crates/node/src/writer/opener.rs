@@ -80,13 +80,13 @@ pub trait ShardOpener: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Why no standby was restored.
+    /// No memory for the standby.
     fn standby(
         &self,
         _at: &ShardRef<'_>,
         _budget: (&MemoryBudget, u64),
-    ) -> Result<Standby, String> {
-        Err("this node keeps no standby".to_owned())
+    ) -> Result<Option<Standby>, String> {
+        Ok(None)
     }
 }
 
@@ -193,7 +193,11 @@ impl ShardOpener for HeadOpener {
         Some(&self.ephemeral_id)
     }
 
-    fn standby(&self, at: &ShardRef<'_>, budget: (&MemoryBudget, u64)) -> Result<Standby, String> {
+    fn standby(
+        &self,
+        at: &ShardRef<'_>,
+        budget: (&MemoryBudget, u64),
+    ) -> Result<Option<Standby>, String> {
         let store = self.store.as_ref();
         restore_standby(store, &self.base, at, self.buffer_bytes, budget)
     }

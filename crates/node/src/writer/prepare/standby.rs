@@ -49,34 +49,42 @@ impl std::fmt::Debug for Standby {
 /// open-indexes pool before any is read, and at most `max_bytes` are
 /// restored.
 ///
+/// `None` when no standby is kept for it: no commit to restore, a file of
+/// unknown length, a commit past `max_bytes`, or the read or restore
+/// failing; the hand-over's open then restores the whole commit.
+///
 /// # Errors
 ///
-/// No commit to restore, a file of unknown length, a commit past
-/// `max_bytes`, no memory for it, or the restore failing.
+/// No memory for it in the pool: the prepare is refused.
 pub(in crate::writer) fn restore_standby(
     store: &dyn BlobStore,
     base: &str,
     at: &ShardRef<'_>,
     buffer_bytes: usize,
     (budget, max_bytes): (&MemoryBudget, u64),
-) -> Result<Standby, String> {
-    let key = at.manifest_key(base).map_err(|e| e.to_string())?;
+) -> Result<Option<Standby>, String> {
+    let Ok(key) = at.manifest_key(base) else {
+        return Ok(None);
+    };
     // ALLOC: one buffer a standby restored, buffer_bytes.
     let mut buf = vec![0u8; buffer_bytes];
-    let read = store
-        .read_register(&key, &mut buf)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "the shard has no published commit".to_owned())?;
+    let Ok(Some(read)) = store.read_register(&key, &mut buf) else {
+        return Ok(None);
+    };
     buf.truncate(read.len);
-    let manifest = CommitManifest::parse(&buf).map_err(|e| e.to_string())?;
-    let resolved = at.resolve(base, &manifest).map_err(|e| e.to_string())?;
+    let Ok(manifest) = CommitManifest::parse(&buf) else {
+        return Ok(None);
+    };
+    let Ok(resolved) = at.resolve(base, &manifest) else {
+        return Ok(None);
+    };
     // ALLOC: one extent a file of the commit, at most manifest::MAX_FILES.
     let mut extents = Vec::with_capacity(resolved.len());
     let mut total = 0u64;
     for file in resolved {
-        let length = file
-            .length
-            .ok_or_else(|| format!("[{}] has no recorded length", file.name))?;
+        let Some(length) = file.length else {
+            return Ok(None);
+        };
         total = total.saturating_add(length);
         extents.push(Extent {
             name: file.name.into_owned(),
@@ -85,24 +93,23 @@ pub(in crate::writer) fn restore_standby(
             length,
         });
     }
-    if total > max_bytes {
-        return Err(format!(
-            "the commit is {total} bytes, past the standby bound of {max_bytes}"
-        ));
-    }
-    let wanted = usize::try_from(total).map_err(|_| "the commit is too large".to_owned())?;
+    let wanted = match usize::try_from(total) {
+        Ok(wanted) if total <= max_bytes => wanted,
+        _ => return Ok(None),
+    };
     let reserved = budget
         .try_reserve(Pool::OpenIndexes, wanted)
         .map_err(|_| "no memory for a standby".to_owned())?;
     let dir = ByteBuffersDirectory::new();
     // ALLOC: one buffer a standby restored, buffer_bytes.
     let mut chunk = vec![0u8; buffer_bytes];
-    restore_value(store, base, at, &buf, read.generation, &dir, &mut chunk)
-        .map_err(|e| e.to_string())?;
-    Ok(Standby {
+    if restore_value(store, base, at, &buf, read.generation, &dir, &mut chunk).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(Standby {
         generation: read.generation,
         extents,
         dir,
         reserved,
-    })
+    }))
 }

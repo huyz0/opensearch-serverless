@@ -124,7 +124,9 @@ impl HeadOpener {
                 (Some((reuse, fetch)), Some(standby)) => {
                     for name in reuse {
                         // ALLOC: one file's bytes at a time, of a commit the
-                        // standby's reservation already bounds.
+                        // standby's reservation bounds; until the open
+                        // returns both copies are held, at most twice
+                        // STANDBY_MAX_BYTES.
                         dir.copy_from(&standby.dir, name, name)
                             .map_err(|e| e.to_string())?;
                     }
