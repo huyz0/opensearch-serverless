@@ -21,28 +21,28 @@ use oss_types::settings::{Live, Snapshot};
 
 use crate::support::{budget_config, loaded, put_shard_copy, put_variant, request, server_config};
 
-type Store = Arc<PooledStore<Rounds<Emulator>>>;
+pub(crate) type Store = Arc<PooledStore<Rounds<Emulator>>>;
 
-const OUT: &str = r#"{"query":{"range":{"year":{"gt":2010}}}}"#;
-const IN: &str = r#"{"query":{"range":{"year":{"gte":2005}}}}"#;
+pub(crate) const OUT: &str = r#"{"query":{"range":{"year":{"gt":2010}}}}"#;
+pub(crate) const IN: &str = r#"{"query":{"range":{"year":{"gte":2005}}}}"#;
 
 /// What a head of shard `shard` holds.
 #[derive(Clone, Copy)]
-struct Head<'a> {
-    owner: Option<&'a str>,
-    uuid: &'a str,
-    term: i64,
-    writers: &'a [&'a str],
+pub(crate) struct Head<'a> {
+    pub(crate) owner: Option<&'a str>,
+    pub(crate) uuid: &'a str,
+    pub(crate) term: i64,
+    pub(crate) writers: &'a [&'a str],
 }
 
-const QUIET: Head<'static> = Head {
+pub(crate) const QUIET: Head<'static> = Head {
     owner: None,
     uuid: "compat-range-uuid",
     term: 1,
     writers: &[],
 };
 
-fn put_head(store: &Store, shard: u32, head: &Head<'_>) {
+pub(crate) fn put_head(store: &Store, shard: u32, head: &Head<'_>) {
     let value = ShardHead {
         index: "compat-range".to_owned(),
         shard,
@@ -63,8 +63,8 @@ fn put_head(store: &Store, shard: u32, head: &Head<'_>) {
         .expect("put head");
 }
 
-struct Node {
-    store: Store,
+pub(crate) struct Node {
+    pub(crate) store: Store,
     server: Server,
     service: Arc<SearchService<Rounds<Emulator>>>,
     live: Arc<Live>,
@@ -72,7 +72,7 @@ struct Node {
 
 /// A reader over `range3`, its shards' heads as `heads` gives them, with
 /// pruning `on` or off in the cluster register.
-fn node(on: bool, heads: impl Fn(u32) -> Head<'static>) -> Node {
+pub(crate) fn node(on: bool, heads: impl Fn(u32) -> Head<'static>) -> Node {
     let store = loaded(Rounds::new(Emulator::new(64 << 20, 1)));
     put_variant(&store, "compat-range", "range3", |j| {
         j.replace(r#""number_of_shards":1"#, r#""number_of_shards":3"#)
@@ -112,7 +112,7 @@ impl Node {
     }
 
     /// Puts `values` in the cluster register as its `generation`.
-    fn set(&self, generation: u64, values: &[(&str, &str)]) {
+    pub(crate) fn set(&self, generation: u64, values: &[(&str, &str)]) {
         self.live.replace(Snapshot {
             generation,
             values: values
@@ -158,13 +158,13 @@ impl Node {
         (r.text(), rounds.meter().total() - before)
     }
 
-    fn search(&self, body: &str) -> (String, u64) {
+    pub(crate) fn search(&self, body: &str) -> (String, u64) {
         self.search_at("/range3/_search", body)
     }
 }
 
 /// The `_shards` object of a response.
-fn shards(body: &str) -> &str {
+pub(crate) fn shards(body: &str) -> &str {
     let at = body.find(r#""_shards":"#).expect("_shards");
     let rest = &body[at..];
     &rest[..=rest.find('}').expect("closes")]

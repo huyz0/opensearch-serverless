@@ -83,6 +83,28 @@ Not ported: the Java's `DigestRollups`, prefix-group registers that resolve a wi
 rule out whole indexes. The Rust node refuses wildcard patterns (aliases instead) and caps a search at
 64 indexes and 1,024 shards, so rollups would add 64 register reads to save at most that many.
 
+Kept between searches (`serverless.search.prune.keep_millis`, dynamic, 0 to 60,000, default 2,000,
+the same keep as a released head's freshness verdict):
+
+- Each pruning index's descriptor bytes and meta. A kept descriptor stands in for a read only while
+  younger than the keep; one read again whose bytes differ drops every shard kept for the index, so a
+  mapping change, a restore under the same name (a new uuid) or a shard count change is never judged
+  on what was kept.
+- Each skipped shard's commit term and digest, with when its head was last read quiet. The digest is
+  *verified* once a register read that started after a quiet head read finished is still at that
+  term (a sight another search took during the read proves nothing of it): a quiet head
+  takes no later publish at its term, so that register holds every write of it. A verified digest
+  that rules the query out skips its shard with no request while its quiet head is younger than the
+  keep, and with one head read after it; a sight refreshes only an entry at its own term and uuid,
+  and the keep counts from when the head read started. An unverified one reads the register again. A head that is
+  not quiet, or a register whose digest no longer rules the query out, forgets the shard.
+- A kept descriptor judges, never opens: when a shard of its index is not skipped and not open
+  here, the descriptor is read again before the open; other bytes replace it and drop the registers
+  read under it.
+- Bounded: 4,096 indexes or shards, 8 MiB of descriptor and register bytes; at either bound all is
+  dropped. With a keep of 0 nothing stands in for a descriptor or head read, but a verified digest
+  still saves the register.
+
 Switch: `serverless.search.prune.enabled`, a dynamic cluster setting, default **off**. The plan from
 the descriptor (step 1) and the reuse of its read (step 4) win everywhere and are not behind it.
 
@@ -130,6 +152,15 @@ the descriptor (step 1) and the reuse of its read (step 4) win everywhere and ar
   pruned cold shard, an unpruned cold shard, and an excluded owned shard.
 - AC-12: measured on the emulator with latency (provisional): requests, bytes, p50/p99 of a 30-index
   alias with a one-day range, switch on against off; CPU of the digest at publish and of judging.
+- AC-14: a repeat search within the keep skips the same shards with no request once the registers
+  have been read again after the quiet heads; with a keep of 0 a verified shard costs its head and
+  the descriptor, not its register.
+- AC-15: a commit published at the term a head was seen quiet, before that head read, is judged on
+  the new register, never on the kept digest; a verified shard whose head was taken since is
+  searched.
+- AC-16: a descriptor whose bytes change drops what was kept for its shards; a shard opened within
+  the keep opens on a descriptor read in that search, not the kept one; a quiet sight taken after a
+  register read started does not verify it.
 - AC-13: a search with `suggest`, a `global` aggregation, a `terms` with `min_doc_count: 0`, or over an
   index that pins analyzers is not judged.
 
@@ -143,6 +174,8 @@ Per cold shard, against today (descriptor, register, opening reads `o`, query re
 | not excluded | 2 + o + q | register + o + q, and one descriptor per index instead of per shard |
 | excluded but owned | 2 + o + q | register + head + o + q (one more GET and round trip) |
 | warm | q | q (not judged) |
+| pruned again, verified, head quiet within the keep | 2 + o + q | 0 |
+| pruned again, verified, head stale | 2 + o + q | head, and the descriptor when older than the keep |
 
 No LIST, nothing idle, nothing that scales with documents or time.
 
@@ -186,3 +219,26 @@ and handed back has no writers and is pruned. The reviews also found:
   so pruning is no worse than searching; reading the head first would close both at one head GET
   for every cold shard judged, against the rule that a search pruning nothing costs no more.
 
+The verdict cache (2026-12-02): two independent reviews of four options (no cache; cache the
+verdict for a TTL; cache the digest and term and read only the head; cache the digest and read
+neither inside a keep) both chose the third with a keep, which this builds: cache the verified
+term and digest, keep a quiet head's sight for 2 s, and never let a kept uuid or mapping stand in
+for the descriptor past the keep. Their reasons: the head GET is the proof a skip needs, and a
+cached verdict without it could skip a shard just taken and written; 2 s matches the existing
+released-head verdict in the freshness check, so a skip is no staler than a search of an open
+shard; the register is the only read whose answer cannot change while its head is quiet at the
+same term, so it is the one to stop reading, but only after a register read that follows a quiet
+head (this also closes the register-then-head window above for kept shards). The implementation's own two reviews (both BLOCK on the first cut) found three holes, now
+closed: overlapping searches let a quiet sight taken after a register read verify it, so a stale
+digest skipped with no time limit (now: a sight must finish before the read starts); a quiet sight
+refreshed an entry another search had replaced at a later term (now: term and uuid must match);
+a kept descriptor fed the opens of shards not skipped (now: read again before an open). They also
+asked that the ADR record the accepted keep (amended), that the keep count from the head read's
+start, and that an entry past the byte bound be refused. A second round: one MERGE, one BLOCK
+(a verified entry stored its sight's start as its finish, so a third overlapping search could
+verify on it), fixed by keeping both times; also taken from it: a shard evicted before its open
+never reads a kept descriptor, and a descriptor found changed before an open unskips its index's
+shards. Hazards named
+and the tests that hold them: a commit published at the seen term (AC-15), a restore or mapping
+change under the same name (AC-16), a head taken since (AC-15), the bound (unit tests in
+crates/node/src/search_prune_kept.rs).

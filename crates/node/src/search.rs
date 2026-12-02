@@ -80,6 +80,9 @@ pub struct SearchService<S: BlobStore + 'static> {
     /// shard 0 is not open.
     #[cfg(feature = "coordinator")]
     pub(crate) shapes: Mutex<plan::Shapes>,
+    /// What pruning keeps between searches.
+    #[cfg(feature = "coordinator")]
+    prune_kept: Mutex<prune::Kept>,
     /// What the keep time of a pushed commit counts from.
     pub(crate) epoch: Instant,
     /// What asks a staging writer for its newest commit on a cold open.
@@ -142,6 +145,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             pushed: Mutex::new(PushedCommits::new(PUSHED_SHARDS, PUSHED_BYTES)),
             #[cfg(feature = "coordinator")]
             shapes: Mutex::default(),
+            #[cfg(feature = "coordinator")]
+            prune_kept: Mutex::default(),
             epoch: Instant::now(),
             newest: OnceLock::new(),
             overlay: OnceLock::new(),

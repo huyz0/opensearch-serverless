@@ -40,6 +40,8 @@ mod plugin_topics;
 mod plugin_wasm;
 #[cfg(feature = "coordinator")]
 mod prune;
+#[cfg(feature = "coordinator")]
+mod prune_kept;
 mod rank_eval;
 mod rescore;
 mod script_fields;
