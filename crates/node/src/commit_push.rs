@@ -3,9 +3,10 @@
 //! worker thread, so no publish waits on a send.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use oss_blob::BlobStore;
 use oss_types::settings::{BoolSetting, Scope, Setting};
@@ -96,8 +97,24 @@ impl CommitPush {
         }))
     }
 
+    /// Sends each queued commit, and between them the unanswered pushes as
+    /// they fall due; stops when the queue closes.
     fn work<T: PushTargets, L: PushLink>(sender: &PushSender<T, L>, rx: &Receiver<Job>) {
-        while let Ok(job) = rx.recv() {
+        loop {
+            let job = match sender.next_retry() {
+                None => match rx.recv() {
+                    Ok(job) => job,
+                    Err(_) => return,
+                },
+                Some(due) => match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                    Ok(job) => job,
+                    Err(RecvTimeoutError::Timeout) => {
+                        sender.retry_due(Instant::now());
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
+                },
+            };
             sender.published(Published {
                 index: &job.index,
                 uuid: &job.uuid,
@@ -107,6 +124,8 @@ impl CommitPush {
                 settings_version: -1,
                 other_builds_only: job.other_builds_only,
             });
+            // A steady queue never times out: resends fall due between jobs too.
+            sender.retry_due(Instant::now());
         }
     }
 
