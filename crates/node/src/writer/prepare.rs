@@ -1,104 +1,218 @@
 //! The new owner's side of a warm move: a writer about to hand a busy shard
-//! to this node asks it to prepare the shard first, and this node remembers
-//! the term and commit generation it was asked for, a while.
+//! to this node asks it to prepare the shard first, and this node restores
+//! the shard's published commit into a standby and remembers the term and
+//! commit generation it was asked for: the standby a short while, and the
+//! prepare itself long enough that the hand-over's open never takes its own
+//! head as a stranger's.
 //! Docs: docs/specs/placement-warm-move.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use oss_format::ShardRef;
+use oss_mem::MemoryBudget;
 
 use super::{Key, WriterRole, lock, now_millis};
 
-/// How long a prepared shard is remembered when no transfer follows.
+pub(super) mod standby;
+
+pub use standby::Standby;
+
+/// How long a prepared shard's standby is kept when no transfer follows.
 pub const PREPARED_MILLIS: u64 = 30_000;
 
-/// The most shards remembered as prepared at once.
-pub const PREPARED_KEPT: usize = 256;
+/// How long a prepare is remembered when no open follows: the open of a
+/// shard handed here reads it to adopt the head rather than take it.
+pub const PREPARED_MARKER_MILLIS: u64 = 600_000;
 
-/// The longest index uuid a prepare may name, in bytes; uuids are 22.
-pub const PREPARED_UUID_BYTES: usize = 64;
+/// The most standbys kept at once; a prepare past it keeps none.
+pub const PREPARED_KEPT: usize = 32;
+
+/// The most prepares remembered at once.
+pub const PREPARED_MARKERS: usize = 1024;
+
+/// The longest index name or uuid a prepare may name, in bytes; uuids are
+/// 22 and index names at most 255.
+pub const PREPARED_NAME_BYTES: usize = 255;
+
+/// The most bytes one standby restores; a larger commit opens cold.
+pub const STANDBY_MAX_BYTES: u64 = 512 << 20;
 
 /// The shards this node was asked to prepare.
 pub(super) struct Prepared {
     shards: Mutex<HashMap<Key, Prep>>,
-    /// How long an entry is kept, in milliseconds.
+    /// How long a prepare is kept, in milliseconds.
     kept_millis: AtomicU64,
+    /// How long a standby is kept, in milliseconds.
+    standby_millis: AtomicU64,
+    /// What standbys are charged to; none are restored without it.
+    budget: OnceLock<MemoryBudget>,
+    /// Handed-over shards opened from a standby, and from the whole commit.
+    warm_opens: AtomicU64,
+    cold_opens: AtomicU64,
 }
 
 impl Default for Prepared {
     fn default() -> Self {
         Self {
             shards: Mutex::default(),
-            kept_millis: AtomicU64::new(PREPARED_MILLIS),
+            kept_millis: AtomicU64::new(PREPARED_MARKER_MILLIS),
+            standby_millis: AtomicU64::new(PREPARED_MILLIS),
+            budget: OnceLock::new(),
+            warm_opens: AtomicU64::new(0),
+            cold_opens: AtomicU64::new(0),
         }
     }
 }
 
-/// What a prepare named, and until when it is kept.
-#[derive(Clone, Copy)]
+/// What a prepare named, until when it is kept, and its standby and until
+/// when that is kept.
 struct Prep {
     term: i64,
     generation: i64,
     until: u64,
+    standby: Option<(Standby, u64)>,
+}
+
+impl Prep {
+    /// Drops what is past its time at `now`; whether the prepare stays.
+    fn sweep(&mut self, now: u64) -> bool {
+        if self
+            .standby
+            .as_ref()
+            .is_some_and(|(_, until)| *until <= now)
+        {
+            self.standby = None;
+        }
+        self.until > now
+    }
+
+    fn standby(&self, now: u64) -> Option<&Standby> {
+        self.standby
+            .as_ref()
+            .filter(|(_, until)| *until > now)
+            .map(|(s, _)| s)
+    }
 }
 
 impl WriterRole {
-    /// Prepares shard `shard` of incarnation `index_uuid`, held elsewhere at
-    /// `term` with its commit at `generation`, for a hand-over to this node:
-    /// answers this process's ephemeral id, or why not (no opener that
-    /// takes heads, the shard held here already, a uuid too long, a newer
-    /// term prepared, or too many prepared). The shard may be taken here
-    /// between the check and the entry; what adopts a prepared shard reads
-    /// its head, so such an entry is only ever unused.
+    /// Prepares shard `shard` of index `index_name`, incarnation
+    /// `index_uuid`, held elsewhere at `term` with its commit at
+    /// `generation`, for a hand-over to this node: restores the commit the
+    /// register names into a standby when standbys have a budget, and
+    /// answers this process's ephemeral id, or why not (no opener that takes
+    /// heads, the shard held here already, a name too long, a newer term
+    /// prepared, too many prepared, or no memory for the standby). A commit
+    /// past [`STANDBY_MAX_BYTES`], or one that cannot be read, is prepared
+    /// with no standby. Past
+    /// [`PREPARED_KEPT`] standbys the prepare keeps none, and the open that
+    /// follows restores the whole commit.
     ///
     /// # Errors
     ///
     /// Why this node will not prepare the shard.
     pub fn prepare(
         &self,
-        index_uuid: &str,
+        (index_name, index_uuid): (&str, &str),
         shard: u32,
         term: i64,
         generation: i64,
     ) -> Result<String, String> {
-        let Some(ephemeral) = self.opener.as_ref().and_then(|o| o.ephemeral_id()) else {
+        let Some(opener) = self.opener.as_ref() else {
             return Err("this node takes no shard heads".to_owned());
         };
-        if index_uuid.len() > PREPARED_UUID_BYTES {
-            return Err("the index uuid is too long".to_owned());
+        let Some(ephemeral) = opener.ephemeral_id() else {
+            return Err("this node takes no shard heads".to_owned());
+        };
+        if index_uuid.len() > PREPARED_NAME_BYTES || index_name.len() > PREPARED_NAME_BYTES {
+            return Err("the index name or uuid is too long".to_owned());
         }
         if self.held(index_uuid, shard) {
             return Err("the shard is held here already".to_owned());
         }
+        // ALLOC: one key a prepare, of at most PREPARED_NAME_BYTES.
+        let key: Key = (index_uuid.to_owned(), shard);
+        let room = self.room_for(&key, term, now_millis())?;
+        // The restore runs outside the lock: it reads the store.
+        let standby = match self.prepared.budget.get().filter(|_| room) {
+            Some(budget) => {
+                let at = ShardRef {
+                    index: index_name,
+                    uuid: index_uuid,
+                    shard,
+                };
+                opener.standby(&at, (budget, STANDBY_MAX_BYTES))?
+            }
+            None => None,
+        };
         let now = now_millis();
         let kept = self.prepared.kept_millis.load(Ordering::Relaxed);
+        let standby_kept = self
+            .prepared
+            .standby_millis
+            .load(Ordering::Relaxed)
+            .min(kept);
         let mut shards = lock(&self.prepared.shards);
-        if shards.len() >= PREPARED_KEPT {
-            shards.retain(|_, p| p.until > now);
+        // Checked again under the lock the entry goes in by: a prepare that
+        // raced this one, or an open of the shard, wins.
+        // A standby restored while others filled the cap is dropped, after
+        // the lock is let go.
+        let room = Self::room_in(&mut shards, &key, term, now)?;
+        if self.held(index_uuid, shard) {
+            return Err("the shard is held here already".to_owned());
         }
-        // ALLOC: one entry a shard prepared, bounded by PREPARED_KEPT keys of
-        // at most PREPARED_UUID_BYTES.
-        let key: Key = (index_uuid.to_owned(), shard);
-        match shards.get(&key) {
-            Some(p) if p.until > now && p.term > term => {
-                return Err("the shard is prepared at a newer term".to_owned());
-            }
-            Some(_) => {}
-            None if shards.len() >= PREPARED_KEPT => {
-                return Err("too many shards are being prepared here".to_owned());
-            }
-            None => {}
-        }
+        let (standby, spare) = if room {
+            (standby, None)
+        } else {
+            (None, standby)
+        };
         shards.insert(
             key,
             Prep {
                 term,
                 generation,
                 until: now.saturating_add(kept),
+                standby: standby.map(|s| (s, now.saturating_add(standby_kept))),
             },
         );
+        drop(shards);
+        drop(spare);
         // ALLOC: the id, once an answer.
         Ok(ephemeral.to_owned())
+    }
+
+    /// Whether `key` may be prepared at `term` now, and whether a standby
+    /// may be restored for it.
+    fn room_for(&self, key: &Key, term: i64, now: u64) -> Result<bool, String> {
+        Self::room_in(&mut lock(&self.prepared.shards), key, term, now)
+    }
+
+    /// As [`Self::room_for`], over the entries: what is past its time is
+    /// dropped first, a live entry at a newer term refuses, a new key past
+    /// [`PREPARED_MARKERS`] refuses, and a standby is allowed while fewer
+    /// than [`PREPARED_KEPT`] other keys hold one.
+    fn room_in(
+        shards: &mut HashMap<Key, Prep>,
+        key: &Key,
+        term: i64,
+        now: u64,
+    ) -> Result<bool, String> {
+        shards.retain(|_, p| p.sweep(now));
+        match shards.get(key) {
+            Some(p) if p.term > term => {
+                return Err("the shard is prepared at a newer term".to_owned());
+            }
+            None if shards.len() >= PREPARED_MARKERS => {
+                return Err("too many shards are being prepared here".to_owned());
+            }
+            _ => {}
+        }
+        let standbys = shards
+            .iter()
+            .filter(|(k, p)| *k != key && p.standby.is_some())
+            .count();
+        Ok(standbys < PREPARED_KEPT)
     }
 
     /// The term and commit generation shard `shard` of `index_uuid` was
@@ -113,9 +227,89 @@ impl WriterRole {
             .map(|p| (p.term, p.generation))
     }
 
-    /// Keeps a prepared shard `millis` when no transfer follows, rather than
-    /// [`PREPARED_MILLIS`]; for prepares made from now on.
+    /// The register generation and bytes of the standby of shard `shard` of
+    /// `index_uuid`, when it was prepared with one and that is not expired.
+    pub fn standby_of(&self, index_uuid: &str, shard: u32) -> Option<(u64, usize)> {
+        let now = now_millis();
+        let shards = lock(&self.prepared.shards);
+        // ALLOC: one key for the lookup.
+        shards
+            .get(&(index_uuid.to_owned(), shard))
+            .filter(|p| p.until > now)
+            .and_then(|p| p.standby(now))
+            .map(|s| (s.generation, s.reserved.bytes()))
+    }
+
+    /// Drops the prepares and standbys whose time is up, returning the
+    /// standbys' memory: the publish timer's call.
+    pub fn drop_expired_prepares(&self) {
+        let now = now_millis();
+        lock(&self.prepared.shards).retain(|_, p| p.sweep(now));
+    }
+
+    /// Takes the standby of shard `shard` of `index_uuid` out, when it was
+    /// prepared with one that is not expired; the prepare stays until the
+    /// shard opens, so an open that fails is tried again the same way.
+    pub(in crate::writer) fn take_standby(&self, index_uuid: &str, shard: u32) -> Option<Standby> {
+        let now = now_millis();
+        let mut shards = lock(&self.prepared.shards);
+        // ALLOC: one key for the lookup.
+        let prep = shards.get_mut(&(index_uuid.to_owned(), shard))?;
+        prep.standby
+            .take()
+            .filter(|(_, until)| *until > now)
+            .map(|(s, _)| s)
+    }
+
+    /// Forgets the prepare of shard `shard` of `index_uuid`: the shard is
+    /// open here, however it was opened.
+    pub(in crate::writer) fn forget_prepared(&self, index_uuid: &str, shard: u32) {
+        let mut shards = lock(&self.prepared.shards);
+        if shards.is_empty() {
+            return;
+        }
+        // ALLOC: one key for the lookup, only when a prepare is kept.
+        shards.remove(&(index_uuid.to_owned(), shard));
+    }
+
+    /// Counts a handed-over shard's open: from its standby, or from the
+    /// whole commit.
+    pub(in crate::writer) fn note_transfer_open(&self, warm: bool) {
+        let counter = if warm {
+            &self.prepared.warm_opens
+        } else {
+            &self.prepared.cold_opens
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many handed-over shards this role opened from a standby, and how
+    /// many from their whole commit.
+    pub fn transfer_opens(&self) -> (u64, u64) {
+        (
+            self.prepared.warm_opens.load(Ordering::Relaxed),
+            self.prepared.cold_opens.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Keeps a prepare `millis` when no open follows, rather than
+    /// `PREPARED_MARKER_MILLIS`; for prepares made from now on. A standby
+    /// is never kept longer than its prepare.
     pub fn set_prepared_millis(&self, millis: u64) {
         self.prepared.kept_millis.store(millis, Ordering::Relaxed);
+    }
+
+    /// Keeps a prepared shard's standby `millis` when no transfer follows,
+    /// rather than `PREPARED_MILLIS`; for prepares made from now on.
+    pub fn set_standby_millis(&self, millis: u64) {
+        self.prepared
+            .standby_millis
+            .store(millis, Ordering::Relaxed);
+    }
+
+    /// Charges standbys to `budget`'s open-indexes pool; until this is
+    /// called a prepare restores none. Only the first call counts.
+    pub fn set_standby_budget(&self, budget: &MemoryBudget) {
+        let _ = self.prepared.budget.set(budget.clone());
     }
 }

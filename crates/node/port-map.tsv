@@ -619,3 +619,7 @@ src/search_scroll.rs	new		scroll over a point in time, a frozen shard a page in 
 src/search_scroll_id.rs	new		the scroll id carries the view, the position and the body, so no node keeps a scroll; the Java id names per-shard contexts
 src/search_scroll_request.rs	new		the ids and keep-alive a next page or a clear names, and the search a page runs from the body the id holds
 src/index_route/shard_mode.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexCreation.java@31f9e070	ShardMode.requested/without and withLayout(UnitLayout.initial) at create; the partition refusal is new
+src/writer/prepare/standby.rs	new		a prepared shard's published commit restored into memory under a reservation; the shell has no warm move
+src/writer/opener/adopt.rs	new		heads this process holds without a swap: a shard that slept here, and a shard handed here, opened from its standby or the whole commit
+src/writer/opener/locks.rs	new		the locks a shard's open takes, split from opener.rs to keep it under the module size limit
+src/writer/opener/adopt/tests.rs	new		the hand-over open's plan: which files come from the standby and which are fetched

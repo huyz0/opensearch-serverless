@@ -163,9 +163,24 @@ fn fits(total: u64, max: u64) -> bool {
     total <= max
 }
 
+/// Whether a pack put `elapsed` ago is past the swap deadline: at exactly
+/// the deadline it is not.
+pub(super) fn expired(elapsed: std::time::Duration, deadline: std::time::Duration) -> bool {
+    elapsed > deadline
+}
+
 #[cfg(test)]
 mod tests {
-    use super::fits;
+    use super::{expired, fits};
+    use std::time::Duration;
+
+    #[test]
+    fn a_pack_is_expired_only_past_the_deadline() {
+        let deadline = Duration::from_secs(5);
+        assert!(!expired(Duration::from_secs(4), deadline));
+        assert!(!expired(deadline, deadline));
+        assert!(expired(deadline + Duration::from_nanos(1), deadline));
+    }
 
     #[test]
     fn a_blob_of_exactly_the_most_fits_and_one_byte_over_does_not() {

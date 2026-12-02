@@ -19,5 +19,6 @@ impl WriterRole {
             evict_after_millis: config.evict_after_millis,
         });
         self.set_merging(&config.merge, budget);
+        self.set_standby_budget(budget);
     }
 }
