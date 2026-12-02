@@ -4,13 +4,21 @@
 //! asks for none, answers the commit each held shard last published, from
 //! memory.
 //!
-//! A shard this node does not hold yet is counted all the same: the reader
-//! names the node placement routes the shard's writes to, which takes the
-//! shard with its next write, and its first commit then reaches the reader.
+//! A shard this node does not hold is counted all the same: the reader
+//! names the node placement routes the shard's writes to, which takes a
+//! shard no node holds with its next write, and its first commit then
+//! reaches the reader.
+//!
+//! The answer also says where each shard is: held here, held by a node this
+//! node knows from memory (it handed or steered the shard there, or a write
+//! here found the head naming it), or not known. A reader told of another
+//! node tells that node instead: a shard held off its placement (it stayed
+//! with its holder after a join, or was steered) is otherwise never told of
+//! the readers that open it later.
 
 use std::sync::Arc;
 
-use oss_transport::actions::held::{HeldRequest, HeldResponse};
+use oss_transport::actions::held::{HeldRequest, HeldResponse, Place};
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
@@ -26,11 +34,18 @@ pub const MAX_ANSWER_BYTES: usize = 8 << 20;
 pub trait NewestCommits: Send + Sync {
     /// The commit the shard last published, if it is held here and has.
     fn newest(&self, index_uuid: &str, shard: u32) -> Option<Arc<[u8]>>;
+
+    /// Where the shard is, as this node knows from memory.
+    fn place(&self, index_uuid: &str, shard: u32) -> Place;
 }
 
 impl NewestCommits for WriterRole {
     fn newest(&self, index_uuid: &str, shard: u32) -> Option<Arc<[u8]>> {
         self.newest_commit(index_uuid, shard)
+    }
+
+    fn place(&self, index_uuid: &str, shard: u32) -> Place {
+        self.place_of(index_uuid, shard)
     }
 }
 
@@ -62,11 +77,15 @@ impl HeldHandler {
         let mut room = MAX_ANSWER_BYTES;
         // ALLOC: one entry a shard named, at most MAX_HELD_SHARDS.
         let mut commits = Vec::with_capacity(request.shards.len());
+        // ALLOC: one entry a shard named, at most MAX_HELD_SHARDS.
+        let mut places = Vec::with_capacity(request.shards.len());
         for shard in &request.shards {
             let Ok(number) = u32::try_from(shard.shard) else {
                 commits.push(None);
+                places.push(Place::Unknown);
                 continue;
             };
+            places.push(self.commits.place(&shard.index_uuid, number));
             // This node's own reader takes its writer's commits directly.
             if request.from != self.self_id {
                 if request.commits {
@@ -87,7 +106,7 @@ impl HeldHandler {
             // ALLOC: one commit copy a held shard, at most MAX_ANSWER_BYTES in all.
             commits.push(commit.map(|c| c.to_vec()));
         }
-        HeldResponse { commits }
+        HeldResponse { commits, places }
     }
 }
 

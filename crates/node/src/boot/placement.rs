@@ -33,11 +33,12 @@ pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots
 }
 
 /// Answers placement prepares and hand-overs from the assembled writer role.
-pub(super) fn wire(assembled: &crate::assemble::Assembled, slots: &Slots) {
+pub(super) fn wire(assembled: &crate::assemble::Assembled, slots: &Slots, node_id: &str) {
     slots
         .prepare
         .set(Arc::new(crate::prepare_handler::PrepareHandler::new(
             Arc::clone(&assembled.role),
+            node_id,
         )))
         .ok();
     slots

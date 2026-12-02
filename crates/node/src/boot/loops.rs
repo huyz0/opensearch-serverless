@@ -44,7 +44,8 @@ pub(super) fn start(
     .into_iter()
     .flatten()
     .chain(run_plugin_jobs(
-        assembled,
+        (assembled, &node.node_id),
+        (boot.plugins.job_placement, boot.plugins.job_claimers),
         (shared.1, shared.2),
         pool.as_ref(),
     ))

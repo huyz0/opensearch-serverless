@@ -80,7 +80,8 @@ fn asked(
         },
         "node-1",
     );
-    let got = routes.prepare_remote("node-2", ("logs", "u1"), 3, 4, 9);
+    let open = vec!["node-2".into(), "node-3".into(), "node-4".into()];
+    let got = routes.prepare_remote("node-2", ("logs", "u1"), 3, 4, 9, open);
     let seen = seen.lock().expect("lock").clone();
     (got, seen)
 }
@@ -110,6 +111,27 @@ fn a_prepare_names_the_shard_its_incarnation_this_node_the_term_and_generation()
         (request.from.as_str(), request.term, request.generation),
         ("node-1", 4, 9)
     );
+    // This node's own reader first, then the readers it pushes to, without
+    // the node asked.
+    assert_eq!(request.readers, ["node-1", "node-3", "node-4"]);
+}
+
+#[test]
+fn the_readers_carried_leave_out_the_new_owner_and_stop_at_the_bound() {
+    use oss_node::prepare_handler::readers_to_carry;
+    use oss_transport::actions::placement::MAX_PREPARE_READERS;
+    assert_eq!(readers_to_carry(Vec::new(), "node-2", "node-1"), ["node-1"]);
+    assert_eq!(
+        readers_to_carry(vec!["node-1".into(), "node-2".into()], "node-2", "node-1"),
+        ["node-1"],
+        "neither repeated nor sent to itself"
+    );
+    assert!(readers_to_carry(Vec::new(), "node-1", "node-1").is_empty());
+    let many: Vec<String> = (0..=MAX_PREPARE_READERS).map(|i| format!("r{i}")).collect();
+    let carried = readers_to_carry(many, "node-2", "node-1");
+    assert_eq!(carried.len(), MAX_PREPARE_READERS);
+    assert_eq!(carried[0], "node-1", "the holder's own reader is kept");
+    assert_eq!(carried[1], "r0");
 }
 
 #[test]
@@ -154,7 +176,7 @@ fn a_shard_number_past_the_wires_range_asks_no_one() {
         },
         "node-1",
     );
-    let got = routes.prepare_remote("node-2", ("logs", "u1"), u32::MAX, 1, 1);
+    let got = routes.prepare_remote("node-2", ("logs", "u1"), u32::MAX, 1, 1, Vec::new());
     assert!(matches!(got, PrepareOutcome::Failed(_)), "{got:?}");
     assert!(seen.lock().expect("lock").is_empty());
 }
@@ -163,7 +185,7 @@ fn a_shard_number_past_the_wires_range_asks_no_one() {
 fn a_sender_without_a_transport_asks_no_one() {
     let routes = ClusterRoutes::new(NoIndexes, NoLeases, BulkOnly, "node-1");
     assert!(matches!(
-        routes.prepare_remote("node-2", ("logs", "u1"), 0, 1, 1),
+        routes.prepare_remote("node-2", ("logs", "u1"), 0, 1, 1, Vec::new()),
         PrepareOutcome::Failed(_)
     ));
     assert!(matches!(

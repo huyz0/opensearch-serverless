@@ -2,7 +2,8 @@
 //! in order, within a gap limit, one arrangement inside or around another.
 //!
 //! Ported from `IntervalQueryBuilder.fromXContent` and the `match`,
-//! `any_of` and `all_of` providers of `IntervalsSourceProvider` with its
+//! `any_of` and `all_of` providers (the term-expanding ones are in
+//! [`intervals_terms`](super::intervals_terms)) of `IntervalsSourceProvider` with its
 //! `IntervalFilter` (server/src/main/java/org/opensearch/index/query/) at
 //! OpenSearch 3.10.0. [`intervals_build`](super::intervals_build) holds
 //! their `getSource` and `doToQuery`.
@@ -37,6 +38,8 @@ pub enum Rule {
     AnyOf(Vec<Rule>, Option<Box<Filter>>),
     /// `all_of`.
     AllOf(Box<AllOf>),
+    /// `prefix`, `wildcard`, `regexp` or `fuzzy`.
+    Terms(Box<super::intervals_terms::TermRule>),
 }
 
 /// The `match` rule.
@@ -96,7 +99,7 @@ fn expected(p: &Parser<'_>, want: &str, got: Option<Kind>) -> DslError {
 }
 
 /// `[<rule>] failed to parse field [<name>]`, caused by `cause`.
-fn failed(p: &Parser<'_>, rule: &str, name: &str, cause: DslError) -> DslError {
+pub(super) fn failed(p: &Parser<'_>, rule: &str, name: &str, cause: DslError) -> DslError {
     DslError::xcontent(
         p.location(),
         // ALLOC: error path; one message.
@@ -105,7 +108,7 @@ fn failed(p: &Parser<'_>, rule: &str, name: &str, cause: DslError) -> DslError {
     )
 }
 
-fn type_error(p: &Parser<'_>, rule: &str, name: &str, kind: Option<Kind>) -> DslError {
+pub(super) fn type_error(p: &Parser<'_>, rule: &str, name: &str, kind: Option<Kind>) -> DslError {
     DslError::xcontent(
         p.location(),
         // ALLOC: error path; one message.
@@ -117,7 +120,7 @@ fn type_error(p: &Parser<'_>, rule: &str, name: &str, kind: Option<Kind>) -> Dsl
     )
 }
 
-fn unknown(p: &Parser<'_>, rule: &str, name: &str, declared: &[&str]) -> DslError {
+pub(super) fn unknown(p: &Parser<'_>, rule: &str, name: &str, declared: &[&str]) -> DslError {
     DslError::xcontent(
         p.location(),
         // ALLOC: error path; one message.
@@ -127,7 +130,7 @@ fn unknown(p: &Parser<'_>, rule: &str, name: &str, declared: &[&str]) -> DslErro
 }
 
 /// `ObjectParser.parse` from the rule's name: the next token opens it.
-fn start_object(p: &mut Parser<'_>, rule: &str) -> Result<(), DslError> {
+pub(super) fn start_object(p: &mut Parser<'_>, rule: &str) -> Result<(), DslError> {
     let kind = p.next_token();
     if kind == Some(Kind::StartObject) {
         return Ok(());
@@ -212,10 +215,9 @@ fn provider(p: &mut Parser<'_>) -> Result<Rule, DslError> {
         "match" => match_rule(p),
         "any_of" => any_of(p),
         "all_of" => all_of(p),
-        "prefix" | "wildcard" | "regexp" | "fuzzy" => Err(DslError::unsupported(
-            // ALLOC: error path; one message.
-            &format!("the [{}] interval rule", p.text()),
-        )),
+        name @ ("prefix" | "wildcard" | "regexp" | "fuzzy") => {
+            super::intervals_terms::parse(p, name)
+        }
         other => Err(parsing(
             p,
             // ALLOC: error path; one message.

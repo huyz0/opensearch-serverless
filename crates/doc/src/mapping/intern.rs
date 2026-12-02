@@ -12,14 +12,18 @@
 //! parse option that varies with an index would have to be.
 
 use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use super::{Mapping, MappingError};
 
 /// Lock shards; a hit contends only with texts of the same shard.
 const LOCK_SHARDS: usize = 16;
+
+/// The bytes of a text that pick its lock shard, spread across it.
+const SAMPLES: usize = 16;
+
+/// The 64-bit FNV-1a prime, to mix the sampled bytes.
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// The fewest entries a lock shard holds before it is swept.
 const SWEEP_FLOOR: usize = 64;
@@ -57,10 +61,17 @@ impl<T> TextInterner<T> {
         Self { tables }
     }
 
+    /// The lock shard of `text`, from its length and a few of its bytes:
+    /// the table's own map hashes the whole text, so a hit hashes it once,
+    /// not twice. The choice only spreads contention; any shard is correct.
     fn table(&self, text: &str) -> &Mutex<Table<T>> {
-        let mut hasher = DefaultHasher::new();
-        text.hash(&mut hasher);
-        let at = usize::try_from(hasher.finish()).unwrap_or(0);
+        let bytes = text.as_bytes();
+        let mut mixed = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let step = (bytes.len() / SAMPLES).max(1);
+        for byte in bytes.iter().step_by(step).take(SAMPLES) {
+            mixed = (mixed ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+        }
+        let at = usize::try_from(mixed >> 32).unwrap_or(0);
         // The remainder by a non-zero count is below it.
         let at = at.checked_rem(LOCK_SHARDS).unwrap_or(0);
         self.tables.get(at).unwrap_or(&self.tables[0])

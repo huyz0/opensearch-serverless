@@ -60,7 +60,7 @@ fn wildcard_automaton(pattern: &str) -> Automaton {
 
 /// `RegExp(value, ALL, ASCII_CASE_INSENSITIVE)` determinized as a
 /// `RegexpQuery` does.
-fn regexp_automaton(pattern: &str) -> Result<Automaton, Failure> {
+pub(super) fn regexp_automaton(pattern: &str) -> Result<Automaton, Failure> {
     let refused = |e: String| Failure::plain("illegal_argument_exception", e);
     let regexp = RegExp::with_flags(pattern, RegExp::ALL, RegExp::ASCII_CASE_INSENSITIVE)
         // ALLOC: error path; one message.

@@ -19,6 +19,10 @@ use super::gate::{Gate, Gates};
 use super::packs::{PackConfig, Packs};
 use oss_writer::publish::lazy::{LazyPublish, Policy, PublishAge};
 
+mod checkpoint_age;
+
+pub use checkpoint_age::CheckpointAge;
+
 /// A shard by index uuid and number.
 pub(super) type Key = (String, u32);
 
@@ -50,7 +54,7 @@ pub struct Publishing {
     /// How many times longer a shard's writes may wait, by index uuid.
     stretch: OnceLock<Stretch>,
     /// The checkpoint age when commits are staged, else none.
-    staging: Option<Duration>,
+    staging: Option<CheckpointAge>,
     /// How long after its oldest pack a commit may still be swapped in,
     /// when not the pack module's own deadline.
     swap_deadline: Option<Duration>,
@@ -121,20 +125,27 @@ impl Publishing {
         policy: [u64; 3],
         checkpoint_millis: Option<u64>,
     ) -> Self {
-        let policy = Policy::new(policy[0], policy[1], policy[2]);
-        let made = Self::new(store, base, node_id, policy, Box::new(super::now_millis));
-        match checkpoint_millis {
-            Some(ms) => made.with_staging(Duration::from_millis(ms)),
-            None => made,
-        }
+        let tick = policy[2];
+        let policy = Policy::new(policy[0], policy[1], tick);
+        let mut made = Self::new(store, base, node_id, policy, Box::new(super::now_millis));
+        made.staging =
+            checkpoint_millis.map(|ms| CheckpointAge::new(Duration::from_millis(ms), tick));
+        made
     }
 
     /// Stages routine commits instead of writing each one to the register,
     /// which is written once a `checkpoint` age (or by any full publish).
     #[must_use]
     pub fn with_staging(mut self, checkpoint: Duration) -> Self {
-        self.staging = Some(checkpoint);
+        self.staging = Some(CheckpointAge::new(checkpoint, 0));
         self
+    }
+
+    /// The checkpoint age commits are staged for, which a caller may change
+    /// while the node runs; `None` when commits are not staged.
+    #[must_use]
+    pub fn checkpoint_age(&self) -> Option<CheckpointAge> {
+        self.staging.clone()
     }
 
     /// Publishers swap a commit in only up to `deadline` after its oldest
@@ -325,7 +336,7 @@ impl Publishing {
             }
         };
         let mut publisher = lock(&publisher);
-        publisher.use_staging(self.staging);
+        publisher.use_staging(self.staging.as_ref().map(CheckpointAge::get));
         if let Some(packs) = &self.packs {
             let placement = packs.placement(
                 &self.store,
@@ -337,5 +348,16 @@ impl Publishing {
             publisher.use_packs(Some(placement));
         }
         run(&mut publisher, &self.node_id, (self.clock)())
+    }
+}
+
+impl super::WriterRole {
+    /// The checkpoint age this role stages commits for, when it publishes
+    /// and stages.
+    #[must_use]
+    pub fn checkpoint_age(&self) -> Option<CheckpointAge> {
+        self.publishing
+            .as_ref()
+            .and_then(Publishing::checkpoint_age)
     }
 }

@@ -3,7 +3,6 @@
 //! The lookup is a function, so a test supplies variables without the process environment.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
 
 use oss_janitor::settings::{ORPHAN_SLICE_BUDGET, ORPHAN_SLICE_INTERVAL_MILLIS};
 
@@ -110,8 +109,10 @@ pub struct NodeConfig {
     pub hand_off: bool,
     /// `serverless.placement.hand_back.enabled`.
     pub hand_back: bool,
-    /// `OSS_COMMIT_STAGING` with `OSS_COMMIT_CHECKPOINT_MS`: the checkpoint age when commits are staged, else none.
+    /// `OSS_COMMIT_STAGING`: the starting checkpoint age (60,000 ms) when commits are staged, else none; the cluster register then sets it.
     pub commit_checkpoint_millis: Option<u64>,
+    /// Variables set that a node no longer reads, each saying where its setting moved.
+    pub ignored: Vec<String>,
     /// `OSS_NODE_PACKS` and its two sizes: how small segment blobs are packed, else none.
     pub node_packs: Option<crate::writer::PackConfig>,
     /// `OSS_COMMIT_LOGGED` and `OSS_COMMIT_OPEN_FROM_LOGGED`: what staged commits do besides staging.
@@ -244,19 +245,7 @@ impl NodeConfig {
                 .unwrap_or_else(|| default.to_owned())
         };
         let node_id = required("OSS_NODE_ID")?;
-        let store = match required("OSS_STORE")?.as_str() {
-            "fs" => StoreChoice::Fs {
-                root: PathBuf::from(required("OSS_FS_ROOT")?),
-            },
-            "s3" => StoreChoice::S3 {
-                endpoint: required("OSS_S3_ENDPOINT")?,
-                bucket: required("OSS_S3_BUCKET")?,
-                region: required("OSS_S3_REGION")?,
-                access_key: required("OSS_S3_ACCESS_KEY")?,
-                secret_key: required("OSS_S3_SECRET_KEY")?,
-            },
-            other => return Err(format!("OSS_STORE is [{other}], not fs or s3")),
-        };
+        let store = StoreChoice::read(&required)?;
         let base = or("OSS_BASE", "");
         if !base.is_empty() && !base.ends_with('/') {
             return Err(format!("OSS_BASE [{base}] must be empty or end in /"));
@@ -323,7 +312,7 @@ impl NodeConfig {
         let pinned_indexes = activation::pinned(&or("OSS_PINNED_INDEXES", ""));
         let hand_off = flag("OSS_HAND_OFF", "false")?;
         let hand_back = flag("OSS_HAND_BACK", "false")?;
-        let (commit_checkpoint_millis, commit_logged) = commits::read(&flag, &bounded)?;
+        let (commit_checkpoint_millis, commit_logged) = commits::read(&flag)?;
         let knn = flag("OSS_KNN", "true")?;
         let pool_sizes = budget::read(&bounded)?;
         let extensions_replay_factor = bounded("OSS_EXTENSIONS_REPLAY_FUEL_FACTOR", "16", 1, 1024)?;
@@ -444,6 +433,7 @@ impl NodeConfig {
             hand_off,
             hand_back,
             commit_checkpoint_millis,
+            ignored: commits::moved(&get).into_iter().collect(),
             commit_logged,
             node_packs: packs::read(&flag, &bounded)?,
             ltr,

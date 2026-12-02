@@ -1,0 +1,199 @@
+//! `GET /_cat/shards[/{index}]`: a row a live shard of the indices a name,
+//! a list or a prefix pattern stands for, and the reads of shards' live
+//! commits the cat tables share.
+//!
+//! Follows `RestShardsAction` (server/src/main/java/org/opensearch/rest/action/cat/RestShardsAction.java)
+//! for the columns it can draw ([cat-shards](../../../docs/specs/cat-shards/SPEC.md)).
+//! The rows come from the index records alone: every shard is a started
+//! primary, as there is no replica and a shard nobody writes is still served.
+//! `store` reads each shard's live commit, only when drawn or sorted by, and
+//! past [`MAX_SIZE_READS`] shards the request is refused before any read.
+
+use std::collections::HashMap;
+
+use oss_cluster::routing::IndexRouting;
+use oss_coordinator::cat::{indices, shards};
+use oss_rest::{Request, Response, RestError};
+
+use crate::cat_route::{
+    COMMIT_BUFFER, CatService, DESCRIPTOR_BUFFER, MAX_SIZE_READS, SIZE_READERS,
+};
+use crate::route_util::{flag, refuse, send_table};
+
+/// The most rows a table draws, as the largest `_list` page.
+const MAX_ROWS: usize = indices::MAX_SIZE;
+
+impl CatService {
+    /// `GET /_cat/shards[/{index}]`.
+    pub(crate) fn shards(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let index = req
+            .path_param("index")
+            .map_or_else(|| "*".to_owned(), |i| i.into_owned());
+        let columns = req.param("h");
+        let sort = req.param("s");
+        let format = req.param("format");
+        let verbose = flag(req, "v", false);
+        let bytes = req.param("bytes");
+        req.body().reserve(DESCRIPTOR_BUFFER)?;
+        // ALLOC: one buffer a request, DESCRIPTOR_BUFFER, reserved above.
+        let mut buf = vec![0u8; DESCRIPTOR_BUFFER];
+        let mut table = shards::table();
+        // ALLOC: one entry a row, at most MAX_ROWS.
+        let mut rows: Vec<(String, String, Option<String>, u32)> = Vec::new();
+        self.each_named(&index, &mut buf, &mut |record| {
+            for shard in IndexRouting::live_of(record.number_of_shards, record.unit_layout) {
+                if rows.len() >= MAX_ROWS {
+                    return Err(refuse(
+                        400,
+                        "too_many_shards",
+                        // ALLOC: error path; the refusal's words.
+                        format!(
+                            "these indices have more than {MAX_ROWS} shards: name fewer indices"
+                        ),
+                    ));
+                }
+                shards::row(&mut table, &record.name, shard);
+                rows.push((
+                    // ALLOC: the names a row's commit is read by, as above.
+                    record.name.to_string(),
+                    record.uuid.to_string(),
+                    record.bucket.as_deref().map(str::to_owned),
+                    shard,
+                ));
+            }
+            Ok(())
+        })?;
+        // Shaped with the sort first, so a key that cannot sort is refused
+        // before any commit is read; shaped again once the sizes are in.
+        table
+            .shape(columns.as_deref(), sort.as_deref())
+            .map_err(RestError::illegal_argument)?;
+        let drawn = table.draws(shards::SIZE_COLUMN);
+        let unit = if drawn {
+            indices::byte_unit(bytes.as_deref()).map_err(RestError::illegal_argument)?
+        } else {
+            None
+        };
+        if drawn || shards::sorts_by_size(sort.as_deref()) {
+            self.shard_sizes(req, &mut table, &rows)?;
+        }
+        table
+            .shape(columns.as_deref(), sort.as_deref())
+            .map_err(RestError::illegal_argument)?;
+        table.fill(shards::SIZE_COLUMN, |row| {
+            // Redrawn from its own cell, still in bytes.
+            let bytes = row.get(shards::SIZE_AT)?.parse::<u64>().ok()?;
+            Some(indices::size_cell(bytes, unit))
+        });
+        send_table(resp, &table.answer(format.as_deref(), verbose, None))
+    }
+
+    /// Fills `store` with each row's live commit size, refused past
+    /// [`MAX_SIZE_READS`] rows before any read.
+    fn shard_sizes(
+        &self,
+        req: &mut Request<'_>,
+        table: &mut oss_coordinator::cat::table::Table<5>,
+        rows: &[(String, String, Option<String>, u32)],
+    ) -> Result<(), RestError> {
+        if rows.len() > MAX_SIZE_READS {
+            return Err(refuse(
+                400,
+                "too_many_shards",
+                // ALLOC: error path; the refusal's words.
+                format!(
+                    "store reads each shard's commit, and these indices have {} shards; at most \
+                     {MAX_SIZE_READS} are read a request: name fewer indices, or leave store out",
+                    rows.len()
+                ),
+            ));
+        }
+        // ALLOC: one commit a row, at most MAX_SIZE_READS.
+        let commits: Vec<Commit<'_>> = rows
+            .iter()
+            .map(|(index, uuid, bucket, shard)| Commit {
+                index,
+                uuid,
+                bucket: bucket.as_deref(),
+                shard: *shard,
+            })
+            .collect();
+        let read = self.read_commits(req, &commits)?;
+        // ALLOC: one entry a row, as above.
+        let by_shard: HashMap<(&str, String), Option<u64>> = rows
+            .iter()
+            .zip(read)
+            // ALLOC: the shard number's text, a key a row.
+            .map(|((index, _, _, shard), bytes)| ((index.as_str(), shard.to_string()), bytes))
+            .collect();
+        table.fill(shards::SIZE_COLUMN, |row| {
+            let key = (row.first()?.as_str(), row.get(1)?.clone());
+            // ALLOC: one cell a row, in bytes until drawn.
+            by_shard.get(&key).copied().flatten().map(|b| b.to_string())
+        });
+        Ok(())
+    }
+}
+
+impl CatService {
+    /// The bytes each `commits` entry's live commit records, in order, a GET
+    /// each, `SIZE_READERS` at once; `None` for one that cannot be read. The
+    /// caller bounds the reads; the buffers are reserved here.
+    pub(crate) fn read_commits(
+        &self,
+        req: &mut Request<'_>,
+        commits: &[Commit<'_>],
+    ) -> Result<Vec<Option<u64>>, RestError> {
+        let readers = SIZE_READERS.min(commits.len());
+        if readers > 0 {
+            req.body().reserve(COMMIT_BUFFER.saturating_mul(readers))?;
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        // ALLOC: one slot a read, bounded by the caller.
+        let read: Vec<std::sync::Mutex<Option<u64>>> = commits
+            .iter()
+            .map(|_| std::sync::Mutex::new(None))
+            .collect();
+        std::thread::scope(|scope| {
+            for _ in 0..readers {
+                scope.spawn(|| {
+                    // ALLOC: one buffer a reader, COMMIT_BUFFER, reserved above.
+                    let mut buf = vec![0u8; COMMIT_BUFFER];
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let (Some(c), Some(slot)) = (commits.get(i), read.get(i)) else {
+                            break;
+                        };
+                        let bytes = self
+                            .descriptors
+                            .commit_bytes(c.index, c.uuid, c.bucket, c.shard, &mut buf)
+                            .ok()
+                            .flatten();
+                        *slot.lock().unwrap_or_else(|p| p.into_inner()) = bytes;
+                    }
+                });
+            }
+        });
+        Ok(read
+            .into_iter()
+            .map(|m| m.into_inner().unwrap_or_else(|p| p.into_inner()))
+            .collect())
+    }
+}
+
+/// One shard's live commit to read.
+#[derive(Clone, Copy)]
+pub(crate) struct Commit<'a> {
+    /// The index's name.
+    pub(crate) index: &'a str,
+    /// The index's uuid.
+    pub(crate) uuid: &'a str,
+    /// The bucket a bucketed member's commit is in.
+    pub(crate) bucket: Option<&'a str>,
+    /// The shard, or a live unit's id.
+    pub(crate) shard: u32,
+}

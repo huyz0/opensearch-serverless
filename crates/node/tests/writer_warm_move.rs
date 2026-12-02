@@ -11,7 +11,7 @@ mod hand_back;
 mod pair;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use hand_back::support::*;
 use hand_back::*;
@@ -20,7 +20,7 @@ use oss_cluster::heads::shard_head_key;
 use oss_format::ShardHead;
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::descriptor_routes::DescriptorRoutes;
-use oss_node::writer::{PrepareOutcome, Routes, Takeover, WriterRole};
+use oss_node::writer::{CommitSink, PrepareOutcome, Routes, Takeover, WriterRole};
 use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned};
 use pair::{Answer, pair};
 
@@ -55,12 +55,76 @@ fn a_prepared_shard_moves_warm_with_one_head_swap_and_keeps_every_write() {
     }
 }
 
+/// A commit sink that pushes every shard to node-3 and node-4, and keeps
+/// the readers it is told hold a shard.
+#[derive(Default)]
+struct Readers(Mutex<Vec<(String, u32, String)>>);
+
+impl CommitSink for Readers {
+    fn published(&self, _: &str, _: &str, _: u32, _: &[u8], _: bool) {}
+
+    fn open_readers(&self, _: &str, _: u32) -> Vec<String> {
+        vec!["node-3".into(), "node-4".into()]
+    }
+
+    fn holds(&self, index: &str, shard: u32, reader: &str) {
+        self.0
+            .lock()
+            .expect("lock")
+            .push((index.to_owned(), shard, reader.to_owned()));
+    }
+}
+
+#[test]
+fn a_prepare_names_the_readers_the_holder_pushes_the_shard_to() {
+    let p = pair(Answer::Role);
+    assert!(p.one.role.set_commit_sink(Arc::new(Readers::default())));
+    assert_eq!(p.pass(), 1);
+    assert_eq!(*p.readers.lock().expect("lock"), ["node-3", "node-4"]);
+}
+
+#[test]
+fn a_holder_with_no_commit_sink_names_no_readers() {
+    let p = pair(Answer::Role);
+    assert_eq!(p.pass(), 1);
+    assert!(p.readers.lock().expect("lock").is_empty());
+}
+
+#[test]
+fn note_readers_counts_each_reader_in_the_commit_sink_and_without_one_none() {
+    let p = pair(Answer::Role);
+    let two = Arc::new(Readers::default());
+    assert!(
+        p.two
+            .role
+            .set_commit_sink(Arc::clone(&two) as Arc<dyn CommitSink>)
+    );
+    p.two.role.note_readers(&p.name, 0, ["node-3", "node-1"]);
+    assert_eq!(
+        *two.0.lock().expect("lock"),
+        [
+            (p.name.clone(), 0, "node-3".to_owned()),
+            (p.name.clone(), 0, "node-1".to_owned())
+        ]
+    );
+    // A role with no sink keeps none, and does not fail.
+    p.one.role.note_readers(&p.name, 0, ["node-3"]);
+}
+
 #[test]
 fn a_shard_moved_warm_is_open_on_its_new_owner_before_any_write_reaches_it() {
     let p = pair(Answer::Role);
     let term = p.term();
     assert_eq!(p.pass(), 1);
     assert!(p.two.role.held(&p.uuid(), 0), "opened on the holder's word");
+    {
+        use oss_transport::actions::held::Place;
+        assert_eq!(
+            p.one.role.place_of(&p.uuid(), 0),
+            Place::Moved("node-2".into())
+        );
+        assert_eq!(p.two.role.place_of(&p.uuid(), 0), Place::Held);
+    }
     assert_eq!(p.two.role.transfer_opens(), (1, 0), "from its standby");
     assert_eq!(p.term(), term + 1, "and no swap at the open");
     assert_eq!(p.pool.in_use(Pool::OpenIndexes), 0, "the standby is spent");

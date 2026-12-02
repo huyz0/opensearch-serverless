@@ -285,6 +285,13 @@ fn a_shard_a_live_node_holds_is_not_opened_here_and_its_write_goes_to_that_node(
     let head = r.heads.read("logs", 0).expect("read").expect("head");
     assert_eq!(head.owner_node_id.as_deref(), Some("node-2"), "not taken");
     assert!(!r.role.held("u1", 0));
+    // Asked where the shard is, this node names its holder from memory.
+    let before = r.store.meter().total();
+    assert_eq!(
+        r.role.place_of("u1", 0),
+        oss_transport::actions::held::Place::Moved("node-2".into())
+    );
+    assert_eq!(r.store.meter().total(), before, "no request");
 }
 
 #[test]
@@ -307,6 +314,9 @@ fn a_refresh_of_an_unheld_shard_with_no_holder_opens_it_here() {
     assert_eq!(r.role.refresh(&info("logs", "u1"), 0), Ok(()));
     assert!(r.role.held("u1", 0));
     assert!(r.forwards.refreshed.lock().expect("lock").is_empty());
+    use oss_transport::actions::held::Place;
+    assert_eq!(r.role.place_of("u1", 0), Place::Held);
+    assert_eq!(r.role.place_of("u1", 1), Place::Unknown, "not known");
 }
 
 #[test]

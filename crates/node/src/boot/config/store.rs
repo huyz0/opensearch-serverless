@@ -24,3 +24,27 @@ pub enum StoreChoice {
         secret_key: String,
     },
 }
+
+impl StoreChoice {
+    /// The store `OSS_STORE` names, with the variables it needs.
+    ///
+    /// # Errors
+    ///
+    /// A message naming a store that is neither, or a variable it needs that is missing.
+    pub(super) fn read(required: &impl Fn(&str) -> Result<String, String>) -> Result<Self, String> {
+        Ok(match required("OSS_STORE")?.as_str() {
+            "fs" => Self::Fs {
+                root: PathBuf::from(required("OSS_FS_ROOT")?),
+            },
+            "s3" => Self::S3 {
+                endpoint: required("OSS_S3_ENDPOINT")?,
+                bucket: required("OSS_S3_BUCKET")?,
+                region: required("OSS_S3_REGION")?,
+                access_key: required("OSS_S3_ACCESS_KEY")?,
+                secret_key: required("OSS_S3_SECRET_KEY")?,
+            },
+            // ALLOC: error path; one message.
+            other => return Err(format!("OSS_STORE is [{other}], not fs or s3")),
+        })
+    }
+}

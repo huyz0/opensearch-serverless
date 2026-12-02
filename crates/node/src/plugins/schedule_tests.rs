@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use oss_blob::{BlobStore, Emulator};
 use oss_ext::CallError;
 use oss_ext::host::{HostError, Who};
+use oss_ext::manifest::Discovery;
 use oss_ext::native::NativeInstance;
 use oss_ext::schedule::{ScheduleSink, decode_run};
 use oss_meta::PluginJobStore;
@@ -77,7 +78,14 @@ fn who<'a>(plugin: &'a str, tenant: &'a str) -> Who<'a> {
 fn kind(r: &Rig) -> PluginJobKind {
     let plugin = Arc::clone(&r.registry.plugins()[0]);
     let store = r.sink.store("mon", "monitor").expect("declared");
-    PluginJobKind::new(plugin, "monitor", store, 10, || 0)
+    PluginJobKind::new(
+        plugin,
+        "monitor",
+        store,
+        (10, Discovery::Tenant),
+        "node-000",
+        || 0,
+    )
 }
 
 #[test]
@@ -283,4 +291,194 @@ fn a_plugin_registers_a_job_through_the_host_it_was_given() {
     // The job is in the store the loop reads.
     let jobs = PluginJobStore::new(store, "d/", "p-mon-monitor").expect("store");
     assert_eq!(jobs.get("acme", "from-host").expect("read"), Some(60));
+}
+
+fn kind_on(r: &Rig, node: &str, discovery: Discovery) -> PluginJobKind {
+    let plugin = Arc::clone(&r.registry.plugins()[0]);
+    let store = r.sink.store("mon", "monitor").expect("declared");
+    PluginJobKind::new(plugin, "monitor", store, (10, discovery), node, || 0)
+}
+
+/// `shard` discovery: a node lists the tenants of the registry shards it is
+/// one of the two claimers of, and the nodes together list them all.
+#[test]
+fn shard_discovery_reads_only_the_shards_a_node_owns_and_every_shard_is_owned() {
+    let r = rig();
+    // Tenants enough to land in many registry shards; no manifest limit
+    // applies below two jobs a tenant.
+    let tenants: Vec<String> = (0..60).map(|i| format!("tenant-{i}")).collect();
+    for t in &tenants {
+        r.sink.put(&who("mon", t), "monitor", "m", 10).expect("put");
+    }
+    let nodes: Vec<String> = (0..16).map(|i| format!("node-{i:03}")).collect();
+    let live: Vec<&str> = nodes.iter().map(String::as_str).collect();
+    let listed = |node: &str, discovery: Discovery| -> Vec<String> {
+        let k = kind_on(&r, node, discovery);
+        k.collect(25_000, &live);
+        let mut due: Vec<String> = k
+            .collect(31_000, &live)
+            .iter()
+            .map(|d| k.tenant(d))
+            .collect();
+        due.sort();
+        due
+    };
+    let all = listed("node-000", Discovery::Tenant);
+    assert_eq!(all.len(), 60);
+    let mine = listed("node-000", Discovery::Shard);
+    assert!(mine.len() < all.len(), "{} of {}", mine.len(), all.len());
+    let mut union: Vec<String> = nodes
+        .iter()
+        .flat_map(|n| listed(n, Discovery::Shard))
+        .collect();
+    union.sort();
+    union.dedup();
+    assert_eq!(union, all, "no tenant is left unread");
+    // With no live list a shard-placement node reads everything, as the loop
+    // does before it knows the fleet.
+    let k = kind_on(&r, "node-000", Discovery::Shard);
+    k.collect(25_000, &[]);
+    assert_eq!(k.collect(31_000, &[]).len(), 60);
+}
+
+/// The cluster's placement overrides a kind's declared discovery, and fewer
+/// claimers list fewer shards without leaving one unread.
+#[test]
+fn the_cluster_policy_overrides_discovery_and_one_claimer_lists_each_shard_once() {
+    let r = rig();
+    for i in 0..60 {
+        r.sink
+            .put(&who("mon", &format!("tenant-{i}")), "monitor", "m", 10)
+            .expect("put");
+    }
+    let nodes: Vec<String> = (0..16).map(|i| format!("node-{i:03}")).collect();
+    let live: Vec<&str> = nodes.iter().map(String::as_str).collect();
+    let listed = |node: &str, discovery: Discovery, policy: (Option<bool>, usize)| -> usize {
+        let k = kind_on(&r, node, discovery).with_policy(policy.0, policy.1);
+        k.collect(25_000, &live);
+        k.collect(31_000, &live).len()
+    };
+    // `tenant` placement reads everything though the kind declared shards.
+    assert_eq!(listed("node-000", Discovery::Shard, (Some(false), 2)), 60);
+    // `shard` placement narrows a kind that declared tenants.
+    assert_eq!(
+        listed("node-000", Discovery::Tenant, (Some(true), 2)),
+        listed("node-000", Discovery::Shard, (None, 2)),
+        "the override lists what a declared shard kind lists"
+    );
+    assert!(listed("node-000", Discovery::Tenant, (Some(true), 2)) < 60);
+    // `manifest` keeps what the kind declared.
+    assert_eq!(listed("node-000", Discovery::Tenant, (None, 2)), 60);
+    assert!(listed("node-000", Discovery::Shard, (None, 2)) < 60);
+    // One claimer: every tenant is listed exactly once across the fleet; two
+    // claimers list each twice.
+    let total = |claimers: usize| -> usize {
+        nodes
+            .iter()
+            .map(|n| listed(n, Discovery::Shard, (None, claimers)))
+            .sum()
+    };
+    assert_eq!(total(1), 60);
+    assert_eq!(total(2), 120);
+    // Out-of-range counts are clamped, never zero.
+    assert_eq!(total(0), 60);
+}
+
+/// A fleet of sixteen nodes in `shard` placement over one store: one slot of
+/// sixty jobs runs each job exactly once, with two claimers or one, and with
+/// one node gone from the fleet's view the second claimer still runs its jobs.
+#[test]
+fn a_fleet_in_shard_placement_runs_every_job_once_per_slot() {
+    let r = rig();
+    for i in 0..60 {
+        r.sink
+            .put(&who("mon", &format!("tenant-{i}")), "monitor", "m", 10)
+            .expect("put");
+    }
+    let nodes: Vec<String> = (0..16).map(|i| format!("node-{i:03}")).collect();
+    let run_slot = |claimers: usize, gone: Option<&str>, (first, second): (i64, i64)| -> usize {
+        let live: Vec<&str> = nodes
+            .iter()
+            .map(String::as_str)
+            .filter(|n| Some(*n) != gone)
+            .collect();
+        let kinds: Vec<PluginJobKind> = live
+            .iter()
+            .map(|n| kind_on(&r, n, Discovery::Shard).with_policy(None, claimers))
+            .collect();
+        for k in &kinds {
+            k.collect(first, &live);
+        }
+        let before = calls(&r).len();
+        for k in &kinds {
+            for due in k.collect(second, &live) {
+                k.execute(&due, second);
+            }
+        }
+        calls(&r).len() - before
+    };
+    assert_eq!(run_slot(2, None, (25_000, 31_000)), 60);
+    assert_eq!(run_slot(1, None, (35_000, 41_000)), 60);
+    // A node absent from the fleet's view: the live list hands its shards to
+    // the other nodes, so the slot still runs.
+    assert_eq!(run_slot(2, Some("node-003"), (45_000, 51_000)), 60);
+}
+
+/// With one claimer, a node that takes a shard over after its claimer left the
+/// fleet's view has never seen those jobs: its first listing only remembers
+/// their slot, so that slot is skipped and the next one runs. With two
+/// claimers the second already holds the marks and no slot is skipped.
+#[test]
+fn a_takeover_skips_one_slot_with_one_claimer_and_none_with_two() {
+    let r = rig();
+    for i in 0..60 {
+        r.sink
+            .put(&who("mon", &format!("tenant-{i}")), "monitor", "m", 10)
+            .expect("put");
+    }
+    let nodes: Vec<String> = (0..16).map(|i| format!("node-{i:03}")).collect();
+    let all: Vec<&str> = nodes.iter().map(String::as_str).collect();
+    let rest: Vec<&str> = all.iter().copied().filter(|n| *n != "node-003").collect();
+    for (claimers, skipped) in [(1usize, true), (2, false)] {
+        // The fleet lists a slot with every node present, then node-003 leaves
+        // the view: the nodes that were not already listing its shards start.
+        let kinds: Vec<(&str, PluginJobKind)> = rest
+            .iter()
+            .map(|n| {
+                (
+                    *n,
+                    kind_on(&r, n, Discovery::Shard).with_policy(None, claimers),
+                )
+            })
+            .collect();
+        let base = i64::try_from(claimers).expect("small") * 100_000;
+        for (n, k) in &kinds {
+            // Each node saw the full fleet's view before node-003 left.
+            let view: &[&str] = if all.contains(n) { &all } else { &rest };
+            k.collect(base + 25_000, view);
+        }
+        let ran = |at: i64, k: &PluginJobKind| -> usize {
+            let due = k.collect(at, &rest);
+            for d in &due {
+                k.execute(d, at);
+            }
+            due.len()
+        };
+        let before = calls(&r).len();
+        for (_, k) in &kinds {
+            ran(base + 31_000, k);
+        }
+        let lost = 60 - calls(&r).len().saturating_sub(before).min(60);
+        assert_eq!(
+            lost > 0,
+            skipped,
+            "{claimers} claimers: {lost} jobs skipped"
+        );
+        // The slot after runs everything.
+        let before = calls(&r).len();
+        for (_, k) in &kinds {
+            ran(base + 41_000, k);
+        }
+        assert_eq!(calls(&r).len() - before, 60, "{claimers} claimers");
+    }
 }

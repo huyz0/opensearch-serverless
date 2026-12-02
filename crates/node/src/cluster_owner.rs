@@ -297,6 +297,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         shard: u32,
         term: i64,
         generation: i64,
+        readers: Vec<String>,
     ) -> PrepareOutcome {
         let Ok(number) = i32::try_from(shard) else {
             return PrepareOutcome::Failed("a shard number past the wire's range".to_owned());
@@ -313,6 +314,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
             from: self.self_id.clone(),
             term,
             generation,
+            readers: crate::prepare_handler::readers_to_carry(readers, node, &self.self_id),
         };
         match self.send.prepare(node, &request) {
             Ok(PrepareResponse {

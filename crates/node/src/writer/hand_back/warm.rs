@@ -66,9 +66,12 @@ impl WriterRole {
         };
         let term = lock(slot).term();
         let generation = i64::try_from(generation).unwrap_or(i64::MAX);
+        // The readers this node pushes the shard to go with it, so `to`
+        // pushes its commits to them too.
+        let readers = self.open_readers(name, key.1);
         match self
             .routes
-            .prepare_remote(to, (name, &key.0), key.1, term, generation)
+            .prepare_remote(to, (name, &key.0), key.1, term, generation, readers)
         {
             PrepareOutcome::Ready(ephemeral_id) => Warm::Ready(ephemeral_id),
             PrepareOutcome::Unsupported => Warm::Cold,
@@ -93,5 +96,20 @@ impl WriterRole {
             self.routes
                 .handed_remote(to, (name, &key.0), key.1, &head, generation);
         }
+    }
+
+    /// The node this node handed shard `shard` of index `uuid` to within
+    /// the last `HANDED_KEEP_MILLIS`, from memory: no head is read.
+    pub(in crate::writer) fn handed_lately(&self, uuid: &str, shard: u32) -> Option<String> {
+        let handed = lock(&self.hand_back.handed);
+        if handed.is_empty() {
+            return None;
+        }
+        let now = super::now_millis();
+        // ALLOC: one key a lookup, only once something was handed back.
+        handed
+            .get(&(uuid.to_owned(), shard))
+            .filter(|(_, until)| *until > now)
+            .map(|(to, _)| to.clone())
     }
 }

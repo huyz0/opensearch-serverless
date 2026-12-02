@@ -266,6 +266,21 @@ impl WriterRole {
     /// The member a write to the unheld `shard` of `index` goes to instead
     /// of opening it here: only with hand-off on, a cap set, this node
     /// nearly full and a writer with room to take it. None otherwise.
+    /// The node this node lately steered shard `shard` of index `uuid` to,
+    /// from memory: none past the steer's window or for a steer that failed.
+    pub(super) fn steered_to(&self, uuid: &str, shard: u32) -> Option<String> {
+        let steers = lock(&self.counters.steers);
+        if steers.is_empty() {
+            return None;
+        }
+        let now = now_millis();
+        // ALLOC: one key a lookup, only once something was steered.
+        steers
+            .get(&(uuid.to_owned(), shard))
+            .filter(|(node, until)| *until > now && !node.is_empty())
+            .map(|(node, _)| node.clone())
+    }
+
     pub(super) fn steer(&self, index: &IndexInfo, shard: u32) -> Option<String> {
         if !self.counters.hand_off.load(Ordering::Relaxed) {
             return None;

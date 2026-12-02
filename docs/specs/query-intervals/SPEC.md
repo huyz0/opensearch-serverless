@@ -8,7 +8,7 @@ Query DSL breadth against the Java shell, which runs core's whole DSL; invariant
 
 `oss-reader` reads and builds an `intervals` query (`crates/reader/src/dsl/queries/intervals.rs`), ported from `IntervalQueryBuilder` and `IntervalsSourceProvider` (its `match`, `any_of` and `all_of` rules and `IntervalFilter`) at OpenSearch 3.10.0, over the engine's `IntervalQuery` and `IntervalBuilder` (lucene-rust). A `match` rule analyses its text with the field's search analyzer (a pinned one through the pin, else the standard analyzer) and combines the terms in its mode (`ordered`, `unordered`, `unordered_no_overlap`) within `max_gaps`; `any_of` is a disjunction of its rules, `all_of` combines them as `IntervalBuilder.combineSources` does; a filter (`containing`, `contained_by`, `not_containing`, `not_contained_by`, `overlapping`, `not_overlapping`, `before`, `after`) applies another rule's intervals to a rule's. `use_field` analyses with that field and reads its positions in its place.
 
-The `prefix`, `wildcard`, `regexp` and `fuzzy` rules, a `script` filter and an `analyzer` other than `standard` are refused as not supported.
+A `script` filter and an `analyzer` other than `standard` are refused as not supported. The `prefix`, `wildcard`, `regexp` and `fuzzy` rules were refused here too; they are served since [query-intervals-terms](../query-intervals-terms/SPEC.md).
 
 ## Acceptance criteria
 

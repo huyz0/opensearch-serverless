@@ -38,6 +38,7 @@ src/search_shard.rs	new		one shard's query and the selected hits of its result, 
 src/coordinate.rs	new		one search over an index's shards run by this node's readers through the coordinator's merge
 src/bulk_route.rs	new		the _bulk route over the node's writer role: streamed slices charged to the bulk budget
 src/open_prefetch.rs	new		whether a cold open prefetches (index, cluster, node, default) and the open_indexes bytes it holds meanwhile
+src/writer/publishing/checkpoint_age.rs	new		the checkpoint age shared by the publish pass and the cluster settings thread; the shell reads CommitStaging's age from the cluster settings it is given
 src/writer/publishing.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/BackgroundReconciler.java	the publish pass: lazyPublishDue then SegmentPublisher.publish, the manifest remembered as the newest commit; the timer, per-index refresh_interval age and log ordinal are not ported yet
 src/writer/publish_timer.rs	new		one thread running the publish pass on an interval; the Java reconciler is a scheduled executor task
 src/doc_route.rs	new		the _doc, _create and delete routes over the writer role, each one item through the bulk path; the Java has the REST actions in OpenSearch core
@@ -60,6 +61,9 @@ src/time_value.rs	port	server/src/main/java/org/opensearch/common/unit/TimeValue
 src/search_frozen.rs	new		the search of a point in time over a view's frozen shard, split from search.rs; the Java opens the context its PIT id names in the engine
 src/admin_assemble.rs	new		registers the settings and index table routes every node serves, over the registers under the base
 src/cat_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ListIndicesHandler.java@429b4cbc	_cat/indices and _list/indices over the descriptors: the walk, the named resolution and the pattern cap; no system-index test, as no plugin owns an index here
+src/cat_shards.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestShardsAction.java@3.10.0	_cat/shards over the descriptors: a started primary a live shard, store read from each live commit only when drawn; and the shared commit reads of the cat tables
+src/cluster_state_index.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexMetadata.java@3.10.0	_cluster/state index sections: an index's metadata (API context), its blocks and its routing entries, from the descriptor
+src/cluster_state_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterStateAction.java@3.10.0	_cluster/state from the leases and the index descriptors: no manager, every live shard a started primary on no node, no shard read
 src/cluster_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterSettingsHandler.java@429b4cbc	the register read and write; the plugin check and the node-local apply are not here
 src/health_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterHealthHandler.java@429b4cbc	the route, the wait loop and the answer; the judging is oss-coordinator; the source reads the membership and heads
 src/route_util.rs	new		a refusal as the edge error, a flag, a table sent: shared by the cluster, health and cat routes
@@ -249,7 +253,7 @@ src/restore_settings.rs	new		applying index_settings and ignore_index_settings t
 src/stock_export_route.rs	new		taking into a stock OpenSearch repository through a create-only target store; no Java counterpart in the shell
 src/restore_background.rs	new		the switch, the cap, the owned reservation and the drain of restores that run on their own thread (ADR 0063); the shell runs a restore on its generic thread pool
 src/snapshot_restore_background.rs	new		a restore that answers once its marked descriptors exist and copies on a thread of its own; the shell restores through its cluster-state task queue
-src/boot/config/commit_tests.rs	new		tests of OSS_COMMIT_STAGING and OSS_COMMIT_CHECKPOINT_MS
+src/boot/config/commit_tests.rs	new		tests of OSS_COMMIT_STAGING, and that OSS_COMMIT_CHECKPOINT_MS is ignored
 src/boot/config/lease_timing.rs	new		the lease renewal and refresh intervals, split out of the boot config to keep it under the size limit
 src/boot/config/meta_timing.rs	new		the cluster settings poll and the digest probe intervals, split out of the boot config to keep it under the size limit
 src/assemble_publishing.rs	new		the publishing a node's configuration asks for, split out of assemble.rs to keep it under the size limit
@@ -309,7 +313,7 @@ src/stored_script_source/tests.rs	new		the cache's cost and freshness over a met
 src/extension_refusals.rs	new		the node-local count of refused opens of pinned indices, served by the metrics route; the Java shell has none
 src/warm_rate.rs	new		the most bytes a second a peer serves to joining nodes, across all of them: a reservation of the time each page batch takes
 src/warm_rate/tests.rs	new		tests of the serve rate on injected instants
-src/painless_setting.rs	new		the switch that compiles Painless in Rust; Java compiles it in the script service and has no such setting
+src/painless_setting.rs	new		the switch that compiles Painless in Rust, and the script limits the cluster register may lower; Java compiles it in the script service and has no such setting
 src/reader_ramp_setting.rs	new		the slow start settings; the shell reads them from ReaderPlacementSettings
 src/boot/config/reader_ramp.rs	new		the slow start variables, split out of the boot config to keep it under the size limit
 src/boot/support/ramp_feed.rs	new		what a joining reader's slow start reads at each lease renewal
@@ -661,6 +665,10 @@ src/split_route.rs	new		POST /_serverless/split/{index}/{unit} asks the node to 
 src/writer/split/trigger.rs	new		splits a unit of an adaptive index whose published bytes pass the size its index or the cluster names, while splits are on, one at a time a node, from the manifest a publish just wrote; the Java shell has the mover but no trigger
 src/held_announce.rs	new		the shell learns which readers have a shard open only from push answers, lost when the writer changes; a reader here names its open shards to the new writer
 src/held_announce/tests.rs	new		the held-shards announcer's unit tests
+src/held_announce/link.rs	new		the transport link the held-shards announcer sends through
+src/held_announce/moved.rs	new		a shard a writer's answer says another node holds: the reader tells that holder until it knows nothing of the shard or leaves
+src/held_announce/tests/moved.rs	new		the announcer's tests for shards held off their placement
+src/held_announce/tests/writers.rs	new		the announcer's tests for reminders and who counts as a writer
 src/held_handler.rs	new		the writer side of the held-shards exchange: keeps the reader for each named shard and answers its newest commit from memory
 src/held_handler/tests.rs	new		the held-shards handler's unit tests
 src/push_open.rs	new		the writer's open readers, changed under one lock and bounded by a lookup; the shell keeps them in CommitPush's map
@@ -670,3 +678,6 @@ src/boot/loops/plugin_jobs.rs	new		the threads that list the jobs plugins regist
 src/plugins/schedule.rs	new		the schedule.put, schedule.get and schedule.delete host operations over the job store (job framework, slice 5b)
 src/plugins/schedule_kind.rs	new		a plugin kind's due jobs as a kind on the shared job loop, calling job_run (job framework, slice 5b)
 src/plugins/schedule_tests.rs	new		a plugin registers jobs and the node calls job_run once per slot
+src/job_loop/placement.rs	new		which live nodes read a registry shard in shard placement (job framework, slice 6)
+src/job_loop/placement_tests.rs	new		the shard placement and its spread at 16, 64 and 128 nodes
+src/jobs_setting.rs	new		serverless.jobs.placement and serverless.jobs.claimers (job framework, slice 7)

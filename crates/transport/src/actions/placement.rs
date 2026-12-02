@@ -12,12 +12,17 @@ use crate::actions::tail::ShardRef;
 use crate::error::WireError;
 use crate::stream::{Input, Output, TaskId};
 
+/// The most reader ids a prepare carries.
+pub const MAX_PREPARE_READERS: usize = 4096;
+
 /// `internal:serverless/placement/prepare`.
 pub const PREPARE_ACTION: &str = "internal:serverless/placement/prepare";
 
 /// A holder's ask of the new owner to prepare a shard it is about to hand
 /// over: the shard (with its incarnation), the asking node, the term it
-/// holds the head at, and the commit generation to restore.
+/// holds the head at, the commit generation to restore, and the readers the
+/// holder counts as having the shard open, so the new owner pushes its
+/// commits to them too.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PrepareRequest {
     /// The parent task.
@@ -30,6 +35,11 @@ pub struct PrepareRequest {
     pub term: i64,
     /// The generation of the commit register to restore; not negative.
     pub generation: i64,
+    /// The node ids whose readers have the shard open, at most
+    /// [`MAX_PREPARE_READERS`]. Written only when there are some, so a
+    /// prepare with none is the same bytes as before the field existed, and
+    /// a node that does not know it reads the rest and ignores it.
+    pub readers: Vec<String>,
 }
 
 impl PrepareRequest {
@@ -37,21 +47,36 @@ impl PrepareRequest {
     ///
     /// # Errors
     ///
-    /// [`WireError::TooLarge`] past the writer's limit.
+    /// [`WireError::TooLarge`] past the writer's limit, and more than
+    /// [`MAX_PREPARE_READERS`] readers.
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
         self.parent.write(out)?;
         self.shard.write(out)?;
         out.string(&self.from)?;
         out.vlong(self.term)?;
-        out.vlong(self.generation)
+        out.vlong(self.generation)?;
+        if self.readers.is_empty() {
+            return Ok(());
+        }
+        if self.readers.len() > MAX_PREPARE_READERS {
+            return Err(WireError::malformed(
+                "a placement prepare request",
+                "at most 4096 readers",
+            ));
+        }
+        out.count(self.readers.len())?;
+        for reader in &self.readers {
+            out.string(reader)?;
+        }
+        Ok(())
     }
 
     /// Reads the request.
     ///
     /// # Errors
     ///
-    /// As the reads it makes, and a term that is not positive or a negative
-    /// generation.
+    /// As the reads it makes, a term that is not positive, a negative
+    /// generation, and more than [`MAX_PREPARE_READERS`] readers.
     pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
         const WHAT: &str = "a placement prepare request";
         let parent = TaskId::read(input)?;
@@ -65,12 +90,26 @@ impl PrepareRequest {
         if generation < 0 {
             return Err(WireError::malformed(WHAT, "a generation is not negative"));
         }
+        // ALLOC: none until reserved below, at most MAX_PREPARE_READERS ids.
+        let mut readers = Vec::new();
+        if input.remaining() > 0 {
+            let count = input.count(1, WHAT)?;
+            if count > MAX_PREPARE_READERS {
+                return Err(WireError::malformed(WHAT, "at most 4096 readers"));
+            }
+            // ALLOC: one id a reader, at most MAX_PREPARE_READERS.
+            readers.reserve_exact(count);
+            for _ in 0..count {
+                readers.push(input.string(WHAT)?);
+            }
+        }
         Ok(Self {
             parent,
             shard,
             from,
             term,
             generation,
+            readers,
         })
     }
 }

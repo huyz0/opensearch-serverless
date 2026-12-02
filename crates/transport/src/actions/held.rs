@@ -81,11 +81,29 @@ impl HeldRequest {
 
 /// The writer's answer: for each shard of the request, in order, the commit
 /// it last published when it holds the shard, the request asks for commits
-/// and the answer has room.
+/// and the answer has room; and where each shard is: held there, held by a
+/// node it names (the reader tells that node instead), or not known.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HeldResponse {
     /// One entry a shard of the request.
     pub commits: Vec<Option<Vec<u8>>>,
+    /// One entry a shard of the request, or none at all from a writer that
+    /// does not say. Written only when there are entries, so an answer
+    /// without them is the bytes it was before the field existed, and a
+    /// reader that does not know it reads the rest and ignores it.
+    pub places: Vec<Place>,
+}
+
+/// Where a writer says a shard named to it is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Place {
+    /// It does not hold the shard and knows no node that does.
+    #[default]
+    Unknown,
+    /// It holds the shard.
+    Held,
+    /// It does not hold the shard; the node named does in its place.
+    Moved(String),
 }
 
 impl HeldResponse {
@@ -93,7 +111,8 @@ impl HeldResponse {
     ///
     /// # Errors
     ///
-    /// [`WireError::TooLarge`] past the writer's limit.
+    /// [`WireError::TooLarge`] past the writer's limit, and holders that do
+    /// not line up with the commits.
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
         out.count(self.commits.len())?;
         for commit in &self.commits {
@@ -103,6 +122,25 @@ impl HeldResponse {
                     out.bytes_reference(commit)?;
                 }
                 None => out.bool(false)?,
+            }
+        }
+        if self.places.is_empty() {
+            return Ok(());
+        }
+        if self.places.len() != self.commits.len() {
+            return Err(WireError::malformed(
+                "a held-shards answer",
+                "one place entry a shard",
+            ));
+        }
+        for place in &self.places {
+            match place {
+                Place::Unknown => out.byte(0)?,
+                Place::Held => out.byte(1)?,
+                Place::Moved(node) => {
+                    out.byte(2)?;
+                    out.string(node)?;
+                }
             }
         }
         Ok(())
@@ -129,6 +167,20 @@ impl HeldResponse {
                 None
             });
         }
-        Ok(Self { commits })
+        // ALLOC: none from a writer that does not say, else one entry a
+        // shard, at most MAX_HELD_SHARDS.
+        let mut places = Vec::new();
+        if input.remaining() > 0 {
+            places.reserve_exact(count);
+            for _ in 0..count {
+                places.push(match input.byte(WHAT)? {
+                    0 => Place::Unknown,
+                    1 => Place::Held,
+                    2 => Place::Moved(input.string(WHAT)?),
+                    _ => return Err(WireError::malformed(WHAT, "a place is 0, 1 or 2")),
+                });
+            }
+        }
+        Ok(Self { commits, places })
     }
 }

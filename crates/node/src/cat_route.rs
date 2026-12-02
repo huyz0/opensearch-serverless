@@ -1,5 +1,6 @@
 //! `GET /_cat/indices` and `GET /_list/indices`: the indices a name, a list
-//! or a prefix pattern stands for, a table of them.
+//! or a prefix pattern stands for, a table of them; `GET /_cat/shards` is
+//! registered here and drawn in `cat_shards`.
 //!
 //! Ported from `serverless/shell/src/main/java/org/opensearch/serverless/rest/ListIndicesHandler.java`.
 //! The table, the paging plan and the token are `oss_coordinator::cat`'s;
@@ -17,23 +18,24 @@ use oss_format::IndexRecord;
 use oss_meta::{DescriptorStore, MetaError, Target};
 use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 
+use crate::cat_shards::Commit;
 use crate::route_util::{flag, refuse, refused, send_table};
 
 /// The most names the patterns of one request may match.
 const PATTERN_CAP: usize = 1_000;
 
 /// The buffer a descriptor is read through: the most an index record is.
-const DESCRIPTOR_BUFFER: usize = 1 << 20;
+pub(crate) const DESCRIPTOR_BUFFER: usize = 1 << 20;
 
 /// The most shard commits one table reads for its size columns.
-const MAX_SIZE_READS: usize = 100;
+pub(crate) const MAX_SIZE_READS: usize = 100;
 
 /// The commits read at once for the size columns.
-const SIZE_READERS: usize = 4;
+pub(crate) const SIZE_READERS: usize = 4;
 
 /// The buffer a shard's commit register is read through: a manifest of
 /// some ten thousand files; a larger one leaves its row `null`.
-const COMMIT_BUFFER: usize = 1 << 20;
+pub(crate) const COMMIT_BUFFER: usize = 1 << 20;
 
 /// What the size columns read of one index row.
 struct Sized {
@@ -67,9 +69,24 @@ const CAT_PARAMS: &[&str] = &[
     "next_token",
 ];
 
+/// What a `_cat/shards` request takes: the table's options, and the hints
+/// stock takes that change nothing here.
+const SHARDS_PARAMS: &[&str] = &[
+    "format",
+    "v",
+    "h",
+    "s",
+    "bytes",
+    "time",
+    "help",
+    "local",
+    "master_timeout",
+    "cluster_manager_timeout",
+];
+
 /// Serves the index tables over the descriptors.
 pub struct CatService {
-    descriptors: DescriptorStore,
+    pub(crate) descriptors: DescriptorStore,
 }
 
 fn unavailable(e: &MetaError) -> RestError {
@@ -216,6 +233,37 @@ impl CatService {
         buf: &mut [u8],
         sized: &mut Vec<Sized>,
     ) -> Result<Table<9>, RestError> {
+        let mut table = indices::table();
+        self.each_named(expression, buf, &mut |record| {
+            row(&mut table, sized, record);
+            Ok(())
+        })?;
+        Ok(table)
+    }
+
+    /// Calls `each` with every index `expression` (names, a list, prefix
+    /// patterns) stands for, once each, in the order asked: a pattern's
+    /// matches in name order, an alias's members in its order. Refused past
+    /// the pattern cap, and for a name asked for that does not exist. The
+    /// first error `each` returns ends the reads and is returned.
+    pub(crate) fn each_named(
+        &self,
+        expression: &str,
+        buf: &mut [u8],
+        each: &mut dyn FnMut(&IndexRecord<'_>) -> Result<(), RestError>,
+    ) -> Result<(), RestError> {
+        self.each_found(expression, buf, false, each)
+    }
+
+    /// [`Self::each_named`], a name asked for that does not exist skipped
+    /// when `missing_ok`.
+    pub(crate) fn each_found(
+        &self,
+        expression: &str,
+        buf: &mut [u8],
+        missing_ok: bool,
+        each: &mut dyn FnMut(&IndexRecord<'_>) -> Result<(), RestError>,
+    ) -> Result<(), RestError> {
         // ALLOC: one entry a name or match, bounded by the expression and the cap a request.
         let mut order: Vec<(String, bool)> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
@@ -253,14 +301,13 @@ impl CatService {
                 order.push((name.to_owned(), false));
             }
         }
-        let mut table = indices::table();
         for (name, from_pattern) in order {
             let found = self
                 .descriptors
                 .resolve(&name, buf)
                 .map_err(|e| unavailable(&e))?;
             match found.target {
-                Target::Index(record) => row(&mut table, sized, &record),
+                Target::Index(record) => each(&record)?,
                 Target::Alias(alias) => {
                     // ALLOC: the members' names, bounded by the alias record.
                     let members: Vec<String> =
@@ -274,18 +321,19 @@ impl CatService {
                             .get(&member, buf)
                             .map_err(|e| unavailable(&e))?
                         {
-                            row(&mut table, sized, &record);
+                            each(&record)?;
                         }
                     }
                 }
-                // A pattern filters what exists; a name asked for does not.
-                Target::Absent if from_pattern => {}
+                // A pattern filters what exists; a name asked for does not,
+                // unless the caller skips it.
+                Target::Absent if from_pattern || missing_ok => {}
                 Target::Absent => {
                     return Err(crate::get_route::index_not_found(&name));
                 }
             }
         }
-        Ok(table)
+        Ok(())
     }
 }
 
@@ -351,58 +399,40 @@ impl CatService {
                 ),
             ));
         }
-        let readers = SIZE_READERS.min(reads);
-        if readers > 0 {
-            req.body().reserve(COMMIT_BUFFER.saturating_mul(readers))?;
-        }
         // ALLOC: one (row, shard) a read, at most MAX_SIZE_READS.
-        let work: Vec<(usize, u32)> = sized
+        let work: Vec<(usize, Commit<'_>)> = sized
             .iter()
             .enumerate()
-            .flat_map(|(at, s)| s.shards.iter().flatten().map(move |shard| (at, *shard)))
+            .flat_map(|(at, s)| {
+                s.shards.iter().flatten().map(move |shard| {
+                    (
+                        at,
+                        Commit {
+                            index: &s.name,
+                            uuid: &s.uuid,
+                            bucket: s.bucket.as_deref(),
+                            shard: *shard,
+                        },
+                    )
+                })
+            })
             .collect();
-        let next = std::sync::atomic::AtomicUsize::new(0);
+        // ALLOC: one commit a read, as above.
+        let commits: Vec<Commit<'_>> = work.iter().map(|(_, c)| *c).collect();
+        let bytes = self.read_commits(req, &commits)?;
         // ALLOC: one sum a row, at most the rows.
-        let totals: Vec<std::sync::Mutex<Option<u64>>> = sized
-            .iter()
-            .map(|s| std::sync::Mutex::new(s.shards.as_ref().map(|_| 0)))
-            .collect();
-        std::thread::scope(|scope| {
-            for _ in 0..readers {
-                scope.spawn(|| {
-                    // ALLOC: one buffer a reader, COMMIT_BUFFER, reserved above.
-                    let mut buf = vec![0u8; COMMIT_BUFFER];
-                    loop {
-                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&(at, shard)) = work.get(i) else {
-                            break;
-                        };
-                        let Some(s) = sized.get(at) else {
-                            break;
-                        };
-                        let bytes = self
-                            .descriptors
-                            .commit_bytes(&s.name, &s.uuid, s.bucket.as_deref(), shard, &mut buf)
-                            .ok()
-                            .flatten();
-                        if let Some(total) = totals.get(at) {
-                            let mut total = total.lock().unwrap_or_else(|p| p.into_inner());
-                            *total = total.zip(bytes).map(|(t, b)| t.saturating_add(b));
-                        }
-                    }
-                });
+        let mut totals: Vec<Option<u64>> =
+            sized.iter().map(|s| s.shards.as_ref().map(|_| 0)).collect();
+        for ((at, _), read) in work.iter().zip(bytes) {
+            if let Some(total) = totals.get_mut(*at) {
+                *total = total.zip(read).map(|(t, b)| t.saturating_add(b));
             }
-        });
+        }
         // ALLOC: one entry a row, at most the rows.
         let by_name: std::collections::HashMap<&str, Option<u64>> = sized
             .iter()
             .zip(totals)
-            .map(|(s, t)| {
-                (
-                    s.name.as_str(),
-                    t.into_inner().unwrap_or_else(|p| p.into_inner()),
-                )
-            })
+            .map(|(s, t)| (s.name.as_str(), t))
             .collect();
         for column in indices::SIZE_COLUMNS {
             // The index name is the row's third cell.
@@ -438,6 +468,15 @@ pub fn routes(router: Router, service: Arc<CatService>) -> Result<Router, RouteE
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 service.handle(req, resp, listing)
             },
+        )?;
+    }
+    for path in ["/_cat/shards", "/_cat/shards/{index}"] {
+        let service = Arc::clone(&service);
+        router = router.route(
+            Method::Get,
+            path,
+            SHARDS_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.shards(req, resp),
         )?;
     }
     Ok(router)

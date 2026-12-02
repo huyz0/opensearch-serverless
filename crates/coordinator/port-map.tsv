@@ -31,6 +31,7 @@ src/cat/table.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/r
 src/cat/count.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestCountAction.java	the _cat/count row
 src/cat/health.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterHealthHandler.java@429b4cbc	the _cat/health row
 src/cat/indices.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ListIndicesHandler.java@429b4cbc	the index row, paging decisions and refusals; the walk and reads are the node assembly's
+src/cat/shards.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestShardsAction.java@3.10.0	the shard row, its column names and aliases; index, shard, prirep, state and store only (no replica, no doc count)
 src/cat/token.rs	new		url-safe base64 without padding for the next_token
 src/cluster/settings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterSettingsHandler.java@429b4cbc	the cluster settings decisions that need no node: body shapes, transient and list refusals, the checks of the named settings in the handler's order, and the read and update bodies; the route, register read and write, plugin check and apply are separate pieces
 src/search_nested.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalTopHits.java@3.10.0	a bucket's top_hits merged across the shards that hold the bucket, and its page written from the shards that ranked it

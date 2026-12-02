@@ -31,6 +31,7 @@ pub mod inner_hits;
 pub mod intervals;
 pub mod intervals_build;
 mod intervals_clauses;
+pub mod intervals_terms;
 pub mod knn;
 mod leaf_common;
 pub mod more_like_this;
@@ -46,6 +47,7 @@ pub mod simple_string_build;
 mod simple_string_leaf;
 pub mod single_field;
 pub mod sltr;
+pub mod span_multi;
 pub mod spans;
 pub mod spans_build;
 pub mod term_level;
@@ -101,6 +103,7 @@ pub const NAMES: &[&str] = &[
     "span_field_masking",
     "field_masking_span",
     "span_gap",
+    "span_multi",
 ];
 
 /// `Fuzziness`: an edit distance, or `AUTO` with its two length bounds.

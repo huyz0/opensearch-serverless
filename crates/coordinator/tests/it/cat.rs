@@ -435,3 +435,22 @@ fn the_count_row_is_the_time_then_the_count_in_stock_columns() {
     assert_eq!(json.body, r#"[{"count":"7"}]"#);
     assert!(count::answer(1, 0, (None, false), (None, Some("nope"))).is_err());
 }
+
+#[test]
+fn the_shard_table_sorts_by_size_under_either_name_and_draws_a_started_primary() {
+    use oss_coordinator::cat::shards;
+    assert!(shards::sorts_by_size(Some("store")));
+    assert!(shards::sorts_by_size(Some("index,sto:desc")));
+    assert!(shards::sorts_by_size(Some("store:asc")));
+    assert!(!shards::sorts_by_size(Some("index,shard")));
+    assert!(!shards::sorts_by_size(None));
+    let mut t = shards::table();
+    shards::row(&mut t, "logs", 3);
+    t.shape(None, None).expect("shaped");
+    assert_eq!(
+        t.text(true, None),
+        "index shard prirep state\nlogs  3     p      STARTED\n"
+    );
+    t.shape(Some("i,sh,p,st,sto"), None).expect("aliases");
+    assert_eq!(t.text(false, None), "logs 3 p STARTED null\n");
+}

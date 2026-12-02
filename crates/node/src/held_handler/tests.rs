@@ -14,6 +14,18 @@ impl NewestCommits for Commits {
     fn newest(&self, index_uuid: &str, shard: u32) -> Option<Arc<[u8]>> {
         self.0.get(&(index_uuid.to_owned(), shard)).cloned()
     }
+
+    /// A shard with a commit is held; shard 5 is held by writer-9; the rest
+    /// are not known.
+    fn place(&self, index_uuid: &str, shard: u32) -> Place {
+        if self.0.contains_key(&(index_uuid.to_owned(), shard)) {
+            Place::Held
+        } else if shard == 5 {
+            Place::Moved("writer-9".into())
+        } else {
+            Place::Unknown
+        }
+    }
 }
 
 /// Records each (index, shard, reader) kept.
@@ -30,6 +42,10 @@ impl HoldsReaders for Kept {
 
     fn reminds(&self, index: &str, shard: u32, reader: &str) {
         self.holds(index, shard, &format!("{reader} (reminded)"));
+    }
+
+    fn open(&self, _: &str, _: u32) -> Vec<String> {
+        unreachable!("the handler reads no readers")
     }
 }
 
@@ -116,8 +132,29 @@ fn a_reminder_keeps_its_reader_and_carries_no_commit() {
         commits: false,
     });
     assert_eq!(answer.commits, [None]);
+    assert_eq!(answer.places, [Place::Held]);
     assert_eq!(
         *kept.0.lock().expect("lock"),
         [("logs".to_owned(), 0, "reader-2 (reminded)".to_owned())]
+    );
+}
+
+#[test]
+fn the_answer_says_where_each_shard_is() {
+    let kept = Arc::new(Kept::default());
+    let handler = handler(&[(0, b"c0")], &kept);
+    let answer = handler.answer(&HeldRequest {
+        from: "reader-2".into(),
+        shards: vec![shard(0), shard(5), shard(1), shard(-1)],
+        commits: true,
+    });
+    assert_eq!(
+        answer.places,
+        [
+            Place::Held,
+            Place::Moved("writer-9".into()),
+            Place::Unknown,
+            Place::Unknown
+        ]
     );
 }
