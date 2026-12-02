@@ -63,6 +63,43 @@ impl std::fmt::Debug for Response<'_> {
     }
 }
 
+/// `name: value\r\n`, written piece by piece: no formatting machinery.
+fn header_line(out: &mut impl Write, name: &str, value: &str) -> io::Result<()> {
+    out.write_all(name.as_bytes())?;
+    out.write_all(b": ")?;
+    out.write_all(value.as_bytes())?;
+    out.write_all(b"\r\n")
+}
+
+/// `n` in decimal, written at the end of `buf`; the digits are the result.
+fn decimal(mut n: u64, buf: &mut [u8; 20]) -> &[u8] {
+    let mut at = buf.len();
+    loop {
+        at = at.saturating_sub(1);
+        buf[at] = b'0'.wrapping_add(u8::try_from(n % 10).unwrap_or(0));
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    &buf[at..]
+}
+
+/// `n` in lower-case hexadecimal, written at the end of `buf`.
+fn hex(mut n: usize, buf: &mut [u8; 16]) -> &[u8] {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut at = buf.len();
+    loop {
+        at = at.saturating_sub(1);
+        buf[at] = DIGITS[n & 0xf];
+        n >>= 4;
+        if n == 0 {
+            break;
+        }
+    }
+    &buf[at..]
+}
+
 impl<'a> Response<'a> {
     pub(crate) fn new(
         out: &'a mut dyn Write,
@@ -131,13 +168,17 @@ impl<'a> Response<'a> {
         }
         let max_echo = self.buf.len().checked_div(4).unwrap_or_default();
         let mut head = Cursor::new(&mut self.buf[..]);
-        write!(head, "HTTP/1.1 {status} {}\r\n", reason_phrase(status))?;
+        head.write_all(b"HTTP/1.1 ")?;
+        head.write_all(decimal(u64::from(status), &mut [0; 20]))?;
+        head.write_all(b" ")?;
+        head.write_all(reason_phrase(status).as_bytes())?;
+        head.write_all(b"\r\n")?;
         let echoed = self.echo.iter().filter_map(|(n, v)| v.map(|v| (n, v)));
         for (name, value) in echoed.filter(|(_, v)| v.len() <= max_echo) {
-            write!(head, "{name}: {value}\r\n")?;
+            header_line(&mut head, name, value)?;
         }
         for (name, value) in headers {
-            write!(head, "{name}: {value}\r\n")?;
+            header_line(&mut head, name, value)?;
         }
         if let Some(cost) = &self.cost {
             write!(
@@ -147,15 +188,19 @@ impl<'a> Response<'a> {
             )?;
         }
         if let Some(ct) = content_type {
-            write!(head, "content-type: {ct}\r\n")?;
+            header_line(&mut head, "content-type", ct)?;
         }
         match length {
-            Length::Known(n) => write!(head, "content-length: {n}\r\n")?,
+            Length::Known(n) => {
+                head.write_all(b"content-length: ")?;
+                head.write_all(decimal(n, &mut [0; 20]))?;
+                head.write_all(b"\r\n")?;
+            }
             Length::Chunked if unframed => {}
             Length::Chunked => head.write_all(b"transfer-encoding: chunked\r\n")?,
         }
         if let Some(c) = self.connection {
-            write!(head, "connection: {c}\r\n")?;
+            header_line(&mut head, "connection", c)?;
         }
         head.write_all(b"\r\n")?;
         self.len = head.pos;
@@ -233,7 +278,8 @@ impl<'a> Response<'a> {
             return self.flush_raw();
         }
         self.out.write_all(&self.buf[..self.head_len])?;
-        write!(self.out, "{payload:x}\r\n")?;
+        self.out.write_all(hex(payload, &mut [0; 16]))?;
+        self.out.write_all(b"\r\n")?;
         self.out.write_all(&self.buf[self.head_len..self.len])?;
         self.len = 0;
         self.head_len = 0;
