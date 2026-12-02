@@ -402,6 +402,7 @@ impl HeadOpener {
             }
         }
         role.set_publish_age(&index.uuid, shard, age);
+        role.forget_prepared(&index.uuid, shard);
         if woke {
             role.woke(&index.uuid, shard);
         }

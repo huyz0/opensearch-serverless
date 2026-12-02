@@ -78,6 +78,10 @@ fn a_commit_of_another_term_or_older_than_the_standby_is_not_planned() {
         plan(&s, (&register, 5), 2, &AT, "").is_none(),
         "another term"
     );
+    assert!(
+        plan(&s, (&register, 3), 2, &AT, "").is_some(),
+        "the standby's own generation, whatever term the prepare named"
+    );
     assert!(plan(&s, (b"not a manifest", 5), 1, &AT, "").is_none());
 }
 

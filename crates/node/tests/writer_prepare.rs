@@ -20,7 +20,7 @@ use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::forward::{BulkForwarder, ForwardError};
 use oss_node::prepare_handler::PrepareHandler;
 use oss_node::push_link::Leases;
-use oss_node::writer::{PREPARED_KEPT, PREPARED_NAME_BYTES, WriterRole};
+use oss_node::writer::{PREPARED_MARKERS, PREPARED_NAME_BYTES, WriterRole};
 use oss_transport::actions::placement::{PREPARE_ACTION, PrepareRequest};
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::auth::{AuthConfig, Authenticator, Guarded, SecretSource, Secrets, identity};
@@ -99,7 +99,7 @@ fn a_prepare_of_a_shard_held_here_is_refused() {
 #[test]
 fn prepares_past_the_cap_are_refused_and_a_repeat_is_not() {
     let (_c, _one, two) = two();
-    for i in 0..PREPARED_KEPT {
+    for i in 0..PREPARED_MARKERS {
         two.role
             .prepare(("a", &format!("u{i}")), 0, 1, 1)
             .expect("room");
@@ -118,7 +118,7 @@ fn prepares_past_the_cap_are_refused_and_a_repeat_is_not() {
 fn a_full_set_of_expired_prepares_makes_room() {
     let (_c, _one, two) = two();
     two.role.set_prepared_millis(0);
-    for i in 0..PREPARED_KEPT {
+    for i in 0..PREPARED_MARKERS {
         two.role
             .prepare(("a", &format!("u{i}")), 0, 1, 1)
             .expect("room");

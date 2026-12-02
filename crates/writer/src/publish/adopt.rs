@@ -35,6 +35,32 @@ impl ShardPublisher {
         Ok(())
     }
 
+    /// As [`Self::adopt_commit`], for a shard handed to this writer: every
+    /// publish until one swap lands builds on `generation` and nothing
+    /// else, and one that cannot (a swap lost, or the commit dropped) is
+    /// [`PublishError::AdoptionLost`], as is every publish after it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::adopt_commit`].
+    pub fn adopt_handed(
+        &mut self,
+        manifest: &[u8],
+        generation: u64,
+        packed_at: BootInstant,
+    ) -> Result<(), PublishError> {
+        self.adopt_commit(manifest, generation, packed_at)?;
+        self.strict = true;
+        Ok(())
+    }
+
+    /// Whether a commit adopted by [`Self::adopt_handed`] was lost before a
+    /// swap landed over it: this publisher then publishes nothing more.
+    #[must_use]
+    pub fn adoption_lost(&self) -> bool {
+        self.strict && self.last.is_none()
+    }
+
     /// Forgets a commit adopted from a predecessor's log that no publish
     /// used: the next publish builds on the register.
     pub fn drop_adopted(&mut self) {

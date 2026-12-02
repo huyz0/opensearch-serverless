@@ -49,10 +49,10 @@ impl HeadOpener {
     }
 
     /// The head of a shard prepared here, when it names this process (node
-    /// and ephemeral id) for this incarnation with no writers: one read, and
-    /// only for a shard prepared here, so an open of any other shard reads
-    /// nothing more. The standby comes with it when the head is at the
-    /// prepared term plus one; a head at another term drops it.
+    /// and ephemeral id) for this incarnation with no writers, at the
+    /// prepared term plus one: one read, and only for a shard prepared here,
+    /// so an open of any other shard reads nothing more. The standby comes
+    /// with it when one is kept; a head at another term is taken as before.
     pub(super) fn transferred(
         &self,
         role: &WriterRole,
@@ -64,13 +64,13 @@ impl HeadOpener {
         let ours = head.owner_node_id.as_deref() == Some(self.node_id.as_str())
             && head.owner_ephemeral_id.as_deref() == Some(self.ephemeral_id.as_str())
             && head.index_uuid.as_deref() == Some(index.uuid.as_str())
-            && head.writers.is_empty();
+            && head.writers.is_empty()
+            && head.term == prepared_term.saturating_add(1);
         if !ours {
             // Not handed here (yet): the prepare stays for a later open.
             return None;
         }
-        let standby = role.take_prepared(&index.uuid, shard);
-        let standby = standby.filter(|_| head.term == prepared_term.saturating_add(1));
+        let standby = role.take_standby(&index.uuid, shard);
         Some(Transferred {
             head,
             prepared_term,
@@ -123,6 +123,8 @@ impl HeadOpener {
             match (&plan, &transferred.standby) {
                 (Some((reuse, fetch)), Some(standby)) => {
                     for name in reuse {
+                        // ALLOC: one file's bytes at a time, of a commit the
+                        // standby's reservation already bounds.
                         dir.copy_from(&standby.dir, name, name)
                             .map_err(|e| e.to_string())?;
                     }
@@ -139,9 +141,9 @@ impl HeadOpener {
 }
 
 /// The files of the commit `register` to copy from `standby` (same name and
-/// blob extent) and to fetch, when the commit was written at
-/// `prepared_term`, is at or past the standby's generation, and the
-/// fetched files come to at most [`WARM_FETCH_MAX_BYTES`].
+/// blob extent) and to fetch, when the commit is the standby's own
+/// generation, or past it and written at `prepared_term`, and the fetched
+/// files come to at most [`WARM_FETCH_MAX_BYTES`].
 fn plan(
     standby: &Standby,
     (bytes, generation): (&[u8], u64),
@@ -150,7 +152,9 @@ fn plan(
     base: &str,
 ) -> Option<(Vec<String>, Vec<FileAt>)> {
     let manifest = CommitManifest::parse(bytes).ok()?;
-    if generation < standby.generation || i64::try_from(manifest.term).ok()? != prepared_term {
+    let builds_on = generation == standby.generation
+        || generation > standby.generation && i64::try_from(manifest.term).ok()? == prepared_term;
+    if !builds_on {
         return None;
     }
     // ALLOC: one name or file a file of the commit, at most manifest::MAX_FILES.

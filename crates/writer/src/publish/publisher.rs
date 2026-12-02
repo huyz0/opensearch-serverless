@@ -12,7 +12,7 @@ use oss_format::{ManifestEntry, ShardRef, encode_manifest_with_digest};
 use super::PublishError;
 use super::commit_register::{CommitRegister, OwnRegister};
 use super::names::segment_name;
-use super::packed::{PackPlacement, Packable};
+use super::packed::{PackPlacement, Packable, expired};
 use super::register::{Known, Last, fence};
 use super::staging::{Staged, due};
 use crate::boot_clock::BootInstant;
@@ -57,6 +57,10 @@ pub struct ShardPublisher {
     /// [`Self::set_digest`]; taken by that publish, so a publish nobody gave
     /// one to writes none.
     pub(super) digest: Option<oss_format::PruningDigest>,
+    /// A commit adopted for a hand-over: until one swap lands, no publish
+    /// reads the register to build on, so a register that moved is never
+    /// overwritten.
+    pub(super) strict: bool,
 }
 
 impl std::fmt::Debug for ShardPublisher {
@@ -95,6 +99,7 @@ impl ShardPublisher {
             staged: None,
             sequence: -1,
             adopted: None,
+            strict: false,
             digest: None,
         })
     }
@@ -205,6 +210,9 @@ impl ShardPublisher {
         now_millis: u64,
         routine: bool,
     ) -> Result<Published, PublishError> {
+        if self.adoption_lost() {
+            return Err(PublishError::AdoptionLost);
+        }
         // A staged commit whose packs may be judged unreferenced is dropped:
         // its files are uploaded again.
         if self
@@ -326,6 +334,7 @@ impl ShardPublisher {
             match self.register.swap(generation, &manifest)? {
                 SwapOutcome::Applied(now) => {
                     self.staged = None;
+                    self.strict = false;
                     self.last = Some(Last {
                         generation: now,
                         term,
@@ -345,7 +354,7 @@ impl ShardPublisher {
                 SwapOutcome::Conflict(_) => {
                     self.last = None;
                     self.staged = None;
-                    if adopted.is_some() {
+                    if adopted.is_some() || self.strict {
                         return Err(PublishError::AdoptionLost);
                     }
                     if remembered && round == 0 {
@@ -476,24 +485,5 @@ impl ShardPublisher {
         }
         self.put_packed(packable, packed_at, uploaded, &mut entries)?;
         Ok(entries)
-    }
-}
-
-/// Whether a pack put `elapsed` ago is past the swap deadline: at exactly
-/// the deadline it is not.
-pub(super) fn expired(elapsed: Duration, deadline: Duration) -> bool {
-    elapsed > deadline
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_pack_is_expired_only_past_the_deadline() {
-        let deadline = Duration::from_secs(5);
-        assert!(!expired(Duration::from_secs(4), deadline));
-        assert!(!expired(deadline, deadline));
-        assert!(expired(deadline + Duration::from_nanos(1), deadline));
     }
 }

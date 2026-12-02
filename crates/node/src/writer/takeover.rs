@@ -174,7 +174,7 @@ impl WriterRole {
             if let Some((manifest, generation)) = adopt {
                 let adopted = p.with_publisher(&key, &index.name, |publisher, _, _| {
                     publisher
-                        .adopt_commit(manifest, generation, BootInstant::now())
+                        .adopt_handed(manifest, generation, BootInstant::now())
                         .map_err(|e| e.to_string())
                 });
                 if let Err(e) = adopted {

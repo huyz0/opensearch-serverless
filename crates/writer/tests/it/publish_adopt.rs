@@ -231,3 +231,97 @@ fn a_dropped_adoption_builds_on_the_register_as_it_is() {
     let (_, bytes) = register(&store);
     assert_eq!(CommitManifest::parse(&bytes).expect("parses").term, 4);
 }
+
+/// node-1 at term 3 with `a` published; node-2 adopts that commit for a
+/// hand-over, and node-1 then publishes `c` over it, against the move's
+/// order. Returns node-2's publisher and node-1's register.
+fn handed_then_moved(
+    store: &Arc<Emulator>,
+    dir: &ByteBuffersDirectory,
+    s: &mut Shard<'_>,
+) -> (ShardPublisher, (u64, Vec<u8>)) {
+    let mut one = publisher(store, false);
+    let a = commit(s, "a");
+    one.publish(dir, &a, 3, "node-1", 1, 1).expect("a");
+    let (generation, bytes) = register(store);
+    let mut two = publisher(store, false);
+    two.adopt_handed(&bytes, generation, BootInstant::now())
+        .expect("adopts");
+    let c = commit(s, "c");
+    one.publish(dir, &c, 3, "node-1", 2, 2).expect("c");
+    (two, register(store))
+}
+
+#[test]
+fn a_handed_over_commit_lost_once_is_lost_for_every_later_publish() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let (mut two, moved) = handed_then_moved(&store, &dir, &mut s);
+    let files = commit(&mut s, "d");
+    for round in 0..3 {
+        let lost = two.publish(&dir, &files, 4, "node-2", -1, 3 + round);
+        assert!(
+            matches!(lost, Err(PublishError::AdoptionLost)),
+            "{round}: {lost:?}"
+        );
+        assert!(two.adoption_lost());
+        assert_eq!(register(&store), moved, "never overwritten");
+    }
+    assert!(matches!(
+        two.flush_staged(),
+        Err(PublishError::AdoptionLost)
+    ));
+}
+
+#[test]
+fn a_routine_publish_after_a_hand_over_never_stages_and_is_lost_when_the_register_moved() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let mut one = publisher(&store, false);
+    let a = commit(&mut s, "a");
+    one.publish(&dir, &a, 3, "node-1", 1, 1).expect("a");
+    let (generation, bytes) = register(&store);
+    let mut two = publisher(&store, true);
+    two.adopt_handed(&bytes, generation, BootInstant::now())
+        .expect("adopts");
+    // The adopted commit names the holder's term and node: nothing stages
+    // over it, so the first publish is the register write that checks it.
+    let c = commit(&mut s, "c");
+    one.publish(&dir, &c, 3, "node-1", 2, 2).expect("c");
+    let moved = register(&store);
+    let files = commit(&mut s, "d");
+    let lost = two.publish_routine(&dir, &files, 4, "node-2", -1, 3);
+    assert!(matches!(lost, Err(PublishError::AdoptionLost)), "{lost:?}");
+    assert!(matches!(
+        two.flush_staged(),
+        Err(PublishError::AdoptionLost)
+    ));
+    let again = two.publish_routine(&dir, &files, 4, "node-2", -1, 4);
+    assert!(
+        matches!(again, Err(PublishError::AdoptionLost)),
+        "{again:?}"
+    );
+    assert_eq!(register(&store), moved, "never overwritten");
+}
+
+#[test]
+fn a_handed_over_commit_swapped_in_once_lets_later_publishes_run_as_usual() {
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let mut one = publisher(&store, false);
+    let a = commit(&mut s, "a");
+    one.publish(&dir, &a, 3, "node-1", 1, 1).expect("a");
+    let (generation, bytes) = register(&store);
+    let mut two = publisher(&store, false);
+    two.adopt_handed(&bytes, generation, BootInstant::now())
+        .expect("adopts");
+    let b = commit(&mut s, "b");
+    two.publish(&dir, &b, 4, "node-2", -1, 2)
+        .expect("swaps over it");
+    assert!(!two.adoption_lost());
+    let c = commit(&mut s, "c");
+    two.publish(&dir, &c, 4, "node-2", -1, 3).expect("as usual");
+}

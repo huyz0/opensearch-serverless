@@ -19,6 +19,7 @@ use oss_cluster::heads::{ShardHeadStore, shard_head_key};
 use oss_cluster::{LeaseClock, LeaseConfig, LivenessOracle, Membership, SystemClock};
 use oss_format::{CommitManifest, ShardHead, ShardRef};
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
+use oss_node::writer::Takeover;
 use oss_writer::bulk::{IndexInfo, ItemResult};
 
 const AT: ShardRef<'static> = ShardRef {
@@ -104,12 +105,14 @@ fn spent(c: &Cluster, before: &[u64], op: S3Op) -> u64 {
 }
 
 /// node-1 holding index `a` with doc `1` published; node-2 holding nothing,
-/// its standbys charged to `pool` when given one.
+/// able to take a shard over, its standbys charged to `pool` when given one.
 fn rig(pool: Option<&MemoryBudget>) -> (Cluster, Node, Node, IndexInfo) {
     let (c, one) = writing(&["a".to_owned()], false);
     let info = one.role.index_info("a").expect("index a");
     one.role.refresh(&info, 0).expect("publishes");
-    let two = node(&c, "node-2", 1, false, None);
+    let store: Arc<dyn BlobStore> = c.store.clone();
+    let takeover = Takeover::from_leases(store, "", "node-2", 1, 1 << 20);
+    let two = node(&c, "node-2", 1, false, Some(takeover));
     if let Some(pool) = pool {
         two.role.set_standby_budget(pool);
     }
@@ -153,6 +156,10 @@ fn a_handed_over_shard_opens_from_its_standby_with_no_swap_and_fetches_only_the_
     assert_eq!(head(&c), (handed, head_generation), "no swap");
     assert_eq!(spent(&c, &before, S3Op::Put), 0);
     assert_eq!(spent(&c, &before, S3Op::List), 0);
+    let reads = spent(&c, &before, S3Op::Get) + spent(&c, &before, S3Op::GetRange);
+    // The descriptor, the head and the register, and the delta's one blob:
+    // no more than a cold open of the same commit (measured at 5 below).
+    assert!(reads <= 5, "{reads}");
     assert_eq!(pool.in_use(Pool::OpenIndexes), 0, "the standby is spent");
     assert!(found(&two, &info, "1") && found(&two, &info, "2"));
 
@@ -206,7 +213,7 @@ fn a_handed_over_shard_with_no_standby_opens_from_the_whole_commit_with_no_swap(
 }
 
 #[test]
-fn a_head_at_another_term_than_the_prepared_one_drops_the_standby_and_opens_cold() {
+fn a_head_at_another_term_than_the_prepared_one_plus_one_is_taken_by_a_swap() {
     let pool = budget();
     let (c, _one, two, info) = rig(Some(&pool));
     let term = head(&c).0.term;
@@ -215,9 +222,104 @@ fn a_head_at_another_term_than_the_prepared_one_drops_the_standby_and_opens_cold
         .expect("prepared");
     let handed = hand(&c, term);
     two.role.hold(&info, 0).expect("opens");
+    assert_eq!(two.role.transfer_opens(), (0, 0), "not adopted");
+    assert!(head(&c).0.term > handed.term, "taken by a swap");
+    assert_eq!(pool.in_use(Pool::OpenIndexes), 0, "the prepare is spent");
+    assert_eq!(two.role.prepared("ua", 0), None);
+    assert!(found(&two, &info, "1"));
+}
+
+#[test]
+fn a_handed_over_shard_whose_adoption_is_lost_is_let_go_and_reopened_by_a_swap() {
+    let (c, one, two, info) = rig(None);
+    let term = head(&c).0.term;
+    two.role.prepare(("a", "ua"), 0, term, 1).expect("prepared");
+    hand(&c, term);
+    two.role.hold(&info, 0).expect("opens");
+    assert!(matches!(
+        write_in(&one.role, "a", "late"),
+        ItemResult::Written { .. }
+    ));
+    one.role
+        .refresh(&info, 0)
+        .expect("the holder's late publish");
+    assert!(matches!(
+        write_in(&two.role, "a", "3"),
+        ItemResult::Written { .. }
+    ));
+    assert!(two.role.refresh(&info, 0).is_err(), "the adoption is lost");
+    assert!(!two.role.held("ua", 0), "let go");
+    let moved = register(&c);
+    // The swap names this node among the writers, so the take fences its
+    // own log epoch: the write in that window answers a retriable 503, and
+    // the next opens a new epoch.
+    let first = write_in(&two.role, "a", "4");
+    if !matches!(first, ItemResult::Written { .. }) {
+        assert!(format!("{first:?}").contains("fenced"), "{first:?}");
+        let again = write_in(&two.role, "a", "4");
+        assert!(matches!(again, ItemResult::Written { .. }), "{again:?}");
+    }
+    two.role
+        .refresh(&info, 0)
+        .expect("publishes after the swap");
+    assert!(register(&c).1 > moved.1);
+    // The holder's late commit is kept, not overwritten. A write the new
+    // owner acknowledged while both wrote is not promised: the two took the
+    // same sequence numbers, which only a holder publishing after its
+    // hand-over makes possible.
+    for id in ["1", "late", "4"] {
+        assert!(found(&two, &info, id), "{id}");
+    }
+}
+
+#[test]
+fn an_open_of_a_handed_over_shard_that_fails_is_retried_with_no_swap() {
+    let pool = budget();
+    let (c, one, two, info) = rig(Some(&pool));
+    let (term, generation) = (head(&c).0.term, register(&c).1);
+    two.role
+        .prepare(("a", "ua"), 0, term, i64::try_from(generation).expect("g"))
+        .expect("prepared");
+    assert!(matches!(
+        write_in(&one.role, "a", "2"),
+        ItemResult::Written { .. }
+    ));
+    one.role.refresh(&info, 0).expect("the delta publish");
+    let handed = hand(&c, term);
+    let (_, head_generation) = head(&c);
+    c.store.fail_next(S3Op::GetRange, 64);
+    assert!(two.role.hold(&info, 0).is_err(), "the delta fetch fails");
+    assert!(!two.role.held("ua", 0));
+    c.store.fail_next(S3Op::GetRange, 0);
+    let before = counts(&c);
+    two.role.hold(&info, 0).expect("opens");
+    let reads = spent(&c, &before, S3Op::Get) + spent(&c, &before, S3Op::GetRange);
+    assert_eq!(
+        reads, 5,
+        "the descriptor, head and register, and both blobs"
+    );
+    assert_eq!(two.role.transfer_opens(), (1, 1), "warm, then cold");
+    assert_eq!(head(&c), (handed, head_generation), "no swap");
+    assert!(found(&two, &info, "1") && found(&two, &info, "2"));
+}
+
+#[test]
+fn a_handed_over_shard_whose_standby_expired_opens_from_the_whole_commit_with_no_swap() {
+    let pool = budget();
+    let (c, _one, two, info) = rig(Some(&pool));
+    two.role.set_standby_millis(0);
+    let (term, generation) = (head(&c).0.term, register(&c).1);
+    two.role
+        .prepare(("a", "ua"), 0, term, i64::try_from(generation).expect("g"))
+        .expect("prepared");
+    two.role.drop_expired_prepares();
+    assert_eq!(pool.in_use(Pool::OpenIndexes), 0, "the standby is gone");
+    assert!(two.role.prepared("ua", 0).is_some(), "the prepare is not");
+    let handed = hand(&c, term);
+    let generation = head(&c).1;
+    two.role.hold(&info, 0).expect("opens");
     assert_eq!(two.role.transfer_opens(), (0, 1));
-    assert_eq!(head(&c).0, handed);
-    assert_eq!(pool.in_use(Pool::OpenIndexes), 0, "dropped");
+    assert_eq!(head(&c), (handed, generation), "no swap");
     assert!(found(&two, &info, "1"));
 }
 

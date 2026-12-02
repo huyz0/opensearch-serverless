@@ -101,7 +101,7 @@ pub use lease::{LoadReport, MembershipLeaseWrite};
 pub use opener::{HeadOpener, OpenRefused, ShardOpener, WARM_FETCH_MAX_BYTES};
 pub use orphan_timer::{BucketMemberSweep, LiveLeases, OrphanParts, OrphanTimer};
 pub use packs::{PackConfig, SETTINGS as PACK_SETTINGS};
-pub use prepare::{PREPARED_KEPT, PREPARED_NAME_BYTES, Standby};
+pub use prepare::{PREPARED_KEPT, PREPARED_MARKERS, PREPARED_NAME_BYTES, Standby};
 pub use proactive::{
     Config as ProactiveConfig, ProactiveTakeover, Report as ProactiveReport,
     SETTINGS as PROACTIVE_SETTINGS,

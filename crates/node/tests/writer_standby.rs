@@ -11,6 +11,7 @@ use hand_back::support::*;
 use hand_back::*;
 use oss_blob::{BlobStore, S3Op};
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
+use oss_node::writer::PREPARED_KEPT;
 
 fn budget(open_indexes: usize) -> MemoryBudget {
     MemoryBudget::new(
@@ -100,4 +101,29 @@ fn a_second_prepare_replaces_the_standby_and_its_reservation() {
     let (_, bytes) = two.role.standby_of("ua", 0).expect("a standby");
     two.role.prepare(("a", "ua"), 0, 1, 1).expect("again");
     assert_eq!(pool.in_use(Pool::OpenIndexes), bytes, "charged once");
+}
+
+#[test]
+fn a_prepare_past_the_standby_cap_keeps_no_standby_but_is_remembered() {
+    let pool = budget(256 << 20);
+    let names: Vec<String> = (0..=PREPARED_KEPT).map(|i| format!("i{i}")).collect();
+    let (c, one) = writing(&names, false);
+    for name in &names {
+        let info = one.role.index_info(name).expect("an index");
+        one.role.refresh(&info, 0).expect("publishes");
+    }
+    let two = node(&c, "node-2", 1, false, None);
+    two.role.set_standby_budget(&pool);
+    for name in &names {
+        let uuid = format!("u{name}");
+        two.role.prepare((name, &uuid), 0, 1, 1).expect("prepared");
+    }
+    let held = names
+        .iter()
+        .filter(|n| two.role.standby_of(&format!("u{n}"), 0).is_some())
+        .count();
+    assert_eq!(held, PREPARED_KEPT);
+    let last = format!("u{}", names.last().expect("a name"));
+    assert_eq!(two.role.standby_of(&last, 0), None);
+    assert_eq!(two.role.prepared(&last, 0), Some((1, 1)));
 }

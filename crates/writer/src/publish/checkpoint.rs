@@ -6,7 +6,8 @@ use std::time::Duration;
 use oss_blob::SwapOutcome;
 
 use super::PublishError;
-use super::publisher::{Published, ShardPublisher, expired};
+use super::packed::expired;
+use super::publisher::{Published, ShardPublisher};
 use super::register::Last;
 use super::staging::due;
 
@@ -57,6 +58,9 @@ impl ShardPublisher {
     /// again), [`PublishError::Stale`] when a newer term holds the register,
     /// and the store's failures.
     pub fn flush_staged(&mut self) -> Result<Option<Published>, PublishError> {
+        if self.adoption_lost() {
+            return Err(PublishError::AdoptionLost);
+        }
         let Some(staged) = self.staged.take() else {
             return Ok(None);
         };
@@ -70,6 +74,7 @@ impl ShardPublisher {
         }
         match self.register.swap(last.generation, &staged.manifest)? {
             SwapOutcome::Applied(now) => {
+                self.strict = false;
                 self.last = Some(Last {
                     generation: now,
                     term: staged.term,
@@ -88,6 +93,9 @@ impl ShardPublisher {
             }
             SwapOutcome::Conflict(_) => {
                 self.last = None;
+                if self.strict {
+                    return Err(PublishError::AdoptionLost);
+                }
                 // ALLOC: none: the flush uploads nothing, so an empty list.
                 self.after_lost_swap(staged.term, &staged.writer, Vec::new())
                     .map(Some)
