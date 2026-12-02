@@ -575,3 +575,6 @@ src/writer/fanout.rs	new		groups of one bulk slice applied together, bounded by 
 src/ip2geo/schedule.rs	new		when each datasource refreshes: the schedule registry names and one claim a slot
 src/ip2geo_route/tick.rs	new		the hourly tick that starts the refresh of each datasource whose slot this node wins
 tests/ip2geo_schedule.rs	new		tests of the datasource refresh schedule
+src/meta_hint.rs	new		a peer that changed the cluster settings or a schedule registry hints the others to read it now; the Java has no such action
+src/boot/hints.rs	new		wires the change hint at boot; the Java has none
+src/boot/loops.rs	new		starts the plugin schedule loops together; the Java runs them as plugin jobs

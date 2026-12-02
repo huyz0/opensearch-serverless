@@ -69,6 +69,21 @@ fn a_tenant_with_no_managed_index_is_never_read_past_the_registry() {
 }
 
 #[test]
+fn a_hint_makes_the_next_tick_read_what_a_peer_registered() {
+    let s = store();
+    let n = node(&s, "a");
+    assert!(n.tick(1_000, &["a"]).unwrap().refreshed);
+    attach(&s, "logs", 1_000);
+    // Inside the refresh period the node does not see it.
+    let r = n.tick(1_001, &["a"]).unwrap();
+    assert!(!r.refreshed && r.evaluated.is_empty());
+    n.refresh_soon();
+    let r = n.tick(1_002, &["a"]).unwrap();
+    assert!(r.refreshed);
+    assert_eq!(r.evaluated, ["logs"]);
+}
+
+#[test]
 fn an_index_is_initialised_then_waits_then_transitions_at_its_derived_time() {
     let s = store();
     attach(&s, "logs", 1_000);

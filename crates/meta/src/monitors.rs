@@ -315,6 +315,9 @@ impl Monitors {
         if register {
             return self.registry.register(&self.tenant);
         }
+        // A change to a registered tenant's monitors is read at the next
+        // refresh; tell the process so it can hurry the others.
+        crate::change_hook::announce_change(crate::change_hook::TOPIC_SCHEDULES);
         if has_enabled {
             return Ok(());
         }

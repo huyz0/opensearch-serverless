@@ -12,9 +12,11 @@ mod config;
 mod edge;
 mod error;
 mod follow;
+mod hints;
 mod ism_loop;
 mod join;
 mod limits;
+mod loops;
 mod node_impl;
 mod pack_collect;
 mod renew;
@@ -58,12 +60,9 @@ use crate::writer::{
     HeadOpener, OrphanTimer, ShardNames, ShardOpener, Takeover,
 };
 
-use ad_loop::run_detectors;
-use alerting_loop::run_monitors;
 pub use config::commits::Logged;
 pub use config::{MIN_MEMORY_BYTES, NodeConfig, StoreChoice};
 pub use error::BootError;
-use ism_loop::run_policies;
 use pack_collect::collect_packs;
 use renew::{Cadence, Renewal};
 pub use retire::{Retired, retire_within, within};
@@ -175,6 +174,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late_tasks_slot = tasks::register(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
     join::register(&mut registry, &membership).map_err(|e| BootError::Cluster(e.to_string()))?;
+    let hints = hints::register(&mut registry).map_err(cluster)?;
     let shard_action = search_shard::register(&mut registry, config)?;
     let mut handlers = registry.into_handlers();
     let tail_slots = tail::Slots::list(&mut handlers);
@@ -370,6 +370,9 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         Arc::clone(&store),
     )?;
     let following = follow::start(assembled.tail_visibility(), Arc::clone(&store), config)?;
+    if let Some(following) = &following {
+        hints.settings.set(following.reread());
+    }
     let handler: Arc<dyn oss_transport::server::Handler> = Arc::new(BulkHandler::new(
         Arc::clone(&assembled.role),
         Arc::new(descriptor_routes()?),
@@ -389,24 +392,23 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     readiness.stamp(&mut lease_for_enrolment);
     membership.renew(&lease_for_enrolment).map_err(cluster)?;
     shard_action.age.mark();
+    hints::start(
+        &hints,
+        Arc::clone(&client),
+        &auth,
+        &membership,
+        &config.node_id,
+    );
     join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
     let listener = TcpListener::bind(config.http)
         .map_err(|e| BootError::Bind(format!("{}: {e}", config.http)))?;
     let role = Arc::clone(&assembled.role);
     let fleet = support::FleetTick::new(&role, load, &clock, config)
         .with_ramp(&readiness, ramp_ledger.as_ref());
-    let ad_loop = run_detectors(
-        &node_config,
-        config,
-        &assembled,
+    let (ad_loop, alerting_loop, ism_loop) = loops::start(
+        (&node_config, config, &assembled),
         (&store, &membership, &clock),
-    );
-    let alerting_loop = run_monitors(config, &assembled, (&store, &membership, &clock));
-    let ism_loop = run_policies(
-        config,
-        &node_config,
-        &assembled,
-        (&store, &membership, &clock),
+        &hints.schedules,
     );
     let running = assembled
         .start(listener, config.rest_config(), &budget)

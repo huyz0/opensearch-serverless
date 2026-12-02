@@ -90,6 +90,16 @@ impl Scheduler {
         &self.runner
     }
 
+    /// Has the next tick read the registry and the monitors again, whatever
+    /// the refresh period says: a peer told this node they changed. Costs
+    /// nothing until that tick.
+    pub fn refresh_soon(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .refreshed_at = None;
+    }
+
     /// One pass at `now_ms` with `live` the nodes this node believes are
     /// live (itself included): refresh when due, then run what is due.
     ///
