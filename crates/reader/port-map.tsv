@@ -442,6 +442,8 @@ src/dsl/queries/span_multi_tests.rs	new		tests of span_multi: parameters, refusa
 src/dsl/queries/intervals_tests.rs	new		tests of intervals: its parameters, refusals and built trees
 src/dsl/queries/intervals_limit_tests.rs	new		tests of intervals: the clause limit, checked before a tree is built
 src/dsl/queries/intervals_search_tests.rs	new		tests of intervals: searches of a shard and the highlight refusal
+src/dsl/queries/intervals_terms.rs	port	server/src/main/java/org/opensearch/index/query/IntervalsSourceProvider.java@3.10.0	the Prefix, Wildcard, Regexp and Fuzzy providers: their PARSER and getSource, with TextFieldType.intervals for a prefix
+src/dsl/queries/intervals_terms_tests.rs	new		tests of the term-expanding interval rules: parameters, refusals, built sources and searches of a shard
 src/dsl/queries/terms_set.rs	port	server/src/main/java/org/opensearch/index/query/TermsSetQueryBuilder.java@3.10.0	fromXContent, the setters' checks and doToQuery over the engine's CoveringQuery, FirstValueSource and PainlessMinimum
 src/dsl/queries/terms_set_tests.rs	new		tests of terms_set parsing, building and searching against a brute-force count
 src/dsl/tokens_tests.rs	new		tests of the token recorder and its pull parser

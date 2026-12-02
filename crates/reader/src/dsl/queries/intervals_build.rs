@@ -34,6 +34,12 @@ fn use_fields<'a>(rule: &'a Rule, out: &mut Vec<&'a str>) {
         }
         Rule::AnyOf(rules, _) => rules.iter().for_each(|r| use_fields(r, out)),
         Rule::AllOf(a) => a.rules.iter().for_each(|r| use_fields(r, out)),
+        Rule::Terms(t) => {
+            if let Some(f) = t.use_field() {
+                // ALLOC: one entry a `use_field`, bounded by the body's recording.
+                out.push(f);
+            }
+        }
     }
 }
 
@@ -75,6 +81,9 @@ fn source(cx: &QueryContext<'_>, rule: &Rule, field: &str) -> Result<IntervalsSo
             filtered(cx, s, filter.as_deref(), field)
         }
         Rule::AllOf(a) => all_of(cx, a, field),
+        Rule::Terms(t) => {
+            super::intervals_terms::source(cx, t, field, |f| text_field(cx, f).map(|_| ()))
+        }
     }
 }
 
@@ -123,39 +132,7 @@ fn match_source(
 
 /// `TextFieldType.intervals(text, maxGaps, mode, analyzer, false)`.
 fn analysed(cx: &QueryContext<'_>, m: &MatchRule, field: &str) -> Result<IntervalsSource, Failure> {
-    let Some(f) = cx.mapping.get(field) else {
-        // An unmapped `use_field` inside a filter, which `extractFields` does
-        // not see: Java fails on its missing field type.
-        return Err(illegal(
-            // ALLOC: error path; one message.
-            format!("no field [{field}] to read intervals from"),
-        ));
-    };
-    match &f.ty {
-        FieldType::Text if !f.indexed => {
-            return Err(illegal(
-                // ALLOC: error path; one message.
-                format!("Cannot create intervals over field [{field}] with no positions indexed"),
-            ));
-        }
-        FieldType::Text => {}
-        FieldType::Unsupported(_) => {
-            // ALLOC: error path; one message.
-            return Err(unsupported(&format!(
-                "[intervals] on {} [{field}]",
-                f.ty.refusal_name()
-            )));
-        }
-        other => {
-            return Err(illegal(
-                // ALLOC: error path; one message.
-                format!(
-                    "Can only use interval queries on text fields - not on [{field}] which is of type [{}]",
-                    type_name(other)
-                ),
-            ));
-        }
-    }
+    let f = text_field(cx, field)?;
     let engine = |e: lucene_search::Error| engine_refusal(&e);
     let pin = match m.analyzer.as_deref() {
         None => f.analyzer.as_deref(),
@@ -194,6 +171,48 @@ fn analysed(cx: &QueryContext<'_>, m: &MatchRule, field: &str) -> Result<Interva
     check(tokens.len())?;
     let mut stream = crate::pinned::ListStream::new(tokens);
     analyzed_tokens_in_mode(&mut stream, m.max_gaps, m.mode).map_err(engine)
+}
+
+/// The mapping of `field`, which intervals can be read from: a text field
+/// with positions (`checkPositions`), else Java's refusals.
+fn text_field<'m>(
+    cx: &QueryContext<'m>,
+    field: &str,
+) -> Result<&'m crate::mapping::Field, Failure> {
+    let Some(f) = cx.mapping.get(field) else {
+        // An unmapped `use_field` inside a filter, which `extractFields` does
+        // not see: Java fails on its missing field type.
+        return Err(illegal(
+            // ALLOC: error path; one message.
+            format!("no field [{field}] to read intervals from"),
+        ));
+    };
+    match &f.ty {
+        FieldType::Text if !f.indexed => {
+            return Err(illegal(
+                // ALLOC: error path; one message.
+                format!("Cannot create intervals over field [{field}] with no positions indexed"),
+            ));
+        }
+        FieldType::Text => {}
+        FieldType::Unsupported(_) => {
+            // ALLOC: error path; one message.
+            return Err(unsupported(&format!(
+                "[intervals] on {} [{field}]",
+                f.ty.refusal_name()
+            )));
+        }
+        other => {
+            return Err(illegal(
+                // ALLOC: error path; one message.
+                format!(
+                    "Can only use interval queries on text fields - not on [{field}] which is of type [{}]",
+                    type_name(other)
+                ),
+            ));
+        }
+    }
+    Ok(f)
 }
 
 /// The tokens of `text`, counted before any is kept: each is at least one
