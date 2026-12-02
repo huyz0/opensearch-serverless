@@ -53,6 +53,7 @@ pub(crate) fn register(
     let settings = ClusterService::new(Arc::clone(store), &config.base, config.publish_tick_millis)
         .map_err(store_error)?
         .with_remotes(crate::remote_roots::RemoteRoots::of(config))
+        .with_gates(config.live.clone())
         .with_registry(
             crate::settings::registry().map_err(|e| AssembleError::Settings(e.to_string()))?,
         );

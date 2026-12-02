@@ -43,6 +43,7 @@ pub struct ClusterService {
     commit_period_millis: u64,
     remotes: Option<crate::remote_roots::RemoteRoots>,
     registry: Option<Registry>,
+    gates: Option<crate::plugin_gates::PluginGates>,
 }
 
 /// The keys the register holds that the Java shell reads and this node's
@@ -148,7 +149,16 @@ impl ClusterService {
             commit_period_millis,
             remotes: None,
             registry: None,
+            gates: None,
         })
+    }
+
+    /// Applies each update it writes to `gates` at once, not at the node's
+    /// next read of the register.
+    #[must_use]
+    pub fn with_gates(mut self, gates: crate::plugin_gates::PluginGates) -> Self {
+        self.gates = Some(gates);
+        self
     }
 
     /// Checks each update against `registry`: a bad value of a setting it
@@ -232,6 +242,9 @@ impl ClusterService {
             .config
             .update(&changes, &mut buf)
             .map_err(|e| failed(&e))?;
+        if let Some(gates) = &self.gates {
+            gates.apply(&written);
+        }
         let body = ack_body(&shown(&written), flat);
         if warnings.is_empty() {
             return resp.send(200, JSON, body.as_bytes());

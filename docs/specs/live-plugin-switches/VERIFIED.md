@@ -8,6 +8,7 @@ Run on 2026-12-02 in a Linux sandbox:
 - `cargo test -p oss-node --all-features --lib plugin_gates` (2 passed).
 - `cargo test -p oss-node --all-features --test it -- plugin_builtin` (3 passed); AC-7's test was first seen to fail with `Duplicate` from the router when the taken list held only live routes.
 - `cargo test -p oss-node --all-features --test server -- security_authz plugins_builtin boot_plugin_switches boot_retire` (24 passed).
+- AC-3's test with a node of another cluster started last, holding the process's change hook: first seen to fail with the writer waiting for its poll, then passing once the update route applies what it writes.
 - `cargo test -p oss-node --all-features --test frozen_process` (1 passed), its process reading the 3 s lease from the register.
 - `cargo clippy -p oss-node -p oss-rest -p oss-cluster --all-features --all-targets -- -D warnings`.
 

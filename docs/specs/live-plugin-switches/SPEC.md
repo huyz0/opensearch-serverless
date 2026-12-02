@@ -9,7 +9,7 @@ Settings are persisted and dynamic, as stock's plugin switches are: turning a pl
 - `oss_rest::Router::gated` gates the routes registered after it on an `AtomicBool`: while it reads false they are absent from resolution, so a request is answered exactly as a path nothing serves (400 `no handler found`, or a 405 naming only the methods still served).
 - `oss_node::plugin_gates::PluginGates` holds the flags of SQL, PPL, ML, async search, observability, reports, ISM, AD, notifications, LTR, k-NN and nested, replacing their `assemble::Config` booleans. Their routes are always mounted and gated; SQL and PPL keep the stock `SQLFeatureDisabledException` answer, read from the flag on each request.
 - ISM's create hook and runner, and AD's detector loop, check their flag on each create and tick: off, a tick reads nothing. A notification send while notifications are off is a failed delivery (403 `notifications are off`) that reads nothing. `sltr` finds the model resolver only while LTR is on (`oss_reader::ltr::models::install_gated`). A create accepts `knn_vector` and `nested` while their flags are on.
-- The cluster settings thread (`boot::follow`) runs on every node, not only with the tail overlay on, and each read that finds a newer register applies it to the flags. The node that takes an update applies it at once through the change hint.
+- The cluster settings thread (`boot::follow`) runs on every node, not only with the tail overlay on, and each read that finds a newer register applies it to the flags. The node that takes an update applies what it wrote to its flags at once, without the process-wide change hint, which a test process shares between nodes.
 
 Not changed: ISM history, gRPC and native plugins are still read at start. The defaults.
 

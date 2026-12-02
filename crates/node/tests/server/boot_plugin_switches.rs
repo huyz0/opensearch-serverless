@@ -90,6 +90,10 @@ fn a_peer_follows_the_switch_at_its_next_read() {
     let dir = TempDir::new("plugin-switches-peer");
     let writer = start(&config(dir.path(), "n1", "60000")).expect("starts");
     let peer = start(&config(dir.path(), "n2", "50")).expect("starts");
+    // A node of another cluster started last holds the process's change
+    // hook, as one in another test may: the writer must not need it.
+    let other = TempDir::new("plugin-switches-other");
+    let _stranger = start(&config(other.path(), "n9", "60000")).expect("starts");
     assert!(reports_served(&peer));
     put(&writer, "serverless.reports.enabled", "false");
     wait_for("the writer applies its own update at once", || {
