@@ -14,6 +14,7 @@ use oss_node::index_templates::TemplateSets;
 use oss_rest::{Router, Server};
 
 mod create_settings;
+mod get_index;
 mod knn_setting;
 mod mapping_get;
 mod mapping_put;
