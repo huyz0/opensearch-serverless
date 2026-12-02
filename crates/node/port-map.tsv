@@ -598,10 +598,14 @@ src/membership_k8s/api.rs	new		the endpoint slice requests and what an answer sa
 src/membership_k8s/tests.rs	new		the provider against a fake API server on a loopback socket
 src/plugins/membership.rs	new		a plugin that serves the membership point as the node provider
 src/plugins/membership/tests.rs	new		the plugin provider over a linked-in plugin and the real guard
+src/plugins/topics.rs	new		a plugin's change-hint topics filed in the core registry, each end held to one run a gap
+src/plugins/topics_tests.rs	new		a plugin's topics: the event, the per-plugin bound, the gap
+src/plugins/topic_route.rs	new		the route a plugin with no host call names a change through, and the registration of its declared topics
+tests/it/plugin_topics.rs	new		the declared topics and the announce route through a real server
+src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
+src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again
 src/nodes_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesInfoAction.java@3.10.0	the keys of NodeInfo#toXContent clients read, from the live leases; RestNodesAction's default columns for _cat/nodes
 src/info_route.rs	port	server/src/main/java/org/opensearch/rest/action/RestMainAction.java@3.10.0	the body of MainResponse#toXContent rendered once at start; the version is the one the shell builds on, the build hash the lease build version
 src/mget_route.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestMultiGetAction.java@3.10.0	MultiGetRequest#add's docs and ids, each answered by the document get's fetch and writer; failures in place as MultiGetResponse writes them
 src/boot/config/activation.rs	new		the pinned indexes setting parsed beside the rest of the configuration
 src/index_route/get.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexDescriptorRendering.java	GET /{index} and the index settings reads rendered from the descriptor; wildcards and _all are 501, include_defaults lists the registered index settings
-src/writer/hand_back/mod.rs	new		a busy shard whose placement owner is now another settled writer is published, its head given back and its writes sent to that writer; the shell has no such move (writes forward to the holder for its life)
-src/writer/hand_back/place.rs	new		where placement puts the held busy shards, kept with each owner's weight so a join hashes a shard over its joiners only; the shell does not place held shards again

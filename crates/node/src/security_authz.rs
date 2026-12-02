@@ -54,6 +54,11 @@ const WRITES: &[Method] = &[Method::Put, Method::Post];
 /// The rules: methods, pattern, rule. A pattern in [`ALL_ACCESS`] is
 /// `all_access` for every method.
 const RULES: &[(&[Method], &str, Rule)] = &[
+    (
+        &[Method::Post],
+        "/_plugins/_serverless/plugins/{plugin}/topics/{topic}/_changed",
+        Rule::Cluster("cluster:admin/plugins/topic_changed"),
+    ),
     (GET, "/_plugins/_security/authinfo", Rule::Open),
     (
         &[Method::Get, Method::Put],

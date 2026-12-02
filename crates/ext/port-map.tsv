@@ -33,3 +33,6 @@ src/manifest_native.rs	new		the manifest keys only a native library states: thre
 src/tenant_breakers.rs	new		one breaker for each tenant of a plugin, for the failures a caller's input can cause, at most 1,024 (ADR 0080)
 src/membership.rs	new		the membership point codec (ADR 0105)
 tests/membership.rs	new		the membership point row and codec
+src/meta_topics.rs	new		the meta.register and meta.changed seam: the TopicSink trait, the name rule and the backend that serves them
+tests/meta_topics.rs	new		meta.register and meta.changed: the capability, the name rule and the backend routing
+src/manifest_topics.rs	new		the manifest topics key: the change-hint topics the host registers for a plugin at load

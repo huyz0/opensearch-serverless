@@ -327,9 +327,9 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         .transpose()?;
     node_config.trusted_secret.clone_from(&edge_secret);
     support::apply_janitor_and_hibernation(&mut node_config, config);
-    // The members the dead-log thread last saw: the reclaim drain, the orphan
-    // sweep and the tombstone sweep each run on one node of them.
+    // The members the dead-log thread last saw: the reclaim drain and the sweeps run on one.
     let live_members = Arc::new(crate::writer::LiveLeases::default());
+    node_config.plugin_topics = hints.topics.clone();
     node_config.reclaim_gate = Some(crate::drain_gate::DrainGate::new({
         let live = Arc::clone(&live_members);
         let node_id = config.node_id.clone();

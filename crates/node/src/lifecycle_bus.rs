@@ -13,6 +13,12 @@ use oss_ext::lifecycle::Event;
 pub trait Events: Send + Sync {
     /// Offers `event`; never blocks.
     fn publish(&self, event: &Event);
+
+    /// Offers `event` to the one plugin `plugin`, when it subscribed; never
+    /// blocks. A sink with no plugins of its own offers it as `publish` does.
+    fn publish_to(&self, _plugin: &str, event: &Event) {
+        self.publish(event);
+    }
 }
 
 /// A shared, fill-once handle to the event sink.
@@ -43,6 +49,22 @@ impl Bus {
     #[cfg(feature = "reader")]
     pub fn registry(&self) -> Option<Arc<crate::plugins::Registry>> {
         self.1.registry.get().cloned()
+    }
+
+    /// Publishes one event of `kind` to the one plugin `plugin` only: what a
+    /// plugin's own topic carries.
+    pub fn publish_to(&self, plugin: &str, kind: &str, index: &str, at_ms: u64) {
+        if let Some(events) = self.0.get() {
+            events.publish_to(
+                plugin,
+                &Event {
+                    kind: kind.to_owned(),
+                    tenant: String::new(),
+                    index: index.to_owned(),
+                    at_ms,
+                },
+            );
+        }
     }
 
     /// Publishes one event of `kind` that happened to `index` at `at_ms`,

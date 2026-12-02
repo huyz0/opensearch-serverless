@@ -115,3 +115,14 @@ fn the_rule_table_answers_like_the_full_scan() {
     }
     assert!(checked > 300, "{checked}");
 }
+
+// docs/specs/plugin-change-hint AC-9
+#[test]
+fn naming_a_plugin_topic_changed_needs_its_own_cluster_permission_and_only_by_post() {
+    let pattern = "/_plugins/_serverless/plugins/{plugin}/topics/{topic}/_changed";
+    assert_eq!(
+        rule(Some(Method::Post), pattern),
+        Some(Rule::Cluster("cluster:admin/plugins/topic_changed"))
+    );
+    assert_eq!(rule(Some(Method::Get), pattern), None);
+}

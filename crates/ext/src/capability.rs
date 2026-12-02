@@ -28,6 +28,9 @@ pub enum Capability {
     Egress(String),
     /// Be told the caller's user name and roles.
     Identity,
+    /// Name a change of the plugin's own state to its peers, and be told of
+    /// theirs, by topic.
+    MetaTopics,
     /// Write rate-limited log lines.
     Log,
     /// Add plugin-labelled counters.
@@ -44,6 +47,7 @@ impl Capability {
             "index.write" => Some(Self::IndexWrite),
             "job" => Some(Self::Job),
             "identity" => Some(Self::Identity),
+            "meta.topics" => Some(Self::MetaTopics),
             "log" => Some(Self::Log),
             "metrics" => Some(Self::Metrics),
             other => {

@@ -36,6 +36,7 @@ mod plugin_hostile;
 mod plugin_native;
 mod plugin_routes;
 mod plugin_state;
+mod plugin_topics;
 mod plugin_wasm;
 mod rank_eval;
 mod rescore;

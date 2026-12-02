@@ -25,6 +25,18 @@ struct Lane {
     dropped: AtomicU64,
 }
 
+impl Lane {
+    fn offer(&self, event: &Event) {
+        match self.tx.try_send(event.clone()) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
+}
+
 /// What one plugin's lane has done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Counts {
@@ -87,13 +99,18 @@ impl Dispatcher {
     /// Offers `event` to every plugin subscribed to its kind. Never blocks.
     pub fn publish(&self, event: &Event) {
         for lane in self.lanes.iter().filter(|l| l.kinds.contains(&event.kind)) {
-            match lane.tx.try_send(event.clone()) {
-                Ok(()) => {}
-                Err(TrySendError::Full(_)) => {
-                    lane.dropped.fetch_add(1, Ordering::Relaxed);
-                }
-                Err(TrySendError::Disconnected(_)) => {}
-            }
+            lane.offer(event);
+        }
+    }
+
+    /// Offers `event` to `plugin` alone, when it subscribed to its kind.
+    pub fn publish_to(&self, plugin: &str, event: &Event) {
+        for lane in self
+            .lanes
+            .iter()
+            .filter(|l| l.id == plugin && l.kinds.contains(&event.kind))
+        {
+            lane.offer(event);
         }
     }
 
@@ -109,5 +126,9 @@ impl Dispatcher {
 impl crate::lifecycle_bus::Events for Dispatcher {
     fn publish(&self, event: &Event) {
         Dispatcher::publish(self, event);
+    }
+
+    fn publish_to(&self, plugin: &str, event: &Event) {
+        Dispatcher::publish_to(self, plugin, event);
     }
 }

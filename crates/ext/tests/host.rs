@@ -64,7 +64,7 @@ fn an_operation_needs_its_capability() {
 
 #[test]
 fn each_capability_opens_exactly_its_operations() {
-    let cases: [(Capability, &[&str]); 9] = [
+    let cases: [(Capability, &[&str]); 10] = [
         (Capability::StateRead, &["state.get"]),
         (Capability::StateWrite, &["state.put", "state.delete"]),
         (Capability::Search, &["search"]),
@@ -77,6 +77,7 @@ fn each_capability_opens_exactly_its_operations() {
         (Capability::Identity, &["identity"]),
         (Capability::Log, &["log"]),
         (Capability::Metrics, &["metrics"]),
+        (Capability::MetaTopics, &["meta.register", "meta.changed"]),
     ];
     let all: Vec<&str> = operations().collect();
     // Every operation is opened by some capability here, so a new one

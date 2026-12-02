@@ -184,6 +184,10 @@ pub struct Config {
     /// Which ticks this node drains the reclaim queue on; none drains on
     /// every tick.
     pub reclaim_gate: Option<crate::drain_gate::DrainGate>,
+    /// Where a plugin's change-hint topics are filed, the registry the core's
+    /// topics are in; empty for a node that serves no hints.
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    pub plugin_topics: crate::meta_hint::Topics,
     /// The most points in time that may be live for a janitor pass to run.
     pub janitor_max_views: usize,
     /// A disk tier for the page cache: its directory and the most bytes of
@@ -291,6 +295,8 @@ impl Config {
             inline_purge_max_shards: 16,
             reclaim_every: Duration::from_secs(60),
             reclaim_gate: None,
+            #[cfg(all(feature = "reader", feature = "writer"))]
+            plugin_topics: crate::meta_hint::Topics::default(),
             janitor_max_views: 10_000,
             page_cache_disk: None,
             resident_page_bytes: 0,
