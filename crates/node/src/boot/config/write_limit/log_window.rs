@@ -105,12 +105,28 @@ mod tests {
         assert!(e.contains("OSS_LOG_MAX_PUTS_PER_SECOND"), "{e}");
     }
 
+    fn committer_with(budget: Option<&str>) -> oss_writer::log::CommitterConfig {
+        let lookup = |key: &str| match key {
+            "OSS_LOG_MAX_PUTS_PER_SECOND" => budget.map(str::to_owned),
+            "OSS_NODE_ID" => Some("n1".to_owned()),
+            "OSS_STORE" => Some("fs".to_owned()),
+            "OSS_FS_ROOT" => Some("/tmp/x".to_owned()),
+            "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => Some("127.0.0.1:0".to_owned()),
+            _ => None,
+        };
+        committer(&crate::boot::NodeConfig::from_lookup(lookup).expect("valid"))
+    }
+
     #[test]
-    fn the_committer_gets_the_interval_of_the_budget() {
-        let get = |k: &str| (k == "OSS_LOG_MAX_PUTS_PER_SECOND").then(|| "4".to_owned());
-        let w = read(&get).expect("read");
-        assert_eq!((w.millis, w.max_puts_per_second), (100, 4));
-        assert_eq!(1_000 / w.max_puts_per_second, 250);
+    fn the_committer_gets_the_window_and_the_interval_of_the_budget() {
+        let default = committer_with(None);
+        assert_eq!(default.window, std::time::Duration::from_millis(100));
+        assert_eq!(default.put_interval, std::time::Duration::from_millis(200));
+        let four = committer_with(Some("4"));
+        assert_eq!(four.put_interval, std::time::Duration::from_millis(250));
+        let off = committer_with(Some("0"));
+        assert_eq!(off.put_interval, std::time::Duration::ZERO);
+        assert_eq!(off.window, std::time::Duration::from_millis(100));
     }
 
     #[test]

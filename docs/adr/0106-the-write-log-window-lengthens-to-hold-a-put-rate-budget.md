@@ -1,6 +1,6 @@
 # 0106: the write-log window lengthens to hold a PUT-rate budget
 
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
@@ -12,7 +12,7 @@
 
 The budget is the setting `serverless.wal.node_log.max_puts_per_second` (0 to 1,000, default 5, `put_interval` = 1,000 / budget ms; 0 is off and every window is `window_millis`). Like the window setting, only the environment variable `OSS_LOG_MAX_PUTS_PER_SECOND` is read at boot. `CommitterConfig::default()` has no budget, so test rigs keep their fixed window.
 
-This is a switch with a measured downside (higher p99 on a busy node), so it is a setting. The default is on at 5 because the owner chose that default and the numbers below show fewer PUTs with the same p50.
+This is a switch with a measured downside (higher p99 on a busy node), so it is a setting. The default is on at 5 because the owner chose that default and the numbers below show fewer PUTs a second, p50 within 14% of the 100 ms window and p99 up to about 2.4 times higher at 8 bulks/s. With `idle_flush` on, its rule (close at the last blob plus the window) decides and the budget does not apply; idle flush is off by default. [ADR 0104](0104-the-write-log-window-is-100-ms-by-default.md) is amended: a booted node's default log rate is no longer one PUT a window.
 
 ## Measurements
 
@@ -38,7 +38,9 @@ The 32 bulks/s rows are not comparable: four clients cannot offer 32 a second on
 ## Consequences
 
 - At 4 bulks/s and below the budget changes nothing (same PUTs, same latency).
-- At 8 to 16 bulks/s all PUTs fall about 25% (12.3 to 9.3, 12.5 to 9.3), the log PUTs about 40% by the estimate above, and p50 holds near 100 to 116 ms, against 254 ms at a fixed 250.
+- At 8 to 16 bulks/s all PUTs fall about 25% (12.3 to 9.3, 12.5 to 9.3), the log PUTs about 35 to 40% (an estimate: about 4 of the 6.1 PUTs a second at 2 bulks/s are not log PUTs, from one row), and p50 stays at 104 and 116 ms (up to 14% over the fixed 100 ms window's 103 and 102), against 254 ms at a fixed 250.
 - The price is p99: 107 to 257 ms at 8 bulks/s and 149 to 265 at 16, about the 250 ms window's p99. `max_puts_per_second` 0 restores the 100 ms behaviour.
 - A window that fills early (`max_bytes`, `max_records`) and a hedged PUT still add PUTs beyond the budget; it paces windows, it is not a hard cap.
+- At 32 bulks/s offered, four clients could not keep up under the budget (p50 200 ms, 8.9 PUTs a second against 12.5 at p50 72 ms with no budget): a node offered more than about 20 bulks/s over 4 connections sees the 200 to 250 ms window as throughput. Raise the budget (or set 0) for such a node.
+- The 2 bulks/s budget row's p99 (382 ms) was not repeated; by the formula a 2/s arrival cannot get a window over 200 ms, so the budget is unlikely to be its cause.
 - Single runs on a shared sandbox: the 382 ms p99 at 2 bulks/s is one unexplained outlier in one run and was not repeated.
