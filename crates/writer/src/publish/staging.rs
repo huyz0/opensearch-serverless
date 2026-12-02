@@ -29,7 +29,8 @@ pub const STAGING: BoolSetting = BoolSetting::new(
 pub const DEFAULT_CHECKPOINT_MILLIS: i64 = 60_000;
 
 /// `serverless.wal.node_log.commits.checkpoint_millis`: how old the oldest
-/// staged commit gets before the register is written. Default 60,000.
+/// staged commit gets before the register is written. Default 60,000. A
+/// cluster setting a running node follows, not a variable.
 pub const CHECKPOINT_MILLIS: LongSetting = LongSetting::new(
     "serverless.wal.node_log.commits.checkpoint_millis",
     DEFAULT_CHECKPOINT_MILLIS,
@@ -38,8 +39,9 @@ pub const CHECKPOINT_MILLIS: LongSetting = LongSetting::new(
     Scope::Node,
     "With commit staging on, how old the oldest staged commit gets before the shard's register \
      is written, in milliseconds: at least two commit periods and 1,000, at most half the pack \
-     deadline.",
-);
+     deadline. Read from the cluster register while the node runs.",
+)
+.dynamic();
 
 /// `serverless.wal.node_log.commits.logged`: each staged commit joins the node
 /// log under the shard's commit key. Default `true`; needs staging.
