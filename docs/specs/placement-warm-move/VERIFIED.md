@@ -1,0 +1,10 @@
+# Verified: a moving shard is opened before its head changes hands
+
+- AC-1: `a_transfer_names_the_new_owner_at_the_next_term_in_one_read_and_one_swap` in crates/cluster/tests/leases/heads.rs
+- AC-2: `a_transfer_leaves_a_head_that_is_not_this_processes_at_that_term` and `a_transfer_that_loses_its_swap_to_a_release_answers_none_and_writes_nothing` in crates/cluster/tests/leases/heads.rs
+- AC-3: NOT-RUN: slice 2, not built yet.
+- AC-4: NOT-RUN: slice 3, not built yet.
+- AC-5: NOT-RUN: slice 3, not built yet.
+- AC-6: NOT-RUN: slice 4, not built yet.
+- AC-7: NOT-RUN: slice 4, not built yet.
+- AC-8: NOT-RUN: slice 4, not built yet.

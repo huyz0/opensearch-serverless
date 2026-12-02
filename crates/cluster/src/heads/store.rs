@@ -246,6 +246,61 @@ impl ShardHeadStore {
         ))
     }
 
+    /// Hands the shard to another process in one swap: when the head still
+    /// names this process at `term` for incarnation `index_uuid`, it is
+    /// written naming `to` (`(node id, ephemeral id)`) at `term + 1`, with a
+    /// fresh claim and the same uuid and writers: a release and a take
+    /// folded into one swap by the current owner, who has published
+    /// everything it acknowledged. Answers the head written, or `None` when
+    /// the head moved, names someone else, or is a bucket's member (those
+    /// are given back and taken as before): 2 requests.
+    ///
+    /// # Errors
+    ///
+    /// The store failing, or a head that does not parse.
+    pub fn transfer(
+        &self,
+        index: &str,
+        shard: u32,
+        (node_id, ephemeral_id): (&str, &str),
+        term: i64,
+        index_uuid: &str,
+        (to_node, to_ephemeral): (&str, &str),
+    ) -> Result<Option<ShardHead>, ClusterError> {
+        if self.member_of(index, shard, Some(index_uuid))?.is_some() {
+            return Ok(None);
+        }
+        let key = shard_head_key(&self.base, index, shard);
+        let Some((generation, current)) = self.read_raw(&key)? else {
+            return Ok(None);
+        };
+        if current.term != term
+            || !current.owned_by(node_id, ephemeral_id)
+            || current.owner_ephemeral_id.is_none()
+            || current.index_uuid.as_deref() != Some(index_uuid)
+        {
+            return Ok(None);
+        }
+        let mut next = current;
+        next.term = term.saturating_add(1);
+        // ALLOC: the ids of one head a transfer.
+        next.owner_node_id = Some(to_node.to_owned());
+        next.owner_ephemeral_id = Some(to_ephemeral.to_owned());
+        next.lease_expires_at_millis = self
+            .clock
+            .now_millis()
+            .saturating_add(self.lease_ttl_millis);
+        Ok(
+            match self
+                .store
+                .swap_register(&key, generation, &next.to_bytes()?)?
+            {
+                SwapOutcome::Applied(_) => Some(next),
+                SwapOutcome::Conflict(_) => None,
+            },
+        )
+    }
+
     /// The head a lost race left: the winner's.
     fn winner(&self, key: &str) -> Result<Acquisition, ClusterError> {
         match self.read_raw(key)? {

@@ -1,0 +1,46 @@
+# A moving shard is opened before its head changes hands
+
+## Serves
+
+A [hand back](../placement-hand-back/SPEC.md) pauses a busy shard's writes for 400-650 ms per move: the holder's publish, its head release and the new owner's cold open all run while the shard is quiesced. In the 30 s after a join, write p99 goes from 231-293 ms (hand back off) to 429-579 ms (on). The setting stays off until that pause is within the project's bar: write p99 within 5%, no extra S3 requests. Decision: [ADR 0108](../../adr/0108-a-moving-shard-is-opened-before-its-head-changes-hands.md), option T1.
+
+## Change
+
+Delivered in slices. Each slice is merged with its own criteria, behind `serverless.placement.hand_back.enabled` (off).
+
+1. **Head transfer** (`oss-cluster`): `ShardHeadStore::transfer(index, shard, (node, ephemeral), term, uuid, (to node, to ephemeral))`. One read and one conditional swap. It applies only while the head names the caller's process at `term` for `uuid`, and writes the new owner at `term + 1` with a fresh claim, the same uuid and the same writers. A bucket member answers `None` and is given back as before.
+2. **Prepare** (`oss-transport`, `oss-node`): a Rust-only action `internal:serverless/placement/prepare(index, uuid, shard, term, generation)`. A Java node refuses it as an unknown action, and the holder then moves the shard cold. Its answer carries the new owner's ephemeral id, or a refusal (no room, no memory, not a writer).
+3. **Standby and adopt** (`oss-node` writer): the new owner restores the named commit into a standby keyed by (uuid, shard, generation), under a memory reservation and a per-node cap, and expiring when unused. When a head names this process at the prepared term + 1 with no writers, and the register's manifest builds on the standby's generation, the new owner fetches the added files up to a byte bound, adopts that generation, and serves without a swap. Anything else opens cold.
+4. **The move** (`oss-node` writer, `hand_back`):
+   - Publish unquiesced.
+   - Prepare.
+   - Quiesce, and publish the delta with a register swap.
+   - Transfer, then mark the slot moved and forward waiting groups.
+   - If prepare is refused or the transfer is not possible (bucket, Java peer), do today's cold move.
+
+## Acceptance criteria
+
+- AC-1: a transfer writes the new owner at the next term with the same uuid and writers, in one read and one swap, and the old owner can then neither release nor transfer it.
+- AC-2: a transfer by a process the head does not name at that term and uuid, or of a missing head, changes nothing.
+- AC-3 (slice 2): prepare round-trips on the wire; a node that does not handle it answers an unknown action, and the holder moves the shard cold.
+- AC-4 (slice 3): a standby is adopted only under the conditions above. A head taken by `acquire` after a prepare, a different term or uuid, named writers, a manifest that does not build on the standby, files over the byte bound, or no standby each open cold.
+- AC-5 (slice 3): the standby cap, expiry and memory reservation hold, and a standby never adopted returns its memory.
+- AC-6 (slice 4): writes racing a warm move land exactly once, at pipeline depths 1 and 8.
+- AC-7 (slice 4): a warm move's request counts are rows in the request budget table (exact), with 0 LIST, and within 2 of the cold move's per shard.
+- AC-8 (slice 4, by hand): write p99 in the 30 s after a join, against the setting off, reported as provisional (the bar is 5%).
+
+## Test plan
+
+Slice 1: `crates/cluster/tests/leases/heads.rs` over the emulator. Later slices: the writer's integration tests over the emulator with the real head store, and `scale_out_evidence.rs` for AC-8.
+
+## S3 request budget
+
+Slice 1 adds no request on any path; `transfer` is unused until slice 4. A warm move: per ADR 0108, +2 PUT for the delta publish, -2 for the transfer replacing release plus take, +1 register read. Nothing while idle, no LIST.
+
+## Switch
+
+The existing `serverless.placement.hand_back.enabled` (off). With it on, the warm move replaces the cold one, and the cold path stays as the fallback.
+
+## Risks
+
+See ADR 0108's failure cases; each is an AC above.

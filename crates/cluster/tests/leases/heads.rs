@@ -235,3 +235,94 @@ fn a_take_that_loses_the_swap_to_a_release_wins_the_unowned_head_at_once() {
         (2, Some("en1b"))
     );
 }
+
+#[test]
+fn a_transfer_names_the_new_owner_at_the_next_term_in_one_read_and_one_swap() {
+    let fleet = Fleet::new();
+    let heads = heads(&fleet);
+    heads.acquire("logs", 0, "n1", "en1", Some("u1")).unwrap();
+    let before = fleet.total();
+    let moved = heads
+        .transfer("logs", 0, ("n1", "en1"), 1, "u1", ("n2", "en2"))
+        .unwrap()
+        .expect("transferred");
+    assert_eq!(fleet.total() - before, 2, "one read and one swap");
+    let head = heads.read("logs", 0).unwrap().unwrap();
+    assert_eq!(head, moved);
+    assert_eq!(head.term, 2);
+    assert_eq!(head.owner_node_id.as_deref(), Some("n2"));
+    assert_eq!(head.owner_ephemeral_id.as_deref(), Some("en2"));
+    assert_eq!(head.index_uuid.as_deref(), Some("u1"));
+    assert!(
+        head.writers.is_empty(),
+        "the holder published: no log to read"
+    );
+    assert!(head.lease_expires_at_millis > 0);
+    // The old owner can no longer give it back or transfer it.
+    assert!(!heads.release("logs", 0, "n1", "en1", 1, "u1").unwrap());
+    assert_eq!(
+        heads
+            .transfer("logs", 0, ("n1", "en1"), 1, "u1", ("n3", "en3"))
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn a_transfer_leaves_a_head_that_is_not_this_processes_at_that_term() {
+    let fleet = Fleet::new();
+    let heads = heads(&fleet);
+    heads.acquire("logs", 0, "n1", "en1", Some("u1")).unwrap();
+    let held = heads.read("logs", 0).unwrap().unwrap();
+    for (node, eph, term, uuid) in [
+        ("n2", "en1", 1, "u1"),
+        ("n1", "en9", 1, "u1"),
+        ("n1", "en1", 2, "u1"),
+        ("n1", "en1", 1, "other"),
+    ] {
+        assert_eq!(
+            heads
+                .transfer("logs", 0, (node, eph), term, uuid, ("n2", "en2"))
+                .unwrap(),
+            None
+        );
+        assert_eq!(heads.read("logs", 0).unwrap().unwrap(), held);
+    }
+    assert_eq!(
+        heads
+            .transfer("logs", 5, ("n1", "en1"), 1, "u1", ("n2", "en2"))
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn a_transfer_that_loses_its_swap_to_a_release_answers_none_and_writes_nothing() {
+    let fleet = Fleet::new();
+    let owner = heads(&fleet);
+    owner.acquire("logs", 0, "n1", "en1", Some("u1")).unwrap();
+    let racing = crate::Racing::new(fleet.store.clone());
+    {
+        // Between the transfer's read and its swap, the head is given back.
+        let other = heads(&fleet);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        racing.set(move |_| {
+            if !done.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                assert!(other.release("logs", 0, "n1", "en1", 1, "u1").unwrap());
+            }
+        });
+    }
+    let store: Arc<dyn BlobStore> = racing;
+    let clock: Arc<dyn LeaseClock> = fleet.clock.clone();
+    let oracle = Arc::new(LivenessOracle::new(Arc::new(fleet.node())));
+    let mover = ShardHeadStore::new(store, BASE, clock, TTL, oracle).unwrap();
+    assert_eq!(
+        mover
+            .transfer("logs", 0, ("n1", "en1"), 1, "u1", ("n2", "en2"))
+            .unwrap(),
+        None
+    );
+    let head = heads(&fleet).read("logs", 0).unwrap().unwrap();
+    assert_eq!(head.owner_node_id, None, "the release stands");
+    assert_eq!(head.term, 1);
+}
