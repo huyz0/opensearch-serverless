@@ -122,16 +122,22 @@ fn run(mode: &str, ttl_ms: u64) -> (u64, Vec<Failure>) {
     let at: Arc<Mutex<Option<Instant>>> = Arc::default();
     let counter = Arc::new(AtomicU64::new(0));
     let acked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let slowest = Arc::new(AtomicU64::new(0));
     std::thread::scope(|scope| {
         for t in 0..4usize {
-            let acked = &acked;
+            let (acked, slowest) = (&acked, &slowest);
             let (stop, sent, failures, at, counter) = (&stop, &sent, &failures, &at, &counter);
             let target = &procs[t % 2];
             scope.spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     let n = counter.fetch_add(1, Ordering::Relaxed);
+                    let began = Instant::now();
                     let r = target.call("POST", "/_bulk", Some(&doc(&format!("m{n}"))));
                     sent.fetch_add(1, Ordering::Relaxed);
+                    slowest.fetch_max(
+                        u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
+                        Ordering::Relaxed,
+                    );
                     let ok = r.status == 200 && r.text().contains("\"errors\":false");
                     if ok {
                         acked.lock().unwrap().push(format!("m{n}"));
@@ -159,6 +165,18 @@ fn run(mode: &str, ttl_ms: u64) -> (u64, Vec<Failure>) {
                 victim = spawn(&cluster, "c", ttl_ms);
                 std::thread::sleep(Duration::from_millis(ttl_ms + 2_000));
             }
+        } else if mode == "stall" {
+            // A stall shorter than the lease, as a GC pause or a starved CPU.
+            victim.signal("STOP");
+            std::thread::sleep(Duration::from_millis(ttl_ms * 6 / 10));
+            victim.signal("CONT");
+            std::thread::sleep(Duration::from_millis(ttl_ms + 5_000));
+        } else if mode == "stall_long" {
+            // A stall longer than the lease: the node is taken over.
+            victim.signal("STOP");
+            std::thread::sleep(Duration::from_millis(ttl_ms * 2));
+            victim.signal("CONT");
+            std::thread::sleep(Duration::from_millis(ttl_ms + 5_000));
         } else if mode == "restart" {
             victim.signal("KILL");
             let _ = victim.child.wait();
@@ -210,7 +228,14 @@ fn leave_window_meter() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(10_000);
     let only = std::env::var("LEAVE_MODES").unwrap_or_default();
-    for mode in ["graceful", "kill9", "restart", "flap"] {
+    for mode in [
+        "graceful",
+        "kill9",
+        "restart",
+        "flap",
+        "stall",
+        "stall_long",
+    ] {
         if !only.is_empty() && !only.contains(mode) {
             continue;
         }
