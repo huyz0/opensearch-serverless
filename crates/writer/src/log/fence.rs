@@ -8,8 +8,8 @@ use super::{FENCE_ATTEMPTS, LogError, MAX_FENCE_GAP, NodeLogStore};
 
 impl NodeLogStore {
     /// Puts a fence where the epoch's writer must stop, and returns the
-    /// lowest fence in the epoch: every slot below it holds one of the
-    /// writer's blobs.
+    /// lowest fence at or above `from`: every slot from `from` up to it
+    /// holds one of the writer's blobs.
     ///
     /// `from` must not be past the first free slot, and every slot below it
     /// must be one the writer used; the landed hint the node's lease records
