@@ -347,3 +347,43 @@ fn a_result_over_the_bucket_limit_fails_to_write() {
     let mut out = Vec::new();
     assert!(write_histogram(&mut out, Format::Raw, &r).is_err());
 }
+
+#[test]
+fn bounds_and_orders_of_the_wrong_kind_are_refused_with_opensearchs_messages() {
+    for (body, want) in [
+        (
+            r#"{"field":"n","interval":"wide"}"#,
+            "For input string: \"wide\"",
+        ),
+        (
+            r#"{"field":"n","interval":1,"extended_bounds":{"low":1}}"#,
+            "[double_bounds] unknown field [low]",
+        ),
+        (
+            r#"{"field":"n","interval":1,"extended_bounds":{"min":true}}"#,
+            "Current token (true) not numeric",
+        ),
+        (
+            r#"{"field":"n","interval":1,"extended_bounds":{"min":"inf"}}"#,
+            "min bound must be finite, got: Infinity",
+        ),
+        (
+            r#"{"field":"n","interval":1,"hard_bounds":{"min":0,"max":"NaN"}}"#,
+            "max bound must be finite, got: NaN",
+        ),
+        (
+            r#"{"field":"n","interval":1,"order":{"_key":"up"}}"#,
+            "Unknown order direction [up]",
+        ),
+        (
+            r#"{"field":"n","interval":1,"order":{"_key":1}}"#,
+            "Unexpected token [VALUE_NUMBER] in an order of a [histogram] aggregation",
+        ),
+    ] {
+        let got = reason(body);
+        assert!(got.contains(want), "{body}: {got}");
+    }
+    // A null bound is no bound.
+    let (_, s) = spec_of(r#"{"field":"n","interval":1,"extended_bounds":{"min":null,"max":4}}"#);
+    assert_eq!(s.extended_bounds, Some((None, Some(4.0))));
+}

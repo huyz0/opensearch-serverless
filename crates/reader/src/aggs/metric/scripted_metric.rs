@@ -358,3 +358,62 @@ fn write_double(out: &mut dyn Write, d: f64) -> io::Result<()> {
         out.write_all(b"null")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Constant, MAX_DEPTH, write_constant};
+
+    fn written(c: &Constant) -> String {
+        let mut out = Vec::new();
+        write_constant(&mut out, c, 0).expect("writes");
+        String::from_utf8(out).expect("utf-8")
+    }
+
+    #[test]
+    fn every_kind_of_value_is_written_as_json() {
+        let value = Constant::Map(vec![
+            (
+                Constant::Str("s".into()),
+                Constant::Str("a\"b\\c\nd\re\tf\u{1}g".into()),
+            ),
+            (
+                Constant::Int(7),
+                Constant::List(vec![
+                    Constant::Null,
+                    Constant::Bool(true),
+                    Constant::Byte(-1),
+                    Constant::Short(2),
+                    Constant::Long(3),
+                    Constant::Char(u16::from(b'x')),
+                    Constant::Float(1.5),
+                    Constant::Double(f64::NAN),
+                    Constant::Double(0.25),
+                    Constant::Pattern("a.*".into(), 0),
+                ]),
+            ),
+        ]);
+        assert_eq!(
+            written(&value),
+            r#"{"s":"a\"b\\c\nd\re\tf\u0001g","7":[null,true,-1,2,3,"x",1.5,null,0.25,"a.*"]}"#
+        );
+    }
+
+    #[test]
+    fn a_value_nested_past_the_depth_bound_is_an_error() {
+        let mut deep = Constant::Null;
+        for _ in 0..=MAX_DEPTH {
+            deep = Constant::List(vec![deep]);
+        }
+        let mut out = Vec::new();
+        let e = write_constant(&mut out, &deep, 0).expect_err("too deep");
+        assert!(e.to_string().contains("nests too deeply"), "{e}");
+        let mut ok = Constant::Null;
+        for _ in 0..MAX_DEPTH {
+            ok = Constant::List(vec![ok]);
+        }
+        assert_eq!(
+            written(&ok),
+            format!("{}null{}", "[".repeat(MAX_DEPTH), "]".repeat(MAX_DEPTH))
+        );
+    }
+}

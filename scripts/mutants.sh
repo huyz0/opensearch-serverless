@@ -39,10 +39,45 @@ common=(--workspace --all-features --exclude 'crates/*/src/main.rs' --timeout-mu
 # copy, and skips the unmutated baseline, which that step already ran green.
 # Measured on one shard of 11 mutants: 108 s in a copy, 48 s in place.
 # Never set it on a checkout with uncommitted work.
-# MUTANTS_BASELINE=run keeps the baseline (the nightly shards have no tests step
-# before them).
+# MUTANTS_BASELINE=run keeps a baseline (the nightly shards have no tests step
+# before them). Under nextest it is run here, with each failing test retried
+# twice, and cargo-mutants is told to skip its own and given the timeout it
+# would have set (three times the baseline's test time, at least 60 s). The
+# baseline runs the whole workspace's 7,700 tests 16 at a time, and one flaky
+# test in it left a lane with nothing tested: two of eight lanes on each of
+# the nightlies of 30 Nov and 1 Dec (h3_idle, bucket_cost, writer_merge_push
+# twice). A mutant's tests are not retried: a flaky failure there counts the
+# mutant caught, as it did before.
+# A test that passed only on a retry is named in a warning, so a flake the
+# retry hides still shows on the run's summary.
+baseline_seconds() {
+  if ! cargo nextest run --workspace --all-features --no-run >&2; then
+    echo "::error::mutants: the unmutated tree does not build, so no mutants were tested" >&2
+    return 1
+  fi
+  local start log rc=0
+  log="$(mktemp)"
+  start=$(date +%s)
+  cargo nextest run --workspace --all-features --retries 2 --no-fail-fast 2>&1 | tee "$log" >&2 || rc=$?
+  local secs=$(($(date +%s) - start))
+  grep -a 'FLAKY' "$log" | sed 's/\x1b\[[0-9;]*m//g' | sort -u | while read -r line; do
+    echo "::warning::mutants: flaky in the baseline: $line" >&2
+  done || true
+  rm -f "$log"
+  if [ "$rc" -ne 0 ]; then
+    echo "::error::mutants: the unmutated baseline failed a test three times running, so no mutants were tested" >&2
+    return 1
+  fi
+  echo "$secs"
+}
 if [ "${MUTANTS_IN_PLACE:-}" = "1" ]; then
-  if [ "${MUTANTS_BASELINE:-skip}" = "run" ]; then
+  if [ "${MUTANTS_BASELINE:-skip}" = "run" ] && [ "${#test_tool[@]}" -gt 0 ]; then
+    echo "mutants: unmutated baseline, failing tests retried twice" >&2
+    secs=$(baseline_seconds) || exit 4
+    timeout=$((secs * 3 > 60 ? secs * 3 : 60))
+    echo "mutants: baseline tests took ${secs}s; each mutant's tests get ${timeout}s"
+    common=(--workspace --all-features --exclude 'crates/*/src/main.rs' --in-place --baseline skip --timeout "$timeout" "${test_tool[@]}")
+  elif [ "${MUTANTS_BASELINE:-skip}" = "run" ]; then
     common+=(--in-place)
   else
     common=(--workspace --all-features --exclude 'crates/*/src/main.rs' --in-place --baseline skip --timeout 60 "${test_tool[@]}")
