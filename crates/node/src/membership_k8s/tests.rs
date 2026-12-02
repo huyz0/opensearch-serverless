@@ -272,7 +272,7 @@ fn poll_answers_from_memory_once_per_change_and_the_request_names_the_service() 
 }
 
 #[test]
-fn a_watch_event_leads_to_a_new_list_and_lists_keep_the_gap() {
+fn a_watch_event_leads_to_a_new_list() {
     let one = list_of(&[slice(true, "10.0.0.1", "n-0")], "1");
     let two = list_of(
         &[
@@ -301,13 +301,29 @@ fn a_watch_event_leads_to_a_new_list_and_lists_keep_the_gap() {
             .expect("poll")
             .is_some_and(|c| c.items.len() == 2)
     });
-    let lists = fake.lists();
-    for pair in lists.windows(2) {
-        assert!(
-            pair[1].at - pair[0].at >= Duration::from_millis(35),
-            "lists too close: {pair:?}"
-        );
-    }
+}
+
+#[test]
+fn after_a_watch_ends_the_gap_counts_from_the_last_list() {
+    let gap = Duration::from_millis(40);
+    assert_eq!(
+        wait_after_change(gap, Duration::ZERO),
+        gap,
+        "a quick change waits the gap"
+    );
+    assert_eq!(
+        wait_after_change(gap, Duration::from_millis(15)),
+        Duration::from_millis(25)
+    );
+    assert_eq!(
+        wait_after_change(gap, gap),
+        Duration::ZERO,
+        "a quiet period waits not at all"
+    );
+    assert_eq!(
+        wait_after_change(gap, Duration::from_secs(300)),
+        Duration::ZERO
+    );
 }
 
 #[test]
