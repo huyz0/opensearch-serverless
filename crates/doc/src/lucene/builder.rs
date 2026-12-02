@@ -10,11 +10,14 @@ use lucene_index::index_writer::{DocumentVector, ExplicitDocument, ExplicitField
 
 use lucene_util::half_float::half_float_to_sortable_short;
 
+use super::Indexer;
 use super::encode::{
     double_to_sortable_long, float_to_sortable_int, int_point, long_point, short_point,
 };
-use super::fields::Spec;
+use super::fields::{MetaField, Spec};
 use super::invert::Inverted;
+use super::numbers::FieldNumbers;
+use crate::document::FieldValue;
 use crate::mapping::MappingError;
 use crate::mapping::json::java_double;
 
@@ -177,6 +180,18 @@ impl Builder {
         self.inverted(number, &spec).feature(name.as_bytes(), freq);
     }
 
+    /// A join field's term, or a parent-id field's (`ParentIdFieldMapper`):
+    /// untokenized, docs only, with sorted doc values.
+    fn join_key(&mut self, number: i32, term: &str) {
+        self.inverted(number, &Spec::join_term())
+            .keyword(term.as_bytes());
+        // ALLOC: one doc value, bounded by the document's bytes.
+        self.doc_values.push(StoredField {
+            field_number: number,
+            value: Stored::Binary(term.as_bytes().to_vec()),
+        });
+    }
+
     pub(super) fn finish(self) -> (ExplicitDocument, Vec<DocumentVector>) {
         // ALLOC: one entry an indexed field of the document.
         let mut inverted = Vec::with_capacity(self.inverted.len());
@@ -199,5 +214,31 @@ impl Builder {
             },
         };
         (document, self.vectors)
+    }
+}
+
+impl Indexer {
+    /// Adds a value whose field is not a mapped leaf of its own: a
+    /// `rank_feature`'s term of `_feature`, or a join term. False for any
+    /// other value.
+    pub(super) fn add_term_only(
+        &mut self,
+        numbers: &mut dyn FieldNumbers,
+        out: &mut Builder,
+        name: &str,
+        value: &FieldValue,
+    ) -> Result<bool, MappingError> {
+        match value {
+            FieldValue::Feature(v) => {
+                let n = self.meta(numbers, MetaField::Feature)?;
+                out.feature(n, name, *v);
+            }
+            FieldValue::JoinKey(term) => {
+                let n = self.slot(numbers, name, Some(Spec::join_term()), None)?;
+                out.join_key(n, term);
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 }
