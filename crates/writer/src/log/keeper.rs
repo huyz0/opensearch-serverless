@@ -122,6 +122,8 @@ impl LeaseKeeper {
     /// delete failed.
     pub fn renew(&self, committer: &NodeLogCommitter) -> Result<(), RenewError> {
         let mut trim = self.lock();
+        // Lapsed pins let go of what they kept before the log is trimmed.
+        committer.expire_pins();
         trim.completed.extend(committer.take_complete());
         let mine = committer.positions();
         self.writer

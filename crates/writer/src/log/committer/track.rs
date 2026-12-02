@@ -10,19 +10,34 @@ use super::{Inner, NodeLogCommitter, Position, epoch_entry};
 impl NodeLogCommitter {
     /// Records that a shard published everything up to `up_to`, a position
     /// [`NodeLogCommitter::commit`] returned for it or
-    /// [`NodeLogCommitter::last_position`], so the log no longer needs it.
+    /// [`NodeLogCommitter::last_position`], so the log no longer needs it;
+    /// a pinned shard's covered runs stay readable until the pin goes.
     pub fn on_published(&self, shard: &ShardKey, up_to: Position) {
         let mut inner = self.lock();
+        let pinned = self.pinned_locked(&mut inner, shard);
         for (epoch, state) in inner.epochs.range_mut(..=up_to.epoch) {
             let Some(runs) = state.unpublished.get(shard) else {
                 continue;
             };
-            let kept = if *epoch < up_to.epoch {
-                // ALLOC: none: an empty vector does not allocate.
-                Vec::new()
+            let below = if *epoch < up_to.epoch {
+                u64::MAX
             } else {
-                trim_below(runs, up_to.ordinal.saturating_add(1))
+                up_to.ordinal.saturating_add(1)
             };
+            let kept = trim_below(runs, below);
+            if pinned {
+                // Published, but pinned: kept readable, and the trim point
+                // stays below it, until the pin goes.
+                let dropped = super::pin::kept_below(runs, below);
+                if !dropped.is_empty() {
+                    // ALLOC: one entry a pinned shard, its runs a handful.
+                    state
+                        .retained
+                        .entry(shard.clone())
+                        .or_default()
+                        .extend(dropped);
+                }
+            }
             if kept.is_empty() {
                 state.unpublished.remove(shard);
             } else {

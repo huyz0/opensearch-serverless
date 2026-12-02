@@ -215,6 +215,25 @@ impl NodeLogTakeover {
         self.read_runs(epoch, runs, None, shard, None, &mut each)
     }
 
+    /// As [`NodeLogTakeover::for_each_record_in`], leaving out every slice
+    /// whose highest sequence number for the shard is at or below `through`,
+    /// as [`NodeLogTakeover::for_each_record_above`] does: a skipped slice
+    /// is not fetched.
+    ///
+    /// # Errors
+    ///
+    /// When a read fails, or `each` does.
+    pub fn for_each_record_in_above<E: From<TakeoverError>>(
+        &self,
+        epoch: u64,
+        runs: &[OrdinalRange],
+        shard: &ShardKey,
+        through: i64,
+        mut each: impl FnMut(WalRecord<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.read_runs(epoch, runs, None, shard, Some(through), &mut each)
+    }
+
     fn read_runs<E: From<TakeoverError>>(
         &self,
         epoch: u64,

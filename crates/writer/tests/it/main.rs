@@ -41,6 +41,7 @@ mod node_log_fence;
 mod node_log_hedge;
 mod node_log_keeper;
 mod node_log_open_load;
+mod node_log_pin;
 mod node_log_replay;
 mod node_log_staged;
 mod node_log_store;

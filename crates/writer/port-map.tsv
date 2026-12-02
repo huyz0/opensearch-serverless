@@ -7,9 +7,10 @@ src/log/hedge.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/n
 src/log/committer/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	commit, enqueue, flushQueued, awaitLanded; records encoded once on the caller's thread
 src/log/committer/write.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	write and openEpoch; admissions one after another (NodeLogAdmissions' concurrency is a later piece)
 src/log/committer/write_tests.rs	new		tests for a window whose epoch state is gone
-src/log/committer/track.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	onPublished (without pins), lastPosition, unpublishedRuns, forget, positions, takeComplete, trimPoint
+src/log/committer/track.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	onPublished (with pins), lastPosition, unpublishedRuns, forget, positions, takeComplete, trimPoint
+src/log/committer/pin.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogPins.java@429b4cbc	pin, heldRuns, expire, close (unpin), keptBelow; a pin also lapses past a bound of log blobs, beyond the Java
 src/log/window.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogWindow.java@429b4cbc	the window, with its landed latch as a mutex and condvar
-src/log/epochs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogEpochState.java@429b4cbc	without the pins' retained runs
+src/log/epochs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogEpochState.java@429b4cbc	with the pins' retained runs
 src/log/hedge_delay.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogHedgeDelay.java@429b4cbc	
 src/log/settings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogSettings.java@429b4cbc	window, max bytes and records, hedge delay, idle flush; admission concurrency comes with concurrent admissions
 src/log/committer/join.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	joinAll and join
@@ -109,4 +110,5 @@ src/index/shard/digest.rs	port	serverless/shell/src/main/java/org/opensearch/ser
 src/bulk/info.rs	new		what a bulk knows of an index; the routing through its layout ports DocumentRouting.shardFor
 src/split/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitBuilder.java@31f9e070	build and buildHalf: restore the unit, filtered addIndexes a half, the parent user data, publish at BUILD_TERM with no writer; the scratch is the caller's path read through the pager, the memory the build holds is granted by the node's merge gate, the digest is not written (empty rules nothing out)
 src/split/keep.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/HalfFilter.java@31f9e070	of and IdVisitor: hard-live, not soft-deleted, routed into the half, a block decided at its id holder; one pass decides both halves
+src/split/tail.rs	new		reads a split unit's records a pin kept in this node's log into the half each routes to; the Java's UnitSplitMover replays them from heldRuns
 src/publish/unowned.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java@31f9e070	publish(store, term, null): a commit recorded with no writer; an unowned publish over a writer's commit at its term is refused (Foreign), where the Java skips the writer check, and one that loses its swap is stale, as the Java's
