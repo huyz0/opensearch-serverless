@@ -102,10 +102,11 @@ pub fn stream<T: Target>(
     stream_charged(&mut Uncharged(body), buffer, defaults, budget, config, bulk)
 }
 
-/// As [`stream`], and after each slice holds the bytes its items keep
-/// until the answer through [`ChargedBody::hold_items`]: a slice's items
-/// are held once it has applied, so the request keeps at most one slice's
-/// items beyond what its body holds.
+/// As [`stream`], and holds the bytes the items keep until the answer
+/// through [`ChargedBody::hold_items`]: before each slice, the list grown by
+/// the slice's operations; after it, the texts its items hold as well. A
+/// slice's item texts (indices, ids, failures) are the only part held after
+/// they are made.
 ///
 /// # Errors
 ///
@@ -136,6 +137,7 @@ pub fn stream_charged<T: Target>(
         reader.feed(buffer.get(..n).unwrap_or_default())?;
         if reader.held() >= grant.bytes() {
             let ops = reader.take();
+            body.hold_items(bulk.items_bytes_with(ops.len()))?;
             bulk.slice(&ops)?;
             drop(ops);
             body.hold_items(bulk.items_bytes())?;
@@ -147,6 +149,7 @@ pub fn stream_charged<T: Target>(
     reader.finish()?;
     let ops = reader.take();
     if !ops.is_empty() {
+        body.hold_items(bulk.items_bytes_with(ops.len()))?;
         bulk.slice(&ops)?;
         body.hold_items(bulk.items_bytes())?;
     }

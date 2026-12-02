@@ -217,6 +217,7 @@ fn a_bulk_whose_answers_outgrow_the_body_pool_is_refused() {
         .expect("fits");
     let memory = MemoryBudget::new(&config);
     let r = rig_in(4096, &memory);
+    let idle = memory.in_use(oss_mem::Pool::RequestBodies);
     let body = |n: usize| -> String {
         (0..n)
             .map(|i| format!("{{\"delete\":{{\"_id\":\"{i}\"}}}}\n"))
@@ -225,14 +226,22 @@ fn a_bulk_whose_answers_outgrow_the_body_pool_is_refused() {
     // A few hundred answers fit.
     let small = post(&r, "POST", "/docs/_bulk", &body(300));
     assert_eq!(small.status, 200, "{}", small.text());
+    assert_eq!(
+        memory.in_use(oss_mem::Pool::RequestBodies),
+        idle,
+        "given back"
+    );
     // Fifty thousand answers, from a body well inside the pool's size, do not.
     let big = body(50_000);
     assert!(big.len() < 2 << 20);
     let refused = post(&r, "POST", "/docs/_bulk", &big);
     assert_eq!(refused.status, 429, "{:.300}", refused.text());
     assert!(refused.text().contains("circuit_breaking_exception"));
-    let idle = memory.in_use(oss_mem::Pool::RequestBodies);
-    assert!(idle < 1 << 20, "given back: {idle} still held");
+    assert_eq!(
+        memory.in_use(oss_mem::Pool::RequestBodies),
+        idle,
+        "given back"
+    );
     assert_eq!(r.budget.in_use(), (0, 0), "the bulk budget is free again");
 }
 

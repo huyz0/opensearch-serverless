@@ -220,6 +220,20 @@ impl<'t, T: Target> Bulk<'t, T> {
         Ok(())
     }
 
+    /// [`Bulk::items_bytes`] once `more` items are added: the list grown to
+    /// hold them, as a `Vec` grows, before their texts exist.
+    pub fn items_bytes_with(&self, more: usize) -> usize {
+        let len = self.items.len().saturating_add(more);
+        let capacity = if len <= self.items.capacity() {
+            self.items.capacity()
+        } else {
+            len.max(self.items.capacity().saturating_mul(2))
+        };
+        capacity
+            .saturating_mul(std::mem::size_of::<Item>())
+            .saturating_add(self.items_held)
+    }
+
     /// About how many bytes the items answered so far hold, the list's
     /// capacity included: what the request keeps until it answers.
     pub fn items_bytes(&self) -> usize {
