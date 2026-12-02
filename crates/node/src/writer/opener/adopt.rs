@@ -66,7 +66,7 @@ impl HeadOpener {
         }
     }
 
-    /// [`super::ShardOpener::open_handed_as`]: as
+    /// What [`super::ShardOpener::open_handed_as`] does: as
     /// [`Self::open_handed_here`], from the head the old holder wrote, and
     /// from the standby's commit when the register is at the standby's
     /// generation: no read before the restore.
