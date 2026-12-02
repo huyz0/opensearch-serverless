@@ -1,5 +1,7 @@
 //! The plugin loops that run on a schedule, started together.
 
+mod plugin_jobs;
+
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
@@ -15,6 +17,7 @@ use crate::assemble::Assembled;
 use crate::assemble::Config;
 use crate::job_loop::Pool;
 use crate::meta_hint::Epoch;
+use plugin_jobs::run_plugin_jobs;
 
 /// Starts the anomaly detection, alerting, ISM and datasource refresh loops; each is `None` when
 /// its plugin is off. Each refreshes early when `hint` says a peer changed
@@ -40,6 +43,11 @@ pub(super) fn start(
     ]
     .into_iter()
     .flatten()
+    .chain(run_plugin_jobs(
+        assembled,
+        (shared.1, shared.2),
+        pool.as_ref(),
+    ))
     .collect()
 }
 

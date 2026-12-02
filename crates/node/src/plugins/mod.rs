@@ -34,6 +34,14 @@ mod policy_grpc;
 mod registry;
 mod routes;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod schedule;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod schedule_kind;
+#[cfg(test)]
+#[cfg(all(feature = "reader", feature = "writer"))]
+#[path = "schedule_tests.rs"]
+mod schedule_tests;
+#[cfg(all(feature = "reader", feature = "writer"))]
 mod search;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod search_guard;
@@ -78,6 +86,10 @@ pub use native_load::{NativeHost, load_guarded, load_libraries};
 pub use policy::{Entry, Policy, PolicyError, PolicyTier};
 pub use registry::{Plugin, Registry, State, Taken};
 pub use routes::mount;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use schedule::PluginSchedules;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub use schedule_kind::PluginJobKind;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub use search::NodeSearch;
 #[cfg(all(feature = "reader", feature = "writer"))]

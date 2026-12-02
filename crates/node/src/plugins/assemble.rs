@@ -168,6 +168,8 @@ pub fn install(
 pub(crate) struct HostSinks {
     /// The `job.*` operations.
     pub jobs: Arc<dyn oss_ext::job::JobSink>,
+    /// The `schedule.*` operations.
+    pub schedules: Arc<dyn oss_ext::schedule::ScheduleSink>,
     /// The `search` operation.
     pub search: Arc<dyn oss_ext::search::SearchSink>,
     /// The `egress` operation.
@@ -197,9 +199,11 @@ pub(crate) fn install_configured(
     use oss_ext::doc_sink::{DocSink, DocSinkBackend};
     use oss_ext::egress::EgressBackend;
     use oss_ext::job::JobBackend;
+    use oss_ext::schedule::ScheduleBackend;
     use oss_ext::search::SearchBackend;
     let HostSinks {
         jobs,
+        schedules,
         search,
         egress,
         behind,
@@ -219,9 +223,12 @@ pub(crate) fn install_configured(
                 search,
                 Arc::new(EgressBackend::new(
                     egress,
-                    Arc::new(DocSinkBackend::new(
-                        Arc::clone(bulk) as Arc<dyn DocSink>,
-                        behind,
+                    Arc::new(ScheduleBackend::new(
+                        schedules,
+                        Arc::new(DocSinkBackend::new(
+                            Arc::clone(bulk) as Arc<dyn DocSink>,
+                            behind,
+                        )),
                     )),
                 )),
             )),

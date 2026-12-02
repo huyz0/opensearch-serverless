@@ -666,3 +666,7 @@ src/held_handler/tests.rs	new		the held-shards handler's unit tests
 src/push_open.rs	new		the writer's open readers, changed under one lock and bounded by a lookup; the shell keeps them in CommitPush's map
 src/push_open/tests.rs	new		the open readers' unit tests
 src/writer/split/reserve.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/split/UnitSplitMover.java@31f9e070	the split's reserve by descriptor CAS, made once the build knows what each half keeps; a split by size that would leave a half empty is declined first, with no request (the Java reserves before it builds and has no such check)
+src/boot/loops/plugin_jobs.rs	new		the threads that list the jobs plugins registered, one for each declared kind (job framework, slice 5b)
+src/plugins/schedule.rs	new		the schedule.put, schedule.get and schedule.delete host operations over the job store (job framework, slice 5b)
+src/plugins/schedule_kind.rs	new		a plugin kind's due jobs as a kind on the shared job loop, calling job_run (job framework, slice 5b)
+src/plugins/schedule_tests.rs	new		a plugin registers jobs and the node calls job_run once per slot

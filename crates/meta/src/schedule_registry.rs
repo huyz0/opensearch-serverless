@@ -67,7 +67,7 @@ pub struct ScheduleRegistry {
     marked: AtomicBool,
     /// Whether a first registration writes the marker: a registry whose
     /// readers ask `in_use` turns it on, any other pays nothing for it.
-    mark: bool,
+    pub(crate) mark: bool,
     /// The active-shard bitmap, when this registry keeps one.
     active: Option<ActiveShards>,
 }
