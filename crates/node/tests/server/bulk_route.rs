@@ -206,9 +206,11 @@ fn a_body_of_several_slices_is_applied_whole() {
     assert_eq!(r.budget.in_use(), (0, 0), "the budget is free again");
 }
 
-/// The items a bulk answers are held in the request-body pool: a bulk of
-/// many small operations the pool cannot hold the answers of is refused
-/// with 429, and gives the pool back.
+/// The items a bulk answers are held in the request-body pool. A bulk
+/// whose first slice's answers the pool cannot hold is refused whole with
+/// 429; one that outgrows it after a slice applied answers what applied and
+/// a 429 item for each operation left, so a retry of the failures writes
+/// nothing twice. Either way the pool is given back.
 #[test]
 fn a_bulk_whose_answers_outgrow_the_body_pool_is_refused() {
     let config = oss_mem::BudgetConfig::new(64 << 20)
@@ -216,27 +218,73 @@ fn a_bulk_whose_answers_outgrow_the_body_pool_is_refused() {
         .and_then(|c| c.with_pool(oss_mem::Pool::OpenIndexes, 16 << 20))
         .expect("fits");
     let memory = MemoryBudget::new(&config);
-    let r = rig_in(4096, &memory);
-    let idle = memory.in_use(oss_mem::Pool::RequestBodies);
     let body = |n: usize| -> String {
         (0..n)
             .map(|i| format!("{{\"delete\":{{\"_id\":\"{i}\"}}}}\n"))
             .collect()
     };
+    // One slice of the whole body, in a smaller pool: refused before
+    // anything applied.
+    let tight = oss_mem::BudgetConfig::new(64 << 20)
+        .with_pool(oss_mem::Pool::RequestBodies, 512 << 10)
+        .and_then(|c| c.with_pool(oss_mem::Pool::OpenIndexes, 16 << 20))
+        .expect("fits");
+    let tight = MemoryBudget::new(&tight);
+    let whole = rig_in(1 << 20, &tight);
+    let idle = tight.in_use(oss_mem::Pool::RequestBodies);
+    let one_slice = body(20_000);
+    assert!(one_slice.len() < 1 << 20, "inside one slice");
+    let refused = post(&whole, "POST", "/docs/_bulk", &one_slice);
+    assert_eq!(refused.status, 429, "{:.300}", refused.text());
+    assert!(refused.text().contains("circuit_breaking_exception"));
+    assert_eq!(
+        tight.in_use(oss_mem::Pool::RequestBodies),
+        idle,
+        "given back"
+    );
+    assert_eq!(
+        whole.budget.in_use(),
+        (0, 0),
+        "the bulk budget is free again"
+    );
+    drop(whole);
+
+    let r = rig_in(4096, &memory);
+    let idle = memory.in_use(oss_mem::Pool::RequestBodies);
     // A few hundred answers fit.
     let small = post(&r, "POST", "/docs/_bulk", &body(300));
     assert_eq!(small.status, 200, "{}", small.text());
+    assert!(!small.text().contains("\"errors\":true"));
     assert_eq!(
         memory.in_use(oss_mem::Pool::RequestBodies),
         idle,
         "given back"
     );
-    // Fifty thousand answers, from a body well inside the pool's size, do not.
+    // Fifty thousand answers, from a body well inside the pool's size, do
+    // not fit; in small slices the first ones apply before the pool fills.
     let big = body(50_000);
     assert!(big.len() < 2 << 20);
-    let refused = post(&r, "POST", "/docs/_bulk", &big);
-    assert_eq!(refused.status, 429, "{:.300}", refused.text());
-    assert!(refused.text().contains("circuit_breaking_exception"));
+    let partial = post(&r, "POST", "/docs/_bulk", &big);
+    assert_eq!(partial.status, 200, "{:.300}", partial.text());
+    let answer: serde_json::Value = serde_json::from_str(&partial.text()).expect("json");
+    assert_eq!(answer["errors"], true);
+    let items = answer["items"].as_array().expect("items");
+    assert_eq!(items.len(), 50_000, "one item an operation");
+    let applied = items
+        .iter()
+        .take_while(|i| i["delete"]["status"] != 429)
+        .count();
+    assert!((1..50_000).contains(&applied), "{applied}");
+    for (n, item) in items.iter().enumerate() {
+        let item = &item["delete"];
+        assert_eq!(item["_id"], n.to_string(), "in request order");
+        if n < applied {
+            assert_eq!(item["status"], 404, "{item}");
+        } else {
+            assert_eq!(item["status"], 429, "{item}");
+            assert_eq!(item["error"]["type"], "circuit_breaking_exception");
+        }
+    }
     assert_eq!(
         memory.in_use(oss_mem::Pool::RequestBodies),
         idle,

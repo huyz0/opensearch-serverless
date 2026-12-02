@@ -8,7 +8,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
 use oss_writer::bulk::{
-    Bulk, BulkBudget, ChargedBody, Defaults, StreamConfig, stream, stream_charged, write_response,
+    Bulk, BulkBudget, ChargedBody, Defaults, StreamConfig, stream, stream_charged, write_open,
 };
 
 use crate::bulk_extra::BeforeItems;
@@ -225,20 +225,34 @@ impl BulkService {
         if let Some(e) = body.failure.take() {
             return Err(e);
         }
-        streamed?;
+        // Once an item applied, a refused hold answers what applied and
+        // fails each operation left, rather than hiding the writes behind a
+        // whole-request refusal.
+        let unapplied = streamed?;
         let items = run.finish()?;
         let skipped = pipelines
             .as_ref()
             .map_or(0, crate::ingest_run::Run::geo_skipped);
         let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
+        let more_failed = unapplied.is_some();
+        let answer = |out: &mut dyn Write| -> Result<(), RestError> {
+            write_open(out, took, &items, more_failed)?;
+            if let Some(rest) = unapplied {
+                rest.write_rest(&mut body, &mut buffer, out)?;
+            }
+            out.write_all(b"]}")?;
+            Ok(())
+        };
         if skipped == 0 {
-            write_response(&mut out, took, &items)?;
+            answer(&mut out)?;
         } else {
             let mut extra = BeforeItems::new(&mut out, &[("ip2geo_skipped", skipped)]);
-            write_response(&mut extra, took, &items)?;
+            answer(&mut extra)?;
             extra.flush()?;
         }
+        // A body that failed while the rest was written ended the list with
+        // a failed item; the answer is whole.
         out.flush()?;
         out.finish()
     }

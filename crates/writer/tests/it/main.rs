@@ -8,6 +8,7 @@ mod bucket_placement_java;
 mod bucket_policy;
 mod bucket_settings;
 mod bucket_support;
+mod bulk_charged;
 mod bulk_default_pipelines;
 mod bulk_doc;
 mod bulk_fixtures;
