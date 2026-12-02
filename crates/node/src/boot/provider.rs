@@ -102,6 +102,49 @@ impl ProviderLoop {
     }
 }
 
+/// The provider the settings name.
+fn build(config: &NodeConfig) -> Result<Arc<dyn MembershipProvider>, BootError> {
+    let name = &config.membership.provider;
+    if name == super::config::membership::KUBERNETES {
+        return kubernetes(config);
+    }
+    by_name(name).ok_or_else(|| BootError::Cluster(format!("membership provider [{name}]")))
+}
+
+#[cfg(feature = "kubernetes")]
+fn kubernetes(config: &NodeConfig) -> Result<Arc<dyn MembershipProvider>, BootError> {
+    use crate::membership_k8s::{KubernetesProvider, Settings, Timing};
+    let k = config
+        .membership
+        .kubernetes
+        .as_ref()
+        .ok_or_else(|| BootError::Cluster("kubernetes settings".to_owned()))?;
+    let namespace = match &k.namespace {
+        Some(n) => n.clone(),
+        None => crate::membership_k8s::service_account_namespace()
+            .map_err(|e| BootError::Cluster(format!("service account namespace: {e}")))?,
+    };
+    let settings = Settings {
+        api: k.api.clone(),
+        namespace,
+        service: k.service.clone(),
+        token_file: k.token_file.clone().into(),
+        ca_file: k.api.starts_with("https").then(|| k.ca_file.clone().into()),
+        port_name: k.port_name.clone(),
+        pod_is_node_id: k.pod_is_node_id,
+    };
+    KubernetesProvider::spawn(settings, Timing::production(config.membership.poll))
+        .map(|p| Arc::new(p) as Arc<dyn MembershipProvider>)
+        .map_err(|e| BootError::Cluster(format!("kubernetes membership: {e}")))
+}
+
+#[cfg(not(feature = "kubernetes"))]
+fn kubernetes(_: &NodeConfig) -> Result<Arc<dyn MembershipProvider>, BootError> {
+    Err(BootError::Cluster(
+        "the kubernetes membership provider needs a build with the `kubernetes` feature".to_owned(),
+    ))
+}
+
 /// Starts the thread for the configured provider, or nothing for one with
 /// no period (the leases alone start no thread). Dropping the result stops
 /// the thread and tells the provider the node is leaving.
@@ -114,8 +157,7 @@ pub(super) fn start(
     config: &NodeConfig,
     advertise: &str,
 ) -> Result<Option<Renewal>, BootError> {
-    let provider = by_name(&config.membership.provider)
-        .ok_or_else(|| BootError::Cluster("membership provider".to_owned()))?;
+    let provider = build(config)?;
     let me = Candidate {
         node_id: Some(config.node_id.clone()),
         address: advertise.to_owned(),

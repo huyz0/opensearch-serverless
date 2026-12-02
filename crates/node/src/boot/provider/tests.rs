@@ -218,3 +218,19 @@ mod hour {
         assert_eq!(store.meter().total() - before, 0, "no blob request");
     }
 }
+
+#[cfg(not(feature = "kubernetes"))]
+#[test]
+fn the_kubernetes_provider_is_refused_in_a_build_without_it() {
+    let lookup = |k: &str| match k {
+        "OSS_NODE_ID" => Some("n1".to_owned()),
+        "OSS_STORE" => Some("fs".to_owned()),
+        "OSS_FS_ROOT" => Some("/data".to_owned()),
+        "OSS_MEMBERSHIP_PROVIDER" => Some("kubernetes".to_owned()),
+        "OSS_MEMBERSHIP_K8S_SERVICE" => Some("oss".to_owned()),
+        _ => None,
+    };
+    let config = NodeConfig::from_lookup(lookup).expect("valid");
+    let err = build(&config).err().expect("refused");
+    assert!(err.to_string().contains("kubernetes"), "{err}");
+}
