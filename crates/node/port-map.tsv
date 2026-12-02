@@ -572,3 +572,6 @@ src/plugins/native_meter.rs	new		a native library's host allocations charged to 
 src/drain_gate.rs	new		which ticks a node runs a fleet-wide job on; the Java drains the reclaim queue on every node
 src/boot/config/geo.rs	new		the geospatial switch and bucket bound read from the environment
 src/writer/fanout.rs	new		groups of one bulk slice applied together, bounded by the write limiter
+src/ip2geo/schedule.rs	new		when each datasource refreshes: the schedule registry names and one claim a slot
+src/ip2geo_route/tick.rs	new		the hourly tick that starts the refresh of each datasource whose slot this node wins
+tests/ip2geo_schedule.rs	new		tests of the datasource refresh schedule
