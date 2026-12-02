@@ -26,7 +26,9 @@ use oss_writer::bulk::{IndexInfo, Owner};
 use super::{Key, WriterRole, lock, now_millis};
 
 mod place;
+mod warm;
 use place::Placed;
+use warm::Warm;
 
 /// `serverless.placement.hand_back.enabled`: hand busy shards to the node
 /// placement now names. Default false.
@@ -352,32 +354,34 @@ impl WriterRole {
             .collect()
     }
 
-    /// Publishes the shard and gives its head back under one quiesce, then
-    /// points its writes at `to`. A head that may not have gone leaves the
-    /// shard asleep, so its next write reads the head again.
+    /// Publishes the shard and hands its head to `to` (or, when `to` did not
+    /// prepare it, gives it back) under one quiesce, then points its writes
+    /// at `to`. A prepare refused or failed leaves the shard here this pass.
+    /// A head that may not have gone leaves the shard asleep, so its next
+    /// write reads the head again.
     fn move_one(&self, opener: &dyn super::ShardOpener, key: &Key, name: &str, to: &str) -> Moved {
         let Some(slot) = lock(&self.shards).get(key).cloned() else {
             return Moved::Gone;
         };
-        // Held across the publish and the release: no group stages between
+        // Before the pause: publish what the shard owes and have the new
+        // owner restore it.
+        let warm = self.warm_prepare((key, name), to, &slot);
+        if matches!(warm, Warm::Skip) {
+            return Moved::Failed;
+        }
+        // Held across the publish and the hand-over: no group stages between
         // them, so a busy shard is not left owing a commit at the check.
         let pipe = lock(&slot).pipeline();
         let _held_back = pipe.quiesce();
-        if let Some(publishing) = &self.publishing {
-            let max_seq_no = lock(&slot).acked_seq_no();
-            if publishing.unpublished(key, max_seq_no) {
-                match self.publish_shard(publishing, key, name, &slot, false) {
-                    Ok(Some((done, max_seq_no))) => {
-                        if let Some(t) = self.tail.get() {
-                            t.published(&key.0, key.1, max_seq_no);
-                        }
-                        self.staged(&key.0, key.1, &done.manifest);
-                    }
-                    Ok(None) => {}
-                    Err(_) => return Moved::Failed,
-                }
-            }
+        if let Some(publishing) = &self.publishing
+            && self.publish_owed(publishing, (key, name), &slot).is_err()
+        {
+            return Moved::Failed;
         }
+        // Held from here to the release: a publish that took its snapshot
+        // first lands before the head moves, and one after finds the slot
+        // released, so this node writes no commit after its hand-over.
+        let _gate = self.publishing.as_ref().map(|p| p.gate(key));
         let (mut held, quiet) = super::pipelined::quiet_slot(&slot);
         if held.asleep() || held.released() || held.failed() {
             return Moved::Gone;
@@ -393,7 +397,14 @@ impl WriterRole {
         // The head goes first, under the slot's lock: no group of the shard
         // runs until the slot says where its writes go.
         let term = held.term();
-        if !opener.give_back(name, &key.0, key.1, term) {
+        let handed = match &warm {
+            Warm::Ready(ephemeral) => {
+                opener.hand_over((name, &key.0, key.1), term, (to, ephemeral))
+            }
+            Warm::Cold | Warm::Skip => None,
+        };
+        // A head that cannot be handed over is given back, as before.
+        if !handed.unwrap_or_else(|| opener.give_back(name, &key.0, key.1, term)) {
             // The release may have landed before its answer was lost: sleep
             // the shard, as a hand-off does, so its next write wakes it by
             // reading the head.

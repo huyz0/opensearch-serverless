@@ -32,13 +32,14 @@ pub trait Routes: Send + Sync {
         Err("the shard is held by another node".to_owned())
     }
 
-    /// Asks node `node` to prepare `shard` of `index`, held here at `term`
-    /// with its commit at `generation`, before it is handed over. A route
-    /// with no transport cannot ask, which is [`PrepareOutcome::Unsupported`].
+    /// Asks node `node` to prepare `shard` of the index named and of the
+    /// uuid given, held here at `term` with its commit at `generation`,
+    /// before it is handed over. A route with no transport cannot ask, which
+    /// is [`PrepareOutcome::Unsupported`].
     fn prepare_remote(
         &self,
         _node: &str,
-        _index: &IndexInfo,
+        _index: (&str, &str),
         _shard: u32,
         _term: i64,
         _generation: i64,

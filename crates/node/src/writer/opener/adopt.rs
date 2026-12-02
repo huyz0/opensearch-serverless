@@ -31,6 +31,22 @@ pub(in crate::writer) struct Transferred {
 }
 
 impl HeadOpener {
+    /// [`super::ShardOpener::hand_over`]: one head transfer from this
+    /// process to `to`.
+    pub(super) fn transfer_head(
+        &self,
+        (index, uuid, shard): (&str, &str, u32),
+        term: i64,
+        to: (&str, &str),
+    ) -> Option<bool> {
+        let from = (self.node_id.as_str(), self.ephemeral_id.as_str());
+        match self.heads.transfer(index, shard, from, term, uuid, to) {
+            Ok(Some(_)) => Some(true),
+            Ok(None) => None,
+            Err(_) => Some(false),
+        }
+    }
+
     /// The head of a shard that slept here, when it still names this process
     /// at the term it slept at: one read, and no new term to take.
     pub(super) fn still_ours(
