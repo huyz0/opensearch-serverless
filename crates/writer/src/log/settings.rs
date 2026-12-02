@@ -17,10 +17,10 @@ pub const WINDOW_MILLIS: ChoiceSetting = ChoiceSetting::new(
 
 /// `serverless.wal.node_log.max_puts_per_second`: the log PUT rate a busy
 /// node holds itself to by lengthening windows up to 250 ms; 0 is no
-/// budget. Default 5 (`OSS_LOG_MAX_PUTS_PER_SECOND`).
+/// budget. Default 0, off (`OSS_LOG_MAX_PUTS_PER_SECOND`).
 pub const MAX_PUTS_PER_SECOND: IntSetting = IntSetting::new(
     "serverless.wal.node_log.max_puts_per_second",
-    5,
+    0,
     0,
     1_000,
     Scope::Node,
@@ -95,7 +95,7 @@ mod tests {
     fn the_node_log_settings_form_a_valid_registry_with_the_javas_defaults() {
         let registry = Registry::new(&[SETTINGS]).expect("valid");
         assert_eq!(registry.all().count(), 6);
-        assert_eq!(MAX_PUTS_PER_SECOND.default(), 5);
+        assert_eq!(MAX_PUTS_PER_SECOND.default(), 0);
         assert_eq!(WINDOW_MILLIS.default(), "100");
         assert_eq!(MAX_BYTES.default(), 8 * 1024 * 1024);
         assert_eq!(MAX_RECORDS.default(), 50_000);
