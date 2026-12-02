@@ -67,7 +67,10 @@ fn concurrent_calls_open_at_most_the_sockets_per_peer() {
     // One call in flight on the first socket first, so the next sees it busy.
     let mut calls = vec![spawn()];
     assert!(eventually(|| client.sockets() == 1));
-    thread::sleep(Duration::from_millis(20));
+    assert!(
+        eventually(|| server.in_flight() == 1),
+        "the first call runs"
+    );
     calls.extend((0..5).map(|_| spawn()));
     for c in calls {
         c.join().unwrap().unwrap();
@@ -171,7 +174,10 @@ fn a_full_worker_queue_answers_a_rejection() {
     let running = spawn(&client);
     assert!(eventually(|| started.load(Ordering::SeqCst) == 1));
     let queued = spawn(&client);
-    thread::sleep(Duration::from_millis(100));
+    assert!(
+        eventually(|| server.in_flight() == 2),
+        "the second call waits"
+    );
     match client.call(&peer, call("test:hold", false, 5_000), |_| Ok(())) {
         Err(CallError::Remote(e)) => {
             assert_eq!(e.root().kind, Some(ExceptionKind::Jdk(18)));
@@ -179,10 +185,12 @@ fn a_full_worker_queue_answers_a_rejection() {
         }
         other => panic!("{other:?}"),
     }
+    assert_eq!(server.in_flight(), 2, "the refused call was uncounted");
     barrier.wait();
     running.join().unwrap().unwrap();
     barrier.wait();
     queued.join().unwrap().unwrap();
+    assert!(eventually(|| server.in_flight() == 0), "both answered");
 }
 
 #[test]
