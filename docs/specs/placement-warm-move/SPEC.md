@@ -35,7 +35,7 @@ Slice 1: `crates/cluster/tests/leases/heads.rs` over the emulator. Later slices:
 
 ## S3 request budget
 
-Slice 1 adds no request on any path; `transfer` is unused until slice 4. A warm move: per ADR 0108, +2 PUT for the delta publish, -2 for the transfer replacing release plus take, +1 register read. Nothing while idle, no LIST.
+Slice 1 adds no request on any path; `transfer` is unused until slice 4. Slice 2 adds none. Slice 3, only on a prepare (none are sent until slice 4): the standby is 1 register GET and 1 ranged GET a blob of the commit, which the cold open no longer makes; a handed-over open is 1 head GET (only for a shard prepared here) and no head swap, plus the register read and 1 ranged GET a blob of the files the standby lacks. A warm move: per ADR 0108, +2 PUT for the delta publish, -2 for the transfer replacing release plus take, +1 register read. Nothing while idle, no LIST.
 
 ## Switch
 

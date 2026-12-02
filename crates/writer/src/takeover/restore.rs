@@ -129,6 +129,48 @@ pub fn restore_value(
     })
 }
 
+/// One file to restore: its name and where it is, a blob key, the offset
+/// in it and its length.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileAt {
+    /// The file's name in the directory.
+    pub name: String,
+    /// The blob it is in.
+    pub key: String,
+    /// Where in the blob it starts.
+    pub offset: u64,
+    /// Its length.
+    pub length: u64,
+}
+
+/// Copies the files `files` into `dir`, one ranged GET a blob, as
+/// [`restore_value`] copies a whole commit.
+///
+/// # Errors
+///
+/// As [`restore`].
+pub fn restore_files(
+    store: &dyn BlobStore,
+    files: &[FileAt],
+    dir: &dyn Directory,
+    buf: &mut [u8],
+) -> Result<(), RestoreError> {
+    // ALLOC: one entry a blob named, one member a file.
+    let mut blobs: BTreeMap<&str, Vec<Member>> = BTreeMap::new();
+    for file in files {
+        blobs.entry(file.key.as_str()).or_default().push(Member {
+            name: file.name.clone(),
+            offset: file.offset,
+            length: Some(file.length),
+        });
+    }
+    for (blob, mut members) in blobs {
+        members.sort_by_key(|m| m.offset);
+        spread(store, blob, &members, dir, buf)?;
+    }
+    Ok(())
+}
+
 /// The register's value and generation; `None` when there is none.
 pub(super) fn read_manifest(
     store: &dyn BlobStore,

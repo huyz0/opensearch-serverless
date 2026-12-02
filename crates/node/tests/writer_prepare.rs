@@ -20,7 +20,7 @@ use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::forward::{BulkForwarder, ForwardError};
 use oss_node::prepare_handler::PrepareHandler;
 use oss_node::push_link::Leases;
-use oss_node::writer::{PREPARED_KEPT, PREPARED_UUID_BYTES, WriterRole};
+use oss_node::writer::{PREPARED_KEPT, PREPARED_NAME_BYTES, WriterRole};
 use oss_transport::actions::placement::{PREPARE_ACTION, PrepareRequest};
 use oss_transport::actions::tail::ShardRef;
 use oss_transport::auth::{AuthConfig, Authenticator, Guarded, SecretSource, Secrets, identity};
@@ -41,19 +41,22 @@ fn two() -> (Cluster, Node, Node) {
 fn a_prepare_answers_this_processes_ephemeral_id_and_remembers_the_term_and_generation() {
     let (_c, _one, two) = two();
     assert_eq!(two.role.prepared("ua", 0), None);
-    assert_eq!(two.role.prepare("ua", 0, 3, 7).as_deref(), Ok("e2"));
+    assert_eq!(two.role.prepare(("a", "ua"), 0, 3, 7).as_deref(), Ok("e2"));
     assert_eq!(two.role.prepared("ua", 0), Some((3, 7)));
     assert_eq!(two.role.prepared("ua", 1), None);
     assert_eq!(two.role.prepared("ub", 0), None);
-    assert_eq!(two.role.prepare("ua", 0, 3, 8).as_deref(), Ok("e2"));
+    assert_eq!(two.role.prepare(("a", "ua"), 0, 3, 8).as_deref(), Ok("e2"));
     assert_eq!(
         two.role.prepared("ua", 0),
         Some((3, 8)),
         "the same term again"
     );
-    assert_eq!(two.role.prepare("ua", 0, 4, 9).as_deref(), Ok("e2"));
+    assert_eq!(two.role.prepare(("a", "ua"), 0, 4, 9).as_deref(), Ok("e2"));
     assert_eq!(two.role.prepared("ua", 0), Some((4, 9)), "a newer term");
-    let why = two.role.prepare("ua", 0, 3, 10).expect_err("older term");
+    let why = two
+        .role
+        .prepare(("a", "ua"), 0, 3, 10)
+        .expect_err("older term");
     assert!(why.contains("newer term"), "{why}");
     assert_eq!(two.role.prepared("ua", 0), Some((4, 9)));
 }
@@ -62,27 +65,33 @@ fn a_prepare_answers_this_processes_ephemeral_id_and_remembers_the_term_and_gene
 fn a_prepare_expires_and_an_expired_one_does_not_hold_back_an_older_term() {
     let (_c, _one, two) = two();
     two.role.set_prepared_millis(0);
-    assert!(two.role.prepare("ua", 0, 5, 1).is_ok());
+    assert!(two.role.prepare(("a", "ua"), 0, 5, 1).is_ok());
     assert_eq!(two.role.prepared("ua", 0), None, "expired at once");
     two.role.set_prepared_millis(60_000);
-    assert_eq!(two.role.prepare("ua", 0, 4, 2).as_deref(), Ok("e2"));
+    assert_eq!(two.role.prepare(("a", "ua"), 0, 4, 2).as_deref(), Ok("e2"));
     assert_eq!(two.role.prepared("ua", 0), Some((4, 2)));
 }
 
 #[test]
 fn a_prepare_naming_a_uuid_past_the_bound_is_refused() {
     let (_c, _one, two) = two();
-    let long = "u".repeat(PREPARED_UUID_BYTES + 1);
-    let why = two.role.prepare(&long, 0, 1, 1).expect_err("too long");
+    let long = "u".repeat(PREPARED_NAME_BYTES + 1);
+    let why = two
+        .role
+        .prepare(("a", &long), 0, 1, 1)
+        .expect_err("too long");
     assert!(why.contains("too long"), "{why}");
-    let longest = "u".repeat(PREPARED_UUID_BYTES);
-    assert!(two.role.prepare(&longest, 0, 1, 1).is_ok());
+    let longest = "u".repeat(PREPARED_NAME_BYTES);
+    assert!(two.role.prepare(("a", &longest), 0, 1, 1).is_ok());
 }
 
 #[test]
 fn a_prepare_of_a_shard_held_here_is_refused() {
     let (_c, one, _two) = two();
-    let why = one.role.prepare("ua", 0, 1, 1).expect_err("held here");
+    let why = one
+        .role
+        .prepare(("a", "ua"), 0, 1, 1)
+        .expect_err("held here");
     assert!(why.contains("held here"), "{why}");
     assert_eq!(one.role.prepared("ua", 0), None);
 }
@@ -91,13 +100,15 @@ fn a_prepare_of_a_shard_held_here_is_refused() {
 fn prepares_past_the_cap_are_refused_and_a_repeat_is_not() {
     let (_c, _one, two) = two();
     for i in 0..PREPARED_KEPT {
-        two.role.prepare(&format!("u{i}"), 0, 1, 1).expect("room");
+        two.role
+            .prepare(("a", &format!("u{i}")), 0, 1, 1)
+            .expect("room");
     }
-    let why = two.role.prepare("over", 0, 1, 1).expect_err("full");
+    let why = two.role.prepare(("a", "over"), 0, 1, 1).expect_err("full");
     assert!(why.contains("too many"), "{why}");
     assert_eq!(two.role.prepared("over", 0), None);
     assert_eq!(
-        two.role.prepare("u0", 0, 2, 2).as_deref(),
+        two.role.prepare(("a", "u0"), 0, 2, 2).as_deref(),
         Ok("e2"),
         "a shard already prepared is renewed"
     );
@@ -108,10 +119,15 @@ fn a_full_set_of_expired_prepares_makes_room() {
     let (_c, _one, two) = two();
     two.role.set_prepared_millis(0);
     for i in 0..PREPARED_KEPT {
-        two.role.prepare(&format!("u{i}"), 0, 1, 1).expect("room");
+        two.role
+            .prepare(("a", &format!("u{i}")), 0, 1, 1)
+            .expect("room");
     }
     two.role.set_prepared_millis(60_000);
-    assert_eq!(two.role.prepare("next", 0, 1, 1).as_deref(), Ok("e2"));
+    assert_eq!(
+        two.role.prepare(("a", "next"), 0, 1, 1).as_deref(),
+        Ok("e2")
+    );
     assert_eq!(two.role.prepared("next", 0), Some((1, 1)));
 }
 

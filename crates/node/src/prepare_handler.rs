@@ -33,10 +33,12 @@ impl Handler for PrepareHandler {
         })?;
         let shard = u32::try_from(ask.shard.shard)
             .map_err(|_| RemoteException::status("negative shard", "BAD_REQUEST"))?;
-        let answer = match self
-            .role
-            .prepare(&ask.shard.index_uuid, shard, ask.term, ask.generation)
-        {
+        let answer = match self.role.prepare(
+            (&ask.shard.index_name, &ask.shard.index_uuid),
+            shard,
+            ask.term,
+            ask.generation,
+        ) {
             Ok(ephemeral_id) => PrepareResponse {
                 ephemeral_id: Some(ephemeral_id),
                 refused: None,

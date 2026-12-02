@@ -16,9 +16,15 @@ use oss_writer::mapping::MappingInterner;
 
 use std::sync::Mutex;
 
-use super::hibernate::Slept;
+use super::prepare::standby::{Standby, restore_standby};
+use oss_mem::MemoryBudget;
+
+mod adopt;
+mod locks;
 use super::takeover::Opening;
 use super::{ModuleLoader, ShardSlot, Takeover, WriterRole, lock, publish_age_of};
+pub use adopt::WARM_FETCH_MAX_BYTES;
+pub(super) use locks::OpenLocks;
 use oss_writer::takeover::{restore, restore_value};
 
 /// Why a shard cannot be opened here.
@@ -66,6 +72,21 @@ pub trait ShardOpener: Send + Sync {
     /// for an opener that takes no heads.
     fn ephemeral_id(&self) -> Option<&str> {
         None
+    }
+
+    /// Restores the commit shard `at`'s register names into a standby, its
+    /// bytes reserved from `budget` and at most the bound given with it. An
+    /// opener that reads no store keeps none.
+    ///
+    /// # Errors
+    ///
+    /// Why no standby was restored.
+    fn standby(
+        &self,
+        _at: &ShardRef<'_>,
+        _budget: (&MemoryBudget, u64),
+    ) -> Result<Standby, String> {
+        Err("this node keeps no standby".to_owned())
     }
 }
 
@@ -172,6 +193,11 @@ impl ShardOpener for HeadOpener {
         Some(&self.ephemeral_id)
     }
 
+    fn standby(&self, at: &ShardRef<'_>, budget: (&MemoryBudget, u64)) -> Result<Standby, String> {
+        let store = self.store.as_ref();
+        restore_standby(store, &self.base, at, self.buffer_bytes, budget)
+    }
+
     fn give_back(&self, index: &str, uuid: &str, shard: u32, term: i64) -> bool {
         // A failed release leaves the head this node's: the next write wakes
         // or takes it as it would have.
@@ -246,7 +272,11 @@ impl HeadOpener {
         let slept = role.take_asleep(&index.uuid, shard);
         let ours = self.still_ours(index, shard, slept);
         let woke = ours.is_some();
-        let won = match ours {
+        // A bucket member's head is never handed over.
+        let handed = (!woke && record.bucket.is_none())
+            .then(|| self.transferred(role, index, shard))
+            .flatten();
+        let won = match ours.or_else(|| handed.as_ref().map(|t| t.head.clone())) {
             Some(head) => Acquisition::Won {
                 head,
                 taken_from: None,
@@ -306,7 +336,7 @@ impl HeadOpener {
         let member = member.flatten();
         let committed = member.is_some() || register.is_some();
         let history = committed || !head.writers.is_empty();
-        if history && self.takeover.is_none() {
+        if history && self.takeover.is_none() && handed.is_none() {
             return Err(format!("[{}][{shard}]: {TAKEOVER}", index.name).into());
         }
         let mapping = if pinned.is_some() {
@@ -339,28 +369,35 @@ impl HeadOpener {
                     register.as_ref().map(|(bytes, g)| (bytes.as_slice(), *g)),
                 )
             });
-        match self.takeover.as_ref().filter(|_| history) {
-            None => role
-                .open_shard_from(index, shard, head.term, opening, |_| Ok(()), |_| Ok(None))
-                .map(|_| ())?,
-            Some(takeover) => {
-                let first = role.open_taken(
-                    index,
-                    shard,
-                    &head,
-                    opening.clone(),
-                    (takeover, adopting.as_ref()),
-                    |dir| self.restore_into(dir, &at, bucketed, &member, adopting.as_ref()),
-                );
-                match (first, adopting.is_some()) {
-                    // A logged commit that did not open, restore or swap is a
-                    // hint that failed: once more, from the register alone.
-                    (Err(_), true) => {
-                        role.open_taken(index, shard, &head, opening, (takeover, None), |dir| {
-                            self.restore_into(dir, &at, bucketed, &member, None)
-                        })?
+        if let Some(handed) = handed {
+            self.open_transferred(role, (index, shard), handed, opening, (&at, register))?;
+        } else {
+            match self.takeover.as_ref().filter(|_| history) {
+                None => role
+                    .open_shard_from(index, shard, head.term, opening, |_| Ok(()), |_| Ok(None))
+                    .map(|_| ())?,
+                Some(takeover) => {
+                    let first = role.open_taken(
+                        index,
+                        shard,
+                        &head,
+                        opening.clone(),
+                        (takeover, adopting.as_ref()),
+                        |dir| self.restore_into(dir, &at, bucketed, &member, adopting.as_ref()),
+                    );
+                    match (first, adopting.is_some()) {
+                        // A logged commit that did not open, restore or swap is a
+                        // hint that failed: once more, from the register alone.
+                        (Err(_), true) => role.open_taken(
+                            index,
+                            shard,
+                            &head,
+                            opening,
+                            (takeover, None),
+                            |dir| self.restore_into(dir, &at, bucketed, &member, None),
+                        )?,
+                        (first, _) => first?,
                     }
-                    (first, _) => first?,
                 }
             }
         }
@@ -369,23 +406,6 @@ impl HeadOpener {
             role.woke(&index.uuid, shard);
         }
         Ok(())
-    }
-
-    /// The head of a shard that slept here, when it still names this process
-    /// at the term it slept at: one read, and no new term to take.
-    fn still_ours(
-        &self,
-        index: &IndexInfo,
-        shard: u32,
-        slept: Option<Slept>,
-    ) -> Option<oss_format::ShardHead> {
-        let slept = slept?;
-        let head = self.heads.read(&index.name, shard).ok().flatten()?;
-        (head.term == slept.term
-            && head.owner_node_id.as_deref() == Some(self.node_id.as_str())
-            && head.owner_ephemeral_id.as_deref() == Some(self.ephemeral_id.as_str())
-            && head.index_uuid.as_deref().is_none_or(|u| u == index.uuid))
-        .then_some(head)
     }
 }
 
@@ -442,40 +462,6 @@ impl WriterRole {
             }
         }
         Err(not_open())
-    }
-}
-
-/// The locks of opens: a stripe of 64 a shard maps to, so one shard opens
-/// once while shards of different stripes open at once, and `admitting`,
-/// held across a whole open when a shard cap is set so the cap is judged
-/// against every open before it.
-pub(super) struct OpenLocks {
-    stripes: [Mutex<()>; 64],
-    admitting: Mutex<()>,
-}
-
-impl Default for OpenLocks {
-    fn default() -> Self {
-        Self {
-            stripes: std::array::from_fn(|_| Mutex::new(())),
-            admitting: Mutex::new(()),
-        }
-    }
-}
-
-impl OpenLocks {
-    /// The lock of `shard` of the index `uuid`.
-    fn stripe(&self, uuid: &str, shard: u32) -> &Mutex<()> {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        uuid.hash(&mut hasher);
-        shard.hash(&mut hasher);
-        let at = hasher
-            .finish()
-            .checked_rem(self.stripes.len() as u64)
-            .and_then(|at| usize::try_from(at).ok())
-            .unwrap_or(0);
-        &self.stripes[at]
     }
 }
 
