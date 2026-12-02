@@ -581,3 +581,4 @@ src/job_loop/pool_tests.rs	new		the pool: the cap, the full queue, a panicking i
 src/meta_hint.rs	new		a peer that changed the cluster settings or a schedule registry hints the others to read it now; the Java has no such action
 src/boot/hints.rs	new		wires the change hint at boot; the Java has none
 src/boot/loops.rs	new		starts the plugin schedule loops together; the Java runs them as plugin jobs
+src/security_authz_table.rs	new		the rule table by pattern, split from security_authz.rs to keep that module small

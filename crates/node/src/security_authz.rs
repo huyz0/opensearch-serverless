@@ -12,6 +12,8 @@ use crate::security_state::SecurityState;
 
 #[path = "security_authz_knn.rs"]
 mod knn;
+#[path = "security_authz_table.rs"]
+mod table;
 
 const JSON: &str = "application/json; charset=UTF-8";
 const TEXT: &str = "text/plain; charset=UTF-8";
@@ -242,17 +244,15 @@ pub fn rule(method: Option<Method>, pattern: &str) -> Option<Rule> {
     let Some(method) = method else {
         return Some(Rule::AllAccess);
     };
-    if HANDLER.contains(&pattern) {
-        return Some(Rule::Handler);
+    let entry = table::table().get(pattern)?;
+    match entry {
+        table::Entry::Handler => Some(Rule::Handler),
+        table::Entry::AllAccess => Some(Rule::AllAccess),
+        table::Entry::Rows(rows) => rows
+            .iter()
+            .find(|(methods, _)| methods.contains(&method))
+            .map(|(_, r)| *r),
     }
-    if ALL_ACCESS.contains(&pattern) {
-        return Some(Rule::AllAccess);
-    }
-    RULES
-        .iter()
-        .chain(knn::RULES.iter())
-        .find(|(methods, p, _)| *p == pattern && methods.contains(&method))
-        .map(|(_, _, r)| *r)
 }
 
 /// The rule a request is held to: its row, and `all_access` for a prefix
@@ -360,25 +360,24 @@ fn allowed(
                 return Err(action.to_owned());
             }
             // A bulk body may carry any of these, so each is needed.
-            ["index", "create", "update", "delete"]
-                .iter()
-                .map(|kind| format!("indices:data/write/{kind}"))
-                .find(|item| !config.indices_allow(user, item, &["*"]))
-                .map_or(Ok(()), Err)
+            [
+                "indices:data/write/index",
+                "indices:data/write/create",
+                "indices:data/write/update",
+                "indices:data/write/delete",
+            ]
+            .iter()
+            .find(|item| !config.indices_allow(user, item, &["*"]))
+            .map_or(Ok(()), |item| Err((*item).to_owned()))
         }
         Rule::Index(action) | Rule::Filtered(action) => {
-            let names = match req.path_param("index") {
-                Some(Some(expression)) => elements(&expression)
-                    // ALLOC: one request's index names, at most the path's length.
-                    .map(|v| v.into_iter().map(str::to_owned).collect::<Vec<_>>()),
-                // A route with no `{index}` or an undecodable one is not allowed by a name.
-                _ => None,
-            };
-            let Some(names) = names else {
+            // A route with no `{index}` or an undecodable one is not allowed by a name.
+            let Some(Some(expression)) = req.path_param("index") else {
                 return Err(action.to_owned());
             };
-            // ALLOC: one request's index names, at most the path's length.
-            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let Some(refs) = elements(&expression) else {
+                return Err(action.to_owned());
+            };
             let granted = if matches!(rule, Rule::Filtered(_)) {
                 config.index_scope(user, action, &refs).is_some()
             } else {
