@@ -181,6 +181,11 @@ fn a_write_for_an_unheld_shard_goes_to_the_member_with_room_when_this_node_is_ne
     assert_eq!(one.role.shard_cap_stats().held, 4);
     assert_eq!(owner_of(&one, "e"), Owner::Node("node-2".into()));
     assert_eq!(one.role.shard_cap_stats().steered, 1);
+    assert_eq!(
+        one.role.place_of("ue", 0),
+        oss_transport::actions::held::Place::Moved("node-2".into()),
+        "a shard steered away is named where it went"
+    );
 }
 
 #[test]
