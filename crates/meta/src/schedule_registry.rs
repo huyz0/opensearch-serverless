@@ -149,7 +149,7 @@ impl ScheduleRegistry {
     /// The shards a scheduler reads to find every tenant: the active ones
     /// when the registry keeps the bitmap, otherwise all of them. One read
     /// of the bitmap, and a scan of every shard once, when it is absent, and
-    /// again every [`REPAIR_EVERY`] visits.
+    /// again every 12 visits.
     ///
     /// # Errors
     ///
