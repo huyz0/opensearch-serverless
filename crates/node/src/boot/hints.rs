@@ -3,15 +3,21 @@
 //! registered here; a plugin registers its own on [`Hints::topics`].
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use oss_cluster::lease::Membership;
 use oss_meta::{TOPIC_SCHEDULES, TOPIC_SETTINGS};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 
+use super::follow::Following;
+use super::renew::Renewal;
 use super::support::Held;
 use crate::handlers::{Duplicate, Registry};
-use crate::meta_hint::{Epoch, HINT_GAP, HintHandler, Hinter, RelaySlot, Seen, Slot, Topics};
+use crate::meta_hint::{
+    DigestHandler, Epoch, HINT_GAP, HintHandler, Hinter, Prober, RelaySlot, Seen, Slot, Topics,
+};
+use crate::search::SearchService;
 
 /// What the node's loops read to be hurried, and where components register.
 pub(super) struct Hints {
@@ -25,6 +31,17 @@ pub(super) struct Hints {
     pub(super) settings: Arc<Slot>,
     /// Counts schedule hints; each scheduler loop compares.
     pub(super) schedules: Arc<Epoch>,
+}
+
+impl Hints {
+    /// Has the cluster settings thread read when a peer hints it, the node
+    /// tell peers the register generation it has applied, and `search` read
+    /// its dynamic settings from the snapshot the thread keeps.
+    pub(super) fn follow(&self, following: &Following, search: &SearchService<oss_blob::Shared>) {
+        self.settings.set(following.reread());
+        search.set_settings(following.live(), Default::default());
+        self.topics.track(TOPIC_SETTINGS, following.generation());
+    }
 }
 
 /// Has the node answer a peer's hint, with the core's topics registered.
@@ -46,6 +63,7 @@ pub(super) fn register(registry: &mut Registry) -> Result<Hints, Duplicate> {
         HintHandler::ACTION,
         HintHandler::relaying(topics.clone(), Arc::clone(&seen), Arc::clone(&relay)),
     )?;
+    registry.add(DigestHandler::ACTION, DigestHandler::new(topics.clone()))?;
     Ok(Hints {
         seen,
         relay,
@@ -63,7 +81,15 @@ pub(super) fn start(
     auth: &Arc<Authenticator>,
     membership: &Arc<Membership>,
     node_id: &str,
-) {
+    probe_every: Duration,
+) -> Option<Renewal> {
+    let prober = Prober::new(
+        Arc::clone(&client),
+        Arc::clone(auth),
+        Held(Arc::clone(membership)),
+        node_id,
+        hints.topics.clone(),
+    );
     let hinter = Arc::new(Hinter::new(
         client,
         Arc::clone(auth),
@@ -77,4 +103,10 @@ pub(super) fn start(
         topics.apply(topic);
         hinter.notify(topic);
     }));
+    // The repair for a hint that did not arrive: a digest swapped with one
+    // random peer a probe, no store request.
+    Renewal::spawn_named("meta-probe", probe_every, move || {
+        prober.probe();
+    })
+    .ok()
 }

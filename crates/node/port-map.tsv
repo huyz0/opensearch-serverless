@@ -244,6 +244,7 @@ src/restore_background.rs	new		the switch, the cap, the owned reservation and th
 src/snapshot_restore_background.rs	new		a restore that answers once its marked descriptors exist and copies on a thread of its own; the shell restores through its cluster-state task queue
 src/boot/config/commit_tests.rs	new		tests of OSS_COMMIT_STAGING and OSS_COMMIT_CHECKPOINT_MS
 src/boot/config/lease_timing.rs	new		the lease renewal and refresh intervals, split out of the boot config to keep it under the size limit
+src/boot/config/meta_timing.rs	new		the cluster settings poll and the digest probe intervals, split out of the boot config to keep it under the size limit
 src/assemble_publishing.rs	new		the publishing a node's configuration asks for, split out of assemble.rs to keep it under the size limit
 src/writer/logged.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/LoggedCommits.java	the role's calls: log a staged commit, release at the register write, forget on release
 src/boot/config/commits.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/CommitStaging.java@429b4cbc	the staging and logging variables
@@ -586,6 +587,7 @@ src/job_loop/mod.rs	new		the one loop and pool that run due scheduled work (ADR 
 src/job_loop/pool.rs	new		the bounded tenant-fair worker pool: a per-tenant running cap, round-robin across tenants, a bounded queue that skips and counts
 src/job_loop/pool_tests.rs	new		the pool: the cap, the full queue, a panicking item, stop
 src/meta_hint.rs	new		a peer that changed the cluster settings or a schedule registry hints the others to read it now; the Java has no such action
+src/meta_hint/digest.rs	new		a node swaps what it has applied of each tracked topic with one random peer and reads what the peer has more of; the Java has no such action
 src/meta_hint/relay.rs	new		a hint carries an id and hops and is passed on to random peers, each node dropping one it has seen; the Java has no such action
 src/meta_hint/send.rs	new		the thread that sends a hint to random live peers, signed as every transport call; the Java has no such action
 src/boot/hints.rs	new		wires the change hint at boot; the Java has none
