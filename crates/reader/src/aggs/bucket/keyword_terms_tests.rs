@@ -347,3 +347,37 @@ fn a_keyword_shard_drops_buckets_under_its_minimum_with_their_sub_lists() {
         vec![vec![Value::ValueCount(4)], vec![Value::ValueCount(2)]]
     );
 }
+
+/// `cargo test -p oss-reader --release keyword_reduce_bench -- --ignored --nocapture`
+#[test]
+#[ignore = "timing only"]
+fn keyword_reduce_bench() {
+    let s = spec(100, 160, 1, TermsOrder::CountDesc);
+    let shards = 100usize;
+    let parts: Vec<KeywordTermsResult> = (0..shards)
+        .map(|sh| {
+            let names: Vec<String> = (0..160)
+                .map(|i| format!("tenant-{:06}", (i * 7 + sh * 13) % 4000))
+                .collect();
+            let mut b: Vec<(&str, u64)> = names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.as_str(), 1000 - i as u64))
+                .collect();
+            b.sort_by(|a, b| a.0.cmp(b.0));
+            b.dedup_by(|a, b| a.0 == b.0);
+            shard(&s, 0, &b)
+        })
+        .collect();
+    let refs: Vec<&KeywordTermsResult> = parts.iter().collect();
+    let n = 300;
+    let t = std::time::Instant::now();
+    let mut sink = 0usize;
+    for _ in 0..n {
+        sink += reduce_results(&refs).buckets.len();
+    }
+    println!(
+        "us/reduce={} sink={sink}",
+        t.elapsed().as_micros() / n as u128
+    );
+}

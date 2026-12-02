@@ -112,7 +112,7 @@ fn leading_blank(buf: &[u8]) -> usize {
 pub(crate) fn scan(buf: &[u8], limits: &HeadLimits) -> Result<Scan, RestError> {
     let start = leading_blank(buf);
     let rest = &buf[start..];
-    let Some(line_end) = rest.iter().position(|&b| b == b'\n') else {
+    let Some(line_end) = memchr::memchr(b'\n', rest) else {
         if rest.len() > limits.max_initial_line {
             return Err(too_long_line(limits.max_initial_line));
         }
@@ -124,7 +124,7 @@ pub(crate) fn scan(buf: &[u8], limits: &HeadLimits) -> Result<Scan, RestError> {
     let headers_start = line_end.saturating_add(1);
     let mut pos = headers_start;
     loop {
-        let Some(nl) = rest[pos..].iter().position(|&b| b == b'\n') else {
+        let Some(nl) = memchr::memchr(b'\n', &rest[pos..]) else {
             if rest.len().saturating_sub(headers_start) > limits.max_header_bytes {
                 return Err(too_long_header(limits.max_header_bytes));
             }

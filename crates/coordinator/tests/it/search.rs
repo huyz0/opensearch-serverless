@@ -27,7 +27,7 @@ fn hits(total: u64, scored: &[f32], aggs: Vec<Partial>) -> Hits {
             .map(|(i, s)| Hit {
                 doc: i as i32,
                 score: Some(*s),
-                sort: Vec::new(),
+                sort: Default::default(),
             })
             .collect(),
         aggregations: aggs,

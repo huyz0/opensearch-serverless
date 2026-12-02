@@ -9,7 +9,7 @@ fn scored(doc: i32, score: f32) -> Hit {
     Hit {
         doc,
         score: Some(score),
-        sort: Vec::new(),
+        sort: Default::default(),
     }
 }
 
@@ -17,7 +17,7 @@ fn keyed(doc: i32, value: SortValue) -> Hit {
     Hit {
         doc,
         score: None,
-        sort: vec![value],
+        sort: [value].into_iter().collect(),
     }
 }
 

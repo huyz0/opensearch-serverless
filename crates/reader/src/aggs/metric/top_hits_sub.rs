@@ -8,7 +8,7 @@ use crate::aggs::metric::top_hits::{TopHitsPlan, TopHitsResult, plan};
 use crate::aggs::metric::{MetricAgg, Value};
 use crate::failure::Failure;
 use crate::fetch::docvalue_fields;
-use crate::search::{Hit, ShardError};
+use crate::search::{Hit, ShardError, SortValues};
 use crate::search_sort::KeyKind;
 
 /// The engine's node for a `top_hits` under a bucket aggregation: each
@@ -121,7 +121,7 @@ pub(crate) fn sub_values<S: BlobStore + 'static>(
                                 doc: d.doc_id,
                                 score: Some(d.score),
                                 // ALLOC: empty.
-                                sort: Vec::new(),
+                                sort: SortValues::new(),
                             })
                             // ALLOC: one hit, at most the inner result window a bucket.
                             .collect(),

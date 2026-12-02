@@ -52,7 +52,8 @@ pub(super) fn run_monitors(
             visibility_lag_ms: 5_000,
         },
     )
-    .ok()?;
+    .ok()?
+    .with_backup_grace(i64::try_from(boot.plugins.alerting_backup_grace_millis).unwrap_or(10_000));
     let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
     Renewal::spawn_named("alerting-monitors", EVERY, move || {
         let live: Vec<String> = members

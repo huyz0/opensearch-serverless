@@ -1,6 +1,6 @@
 # 0102: write-path speedups that change no byte on disk and no request
 
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 

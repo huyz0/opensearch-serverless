@@ -16,7 +16,7 @@ use crate::OpenShard;
 use crate::dsl::SearchSource;
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
-use crate::search::{Hit, ShardError, scored_fields};
+use crate::search::{Hit, ShardError, SortValues, scored_fields};
 use crate::search_top::Top;
 
 /// One rescorer, its query built.
@@ -182,7 +182,7 @@ impl Plan {
                 doc: h.doc,
                 score: Some(h.score),
                 // ALLOC: empty; a search by score carries no sort values.
-                sort: Vec::new(),
+                sort: SortValues::new(),
             })
             // ALLOC: one hit a result, at most MAX_RESULT_WINDOW.
             .collect();

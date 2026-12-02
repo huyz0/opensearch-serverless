@@ -48,6 +48,8 @@ struct Owned {
     period_ms: i64,
     /// The cron schedule, when it has one.
     cron: Option<Cron>,
+    /// This node is the second to try the monitor, not the first.
+    backup: bool,
     body: Value,
 }
 
@@ -76,6 +78,9 @@ pub struct Scheduler {
     node: String,
     refresh_ms: i64,
     timing: Timing,
+    /// How long a backup claimer waits after a slot is due before it asks;
+    /// 0 asks at once, as the primary does.
+    backup_grace_ms: i64,
     state: Mutex<State>,
 }
 
@@ -125,8 +130,19 @@ impl Scheduler {
             node: node.to_owned(),
             refresh_ms,
             timing,
+            backup_grace_ms: 0,
             state: Mutex::new(State::default()),
         })
+    }
+
+    /// Makes a node that is a monitor's backup claimer wait `millis` after a
+    /// slot is due, then read the claim before it tries to write it: when the
+    /// primary has claimed, that is one read and no write. 0 is the old
+    /// behaviour, both nodes swap at once and the loser's write fails.
+    #[must_use]
+    pub fn with_backup_grace(mut self, millis: i64) -> Self {
+        self.backup_grace_ms = millis.max(0);
+        self
     }
 
     /// One pass at `now_ms` with `live` the nodes this node believes are
@@ -173,10 +189,27 @@ impl Scheduler {
             if hint.is_some_and(|(_, last)| slot <= last) {
                 continue;
             }
-            let claim = match self
-                .registry
-                .claim(&m.tenant, &m.id, slot, hint.map(|h| h.0))
-            {
+            let waits = m.backup && self.backup_grace_ms > 0;
+            if waits {
+                let due = match m.cron {
+                    Some(_) => end,
+                    None => i64::try_from(slot)
+                        .unwrap_or(i64::MAX)
+                        .saturating_add(1)
+                        .saturating_mul(m.period_ms)
+                        .saturating_add(self.timing.wait_ms()),
+                };
+                if now_ms < due.saturating_add(self.backup_grace_ms) {
+                    continue;
+                }
+            }
+            // A backup reads the claim first: a blind swap that loses is a billed write.
+            let claim = match self.registry.claim(
+                &m.tenant,
+                &m.id,
+                slot,
+                hint.map(|h| h.0).filter(|_| !waits),
+            ) {
                 Ok(c) => c,
                 Err(e) => {
                     report.failed.push((name, e.to_string()));
@@ -217,15 +250,16 @@ impl Scheduler {
         Ok(report)
     }
 
-    /// The two live nodes that try `tenant/monitor`.
-    fn tries(&self, name: &str, live: &[&str]) -> bool {
+    /// Whether this node is the first (`Some(false)`) or second (`Some(true)`)
+    /// of the two live nodes that try `tenant/monitor`, or neither.
+    fn role(&self, name: &str, live: &[&str]) -> Option<bool> {
         let key = ShardKey::new(name, 0);
         let first = owner(key, live.iter().copied());
         if first == Some(self.node.as_str()) {
-            return true;
+            return Some(false);
         }
         let rest: Vec<&str> = live.iter().copied().filter(|n| Some(*n) != first).collect();
-        owner(key, rest.iter().copied()) == Some(self.node.as_str())
+        (owner(key, rest.iter().copied()) == Some(self.node.as_str())).then_some(true)
     }
 
     fn refresh(&self, state: &mut State, now_ms: i64, live: &[&str]) -> Result<(), MetaError> {
@@ -258,15 +292,16 @@ impl Scheduler {
                 else {
                     continue;
                 };
-                if !self.tries(&format!("{tenant}/{id}"), live) {
+                let Some(backup) = self.role(&format!("{tenant}/{id}"), live) else {
                     continue;
-                }
+                };
                 let kept = held
                     .remove(&(tenant.clone(), id.to_owned()))
                     .filter(|o| o.content == entry.content);
                 let next = match kept {
                     Some(mut o) => {
                         o.period_ms = period;
+                        o.backup = backup;
                         o
                     }
                     None => {
@@ -284,6 +319,7 @@ impl Scheduler {
                             content: entry.content.clone(),
                             version: entry.version,
                             period_ms: period,
+                            backup,
                             cron: cron.map(|(expression, timezone)| {
                                 let next = crate::ism_run::cron::next_after(
                                     &expression,

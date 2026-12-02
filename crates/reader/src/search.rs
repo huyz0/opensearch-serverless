@@ -68,9 +68,13 @@ pub struct Hit {
     pub doc: i32,
     /// The score; `None` when sorted by fields without the score.
     pub score: Option<f32>,
-    /// The sort values; empty when sorted by score.
-    pub sort: Vec<SortValue>,
+    /// The sort values; empty when sorted by score. Inline for up to two
+    /// keys, so a typical sorted hit costs no allocation for them.
+    pub sort: SortValues,
 }
+
+/// A hit's sort values: two inline, more on the heap.
+pub type SortValues = smallvec::SmallVec<[SortValue; 2]>;
 
 /// A search's hits on one shard.
 #[derive(Clone, Debug, PartialEq)]
