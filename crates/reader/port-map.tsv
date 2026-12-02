@@ -416,6 +416,9 @@ src/fetch/source_mask_tests.rs	new		tests of source masking
 src/dsl/tokenizer_pool.rs	new		a per-thread pool of reset JSON tokenizers; the Java parses with a fresh XContentParser
 src/dsl/queries/wrapper.rs	port	server/src/main/java/org/opensearch/index/query/WrapperQueryBuilder.java@3.10.0	fromXContent and doRewrite: the held source parsed in the wrapper's place; JSON sources only
 src/dsl/queries/wrapper_tests.rs	new		tests of the wrapper query, its refusals, the reservation and the bounds its held source shares
+src/dsl/queries/terms_lookup.rs	port	server/src/main/java/org/opensearch/indices/TermsLookup.java@3.10.0	the lookup parser, TermsQueryBuilder's lookup branch and fetch by id, and XContentMapValues.extractRawValues over the filtered source; read by a two-phase parse
+src/dsl/queries/terms_lookup_values.rs	port	server/src/main/java/org/opensearch/common/xcontent/support/XContentMapValues.java@3.10.0	filter with the path as the one include, then extractRawValues, walked over the recorded source without a filtered copy
+src/dsl/queries/terms_lookup_tests.rs	new		tests of the terms lookup: its refusals, reads, charges and value extraction
 src/dsl/queries/terms_set.rs	port	server/src/main/java/org/opensearch/index/query/TermsSetQueryBuilder.java@3.10.0	fromXContent, the setters' checks and doToQuery over the engine's CoveringQuery, FirstValueSource and PainlessMinimum
 src/dsl/queries/terms_set_tests.rs	new		tests of terms_set parsing, building and searching against a brute-force count
 src/dsl/tokens_tests.rs	new		tests of the token recorder and its pull parser

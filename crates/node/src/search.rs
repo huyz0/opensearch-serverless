@@ -111,6 +111,8 @@ pub struct SearchService<S: BlobStore + 'static> {
     scope: OnceLock<Arc<dyn scope::ReadScope>>,
     /// What freezes an index for a scroll; none, and a scroll is refused.
     scroll: OnceLock<Arc<dyn scroll::ScrollViews>>,
+    /// Where `terms` lookups read their documents; none, and one is refused.
+    docs: OnceLock<Arc<dyn body::DocSource>>,
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -148,6 +150,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             aliases: OnceLock::new(),
             scope: OnceLock::new(),
             scroll: OnceLock::new(),
+            docs: OnceLock::new(),
         }
     }
 
@@ -160,12 +163,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// installed already.
     pub fn set_search_pressure(&self, pressure: Arc<crate::warm_pressure::Pressure>) -> bool {
         self.pressure.set(pressure).is_ok()
-    }
-
-    /// Installs what a cold open asks for a staging writer's newest commit.
-    /// False when one is installed already.
-    pub fn set_newest_source(&self, source: Arc<dyn NewestSource>) -> bool {
-        self.newest.set(source).is_ok()
     }
 
     /// How many indexes are open.
@@ -229,7 +226,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
         };
-        let mut source = match uri_query::read_search_source(req, view.as_ref()) {
+        let mut source = match uri_query::read_search_source(req, view.as_ref(), self.lookup_docs())
+        {
             Ok(source) => source,
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
@@ -429,6 +427,7 @@ mod sql;
 mod template;
 #[path = "search_uri_query.rs"]
 mod uri_query;
+pub use body::DocSource;
 use body::{read_source, record_body};
 pub(crate) use open_shard::lock_pushed;
 use uri_query::SEARCH_PARAMS;

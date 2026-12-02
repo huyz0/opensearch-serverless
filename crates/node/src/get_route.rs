@@ -311,6 +311,21 @@ impl GetService {
     }
 }
 
+/// A `terms` lookup's document read as a realtime get: from the shard's
+/// owner, unrefreshed, as `TermsQueryBuilder.fetch` reads it.
+#[cfg(feature = "reader")]
+impl crate::search::DocSource for GetService {
+    fn source(
+        &self,
+        index: &str,
+        id: &str,
+        routing: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, RestError> {
+        let (_, found) = self.fetch(index, id, routing, true, false)?;
+        Ok(found.map(|doc| doc.source))
+    }
+}
+
 /// The routes of the document get APIs: `GET` and `HEAD` of each.
 ///
 /// # Errors

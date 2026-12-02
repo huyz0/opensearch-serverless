@@ -281,3 +281,47 @@ fn the_service_clock_counts_milliseconds_from_its_start() {
     assert!(later >= first + 20, "{first} then {later}");
     assert!(later < 60_000, "{later}");
 }
+
+/// A document source that reads nothing.
+struct NoDocs;
+
+impl super::DocSource for NoDocs {
+    fn source(
+        &self,
+        _index: &str,
+        _id: &str,
+        _routing: Option<&str>,
+    ) -> Result<Option<Vec<u8>>, oss_rest::RestError> {
+        Ok(None)
+    }
+}
+
+/// A security scope that narrows nothing.
+struct OpenScope;
+
+impl super::scope::ReadScope for OpenScope {
+    fn scope(
+        &self,
+        _req: &oss_rest::Request<'_>,
+    ) -> Result<Option<super::scope::ReadView>, oss_rest::RestError> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn terms_lookups_read_the_installed_documents_unless_security_is_on() {
+    use super::body::Docs;
+    let (service, _, _) = service_for_two();
+    assert!(matches!(
+        service.lookup_docs(),
+        Docs::Refused("the [terms] lookup here")
+    ));
+    assert!(service.set_doc_source(Arc::new(NoDocs)));
+    assert!(!service.set_doc_source(Arc::new(NoDocs)));
+    assert!(matches!(service.lookup_docs(), Docs::Read(_)));
+    assert!(service.set_read_scope(Arc::new(OpenScope)));
+    assert!(matches!(
+        service.lookup_docs(),
+        Docs::Refused("the [terms] lookup with the security plugin on")
+    ));
+}

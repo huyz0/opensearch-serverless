@@ -16,6 +16,15 @@ use crate::open_indexes::{Found, Lead};
 use oss_reader::commit_push::PushedCommits;
 
 impl<S: BlobStore + 'static> SearchService<S> {
+    /// Installs what a cold open asks for a staging writer's newest commit.
+    /// False when one is installed already.
+    pub fn set_newest_source(
+        &self,
+        source: Arc<dyn oss_reader::commit_push::NewestSource>,
+    ) -> bool {
+        self.newest.set(source).is_ok()
+    }
+
     /// Reserves `bytes` from `open_indexes`, closing the least recently
     /// searched indexes no search holds until it fits; refused when none is
     /// left to close.
