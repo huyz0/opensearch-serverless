@@ -152,6 +152,7 @@ pub mod knn_train_route;
 pub(crate) mod knn_trainer;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod lease_age;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod lease_announce;
 #[cfg(feature = "writer")]
 pub mod lifecycle;
