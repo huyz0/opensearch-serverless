@@ -186,3 +186,27 @@ fn an_exception_with_its_own_root_reports_itself_as_the_root_cause() {
     });
     assert_eq!(body(&e), want);
 }
+
+#[test]
+fn held_bytes_counts_texts_metadata_and_causes() {
+    let plain = Exception::new("k", "");
+    assert_eq!(
+        plain.held_bytes(),
+        0,
+        "a borrowed kind and an empty reason hold nothing"
+    );
+    // ALLOC: a test's one reason.
+    let reason = Exception::new("k", String::with_capacity(40));
+    assert_eq!(reason.held_bytes(), 40);
+    let owned_kind = Exception::new(String::from("kind"), "");
+    assert_eq!(owned_kind.held_bytes(), 4);
+    let meta = Exception::new("k", "")
+        .with_meta(String::from("key"), Meta::Str(String::from("value")))
+        .with_meta("n", Meta::Int(1))
+        .with_meta("stack", Meta::EmptyList);
+    assert!(meta.held_bytes() >= 3 + 5 + 3 * std::mem::size_of::<(Cow<'static, str>, Meta)>());
+    // ALLOC: a test's one reason.
+    let cause = Exception::new("c", String::with_capacity(8));
+    let caused = Exception::new("k", "").caused_by(cause);
+    assert_eq!(caused.held_bytes(), std::mem::size_of::<Exception>() + 8);
+}
