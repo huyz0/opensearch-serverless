@@ -253,7 +253,8 @@ impl ShardHeadStore {
     /// folded into one swap by the current owner, who has published
     /// everything it acknowledged. Answers the head written, or `None` when
     /// the head moved, names someone else, or is a bucket's member (those
-    /// are given back and taken as before): 2 requests.
+    /// are given back and taken as before): 2 requests, after the
+    /// descriptor read that finds whether the index is bucketed.
     ///
     /// # Errors
     ///
@@ -274,10 +275,14 @@ impl ShardHeadStore {
         let Some((generation, current)) = self.read_raw(&key)? else {
             return Ok(None);
         };
+        // As `release`'s checks, and stricter in two ways: a head with no
+        // uuid is not handed on (the move falls back to a release), nor one
+        // to this node itself.
         if current.term != term
             || !current.owned_by(node_id, ephemeral_id)
             || current.owner_ephemeral_id.is_none()
             || current.index_uuid.as_deref() != Some(index_uuid)
+            || to_node == node_id
         {
             return Ok(None);
         }

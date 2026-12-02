@@ -21,7 +21,7 @@ Delivered in slices. Each slice is merged with its own criteria, behind `serverl
 ## Acceptance criteria
 
 - AC-1: a transfer writes the new owner at the next term with the same uuid and writers, in one read and one swap, and the old owner can then neither release nor transfer it.
-- AC-2: a transfer by a process the head does not name at that term and uuid, or of a missing head, changes nothing.
+- AC-2: a transfer by a process the head does not name at that term and uuid, of a head naming a node alone, to the holder's own node, of a missing head, or that loses its swap, changes nothing; a transfer keeps the writers the head names and stamps a fresh claim. (A bucket member's `None` is the `member_of` guard, with no test until bucketed indexes are moved.)
 - AC-3 (slice 2): prepare round-trips on the wire; a node that does not handle it answers an unknown action, and the holder moves the shard cold.
 - AC-4 (slice 3): a standby is adopted only under the conditions above. A head taken by `acquire` after a prepare, a different term or uuid, named writers, a manifest that does not build on the standby, files over the byte bound, or no standby each open cold.
 - AC-5 (slice 3): the standby cap, expiry and memory reservation hold, and a standby never adopted returns its memory.

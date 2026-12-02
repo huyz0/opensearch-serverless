@@ -241,6 +241,7 @@ fn a_transfer_names_the_new_owner_at_the_next_term_in_one_read_and_one_swap() {
     let fleet = Fleet::new();
     let heads = heads(&fleet);
     heads.acquire("logs", 0, "n1", "en1", Some("u1")).unwrap();
+    fleet.clock.advance(5_000);
     let before = fleet.total();
     let moved = heads
         .transfer("logs", 0, ("n1", "en1"), 1, "u1", ("n2", "en2"))
@@ -325,4 +326,64 @@ fn a_transfer_that_loses_its_swap_to_a_release_answers_none_and_writes_nothing()
     let head = heads(&fleet).read("logs", 0).unwrap().unwrap();
     assert_eq!(head.owner_node_id, None, "the release stands");
     assert_eq!(head.term, 1);
+}
+
+/// A head written as `head`, raw.
+fn plant(fleet: &Fleet, head: &oss_format::ShardHead) {
+    fleet
+        .store
+        .create_register(&shard_head_key(BASE, "logs", 0), &head.to_bytes().unwrap())
+        .unwrap();
+}
+
+fn held_by_n1(writers: &[&str], ephemeral: Option<&str>) -> oss_format::ShardHead {
+    oss_format::ShardHead {
+        index: "logs".to_owned(),
+        shard: 0,
+        term: 3,
+        owner_node_id: Some("n1".to_owned()),
+        owner_ephemeral_id: ephemeral.map(str::to_owned),
+        lease_expires_at_millis: i64::MAX,
+        index_uuid: Some("u1".to_owned()),
+        writers: writers.iter().map(|w| (*w).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn a_transfer_keeps_the_writers_whose_logs_the_new_owner_reads() {
+    let fleet = Fleet::new();
+    let heads = heads(&fleet);
+    plant(&fleet, &held_by_n1(&["n0", "n9"], Some("en1")));
+    let moved = heads
+        .transfer("logs", 0, ("n1", "en1"), 3, "u1", ("n2", "en2"))
+        .unwrap()
+        .expect("transferred");
+    assert_eq!(moved.writers, vec!["n0".to_owned(), "n9".to_owned()]);
+    assert_eq!(moved.term, 4);
+}
+
+#[test]
+fn a_head_naming_a_node_alone_or_handed_to_its_own_node_is_not_transferred() {
+    let fleet = Fleet::new();
+    let heads = heads(&fleet);
+    let nameless = held_by_n1(&[], None);
+    plant(&fleet, &nameless);
+    assert_eq!(
+        heads
+            .transfer("logs", 0, ("n1", "en1"), 3, "u1", ("n2", "en2"))
+            .unwrap(),
+        None
+    );
+    assert_eq!(heads.read("logs", 0).unwrap().unwrap(), nameless);
+    let fleet = Fleet::new();
+    let heads = self::heads(&fleet);
+    let held = held_by_n1(&[], Some("en1"));
+    plant(&fleet, &held);
+    assert_eq!(
+        heads
+            .transfer("logs", 0, ("n1", "en1"), 3, "u1", ("n1", "en1b"))
+            .unwrap(),
+        None
+    );
+    assert_eq!(heads.read("logs", 0).unwrap().unwrap(), held);
 }
