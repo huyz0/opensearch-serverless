@@ -141,6 +141,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::MoreLikeThis(q, _) => super::more_like_this::build(cx, q),
         More::DistanceFeature(q, _) => super::distance_feature::build(cx, q),
         More::CombinedFields(q, _) => super::combined_fields::build(cx, q),
+        More::Common(q, _) => super::common::build(cx, q),
         More::Intervals(q, _) => super::intervals_build::build(cx, q),
         More::Span(q, _) => super::spans_build::build(cx, q),
         // A logging query matches every document and adds nothing to a score.
@@ -157,8 +158,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
     }
 }
 
-/// A query that works on the terms of a field is refused on a field whose
-/// terms a pinned module made, which no query here can expand.
+/// Refuses a term-level query on a field whose terms a pinned module made.
 pub(super) fn not_on_a_pin(cx: &QueryContext<'_>, kind: &str, field: &str) -> Result<(), Failure> {
     match cx.mapping.get(field).and_then(|f| f.analyzer.as_deref()) {
         // ALLOC: error path; one message.

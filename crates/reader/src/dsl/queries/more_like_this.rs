@@ -31,7 +31,7 @@ use crate::lucene_query::{QueryContext, calculate_min_should_match, match_none};
 use crate::mapping::FieldType;
 
 #[path = "more_like_this_words.rs"]
-mod words;
+pub(super) mod words;
 
 /// `XMoreLikeThis.DEFAULT_MAX_NUM_TOKENS_PARSED`: the tokens of one like
 /// text that count.
@@ -259,7 +259,7 @@ pub fn build(cx: &QueryContext<'_>, q: &MoreLikeThis) -> Result<Clause, Failure>
     };
     // Above 0 since the parse.
     let max_query_terms = usize::try_from(q.max_query_terms).unwrap_or(0);
-    let analyzer = words::Analysis::new(cx, first, q.analyzer.as_deref())?;
+    let analyzer = words::Analysis::new(cx, first, q.analyzer.as_deref(), "more_like_this")?;
     let skip = analyzer.skip_terms(&q.unlike)?;
     let counted = analyzer.count(q, &skip)?;
     // ALLOC: one entry a distinct word, at most MAX_WORDS.

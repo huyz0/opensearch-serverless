@@ -12,6 +12,7 @@ pub mod bool_prefix;
 pub mod build;
 pub mod case_insensitive;
 pub mod combined_fields;
+pub mod common;
 pub mod compound;
 pub mod cross_fields;
 pub mod distance_feature;
@@ -92,6 +93,7 @@ pub const NAMES: &[&str] = &[
     "more_like_this",
     "distance_feature",
     "combined_fields",
+    "common",
     "intervals",
     "span_term",
     "span_near",
@@ -306,6 +308,8 @@ pub enum More {
     DistanceFeature(Box<distance_feature::DistanceFeature>, f32),
     /// `CombinedFieldsQueryBuilder`, and its boost.
     CombinedFields(Box<combined_fields::CombinedFields>, f32),
+    /// `CommonTermsQueryBuilder`, and its boost.
+    Common(Box<common::Common>, f32),
     /// `IntervalQueryBuilder`, and its boost.
     Intervals(Box<intervals::Intervals>, f32),
     /// A span query, and its boost.
@@ -341,6 +345,7 @@ impl More {
             | More::MoreLikeThis(_, boost)
             | More::DistanceFeature(_, boost)
             | More::CombinedFields(_, boost)
+            | More::Common(_, boost)
             | More::Intervals(_, boost)
             | More::Span(_, boost)
             | More::MatchNone { boost } => *boost,
@@ -386,6 +391,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "more_like_this" => more_like_this::parse(p),
         "distance_feature" => distance_feature::parse(p),
         "combined_fields" => combined_fields::parse(p),
+        "common" => common::parse(p),
         "intervals" => intervals::parse(p),
         name if name.starts_with("span_") || name == "field_masking_span" => spans::parse(name, p),
         _ => compound::parse_match_none(p),

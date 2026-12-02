@@ -101,6 +101,15 @@ pub(crate) fn scored_fields(query: &BooleanQuery) -> Vec<String> {
                             out.push(field.to_owned());
                         }
                     }
+                    // Its rewritten terms score with their field's norms.
+                    ExtendedQuery::CommonTerms(q) => {
+                        for (field, _) in &q.terms {
+                            if !out.contains(field) {
+                                // ALLOC: one name a scored field, at most the query's terms.
+                                out.push(field.clone());
+                            }
+                        }
+                    }
                     // Its length is the weighted sum of every field's norm.
                     ExtendedQuery::CombinedField(q) => {
                         for (field, _) in &q.fields {
