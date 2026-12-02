@@ -68,6 +68,15 @@ pub trait ShardOpener: Send + Sync {
         false
     }
 
+    /// Hands the head of a shard this node holds at `term` to process
+    /// `to` (node and ephemeral id) in one swap: `Some(true)` when it did,
+    /// `Some(false)` when the swap may have landed before its answer was
+    /// lost, `None` when the head cannot be handed over (an opener with no
+    /// heads, a bucket member, a head that no longer names this process).
+    fn hand_over(&self, _at: (&str, &str, u32), _term: i64, _to: (&str, &str)) -> Option<bool> {
+        None
+    }
+
     /// The ephemeral id of the process this opener takes heads as; `None`
     /// for an opener that takes no heads.
     fn ephemeral_id(&self) -> Option<&str> {
@@ -208,6 +217,10 @@ impl ShardOpener for HeadOpener {
         self.heads
             .release(index, shard, &self.node_id, &self.ephemeral_id, term, uuid)
             .unwrap_or(false)
+    }
+
+    fn hand_over(&self, at: (&str, &str, u32), term: i64, to: (&str, &str)) -> Option<bool> {
+        self.transfer_head(at, term, to)
     }
 }
 

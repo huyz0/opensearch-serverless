@@ -36,8 +36,11 @@ pub const PREPARED_MARKERS: usize = 1024;
 /// 22 and index names at most 255.
 pub const PREPARED_NAME_BYTES: usize = 255;
 
-/// The most bytes one standby restores; a larger commit opens cold.
-pub const STANDBY_MAX_BYTES: u64 = 512 << 20;
+/// The most bytes one standby restores; a larger commit is prepared with no
+/// standby and opens from the whole commit. The restore runs inside the
+/// prepare's call, so this bounds it well inside the holder's 30 s deadline
+/// (about 6 s at 20 MB/s).
+pub const STANDBY_MAX_BYTES: u64 = 128 << 20;
 
 /// The shards this node was asked to prepare.
 pub(super) struct Prepared {
