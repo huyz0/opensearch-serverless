@@ -36,11 +36,8 @@ fn tier_name(t: PolicyTier) -> &'static str {
     }
 }
 
-/// The status document: each plugin, whether it serves, why not, and its
-/// breaker, and what its event queue has delivered and dropped (null when it
-/// subscribed to no event). Answered from memory; it makes no store request.
 /// The built-in plugins with a route served now, and how many each has.
-fn served(routes: &[oss_rest::GatedRoute]) -> Vec<(&'static Builtin, usize)> {
+pub(super) fn served(routes: &[oss_rest::GatedRoute]) -> Vec<(&'static Builtin, usize)> {
     super::builtin::present(
         routes
             .iter()
@@ -49,6 +46,9 @@ fn served(routes: &[oss_rest::GatedRoute]) -> Vec<(&'static Builtin, usize)> {
     )
 }
 
+/// The status document: each plugin, whether it serves, why not, and its
+/// breaker, and what its event queue has delivered and dropped (null when it
+/// subscribed to no event). Answered from memory; it makes no store request.
 fn status(
     builtins: &[(&'static Builtin, usize)],
     registry: &Registry,

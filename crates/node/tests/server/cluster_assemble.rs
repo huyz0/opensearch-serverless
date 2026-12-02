@@ -199,4 +199,9 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
         call(&healthy, "GET", "/_cluster/health/zzz", None).status,
         404
     );
+    let plugins = call(&healthy, "GET", "/_cat/plugins?h=id,c", None).text();
+    assert!(
+        plugins.lines().any(|l| l.starts_with("n1 opensearch-")),
+        "the assembled node's built-ins: {plugins}"
+    );
 }

@@ -12,6 +12,7 @@ mod aggs_budgets;
 mod analyze;
 mod budgets;
 mod built;
+mod cat_plugins;
 mod collapse;
 #[cfg(feature = "coordinator")]
 mod coordinate;

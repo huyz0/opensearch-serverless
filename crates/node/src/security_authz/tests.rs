@@ -56,8 +56,15 @@ fn the_discovery_routes_are_cluster_monitor_actions_and_a_multi_get_needs_all_ac
         "/_nodes/{node_id}",
         "/_nodes/{node_id}/{metric}",
         "/_cat/nodes",
+        "/_cat/plugins",
     ] {
         assert_eq!(rule_of(false, Some(Method::Get), pattern), NODES_INFO);
+    }
+    for pattern in ["/_cat/cluster_manager", "/_cat/master"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), pattern),
+            Rule::Cluster("cluster:monitor/state")
+        );
     }
     for pattern in ["/_mget", "/{index}/_mget"] {
         assert_eq!(rule_of(false, Some(Method::Post), pattern), Rule::AllAccess);
