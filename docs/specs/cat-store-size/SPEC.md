@@ -8,9 +8,9 @@ Stock compatibility for `_cat/indices`'s `store.size` and `pri.store.size` ([cat
 
 - The index table gains `store.size` (aliases `ss`, `storeSize`) and `pri.store.size`. Neither is drawn unless `h` names it or a glob matches it; the default columns are unchanged.
 - When one is drawn, each row's value is the sum of the file lengths its shards' live commit manifests record: one register GET a shard (a bucketed member's from its bucket's manifest), four at a time. A shard that has published nothing counts 0.
-- A row any of whose shards cannot be read, whose manifest does not parse, records a file without a length or does not fit the 1 MiB read buffer, or whose member is not in its bucket, is `null`: a sum is never short.
+- A row any of whose shards cannot be read, whose manifest does not parse, records a file without a length or does not fit the 1 MiB read buffer, or whose member is not in its bucket, is `null`: a sum is never short. An index laid out in units (a `unit_layout`) sums its live units, never a retired or pending one; one whose layout does not read is `null` and reads nothing.
 - Past 100 shards across the rows, the request is refused with 400 `too_many_shards` before any commit is read.
-- `bytes` (`b`, `k`/`kb`, `m`/`mb`, `g`/`gb`, `t`/`tb`, `p`/`pb`) draws whole units; without it a size is drawn as `ByteSizeValue.toString` does (`2.9kb`, one decimal cut, none when 0). Another unit is 400.
+- `bytes` (`b`, `k`/`kb`, `m`/`mb`, `g`/`gb`, `t`/`tb`, `p`/`pb`) draws whole units; without it a size is drawn as `ByteSizeValue.toString` does (`2.9kb`, one decimal cut, none when 0). Another unit is 400, checked only when a size is drawn.
 - `pri.store.size` equals `store.size`: there are no replicas.
 
 ## Acceptance criteria
@@ -20,9 +20,12 @@ Stock compatibility for `_cat/indices`'s `store.size` and `pri.store.size` ([cat
 - AC-3: past 100 shards the request is 400 `too_many_shards` after the pattern's LIST and the descriptor reads alone (the `cat.store_size_refused.requests` budget); at or under it, it is answered.
 - AC-4: a size is drawn as stock draws one, and the size columns are drawn only when `h` names them, an alias or a glob.
 
+- AC-5: `s` on a size column orders rows by bytes (`5mb` above `2.9kb` above `10b`), reading the sizes even when `h` leaves them out, and a sort by another column reads none.
+- AC-6: an index with a `unit_layout` sums its live units alone, a GET each, and one whose layout does not read is `null` with no shard read; a page of `_list/indices` draws the sizes; `bytes` is checked only when a size is drawn.
+
 ## Test plan
 
-`crates/node/tests/cat_routes.rs` (AC-1 to AC-3), `crates/coordinator/tests/it/cat.rs` (AC-4).
+`crates/node/tests/cat_routes.rs` (AC-1 to AC-3, AC-5, AC-6), `crates/coordinator/tests/it/cat.rs` (AC-4).
 
 ## S3 request budget
 

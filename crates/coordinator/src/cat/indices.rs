@@ -80,6 +80,26 @@ pub fn table() -> Table<9> {
     .with_defaults(DEFAULTS)
 }
 
+/// Where the store size is in a row.
+pub const SIZE_AT: usize = 7;
+
+/// Whether `sort` (the `s` parameter) orders by a size column.
+#[must_use]
+pub fn sorts_by_size(sort: Option<&str>) -> bool {
+    sort.is_some_and(|sort| {
+        sort.split(',').map(str::trim).any(|key| {
+            let name = key
+                .strip_suffix(":desc")
+                .or_else(|| key.strip_suffix(":asc"))
+                .unwrap_or(key);
+            SIZE_COLUMNS.contains(&name)
+                || ALIASES
+                    .iter()
+                    .any(|(alias, header)| *alias == name && SIZE_COLUMNS.contains(header))
+        })
+    })
+}
+
 /// Whether `table` draws a size column, so its shards' commits must be read.
 #[must_use]
 pub fn draws_size(table: &Table<9>) -> bool {
