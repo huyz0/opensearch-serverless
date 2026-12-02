@@ -113,6 +113,8 @@ fn a_refused_update_changes_nothing() {
         (r#"{"index.number_of_shards":3}"#, 501),
         (r#"{"index.refresh_interval":"soon"}"#, 400),
         (r#"{"index.codec":"best_compression"}"#, 501),
+        // docs/specs/index-knn-setting AC-4: final, as in the k-NN plugin.
+        (r#"{"index.knn":true}"#, 501),
         (r#"{"index.blocks.read":"yes"}"#, 400),
         (r#"{"index.blocks.metadata":2}"#, 400),
         (r#"{"index.blocks.write":"yes"}"#, 400),
