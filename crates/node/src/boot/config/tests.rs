@@ -34,7 +34,7 @@ fn a_file_store_node_takes_the_defaults() {
     assert_eq!(c.memory_bytes, 1 << 30);
     assert_eq!(c.lease_ttl_millis, 60_000);
     assert_eq!(c.lease_refresh_millis, None);
-    assert_eq!(c.cluster_settings_poll_millis, 120_000);
+    assert_eq!(c.cluster_settings_poll_millis, 10_000);
     assert_eq!(c.refresh_every(), c.renew_every(), "as often as renewed");
     assert_eq!(c.index_confirm_millis, 5_000);
     assert_eq!(c.janitor_every_millis, 60_000);
