@@ -136,8 +136,8 @@ impl IndexService {
                 return Err(not_found(index));
             };
             let options = ParseOptions {
-                knn: self.knn.then_some(true),
-                knn_models: self.knn && self.model_refs.is_some(),
+                knn: self.knn_on().then_some(true),
+                knn_models: self.knn_on() && self.model_refs.is_some(),
                 geo: self.geo,
                 ..ParseOptions::default()
             };
@@ -220,10 +220,10 @@ impl IndexService {
         // An index that does not set `index.knn` takes it as true where the
         // node accepts the type, so a create that omits it keeps working.
         let options = ParseOptions {
-            knn: self.knn.then_some(index_knn.unwrap_or(true)),
+            knn: self.knn_on().then_some(index_knn.unwrap_or(true)),
             // A model field is accepted only where its references are kept.
-            knn_models: self.knn && self.model_refs.is_some(),
-            nested: self.nested,
+            knn_models: self.knn_on() && self.model_refs.is_some(),
+            nested: self.nested_on(),
             geo: self.geo,
         };
         let parsed = if pins.is_empty() {

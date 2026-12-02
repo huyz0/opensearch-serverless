@@ -238,14 +238,14 @@ impl Router {
         self.authorizer.as_deref()
     }
 
-    /// Every registered route: its method (none for a prefix route, which
-    /// takes any) and pattern.
+    /// Every route served now: its method (none for a prefix route, which
+    /// takes any) and pattern; a gated route whose gate is off is left out.
     pub fn routes(&self) -> Vec<(Option<Method>, &'static str)> {
-        self.routes
-            .iter()
-            .map(|r| (Some(r.method), r.pattern))
+        let live = self.routes.iter().filter(|r| r.live());
+        let prefixes = self.prefixes.iter().filter(|r| r.live());
+        live.map(|r| (Some(r.method), r.pattern))
+            .chain(prefixes.map(|r| (None, r.pattern)))
             // ALLOC: a test or startup listing, one entry a route.
-            .chain(self.prefixes.iter().map(|r| (None, r.pattern)))
             .collect()
     }
 
@@ -470,30 +470,9 @@ fn under(route: &Route, path: &str) -> bool {
     })
 }
 
-/// The segments of `path` as ranges, split as Java's `String#split("/")`
-/// splits after `PathTrie` skips the leading empty one.
-pub(crate) fn split(path: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
-    let trimmed = path.trim_end_matches('/');
-    let (start, body) = match trimmed.strip_prefix('/') {
-        Some(rest) => (1usize, rest),
-        None => (0, trimmed),
-    };
-    let mut pos = start;
-    let mut done = body.is_empty();
-    std::iter::from_fn(move || {
-        if done {
-            return None;
-        }
-        let rest = &path[pos..start.saturating_add(body.len())];
-        let len = rest.find('/').unwrap_or_else(|| {
-            done = true;
-            rest.len()
-        });
-        let r = pos..pos.saturating_add(len);
-        pos = r.end.saturating_add(1);
-        Some(r)
-    })
-}
+#[path = "router_split.rs"]
+mod router_split;
+pub(crate) use router_split::split;
 
 #[cfg(test)]
 #[path = "router_tests.rs"]

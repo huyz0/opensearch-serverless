@@ -342,7 +342,19 @@ fn a_gated_route_is_absent_while_its_gate_is_off() {
         found(&r, Method::Get, "/_after").is_some(),
         "None ends the gate"
     );
+    assert_eq!(
+        r.routes(),
+        [
+            (Some(Method::Get), "/_plain"),
+            (Some(Method::Get), "/_after")
+        ]
+    );
     gate.store(true, Ordering::Relaxed);
+    assert_eq!(
+        r.routes().len(),
+        4,
+        "a listing names the gated routes once on"
+    );
     assert!(found(&r, Method::Get, "/_plugins/_x").is_some());
     assert!(found(&r, Method::Get, "/_plugins/_y/z").is_some());
 }

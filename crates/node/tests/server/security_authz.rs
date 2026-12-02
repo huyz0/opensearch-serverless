@@ -11,10 +11,9 @@ const ADMIN: &str = "admin:Adm1n!Password";
 const USER: &str = "u:Zz9!longEnough";
 
 fn secured() -> Config {
-    Config {
+    let c = Config {
         index_templates: true,
         ingest_pipelines: true,
-        knn: true,
         snapshots: true,
         snapshots_take: true,
         security: true,
@@ -25,7 +24,9 @@ fn secured() -> Config {
         security_bcrypt_cost: 4,
         plugin_upstreams: vec!["http://127.0.0.1:1".into()],
         ..config()
-    }
+    };
+    oss_node::plugin_gates::PluginGates::set(&c.live.knn, true);
+    c
 }
 
 fn send(r: &Running, who: &str, method: &str, target: &str, body: Option<&str>) -> (u16, String) {

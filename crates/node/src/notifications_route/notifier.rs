@@ -9,7 +9,7 @@
 //! into, is charged to the open-indexes pool before it is allocated.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -59,6 +59,7 @@ pub struct Notifier {
     flights: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     sends: AtomicU64,
     skipped: AtomicU64,
+    gate: Option<Arc<AtomicBool>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -86,7 +87,16 @@ impl Notifier {
             flights: Mutex::new(HashMap::new()),
             sends: AtomicU64::new(0),
             skipped: AtomicU64::new(0),
+            gate: None,
         }
+    }
+
+    /// The notifier sending only while `gate` reads true; off, every send is
+    /// a failed delivery and reads nothing.
+    #[must_use]
+    pub fn with_gate(mut self, gate: Arc<AtomicBool>) -> Self {
+        self.gate = Some(gate);
+        self
     }
 
     /// What this notifier has counted and holds.
@@ -108,6 +118,13 @@ impl Notifier {
     /// As [`Notifier::send`], with the title an email or SNS subject carries.
     pub fn send_with_title(&self, config_id: &str, title: &str, text: &str) -> Delivery {
         self.sends.fetch_add(1, Ordering::Relaxed);
+        if self
+            .gate
+            .as_ref()
+            .is_some_and(|g| !g.load(Ordering::Relaxed))
+        {
+            return Delivery::failed(403, "notifications are off");
+        }
         let config = match self.config(config_id) {
             Ok(Some(c)) => c,
             Ok(None) => return Delivery::failed(404, "not found"),

@@ -198,8 +198,7 @@ impl oss_reader::knn::models::ModelLoader for ModelCache {
     }
 }
 
-/// Builds the node's model cache when k-NN is on and hands it to the
-/// searches (which load the models a shard's mapping names before opening
+/// Builds the node's model cache and hands it to the searches (which load the models a shard's mapping names before opening
 /// its segments) and to the writer (which does so before indexing).
 pub(crate) fn wire(
     config: &crate::assemble::Config,
@@ -207,9 +206,6 @@ pub(crate) fn wire(
     budget: &MemoryBudget,
     role: &crate::writer::WriterRole,
 ) -> Option<Arc<ModelCache>> {
-    if !config.knn {
-        return None;
-    }
     let service = KnnModelService::new(store, &config.base, config.pit_buffer_bytes);
     let cache = Arc::new(ModelCache::new(service, Arc::new(budget.clone())));
     let loader: Arc<dyn oss_reader::knn::models::ModelLoader> = cache.clone();

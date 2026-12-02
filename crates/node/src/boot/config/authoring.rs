@@ -33,7 +33,7 @@ pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config
     to.index_templates = from.authoring.index_templates;
     to.ingest_pipelines = from.authoring.ingest_pipelines;
     to.search_pipelines = from.authoring.search_pipelines;
-    to.notifications = from.authoring.notifications;
+    crate::plugin_gates::PluginGates::set(&to.live.notifications, from.authoring.notifications);
 }
 
 #[cfg(test)]

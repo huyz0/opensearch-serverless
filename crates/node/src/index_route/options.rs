@@ -1,14 +1,41 @@
 //! The switches a create reads when it parses a mapping.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::IndexService;
 
 impl IndexService {
     /// Accepts a `nested` object in a created index's mapping when `on`
     /// (`serverless.nested.enabled`); off, it is refused as unsupported.
     #[must_use]
-    pub fn with_nested(mut self, on: bool) -> Self {
-        self.nested = on;
+    pub fn with_nested(self, on: bool) -> Self {
+        self.with_nested_gate(Arc::new(on.into()))
+    }
+
+    /// Accepts `knn_vector` while `gate` reads true, as a running node's
+    /// switch says.
+    #[must_use]
+    pub fn with_knn_gate(mut self, gate: Arc<AtomicBool>) -> Self {
+        self.knn = gate;
         self
+    }
+
+    /// Accepts `nested` while `gate` reads true.
+    #[must_use]
+    pub fn with_nested_gate(mut self, gate: Arc<AtomicBool>) -> Self {
+        self.nested = gate;
+        self
+    }
+
+    /// Whether a create accepts `knn_vector` now.
+    pub(super) fn knn_on(&self) -> bool {
+        self.knn.load(Ordering::Relaxed)
+    }
+
+    /// Whether a create accepts `nested` now.
+    pub(super) fn nested_on(&self) -> bool {
+        self.nested.load(Ordering::Relaxed)
     }
 
     /// Accepts a `geo_point` field in a created index's mapping when `on`

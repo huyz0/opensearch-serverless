@@ -247,10 +247,8 @@ fn a_range_with_no_data_answers_an_empty_result_and_a_node_with_no_search_refuse
 /// 404, not a node that cannot search.
 #[test]
 fn an_assembled_node_previews_through_its_own_search() {
-    let config = oss_node::assemble::Config {
-        ad: true,
-        ..super::assemble::config()
-    };
+    let config = super::assemble::config();
+    oss_node::plugin_gates::PluginGates::set(&config.live.ad, true);
     let (r, _) = super::assemble::start_with(config, 256 << 20);
     let got = super::assemble::call(
         &r,
@@ -266,10 +264,8 @@ fn an_assembled_node_previews_through_its_own_search() {
 /// any search.
 #[test]
 fn a_pool_too_small_for_the_model_refuses_the_preview() {
-    let config = oss_node::assemble::Config {
-        ad: true,
-        ..super::assemble::config()
-    };
+    let config = super::assemble::config();
+    oss_node::plugin_gates::PluginGates::set(&config.live.ad, true);
     let (r, store) = super::assemble::start_with(config, 768 << 10);
     let gets = store.meter().count(S3Op::Get);
     let got = super::assemble::call(

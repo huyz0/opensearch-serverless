@@ -40,3 +40,4 @@ src/filter_path/mod.rs	port	libs/core/src/main/java/org/opensearch/core/xcontent
 src/filter_path/sink.rs	port	libs/core/src/main/java/org/opensearch/core/xcontent/filtering/FilterPathBasedFilter.java@49f238ed	the include and exclude decisions token by token, the frames opened only once something in them is kept
 src/filter_path/tests.rs	new		tests for filter_path
 src/response_parts.rs	new		reason phrases, a byte counter, a fixed-slice writer and a fixed string, moved out of response.rs
+src/router_split.rs	port	server/src/main/java/org/opensearch/common/path/PathTrie.java@49f238ed	path splitting as PathTrie splits on /, split out of router.rs to keep it under the size limit

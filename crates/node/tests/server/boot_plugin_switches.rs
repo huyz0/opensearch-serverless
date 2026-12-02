@@ -97,3 +97,60 @@ fn a_peer_follows_the_switch_at_its_next_read() {
     });
     wait_for("the peer follows at its poll", || !reports_served(&peer));
 }
+
+fn served(node: &Node, method: &str, path: &str) -> bool {
+    // Absent, a path is no handler (400), or 405 where another route takes
+    // its shape with other methods (`PUT /{index}` for `/_ltr`).
+    let r = call(node, method, path, None);
+    !(r.status == 405 || r.status == 400 && r.text().contains("no handler found"))
+}
+
+fn creates(node: &Node, index: &str, mapping: &str) -> u16 {
+    let body = format!(r#"{{"mappings":{{"properties":{mapping}}}}}"#);
+    call(node, "PUT", &format!("/{index}"), Some(&body)).status
+}
+
+const PLUGINS: [(&str, &str, &str); 4] = [
+    (
+        "serverless.ism.enabled",
+        "GET",
+        "/_plugins/_ism/policies/p1",
+    ),
+    (
+        "serverless.ad.enabled",
+        "GET",
+        "/_plugins/_anomaly_detection/detectors/d1",
+    ),
+    ("serverless.ltr.enabled", "GET", "/_ltr"),
+    ("serverless.knn.enabled", "GET", "/_plugins/_knn/models/m1"),
+];
+
+// AC-5, AC-6
+#[test]
+fn ism_ad_ltr_knn_and_nested_turn_off_and_on_while_the_node_runs() {
+    let dir = TempDir::new("plugin-switches-more");
+    let node = start(&config(dir.path(), "n1", "50")).expect("starts");
+    for (_, method, path) in PLUGINS {
+        assert!(served(&node, method, path), "{path} on by default");
+    }
+    let vector = r#"{"v":{"type":"knn_vector","dimension":2,"method":{"name":"hnsw","engine":"lucene","space_type":"l2"}}}"#;
+    let nested = r#"{"n":{"type":"nested"}}"#;
+    for (key, _, _) in PLUGINS {
+        put(&node, key, "false");
+    }
+    put(&node, "serverless.nested.enabled", "false");
+    for (_, method, path) in PLUGINS {
+        wait_for(path, || !served(&node, method, path));
+    }
+    wait_for("nested refused", || creates(&node, "n-off", nested) == 400);
+    assert_eq!(creates(&node, "v-off", vector), 400, "knn_vector refused");
+    for (key, _, _) in PLUGINS {
+        put(&node, key, "null");
+    }
+    put(&node, "serverless.nested.enabled", "true");
+    for (_, method, path) in PLUGINS {
+        wait_for(path, || served(&node, method, path));
+    }
+    wait_for("nested accepted", || creates(&node, "n-on", nested) == 200);
+    assert_eq!(creates(&node, "v-on", vector), 200, "knn_vector accepted");
+}

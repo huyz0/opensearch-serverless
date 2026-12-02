@@ -34,10 +34,7 @@ pub struct Config {
     pub geo_max_buckets: usize,
     /// Whether search pipelines are served and a search may name one.
     pub search_pipelines: bool,
-    /// `serverless.ltr.enabled`: serve the learning to rank store and its routes.
-    pub ltr: bool,
-    /// The plugin switches a running node follows (SQL, PPL, ML, async search,
-    /// observability, reports).
+    /// The plugin switches a running node follows.
     pub live: crate::plugin_gates::PluginGates,
     /// `serverless.sql.size_limit`: the most rows a statement returns.
     pub sql_size_limit: usize,
@@ -45,12 +42,6 @@ pub struct Config {
     pub sql_max_request_bytes: usize,
     /// `serverless.sql.max_buckets`: the most groups a statement reads.
     pub sql_max_buckets: usize,
-    /// `serverless.ism.enabled`: serve the index state management policy routes.
-    pub ism: bool,
-    /// `serverless.notifications.enabled`: serve the notifications config routes.
-    pub notifications: bool,
-    /// `serverless.ad.enabled`: serve the anomaly detection detector routes.
-    pub ad: bool,
     /// `OSS_PLUGINS`: the plugin policy text; empty names no plugin.
     pub plugin_policy: String,
     /// `serverless.plugins.grpc.enabled`: load the gRPC plugins the policy names.
@@ -83,10 +74,6 @@ pub struct Config {
     pub security_refresh_millis: u64,
     /// The bcrypt cost an internal user's password is hashed at.
     pub security_bcrypt_cost: u32,
-    /// `serverless.knn.enabled`: whether a create accepts `knn_vector`.
-    pub knn: bool,
-    /// `serverless.nested.enabled`: whether a create accepts `nested` objects.
-    pub nested: bool,
     /// `serverless.geospatial.index_fields`: whether a create accepts `geo_point` fields.
     pub geo: bool,
     /// Whether the read-only snapshot routes are served: `serverless.snapshots.enabled`.
@@ -206,18 +193,15 @@ impl Config {
             ingest_pipelines: false,
             geo_max_buckets: 64,
             search_pipelines: false,
-            ltr: false,
             live: {
                 let live = crate::plugin_gates::PluginGates::default();
                 crate::plugin_gates::PluginGates::set(&live.async_search, true);
+                crate::plugin_gates::PluginGates::set(&live.notifications, true);
                 live
             },
             sql_size_limit: 200,
             sql_max_request_bytes: 1 << 20,
             sql_max_buckets: 10_000,
-            ism: false,
-            notifications: true,
-            ad: false,
             plugin_policy: String::new(),
             plugins_grpc: true,
             plugins_native: true,
@@ -234,8 +218,6 @@ impl Config {
             security_audit: crate::security_setting::AuditSettings::default(),
             security_refresh_millis: 10_000,
             security_bcrypt_cost: crate::security_route::DEFAULT_COST,
-            knn: false,
-            nested: false,
             geo: false,
             snapshots: false,
             snapshots_take: false,

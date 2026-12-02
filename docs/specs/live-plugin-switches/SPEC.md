@@ -7,21 +7,24 @@ Settings are persisted and dynamic, as stock's plugin switches are: turning a pl
 ## Change
 
 - `oss_rest::Router::gated` gates the routes registered after it on an `AtomicBool`: while it reads false they are absent from resolution, so a request is answered exactly as a path nothing serves (400 `no handler found`, or a 405 naming only the methods still served).
-- `oss_node::plugin_gates::PluginGates` holds the flags of SQL, PPL, ML, async search, observability and reports, replacing their `assemble::Config` booleans. Their routes are always mounted and gated; SQL and PPL keep the stock `SQLFeatureDisabledException` answer, read from the flag on each request.
+- `oss_node::plugin_gates::PluginGates` holds the flags of SQL, PPL, ML, async search, observability, reports, ISM, AD, notifications, LTR, k-NN and nested, replacing their `assemble::Config` booleans. Their routes are always mounted and gated; SQL and PPL keep the stock `SQLFeatureDisabledException` answer, read from the flag on each request.
+- ISM's create hook and runner, and AD's detector loop, check their flag on each create and tick: off, a tick reads nothing. A notification send while notifications are off is a failed delivery (403 `notifications are off`) that reads nothing. `sltr` finds the model resolver only while LTR is on (`oss_reader::ltr::models::install_gated`). A create accepts `knn_vector` and `nested` while their flags are on.
 - The cluster settings thread (`boot::follow`) runs on every node, not only with the tail overlay on, and each read that finds a newer register applies it to the flags. The node that takes an update applies it at once through the change hint.
 
-Not changed: ISM, AD, alerting, notifications, LTR, k-NN, nested, gRPC and native plugins are still read at start (their loops and mapping checks are the next change). The defaults.
+Not changed: ISM history, gRPC and native plugins are still read at start. The defaults.
 
 ## Acceptance criteria
 
 - AC-1: a route gated on a flag that reads false is not found, for its method and for others, prefix routes included; a route registered before the gate or after `gated(None)` is unaffected; setting the flag serves it again.
 - AC-2: on a running node, `serverless.reports.enabled: false` and `serverless.sql.enabled: false` turn the reports paths into an unknown route and SQL into its disabled answer; removing the first and setting the second true serves them again.
 - AC-3: a peer that did not take the update follows it at its next poll, and the node that took it applies it without waiting for its own poll.
+- AC-5: ISM, AD, LTR and k-NN routes turn absent and back, and a create refuses `nested` and `knn_vector` and accepts them again, as the register says, on a running node.
+- AC-6: an assembled node's notifier sends nothing while notifications are off.
 - AC-4: the register sets each flag: its value, or its default when unset; a value the setting refuses leaves the flag as it was.
 
 ## Test plan
 
-AC-1 `crates/rest/src/router_tests.rs::a_gated_route_is_absent_while_its_gate_is_off`, seen red with every route live. AC-2 and AC-3 `crates/node/tests/server/boot_plugin_switches.rs`, seen red with the flags never applied. AC-4 `crates/node/src/plugin_gates.rs` tests.
+AC-1 `crates/rest/src/router_tests.rs::a_gated_route_is_absent_while_its_gate_is_off`, seen red with every route live. AC-2 and AC-3 `crates/node/tests/server/boot_plugin_switches.rs`, seen red with the flags never applied. AC-4 `crates/node/src/plugin_gates.rs` tests. AC-5 `boot_plugin_switches.rs::ism_ad_ltr_knn_and_nested_turn_off_and_on_while_the_node_runs`, seen red with those flags never applied. AC-6 `notifications_notifier.rs::an_assembled_node_holds_the_sender_and_it_sends_nothing_while_notifications_are_off`.
 
 ## S3 request budget
 
@@ -33,4 +36,4 @@ None: following the register is the compatible behaviour, and a flag check costs
 
 ## Risks
 
-A plugin off is still built: its services exist and hold what they did (no thread, no request), so turning it on needs nothing more. A request in flight when a plugin turns off finishes.
+A plugin off is still built: its services exist and hold what they did, and its loops tick without a request, so turning it on needs nothing more. A start with ML or notifications off now reads their operator variables (`OSS_ML_TRUSTED_ENDPOINTS`, the notification accounts) too, so a malformed one stops the start where it was skipped before. A request in flight when a plugin turns off finishes.

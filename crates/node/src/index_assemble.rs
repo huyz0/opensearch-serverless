@@ -43,15 +43,22 @@ pub(crate) fn index_service(
         indices = indices.with_pins(policy);
     }
     #[cfg(all(feature = "reader", feature = "writer"))]
-    if config.ism {
+    {
         let managed = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
             .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
         let ism = crate::ism_route::IsmService::new(store, &config.base, config.pit_buffer_bytes)
             .with_descriptors(managed);
-        indices = indices.with_created(Arc::new(ism).on_create());
+        let hook = Arc::new(ism).on_create();
+        let on = Arc::clone(&config.live.ism);
+        // A create attaches a matching policy only while ISM is on.
+        indices = indices.with_created(Arc::new(move |req, index, uuid, created| {
+            if crate::plugin_gates::PluginGates::on(&on) {
+                hook(req, index, uuid, created);
+            }
+        }));
     }
     #[cfg(all(feature = "reader", feature = "writer"))]
-    if config.knn {
+    {
         let refs = Arc::new(crate::knn_model_refs::ModelRefs::new(
             store,
             &config.base,
@@ -64,8 +71,8 @@ pub(crate) fn index_service(
     Ok(Arc::new(
         indices
             .with_events(events.clone())
-            .with_knn(config.knn)
-            .with_nested(config.nested)
+            .with_knn_gate(Arc::clone(&config.live.knn))
+            .with_nested_gate(Arc::clone(&config.live.nested))
             .with_geo(config.geo)
             .with_pipelines(config.ingest_pipelines)
             .with_search_pipelines(config.search_pipelines),

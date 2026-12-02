@@ -18,8 +18,8 @@ const EVERY: Duration = Duration::from_secs(5);
 /// The most time a stop spends writing checkpoints.
 const FLUSH_BUDGET: Duration = Duration::from_secs(5);
 
-/// Starts the loop when anomaly detection is on; `None` otherwise, and when
-/// the loop cannot start.
+/// Starts the loop, which runs detectors while anomaly detection is on;
+/// `None` when the loop cannot start.
 pub(super) fn run_detectors(
     node: &crate::assemble::Config,
     boot: &super::NodeConfig,
@@ -28,9 +28,7 @@ pub(super) fn run_detectors(
     hint: &Arc<crate::meta_hint::Epoch>,
     pool: Option<&Arc<Pool>>,
 ) -> Option<Renewal> {
-    if !node.ad {
-        return None;
-    }
+    let on = Arc::clone(&node.live.ad);
     let bounds = boot.plugins.ad_bounds;
     let runner = Runner::new(
         store,
@@ -93,6 +91,11 @@ pub(super) fn run_detectors(
         "ad-detectors",
         EVERY,
         move || {
+            // Off, a tick reads nothing; the loop picks up where the
+            // scheduler left off when the switch comes back on.
+            if !crate::plugin_gates::PluginGates::on(&on) {
+                return;
+            }
             let live: Vec<String> = members
                 .current()
                 .iter()
