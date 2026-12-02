@@ -225,7 +225,7 @@ pub fn field_doc(
     }
     Ok(FieldDoc {
         doc: i32::MAX,
-        values: longs,
+        values: longs.into(),
         terms,
     })
 }
