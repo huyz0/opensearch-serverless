@@ -221,7 +221,6 @@ impl<'t, T: Target> Bulk<'t, T> {
             .saturating_add(self.indexes_bytes())
     }
 
-    /// About how many bytes the indexes the request named are remembered at.
     /// About how many bytes the indexes the request named are remembered at:
     /// the map's table (a slot an entry, a control byte a slot and one group
     /// of control bytes more) and the names and texts the entries hold.
@@ -469,7 +468,7 @@ fn validation(errors: &[String]) -> RestError {
 /// The bytes a hash table of `capacity` entries of `entry` bytes allocates:
 /// its buckets, a power of two it fills to seven eighths (all but one below
 /// eight), each a slot and a control byte, and one group of 16 control bytes
-/// more.
+/// more (the widest group; padding is not counted).
 fn table_bytes(capacity: usize, entry: usize) -> usize {
     if capacity == 0 {
         return 0;

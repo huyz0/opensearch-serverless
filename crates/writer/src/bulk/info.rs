@@ -92,6 +92,20 @@ mod routing_tests {
         }
     }
 
+    #[test]
+    fn an_index_holds_its_name_uuid_and_pipelines() {
+        let mut plain = info(None);
+        plain.name = "logs".into();
+        plain.uuid = "abc123".into();
+        assert_eq!(plain.held_bytes(), 4 + 6);
+        let mut piped = plain.clone();
+        piped.default_pipeline = Some("first".into());
+        piped.final_pipeline = Some("finally".into());
+        assert_eq!(piped.held_bytes(), 4 + 6 + 5 + 7);
+        piped.default_pipeline = None;
+        assert_eq!(piped.held_bytes(), 4 + 6 + 7);
+    }
+
     // docs/specs/shard-modes AC-5
     #[test]
     fn a_layout_routes_and_lists_its_live_units_only() {

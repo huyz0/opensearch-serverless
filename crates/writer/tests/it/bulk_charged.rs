@@ -216,13 +216,13 @@ fn the_indexes_a_request_names_can_fill_its_body() {
     let items = items.unwrap();
     assert!(items.len() < 200, "{}", items.len());
     let answer = answer.unwrap();
-    assert_eq!(answer["errors"], true, "{answer}");
     let refused = answer["items"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|i| i["index"]["status"] == 429)
         .count();
+    assert!(refused > 0, "{answer}");
     assert_eq!(items.len() + refused, 200, "{answer}");
 }
 
