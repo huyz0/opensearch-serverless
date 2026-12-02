@@ -41,12 +41,12 @@ pub(super) fn read(
 ) -> Result<(Option<u64>, Logged), String> {
     // At least two of the default one-second commit periods, at most half the pack deadline.
     let checkpoint = bounded("OSS_COMMIT_CHECKPOINT_MS", "60000", 2_000, 150_000)?;
-    let staging = flag("OSS_COMMIT_STAGING", "false")?.then_some(checkpoint);
-    let logged = flag("OSS_COMMIT_LOGGED", "false")?;
+    let staging = flag("OSS_COMMIT_STAGING", "true")?.then_some(checkpoint);
+    let logged = flag("OSS_COMMIT_LOGGED", "true")?;
     if logged && staging.is_none() {
         return Err("OSS_COMMIT_LOGGED needs OSS_COMMIT_STAGING".to_owned());
     }
-    let open = flag("OSS_COMMIT_OPEN_FROM_LOGGED", "false")?;
+    let open = flag("OSS_COMMIT_OPEN_FROM_LOGGED", "true")?;
     if open && !logged {
         return Err("OSS_COMMIT_OPEN_FROM_LOGGED needs OSS_COMMIT_LOGGED".to_owned());
     }
