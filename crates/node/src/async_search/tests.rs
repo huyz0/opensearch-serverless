@@ -331,8 +331,10 @@ fn an_id_that_is_not_a_job_of_this_caller_is_not_found() {
 
 /// A backend whose search runs until it is told to stop, as a search over many
 /// shards does between them.
+#[cfg(feature = "writer")]
 struct Stoppable;
 
+#[cfg(feature = "writer")]
 impl crate::sql_route::SqlBackend for Stoppable {
     fn mapping(&self, _: &str) -> Result<Value, crate::sql_route::SqlFailure> {
         Ok(json!({}))
@@ -360,6 +362,7 @@ impl crate::sql_route::SqlBackend for Stoppable {
 
 // AC-6: a delete reaches the search itself, which stops, and the slot is freed
 // when its thread has.
+#[cfg(feature = "writer")]
 #[test]
 fn a_delete_stops_the_running_search_and_frees_its_slot() {
     let config = BudgetConfig::new(256 << 20)
