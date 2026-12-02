@@ -112,6 +112,9 @@ fn parse_level(
     pipes: &mut Vec<PipelineAgg>,
     metas: &mut MetaSink,
 ) -> Result<Vec<MetricAgg>, DslError> {
+    // Nesting past `MAX_NESTING` is refused once parsed; the parse itself
+    // recurses a level at a time, so it is held to the depth limit first.
+    crate::dsl::query::check_depth_of(p, "aggregations object")?;
     // ALLOC: one entry an aggregation, bounded by the body's recording.
     let mut aggs: Vec<MetricAgg> = Vec::new();
     loop {
