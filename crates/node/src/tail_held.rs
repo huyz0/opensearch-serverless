@@ -143,6 +143,11 @@ impl TailHeld {
         // again.
         held.refusing = false;
         held.skipped = false;
+        // A subscription whose answer missed writes is asked anew from the
+        // new commit: renewing it would keep that verdict.
+        if !held.complete {
+            held.subscription = NONE;
+        }
         let checkpoint = held.local_checkpoint;
         held.records.retain(|_, record| record.seq_no > checkpoint);
     }
@@ -171,6 +176,14 @@ impl TailHeld {
         self.lock()
             .get(&key(uuid, shard))
             .map_or(0, |held| held.next_ordinal)
+    }
+
+    /// Whether any record is held above the commit the shard's engines
+    /// opened on.
+    pub fn has_records(&self, uuid: &str, shard: u32) -> bool {
+        self.lock()
+            .get(&key(uuid, shard))
+            .is_some_and(|held| !held.records.is_empty())
     }
 
     /// The records held at or after an ordinal, in order.

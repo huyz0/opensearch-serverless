@@ -19,6 +19,8 @@ struct Facts {
     doubt: AtomicBool,
     on: AtomicBool,
     max: AtomicI64,
+    /// A shard handed here that the node opens when asked.
+    handed: AtomicBool,
 }
 
 impl Facts {
@@ -28,6 +30,7 @@ impl Facts {
             doubt: AtomicBool::new(false),
             on: AtomicBool::new(true),
             max: AtomicI64::new(5),
+            handed: AtomicBool::new(false),
         })
     }
 }
@@ -44,6 +47,14 @@ impl ShardFacts for Facts {
     }
     fn max_seq_no(&self, _: &str, _: u32) -> i64 {
         self.max.load(Ordering::SeqCst)
+    }
+    fn hold_handed(&self, index: &str, _: &str, _: u32) -> bool {
+        assert_eq!(index, "logs", "opened by its name");
+        let handed = self.handed.load(Ordering::SeqCst);
+        if handed {
+            self.writes.store(true, Ordering::SeqCst);
+        }
+        handed
     }
 }
 
@@ -302,4 +313,26 @@ fn shards_and_uuids_are_served_apart() {
     assert_eq!(r.serve.subscribers_of("other", 0), ["c"]);
     assert!(r.keep.keeps(U, 1) && r.keep.keeps("other", 0));
     assert_eq!(r.serve.claimed_through(U, 1), 8);
+}
+
+// A shard handed to this node that no write opened yet is opened at a
+// reader's ask, which is then answered how far its writes went.
+#[test]
+fn a_shard_handed_here_and_not_yet_open_is_opened_and_answers_its_claim() {
+    let r = rig();
+    r.facts.writes.store(false, Ordering::SeqCst);
+    r.facts.handed.store(true, Ordering::SeqCst);
+    let a = r.serve.answer(&ask("n1", 5, CHECK));
+    assert_eq!(a.claimed_through, 5);
+    assert!(r.facts.writes.load(Ordering::SeqCst), "opened");
+    // In doubt, nothing is opened.
+    let r = rig();
+    r.facts.writes.store(false, Ordering::SeqCst);
+    r.facts.handed.store(true, Ordering::SeqCst);
+    r.facts.doubt.store(true, Ordering::SeqCst);
+    assert_eq!(
+        r.serve.answer(&ask("n1", 5, CHECK)).claimed_through,
+        i64::MAX
+    );
+    assert!(!r.facts.writes.load(Ordering::SeqCst));
 }

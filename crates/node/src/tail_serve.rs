@@ -15,6 +15,7 @@ use std::time::Duration;
 use oss_cluster::lease::LeaseClock;
 use oss_transport::actions::tail::{CHECK, FetchRequest, FetchResponse, NONE, Record};
 
+pub use crate::tail_facts::ShardFacts;
 use crate::tail_keep::TailKeep;
 pub use crate::tail_subscription::Sent;
 use crate::tail_subscription::{Serving, Subscription};
@@ -23,19 +24,6 @@ use crate::tail_subscription::{Serving, Subscription};
 /// shell's `GRANT_MILLIS` (500) and `GRANT_MARGIN_MILLIS` (100), so the
 /// writer's end is always the later one.
 pub const GRANT_MILLIS: i64 = 600;
-
-/// What the node knows of a shard that a fetch's answer depends on.
-pub trait ShardFacts: Send + Sync {
-    /// Whether this node writes the shard.
-    fn writes(&self, uuid: &str, shard: u32) -> bool;
-    /// Whether this node's ownership is in doubt: its lease is past its
-    /// deadline, or a lapse or revocation has it re-reading its heads.
-    fn ownership_in_doubt(&self) -> bool;
-    /// Whether the tail overlay is on for the shard.
-    fn overlay_on(&self, uuid: &str, shard: u32) -> bool;
-    /// The highest sequence number the shard holds, or -1.
-    fn max_seq_no(&self, uuid: &str, shard: u32) -> i64;
-}
 
 /// A refreshing write waiting for the nodes a shard is pushed to.
 struct Waiter {
@@ -436,7 +424,10 @@ impl TailServe {
             complete: false,
             claimed_through,
         };
-        if !self.facts.writes(uuid, shard) || self.facts.ownership_in_doubt() {
+        // A shard handed here that no write opened yet is opened at the ask.
+        let name = &request.shard.index_name;
+        let holds = || self.facts.writes(uuid, shard) || self.facts.hold_handed(name, uuid, shard);
+        if self.facts.ownership_in_doubt() || !holds() {
             // Not this node's to say: no grant, and no claim a commit could
             // be compared with.
             return none(i64::MAX);

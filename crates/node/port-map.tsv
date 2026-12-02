@@ -647,3 +647,5 @@ src/writer/split/layout_cas.rs	new		swaps an index's unit layout by descriptor c
 src/boot/persisted.rs	new		the knobs moved from the environment to the cluster register, read once at start; the Java reads its node settings from opensearch.yml and the register through ClusterSettings
 src/boot/persisted_tests.rs	new		tests of the moved knobs over a file store register
 src/plugin_gates.rs	new		the plugin switches a running node follows from the cluster register; the Java plugins read their enabled settings through ClusterSettings update consumers
+src/tail_facts.rs	new		what a tail fetch answer needs to know of a shard, and the open of a shard handed here at the ask
+src/writer/opener/restore.rs	new		the restore of the commit a taken shard opens from

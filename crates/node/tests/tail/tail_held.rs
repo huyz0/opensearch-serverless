@@ -259,3 +259,23 @@ fn an_answer_to_a_renewal_with_another_subscription_is_a_new_subscription() {
         "w1 no longer holds the grant"
     );
 }
+
+// A subscription whose answer did not hold every write (the commit was older
+// than what the writer still kept) is not renewed by an engine on a newer
+// commit: renewing would keep the old verdict, so the shard would be refused
+// until it opened a commit its writer staged. It subscribes anew instead.
+#[test]
+fn an_incomplete_subscription_is_asked_anew_once_an_engine_opens_on_a_newer_commit() {
+    use oss_transport::actions::tail::NEW;
+    let h = TailHeld::new();
+    h.track(U, 0, 16);
+    h.answered(U, 0, "w1", NEW, 1_000, &answer(3, false, vec![]));
+    assert_eq!(h.subscription_to_ask(U, 0, "w1"), 3, "renewed meanwhile");
+    h.track(U, 0, 128);
+    assert_eq!(h.subscription_to_ask(U, 0, "w1"), NEW);
+    h.answered(U, 0, "w1", NEW, 1_100, &answer(4, true, vec![]));
+    assert!(h.holds(U, 0, "w1"));
+    // A complete one is kept: what it held still holds with a newer commit.
+    h.track(U, 0, 140);
+    assert_eq!(h.subscription_to_ask(U, 0, "w1"), 4);
+}

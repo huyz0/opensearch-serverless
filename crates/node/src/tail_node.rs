@@ -160,6 +160,13 @@ impl ShardFacts for RoleFacts {
     fn max_seq_no(&self, uuid: &str, shard: u32) -> i64 {
         self.role.max_seq_no(uuid, shard)
     }
+
+    fn hold_handed(&self, index: &str, uuid: &str, shard: u32) -> bool {
+        self.role
+            .index_info(index)
+            .filter(|info| info.uuid == uuid)
+            .is_some_and(|info| self.role.hold_handed(&info, shard))
+    }
 }
 
 struct Sink {

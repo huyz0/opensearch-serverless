@@ -440,3 +440,40 @@ fn a_dead_writer_that_is_also_the_owner_is_not_asked_again() {
     assert!(ensure(&r, 5).0);
     assert_eq!(r.fetcher.writers.lock().unwrap().len(), 1);
 }
+
+// A writer that handed the shard on warm leaves the commit it staged open on
+// the readers, while the node that took it acknowledges writes above it: the
+// search subscribes to that node and holds its tail, rather than only asking
+// how far its writes went and refusing until it publishes.
+#[test]
+fn a_writer_that_handed_the_shard_on_has_the_search_subscribe_to_its_owner() {
+    let r = rig_owner("taker");
+    r.held.track(U, 0, 5);
+    let mut answers = r.fetcher.answers.lock().unwrap();
+    answers.push(not_mine());
+    answers.push(answer(7, true, 9));
+    drop(answers);
+    assert!(ensure(&r, 5).0, "the owner's tail covers its claim");
+    assert_eq!(*r.fetcher.writers.lock().unwrap(), [W, "taker"]);
+    assert_eq!(r.fetcher.asked.lock().unwrap()[1], (NEW, 5));
+    assert!(r.held.granted(U, 0, "taker", 1_000));
+    assert_eq!(r.fresh.counts().1, 0, "no refusal");
+}
+
+// The node a live writer handed the shard to does not answer (its open is
+// slow, or it is gone): what it acknowledged is not known, and the writer's
+// last commit may be newer than the one open here, so the search is refused
+// rather than served as from a dead writer.
+#[test]
+fn an_owner_handed_the_shard_that_does_not_answer_refuses() {
+    let r = rig_owner("taker");
+    r.held.track(U, 0, 5);
+    r.fetcher.answers.lock().unwrap().push(not_mine());
+    assert!(!ensure(&r, 5).0);
+    assert_eq!(*r.fetcher.writers.lock().unwrap(), [W, "taker"]);
+    assert_eq!(r.fresh.counts().1, 1);
+    // With no engine the owner is only checked: the same.
+    let r = rig_owner("taker");
+    r.fetcher.answers.lock().unwrap().push(not_mine());
+    assert!(!ensure(&r, 5).0);
+}

@@ -323,6 +323,8 @@ pub mod stored_script_source;
 pub mod stored_template_source;
 #[cfg(feature = "writer")]
 pub mod tail_await;
+#[cfg(feature = "writer")]
+pub mod tail_facts;
 #[cfg(feature = "reader")]
 pub mod tail_fresh;
 #[cfg(feature = "reader")]

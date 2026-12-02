@@ -317,8 +317,13 @@ impl OverlaySource for OverlayBuilder {
                 })
             })
         };
-        // A shard no engine tracks here, or at another stage, is not ours.
-        if next == 0 || covers(&lock(&inner.slots)) != Some(false) {
+        // A shard no engine tracks here, or at another stage, is not ours;
+        // one whose commit holds every record pushed (a newer commit dropped
+        // them) has nothing to apply, and nothing was left out.
+        if next == 0
+            || covers(&lock(&inner.slots)) != Some(false)
+            || !inner.held.has_records(index_uuid, shard)
+        {
             return;
         }
         inner.build(&Job {

@@ -218,6 +218,33 @@ impl WriterRole {
         Ok(standbys < PREPARED_KEPT)
     }
 
+    /// Holds `shard` of `index` when its head was handed to this node: a
+    /// reader that asks the node the head names about a shard handed to it,
+    /// before any write opened it, has it opened, so the reader is answered
+    /// how far its writes went rather than "not this node's". Nothing is read
+    /// for a shard not prepared here, one head read for one prepared but not
+    /// handed over, and a head that was not handed here is never taken. An
+    /// open already running for the shard is not waited for: the asker is
+    /// answered "not this node's", which refuses its search, rather than park
+    /// a transport thread.
+    pub fn hold_handed(&self, index: &oss_writer::bulk::IndexInfo, shard: u32) -> bool {
+        if self.held(&index.uuid, shard) {
+            return true;
+        }
+        let Some(opener) = self.opener.as_ref() else {
+            return false;
+        };
+        if self.prepared(&index.uuid, shard).is_none() {
+            return false;
+        }
+        let _opening = match self.opening.stripe(&index.uuid, shard).try_lock() {
+            Ok(held) => held,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        self.held(&index.uuid, shard) || opener.open_handed(self, index, shard).unwrap_or(false)
+    }
+
     /// The term and commit generation shard `shard` of `index_uuid` was
     /// prepared for, when it was and that is not yet expired.
     pub fn prepared(&self, index_uuid: &str, shard: u32) -> Option<(i64, i64)> {
