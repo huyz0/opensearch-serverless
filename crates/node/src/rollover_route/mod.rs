@@ -198,7 +198,7 @@ impl RolloverService {
             self.counter
                 .as_ref()
                 .ok_or_else(max_docs_refusal)
-                .and_then(|c| c.count(&old, shards))
+                .and_then(|c| c.count(&old, &shards))
         })
         .map_err(refused)?;
         if dry_run || !evaluation.should_roll {
@@ -343,9 +343,9 @@ impl RolloverService {
         ))
     }
 
-    /// When the index `name` was created, in milliseconds, and its shard
-    /// count; 404 when it has no descriptor.
-    fn old_index(&self, name: &str) -> Result<(i64, u32, bool), RestError> {
+    /// When the index `name` was created, in milliseconds, and the shards a
+    /// count visits (the live units of a shard mode); 404 when it has no descriptor.
+    fn old_index(&self, name: &str) -> Result<(i64, Vec<u32>, bool), RestError> {
         // ALLOC: one buffer a rollover.
         let mut buf = vec![0u8; self.buffer_bytes];
         match self
@@ -355,7 +355,10 @@ impl RolloverService {
         {
             Some(record) => Ok((
                 record.created_at_millis,
-                record.number_of_shards,
+                oss_cluster::routing::IndexRouting::live_of(
+                    record.number_of_shards,
+                    record.unit_layout,
+                ),
                 crate::metadata_block::holds_block(record.settings, crate::metadata_block::KEY),
             )),
             None => Err(crate::get_route::index_not_found(name)),

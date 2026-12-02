@@ -34,8 +34,8 @@ pub(crate) enum JobError {
 
 /// The shards of the training index a run draws its sample from.
 pub(crate) trait ShardVectors {
-    /// How many shards the index has.
-    fn shards(&self) -> u32;
+    /// The shards to sample, ascending: the live units of a shard mode.
+    fn shards(&self) -> Vec<u32>;
     /// Offers shard `shard`'s live vectors to `reservoir`.
     fn sample(&self, shard: u32, reservoir: &mut Reservoir) -> Result<(), String>;
 }
@@ -135,7 +135,7 @@ impl Reserved {
     /// the reservation is released when this returns.
     pub(crate) fn execute(self, source: &dyn ShardVectors) -> Result<Vec<u8>, JobError> {
         let mut reservoir = Reservoir::new(self.spec.dimension, self.sample, SEED);
-        for shard in 0..source.shards() {
+        for shard in source.shards() {
             source
                 .sample(shard, &mut reservoir)
                 .map_err(JobError::Failed)?;

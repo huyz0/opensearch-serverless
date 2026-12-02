@@ -160,6 +160,7 @@ fn info(name: &str, uuid: &str) -> IndexInfo {
         name: name.into(),
         uuid: uuid.into(),
         shards: 1,
+        layout: None,
         partition_size: 1,
         routing_shards: 1,
         routing_required: false,

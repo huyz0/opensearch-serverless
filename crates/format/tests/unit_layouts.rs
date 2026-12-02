@@ -173,3 +173,28 @@ fn a_layout_at_the_slot_limit_fits_and_past_it_is_refused() {
         Err(FormatError::TooLarge { .. })
     ));
 }
+
+// docs/specs/shard-modes: a descriptor hands over its layout's bytes.
+#[test]
+fn a_descriptor_hands_over_the_javas_layout_bytes() {
+    use oss_format::DescriptorRecord;
+    let jackson = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/jackson/descriptor-layout.json"
+    ))
+    .unwrap();
+    let DescriptorRecord::Index(d) = DescriptorRecord::parse(&jackson).unwrap() else {
+        panic!()
+    };
+    let layout = oss_format::UnitLayoutRecord::parse(d.unit_layout.unwrap()).unwrap();
+    assert_eq!(
+        (layout.declared_shards, layout.units.len()),
+        (2, 2),
+        "the Java's layout reads"
+    );
+    let plain = br#"{"name":"p","uuid":"u","number_of_shards":1,"unit_layout":null}"#;
+    let DescriptorRecord::Index(d) = DescriptorRecord::parse(plain).unwrap() else {
+        panic!()
+    };
+    assert_eq!((d.has_unit_layout, d.unit_layout), (false, None));
+}

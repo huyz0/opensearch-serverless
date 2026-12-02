@@ -71,14 +71,19 @@ fn triggers(source: &str, matched: &[&Value]) -> bool {
 }
 
 impl AlertingService {
-    fn shard_count(&self, index: &str) -> Result<u32, RestError> {
+    /// The shards a monitor walks: the live units of a shard mode, never a
+    /// retired one whose documents are still published.
+    fn live_shards(&self, index: &str) -> Result<Vec<u32>, RestError> {
         let Some(descriptors) = &self.descriptors else {
-            return Ok(1);
+            return Ok(vec![0]);
         };
         // ALLOC: one descriptor buffer a monitored index, once a run.
         let mut buf = vec![0u8; self.buffer_bytes];
         match descriptors.get(index, &mut buf) {
-            Ok(Some(record)) => Ok(record.number_of_shards.max(1)),
+            Ok(Some(record)) => Ok(oss_cluster::routing::IndexRouting::live_of(
+                record.number_of_shards.max(1),
+                record.unit_layout,
+            )),
             Ok(None) => Err(alerting(404, format!("index [{index}] not found"), None)),
             Err(e) => Err(failed(&e)),
         }
@@ -102,7 +107,7 @@ impl AlertingService {
         let mut keep = checkpoint.clone();
         let mut found: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
         for index in indices {
-            for shard in 0..self.shard_count(index)? {
+            for shard in self.live_shards(index)? {
                 let key = format!("{index}/{shard}");
                 let Some(newest) = matches.newest(index, shard, MATCH_ALL)? else {
                     continue;

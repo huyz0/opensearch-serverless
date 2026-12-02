@@ -5,10 +5,8 @@
 
 use std::collections::HashMap;
 
-use oss_cluster::routing::{DocumentRouting, RoutingError};
+use oss_cluster::routing::RoutingError;
 use oss_rest::{Exception, Meta, RestError};
-
-use super::block::WriteBlock;
 
 use crate::index::validation_failed;
 
@@ -23,28 +21,7 @@ use super::validate;
 
 mod update_item;
 
-/// What the writer knows of an index a bulk names.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndexInfo {
-    /// Its name.
-    pub name: String,
-    /// `index.uuid`.
-    pub uuid: String,
-    /// `index.number_of_shards`.
-    pub shards: u32,
-    /// `index.routing_partition_size`, 1 when unset.
-    pub partition_size: u32,
-    /// `index.number_of_routing_shards`, the shard count when unset.
-    pub routing_shards: u32,
-    /// Whether its mapping sets `_routing.required`.
-    pub routing_required: bool,
-    /// `index.default_pipeline`: runs when a write names none.
-    pub default_pipeline: Option<String>,
-    /// `index.final_pipeline`: runs after the first, whatever the write named.
-    pub final_pipeline: Option<String>,
-    /// The write block its settings name.
-    pub write_block: WriteBlock,
-}
+pub use super::info::IndexInfo;
 
 /// A bulk request in progress.
 pub struct Bulk<'t, T: Target> {
@@ -430,7 +407,7 @@ impl<'t, T: Target> Bulk<'t, T> {
         let routed = if a.routing.is_none() && info.routing_required {
             Err(RoutingError::RoutingMissing)
         } else {
-            DocumentRouting::legacy_scaled(info.shards, info.partition_size, info.routing_shards)
+            info.routing()
                 .and_then(|r| r.shard_for(&item.id, a.routing.as_deref()))
         };
         match routed {

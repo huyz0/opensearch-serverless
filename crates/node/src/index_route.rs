@@ -22,6 +22,9 @@ mod mapping;
 mod mapping_field;
 mod model_refs;
 mod options;
+mod shard_mode;
+
+use shard_mode::{is_create_key, shard_mode};
 
 use crate::index_templates::TemplateSets;
 use crate::lifecycle_bus::Bus;
@@ -244,7 +247,7 @@ impl IndexService {
             .filter(|(k, _)| !is_pin_key(k))
             .cloned()
             .collect();
-        crate::create_settings::refuse_others(&own, is_bucket_key)?;
+        crate::create_settings::refuse_others(&own, is_create_key)?;
         let pins = self.pinned(req, &asked.settings)?;
         asked.settings = own;
         if !asked.aliases.is_empty() {
@@ -264,7 +267,7 @@ impl IndexService {
                 drop((marker, doc));
                 self.unscratch(req);
                 let asked = applied?;
-                crate::create_settings::refuse_others(&asked.settings, is_bucket_key)?;
+                crate::create_settings::refuse_others(&asked.settings, is_create_key)?;
                 asked
             }
             None => asked,
@@ -281,9 +284,10 @@ impl IndexService {
         &self,
         req: &mut Request<'_>,
         index: &str,
-        asked: oss_coordinator::indices::create::CreateRequest,
+        mut asked: oss_coordinator::indices::create::CreateRequest,
         pins: &[(Pin, ResolvedLimits)],
     ) -> Result<String, RestError> {
+        let mode = shard_mode(&mut asked.settings)?;
         let (bucket_off, bucket_group) = bucket_settings(&asked.settings)?;
         let cost = cost_settings(&asked.settings)?;
         let read = crate::create_settings::checked(
@@ -305,7 +309,9 @@ impl IndexService {
         let mut buf = vec![0u8; self.buffer_bytes];
         let uuid = new_id().map_err(|e| refuse(500, "index_create_failure", e.to_string()))?;
         let now = i64::try_from((self.clock)()).unwrap_or(i64::MAX);
-        let mut record = IndexRecord::new(index, &uuid, asked.shards);
+        let (layout, slots) = shard_mode::initial(mode, asked.shards)?;
+        let mut record = IndexRecord::new(index, &uuid, slots);
+        record.unit_layout = (!layout.is_empty()).then_some(layout.as_slice());
         // The mapping as `MapperService` keeps it, parameters in its order.
         record.mapping = canonical
             .map(Cow::Owned)
@@ -325,6 +331,7 @@ impl IndexService {
             record.settings = settings;
         }
         if asked.shards == 1
+            && mode.is_none()
             && !bucket_off
             && let Some(join) = &self.join
         {

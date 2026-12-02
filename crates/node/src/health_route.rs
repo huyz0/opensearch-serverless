@@ -133,7 +133,10 @@ impl HealthSource for StoreHealth {
         // ALLOC: one descriptor buffer an index asked about.
         let mut buf = vec![0u8; DESCRIPTOR_BUFFER];
         let shards = match self.descriptors.get(name, &mut buf) {
-            Ok(Some(record)) => record.number_of_shards,
+            Ok(Some(record)) => oss_cluster::routing::IndexRouting::live_of(
+                record.number_of_shards,
+                record.unit_layout,
+            ),
             Ok(None) => return IndexInput::Missing,
             Err(_) => return IndexInput::Unreadable,
         };
@@ -144,7 +147,8 @@ impl HealthSource for StoreHealth {
         // ALLOC: one entry an owner of the index.
         let mut alive: HashMap<String, bool> = HashMap::new();
         // ALLOC: one entry a shard of an index asked about.
-        let reads = (0..shards)
+        let reads = shards
+            .into_iter()
             .map(|shard| {
                 let read = match self.heads.read(name, shard) {
                     Err(_) => HeadRead::Unreadable,

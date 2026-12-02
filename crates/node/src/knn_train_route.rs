@@ -60,12 +60,12 @@ struct IndexShards {
     sampler: Arc<dyn VectorSampler>,
     index: String,
     field: String,
-    shards: u32,
+    shards: Vec<u32>,
 }
 
 impl ShardVectors for IndexShards {
-    fn shards(&self) -> u32 {
-        self.shards
+    fn shards(&self) -> Vec<u32> {
+        self.shards.clone()
     }
 
     fn sample(&self, shard: u32, reservoir: &mut Reservoir) -> Result<(), String> {
@@ -129,7 +129,7 @@ impl KnnTrainService {
 
     /// The dimension of `field` in `index`'s mapping and the index's shard
     /// count, or the plugin's refusal.
-    fn field_dimension(&self, index: &str, field: &str) -> Result<(i64, u32), RestError> {
+    fn field_dimension(&self, index: &str, field: &str) -> Result<(i64, Vec<u32>), RestError> {
         // ALLOC: one record buffer a request, buffer_bytes.
         let mut buf = vec![0u8; self.buffer_bytes];
         let record = self
@@ -153,12 +153,18 @@ impl KnnTrainService {
             .map(|(_, leaf)| leaf)
             .ok_or_else(missing)?;
         match leaf.get("dimension") {
-            Some(MappingValue::Int(d)) => Ok((i64::from(*d), record.number_of_shards)),
+            Some(MappingValue::Int(d)) => Ok((
+                i64::from(*d),
+                oss_cluster::routing::IndexRouting::live_of(
+                    record.number_of_shards,
+                    record.unit_layout,
+                ),
+            )),
             _ => Err(missing()),
         }
     }
 
-    fn check(&self, id: Option<&str>, request: &TrainRequest) -> Result<u32, RestError> {
+    fn check(&self, id: Option<&str>, request: &TrainRequest) -> Result<Vec<u32>, RestError> {
         if let Some(id) = id
             && self.models.exists(id)?
         {

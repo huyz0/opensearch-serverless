@@ -7,6 +7,7 @@ mod action;
 mod block;
 mod budget;
 mod ids;
+mod info;
 mod ingest;
 mod reader;
 mod response;

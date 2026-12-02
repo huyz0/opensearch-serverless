@@ -49,6 +49,9 @@ pub struct IndexDescriptor<'a> {
     pub bucket: Option<Cow<'a, str>>,
     /// Whether it was created with a shard mode's unit layout.
     pub has_unit_layout: bool,
+    /// The `unit_layout` object's bytes as written, for
+    /// [`crate::UnitLayoutRecord::parse`]; `None` when there is none.
+    pub unit_layout: Option<&'a [u8]>,
     /// The mapping's JSON source (`{"properties":{..}}`) as it is written in
     /// the descriptor: the bytes between the string's quotes, escapes left
     /// in. `None` when the descriptor has none.
@@ -77,6 +80,7 @@ impl<'a> DescriptorRecord<'a> {
         let mut shards = None;
         let mut bucket = None;
         let mut has_unit_layout = false;
+        let mut unit_layout = None;
         let mut mapping = None;
         let mut settings = None;
         while let Some(field) = json.next_field()? {
@@ -87,7 +91,11 @@ impl<'a> DescriptorRecord<'a> {
                 }
                 "unit_layout" => {
                     has_unit_layout = json.next_is_object();
-                    json.skip_value()?;
+                    if has_unit_layout {
+                        unit_layout = Some(json.raw_object("unit_layout must be an object")?);
+                    } else {
+                        json.skip_value()?;
+                    }
                 }
                 "mapping" => mapping = json.raw_string()?,
                 "settings" => {
@@ -138,6 +146,7 @@ impl<'a> DescriptorRecord<'a> {
                 number_of_shards,
                 bucket,
                 has_unit_layout,
+                unit_layout,
                 mapping_escaped: mapping,
                 settings,
             })),
