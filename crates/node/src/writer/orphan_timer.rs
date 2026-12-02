@@ -45,6 +45,14 @@ impl LiveLeases {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = live;
     }
 
+    /// Whether `node_id` ranks first among the live members for `role`: the
+    /// one node of the fleet that runs a job named `role`. False while no
+    /// refresh has been seen, so a node that has just booted asks for nothing.
+    pub fn designated(&self, role: &str, node_id: &str) -> bool {
+        let live = self.get();
+        oss_cluster::placement::reapers_for(role, live.iter(), 1).contains(&node_id)
+    }
+
     fn get(&self) -> Arc<[NodeLease]> {
         Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }

@@ -5,6 +5,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::DeleteService;
+use crate::drain_gate::DrainGate;
 use crate::restore_background::BackgroundRestores;
 
 /// Runs [`DeleteService::drain`] every interval until dropped.
@@ -18,6 +19,16 @@ impl DrainTimer {
     /// Starts the thread: one drain every `every`. A failed drain is tried
     /// again next tick; its intents are kept.
     pub fn spawn(service: Arc<DeleteService>, every: Duration) -> Self {
+        Self::spawn_gated(service, every, None)
+    }
+
+    /// As [`Self::spawn`], draining only on the ticks `gate` is open; none
+    /// drains on every tick.
+    pub fn spawn_gated(
+        service: Arc<DeleteService>,
+        every: Duration,
+        gate: Option<DrainGate>,
+    ) -> Self {
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let signal = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
@@ -35,7 +46,9 @@ impl DrainTimer {
                         return;
                     }
                     drop(stopped);
-                    let _ = service.drain();
+                    if gate.as_ref().is_none_or(DrainGate::is_open) {
+                        let _ = service.drain();
+                    }
                 }
             })
             .ok();
