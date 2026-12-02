@@ -22,6 +22,7 @@ mod index_lifecycle;
 mod lifecycle;
 mod listing;
 mod monitors;
+mod plugin_jobs;
 mod point_in_time;
 mod point_in_time_bucket;
 mod point_in_time_capture;
