@@ -2,7 +2,7 @@
 //! seldom sends: refused or garbled handshakes, pings and stray frames,
 //! answers too large to hold, and a socket closed mid-call.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,6 +34,13 @@ fn fake(script: impl FnOnce(TcpStream) + Send + 'static) -> PeerId {
         address,
         ephemeral_id: None,
     }
+}
+
+/// Keeps the socket open until the client closes it (or the read timeout
+/// passes), instead of guessing how long the client needs it.
+fn hold_until_closed(stream: &mut TcpStream) {
+    let mut byte = [0u8; 64];
+    while matches!(stream.read(&mut byte), Ok(n) if n > 0) {}
 }
 
 fn request_id(stream: &mut TcpStream) -> i64 {
@@ -220,7 +227,7 @@ fn a_socket_with_garbage_after_the_handshakes_fails_what_is_in_flight() {
         handshakes(&mut s);
         let _ = request_id(&mut s);
         s.write_all(b"XX\0\0\0\0").unwrap();
-        thread::sleep(Duration::from_millis(200));
+        hold_until_closed(&mut s);
     });
     assert!(matches!(
         echo(&client(), &peer, b"x", false),
@@ -232,7 +239,7 @@ fn a_socket_with_garbage_after_the_handshakes_fails_what_is_in_flight() {
 fn a_peer_that_never_answers_its_handshake_times_out() {
     let peer = fake(|mut s| {
         let _ = request_id(&mut s);
-        thread::sleep(Duration::from_millis(500));
+        hold_until_closed(&mut s);
     });
     let client = client();
     let call = Call {
@@ -288,7 +295,7 @@ fn a_call_waits_for_a_socket_another_call_is_opening() {
             let id = request_id(&mut s);
             answer(&mut s, id, false, |o| o.bytes(b"ok"));
         }
-        thread::sleep(Duration::from_millis(100));
+        hold_until_closed(&mut s);
     });
     let client = std::sync::Arc::new(Client::new(
         ClientConfig {

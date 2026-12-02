@@ -167,7 +167,11 @@ fn a_probe_once_finished_allows_another_a_second_later() {
     let bogus = format!("9:s/1:{NOW}:00:00");
     assert_eq!(status(receiver.verify("act", b"x", Some(&bogus), &[])), 403);
     assert_eq!(stale.refreshes.load(Ordering::SeqCst), 1);
-    std::thread::sleep(std::time::Duration::from_millis(1_050));
+    // Just under the interval: no probe, and the caller is told to retry.
+    now.fetch_add(999, Ordering::SeqCst);
+    assert_eq!(status(receiver.verify("act", b"x", Some(&bogus), &[])), 429);
+    assert_eq!(stale.refreshes.load(Ordering::SeqCst), 1);
+    now.fetch_add(1, Ordering::SeqCst);
     assert_eq!(status(receiver.verify("act", b"x", Some(&bogus), &[])), 403);
     assert_eq!(stale.refreshes.load(Ordering::SeqCst), 2);
 }

@@ -3,6 +3,7 @@
 
 use std::io::{self, Write};
 use std::net::TcpStream;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use std::sync::mpsc::Receiver;
@@ -122,6 +123,15 @@ pub(super) fn write_all(writer: &Arc<Mutex<TcpStream>>, bytes: &[u8]) -> io::Res
     stream.flush()
 }
 
+/// Takes a request off the server's in-flight count when dropped.
+struct Answered<'a>(&'a Shared);
+
+impl Drop for Answered<'_> {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
     loop {
         let job = {
@@ -129,6 +139,8 @@ pub(super) fn work(shared: &Arc<Shared>, queue: &Arc<Mutex<Receiver<Job>>>) {
             queue.recv()
         };
         let Ok(job) = job else { return };
+        // Uncounted once answered, or if the handler panics.
+        let _answered = Answered(shared);
         let frame = &job.frame;
         let action = frame.variable.action.as_str();
         let header = &frame.header;
