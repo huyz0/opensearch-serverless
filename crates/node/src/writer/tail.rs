@@ -48,6 +48,11 @@ pub trait CommitSink: Send + Sync {
     /// Counts `reader` as having shard `shard` of `index` open, so its next
     /// commits are pushed to it. A sink that keeps none ignores it.
     fn holds(&self, _index: &str, _shard: u32, _reader: &str) {}
+
+    /// This node learned that `holder` holds shard `shard` of `index` (with
+    /// `uuid`), which write routing sends here: a sink that keeps readers
+    /// names them to the holder. One that keeps none ignores it.
+    fn held_elsewhere(&self, _index: &str, _uuid: &str, _shard: u32, _holder: &str) {}
 }
 
 /// How far a refreshing write is made visible before it is answered (the

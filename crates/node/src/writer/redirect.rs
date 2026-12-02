@@ -45,6 +45,19 @@ impl WriterRole {
             .map_or(Place::Unknown, Place::Moved)
     }
 
+    /// Remembers that `holder` holds `shard` of `index`, and tells the
+    /// commit sink when that is news, so the readers this node keeps for the
+    /// shard are named to the holder.
+    pub(super) fn learn_holder(&self, index: &IndexInfo, shard: u32, holder: &str) {
+        // ALLOC: one entry a shard another node holds.
+        let before = lock(&self.redirects).insert((index.uuid.clone(), shard), holder.to_owned());
+        if before.as_deref() != Some(holder)
+            && let Some(sink) = self.commits.get()
+        {
+            sink.held_elsewhere(&index.name, &index.uuid, shard, holder);
+        }
+    }
+
     /// The live node known to hold a shard this node does not.
     pub(super) fn redirect(&self, uuid: &str, shard: u32) -> Option<String> {
         // ALLOC: one key a lookup.
@@ -118,8 +131,7 @@ impl WriterRole {
                     holder: Some(holder),
                     ..
                 }) if holder != node => {
-                    // ALLOC: one entry a shard another node holds.
-                    lock(&self.redirects).insert((index.uuid.clone(), shard), holder.clone());
+                    self.learn_holder(index, shard, &holder);
                     return self.routes.forward(&holder, index, shard, group);
                 }
                 Err(OpenRefused {
@@ -196,8 +208,7 @@ impl WriterRole {
                     holder: Some(holder),
                     ..
                 }) => {
-                    // ALLOC: one entry a shard another node holds.
-                    lock(&self.redirects).insert((index.uuid.clone(), shard), holder.clone());
+                    self.learn_holder(index, shard, &holder);
                     return self.forward(&holder, index, shard, group);
                 }
                 Err(refused) => unavailable(group.len(), || refused.reason.clone()),

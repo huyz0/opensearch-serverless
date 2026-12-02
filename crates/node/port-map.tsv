@@ -217,6 +217,7 @@ src/boot/config/tests/proactive.rs	new		tests for the proactive takeover reaper 
 src/settings_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/SettingsUpdateHandler.java	the update of one index: the registry behind the coordinator's decisions, the descriptor swap and the settings version; the all-indices form is the second route
 src/extension_modules.rs	new		the analyzers an index's pins name, loaded once a distinct module when a shard opens, called under the recorded limits or a replay's
 tests/extension_modules.rs	new		tests of the open-time load, the recorded limits and the replay stretch
+tests/roles/writer_opener/held.rs	new		tests of a writer telling its commit sink the holder a write or refresh found
 tests/roles/writer_opener_pins.rs	new		tests of a writer opening the shard of an index that pins analyzer modules
 tests/roles/writer_opener_rig.rs	new		the opener rig's counting opener and forwarding routes, moved out of writer_opener.rs
 src/extension_setting.rs	new		the cluster setting that lets a create carry an analyzer pin
@@ -669,6 +670,8 @@ src/held_announce/link.rs	new		the transport link the held-shards announcer send
 src/held_announce/moved.rs	new		a shard a writer's answer says another node holds: the reader tells that holder until it knows nothing of the shard or leaves
 src/held_announce/tests/moved.rs	new		the announcer's tests for shards held off their placement
 src/held_announce/tests/writers.rs	new		the announcer's tests for reminders and who counts as a writer
+src/held_elsewhere.rs	new		a writer that learns another node holds a shard routed to it names that holder the readers it keeps for the shard
+src/held_elsewhere/tests.rs	new		the held-elsewhere worker's unit tests
 src/held_handler.rs	new		the writer side of the held-shards exchange: keeps the reader for each named shard and answers its newest commit from memory
 src/held_handler/tests.rs	new		the held-shards handler's unit tests
 src/push_open.rs	new		the writer's open readers, changed under one lock and bounded by a lookup; the shell keeps them in CommitPush's map

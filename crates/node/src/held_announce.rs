@@ -358,6 +358,7 @@ impl<L: Leases, O: OpenShards, K: HeldLink> HeldAnnouncer<L, O, K> {
             from: self.self_id.clone(),
             shards: shards.to_vec(),
             commits,
+            readers: Vec::new(),
         };
         self.link.send(lease, &request)
     }
