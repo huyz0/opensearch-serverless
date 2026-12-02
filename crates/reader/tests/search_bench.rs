@@ -209,7 +209,7 @@ fn response_timings() {
         if only.as_deref().is_some_and(|o| !name.contains(o)) {
             continue;
         }
-        let mut once = |out: &mut Vec<u8>| {
+        let once = |out: &mut Vec<u8>| {
             out.clear();
             let source = parse_chunks([body.as_bytes()]).expect("parses");
             let hits = search(&shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
