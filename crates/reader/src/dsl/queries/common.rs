@@ -24,7 +24,8 @@ use crate::dsl::query::{Operator, parse_operator};
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::{float_value, name_value, text_or_null};
 use crate::failure::Failure;
-use crate::lucene_query::{QueryContext, calculate_min_should_match};
+use crate::lucene_query::{QueryContext, calculate_min_should_match, unsupported};
+use crate::mapping::FieldType;
 
 /// The query's name.
 const NAME: &str = "common";
@@ -86,9 +87,10 @@ fn minimums<'r>(p: &mut Parser<'r>, r: &mut Read<'r>, outer: &str) -> Result<(),
         match p.next_token() {
             Some(Kind::EndObject) | None => return Ok(()),
             Some(Kind::FieldName) => inner = p.text(),
-            Some(k) if k.is_value() => match inner {
-                "low_freq" => r.low = text_or_null(p),
-                "high_freq" => r.high = text_or_null(p),
+            // `VALUE_NULL` is not a value to Java's `isValue`.
+            Some(k) if k.is_value() && k != Kind::Null => match inner {
+                "low_freq" => r.low = Some(p.text()),
+                "high_freq" => r.high = Some(p.text()),
                 _ => {
                     return Err(DslError::parsing(
                         p.location(),
@@ -122,14 +124,17 @@ fn parameters<'r>(p: &mut Parser<'r>, r: &mut Read<'r>) -> Result<(), DslError> 
                 minimums(p, r, current)?;
             }
             Some(Kind::StartObject) => return Err(does_not_support(p, NAME, current)),
+            // Java's loop passes over a null, which is not a value to
+            // `isValue`, as over an array's own tokens.
+            Some(Kind::Null) => {}
             Some(k) if k.is_value() => match current {
                 "query" => r.text = object_text(p, k)?,
-                "analyzer" => r.analyzer = text_or_null(p),
+                "analyzer" => r.analyzer = Some(p.text()),
                 "disable_coord" => {}
                 "boost" => r.boost = float_value(p)?,
                 "high_freq_operator" => r.high_op = parse_operator(p.text())?,
                 "low_freq_operator" => r.low_op = parse_operator(p.text())?,
-                "minimum_should_match" => r.low = text_or_null(p),
+                "minimum_should_match" => r.low = Some(p.text()),
                 "cutoff_frequency" => r.cutoff = float_value(p)?,
                 "_name" => name_value(p)?,
                 _ => return Err(does_not_support(p, NAME, current)),
@@ -212,7 +217,7 @@ fn by_count(spec: Option<&str>, terms: usize) -> Result<Option<Vec<usize>>, Fail
     let Some(spec) = spec else {
         return Ok(None);
     };
-    // ALLOC: one entry a count, at most MAX_CLAUSES + 2.
+    // ALLOC: one entry a count, at most 2 * MAX_CLAUSES + 1 (the terms are capped).
     let mut table = Vec::with_capacity(terms.saturating_add(1));
     for n in 0..=terms {
         let n = i32::try_from(n).unwrap_or(i32::MAX);
@@ -225,6 +230,13 @@ fn by_count(spec: Option<&str>, terms: usize) -> Result<Option<Vec<usize>>, Fail
 /// `CommonTermsQueryBuilder.doToQuery`.
 pub fn build(cx: &QueryContext<'_>, q: &Common) -> Result<Clause, Failure> {
     let field = q.field.as_str();
+    // A field of a type this node does not search, such as a keyword with a
+    // normalizer, would be analysed other than Java analyses it.
+    if let Some(FieldType::Unsupported(_)) = cx.mapping.get(field).map(|f| &f.ty) {
+        // ALLOC: error path; one message.
+        let what = cx.mapping.get(field).map_or("", |f| f.ty.refusal_name());
+        return Err(unsupported(&format!("searching {what} [{field}]")));
+    }
     let analysis = Analysis::new(cx, field, q.analyzer.as_deref(), NAME)?;
     let mut query = CommonTermsQuery::new(
         occur(q.high_freq_operator),
@@ -234,25 +246,39 @@ pub fn build(cx: &QueryContext<'_>, q: &Common) -> Result<Clause, Failure> {
     // Unreachable: neither operator is `MUST_NOT`.
     // ALLOC: error path; one message.
     .map_err(|e| Failure::plain("illegal_argument_exception", e.to_string()))?;
-    // The searcher counts each distinct term once a leaf of the rewritten
-    // query, and refuses past one more than its clause limit.
+    // Each frequency group's `BooleanQuery.Builder` refuses its clause past
+    // the limit, so a text of more tokens than two groups hold is refused
+    // whatever the frequencies, which bounds what the query holds. The
+    // searcher then counts each distinct term a leaf of the rewritten query
+    // and refuses past one more than its limit.
     // ALLOC: one entry a distinct term, at most MAX_CLAUSES + 1.
     let mut distinct = HashSet::new();
-    let mut over = false;
+    let (mut tokens_over, mut distinct_over) = (false, false);
     analysis.words(&q.text, |w| {
+        if query.terms.len() >= MAX_CLAUSES.saturating_mul(2) {
+            tokens_over = true;
+            return false;
+        }
         if !distinct.contains(w) {
             if distinct.len() > MAX_CLAUSES {
-                over = true;
+                distinct_over = true;
                 return false;
             }
             // ALLOC: one entry a distinct term.
             distinct.insert(w.to_owned());
         }
-        // ALLOC: one term a token, bounded with the distinct terms by the text.
+        // ALLOC: one term a token, at most 2 * MAX_CLAUSES.
         query.add(field, w.as_bytes());
         true
     })?;
-    if over {
+    if tokens_over {
+        return Err(Failure::plain(
+            "too_many_clauses",
+            // ALLOC: error path; one message.
+            format!("maxClauseCount is set to {MAX_CLAUSES}"),
+        ));
+    }
+    if distinct_over {
         return Err(Failure::plain(
             "too_many_nested_clauses",
             // ALLOC: error path; one message.
@@ -261,11 +287,31 @@ pub fn build(cx: &QueryContext<'_>, q: &Common) -> Result<Clause, Failure> {
             ),
         ));
     }
+    // The minimums are read only for an optional group of a query of two
+    // terms or more, which is when Java computes them.
     let terms = query.terms.len();
-    query.low_freq_min_should_match_by_count =
-        by_count(q.low_freq_minimum_should_match.as_deref(), terms)?;
-    query.high_freq_min_should_match_by_count =
-        by_count(q.high_freq_minimum_should_match.as_deref(), terms)?;
+    fn read(op: Operator, spec: Option<&str>, terms: usize) -> Option<&str> {
+        match op {
+            Operator::Or if terms > 1 => spec,
+            _ => None,
+        }
+    }
+    query.low_freq_min_should_match_by_count = by_count(
+        read(
+            q.low_freq_operator,
+            q.low_freq_minimum_should_match.as_deref(),
+            terms,
+        ),
+        terms,
+    )?;
+    query.high_freq_min_should_match_by_count = by_count(
+        read(
+            q.high_freq_operator,
+            q.high_freq_minimum_should_match.as_deref(),
+            terms,
+        ),
+        terms,
+    )?;
     Ok(query.into())
 }
 

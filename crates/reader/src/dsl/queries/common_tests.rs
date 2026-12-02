@@ -87,6 +87,17 @@ fn the_query_is_read_with_opensearch_s_defaults() {
     assert_eq!(q.text, "7");
     assert_eq!(q.low_freq_minimum_should_match.as_deref(), Some("3"));
     assert_eq!(q.high_freq_minimum_should_match, None);
+    // Java's loop passes over a null parameter and an unknown one with a
+    // null value.
+    let (q, boost) = common(
+        r#"{"body":{"query":"a","boost":null,"cutoff_frequency":null,"high_freq_operator":null,
+            "low_freq_operator":null,"analyzer":null,"slop":null,"minimum_should_match":null}}"#,
+    );
+    assert_eq!(
+        (q.text.as_str(), boost, q.cutoff_frequency),
+        ("a", 1.0, 0.01)
+    );
+    assert_eq!((q.analyzer, q.low_freq_minimum_should_match), (None, None));
     // Java's loop passes over an array, reading each value in turn.
     let (q, _) = common(r#"{"body":{"query":["a","b c"]}}"#);
     assert_eq!(q.text, "b c");
@@ -131,6 +142,16 @@ fn the_query_is_refused_with_the_builder_s_messages() {
             "No enum constant org.opensearch.index.query.Operator.XOR",
         ),
         (
+            r#"{"a":{"query":"x","minimum_should_match":{"low_freq":null}}}"#,
+            "parsing_exception",
+            "[common] unexpected token type [VALUE_NULL] after [low_freq]",
+        ),
+        (
+            r#"{"":"x"}"#,
+            "illegal_argument_exception",
+            "field name is null or empty",
+        ),
+        (
             r#"{"a":{}}"#,
             "illegal_argument_exception",
             "text cannot be null",
@@ -158,6 +179,7 @@ fn the_query_is_refused_with_the_builder_s_messages() {
 }
 
 const MAPPING: &str = r#"{"properties":{"t":{"type":"text"},"tag":{"type":"keyword"},
+    "norm":{"type":"keyword","normalizer":"lowercase"},
     "p":{"type":"text","analyzer":"ext_s"}}}"#;
 
 /// Splits on spaces.
@@ -246,6 +268,10 @@ fn the_query_builds_the_engine_s_common_terms_query() {
         q.low_freq_min_should_match_by_count,
         Some(vec![0, 1, 2, 2, 3])
     );
+    // A required group reads no minimum.
+    assert_eq!(q.high_freq_min_should_match_by_count, None);
+    let q = built_query(r#"{"t":{"query":"a b c d","minimum_should_match":{"high_freq":"-1"}}}"#);
+    assert_eq!(q.low_freq_min_should_match_by_count, None);
     assert_eq!(
         q.high_freq_min_should_match_by_count,
         Some(vec![0, 0, 1, 2, 3])
@@ -274,6 +300,14 @@ fn the_query_refuses_what_this_node_cannot_answer() {
         f.reason,
         "[common] an [analyzer] other than [standard] is not supported by this node yet"
     );
+    let f = built(r#"{"norm":"A b"}"#).expect_err("refused");
+    assert!(
+        f.reason.starts_with("searching ")
+            && f.reason
+                .ends_with(" [norm] is not supported by this node yet"),
+        "{}",
+        f.reason
+    );
     let f = built(r#"{"t":{"query":"a b","minimum_should_match":"x%"}}"#).expect_err("refused");
     assert_eq!(
         (f.kind, f.reason.as_str()),
@@ -287,10 +321,9 @@ fn the_query_refuses_what_this_node_cannot_answer() {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let at = format!(r#"{{"t":"{} w0 w1"}}"#, words(1025));
-    assert_eq!(built_query(&at).terms.len(), 1027);
-    let past = format!(r#"{{"t":"{}"}}"#, words(1026));
-    let f = built(&past).expect_err("refused");
+    let at = format!(r#"{{"t":"{}"}}"#, words(1025));
+    assert_eq!(built_query(&at).terms.len(), 1025);
+    let f = built(&format!(r#"{{"t":"{}"}}"#, words(1026))).expect_err("refused");
     assert_eq!(
         (f.kind, f.reason.as_str()),
         (
@@ -298,6 +331,26 @@ fn the_query_refuses_what_this_node_cannot_answer() {
             "Query contains too many nested clauses; maxClauseCount is set to 1024"
         )
     );
+    // A repeated term is one leaf, but a clause of its group each time: past
+    // what two groups hold, a text is refused whatever its frequencies.
+    let repeated = |n: usize| format!(r#"{{"t":"{}"}}"#, vec!["w0"; n].join(" "));
+    assert_eq!(built_query(&repeated(2048)).terms.len(), 2048);
+    let f = built(&repeated(2049)).expect_err("refused");
+    assert_eq!(
+        (f.kind, f.reason.as_str()),
+        ("too_many_clauses", "maxClauseCount is set to 1024")
+    );
+    // A minimum is computed only where Java computes it: for an optional
+    // group of two terms or more.
+    for body in [
+        r#"{"t":{"query":"a","minimum_should_match":"x%"}}"#,
+        r#"{"t":{"query":"a b","low_freq_operator":"and","minimum_should_match":"x%"}}"#,
+        r#"{"t":{"query":"a b","high_freq_operator":"and","minimum_should_match":{"high_freq":"x%"}}}"#,
+    ] {
+        let q = built_query(body);
+        assert_eq!(q.low_freq_min_should_match_by_count, None, "{body}");
+        assert_eq!(q.high_freq_min_should_match_by_count, None, "{body}");
+    }
 }
 
 const DOCS: usize = 40;
@@ -393,4 +446,20 @@ fn a_search_requires_the_rare_terms_and_scores_the_frequent_ones() {
         )),
         any
     );
+}
+
+#[test]
+fn a_sorted_min_score_or_terminated_search_rewrites_the_query_too() {
+    let shard = shard();
+    let rare = holding(|w| has(w, "w3"));
+    for body in [
+        r#"{"size":100,"sort":[{"_doc":"asc"}],"query":{"common":{"x0":"w3 u3"}}}"#,
+        r#"{"size":100,"min_score":0.01,"query":{"common":{"x0":"w3 u3"}}}"#,
+        r#"{"size":100,"terminate_after":100,"query":{"common":{"x0":"w3 u3"}}}"#,
+    ] {
+        let source = parse_chunks([body.as_bytes()]).expect("parses");
+        let h = search(&shard, "idx", &source, &Analyzer::standard(None))
+            .unwrap_or_else(|e| panic!("{body}: {e:?}"));
+        assert_eq!(docs(&h), rare, "{body}");
+    }
 }

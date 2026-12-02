@@ -158,7 +158,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
     }
 }
 
-/// Refuses a term-level query on a field whose terms a pinned module made.
+/// Refuses a term query on a pinned field: no query here expands its terms.
 pub(super) fn not_on_a_pin(cx: &QueryContext<'_>, kind: &str, field: &str) -> Result<(), Failure> {
     match cx.mapping.get(field).and_then(|f| f.analyzer.as_deref()) {
         // ALLOC: error path; one message.
