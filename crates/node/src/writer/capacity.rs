@@ -416,10 +416,21 @@ impl WriterRole {
         }
         held.sleep();
         let term = held.term();
+        // The head goes first, while the shard's groups are held back: a
+        // write that arrived between an asleep record and the give-back
+        // would wake the shard at this term, be acknowledged, and then lose
+        // its head to the release, unpublished and named by no writer.
+        let given = self
+            .opener
+            .as_ref()
+            .is_some_and(|o| o.give_back(&index, &key.0, key.1, term));
         drop(held);
-        // Recorded before the shard leaves the map, as hibernation does, so
-        // a write arriving meanwhile finds it asleep and wakes it.
-        self.remember_asleep(&key, term, now_millis);
+        if !given {
+            // Kept, or a release whose answer was lost: recorded before the
+            // shard leaves the map, so its next write wakes it by reading
+            // the head.
+            self.remember_asleep(&key, term, now_millis);
+        }
         self.release(&key.0, key.1, &slot);
         drop(quiet);
         let counter = if handing_off {
@@ -428,14 +439,6 @@ impl WriterRole {
             &self.counters.evicted
         };
         counter.fetch_add(1, Ordering::Relaxed);
-        let given = self
-            .opener
-            .as_ref()
-            .is_some_and(|o| o.give_back(&index, &key.0, key.1, term));
-        if given {
-            // Given back: the record would wake a head that is no longer ours.
-            self.take_asleep(&key.0, key.1);
-        }
         true
     }
 

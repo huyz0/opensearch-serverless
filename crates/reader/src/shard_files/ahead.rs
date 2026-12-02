@@ -3,7 +3,7 @@
 //! reads only what was not read ahead.
 
 use oss_blob::{BlobError, BlobStore, PooledStore};
-use oss_format::descriptor_key;
+use oss_format::{CommitManifest, PruningDigest, Register, ShardHead, descriptor_key};
 
 use super::{IndexMeta, MAX_REGISTER_BYTES, index_of, meta_of, read_register};
 use crate::error::ReaderError;
@@ -79,6 +79,50 @@ pub fn read_commit_register<S: BlobStore>(
 ) -> Result<Option<Vec<u8>>, ReaderError> {
     match read_register(store, key, MAX_REGISTER_BYTES) {
         Ok(bytes) => Ok(Some(bytes)),
+        Err(ReaderError::Blob(BlobError::NotFound)) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// What a judgement needs of a commit register: its term and digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Committed {
+    /// The term the commit was published at.
+    pub term: u64,
+    /// Its pruning digest; none for a commit written without one.
+    pub digest: Option<PruningDigest>,
+}
+
+/// The term and digest of the commit register blob `register`.
+///
+/// # Errors
+///
+/// A register or manifest that does not decode.
+pub fn committed(register: &[u8]) -> Result<Committed, ReaderError> {
+    let manifest = CommitManifest::parse(Register::parse(register)?.value)?;
+    Ok(Committed {
+        term: manifest.term,
+        digest: manifest.digest,
+    })
+}
+
+/// Reads the head of shard `shard` of the index the descriptor register
+/// `descriptor` describes, uncached: `None` when no writer ever took it.
+/// One GET.
+///
+/// # Errors
+///
+/// A failed read, or a descriptor or head that does not decode.
+pub fn read_shard_head<S: BlobStore>(
+    store: &PooledStore<S>,
+    base: &str,
+    descriptor: &[u8],
+    shard: u32,
+) -> Result<Option<ShardHead>, ReaderError> {
+    let index = index_of(descriptor)?;
+    let key = oss_cluster::heads::shard_head_key(base, &index.name, shard);
+    match read_register(store, &key, MAX_REGISTER_BYTES) {
+        Ok(bytes) => Ok(Some(ShardHead::parse(Register::parse(&bytes)?.value)?)),
         Err(ReaderError::Blob(BlobError::NotFound)) => Ok(None),
         Err(e) => Err(e),
     }

@@ -266,7 +266,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         #[cfg(feature = "coordinator")]
         match self.shard_plan(&index, req.param("routing").as_deref(), &mut reads) {
             Ok(plan) if plan.0 > 1 || plan.1.is_some() => {
-                return self.handle_planned(resp, &index, &plan, &reads, &source, started);
+                return self.handle_planned(resp, &index, &plan, &mut reads, &source, started);
             }
             Ok(_) => {}
             Err(Answer::Rest(e)) => return Err(e),
@@ -454,6 +454,9 @@ mod coordinate;
 #[cfg(feature = "coordinator")]
 #[path = "search_plan.rs"]
 mod plan;
+#[cfg(feature = "coordinator")]
+#[path = "search_prune.rs"]
+pub mod prune;
 #[cfg(feature = "coordinator")]
 pub use coordinate::ShardError;
 #[path = "open_prefetch.rs"]

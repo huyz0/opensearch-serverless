@@ -72,3 +72,4 @@ src/security/jwt.rs	new		the header and claim rules of a JSON Web Token
 tests/it/ingest_geo.rs	new		tests of the ip2geo ingest processor over a supplied lookup
 src/security/authz/tenants.rs	new		the tenants a role set may use and whether each is writable, from tenant_permissions
 src/security/authz/permission.rs	new		a stored index permission read into the dls, hidden and masked fields the node enforces
+src/search_envelope.rs	new		the body of a search response, its took, _shards, hits and aggregations

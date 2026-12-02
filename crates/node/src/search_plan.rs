@@ -37,6 +37,8 @@ const SHAPES_KEPT: usize = 4_096;
 pub(crate) struct PlanReads {
     /// Each planned index's descriptor register, for an index not open here.
     descriptors: HashMap<String, Vec<u8>>,
+    /// What each descriptor read describes.
+    metas: HashMap<String, IndexMeta>,
     /// Commit registers read ahead, by index and shard: `None` for an
     /// absent one.
     registers: HashMap<String, HashMap<u32, Option<Vec<u8>>>>,
@@ -56,6 +58,33 @@ impl PlanReads {
                     None => RegisterAhead::Absent,
                 }),
         }
+    }
+
+    /// The descriptor register read for `index`, if one was.
+    pub(crate) fn descriptor(&self, index: &str) -> Option<&[u8]> {
+        self.descriptors.get(index).map(Vec::as_slice)
+    }
+
+    /// What the descriptor read for `index` describes, if one was.
+    pub(crate) fn meta(&self, index: &str) -> Option<&IndexMeta> {
+        self.metas.get(index)
+    }
+
+    /// Keeps the descriptor register `bytes` read for `index`, which
+    /// describes `meta`.
+    pub(crate) fn keep_descriptor(&mut self, index: &str, bytes: Vec<u8>, meta: IndexMeta) {
+        // ALLOC: one name, descriptor and meta an index not open here, at most the search's index cap.
+        self.descriptors.insert(index.to_owned(), bytes);
+        // ALLOC: as above.
+        self.metas.insert(index.to_owned(), meta);
+    }
+
+    /// Keeps the commit register read for shard `shard` of `index`: `None`
+    /// for an absent one.
+    pub(crate) fn keep_register(&mut self, index: &str, shard: u32, bytes: Option<Vec<u8>>) {
+        // ALLOC: one name an index and one register a judged shard, at most the search's shard cap.
+        let shards = self.registers.entry(index.to_owned()).or_default();
+        shards.insert(shard, bytes);
     }
 }
 
@@ -201,8 +230,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             };
             let shape = Shape::of(&meta);
             self.shapes().keep(index, &meta.uuid, shape.clone());
-            // ALLOC: one name and descriptor an index not open here.
-            reads.descriptors.insert((*index).to_owned(), bytes);
+            reads.keep_descriptor(index, bytes, meta);
             if let Some(slot) = shapes.get_mut(*at) {
                 *slot = Some(shape);
             }

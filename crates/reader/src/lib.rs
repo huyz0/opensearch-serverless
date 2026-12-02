@@ -37,6 +37,7 @@ pub mod painless_switch;
 pub mod pin_settings;
 pub mod pinned;
 pub mod prefetch;
+pub mod prune_judge;
 pub mod rank_eval;
 pub mod response;
 mod result_window;
@@ -84,8 +85,8 @@ pub use engine_store::EngineStore;
 pub use error::ReaderError;
 pub use prefetch::OpenPrefetch;
 pub use shard_files::{
-    FileRange, IndexMeta, MAX_REGISTER_BYTES, ReadAhead, RegisterAhead, ShardFiles,
-    read_commit_register, read_descriptor, register_key,
+    Committed, FileRange, IndexMeta, MAX_REGISTER_BYTES, ReadAhead, RegisterAhead, ShardFiles,
+    committed, read_commit_register, read_descriptor, read_shard_head, register_key,
 };
 pub use shared_mapping::SharedMapping;
 

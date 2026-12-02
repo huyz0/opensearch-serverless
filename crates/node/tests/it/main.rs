@@ -38,6 +38,8 @@ mod plugin_routes;
 mod plugin_state;
 mod plugin_topics;
 mod plugin_wasm;
+#[cfg(feature = "coordinator")]
+mod prune;
 mod rank_eval;
 mod rescore;
 mod script_fields;
