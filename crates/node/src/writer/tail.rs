@@ -37,6 +37,17 @@ pub trait CommitSink: Send + Sync {
     /// `taken_over`: the publish is the first of a node that has just taken
     /// the shard over, so the readers hold a dead writer's commit and tail.
     fn published(&self, index: &str, uuid: &str, shard: u32, manifest: &[u8], taken_over: bool);
+
+    /// The readers the sink pushes shard `shard` of `index` to beyond the
+    /// ones placement ranks: those that said they have it open. A sink
+    /// that keeps none answers none.
+    fn open_readers(&self, _index: &str, _shard: u32) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Counts `reader` as having shard `shard` of `index` open, so its next
+    /// commits are pushed to it. A sink that keeps none ignores it.
+    fn holds(&self, _index: &str, _shard: u32, _reader: &str) {}
 }
 
 /// How far a refreshing write is made visible before it is answered (the
@@ -106,6 +117,31 @@ impl WriterRole {
     /// changed, when a sink is set already.
     pub fn set_commit_sink(&self, sink: Arc<dyn CommitSink>) -> bool {
         self.commits.set(sink).is_ok()
+    }
+
+    /// The readers the commit sink counts as having shard `shard` of
+    /// `index` open; none without a sink.
+    pub(crate) fn open_readers(&self, index: &str, shard: u32) -> Vec<String> {
+        self.commits
+            .get()
+            .map(|sink| sink.open_readers(index, shard))
+            .unwrap_or_default()
+    }
+
+    /// Counts each of `readers` as having shard `shard` of `index` open in
+    /// the commit sink, so the commits this node publishes of it reach them:
+    /// the readers a shard handed to this node had open at its old holder.
+    pub fn note_readers<'a>(
+        &self,
+        index: &str,
+        shard: u32,
+        readers: impl IntoIterator<Item = &'a str>,
+    ) {
+        if let Some(sink) = self.commits.get() {
+            for reader in readers {
+                sink.holds(index, shard, reader);
+            }
+        }
     }
 
     /// How far a refresh is made visible before it returns. `owner`, the

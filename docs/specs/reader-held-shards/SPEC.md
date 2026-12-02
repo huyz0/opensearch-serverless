@@ -18,6 +18,8 @@ A reader that has a pushed commit waiting for its next search (the push took the
 
 With the commit push off, the reader does not announce.
 
+A planned move hands a busy shard to a node that is not its rendezvous owner, and the leases never show it, so no reader's pass tells that node. Instead the old holder's placement prepare carries the readers: a trailing list on `internal:serverless/placement/prepare`, written only when it has entries (so a prepare with none is the bytes it was), at most 4,096 ids, refused on reading past that. The holder names its own node first (its reader is fed by its own writer, not by a push, and after the move needs the new holder's pushes), then the readers it pushes the shard to, without the node asked; a longer list is cut at the bound, not refused. The new holder, once it has prepared the shard, counts each named reader but its own node as having the shard open, as a held request does; a refused prepare counts none. A reader that does not have the shard open answers the first push not open and is dropped. A node that does not know the field reads the prepare as before and ignores the rest.
+
 ## Acceptance criteria
 
 - AC-1: the request and its answer round-trip on the wire, and more than 4,096 shards are refused on reading either.
@@ -31,14 +33,15 @@ With the commit push off, the reader does not announce.
 - AC-9: readers noted on many threads at once on one shard are all kept; past the bound the shard noted longest ago is forgotten; a reader given up leaves every shard; a reminder adds its reader without moving the shard's place.
 - AC-10: a reader with a pushed commit waiting for its next search answers a push as open.
 - AC-11: with the commit push off, a node that has a shard open does not move to a commit published after it opened.
+- AC-12: a placement prepare carries the holder's own node and the readers it pushes the shard to, without the node asked, cut at 4,096; it round-trips on the wire, a prepare without readers is the bytes it was and reads with none, and more than 4,096 are refused both ways; the new holder counts every named reader but itself once it prepared the shard, and none on a refusal.
 
 ## Test plan
 
-Wire tests in `crates/transport/tests/wire/held.rs`. Unit tests over fakes in `crates/node/src/held_handler/tests.rs`, `crates/node/src/held_announce/tests.rs` and `crates/node/src/push_open/tests.rs`; the push sender's threads in `crates/node/src/push_sender/tests.rs`; the reader's answer in `crates/node/src/search_tests.rs`. One booted-cluster test, `crates/node/tests/held_readers_wired.rs`, seen failing with the announcer's pass removed.
+Wire tests in `crates/transport/tests/wire/held.rs` and `crates/transport/tests/wire/placement.rs`. The prepare's readers in `crates/node/tests/roles/cluster_prepare.rs`, `crates/node/tests/writer_warm_move.rs`, `crates/node/tests/writer_prepare.rs` and `crates/node/src/commit_push/tests.rs`. Unit tests over fakes in `crates/node/src/held_handler/tests.rs`, `crates/node/src/held_announce/tests.rs` and `crates/node/src/push_open/tests.rs`; the push sender's threads in `crates/node/src/push_sender/tests.rs`; the reader's answer in `crates/node/src/search_tests.rs`. One booted-cluster test, `crates/node/tests/held_readers_wired.rs`, seen failing with the announcer's pass removed.
 
 ## S3 request budget
 
-None. The request goes between nodes; the answer comes from the writer's memory; the announcer reads only the leases the node already holds.
+None. The request goes between nodes; the answer comes from the writer's memory; the announcer reads only the leases the node already holds. The readers a prepare carries come from the old holder's memory and go to the new holder's.
 
 ## Cost
 
@@ -46,6 +49,8 @@ None. The request goes between nodes; the answer comes from the writer's memory;
 - Transport, on a change: one request per (reader, writer new for some of its open shards) when a writer crashes, restarts or joins, and one when a reader opens a shard whose writer it has not told. An answer is at most 8 MiB.
 - CPU, idle pass (once a second): sorting the fleet's leases, comparing the live writers' ids with the last pass, and reading the open set's generation. It does not read the open set.
 - CPU, a change of open shards: copying the open set's keys (at most the open-index pool) and a lookup a shard.
+- Transport, a planned move: about 40 bytes a reader on the one prepare the move already sends; no new message.
+- CPU, a planned move: one lookup on the old holder, one insert a reader on the new.
 - CPU, a change of writers: one rendezvous owner lookup per open shard over the live writers, once per change. A reminder with the writers unchanged reuses the writer told and computes no owner.
 
 ## Switch
@@ -54,7 +59,7 @@ None of its own: it follows the commit push's switch and is off when the push is
 
 ## Risks
 
-- A planned move (placement prepare) seeds the new holder from the reader's next pass only once the leases show the move, not at the prepare. Carrying the open readers on the prepare is a later slice.
+- A reader that opens a shard after a planned move tells the shard's rendezvous owner, not the node it was handed to, so the new holder does not push to it until the shard moves again or the reader reopens it under a holder that ranks it. Readers the old holder learns between its prepare and the head swap are not carried either.
 - The writer's map of open readers is bounded (4,096 shards, least recently noted forgotten). A shard it forgets is told again at the next reminder, up to a minute later.
 - A reader that closes a shard, answers a push not open, and reopens the shard before the next reminder is pushed nothing until that reminder, up to a minute.
 - The reader's id in a request is the reader's own claim, checked only as cluster-authenticated, as every forwarded request is.

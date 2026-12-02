@@ -161,6 +161,14 @@ impl CommitPush {
 }
 
 impl CommitSink for CommitPush {
+    fn open_readers(&self, index: &str, shard: u32) -> Vec<String> {
+        self.readers.open(index, shard)
+    }
+
+    fn holds(&self, index: &str, shard: u32, reader: &str) {
+        self.readers.holds(index, shard, reader);
+    }
+
     fn published(&self, index: &str, uuid: &str, shard: u32, manifest: &[u8], taken_over: bool) {
         // Nothing pushes to oneself: the node that owns a shard serves
         // searches of it too.

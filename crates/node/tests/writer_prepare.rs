@@ -9,7 +9,7 @@
 mod hand_back;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use hand_back::support::*;
 use hand_back::*;
@@ -20,7 +20,7 @@ use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::forward::{BulkForwarder, ForwardError};
 use oss_node::prepare_handler::{HandedHandler, PrepareHandler};
 use oss_node::push_link::Leases;
-use oss_node::writer::{PREPARED_MARKERS, PREPARED_NAME_BYTES, WriterRole};
+use oss_node::writer::{CommitSink, PREPARED_MARKERS, PREPARED_NAME_BYTES, WriterRole};
 use oss_transport::actions::placement::{
     HANDED_ACTION, HandedRequest, PREPARE_ACTION, PrepareRequest,
 };
@@ -187,7 +187,7 @@ fn serve(role: Option<Arc<WriterRole>>) -> Server {
             PREPARE_ACTION.into(),
             Arc::new(Guarded::new(
                 auth(&identity("node-2", "e2")),
-                PrepareHandler::new(Arc::clone(&role)),
+                PrepareHandler::new(Arc::clone(&role), "node-2"),
             )),
         );
         handlers.insert(
@@ -300,6 +300,58 @@ fn a_prepare_sent_over_the_transport_reads_the_new_owners_ephemeral_id_or_its_re
         f.prepare("node-9", &ask("ua", 0)),
         Err(ForwardError::NoPeer)
     ));
+}
+
+/// A commit sink keeping the readers it is told hold a shard.
+#[derive(Default)]
+struct Kept(Mutex<Vec<(String, u32, String)>>);
+
+impl CommitSink for Kept {
+    fn published(&self, _: &str, _: &str, _: u32, _: &[u8], _: bool) {}
+
+    fn holds(&self, index: &str, shard: u32, reader: &str) {
+        self.0
+            .lock()
+            .expect("lock")
+            .push((index.to_owned(), shard, reader.to_owned()));
+    }
+}
+
+#[test]
+fn a_prepare_counts_the_readers_it_names_but_this_node_and_a_refused_one_none() {
+    let (c, one, two) = two();
+    let kept = Arc::new(Kept::default());
+    assert!(
+        two.role
+            .set_commit_sink(Arc::clone(&kept) as Arc<dyn CommitSink>)
+    );
+    let server = serve(Some(Arc::clone(&two.role)));
+    let f = holder(&c, &server);
+    let mut request = ask("ua", 0);
+    request.readers = vec!["node-1".into(), "node-2".into(), "node-3".into()];
+    let answer = f.prepare("node-2", &request).expect("answers");
+    assert_eq!(answer.ephemeral_id.as_deref(), Some("e2"));
+    assert_eq!(
+        *kept.0.lock().expect("lock"),
+        [
+            ("a".to_owned(), 0, "node-1".to_owned()),
+            ("a".to_owned(), 0, "node-3".to_owned())
+        ],
+        "every reader named but this node's own"
+    );
+
+    // node-1 holds the shard, so it refuses the prepare and counts no one.
+    let refused = Arc::new(Kept::default());
+    assert!(
+        one.role
+            .set_commit_sink(Arc::clone(&refused) as Arc<dyn CommitSink>)
+    );
+    let held_there = serve(Some(Arc::clone(&one.role)));
+    let answer = holder(&c, &held_there)
+        .prepare("node-2", &request)
+        .expect("answers");
+    assert!(answer.refused.is_some(), "{answer:?}");
+    assert!(refused.0.lock().expect("lock").is_empty());
 }
 
 #[test]
