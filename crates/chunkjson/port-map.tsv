@@ -13,3 +13,4 @@ src/writer.rs	new		sans-IO writer of compact JSON from tokenizer events; Jackson
 src/escape.rs	new		Jackson-compatible string escaping and integer digits for the writer
 src/comment.rs	new		Jackson-style comments, line counting and event start positions
 src/literal.rs	new		lexing true, false and null across slices
+src/tokenizer_tests.rs	new		tests for tokenizer.rs

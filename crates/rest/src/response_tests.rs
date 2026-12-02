@@ -221,3 +221,61 @@ fn a_bad_request_has_its_reason_phrase() {
     });
     assert!(text.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{text}");
 }
+
+/// `cargo test -p oss-rest --release --lib response_bench -- --ignored --nocapture`
+#[test]
+#[ignore = "timing only"]
+fn response_bench() {
+    let mut out = Vec::with_capacity(1 << 16);
+    let mut buf = vec![0u8; 8192];
+    let n = 1_000_000;
+    let t = std::time::Instant::now();
+    for _ in 0..n {
+        out.clear();
+        let mut resp = Response::new(&mut out, &mut buf, false, None, Some("op-1"), Some("rid-2"));
+        resp.send(200, JSON, std::hint::black_box(b"{\"hits\":{\"total\":0}}"))
+            .expect("sends");
+    }
+    println!("ns/response={}", t.elapsed().as_nanos() / n as u128);
+}
+
+#[test]
+fn numbers_are_written_like_the_formatter_writes_them() {
+    for n in [
+        0u64,
+        1,
+        9,
+        10,
+        99,
+        100,
+        12_345,
+        u64::from(u32::MAX),
+        u64::MAX,
+    ] {
+        assert_eq!(decimal(n, &mut [0; 20]), n.to_string().as_bytes(), "{n}");
+    }
+    for n in [0usize, 1, 9, 10, 15, 16, 255, 256, 4096, usize::MAX] {
+        assert_eq!(hex(n, &mut [0; 16]), format!("{n:x}").as_bytes(), "{n}");
+    }
+}
+
+#[test]
+fn a_status_line_and_every_header_come_out_whole() {
+    let text = with(512, false, |r| {
+        let mut w = r
+            .start(
+                404,
+                Some("text/plain"),
+                Length::Known(3),
+                &[("allow", "GET, HEAD")],
+            )
+            .expect("starts");
+        w.write_all(b"abc").expect("writes");
+        w.finish().expect("finishes");
+    });
+    assert!(text.starts_with("HTTP/1.1 404 Not Found\r\n"), "{text}");
+    assert!(text.contains("\r\nallow: GET, HEAD\r\n"), "{text}");
+    assert!(text.contains("\r\ncontent-type: text/plain\r\n"), "{text}");
+    assert!(text.contains("\r\ncontent-length: 3\r\n"), "{text}");
+    assert!(text.contains("\r\nconnection: close\r\n\r\n"), "{text}");
+}

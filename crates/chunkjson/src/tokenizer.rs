@@ -65,12 +65,21 @@ pub(crate) enum Out {
     Number(Src),
 }
 
+/// The nesting entries a tokenizer starts with. A document nested deeper
+/// grows the stack on demand, up to `Config::max_depth`.
+const START_DEPTH: usize = 32;
+
+/// The bytes of number text a tokenizer starts with for a number split
+/// across slices; it grows on demand up to `Config::max_number_len`.
+const START_NUMBER: usize = 64;
+
 /// A streaming JSON tokenizer. Feed it byte slices with [`Tokenizer::next`];
 /// it returns one event per call and remembers everything it needs between
 /// calls, so a slice may end anywhere, even inside a token or a UTF-8 character.
 ///
-/// Memory: the nesting stack (`max_depth` entries) and the number buffer
-/// (`max_number_len` bytes) are allocated once, at construction. Nothing else
+/// Memory: the nesting stack and the number buffer start small and grow on
+/// demand, the stack to at most `max_depth` entries and the buffer to at most
+/// `max_number_len` bytes; a reused tokenizer keeps what it grew. Nothing else
 /// is allocated per call.
 #[derive(Debug)]
 pub struct Tokenizer {
@@ -123,10 +132,12 @@ impl Tokenizer {
     pub fn new(config: Config) -> Self {
         Self::with_buffers(
             config,
-            // ALLOC: once per tokenizer, at most `max_depth` entries.
-            Vec::with_capacity(config.max_depth),
-            // ALLOC: once per tokenizer, at most `max_number_len` bytes.
-            Vec::with_capacity(config.max_number_len),
+            // ALLOC: once per tokenizer, `START_DEPTH` entries; it grows only
+            // for a document nested deeper, and never past `max_depth`.
+            Vec::with_capacity(config.max_depth.min(START_DEPTH)),
+            // ALLOC: once per tokenizer, `START_NUMBER` bytes; it grows only for
+            // a number split across slices that long, never past `max_number_len`.
+            Vec::with_capacity(config.max_number_len.min(START_NUMBER)),
         )
     }
 
@@ -479,3 +490,7 @@ impl Tokenizer {
         self.expect = Expect::Colon;
     }
 }
+
+#[cfg(test)]
+#[path = "tokenizer_tests.rs"]
+mod start_tests;

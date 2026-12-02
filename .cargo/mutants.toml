@@ -3,6 +3,9 @@
 # Mutants listed here are equivalent: no test can tell them apart from the
 # original, so they would only ever be reported as missed. Each names why.
 exclude_re = [
+    # At `pos == head.len()` the header loop reads an empty line and breaks,
+    # which is what leaving the loop does.
+    "crates/rest/src/head.rs:.*replace < with <= in Head::parse",
     # A write that fails with anything but "already there" is swallowed by
     # the mutant, and the verification that follows reads the same missing
     # file and fails with the same error.

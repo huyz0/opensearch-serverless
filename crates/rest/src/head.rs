@@ -142,6 +142,14 @@ pub(crate) fn scan(buf: &[u8], limits: &HeadLimits) -> Result<Scan, RestError> {
     }
 }
 
+/// Whether `value` is a legal header value: UTF-8 with no control byte but
+/// tab. The ASCII check is vectorised and settles nearly every value; UTF-8
+/// is validated only for one holding a byte above 0x7F.
+fn valid_value(value: &[u8]) -> bool {
+    !value.iter().any(|&b| b < 0x20 && b != b'\t')
+        && (value.is_ascii() || std::str::from_utf8(value).is_ok())
+}
+
 fn trim_cr(line: &[u8]) -> &[u8] {
     line.strip_suffix(b"\r").unwrap_or(line)
 }
@@ -172,7 +180,7 @@ impl Head {
         self.headers.clear();
         let start = leading_blank(buf);
         let head = &buf[start..end];
-        let line_len = head.iter().position(|&b| b == b'\n').unwrap_or(head.len());
+        let line_len = memchr::memchr(b'\n', head).unwrap_or(head.len());
         let line = trim_cr(&head[..line_len]);
         let mut parts = line.split(|&b| b == b' ');
         let (Some(method), Some(target), Some(version), None) =
@@ -197,10 +205,7 @@ impl Head {
         self.target = offset(start, target_at..target_at.saturating_add(target.len()));
         let mut pos = line_len.saturating_add(1);
         while pos < head.len() {
-            let nl = head[pos..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .unwrap_or(head.len().saturating_sub(pos));
+            let nl = memchr::memchr(b'\n', &head[pos..]).unwrap_or(head.len().saturating_sub(pos));
             let line = trim_cr(&head[pos..pos.saturating_add(nl)]);
             let line_at = pos;
             pos = pos.saturating_add(nl).saturating_add(1);
@@ -210,7 +215,7 @@ impl Head {
             if line[0] == b' ' || line[0] == b'\t' {
                 return Err(bad("obsolete header line folding is not supported"));
             }
-            let Some(colon) = line.iter().position(|&b| b == b':') else {
+            let Some(colon) = memchr::memchr(b':', line) else {
                 return Err(bad("invalid HTTP header"));
             };
             let name = &line[..colon];
@@ -225,8 +230,7 @@ impl Head {
                 .take_while(|&&b| b == b' ' || b == b'\t')
                 .count();
             let value = &raw[lead..raw.len().saturating_sub(trail)];
-            if std::str::from_utf8(value).is_err() || value.iter().any(|&b| b < 0x20 && b != b'\t')
-            {
+            if !valid_value(value) {
                 return Err(bad("invalid HTTP header value"));
             }
             if self.headers.len() == self.max_headers {
@@ -300,201 +304,5 @@ fn too_many_headers(max: usize) -> RestError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const LIMITS: HeadLimits = HeadLimits {
-        max_initial_line: 64,
-        max_header_bytes: 64,
-    };
-
-    fn reason(e: &RestError) -> (&str, &str) {
-        e.as_exception()
-            .map(|x| (x.kind(), x.reason()))
-            .unwrap_or_default()
-    }
-
-    fn parsed(raw: &[u8]) -> Head {
-        let Ok(Scan::Complete(end)) = scan(raw, &LIMITS) else {
-            panic!("complete head");
-        };
-        let mut h = Head::new(4);
-        h.parse(raw, end).expect("parses");
-        h
-    }
-
-    #[test]
-    fn a_head_parses_into_ranges() {
-        let raw = b"\r\nPOST /i/_search?q=x HTTP/1.1\r\nHost: a\r\nContent-Type:  application/json \r\nX-A: 1\nx-a: 2\r\n\r\nbody";
-        let h = parsed(raw);
-        assert_eq!(&raw[h.method.clone()], b"POST");
-        assert_eq!(&raw[h.target.clone()], b"/i/_search?q=x");
-        assert_eq!(h.version, Version::Http11);
-        assert_eq!(h.header(raw, "content-type"), Some("application/json"));
-        assert_eq!(h.header(raw, "HOST"), Some("a"));
-        assert_eq!(h.headers(raw, "x-a").collect::<Vec<_>>(), ["1", "2"]);
-        assert_eq!(h.header(raw, "missing"), None);
-        assert_eq!(h.header_count(), 4);
-        assert_eq!(scan(raw, &LIMITS).ok(), Some(Scan::Complete(raw.len() - 4)));
-    }
-
-    #[test]
-    fn partial_heads_ask_for_more() {
-        assert_eq!(scan(b"GET / HT", &LIMITS).ok(), Some(Scan::Partial));
-        assert_eq!(
-            scan(b"GET / HTTP/1.1\r\nHost: a\r\n", &LIMITS).ok(),
-            Some(Scan::Partial)
-        );
-        assert_eq!(scan(b"", &LIMITS).ok(), Some(Scan::Partial));
-        let h = parsed(b"GET / HTTP/1.0\n\n");
-        assert_eq!(h.version, Version::Http10);
-    }
-
-    #[test]
-    fn the_initial_line_limit_holds_at_max_and_refuses_one_more() {
-        let line = |n: usize| format!("GET /{} HTTP/1.1", "a".repeat(n - 14));
-        let at = format!("{}\r\n\r\n", line(64));
-        assert!(matches!(
-            scan(at.as_bytes(), &LIMITS),
-            Ok(Scan::Complete(_))
-        ));
-        let over = format!("{}\r\n\r\n", line(65));
-        let e = scan(over.as_bytes(), &LIMITS).expect_err("one past");
-        assert_eq!(
-            reason(&e),
-            (
-                "too_long_http_line_exception",
-                "An HTTP line is larger than 64 bytes."
-            )
-        );
-        assert!(e.closes_connection());
-        // Without its newline yet, a line already past the limit is refused.
-        assert!(scan(line(65).as_bytes(), &LIMITS).is_err());
-        assert!(scan(line(64).as_bytes(), &LIMITS).is_ok());
-    }
-
-    #[test]
-    fn the_header_limit_holds_at_max_and_refuses_one_more() {
-        // Each header line counts with its line ending: 62 bytes plus CRLF.
-        let at = format!("GET / HTTP/1.1\r\nA: {}\r\n\r\n", "b".repeat(59));
-        assert!(matches!(
-            scan(at.as_bytes(), &LIMITS),
-            Ok(Scan::Complete(_))
-        ));
-        let over = format!("GET / HTTP/1.1\r\nA: {}\r\n\r\n", "b".repeat(60));
-        let e = scan(over.as_bytes(), &LIMITS).expect_err("one past");
-        assert_eq!(
-            reason(&e),
-            (
-                "too_long_http_header_exception",
-                "HTTP header is larger than 64 bytes."
-            )
-        );
-        let partial = format!("GET / HTTP/1.1\r\nA: {}", "b".repeat(70));
-        assert!(scan(partial.as_bytes(), &LIMITS).is_err());
-    }
-
-    #[test]
-    fn the_header_count_limit_holds_at_max_and_refuses_one_more() {
-        let h = parsed(b"GET / HTTP/1.1\r\na:1\r\nb:2\r\nc:3\r\nd:4\r\n\r\n");
-        assert_eq!(h.header_count(), 4);
-        let raw = b"GET / HTTP/1.1\r\na:1\r\nb:2\r\nc:3\r\nd:4\r\ne:5\r\n\r\n";
-        let Ok(Scan::Complete(end)) = scan(raw, &LIMITS) else {
-            panic!("complete")
-        };
-        let e = Head::new(4).parse(raw, end).expect_err("one past");
-        assert_eq!(
-            reason(&e),
-            (
-                "too_long_http_header_exception",
-                "HTTP request has more than 4 headers."
-            )
-        );
-    }
-
-    #[test]
-    fn malformed_heads_are_refused() {
-        for raw in [
-            &b"GET /\r\n\r\n"[..],
-            b"GET / HTTP/1.1 x\r\n\r\n",
-            b"G(T / HTTP/1.1\r\n\r\n",
-            b" / HTTP/1.1\r\n\r\n",
-            b"GET / HTTP/2\r\n\r\n",
-            b"GET \xff HTTP/1.1\r\n\r\n",
-            b"GET  HTTP/1.1\r\n\r\n",
-            b"GET / HTTP/1.1\r\nnocolon\r\n\r\n",
-            b"GET / HTTP/1.1\r\n: v\r\n\r\n",
-            b"GET / HTTP/1.1\r\nb@d: v\r\n\r\n",
-            b"GET / HTTP/1.1\r\na: v\r\n folded\r\n\r\n",
-            b"GET / HTTP/1.1\r\na: \xff\r\n\r\n",
-            b"GET / HTTP/1.1\r\na: x\x01y\r\n\r\n",
-        ] {
-            let Ok(Scan::Complete(end)) = scan(raw, &LIMITS) else {
-                panic!("complete {raw:?}")
-            };
-            let e = Head::new(4).parse(raw, end).expect_err("malformed");
-            assert_eq!(e.status(), 400, "{raw:?}");
-            assert!(e.closes_connection());
-        }
-    }
-
-    fn trusted(raw: &[u8], secret: Option<&str>) -> (Head, Option<String>) {
-        let wide = HeadLimits {
-            max_initial_line: 64,
-            max_header_bytes: 512,
-        };
-        let Ok(Scan::Complete(end)) = scan(raw, &wide) else {
-            panic!("complete head");
-        };
-        let mut h = Head::new(8);
-        h.parse(raw, end).expect("parses");
-        let secret = secret.map(crate::trusted::TrustedSecret::new);
-        let got = h
-            .take_trusted(raw, secret.as_ref())
-            .map(|r| String::from_utf8(raw[r].to_vec()).unwrap());
-        (h, got)
-    }
-
-    // docs/specs/security-complete AC-51
-    #[test]
-    fn the_subject_needs_one_of_each_header_and_the_secret() {
-        let ok = b"GET / HTTP/1.1\r\nX-Oss-Client-Dn: alice\r\nx-oss-client-secret: s3\r\nHost: a\r\n\r\n";
-        let (h, got) = trusted(ok, Some("s3"));
-        assert_eq!(got.as_deref(), Some("alice"));
-        assert_eq!(h.header_count(), 1, "both headers are gone");
-        assert!(h.header(ok, "x-oss-client-dn").is_none());
-        assert!(h.header(ok, "x-oss-client-secret").is_none());
-        // Wrong secret, no secret configured, a missing half: no subject, headers gone.
-        for (raw, secret) in [
-            (&ok[..], Some("other")),
-            (&ok[..], Some("s3x")),
-            (&ok[..], None),
-            (
-                &b"GET / HTTP/1.1\r\nx-oss-client-dn: alice\r\nHost: a\r\n\r\n"[..],
-                Some("s3"),
-            ),
-            (
-                &b"GET / HTTP/1.1\r\nx-oss-client-secret: s3\r\nHost: a\r\n\r\n"[..],
-                Some("s3"),
-            ),
-        ] {
-            let (h, got) = trusted(raw, secret);
-            assert_eq!(got, None, "{}", String::from_utf8_lossy(raw));
-            assert_eq!(h.header_count(), 1);
-        }
-    }
-
-    // docs/specs/security-complete AC-51
-    #[test]
-    fn duplicate_subject_or_secret_headers_give_no_subject() {
-        for raw in [
-            &b"GET / HTTP/1.1\r\nx-oss-client-dn: bob\r\nx-oss-client-dn: alice\r\nx-oss-client-secret: s3\r\nHost: a\r\n\r\n"[..],
-            &b"GET / HTTP/1.1\r\nx-oss-client-dn: alice\r\nx-oss-client-secret: x\r\nx-oss-client-secret: s3\r\nHost: a\r\n\r\n"[..],
-            &b"GET / HTTP/1.1\r\nx-oss-client-secret: s3\r\nx-oss-client-dn: alice\r\nX-OSS-CLIENT-DN: bob\r\nHost: a\r\n\r\n"[..],
-        ] {
-            let (h, got) = trusted(raw, Some("s3"));
-            assert_eq!(got, None, "{}", String::from_utf8_lossy(raw));
-            assert_eq!(h.header_count(), 1, "every copy is removed");
-        }
-    }
-}
+#[path = "head_tests.rs"]
+mod tests;
