@@ -24,6 +24,13 @@ impl Node {
         self.running.as_ref().is_some_and(|r| r.tail().is_some())
     }
 
+    /// How the node's write-log committer forms windows: the window it was
+    /// booted with and its PUT-rate interval; `None` on a node without a
+    /// writer.
+    pub fn log_config(&self) -> Option<oss_writer::log::CommitterConfig> {
+        self.running.as_ref().map(|r| r.role.log_config())
+    }
+
     /// The refresh visibility the node is in, which follows the cluster
     /// register; `None` while the tail overlay is off.
     pub fn refresh_visibility(&self) -> Option<crate::writer::RefreshVisibility> {

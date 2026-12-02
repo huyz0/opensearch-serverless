@@ -138,6 +138,11 @@ impl NodeLogCommitter {
         }
     }
 
+    /// How this committer forms windows.
+    pub fn config(&self) -> CommitterConfig {
+        self.config
+    }
+
     pub(crate) fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
