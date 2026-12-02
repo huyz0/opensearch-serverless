@@ -81,6 +81,66 @@ fn a_constant_score_count_stops_soon_after_the_limit() {
     assert!(c.counted < 1_000, "{} of {DOCS} counted", c.counted);
 }
 
+/// How many matches of `query` a size 0 search's counter sees before it
+/// stops, with a limit of `limit`.
+fn counted(shard: &OpenShard<Emulator>, query: &str, limit: u64) -> u64 {
+    let body = format!(r#"{{"size":0,"track_total_hits":{limit},"query":{query}}}"#);
+    let source = parse_chunks([body.as_bytes()]).expect("parses");
+    let hits = search(shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
+    assert_eq!((hits.total, hits.exact), (limit, false), "{query}");
+    let full = format!(r#"{{"size":0,"track_total_hits":true,"query":{query}}}"#);
+    let source = parse_chunks([full.as_bytes()]).expect("parses");
+    search(shard, "idx", &source, &Analyzer::standard(None))
+        .expect("searches")
+        .total
+}
+
+#[test]
+fn a_scored_or_filtered_count_stops_past_the_limit_too() {
+    let shard = shard();
+    let opened = shard.reader.open_segments().expect("opens");
+    let segments = opened.as_open_segments();
+    let norms = vec![None; segments.len()];
+    let searcher = IndexSearcher::new(&segments, &norms).expect("searcher");
+    for (field, value) in [("k0", "v3"), ("x0", "w1")] {
+        let term = lucene_search::Clause::Term(lucene_search::TermQuery::new(
+            field,
+            value.as_bytes().to_vec(),
+        ));
+        for query in [
+            lucene_search::BooleanQuery {
+                must: vec![term.clone()],
+                ..lucene_search::BooleanQuery::default()
+            },
+            lucene_search::BooleanQuery {
+                filter: vec![term],
+                ..lucene_search::BooleanQuery::default()
+            },
+        ] {
+            let mut c = CountUpTo::new(20);
+            searcher.search_collector(&query, &mut c).expect("counts");
+            let all = counted(
+                &shard,
+                &format!(r#"{{"term":{{"{field}":"{value}"}}}}"#),
+                20,
+            );
+            assert!(c.counted > 20, "{field}: {}", c.counted);
+            assert!(c.counted < all, "{field}: {} of {all} counted", c.counted);
+        }
+    }
+    // A post_filter narrows the counted query, and a repeat runs from the
+    // query cache.
+    for _ in 0..3 {
+        let body = r#"{"size":0,"track_total_hits":50,"query":{"match":{"x0":"w1"}},"post_filter":{"prefix":{"tag":"t1"}}}"#;
+        let source = parse_chunks([body.as_bytes()]).expect("parses");
+        let zero = search(&shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
+        let body = body.replace(r#""size":0"#, r#""size":1"#);
+        let source = parse_chunks([body.as_bytes()]).expect("parses");
+        let one = search(&shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
+        assert_eq!((zero.total, zero.exact), (one.total, one.exact));
+    }
+}
+
 /// `(total, exact)` of `query` with `size` and `track`.
 fn total(shard: &OpenShard<Emulator>, query: &str, size: usize, track: &str) -> (u64, bool) {
     let body = format!(r#"{{"size":{size},"track_total_hits":{track},"query":{query}}}"#);
@@ -98,13 +158,33 @@ fn a_size_zero_total_is_the_total_a_search_with_hits_reports() {
         r#"{"match":{"x0":"w1 u1"}}"#,
         r#"{"bool":{"filter":[{"term":{"k0":"v3"}}],"must":[{"match":{"x0":"w2"}}]}}"#,
         r#"{"range":{"n":{"gte":100,"lt":2500}}}"#,
+        r#"{"prefix":{"tag":"t1"}}"#,
+        r#"{"wildcard":{"tag":"t*"}}"#,
+        r#"{"terms":{"tag":["t1","t2","t3"]}}"#,
+        r#"{"constant_score":{"filter":{"term":{"k0":"v1"}}}}"#,
+        r#"{"bool":{"should":[{"term":{"k0":"v1"}},{"match":{"x0":"w2"}}]}}"#,
+        r#"{"bool":{"must_not":[{"term":{"k0":"v1"}}]}}"#,
     ] {
-        for track in ["0", "1", "10", "500", "2999", "3000", "10000", "true"] {
+        for track in [
+            "0", "1", "10", "187", "188", "189", "500", "999", "1000", "1001", "2999", "3000",
+            "10000", "true",
+        ] {
             assert_eq!(
                 total(&shard, query, 0, track),
                 total(&shard, query, 1, track),
                 "{query} track_total_hits {track}"
             );
         }
+    }
+    // A post_filter narrows the counted query, and a repeat runs from the
+    // query cache.
+    for _ in 0..3 {
+        let body = r#"{"size":0,"track_total_hits":50,"query":{"match":{"x0":"w1"}},"post_filter":{"prefix":{"tag":"t1"}}}"#;
+        let source = parse_chunks([body.as_bytes()]).expect("parses");
+        let zero = search(&shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
+        let body = body.replace(r#""size":0"#, r#""size":1"#);
+        let source = parse_chunks([body.as_bytes()]).expect("parses");
+        let one = search(&shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
+        assert_eq!((zero.total, zero.exact), (one.total, one.exact));
     }
 }
