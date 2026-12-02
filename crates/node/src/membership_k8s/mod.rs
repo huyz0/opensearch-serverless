@@ -161,6 +161,7 @@ fn run(api: &Api, shared: &Shared, timing: Timing) {
     let mut failures = 0_u32;
     let mut watching = true;
     while !shared.stop.load(Ordering::SeqCst) {
+        let listed_at = Instant::now();
         let wait = match api.slices() {
             Ok(Listed {
                 candidates,
@@ -171,7 +172,7 @@ fn run(api: &Api, shared: &Shared, timing: Timing) {
                     match api.watch(&resource_version, timing.watch_seconds) {
                         WatchEnd::Changed | WatchEnd::Closed => {
                             failures = 0;
-                            timing.gap
+                            timing.gap.saturating_sub(listed_at.elapsed())
                         }
                         WatchEnd::Refused => {
                             watching = false;

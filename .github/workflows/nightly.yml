@@ -30,7 +30,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        job: [coverage, slow-tests, clippy-aarch64, fuzz, miri]
+        job: [coverage, slow-tests, clippy-aarch64, fuzz, miri, k8s-membership]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +56,7 @@ jobs:
           case "$JOB" in
             coverage)       scripts/coverage.sh --locked --fail-under-lines 95 ;;
             slow-tests)     scripts/slow-tests.sh ;;
+            k8s-membership) scripts/k8s-membership.sh ;;
             # The prebuilt cargo-fuzz defaults to its own musl target, which
             # cannot link a sanitizer: name the gnu target.
             fuzz)           rustup toolchain install nightly-2026-11-13 --profile minimal &&
