@@ -68,6 +68,20 @@ impl Wiring {
     }
 }
 
+/// Lets `search` learn a moded index's live units from `routes`, the
+/// descriptor cache its change stripes confirm, so a plan never opens a
+/// unit a split retired. A node without the coordinator role plans no
+/// search.
+pub(super) fn wire_layouts(
+    search: &SearchService<Shared>,
+    routes: crate::descriptor_routes::DescriptorRoutes,
+) {
+    #[cfg(feature = "coordinator")]
+    search.set_layout_source(Arc::new(routes));
+    #[cfg(not(feature = "coordinator"))]
+    let _ = (search, routes);
+}
+
 #[cfg(test)]
 mod tests {
     use oss_transport::auth::{AuthConfig, Authenticator, SecretSource, Secrets};

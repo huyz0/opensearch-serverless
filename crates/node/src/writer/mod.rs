@@ -2,10 +2,9 @@
 //! its record in the node's one write log, and acknowledges only once the
 //! log blob holding it landed. Ported from the write path of
 //! `serverless/shell/src/main/java/org/opensearch/serverless/node/NodeWritePath.java`
-//! (`indexUnderFence`, `appendOrRelease`): the engine runs first because it
-//! assigns the sequence number the record carries; a stage that fails after
-//! the engine applied the write releases the shard, which reopens from the
-//! log. A bulk group is applied item by item and staged with one commit.
+//! (`indexUnderFence`, `appendOrRelease`): the engine runs first, as it assigns the record's
+//! sequence number; a failed stage after the engine applied the write releases the shard, which
+//! reopens from the log. A bulk group is applied item by item and staged with one commit.
 
 mod apply_group;
 mod bounded;
@@ -51,6 +50,7 @@ mod retire;
 mod routes;
 mod slot;
 mod snapshot;
+mod split;
 mod tail;
 mod takeover;
 mod target;

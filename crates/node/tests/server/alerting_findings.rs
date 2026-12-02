@@ -58,9 +58,9 @@ fn a_findings_search_lists_only_the_tenants_findings_filtered_sorted_and_paged()
     let (_, made) = call(&r, "POST", BASE, Some(&monitor("m", false)));
     let mine = made["_id"].as_str().expect("id").to_owned();
     *held.0.lock().unwrap() = vec![
-        hit("f2", &mine, "d2", 20),
-        hit("f1", &mine, "d1", 10),
-        hit("f3", "someone-elses", "d3", 30),
+        hit("f2", &mine, "doc~2", 20),
+        hit("f1", &mine, "doc~1", 10),
+        hit("f3", "someone-elses", "doc~3", 30),
     ];
     let ids = |body: &Value| -> Vec<String> {
         body["findings"]
@@ -76,7 +76,7 @@ fn a_findings_search_lists_only_the_tenants_findings_filtered_sorted_and_paged()
         (all["total_findings"].as_i64(), ids(&all)),
         (Some(2), vec!["f1".to_owned(), "f2".to_owned()])
     );
-    assert_eq!(all["findings"][0]["related_doc_ids"], json!(["d1"]));
+    assert_eq!(all["findings"][0]["related_doc_ids"], json!(["doc~1"]));
     let (_, newest) = call(
         &r,
         "GET",
@@ -89,7 +89,7 @@ fn a_findings_search_lists_only_the_tenants_findings_filtered_sorted_and_paged()
     );
     let (_, second) = call(&r, "GET", &url("?startIndex=1&size=1"), None);
     assert_eq!(ids(&second), vec!["f2".to_owned()]);
-    let (_, searched) = call(&r, "GET", &url("?searchString=d1"), None);
+    let (_, searched) = call(&r, "GET", &url("?searchString=doc~1"), None);
     assert_eq!(ids(&searched), vec!["f1".to_owned()]);
     let (_, one) = call(&r, "GET", &url("?findingId=f2"), None);
     assert_eq!(ids(&one), vec!["f2".to_owned()]);

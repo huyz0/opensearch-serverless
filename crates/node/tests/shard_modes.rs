@@ -6,6 +6,7 @@
 
 mod suite_rig;
 
+use oss_blob::S3Op;
 use oss_cluster::routing::{DocumentRouting, ShardMode, UnitLayout};
 use suite_rig::{Cluster, wait_for};
 
@@ -190,4 +191,198 @@ fn an_adaptive_index_is_one_unit_whatever_it_declares() {
     // Only unit 0 has a head: the declared shards 1 to 3 are no units.
     assert!(cluster.owner_slot("ad", 0).is_some());
     assert!((1..4).all(|s| cluster.owner_slot("ad", s).is_none()));
+}
+
+/// The store the cluster's nodes share, as a process outside it reaches it.
+fn shared_store(cluster: &Cluster) -> std::sync::Arc<dyn oss_blob::BlobStore> {
+    let (endpoint, bucket, region, access, secret) = cluster.store();
+    std::sync::Arc::new(
+        oss_blob::S3Store::new(oss_blob::S3Config::new(
+            &endpoint,
+            bucket,
+            region,
+            oss_blob::Credentials::new(access, secret),
+        ))
+        .expect("a store"),
+    )
+}
+
+/// The cluster's descriptors, recording changes where the nodes look.
+fn descriptors(store: &std::sync::Arc<dyn oss_blob::BlobStore>) -> oss_meta::DescriptorStore {
+    oss_meta::DescriptorStore::new(
+        std::sync::Arc::clone(store),
+        "",
+        oss_meta::DeleteMode::Tombstone,
+    )
+    .expect("descriptors")
+    .record_changes_in(
+        oss_meta::ChangeStripes::new(std::sync::Arc::clone(store), "").expect("stripes"),
+    )
+}
+
+/// Swaps index `name`'s layout for what `change` makes of it.
+fn swap_layout(
+    descriptors: &oss_meta::DescriptorStore,
+    name: &str,
+    change: impl Fn(&UnitLayout) -> UnitLayout,
+) -> (String, UnitLayout, Option<String>) {
+    let mut buf = vec![0u8; 1 << 20];
+    let found = descriptors.resolve(name, &mut buf).expect("resolves");
+    let oss_meta::Target::Index(record) = found.target else {
+        panic!("{name} is an index");
+    };
+    let layout = UnitLayout::parse(record.unit_layout.expect("a layout")).expect("layout");
+    let next = change(&layout);
+    let mut bytes = vec![0u8; 4096];
+    let n = next.to_record().write(&mut bytes).expect("write");
+    let mut updated = record.clone();
+    updated.unit_layout = Some(&bytes[..n]);
+    updated.number_of_shards = next.next_unit_id();
+    let mut out = vec![0u8; 1 << 20];
+    descriptors
+        .update(&updated, found.generation, &mut out)
+        .expect("updates")
+        .expect("the swap lands");
+    (
+        record.uuid.to_string(),
+        layout,
+        record.mapping.as_deref().map(str::to_owned),
+    )
+}
+
+fn layout_of(descriptors: &oss_meta::DescriptorStore, name: &str) -> UnitLayout {
+    let mut buf = vec![0u8; 1 << 20];
+    let record = descriptors
+        .get(name, &mut buf)
+        .expect("reads")
+        .expect("an index");
+    UnitLayout::parse(record.unit_layout.expect("a layout")).expect("layout")
+}
+
+/// Grants every reservation.
+struct Granted;
+
+impl oss_writer::index::MergeGate for Granted {
+    fn try_start(&self, _: u64) -> Option<Box<dyn oss_writer::index::MergeGuard>> {
+        Some(Box::new(()))
+    }
+}
+
+#[test]
+fn a_search_reads_the_live_units_from_the_descriptor_once_unit_0_is_retired_and_gone() {
+    let cluster = one();
+    let made = create(
+        &cluster,
+        "sp",
+        r#"{"index.serverless.shard_mode":"adaptive"}"#,
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    bulk(&cluster, "sp", 0..40);
+    // A search opens unit 0 here before the split, as a serving node has.
+    wait_for("unit 0 serves the search", 30, || {
+        let count = cluster.call(0, "GET", "/sp/_count", None).text();
+        count.contains("\"count\":40") && count.contains("\"total\":1")
+    });
+    let store = shared_store(&cluster);
+    let descriptors = descriptors(&store);
+    // The halves built from unit 0's published commit, as a split does, then
+    // the layout switched and unit 0's commit reclaimed.
+    let current = layout_of(&descriptors, "sp");
+    let split = current.plan_split(0).expect("plan");
+    let mut buf = vec![0u8; 1 << 20];
+    let record = descriptors
+        .get("sp", &mut buf)
+        .expect("reads")
+        .expect("an index");
+    let uuid = record.uuid.to_string();
+    let mapping =
+        oss_writer::mapping::Mapping::from_descriptor(record.mapping.as_deref()).expect("mapping");
+    let scratch = oss_testkit::TempDir::new("split-search");
+    let built = oss_writer::split::build(
+        &store,
+        "",
+        oss_writer::split::SplitIndex {
+            name: "sp",
+            uuid: &uuid,
+        },
+        &current,
+        split,
+        &mapping,
+        scratch.path(),
+        &mut vec![0u8; 1 << 16],
+        &Granted,
+        1,
+    )
+    .expect("built");
+    assert_eq!(built.left.docs + built.right.docs, 40);
+    swap_layout(&descriptors, "sp", |l| l.apply(split).expect("apply"));
+    let key = oss_format::ShardRef {
+        index: "sp",
+        uuid: &uuid,
+        shard: 0,
+    }
+    .manifest_key("")
+    .expect("key");
+    let mut reg = vec![0u8; 1 << 20];
+    let generation = store
+        .read_register(&key, &mut reg)
+        .expect("reads")
+        .expect("unit 0's commit")
+        .generation;
+    assert!(store.delete_register(&key, generation).expect("deletes"));
+    wait_for("the search plans from the split layout", 30, || {
+        let count = cluster.call(0, "GET", "/sp/_count", None).text();
+        count.contains("\"count\":40") && count.contains("\"total\":2")
+    });
+    let hits = hit_shards(&cluster, "sp");
+    assert_eq!(hits.len(), 40);
+    assert!(
+        hits.iter()
+            .all(|(_, s)| *s == split.left.id || *s == split.right.id)
+    );
+    // The plan reads the layout from the confirmed cache: twenty searches
+    // within a window make no descriptor read each (the node's own lease and
+    // stripe reads still run beside them).
+    let gets = || {
+        [S3Op::Get, S3Op::GetRange, S3Op::Head]
+            .into_iter()
+            .map(|op| cluster.sent(op))
+            .sum::<u64>()
+    };
+    let before = gets();
+    for _ in 0..20 {
+        let count = cluster.call(0, "GET", "/sp/_count", None).text();
+        assert!(count.contains("\"count\":40"), "{count}");
+    }
+    let made = gets() - before;
+    assert!(made < 10, "{made} reads for 20 searches");
+}
+
+#[test]
+fn a_node_opening_a_unit_whose_split_is_pending_drops_the_split_first() {
+    let cluster = one();
+    let made = create(
+        &cluster,
+        "pd",
+        r#"{"index.serverless.shard_mode":"adaptive"}"#,
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    let store = shared_store(&cluster);
+    let descriptors = descriptors(&store);
+    let (_, before, _) = swap_layout(&descriptors, "pd", |l| {
+        l.with_pending(l.plan_split(0).expect("plan"))
+            .expect("pending")
+    });
+    assert!(layout_of(&descriptors, "pd").pending().is_some());
+    // The first write opens unit 0 on this node.
+    let put = cluster.call(0, "PUT", "/pd/_doc/a?refresh=true", Some(r#"{"n":1}"#));
+    assert!(put.status == 200 || put.status == 201, "{}", put.text());
+    let after = layout_of(&descriptors, "pd");
+    assert!(after.pending().is_none(), "the pending split was dropped");
+    assert_eq!(
+        after.next_unit_id(),
+        before.next_unit_id() + 2,
+        "its ids stay used"
+    );
+    assert_eq!(after.units(), before.units());
 }

@@ -28,6 +28,7 @@
 //! holding nothing unpublished is complete, deletable, and leaves the lease.
 
 mod join;
+mod pin;
 mod staged;
 mod timings;
 mod track;
@@ -36,6 +37,7 @@ mod write;
 #[cfg(test)]
 mod write_tests;
 
+pub use pin::{PinId, PinLapsed};
 pub use staged::Staged;
 pub use timings::AckTimings;
 pub(crate) use types::epoch_entry;
@@ -69,6 +71,8 @@ pub(crate) struct Inner {
     /// The epoch the next opened one takes.
     pub(crate) next_epoch: u64,
     last_flush_started: Option<Instant>,
+    /// Shards whose records a split reads, kept past their publishes.
+    pub(crate) pins: pin::Pins,
 }
 
 /// Group commit for one node's write log.
@@ -127,6 +131,7 @@ impl NodeLogCommitter {
                 opening: None,
                 next_epoch: first_epoch,
                 last_flush_started: None,
+                pins: pin::Pins::default(),
             }),
             changed: Condvar::new(),
             idle_flush: std::sync::atomic::AtomicBool::new(false),

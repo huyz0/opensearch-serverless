@@ -67,9 +67,15 @@ fn geo_bucket_bound_defaults_to_64_and_is_read_in_its_range() {
 
 // docs/specs/painless-script-score AC-1
 #[test]
-fn painless_source_is_refused_unless_its_variable_turns_the_compiler_on() {
+fn painless_source_is_compiled_by_default_and_refused_when_its_variable_says_so() {
     let c = NodeConfig::from_lookup(lookup(&with(&[]))).expect("valid");
-    assert!(!c.painless_native_compile);
+    assert!(c.painless_native_compile);
+    let off = NodeConfig::from_lookup(lookup(&with(&[(
+        "OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE",
+        "false",
+    )])))
+    .expect("valid");
+    assert!(!off.painless_native_compile);
     let on = NodeConfig::from_lookup(lookup(&with(&[(
         "OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE",
         "true",

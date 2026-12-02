@@ -141,6 +141,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::GeoPolygon(q) => super::geo_polygon::build(cx, q),
         More::TermsSet(q, _) => super::terms_set::build(cx, q),
         More::MoreLikeThis(q, _) => super::more_like_this::build(cx, q),
+        More::DistanceFeature(q, _) => super::distance_feature::build(cx, q),
         // A logging query matches every document and adds nothing to a score.
         More::Sltr(q) if q.featureset.is_some() => {
             // ALLOC: one box a logging query.

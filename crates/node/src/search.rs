@@ -464,6 +464,8 @@ mod plan;
 pub mod prune;
 #[cfg(feature = "coordinator")]
 pub use coordinate::ShardError;
+#[cfg(feature = "coordinator")]
+pub use plan::LayoutSource;
 #[path = "open_prefetch.rs"]
 pub mod open_prefetch;
 #[path = "search_stop.rs"]

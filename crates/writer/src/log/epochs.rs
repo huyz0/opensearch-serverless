@@ -9,6 +9,9 @@ use oss_format::{OrdinalRange, ShardKey};
 pub(crate) struct EpochState {
     /// For each shard, the runs of slots holding its unpublished records.
     pub(crate) unpublished: BTreeMap<ShardKey, Vec<OrdinalRange>>,
+    /// For each pinned shard, the runs a publish covered that its pin keeps
+    /// readable.
+    pub(crate) retained: BTreeMap<ShardKey, Vec<OrdinalRange>>,
     /// The term each shard was confirmed at for this epoch.
     pub(crate) admitted: BTreeMap<ShardKey, i64>,
     /// The slot after the last that landed.
@@ -22,6 +25,8 @@ impl Default for EpochState {
         Self {
             // ALLOC: one entry a shard with unpublished records in the epoch.
             unpublished: BTreeMap::new(),
+            // ALLOC: none until a pinned shard publishes.
+            retained: BTreeMap::new(),
             // ALLOC: one entry a shard admitted to the epoch.
             admitted: BTreeMap::new(),
             next: 0,
@@ -31,18 +36,20 @@ impl Default for EpochState {
 }
 
 impl EpochState {
-    /// The lowest slot still needed: the first unpublished run's start, or
-    /// the next slot when nothing is unpublished.
+    /// The lowest slot still needed: the first unpublished or retained
+    /// run's start, or the next slot when nothing is held.
     pub(crate) fn trim_point(&self) -> u64 {
         self.unpublished
             .values()
+            .chain(self.retained.values())
             .filter_map(|runs| runs.first().map(|r| r.from))
             .fold(self.next, u64::min)
     }
 
-    /// No longer written and holding nothing unpublished: deletable.
+    /// No longer written and holding nothing unpublished or retained:
+    /// deletable.
     pub(crate) fn complete(&self) -> bool {
-        !self.writing && self.unpublished.is_empty()
+        !self.writing && self.unpublished.is_empty() && self.retained.is_empty()
     }
 }
 

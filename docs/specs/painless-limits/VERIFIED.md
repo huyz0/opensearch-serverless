@@ -9,3 +9,4 @@ Run on 2026-11-27 (Linux cloud container, debug build, emulator store; provision
 - AC-5: `a_script_past_its_limits_is_refused_and_the_node_goes_on` with the switch off: a Painless script is refused (400) as before.
 
 Not met: growth of a list or map by add and put, and a StringBuilder's appends, are not charged; the 4 MiB is a bound the run is failed at, not bytes reserved from the node's pool; the charge is total allocated, not live bytes.
+- AC-6: `a_script_past_its_limits_is_refused_and_the_node_goes_on`: `f(30)` with `f(n) = f(n-1) + f(n-1)` answers 400, "executed more than the limit", at a tenth of the default limit, about 1 s in a debug build, after the test reads that the node set the default (seen failing first: the request ran past the client's 30 s timeout).

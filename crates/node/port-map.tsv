@@ -635,3 +635,5 @@ src/search_cold_cap.rs	port	serverless/shell/src/main/java/org/opensearch/server
 src/departed.rs	new		the processes a node places no shard on: ones that said they are leaving and ones whose lease was revoked after a refused forward; the Java has no early placement exclusion
 src/lease_announce/leave.rs	new		a peer answers that a node is leaving; the Java has no such action
 src/boot/push_wiring.rs	new		starts the commit push at boot; the Java has no such action
+src/writer/split/mod.rs	new		the split fences a writer keeps: which units of a layout open, and the drop of a pending split by the parent's next writer; the Java shell's ShardSplitService fences
+src/writer/split/layout_cas.rs	new		swaps an index's unit layout by descriptor compare-and-swap, moving number_of_shards with it; the Java shell's descriptor layout update

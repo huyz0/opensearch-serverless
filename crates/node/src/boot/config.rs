@@ -156,7 +156,7 @@ pub struct NodeConfig {
     pub reader_ramp: reader_ramp::Secs,
     /// Where hints about the fleet come from (`serverless.membership.*`).
     pub membership: membership::Settings,
-    /// `OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE`: compile Painless source here.
+    /// `OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE`: compile Painless source here (default on).
     pub painless_native_compile: bool,
     /// What the `extensions` and `training` pools take from the page cache.
     pub pool_sizes: budget::PoolSizes,
@@ -466,7 +466,7 @@ impl NodeConfig {
             log_window: write_limit::log_window::read(&get)?,
             reader_ramp: reader_ramp::read(&get)?,
             membership: membership::read(&or, &flag, &bounded)?,
-            painless_native_compile: flag("OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE", "false")?,
+            painless_native_compile: flag("OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE", "true")?,
             pool_sizes,
             extensions_replay_factor,
             store_usage,
