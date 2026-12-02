@@ -164,7 +164,11 @@ fn small_indices_cost_no_more_requests_in_buckets_once_created() {
     // A write and an idle stretch stay within a tenth.
     let near = |a: &[u64], b: &[u64]| total(b) * 10 <= total(a) * 11 + 4;
     assert!(near(&off.1, &on.1), "write: {off:?} {on:?}");
-    assert!(near(&off.3, &on.3), "idle: {off:?} {on:?}");
+    // The periodic jobs (lease renewal every 20 s and the reads after it, the
+    // janitor) are few enough that an 8 s window holds one in a cluster and
+    // none in the other, so an idle window also gets the background allowance.
+    let idle_near = |a: &[u64], b: &[u64]| total(b) * 10 <= total(a) * 11 + 4 + BACKGROUND * 10;
+    assert!(idle_near(&off.3, &on.3), "idle: {off:?} {on:?}");
     // A create costs a join: the open bucket's register, the manifest, one swap.
     assert!(total(&on.0) > total(&off.0), "create: {off:?} {on:?}");
     assert!(
