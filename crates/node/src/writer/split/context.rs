@@ -31,6 +31,8 @@ pub struct SplitContext {
     pub(super) forward_millis: u64,
     /// Held while a split runs: one at a time on a node.
     pub(super) running: std::sync::Mutex<()>,
+    /// The cluster's split settings in force: how long a split may hold.
+    pub(super) switch: super::SplitSwitch,
 }
 
 impl SplitContext {
@@ -62,7 +64,20 @@ impl SplitContext {
             node: node.to_owned(),
             forward_millis: confirm_millis.saturating_add(FORWARD_MARGIN_MILLIS),
             running: std::sync::Mutex::new(()),
+            switch: super::SplitSwitch::default(),
         })
+    }
+
+    /// The same context reading its hold deadline from `switch`.
+    #[must_use]
+    pub fn with_switch(mut self, switch: super::SplitSwitch) -> Self {
+        self.switch = switch;
+        self
+    }
+
+    /// The cluster's split settings this context reads.
+    pub fn switch(&self) -> &super::SplitSwitch {
+        &self.switch
     }
 
     /// The layout and mapping of `index` in its descriptor: one GET.

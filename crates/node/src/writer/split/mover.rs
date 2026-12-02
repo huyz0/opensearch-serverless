@@ -39,6 +39,9 @@ const PIN_MAX_BLOBS: u64 = 1 << 20;
 /// The copy buffer the build restores the unit's commit through.
 const COPY_BUFFER: usize = 1 << 20;
 
+/// Why a split was refused while another runs on this node.
+pub(super) const RUNNING: &str = "a split is running on this node already";
+
 /// The halves opened here, with their slots.
 struct Halves {
     left: Arc<Mutex<ShardSlot>>,
@@ -67,10 +70,12 @@ impl WriterRole {
             .as_ref()
             .ok_or("this node does not publish: it cannot split")?;
         // One split a node at a time: its buffers and scratch are bounded so.
-        let _running = ctx
-            .running
-            .try_lock()
-            .map_err(|_| "a split is running on this node already".to_owned())?;
+        let _running = match ctx.running.try_lock() {
+            Ok(running) => running,
+            // A split that panicked holds nothing now.
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err(RUNNING.to_owned()),
+        };
         // Nothing is opened or written for an index that does not split.
         let (layout, mapping) = ctx.read(index)?;
         if !layout.units().iter().any(|u| u.id == unit) {
@@ -175,6 +180,7 @@ impl WriterRole {
         // Phase two: none of the unit's groups stage until it is let go.
         // Its own publishes may still run; the halves hold what they cover.
         let (held, quiet) = quiet_slot(parent);
+        let holding = std::time::Instant::now();
         if held.released() || held.failed() || held.asleep() {
             drop(held);
             // ALLOC: error path; one message.
@@ -185,6 +191,18 @@ impl WriterRole {
         }
         let term = held.term();
         drop(held);
+        // Writes held past the deadline: the split gives way to them.
+        let hold = ctx.switch.hold();
+        let past_hold = || {
+            (holding.elapsed() >= hold).then(|| {
+                // ALLOC: error path; one message.
+                format!(
+                    "[{}][{unit}] held its writes past {} ms before its switch",
+                    index.name,
+                    hold.as_millis()
+                )
+            })
+        };
         // The unit is still this node's: no other node took it, and wrote
         // to it, before the split was reserved.
         match ctx.holds(index, unit, term) {
@@ -197,6 +215,9 @@ impl WriterRole {
                 )));
             }
             Err(e) => return Err(fail(e)),
+        }
+        if let Some(late) = past_hold() {
+            return Err(fail(late));
         }
         let (_, second) = self
             .replay_tail(ctx, log_key, end, built.checkpoint, split, &halves)
@@ -216,6 +237,9 @@ impl WriterRole {
                     index.name
                 )));
             }
+        }
+        if let Some(late) = past_hold() {
+            return Err(fail(late));
         }
         // The switch: the commit point.
         let switched = swap_layout(&ctx.descriptors, &index.name, &index.uuid, &|layout| {

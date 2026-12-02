@@ -25,7 +25,14 @@ pub(crate) const SEARCH_DEFAULT_PIPELINE: &str = "index.search.default_pipeline"
 /// plugin's setting, final once the index exists).
 pub(crate) const KNN: &str = "index.knn";
 
-const READ: [&str; 7] = [
+/// `index.serverless.split.max_unit_bytes`: the published bytes past which a
+/// unit of an adaptive index splits, read by the writer's split trigger.
+pub(crate) const SPLIT_MAX_UNIT_BYTES: &str = "index.serverless.split.max_unit_bytes";
+
+/// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
+const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
+
+const READ: [&str; 8] = [
     KNN,
     REFRESH_INTERVAL,
     PARTITION_SIZE,
@@ -33,6 +40,7 @@ const READ: [&str; 7] = [
     DEFAULT_PIPELINE,
     FINAL_PIPELINE,
     SEARCH_DEFAULT_PIPELINE,
+    SPLIT_MAX_UNIT_BYTES,
 ];
 
 /// Whether `key` is a setting a create reads or stores.
@@ -136,6 +144,16 @@ pub(crate) fn checked(
             KNN => {
                 knn_flag(value)?;
             }
+            SPLIT_MAX_UNIT_BYTES => {
+                if !value
+                    .parse::<i64>()
+                    .is_ok_and(|b| u64::try_from(b).is_ok_and(|b| b >= SPLIT_MIN_UNIT_BYTES))
+                {
+                    return Err(bad(format!(
+                        "failed to parse value [{value}] for setting [{key}], must be >= {SPLIT_MIN_UNIT_BYTES}"
+                    )));
+                }
+            }
             DEFAULT_PIPELINE | FINAL_PIPELINE => {
                 if !pipelines {
                     return Err(refuse(
@@ -226,6 +244,28 @@ mod tests {
                 (REFRESH_INTERVAL.to_owned(), "5s".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn a_split_size_is_a_whole_number_of_bytes_from_a_kibibyte() {
+        for good in ["1024", "32212254720"] {
+            assert!(
+                checked(&given(&[(SPLIT_MAX_UNIT_BYTES, good)]), 1, false, false).is_ok(),
+                "{good}"
+            );
+        }
+        for bad in ["1023", "-1", "30gb", ""] {
+            assert!(
+                checked(&given(&[(SPLIT_MAX_UNIT_BYTES, bad)]), 1, false, false).is_err(),
+                "{bad}"
+            );
+        }
+        #[cfg(feature = "writer")]
+        {
+            let setting = crate::writer::INDEX_SPLIT_MAX_UNIT_BYTES;
+            assert_eq!(setting.key(), SPLIT_MAX_UNIT_BYTES);
+            assert!(setting.parse("1023").is_err() && setting.parse("1024").is_ok());
+        }
     }
 
     #[test]

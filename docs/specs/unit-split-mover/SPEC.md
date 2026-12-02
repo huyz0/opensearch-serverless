@@ -34,9 +34,9 @@ A dead node's log holding records of a unit the layout retired is collected with
 
 - AC-1: `crates/writer/tests/it/node_log_pin.rs`, a committer on the emulator.
 - AC-2: `crates/writer/tests/it/split_build/tail.rs`, a committer on the emulator and the meter's counts.
-- AC-3 to AC-5: `crates/node/tests/unit_split.rs`, real nodes over the emulated S3 front end; a crash is a node whose store traffic stalls (the frozen-node freezer) until the other node takes its units, then thaws.
+- AC-3 to AC-5: `crates/node/tests/unit_split/mover.rs`, real nodes over the emulated S3 front end; a crash is a node whose store traffic stalls (the frozen-node freezer) until the other node takes its units, then thaws.
 - AC-6: `crates/janitor/tests/node_log/split.rs`, the collector over the emulator.
-- AC-7: `crates/node/tests/unit_split.rs`, the meter's counts against `split.unit.*` in docs/request-budgets.md.
+- AC-7: `crates/node/tests/unit_split/mover.rs`, the meter's counts against `split.unit.*` in docs/request-budgets.md.
 
 ## S3 request budget
 

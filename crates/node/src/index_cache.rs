@@ -87,6 +87,14 @@ impl IndexCache {
         }
     }
 
+    /// The index `name` as kept, however long since it was confirmed: no
+    /// request. None when it is not kept.
+    pub fn peek(&self, name: &str) -> Option<IndexInfo> {
+        let slot = self.state.get(ChangeStripes::stripe_of(name))?;
+        let stripe = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        stripe.entries.get(name).map(|entry| entry.info.clone())
+    }
+
     /// The index `name` if it is confirmed, else what to read it with.
     pub fn lookup(&self, name: &str) -> Lookup {
         let Some(slot) = self.state.get(ChangeStripes::stripe_of(name)) else {

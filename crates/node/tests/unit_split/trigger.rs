@@ -1,0 +1,152 @@
+//! docs/specs/unit-split-trigger AC-1 to AC-3: a unit splits on its own once
+//! its published bytes pass the size its index, else the cluster, names,
+//! and only while splits are on.
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use super::suite_rig::{Cluster, wait_for};
+use super::{Writes, assert_all_once, bulk, create, layout_of, put_settings, shared_store};
+
+/// A node that reads the cluster register every 100 ms.
+fn one_node() -> Cluster {
+    let mut cluster = Cluster::new(3_000, 4, false).expect("emulated");
+    cluster.set("OSS_CLUSTER_SETTINGS_POLL_MS", "100");
+    cluster.add("n1");
+    wait_for("the node sees itself", 30, || cluster.nodes_seen(0) == 1);
+    cluster
+}
+
+/// Creates an adaptive index that splits past `bytes`.
+fn create_sized(cluster: &Cluster, index: &str, bytes: u64) {
+    let made = cluster.call(
+        0,
+        "PUT",
+        &format!("/{index}"),
+        Some(&format!(
+            r#"{{"settings":{{"index.serverless.shard_mode":"adaptive","index.serverless.split.max_unit_bytes":"{bytes}"}}}}"#
+        )),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+}
+
+/// The bytes unit 0 of `index` has published: its manifest's lengths.
+fn published(store: &std::sync::Arc<dyn oss_blob::BlobStore>, index: &str) -> u64 {
+    let descriptors = oss_meta::DescriptorStore::new(
+        std::sync::Arc::clone(store),
+        "",
+        oss_meta::DeleteMode::Tombstone,
+    )
+    .expect("descriptors");
+    let mut buf = vec![0u8; 1 << 20];
+    let uuid = descriptors
+        .get(index, &mut buf)
+        .expect("reads")
+        .expect("an index")
+        .uuid
+        .into_owned();
+    let mut commit = vec![0u8; 1 << 20];
+    descriptors
+        .commit_bytes(index, &uuid, None, 0, &mut commit)
+        .expect("reads")
+        .expect("lengths recorded")
+}
+
+/// Waits until two reads of `index`'s layout a second apart agree, with
+/// nothing pending, and gives it.
+fn settled(store: &std::sync::Arc<dyn oss_blob::BlobStore>, index: &str) -> super::UnitLayout {
+    let mut last = layout_of(store, index);
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_secs(1));
+        let now = layout_of(store, index);
+        if now == last && now.pending().is_none() {
+            return now;
+        }
+        last = now;
+    }
+    panic!("the layout of {index} never settled: {last:?}");
+}
+
+fn refresh(cluster: &Cluster, index: &str) {
+    let r = cluster.call(0, "POST", &format!("/{index}/_refresh"), None);
+    assert_eq!(r.status, 200, "{}", r.text());
+}
+
+#[test]
+fn a_unit_past_its_size_splits_on_its_own_and_an_index_under_its_own_size_does_not() {
+    let cluster = one_node();
+    create(&cluster, 0, "grows");
+    // Past the cluster's size, but under its own.
+    create_sized(&cluster, "kept", 1 << 30);
+    put_settings(
+        &cluster,
+        0,
+        r#"{"serverless.split.enabled":"true","serverless.split.max_unit_bytes":"4096"}"#,
+    );
+    // Past the node's next read of the register.
+    std::thread::sleep(Duration::from_millis(500));
+    // `kept` publishes past the cluster's size first, while no split runs.
+    for n in 0..4 {
+        assert!(
+            bulk(&cluster, 0, "kept", n * 100..n * 100 + 100),
+            "the other index"
+        );
+        refresh(&cluster, "kept");
+    }
+    assert!(bulk(&cluster, 0, "grows", 0..200), "the first writes");
+    let store = shared_store(&cluster);
+    let writes = Writes::new();
+    std::thread::scope(|s| {
+        s.spawn(|| writes.run(&cluster, 0, "grows", 1_000));
+        // A refresh publishes: the publish finds unit 0 past its size.
+        wait_for("unit 0 retires with no call to split it", 60, || {
+            refresh(&cluster, "grows");
+            layout_of(&store, "grows").units().iter().all(|u| u.id != 0)
+        });
+        let at = writes.acked().len();
+        wait_for("writes after the split", 30, || {
+            writes.acked().len() >= at + 30
+        });
+        writes.stop.store(true, Ordering::Relaxed);
+    });
+    // No split starts after this, and one running ends.
+    put_settings(&cluster, 0, r#"{"serverless.split.enabled":"false"}"#);
+    let layout = settled(&store, "grows");
+    let refused = writes.refused.lock().expect("refused").clone();
+    assert!(refused.is_empty(), "bulks from {refused:?} were refused");
+    assert!(layout.units().len() >= 2, "{layout:?}");
+    let mut acked: Vec<u32> = (0..200).collect();
+    acked.extend(writes.acked());
+    refresh(&cluster, "grows");
+    let live = layout.units().len();
+    wait_for("the search plans from the split layout", 30, || {
+        let count = cluster.call(0, "GET", "/grows/_count", None).text();
+        count.contains(&format!("\"total\":{live}"))
+            && count.contains(&format!("\"count\":{}", acked.len()))
+    });
+    assert_all_once(&cluster, 0, "grows", &layout, &acked);
+    // Past the cluster's size well before `grows` split, and still whole.
+    let bytes = published(&store, "kept");
+    assert!(bytes > 4096, "kept published {bytes} bytes");
+    let kept = layout_of(&store, "kept");
+    assert_eq!(kept.units().len(), 1, "under its own size: {kept:?}");
+    assert!(kept.pending().is_none());
+}
+
+#[test]
+fn with_splits_off_a_unit_past_its_size_stays_whole() {
+    let cluster = one_node();
+    create_sized(&cluster, "grows", 1 << 10);
+    put_settings(&cluster, 0, r#"{"serverless.split.max_unit_bytes":"1024"}"#);
+    for n in 0..4 {
+        assert!(bulk(&cluster, 0, "grows", n * 100..n * 100 + 100), "writes");
+        refresh(&cluster, "grows");
+    }
+    // Past the node's next read of the register, and a publish after it.
+    std::thread::sleep(Duration::from_millis(500));
+    refresh(&cluster, "grows");
+    std::thread::sleep(Duration::from_millis(500));
+    let layout = layout_of(&shared_store(&cluster), "grows");
+    assert_eq!(layout.units().len(), 1, "{layout:?}");
+    assert!(layout.pending().is_none(), "{layout:?}");
+}

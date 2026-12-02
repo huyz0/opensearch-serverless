@@ -13,6 +13,12 @@ pub trait Routes: Send + Sync {
     /// The index called `name`, if there is one.
     fn index(&self, name: &str) -> Option<IndexInfo>;
 
+    /// The index called `name` as a cache already holds it, however old,
+    /// with no request; none when nothing holds it.
+    fn cached(&self, _name: &str) -> Option<IndexInfo> {
+        None
+    }
+
     /// Who owns `shard` of `index`, asked when this node does not hold it.
     fn owner(&self, index: &IndexInfo, shard: u32) -> Owner;
 

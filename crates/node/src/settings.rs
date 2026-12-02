@@ -49,8 +49,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::reports_setting::SETTINGS,
         #[cfg(feature = "extensions")]
         crate::extension_setting::SETTINGS,
-        #[cfg(all(feature = "reader", feature = "writer"))]
-        crate::split_route::SETTINGS,
+        #[cfg(feature = "writer")]
+        crate::writer::SPLIT_SETTINGS,
         #[cfg(feature = "writer")]
         oss_writer::log::settings::SETTINGS,
         #[cfg(feature = "writer")]

@@ -8,38 +8,23 @@ use std::sync::Arc;
 
 use oss_rest::{Exception, JSON, Length, Method, Request, Response, RestError, RouteError, Router};
 
-use oss_types::settings::{BoolSetting, Live, Scope, Setting};
+use oss_types::settings::Live;
 
 use crate::cluster_live::ClusterFeed;
 use crate::get_route::index_not_found;
-use crate::writer::{SplitContext, WriterRole};
-
-/// `serverless.split.enabled`: whether units of adaptive indexes may split
-/// in this cluster. Default `false`: a split holds the unit's writes while
-/// it switches, cannot be undone, and a fleet that still runs Java writers
-/// does not fence it. Dynamic, read from the cluster register at each split.
-pub const SPLIT_ENABLED: BoolSetting = BoolSetting::new(
-    "serverless.split.enabled",
-    false,
-    Scope::Node,
-    "Allow units of adaptive indexes to split into halves.",
-)
-.dynamic();
-
-/// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[SPLIT_ENABLED.setting()];
+use crate::writer::{SPLIT_ENABLED, SplitContext, WriterRole};
 
 /// Serves splits over a [`WriterRole`].
 pub struct SplitService {
     role: Arc<WriterRole>,
-    ctx: SplitContext,
+    ctx: Arc<SplitContext>,
     cluster: ClusterFeed,
 }
 
 impl SplitService {
     /// A service splitting units `role` writes through `ctx`, allowed by
     /// the cluster register `cluster` reads.
-    pub fn new(role: Arc<WriterRole>, ctx: SplitContext, cluster: ClusterFeed) -> Self {
+    pub fn new(role: Arc<WriterRole>, ctx: Arc<SplitContext>, cluster: ClusterFeed) -> Self {
         Self { role, ctx, cluster }
     }
 
@@ -130,7 +115,11 @@ pub(crate) fn mount(
         &config.node_id,
         config.index_confirm_millis,
     )
-    .map_err(crate::assemble::AssembleError::Store)?;
+    .map_err(crate::assemble::AssembleError::Store)?
+    .with_switch(config.live.split.clone());
+    let ctx = Arc::new(ctx);
+    // Publishes start splits of units past their size while splits are on.
+    role.arm_splits(Arc::clone(&ctx), config.live.split.clone());
     let cluster = ClusterFeed::new(Arc::clone(store), &config.base, Arc::new(Live::new()))
         .map_err(|e| crate::assemble::AssembleError::Store(e.to_string()))?;
     routes(

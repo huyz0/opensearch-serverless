@@ -29,6 +29,12 @@ use crate::writer::{PrepareOutcome, Routes};
 pub trait IndexSource: Send + Sync {
     /// The index called `name`, if there is one.
     fn index(&self, name: &str) -> Option<IndexInfo>;
+
+    /// The index called `name` as a cache already holds it, with no
+    /// request; none when nothing holds it.
+    fn cached(&self, _name: &str) -> Option<IndexInfo> {
+        None
+    }
 }
 
 /// The call a forward makes to an owner.
@@ -225,6 +231,10 @@ fn result_of(outcome: &BulkOutcome, index: &IndexInfo, shard: u32) -> ItemResult
 impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
     fn index(&self, name: &str) -> Option<IndexInfo> {
         self.indexes.index(name)
+    }
+
+    fn cached(&self, name: &str) -> Option<IndexInfo> {
+        self.indexes.cached(name)
     }
 
     fn owner(&self, index: &IndexInfo, shard: u32) -> Owner {
