@@ -1,5 +1,5 @@
 use super::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ml-local")
@@ -145,16 +145,86 @@ fn cross_encoder_scores_match_stock() {
     assert!(compared >= 5);
 }
 
+/// A zip at `dir/name` holding `entries`, stored uncompressed.
+fn zip_of(dir: &Path, name: &str, entries: &[(&str, &[u8])]) -> PathBuf {
+    let path = dir.join(name);
+    let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (entry, bytes) in entries {
+        zip.start_file(*entry, options).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
+    path
+}
+
 #[test]
-fn a_file_with_no_model_or_no_tokenizer_or_not_a_zip_is_refused() {
-    let Some(lib) = runtime() else { return };
-    init_runtime(&lib).expect("runtime");
+fn a_file_with_no_model_or_no_tokenizer_or_not_a_zip_is_refused_before_the_runtime() {
     let config = EmbeddingConfig::new("bert", "MEAN", false).expect("config");
     let work = tempdir("refuse");
     let junk = work.join("junk.zip");
     std::fs::write(&junk, b"not a zip").unwrap();
-    assert!(load_embedding(&junk, &work, &config).is_err());
+    let no_model = zip_of(&work, "no-model.zip", &[("m/tokenizer.json", b"{}")]);
+    let no_tokenizer = zip_of(&work, "no-tok.zip", &[("m/model.onnx", b"weights")]);
+    let error = |r: Result<(), String>| r.expect_err("refused");
+    for (file, wanted) in [
+        (&junk, "not a zip"),
+        (&no_model, "no .onnx model"),
+        (&no_tokenizer, "no tokenizer.json"),
+    ] {
+        let embedding = error(load_embedding(file, &work, &config).map(|_| ()));
+        let sparse = error(load_sparse(file, &work).map(|_| ()));
+        let similarity = error(load_similarity(file, &work).map(|_| ()));
+        for got in [embedding, sparse, similarity] {
+            assert!(got.contains(wanted), "{wanted}: {got}");
+        }
+    }
+    let missing = error(load_sparse(&work.join("absent.zip"), &work).map(|_| ()));
+    assert!(!missing.is_empty());
     assert!(EmbeddingConfig::new("bert", "SIDEWAYS", false).is_err());
+}
+
+#[test]
+fn a_model_the_runtime_cannot_load_leaves_no_weights_on_the_work_disk() {
+    let work = tempdir("unloadable");
+    let file = zip_of(
+        &work,
+        "bad.zip",
+        &[
+            ("m/model.onnx", b"not a graph"),
+            ("m/tokenizer.json", b"{}"),
+        ],
+    );
+    let config = EmbeddingConfig::new("bert", "MEAN", true).expect("config");
+    assert!(load_embedding(&file, &work, &config).is_err());
+    assert!(load_sparse(&file, &work).is_err());
+    assert!(load_similarity(&file, &work).is_err());
+    assert!(!work.join("model.onnx").exists(), "the weights are removed");
+}
+
+#[test]
+fn a_read_or_an_extract_past_its_bound_is_refused_and_one_within_is_whole() {
+    let bytes = vec![5u8; (1 << 16) + 10];
+    assert_eq!(
+        read_bounded(&bytes[..], bytes.len() as u64),
+        Ok(bytes.clone())
+    );
+    assert_eq!(
+        read_bounded(&bytes[..], bytes.len() as u64 - 1),
+        Err("the file expands past its bound".to_owned())
+    );
+    let work = tempdir("extract");
+    let file = zip_of(&work, "big.zip", &[("w.onnx", &bytes)]);
+    let mut zip = zip::ZipArchive::new(File::open(&file).unwrap()).unwrap();
+    let to = work.join("w.onnx");
+    extract(&mut zip, "w.onnx", &to, bytes.len() as u64).expect("within");
+    assert_eq!(std::fs::metadata(&to).unwrap().len(), bytes.len() as u64);
+    assert_eq!(
+        extract(&mut zip, "w.onnx", &to, bytes.len() as u64 - 1),
+        Err("the model expands past its bound".to_owned())
+    );
+    assert!(extract(&mut zip, "absent", &to, 10).is_err());
 }
 
 fn tempdir(name: &str) -> PathBuf {
