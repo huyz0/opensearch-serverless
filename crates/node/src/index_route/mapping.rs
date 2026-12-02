@@ -209,15 +209,18 @@ pub(super) fn routes(router: Router, service: &Arc<IndexService>) -> Result<Rout
 
 impl IndexService {
     /// Parses the mapping of a create as the node indexes, and returns it as
-    /// `MapperService` keeps it, parameters in its order.
+    /// `MapperService` keeps it, parameters in its order. `index_knn` is the
+    /// create's `index.knn`, if it gives one.
     pub(super) fn create_mapping(
         &self,
         text: &str,
         pins: &[(Pin, ResolvedLimits)],
+        index_knn: Option<bool>,
     ) -> Result<(String, Vec<String>), RestError> {
-        // `index.knn` cannot be given at create yet, so the node setting stands for it.
+        // An index that does not set `index.knn` takes it as true where the
+        // node accepts the type, so a create that omits it keeps working.
         let options = ParseOptions {
-            knn: self.knn.then_some(true),
+            knn: self.knn.then_some(index_knn.unwrap_or(true)),
             // A model field is accepted only where its references are kept.
             knn_models: self.knn && self.model_refs.is_some(),
             nested: self.nested,

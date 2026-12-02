@@ -293,7 +293,8 @@ impl IndexService {
         )?;
         let (canonical, models) = match asked.mapping.as_deref() {
             Some(text) => {
-                let (text, models) = self.create_mapping(text, pins)?;
+                let knn = crate::create_settings::knn_of(&asked.settings)?;
+                let (text, models) = self.create_mapping(text, pins, knn)?;
                 (Some(text), models)
             }
             None => (None, Vec::new()),

@@ -134,8 +134,7 @@ impl DocService {
     ) -> Result<(), RestError> {
         let refresh = refresh(req.param("refresh").as_deref())?;
         let create = match kind {
-            Kind::Create => true,
-            Kind::Index => req.param("op_type").is_some_and(|t| t == "create"),
+            Kind::Create | Kind::Index => op_type(kind, req.param("op_type").as_deref())?,
             Kind::Delete | Kind::Update => false,
         };
         let action = Action {
@@ -235,4 +234,28 @@ pub fn routes(router: Router, service: Arc<DocService>) -> Result<Router, RouteE
         )?;
     }
     Ok(router)
+}
+
+/// Whether a write of `kind` creates, by its `op_type` parameter, read as
+/// `IndexRequest.opType(String)` reads it: either case of `create` or
+/// `index`; a `_create` takes only `create`. Anything else is a 400, never
+/// a silent overwrite.
+fn op_type(kind: Kind, value: Option<&str>) -> Result<bool, RestError> {
+    let Some(value) = value else {
+        return Ok(kind == Kind::Create);
+    };
+    let create = value.eq_ignore_ascii_case("create");
+    if kind == Kind::Create && !create {
+        // ALLOC: error path; one message.
+        return Err(RestError::illegal_argument(format!(
+            "opType must be 'create', found: [{value}]"
+        )));
+    }
+    if !create && !value.eq_ignore_ascii_case("index") {
+        // ALLOC: error path; one message.
+        return Err(RestError::illegal_argument(format!(
+            "opType must be 'create' or 'index', found: [{value}]"
+        )));
+    }
+    Ok(create)
 }

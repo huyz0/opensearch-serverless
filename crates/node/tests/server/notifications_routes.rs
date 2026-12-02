@@ -197,8 +197,23 @@ fn features_and_channels_have_the_plugins_shapes() {
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect();
-    assert_eq!(types.len(), 9);
-    assert!(types.contains(&"slack") && types.contains(&"smtp_account"));
+    for t in [
+        "slack",
+        "chime",
+        "microsoft_teams",
+        "webhook",
+        "email",
+        "sns",
+        "ses_account",
+        "smtp_account",
+        "email_group",
+    ] {
+        assert!(types.contains(&t), "{t} in {types:?}");
+    }
+    let mut unique = types.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), types.len(), "no type listed twice");
     assert!(f["plugin_features"].is_object());
 
     create(&r, "chan");

@@ -98,3 +98,40 @@ fn the_register_is_bounded_at_256_kib() {
     assert!(matches!(refused, FormatError::TooLarge { .. }), "{refused}");
     assert!(index.encode().expect("fits").len() <= 256 << 10);
 }
+
+/// Builds a register value by hand: version, count, then each entry as a
+/// length byte, the id bytes and an eight-byte stamp.
+fn raw(entries: &[&[u8]]) -> Vec<u8> {
+    let mut out = vec![1u8];
+    let count = u32::try_from(entries.len()).expect("few");
+    out.extend_from_slice(&count.to_be_bytes());
+    for id in entries {
+        out.push(u8::try_from(id.len()).unwrap_or(u8::MAX));
+        out.extend_from_slice(id);
+        out.extend_from_slice(&7u64.to_be_bytes());
+    }
+    out
+}
+
+/// Each entry rule is checked on its own: an empty id, an id past the node id
+/// bound, an id whose bytes run past the value, ids out of order and an id
+/// that is not UTF-8 are each refused as corrupt, never parsed or panicked on.
+#[test]
+fn each_bad_entry_is_refused_on_its_own() {
+    let corrupt =
+        |bytes: &[u8]| matches!(PackIndex::parse(bytes), Err(FormatError::Corrupt { .. }));
+    assert!(
+        PackIndex::parse(&raw(&[b"a", b"b"])).is_ok(),
+        "the builder makes a valid value"
+    );
+    assert!(corrupt(&raw(&[b""])), "an empty id");
+    let long = vec![b'n'; 129];
+    assert!(check_node_id(std::str::from_utf8(&long).expect("ascii")).is_err());
+    assert!(corrupt(&raw(&[&long])), "an id past the node id bound");
+    let mut short = raw(&[b"abc"]);
+    short[5] = 200;
+    assert!(corrupt(&short), "a length running past the value");
+    assert!(corrupt(&raw(&[b"b", b"a"])), "ids out of order");
+    assert!(corrupt(&raw(&[b"a", b"a"])), "a repeated id");
+    assert!(corrupt(&raw(&[&[0xff, 0xfe]])), "an id not UTF-8");
+}

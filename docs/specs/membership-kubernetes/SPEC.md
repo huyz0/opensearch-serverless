@@ -11,7 +11,7 @@
 - One thread holds the watch (`?watch=true&timeoutSeconds=300`, one JSON event a line). Any event but a bookmark marks the state dirty; the thread then lists again, at most once a second. A closed watch, an error event or `410 Gone` lists again after a jittered backoff (1 to 5 s, doubling to 60 s), so 512 nodes do not list together. Where the watch is refused (403 or 404) the thread lists every poll period instead.
 - `poll` answers from memory: `Some(candidates)` when the listed set differs from the one last handed out, `None` otherwise. A candidate is a ready endpoint (`conditions.ready` not false): its address with the port named by `OSS_MEMBERSHIP_K8S_PORT_NAME` (default `transport`, else the slice's first port), and its node id, the pod name from `targetRef`, only when `OSS_MEMBERSHIP_K8S_POD_NAME_IS_NODE_ID` is true (default false: the deployer sets `node.name` from the downward API). A candidate never causes a connection.
 - Settings: `OSS_MEMBERSHIP_K8S_SERVICE` (required with this provider), `_NAMESPACE` (default: the service-account namespace file), `_API` (default `https://kubernetes.default.svc`), `_TOKEN_FILE`, `_CA_FILE` (defaults: the service-account mount), `_PORT_NAME`, `_POD_NAME_IS_NODE_ID`.
-- Not built here: the headless-service DNS fallback (a refused watch lists on the period instead), the kind-cluster run and the join measurement (slice 4), the default decision.
+- Not built here: the headless-service DNS fallback (a refused watch lists on the period instead), the end-to-end join measurement and the default decision (slice 4); the real-API-server run is `scripts/k8s-membership.sh`.
 
 ## Acceptance criteria
 

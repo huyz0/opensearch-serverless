@@ -74,12 +74,17 @@ impl ClusterFeed {
     }
 }
 
-/// The refresh visibility in force: the cluster's value when it names a
-/// mode, else `node`'s.
+/// The key the Java shell writes the cluster's refresh visibility under
+/// (`ReaderPushSettings.REFRESH_VISIBILITY_CLUSTER`); the node key,
+/// `serverless.search.refresh_visibility`, is its node default.
+pub const CLUSTER_REFRESH_VISIBILITY: &str = "serverless.refresh_visibility";
+
+/// The refresh visibility in force: the cluster key's value when it names a
+/// mode, else the node key's in the register when it names one, else `node`'s.
 pub fn visibility(cluster: &dyn Source, node: RefreshVisibility) -> RefreshVisibility {
-    cluster
-        .value(REFRESH_VISIBILITY.setting().key)
-        .and_then(RefreshVisibility::parse)
+    [CLUSTER_REFRESH_VISIBILITY, REFRESH_VISIBILITY.setting().key]
+        .into_iter()
+        .find_map(|key| cluster.value(key).and_then(RefreshVisibility::parse))
         .unwrap_or(node)
 }
 
@@ -153,6 +158,25 @@ mod tests {
         let now = feed.live().current();
         assert_eq!(now.value("a.b"), Some("1"));
         assert_eq!(now.value("serverless.search.refresh_visibility"), None);
+    }
+
+    // docs/specs/cluster-settings-registry AC-4
+    #[test]
+    fn the_shells_cluster_key_is_followed_and_wins_over_the_node_key() {
+        let mut values = std::collections::BTreeMap::new();
+        let node = RefreshVisibility::Everywhere;
+        values.insert(
+            "serverless.refresh_visibility".to_owned(),
+            "owner".to_owned(),
+        );
+        assert_eq!(visibility(&values, node), RefreshVisibility::Owner);
+        values.insert(
+            "serverless.search.refresh_visibility".to_owned(),
+            "serving".to_owned(),
+        );
+        assert_eq!(visibility(&values, node), RefreshVisibility::Owner);
+        values.insert("serverless.refresh_visibility".to_owned(), "bad".to_owned());
+        assert_eq!(visibility(&values, node), RefreshVisibility::Serving);
     }
 
     #[test]

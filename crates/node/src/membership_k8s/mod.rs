@@ -161,6 +161,7 @@ fn run(api: &Api, shared: &Shared, timing: Timing) {
     let mut failures = 0_u32;
     let mut watching = true;
     while !shared.stop.load(Ordering::SeqCst) {
+        let listed_at = Instant::now();
         let wait = match api.slices() {
             Ok(Listed {
                 candidates,
@@ -171,7 +172,7 @@ fn run(api: &Api, shared: &Shared, timing: Timing) {
                     match api.watch(&resource_version, timing.watch_seconds) {
                         WatchEnd::Changed | WatchEnd::Closed => {
                             failures = 0;
-                            timing.gap
+                            wait_after_change(timing.gap, listed_at.elapsed())
                         }
                         WatchEnd::Refused => {
                             watching = false;
@@ -189,6 +190,13 @@ fn run(api: &Api, shared: &Shared, timing: Timing) {
         };
         sleep(wait, shared);
     }
+}
+
+/// How long to wait before listing again after a watch ended: the gap counted
+/// from the start of the last list, so a change after a quiet period is listed
+/// at once and two lists are never closer than the gap.
+fn wait_after_change(gap: Duration, since_list: Duration) -> Duration {
+    gap.saturating_sub(since_list)
 }
 
 /// Publishes a list; the token moves only when the set does.

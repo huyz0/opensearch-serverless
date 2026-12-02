@@ -13,7 +13,7 @@ pub const KNN_ENABLED: BoolSetting = BoolSetting::new(
     true,
     Scope::Node,
     "Accept the knn_vector field type in a created index's mapping and index its vectors. \
-     Stands for index.knn being true until index settings can be given at create.",
+     An index that does not set index.knn takes it as true.",
 );
 
 /// Every setting this module defines, for the node's registry.
