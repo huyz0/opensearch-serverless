@@ -21,7 +21,12 @@ pub(crate) const FINAL_PIPELINE: &str = "index.final_pipeline";
 /// `index.search.default_pipeline`: the pipeline a search that names none runs.
 pub(crate) const SEARCH_DEFAULT_PIPELINE: &str = "index.search.default_pipeline";
 
-const READ: [&str; 6] = [
+/// `index.knn`: whether a `knn_vector` field may carry a method (the k-NN
+/// plugin's setting, final once the index exists).
+pub(crate) const KNN: &str = "index.knn";
+
+const READ: [&str; 7] = [
+    KNN,
     REFRESH_INTERVAL,
     PARTITION_SIZE,
     ROUTING_SHARDS,
@@ -40,7 +45,7 @@ pub(crate) fn is_known(key: &str) -> bool {
 pub(crate) fn is_static(key: &str) -> bool {
     matches!(
         key,
-        PARTITION_SIZE
+        KNN | PARTITION_SIZE
             | ROUTING_SHARDS
             | "index.codec"
             | "index.queries.cache.enabled"
@@ -128,6 +133,9 @@ pub(crate) fn checked(
                     )));
                 }
             }
+            KNN => {
+                knn_flag(value)?;
+            }
             DEFAULT_PIPELINE | FINAL_PIPELINE => {
                 if !pipelines {
                     return Err(refuse(
@@ -164,6 +172,27 @@ pub(crate) fn checked(
     }
     out.sort();
     Ok(out)
+}
+
+/// The value of `index.knn`: `true` or `false`.
+pub(crate) fn knn_flag(value: &str) -> Result<bool, RestError> {
+    match value {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(bad(format!(
+            "failed to parse value [{other}] for setting [{KNN}] as a boolean: only [true] or [false] are allowed"
+        ))),
+    }
+}
+
+/// The `index.knn` a create's settings give, if any.
+pub(crate) fn knn_of(settings: &[(String, Option<String>)]) -> Result<Option<bool>, RestError> {
+    settings
+        .iter()
+        .find(|(k, _)| k == KNN)
+        .and_then(|(_, v)| v.as_deref())
+        .map(|v| knn_flag(v.trim()))
+        .transpose()
 }
 
 fn whole(key: &str, value: &str) -> Result<u32, RestError> {
