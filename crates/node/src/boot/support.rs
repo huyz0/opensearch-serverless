@@ -241,12 +241,14 @@ pub(super) fn wire_commit_push(
     auth: &Arc<oss_transport::auth::Authenticator>,
     membership: &Arc<Membership>,
     config: &NodeConfig,
+    departed: &Arc<crate::departed::Departed>,
 ) -> Result<(), BootError> {
     use crate::push_link::{PlacementTargets, TransportPushLink};
     use crate::push_sender::PushSender;
     /// Readers a commit is pushed to besides the owner.
     const READERS: usize = 2;
-    let targets = PlacementTargets::new(Held(Arc::clone(membership)), &config.node_id, READERS);
+    let targets = PlacementTargets::new(Held(Arc::clone(membership)), &config.node_id, READERS)
+        .with_departed(Arc::clone(departed));
     let link = TransportPushLink::new(
         Arc::clone(client),
         Arc::clone(auth),

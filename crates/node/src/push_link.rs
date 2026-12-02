@@ -17,6 +17,7 @@ use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
 use oss_transport::client::{Call, Client, PeerId};
 use oss_transport::stream::{Input, Output};
 
+use crate::departed::Departed;
 use crate::push_sender::{LinkError, PushLink, PushTargets};
 
 /// How long a push waits for a reader to take it.
@@ -42,6 +43,7 @@ pub struct PlacementTargets<L> {
     leases: L,
     self_id: String,
     readers: usize,
+    gone: Arc<Departed>,
 }
 
 impl<L: Leases> PlacementTargets<L> {
@@ -53,13 +55,32 @@ impl<L: Leases> PlacementTargets<L> {
             // ALLOC: one id per node.
             self_id: self_id.to_owned(),
             readers,
+            gone: Arc::default(),
         }
+    }
+
+    /// Ranks no reader whose process announced it is leaving.
+    #[must_use]
+    pub fn with_departed(mut self, gone: Arc<Departed>) -> Self {
+        self.gone = gone;
+        self
+    }
+
+    /// The leases of processes that have not announced a leave.
+    fn staying(&self) -> Vec<NodeLease> {
+        // ALLOC: a copy of the fleet's leases, once a push.
+        self.leases
+            .current()
+            .iter()
+            .filter(|l| !self.gone.is(&l.node_id, &l.ephemeral_id))
+            .cloned()
+            .collect()
     }
 }
 
 impl<L: Leases> PushTargets for PlacementTargets<L> {
     fn readers(&self, index: &str, shard: u32) -> Vec<String> {
-        let leases = self.leases.current();
+        let leases = self.staying();
         let key = ShardKey::new(index, i32::try_from(shard).unwrap_or(i32::MAX));
         // ALLOC: at most the ranked readers, a hot shard's few.
         readers_for(key, leases.iter(), ROLE_SEARCH, self.readers.max(2))
@@ -70,7 +91,7 @@ impl<L: Leases> PushTargets for PlacementTargets<L> {
     }
 
     fn other_build_readers(&self, index: &str, shard: u32) -> Vec<String> {
-        let leases = self.leases.current();
+        let leases = self.staying();
         let key = ShardKey::new(index, i32::try_from(shard).unwrap_or(i32::MAX));
         // ALLOC: at most the ranked readers, a hot shard's few.
         readers_for(key, leases.iter(), ROLE_SEARCH, self.readers.max(2))

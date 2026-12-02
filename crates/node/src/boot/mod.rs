@@ -293,7 +293,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         &config.node_id,
     )
     .with_reads(Arc::new(reads))
-    .with_departed(departed);
+    .with_departed(Arc::clone(&departed));
     let writer = Writer {
         committer: Arc::clone(&committer),
         routes: Arc::new(routes),
@@ -382,7 +382,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let push = crate::push::PushHandler::new(Arc::clone(&assembled.search));
     late_push_slot.set(Arc::new(push)).ok();
     shard_action.install(&assembled.role, &assembled.search, config, &budget);
-    support::wire_commit_push(&assembled, &client, &auth, &membership, config)?;
+    support::wire_commit_push(&assembled, &client, &auth, &membership, config, &departed)?;
     // Enrolled last: a peer that sees the lease can reach everything it names.
     // A node still warming enrols without the search role, as its renewals do.
     readiness.stamp(&mut lease_for_enrolment);

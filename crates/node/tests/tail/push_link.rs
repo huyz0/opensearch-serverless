@@ -267,3 +267,21 @@ fn only_the_ranked_readers_of_another_build_are_told_of_every_commit() {
         "the ranking puts another build in the top: {ranked:?}"
     );
 }
+
+#[test]
+fn a_reader_that_announced_its_leave_is_not_pushed_to() {
+    let all: Vec<NodeLease> = ["n1", "n2", "n3", "n4"]
+        .iter()
+        .map(|id| lease(id, &[ROLE_SEARCH], "127.0.0.1:1", false))
+        .collect();
+    let ranked: Vec<String> = readers_for(ShardKey::new("logs", 5), all.iter(), ROLE_SEARCH, 2)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let gone = Arc::<oss_node::departed::Departed>::default();
+    gone.mark(&ranked[0], "eph");
+    let targets = PlacementTargets::new(leases(all), "other", 1).with_departed(Arc::clone(&gone));
+    let readers = targets.readers("logs", 5);
+    assert!(!readers.contains(&ranked[0]), "{readers:?}");
+    assert_eq!(readers.len(), 2, "the next ranked reader takes its place");
+}
