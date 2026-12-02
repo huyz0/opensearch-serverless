@@ -1,31 +1,49 @@
-//! The placement prepare handler slot, and what fills it once the writer
-//! role exists.
+//! The placement handler slots (prepare, and the word that a head was
+//! handed over), and what fills them once the writer role exists.
 
 use std::sync::{Arc, OnceLock};
 
-use oss_transport::actions::placement::PREPARE_ACTION;
+use oss_transport::actions::placement::{HANDED_ACTION, PREPARE_ACTION};
 use oss_transport::server::Handler;
 
 use super::BootError;
 use crate::boot::transport::Late;
 
-/// The handler slot `PREPARE_ACTION` is registered with, empty until
+/// The slots the placement actions are registered with, empty until
 /// [`wire`].
-pub(super) fn register(
-    registry: &mut crate::handlers::Registry,
-) -> Result<Arc<OnceLock<Arc<dyn Handler>>>, BootError> {
-    let late = Late::default();
-    let slot = late.slot();
-    registry
-        .add(PREPARE_ACTION, late)
-        .map_err(|e| BootError::Cluster(e.to_string()))?;
-    Ok(slot)
+pub(super) struct Slots {
+    prepare: Arc<OnceLock<Arc<dyn Handler>>>,
+    handed: Arc<OnceLock<Arc<dyn Handler>>>,
 }
 
-/// Answers placement prepares from the assembled writer role.
-pub(super) fn wire(assembled: &crate::assemble::Assembled, slot: &OnceLock<Arc<dyn Handler>>) {
-    slot.set(Arc::new(crate::prepare_handler::PrepareHandler::new(
-        Arc::clone(&assembled.role),
-    )))
-    .ok();
+/// Registers `PREPARE_ACTION` and `HANDED_ACTION` with empty slots.
+pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots, BootError> {
+    let mut slot = |action: &str| {
+        let late = Late::default();
+        let slot = late.slot();
+        registry
+            .add(action, late)
+            .map_err(|e| BootError::Cluster(e.to_string()))?;
+        Ok::<_, BootError>(slot)
+    };
+    Ok(Slots {
+        prepare: slot(PREPARE_ACTION)?,
+        handed: slot(HANDED_ACTION)?,
+    })
+}
+
+/// Answers placement prepares and hand-overs from the assembled writer role.
+pub(super) fn wire(assembled: &crate::assemble::Assembled, slots: &Slots) {
+    slots
+        .prepare
+        .set(Arc::new(crate::prepare_handler::PrepareHandler::new(
+            Arc::clone(&assembled.role),
+        )))
+        .ok();
+    slots
+        .handed
+        .set(Arc::new(crate::prepare_handler::HandedHandler::new(
+            Arc::clone(&assembled.role),
+        )))
+        .ok();
 }

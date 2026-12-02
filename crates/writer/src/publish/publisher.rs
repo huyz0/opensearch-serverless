@@ -104,6 +104,14 @@ impl ShardPublisher {
         })
     }
 
+    /// The register generation this publisher last wrote, when it
+    /// remembers one: the register's own while no one else writes it. A
+    /// swap whose answer was lost leaves none.
+    #[must_use]
+    pub fn last_generation(&self) -> Option<u64> {
+        self.last.as_ref().map(|l| l.generation)
+    }
+
     /// Records this shard's commits somewhere other than its own manifest
     /// register: a bucket member's entry in its bucket's manifest. Set before
     /// the first publish.
@@ -347,7 +355,13 @@ impl ShardPublisher {
                     staged: true,
                 });
             }
-            match self.register.swap(generation, &manifest)? {
+            // A swap whose answer was lost may have landed: the register's
+            // generation is then unknown, and the next publish reads it.
+            let swapped = self.register.swap(generation, &manifest);
+            if swapped.is_err() {
+                self.last = None;
+            }
+            match swapped? {
                 SwapOutcome::Applied(now) => {
                     self.staged = None;
                     self.strict = false;

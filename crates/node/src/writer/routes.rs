@@ -55,6 +55,22 @@ pub trait Routes: Send + Sync {
         PrepareOutcome::Unsupported
     }
 
+    /// Tells node `node` that the head of `shard` of the index named and
+    /// of the uuid given was handed to it, as `head` (its bytes), with the
+    /// commit register at `generation` (-1 unknown): whether it opened the
+    /// shard. A route with no transport tells no one; the shard then opens
+    /// on its next write.
+    fn handed_remote(
+        &self,
+        _node: &str,
+        _index: (&str, &str),
+        _shard: u32,
+        _head: &[u8],
+        _generation: i64,
+    ) -> bool {
+        false
+    }
+
     /// Asks the node that owns `shard` for the live document `id`. A route
     /// that never names another owner has nothing to ask.
     fn get_remote(

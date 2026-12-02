@@ -387,3 +387,43 @@ fn a_head_naming_a_node_alone_or_handed_to_its_own_node_is_not_transferred() {
     );
     assert_eq!(heads.read("logs", 0).unwrap().unwrap(), held);
 }
+
+#[test]
+fn a_transfer_read_ahead_costs_one_read_and_its_swap_one_swap_and_a_head_changed_between_is_left() {
+    let fleet = Fleet::new();
+    let heads = heads(&fleet);
+    heads.acquire("logs", 0, "n1", "en1", Some("u1")).unwrap();
+    let before = fleet.total();
+    let read = heads
+        .transfer_read("logs", 0, ("n1", "en1"), 1, "u1", "n2")
+        .unwrap()
+        .expect("handable");
+    assert_eq!(fleet.total() - before, 1, "one read");
+    let before = fleet.total();
+    let moved = heads
+        .transfer_swap(read, ("n2", "en2"))
+        .unwrap()
+        .expect("swapped");
+    assert_eq!(fleet.total() - before, 1, "one swap");
+    assert_eq!(heads.read("logs", 0).unwrap().unwrap(), moved);
+    assert_eq!(moved.term, 2);
+
+    // A head that changed after its read is not swapped.
+    heads.acquire("logs", 1, "n1", "en1", Some("u1")).unwrap();
+    let read = heads
+        .transfer_read("logs", 1, ("n1", "en1"), 1, "u1", "n2")
+        .unwrap()
+        .expect("handable");
+    assert!(heads.release("logs", 1, "n1", "en1", 1, "u1").unwrap());
+    let released = heads.read("logs", 1).unwrap().unwrap();
+    assert_eq!(heads.transfer_swap(read, ("n2", "en2")).unwrap(), None);
+    assert_eq!(heads.read("logs", 1).unwrap().unwrap(), released);
+    // Nor is a head read for a hand-over to its own node.
+    heads.acquire("logs", 2, "n1", "en1", Some("u1")).unwrap();
+    assert!(
+        heads
+            .transfer_read("logs", 2, ("n1", "en1"), 1, "u1", "n1")
+            .unwrap()
+            .is_none()
+    );
+}

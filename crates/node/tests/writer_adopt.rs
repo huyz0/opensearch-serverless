@@ -9,6 +9,8 @@
 
 #[path = "hand_back_support/mod.rs"]
 mod hand_back;
+#[path = "writer_adopt/word.rs"]
+mod word;
 
 use std::sync::Arc;
 

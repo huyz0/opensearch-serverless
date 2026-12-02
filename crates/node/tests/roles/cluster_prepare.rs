@@ -10,7 +10,9 @@ use oss_node::cluster_owner::{BulkSend, ClusterRoutes, IndexSource};
 use oss_node::forward::ForwardError;
 use oss_node::push_link::Leases;
 use oss_node::writer::{PrepareOutcome, Routes};
-use oss_transport::actions::placement::{PrepareRequest, PrepareResponse};
+use oss_transport::actions::placement::{
+    HandedRequest, HandedResponse, PrepareRequest, PrepareResponse,
+};
 use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::client::CallError;
 use oss_transport::exception::RemoteException;
@@ -168,4 +170,71 @@ fn a_sender_without_a_transport_asks_no_one() {
         BulkOnly.prepare("node-2", &PrepareRequest::default()),
         Err(ForwardError::NoPeer)
     ));
+}
+
+/// Answers every word that a head was handed over with `answer`, and keeps
+/// what it was sent.
+struct Telling {
+    seen: Arc<Mutex<Vec<(String, HandedRequest)>>>,
+    answer: fn() -> Result<HandedResponse, ForwardError>,
+}
+
+impl BulkSend for Telling {
+    fn bulk(&self, _: &str, _: &BulkRequest<'_>) -> Result<BulkResponse, ForwardError> {
+        unreachable!("no bulk is sent")
+    }
+
+    fn handed(&self, node: &str, request: &HandedRequest) -> Result<HandedResponse, ForwardError> {
+        self.seen
+            .lock()
+            .expect("lock")
+            .push((node.to_owned(), request.clone()));
+        (self.answer)()
+    }
+}
+
+fn told(
+    shard: u32,
+    answer: fn() -> Result<HandedResponse, ForwardError>,
+) -> (bool, Vec<(String, HandedRequest)>) {
+    let seen = Arc::new(Mutex::default());
+    let routes = ClusterRoutes::new(
+        NoIndexes,
+        NoLeases,
+        Telling {
+            seen: Arc::clone(&seen),
+            answer,
+        },
+        "node-1",
+    );
+    let got = routes.handed_remote("node-2", ("logs", "u1"), shard, b"head", 9);
+    let seen = seen.lock().expect("lock").clone();
+    (got, seen)
+}
+
+#[test]
+fn a_handed_word_names_the_shard_this_node_the_head_and_generation_and_reads_whether_it_opened() {
+    let (got, seen) = told(3, || Ok(HandedResponse { opened: true }));
+    assert!(got);
+    let [(node, request)] = seen.as_slice() else {
+        panic!("one word: {seen:?}")
+    };
+    assert_eq!(node, "node-2");
+    assert_eq!(
+        (
+            request.shard.index_name.as_str(),
+            request.shard.index_uuid.as_str(),
+            request.shard.shard,
+            request.from.as_str(),
+            request.head.as_slice(),
+            request.generation,
+        ),
+        ("logs", "u1", 3, "node-1", &b"head"[..], 9)
+    );
+    assert!(!told(3, || Ok(HandedResponse { opened: false })).0);
+    assert!(!told(3, || Err(ForwardError::BadAnswer)).0);
+    let (got, seen) = told(u32::MAX, || Ok(HandedResponse { opened: true }));
+    assert!(!got && seen.is_empty(), "past the wire's range: no word");
+    let routes = ClusterRoutes::new(NoIndexes, NoLeases, BulkOnly, "node-1");
+    assert!(!routes.handed_remote("node-2", ("logs", "u1"), 0, b"head", 9));
 }

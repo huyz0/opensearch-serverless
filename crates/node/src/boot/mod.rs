@@ -166,7 +166,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     registry.add(BULK_ACTION, late).map_err(cluster)?;
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
-    let late_prepare = placement::register(&mut registry)?;
+    let placement_slots = placement::register(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
     let (read_clock, departed) = join::register(&mut registry, &membership)?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
@@ -372,7 +372,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let get = GetHandler::new(Arc::clone(&assembled.role), &config.node_id);
     late_get_slot.set(Arc::new(get)).ok();
     tasks::wire(&assembled, &late_tasks_slot, &client, &auth, &membership);
-    placement::wire(&assembled, &late_prepare);
+    placement::wire(&assembled, &placement_slots);
     async_search::wire(&assembled, &late_search, &client, &auth, &membership);
     search_shard::wire_layouts(&assembled.search, descriptor_routes()?);
     shard_action.install(&assembled.role, &assembled.search, config, &budget);
