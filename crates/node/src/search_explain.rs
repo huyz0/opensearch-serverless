@@ -35,6 +35,9 @@ const EXPLAIN_PARAMS: &[&str] = &[
     "preference",
 ];
 
+/// The shard a document is on, opened, and whether the index has it alone.
+type Routed<S> = (Arc<super::Held<S>>, bool);
+
 /// The bytes one explanation and its answer are charged before it is
 /// built: an explanation's tree is bounded by its query's.
 const EXPLAIN_BYTES: usize = 64 * 1024;
@@ -102,62 +105,91 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if source != query_only {
             return Err(Answer::Rest(RestError::illegal_argument(NOT_SUPPORTED)));
         }
+        // What document-level security lets the caller see: a document it
+        // hides is not found, never explained.
+        let mut visible = SearchSource::default();
+        super::scope::narrow(&mut visible, view.as_ref())?;
         super::scope::narrow(&mut source, view.as_ref())?;
         let routing = req.param("routing");
-        let shards = self.shards_of(&index, routing.as_deref().unwrap_or(&id))?;
+        // Held to the end of the explain, then the permit, if any, goes back.
+        let _admitted = self.slots.get().and_then(|slots| slots.admit(&index));
         req.body().reserve(EXPLAIN_BYTES).map_err(Answer::Rest)?;
-        for (at, shard) in shards.iter().enumerate() {
-            let held = if shards.len() == 1 && *shard == 0 {
-                self.shard(&index)?
-            } else {
-                self.open_shard(&index, *shard, false)?
-            };
-            let (held, fresh) = self.fresh_held(held, shards.len() == 1)?;
-            let open = fresh.as_deref().unwrap_or(&held.shard);
-            let found =
-                explain_id(open, &index, &source, &id, held.pinned.as_deref()).map_err(|e| {
-                    Answer::Search(Box::new(SearchError::on_shard(
-                        e.status,
-                        e.failure,
-                        ShardFailure {
-                            // ALLOC: error path; the index name.
-                            index: index.clone(),
-                            shard: *shard,
-                            // ALLOC: error path; the node id.
-                            node: self.node_id.clone(),
-                        },
-                    )))
-                })?;
-            let last = at.saturating_add(1) == shards.len();
-            match found {
-                Some(explanation) => {
-                    return write_answer(resp, 200, &index, &id, Some(&explanation))
-                        .map_err(Answer::Rest);
-                }
-                None if last => {
-                    return write_answer(resp, 404, &index, &id, None).map_err(Answer::Rest);
-                }
-                None => {}
-            }
+        let (shard, held) = self.held_for(&index, &id, routing.as_deref())?;
+        let (held, fresh) = self.fresh_held(held.0, held.1)?;
+        let open = fresh.as_deref().unwrap_or(&held.shard);
+        let found = explain_id(
+            open,
+            &index,
+            (&source, visible.query.as_ref()),
+            &id,
+            held.pinned.as_deref(),
+        )
+        .map_err(|e| {
+            Answer::Search(Box::new(SearchError::on_shard(
+                e.status,
+                e.failure,
+                ShardFailure {
+                    // ALLOC: error path; the index name.
+                    index: index.clone(),
+                    shard,
+                    // ALLOC: error path; the node id.
+                    node: self.node_id.clone(),
+                },
+            )))
+        })?;
+        match found {
+            Some(explanation) => write_answer(resp, 200, &index, &id, Some(&explanation)),
+            None => write_answer(resp, 404, &index, &id, None),
         }
-        write_answer(resp, 404, &index, &id, None).map_err(Answer::Rest)
+        .map_err(Answer::Rest)
     }
 
-    /// The shards a document of `index` routed by `routing` may be on: the
-    /// one it routes to, or a routing partition's.
+    /// The shard document `id` of `index` routes to with `routing`, as a
+    /// write routes it (the id and the routing each one value), opened as a
+    /// routed search opens it, and whether the index has that shard alone.
     #[cfg(feature = "coordinator")]
-    fn shards_of(&self, index: &str, routing: &str) -> Result<Vec<u32>, Answer> {
+    fn held_for(
+        &self,
+        index: &str,
+        id: &str,
+        routing: Option<&str>,
+    ) -> Result<(u32, Routed<S>), Answer> {
+        use oss_cluster::routing::{DocumentRouting, IndexRouting};
         let mut reads = super::plan::PlanReads::default();
-        let (count, only) = self.shard_plan(index, Some(routing), &mut reads)?;
-        // ALLOC: one entry a shard the document may be on: one, or a partition's.
-        Ok(only.unwrap_or_else(|| if count == 0 { Vec::new() } else { vec![0] }))
+        let planned = self.plan_indexes(&[index], &mut reads)?;
+        let routed = match planned.first().map(|p| &p.shape) {
+            None => Ok(None),
+            Some(shape) => match shape.layout.clone() {
+                Some(layout) => IndexRouting::Units(layout).shard_for(id, routing).map(Some),
+                None if shape.shards < 2 => Ok(None),
+                None => DocumentRouting::legacy_scaled(
+                    shape.shards,
+                    shape.partition,
+                    shape.routing_shards,
+                )
+                .and_then(|r| r.shard_for(id, routing))
+                .map(Some),
+            },
+        }
+        .map_err(|e| {
+            Answer::Rest(RestError::illegal_argument(format!(
+                "the document [{id}] of [{index}] cannot be routed: {e:?}"
+            )))
+        })?;
+        let (shard, single) = routed.map_or((0, true), |shard| (shard, false));
+        let held = self.open_shard_ahead(index, shard, false, reads.ahead(index, shard))?;
+        Ok((shard, (held, single)))
     }
 
     /// Without the coordinator, only an index of one shard is explained.
     #[cfg(not(feature = "coordinator"))]
-    fn shards_of(&self, _index: &str, _routing: &str) -> Result<Vec<u32>, Answer> {
-        // ALLOC: one entry.
-        Ok(vec![0])
+    fn held_for(
+        &self,
+        index: &str,
+        _id: &str,
+        _routing: Option<&str>,
+    ) -> Result<(u32, Routed<S>), Answer> {
+        Ok((0, (self.shard(index)?, true)))
     }
 }
 

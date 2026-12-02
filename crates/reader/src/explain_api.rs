@@ -25,7 +25,8 @@ use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
 use crate::search::ShardError;
 
 /// The explanation of document `id` for `source`'s query on `shard`; none
-/// when the shard holds no live document of that id.
+/// when the shard holds no live document of that id that `visible`, the
+/// filter document-level security sets when there is one, matches.
 ///
 /// # Errors
 ///
@@ -34,7 +35,7 @@ use crate::search::ShardError;
 pub fn explain_id<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     index: &str,
-    source: &SearchSource,
+    (source, visible): (&SearchSource, Option<&crate::dsl::Query>),
     id: &str,
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
 ) -> Result<Option<Explanation>, ShardError> {
@@ -56,10 +57,12 @@ pub fn explain_id<S: BlobStore + 'static>(
             format!("explain of {what} is not supported by this node yet"),
         ))
     };
-    let knn = crate::knn::prepare(shard, source.query.as_ref(), &cx)
-        .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?;
-    if knn.is_some() {
-        return Err(refused("a knn query"));
+    if let Some(q) = &source.query {
+        let knn = crate::knn::prepare(shard, Some(q), &cx)
+            .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?;
+        if knn.is_some() {
+            return Err(refused("a knn query"));
+        }
     }
     let query = match &source.query {
         Some(q) => to_lucene(q, &cx),
@@ -70,6 +73,24 @@ pub fn explain_id<S: BlobStore + 'static>(
         return Err(refused(what));
     }
     let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping);
+    let term = uid(id).map_err(|e| {
+        ShardError::bad_request(Failure::plain(
+            "illegal_argument_exception",
+            // ALLOC: error path; one message.
+            format!("the id [{id}] cannot be looked up: {e:?}"),
+        ))
+    })?;
+    // ALLOC: one lookup query of one term, and the visible filter.
+    let mut lookup = BooleanQuery {
+        filter: vec![Clause::TermInSet(TermInSetQuery::new("_id", vec![term]))],
+        ..BooleanQuery::default()
+    };
+    if let Some(v) = visible {
+        let filter = to_lucene(v, &cx)
+            .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
+        // ALLOC: one box for the filter's query.
+        lookup.filter.push(Clause::Boolean(Box::new(filter)));
+    }
     let fields = crate::search_query_fields::scored_fields(&query);
     let owned = shard
         .reader
@@ -78,23 +99,13 @@ pub fn explain_id<S: BlobStore + 'static>(
     // ALLOC: one entry a segment.
     let norms: Vec<Option<&HashMap<String, FieldNorms<'_>>>> = owned.iter().map(Some).collect();
     let mut opened = shard.reader.open_segments().map_err(ShardError::engine)?;
-    if crate::search_query_fields::has_points(&query) {
+    if crate::search_query_fields::has_points(&query)
+        || crate::search_query_fields::has_points(&lookup)
+    {
         opened.open_points().map_err(ShardError::engine)?;
     }
     let segments = opened.as_open_segments();
     let searcher = IndexSearcher::new(&segments, &norms).map_err(ShardError::engine)?;
-    let term = uid(id).map_err(|e| {
-        ShardError::bad_request(Failure::plain(
-            "illegal_argument_exception",
-            // ALLOC: error path; one message.
-            format!("the id [{id}] cannot be looked up: {e:?}"),
-        ))
-    })?;
-    // ALLOC: one lookup query of one term.
-    let lookup = BooleanQuery {
-        filter: vec![Clause::TermInSet(TermInSetQuery::new("_id", vec![term]))],
-        ..BooleanQuery::default()
-    };
     // A nested object's document carries the `_id` term but no sequence
     // number: sorted last, it never takes its root's place.
     let mut seq = SortField::numeric("_seq_no", SortType::Long, false);
