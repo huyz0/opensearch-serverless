@@ -125,7 +125,8 @@ impl Writer {
             framing: config.framing,
             max_depth: config.max_depth,
             // ALLOC: `max_depth` flags, fixed by the config.
-            stack: Vec::with_capacity(config.max_depth),
+            // ALLOC: once per writer, 32 entries at most; grows on demand up to `max_depth`.
+            stack: Vec::with_capacity(config.max_depth.min(32)),
             need_comma: false,
             after_key: false,
             open: None,

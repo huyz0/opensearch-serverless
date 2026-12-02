@@ -345,12 +345,12 @@ impl ScheduleRegistry {
             let (mut shard, generation) = self.read(&key)?;
             if self.mark && !shard.contains(tenant) {
                 // The marker lands before the shard that names a tenant, so a
-                // node that reads it absent never misses one. A tenant already
-                // named has had its marker.
+                // node that reads it absent never misses one.
                 self.mark_in_use()?;
             }
             shard.insert(tenant)?;
             if self.swap(&key, generation, &shard)? {
+                crate::change_hook::announce_change(crate::change_hook::TOPIC_SCHEDULES);
                 return Ok(());
             }
         }

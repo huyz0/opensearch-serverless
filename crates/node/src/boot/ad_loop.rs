@@ -24,6 +24,7 @@ pub(super) fn run_detectors(
     boot: &super::NodeConfig,
     assembled: &Assembled,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
+    hint: &Arc<crate::meta_hint::Epoch>,
 ) -> Option<Renewal> {
     if !node.ad {
         return None;
@@ -56,7 +57,8 @@ pub(super) fn run_detectors(
         node.pit_buffer_bytes,
     )
     .ok()?;
-    let (members, clock) = (Arc::clone(membership), Arc::clone(clock));
+    let (members, clock, hint) = (Arc::clone(membership), Arc::clone(clock), Arc::clone(hint));
+    let mut seen = 0;
     let scheduler = Arc::new(scheduler);
     let closing = Arc::clone(&scheduler);
     Renewal::spawn_closing(
@@ -70,6 +72,9 @@ pub(super) fn run_detectors(
                 .collect();
             let refs: Vec<&str> = live.iter().map(String::as_str).collect();
             // A failed tick is tried again at the next one.
+            if hint.moved(&mut seen) {
+                scheduler.refresh_soon();
+            }
             let _ = scheduler.tick(clock.now_millis(), &refs);
         },
         // A graceful stop writes the checkpoints of the models fed since
