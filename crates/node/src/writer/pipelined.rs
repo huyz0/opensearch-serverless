@@ -82,6 +82,9 @@ impl WriterRole {
                 drop(slot);
                 return self.group(index, shard, group);
             }
+            if let Some(to) = slot.moved_to() {
+                return super::moved(group.len(), to);
+            }
             if slot.released() || pipe.failed() {
                 return unavailable(group.len(), || {
                     // ALLOC: error path; one message.

@@ -100,7 +100,7 @@ fn failed_all(
 
 /// What a peer's refusal carries when it does not own the shard: the typed
 /// marker its message ends with.
-const NOT_OWNER_MARK: &str = "[serverless:not_owner]";
+pub(crate) const NOT_OWNER_MARK: &str = "[serverless:not_owner]";
 
 /// The wire form of one item, or why it cannot be sent.
 fn operation<'i>(item: &'i Planned<'_>) -> Result<BulkOperation<'i>, &'static str> {
