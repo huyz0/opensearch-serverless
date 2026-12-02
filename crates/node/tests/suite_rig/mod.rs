@@ -285,6 +285,18 @@ impl Cluster {
         }
     }
 
+    /// Every request the emulator has counted, and the bytes it has served.
+    pub fn sent_total(&self) -> (u64, u64) {
+        use oss_blob::BlobStore;
+        match &self._backing {
+            Backing::Emulated(server) => {
+                let meter = server.store().meter();
+                (meter.total(), meter.bytes_read())
+            }
+            Backing::RustFs(..) => panic!("RustFS has no meter"),
+        }
+    }
+
     /// The slot of the node the head of `index` shard `shard` names as its
     /// owner, read from the emulated store; `None` before any take, or when
     /// the owner is not one of this cluster's nodes.
