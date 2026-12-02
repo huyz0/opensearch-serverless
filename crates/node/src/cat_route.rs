@@ -190,12 +190,7 @@ impl CatService {
                 // A pattern filters what exists; a name asked for does not.
                 Target::Absent if from_pattern => {}
                 Target::Absent => {
-                    // ALLOC: error path; the name.
-                    return Err(refuse(
-                        404,
-                        "index_not_found",
-                        format!("no such index: {name}"),
-                    ));
+                    return Err(crate::get_route::index_not_found(&name));
                 }
             }
         }

@@ -55,12 +55,7 @@ const PUT_PARAMS: &[&str] = &[
 const ACKNOWLEDGED: &[u8] = br#"{"acknowledged":true}"#;
 
 pub(super) fn not_found(index: &str) -> RestError {
-    refuse(
-        404,
-        "index_not_found",
-        // ALLOC: error path; one message.
-        format!("no such index: {index}"),
-    )
+    crate::get_route::index_not_found(index)
 }
 
 impl IndexService {

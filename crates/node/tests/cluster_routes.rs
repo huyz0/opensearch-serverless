@@ -183,12 +183,16 @@ fn a_missing_index_is_404_and_what_cannot_be_read_is_red_not_an_error() {
     let missing = get(&r, "/_cluster/health/nope");
     assert_eq!(missing.status, 404, "{}", missing.text());
     assert!(
-        missing.text().contains("index_not_found"),
+        missing
+            .text()
+            .contains(r#""type":"index_not_found_exception""#),
         "{}",
         missing.text()
     );
     assert!(
-        missing.text().contains("no such index: nope"),
+        missing
+            .text()
+            .contains(r#""reason":"no such index [nope]","index":"nope""#),
         "{}",
         missing.text()
     );

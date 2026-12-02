@@ -172,18 +172,19 @@ fn a_prefix_pattern_resolves_up_to_the_cap_and_ghosts_are_not_matches() {
 fn a_missing_name_is_refused_or_skipped_and_nothing_resolving_is_refused() {
     let plane = Plane::new(10).index("a", 1);
     let r = refused(&plane, "a,nope", false);
-    assert_eq!((r.status, r.kind), (404, "index_not_found"));
-    assert_eq!(r.reason, "no such index: nope");
+    assert_eq!((r.status, r.kind), (404, "index_not_found_exception"));
+    assert_eq!(r.reason, "no such index [nope]");
+    assert_eq!(r.index.as_deref(), Some("nope"));
     let (indices, skipped) = ok(&plane, "a,nope", true);
     assert_eq!(indices, pairs(&[("a", 1)]));
     assert_eq!(skipped, ["nope"]);
     let r = refused(&plane, "p-*", false);
-    assert_eq!(r.reason, "no index matches [p-*]");
+    assert_eq!(r.reason, "no such index [p-*]");
     let (indices, _) = ok(&plane, "a,p-*", true);
     assert_eq!(indices, pairs(&[("a", 1)]));
     let none = refused(&plane, "x,y", true);
-    assert_eq!((none.status, none.kind), (404, "index_not_found"));
-    assert_eq!(none.reason, "none of the indices named exist: x, y");
+    assert_eq!((none.status, none.kind), (404, "index_not_found_exception"));
+    assert_eq!(none.reason, "no such index [x]");
 }
 
 #[test]
@@ -191,8 +192,8 @@ fn an_alias_naming_a_gone_index_is_refused_or_skips_that_index() {
     let mut plane = Plane::new(10).index("a", 1).alias("al", &["a", "gone"]);
     plane.indices.remove("gone");
     let r = refused(&plane, "al", false);
-    assert_eq!((r.status, r.kind), (404, "index_not_found"));
-    assert_eq!(r.reason, "alias [al] names [gone], which does not exist");
+    assert_eq!((r.status, r.kind), (404, "index_not_found_exception"));
+    assert_eq!(r.reason, "no such index [gone]");
     let (indices, skipped) = ok(&plane, "al", true);
     assert_eq!(indices, pairs(&[("a", 1)]));
     assert_eq!(skipped, ["gone"]);
@@ -224,8 +225,8 @@ fn a_system_index_is_refused_when_typed_and_hidden_when_a_pattern_matched_it() {
     assert_eq!(indices, pairs(&[("data", 1)]));
     let only = Plane::new(10).index(".sec", 1).system(".sec");
     let r = refused(&only, ".s*", false);
-    assert_eq!((r.status, r.kind), (404, "index_not_found"));
-    assert_eq!(r.reason, "no index matches [.s*]");
+    assert_eq!((r.status, r.kind), (404, "index_not_found_exception"));
+    assert_eq!(r.reason, "no such index [.s*]");
     // Off the request path the guard does not apply.
     let request = Request {
         ignore_unavailable: false,

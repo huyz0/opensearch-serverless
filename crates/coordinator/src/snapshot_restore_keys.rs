@@ -66,11 +66,7 @@ const OFF: [&str; 4] = [
 ];
 
 fn refuse(status: u16, kind: &'static str, reason: String) -> Refusal {
-    Refusal {
-        status,
-        kind,
-        reason,
-    }
+    Refusal::new(status, kind, reason)
 }
 
 /// Refuses the first key the shell refuses, then the first it does not know.

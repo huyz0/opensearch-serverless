@@ -13,7 +13,7 @@ Parity plan R7.3, document APIs, third piece: the Java shell's `BulkDispatch.rou
 - AC-1: an item already failed is left as it is and its index is not looked up.
 - AC-2: an item with no index, or a blank one, fails 400 `missing_index`: "no index given for this item and none in the path".
 - AC-3: an item naming a system index fails 403 `system_index`: "[i] belongs to a plugin and is not reachable through the request path", before any lookup.
-- AC-4: a lookup that cannot be read fails every item of that index 503 `metadata_unavailable`: "could not resolve index [i]; retry"; an index that does not exist fails 404 `index_not_found`: "no such index: i"; each name is looked up once however many items name it.
+- AC-4: a lookup that cannot be read fails every item of that index 503 `metadata_unavailable`: "could not resolve index [i]; retry"; an index that does not exist fails 404 `index_not_found_exception`: "no such index [i]"; each name is looked up once however many items name it.
 - AC-5: an item addressed at a data stream that is not a create fails 400 `illegal_argument_exception`: "only write ops with an op_type of create are allowed in data streams; address the backing index [b] for anything else".
 - AC-6: a routed item reports the backing index it lands on, that index's uuid, and the shard its id (or routing) hashes to; a mapping that requires routing, with none given, fails the item 400 `routing_missing_exception` with the plane's message.
 - AC-7: `group_by_shard` gives one group for each `index[shard]`, groups in the order first seen and items in item order within a group; items not routed are in no group.

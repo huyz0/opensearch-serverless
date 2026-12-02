@@ -85,11 +85,11 @@ fn a_failed_delete_is_a_conflict_or_not_found() {
     );
     assert_eq!(
         parts(&delete_failed("i", false)),
-        (404, "index_not_found", "no such index: i")
+        (404, "index_not_found_exception", "no such index [i]")
     );
     assert_eq!(
         parts(&no_such_index("x")),
-        (404, "index_not_found", "no such index: x")
+        (404, "index_not_found_exception", "no such index [x]")
     );
 }
 

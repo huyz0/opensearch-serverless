@@ -17,11 +17,7 @@ use crate::snapshot_admin::check_name;
 pub const ACKNOWLEDGED: &str = r#"{"acknowledged":true}"#;
 
 fn refuse(status: u16, kind: &'static str, reason: String) -> Refusal {
-    Refusal {
-        status,
-        kind,
-        reason,
-    }
+    Refusal::new(status, kind, reason)
 }
 
 /// The 501 for a name starting with `_` other than `_all`: the shell reserves

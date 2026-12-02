@@ -289,12 +289,7 @@ impl HealthService {
         let verbose = flag(req, "v", false);
         let health = self.await_health(&ask, timeout);
         if let Some(missing) = &health.missing {
-            // ALLOC: error path; the name.
-            return Err(error(
-                404,
-                "index_not_found",
-                format!("no such index: {missing}"),
-            ));
+            return Err(crate::get_route::index_not_found(missing));
         }
         if cat {
             let table = row(&self.cluster, &health);

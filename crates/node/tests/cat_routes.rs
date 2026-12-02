@@ -34,7 +34,9 @@ fn cat_indices_answers_names_lists_and_prefixes_and_refuses_paging() {
     let absent = get(&r, "/_cat/indices/docs,nope");
     assert_eq!(absent.status, 404, "{}", absent.text());
     assert!(
-        absent.text().contains("no such index: nope"),
+        absent.text().contains(
+            r#""type":"index_not_found_exception","reason":"no such index [nope]","index":"nope""#
+        ),
         "{}",
         absent.text()
     );
