@@ -365,3 +365,31 @@ fn a_handed_over_commit_first_published_past_the_swap_deadline_still_swaps_over_
         .expect("an idle shard publishes");
     assert_eq!(register(&store).0, generation + 1);
 }
+
+#[test]
+fn a_takeover_with_nothing_to_replay_swaps_the_adopted_commit_in_without_a_new_commit_point() {
+    use oss_writer::takeover::{Engine, ShardEngine};
+    let dir = ByteBuffersDirectory::new();
+    let mut s = shard(&dir);
+    let store = Arc::new(Emulator::new(1 << 30, 7));
+    let left = predecessor(&store, &dir, &mut s);
+    let (generation, _) = register(&store);
+    let mut two = publisher(&store, false);
+    two.adopt_commit(&left.staged, generation, BootInstant::now())
+        .expect("adopts");
+    let puts_before = puts(&store);
+    let mut engine = ShardEngine::new(&mut s, &dir, &mut two, "node-2", 2);
+    let done = engine.publish(4).expect("publishes");
+    assert!(
+        done.blobs.is_empty(),
+        "no commit point uploaded: {:?}",
+        done.blobs
+    );
+    assert_eq!(puts(&store) - puts_before, 1, "the swap alone");
+    let (_, bytes) = register(&store);
+    let manifest = CommitManifest::parse(&bytes).expect("parses");
+    assert_eq!(manifest.term, 4);
+    for f in &left.files {
+        assert!(manifest.file(f).is_some(), "{f}");
+    }
+}

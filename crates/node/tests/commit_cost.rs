@@ -31,6 +31,8 @@ enum Mode {
     Logged,
     /// Node packs with the collector on, commits as the defaults.
     Packs,
+    /// Node packs, with staging, logging and opening from logged commits.
+    PacksLogged,
 }
 
 fn counts(cluster: &Cluster) -> Vec<u64> {
@@ -67,17 +69,17 @@ fn set_mode(cluster: &mut Cluster, mode: Mode) {
     // was the default; `Packs` is the node-pack default against them.
     cluster.set(
         "OSS_NODE_PACKS",
-        if matches!(mode, Mode::Packs) {
+        if matches!(mode, Mode::Packs | Mode::PacksLogged) {
             "true"
         } else {
             "false"
         },
     );
-    if matches!(mode, Mode::Staging | Mode::Logged) {
+    if matches!(mode, Mode::Staging | Mode::Logged | Mode::PacksLogged) {
         cluster.set("OSS_COMMIT_STAGING", "true");
         cluster.set("OSS_COMMIT_CHECKPOINT_MS", CHECKPOINT_MS);
     }
-    if matches!(mode, Mode::Logged) {
+    if matches!(mode, Mode::Logged | Mode::PacksLogged) {
         cluster.set("OSS_COMMIT_LOGGED", "true");
         cluster.set("OSS_COMMIT_OPEN_FROM_LOGGED", "true");
     }
@@ -316,6 +318,30 @@ fn node_packs_cost_against_the_defaults() {
     });
     let p99 = |t: &[Duration]| t[(t.len() * 990 / 1000).min(t.len() - 1)];
     for (label, m) in [("off  ", &off), ("packs", &packs)] {
+        show(&format!("{label} write+idle"), &m.steady);
+        show(&format!("{label} takeover  "), &m.takeover);
+        show(&format!("{label} opening   "), &m.opening);
+        println!(
+            "{label} write p50 {:?} p99 {:?}",
+            m.times[m.times.len() / 2],
+            p99(&m.times)
+        );
+    }
+}
+
+/// Evidence, not a gate: staging, logging and opening from logged commits
+/// over node packs, against node packs alone (today's defaults), on the same
+/// workload. Run with `--ignored --nocapture`.
+#[test]
+#[ignore = "evidence for the logged-commit default: prints the two runs"]
+fn logged_commits_over_packs_cost_against_packs_alone() {
+    let (packs, logged) = std::thread::scope(|s| {
+        let packs = s.spawn(|| measure(Mode::Packs));
+        let logged = measure(Mode::PacksLogged);
+        (packs.join().expect("packs"), logged)
+    });
+    let p99 = |t: &[Duration]| t[(t.len() * 990 / 1000).min(t.len() - 1)];
+    for (label, m) in [("packs ", &packs), ("logged", &logged)] {
         show(&format!("{label} write+idle"), &m.steady);
         show(&format!("{label} takeover  "), &m.takeover);
         show(&format!("{label} opening   "), &m.opening);

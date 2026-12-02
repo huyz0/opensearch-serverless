@@ -16,6 +16,8 @@ pub struct ShardEngine<'a, 'd> {
     writer: &'a str,
     now_millis: u64,
     committed_through: i64,
+    /// Whether a record changed the shard since it was opened.
+    applied: bool,
 }
 
 impl<'a, 'd> ShardEngine<'a, 'd> {
@@ -38,6 +40,7 @@ impl<'a, 'd> ShardEngine<'a, 'd> {
             writer,
             now_millis,
             committed_through,
+            applied: false,
         }
     }
 }
@@ -49,7 +52,7 @@ impl Engine for ShardEngine<'_, '_> {
 
     fn replay(&mut self, record: &WalRecord<'_>) -> Result<bool, String> {
         // ALLOC: one message, on a refused record.
-        self.shard.replay(record).map_err(|e| {
+        let applied = self.shard.replay(record).map_err(|e| {
             if record.has_sequence_identity() {
                 // ALLOC: one message, on a refused record.
                 format!("seq_no {}: {e:?}", record.seq_no())
@@ -57,7 +60,9 @@ impl Engine for ShardEngine<'_, '_> {
                 // ALLOC: one message, on a refused record.
                 format!("{e:?}")
             }
-        })
+        })?;
+        self.applied |= applied;
+        Ok(applied)
     }
 
     fn adopted_commit(&self) -> bool {
@@ -73,7 +78,12 @@ impl Engine for ShardEngine<'_, '_> {
     }
 
     fn publish(&mut self, term: u64) -> Result<Published, PublishError> {
-        self.shard.refresh().map_err(PublishError::Directory)?;
+        // An adopted commit with nothing applied over it is swapped in as it
+        // was logged: a refresh would write a commit point, and upload it,
+        // for no change.
+        if self.applied || !self.publisher.has_adopted() {
+            self.shard.refresh().map_err(PublishError::Directory)?;
+        }
         let files = self
             .shard
             .committed_files()
