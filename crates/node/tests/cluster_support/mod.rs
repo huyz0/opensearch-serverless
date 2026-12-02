@@ -1,5 +1,5 @@
 //! A rig for the cluster route tests: a server over the emulator with the
-//! settings, cat, health and info routes, a fake health source, and a metered call.
+//! settings, cat, health, info and resolve routes, a fake health source, and a metered call.
 
 // Each test file uses part of the rig.
 #![allow(dead_code)]
@@ -22,6 +22,8 @@ use oss_node::cluster_route::{self, ClusterService};
 use oss_node::health_route::{self, HealthService, HealthSource};
 use oss_node::info_route::{self, InfoService};
 use oss_node::nodes_route::{self, NodesService};
+#[cfg(feature = "reader")]
+use oss_node::resolve_route::{self, ResolveService};
 use oss_rest::{Router, Server};
 
 pub const BUF: usize = 1 << 16;
@@ -89,6 +91,12 @@ pub fn rig() -> Rig {
         Some("0.0.0.0:9200".parse().expect("addr")),
     );
     let router = nodes_route::routes(router, Arc::new(nodes)).expect("nodes");
+    #[cfg(feature = "reader")]
+    let router = resolve_route::routes(
+        router,
+        Arc::new(ResolveService::new(names().expect("names"))),
+    )
+    .expect("resolve");
     let server = Server::start(
         TcpListener::bind("127.0.0.1:0").expect("binds"),
         support::server_config(),
