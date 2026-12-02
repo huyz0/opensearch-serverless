@@ -30,6 +30,7 @@ pub mod geo_polygon;
 pub mod inner_hits;
 pub mod intervals;
 pub mod intervals_build;
+mod intervals_clauses;
 pub mod knn;
 mod leaf_common;
 pub mod more_like_this;

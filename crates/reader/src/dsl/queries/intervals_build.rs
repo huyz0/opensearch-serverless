@@ -2,6 +2,7 @@
 //! from `IntervalQueryBuilder` and `IntervalsSourceProvider` at OpenSearch
 //! 3.10.0 over the engine's `IntervalQuery` and `IntervalBuilder`.
 
+use lucene_analysis::TokenStream as _;
 use lucene_search::Clause;
 use lucene_search::extended_query::ExtendedQuery;
 use lucene_search::intervals::builder::{
@@ -12,6 +13,7 @@ use lucene_search::intervals::{IntervalQuery, Intervals as Src, IntervalsSource}
 use super::distance_feature::type_name;
 use super::geo_distance::engine_refusal;
 use super::intervals::{AllOf, Filter, Intervals, MatchRule, Rule};
+use super::intervals_clauses::{check, leaves, no_overlap_fold};
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, match_none, unsupported};
 use crate::mapping::FieldType;
@@ -20,31 +22,18 @@ fn illegal(reason: String) -> Failure {
     Failure::plain("illegal_argument_exception", reason)
 }
 
-/// `extractFields`: every `use_field` under the rule.
+/// `extractFields`: every `use_field` under the rule, not counting its
+/// filters', which Java's `extractFields` does not visit either.
 fn use_fields<'a>(rule: &'a Rule, out: &mut Vec<&'a str>) {
-    let filter_rule = |f: &'a Option<Box<Filter>>| f.as_deref().map(|f| &f.rule);
     match rule {
         Rule::Match(m) => {
             if let Some(f) = &m.use_field {
                 // ALLOC: one entry a `use_field`, bounded by the body's recording.
                 out.push(f);
             }
-            if let Some(r) = filter_rule(&m.filter) {
-                use_fields(r, out);
-            }
         }
-        Rule::AnyOf(rules, filter) => {
-            rules.iter().for_each(|r| use_fields(r, out));
-            if let Some(r) = filter_rule(filter) {
-                use_fields(r, out);
-            }
-        }
-        Rule::AllOf(a) => {
-            a.rules.iter().for_each(|r| use_fields(r, out));
-            if let Some(r) = filter_rule(&a.filter) {
-                use_fields(r, out);
-            }
-        }
+        Rule::AnyOf(rules, _) => rules.iter().for_each(|r| use_fields(r, out)),
+        Rule::AllOf(a) => a.rules.iter().for_each(|r| use_fields(r, out)),
     }
 }
 
@@ -60,6 +49,7 @@ pub fn build(cx: &QueryContext<'_>, q: &Intervals) -> Result<Clause, Failure> {
         return Ok(match_none());
     }
     let source = source(cx, &q.rule, &q.field)?;
+    check(leaves(&source))?;
     // ALLOC: one box a query.
     Ok(Clause::Extended(Box::new(ExtendedQuery::Interval(
         IntervalQuery::new(q.field.as_str(), source),
@@ -76,6 +66,11 @@ fn source(cx: &QueryContext<'_>, rule: &Rule, field: &str) -> Result<IntervalsSo
                 .iter()
                 .map(|r| source(cx, r, field))
                 .collect::<Result<Vec<_>, _>>()?;
+            check(
+                sources
+                    .iter()
+                    .fold(0usize, |n, s| n.saturating_add(leaves(s))),
+            )?;
             let s = Src::or(sources).map_err(|e| engine_refusal(&e))?;
             filtered(cx, s, filter.as_deref(), field)
         }
@@ -90,6 +85,13 @@ fn all_of(cx: &QueryContext<'_>, a: &AllOf, field: &str) -> Result<IntervalsSour
         .iter()
         .map(|r| source(cx, r, field))
         .collect::<Result<Vec<_>, _>>()?;
+    // ALLOC: one count a listed rule, as above.
+    let counts: Vec<usize> = sources.iter().map(leaves).collect();
+    if a.mode == lucene_search::intervals::builder::IntervalMode::UnorderedNoOverlap {
+        check(no_overlap_fold(&counts))?;
+    } else {
+        check(counts.iter().fold(0usize, |n, c| n.saturating_add(*c)))?;
+    }
     let ordered_phrase =
         a.max_gaps == 0 && a.mode == lucene_search::intervals::builder::IntervalMode::Ordered;
     if ordered_phrase && !can_combine_sources(&sources).map_err(|e| engine_refusal(&e))? {
@@ -97,6 +99,8 @@ fn all_of(cx: &QueryContext<'_>, a: &AllOf, field: &str) -> Result<IntervalsSour
         return Err(illegal("Too many disjunctions to expand".to_owned()));
     }
     let s = combine_sources(sources, a.max_gaps, a.mode).map_err(|e| engine_refusal(&e))?;
+    // A phrase pulls its sources' disjunctions up into one block each.
+    check(leaves(&s))?;
     filtered(cx, s, a.filter.as_deref(), field)
 }
 
@@ -120,13 +124,20 @@ fn match_source(
 /// `TextFieldType.intervals(text, maxGaps, mode, analyzer, false)`.
 fn analysed(cx: &QueryContext<'_>, m: &MatchRule, field: &str) -> Result<IntervalsSource, Failure> {
     let Some(f) = cx.mapping.get(field) else {
-        // An unmapped `use_field` matched nothing before any source was built.
+        // An unmapped `use_field` inside a filter, which `extractFields` does
+        // not see: Java fails on its missing field type.
         return Err(illegal(
             // ALLOC: error path; one message.
             format!("no field [{field}] to read intervals from"),
         ));
     };
     match &f.ty {
+        FieldType::Text if !f.indexed => {
+            return Err(illegal(
+                // ALLOC: error path; one message.
+                format!("Cannot create intervals over field [{field}] with no positions indexed"),
+            ));
+        }
         FieldType::Text => {}
         FieldType::Unsupported(_) => {
             // ALLOC: error path; one message.
@@ -157,6 +168,7 @@ fn analysed(cx: &QueryContext<'_>, m: &MatchRule, field: &str) -> Result<Interva
         }
     };
     let Some(pin) = pin else {
+        check(token_count(cx, field, &m.query)?)?;
         let mut ts = cx
             .analyzer
             .token_stream(field, &m.query)
@@ -179,8 +191,26 @@ fn analysed(cx: &QueryContext<'_>, m: &MatchRule, field: &str) -> Result<Interva
         };
         Failure::plain(kind, why)
     })?;
+    check(tokens.len())?;
     let mut stream = crate::pinned::ListStream::new(tokens);
     analyzed_tokens_in_mode(&mut stream, m.max_gaps, m.mode).map_err(engine)
+}
+
+/// The tokens of `text`, counted before any is kept: each is at least one
+/// term of the built source, so past the clause limit the text is refused
+/// before it is built.
+fn token_count(cx: &QueryContext<'_>, field: &str, text: &str) -> Result<usize, Failure> {
+    // ALLOC: error path; one message.
+    let analysis =
+        |e: lucene_analysis::AnalysisError| illegal(format!("Error analyzing interval text: {e}"));
+    let mut ts = cx.analyzer.token_stream(field, text).map_err(analysis)?;
+    ts.reset().map_err(analysis)?;
+    let mut n = 0usize;
+    while ts.increment_token().map_err(analysis)? {
+        n = n.saturating_add(1);
+    }
+    ts.end().map_err(analysis)?;
+    Ok(n)
 }
 
 /// `IntervalFilter.filter`: `input` filtered by the filter's rule.
@@ -194,6 +224,7 @@ fn filtered(
         return Ok(input);
     };
     let by = source(cx, &filter.rule, field)?;
+    check(leaves(&input).saturating_add(leaves(&by)))?;
     let engine = |e: lucene_search::Error| engine_refusal(&e);
     match filter.kind.as_str() {
         "containing" => Src::containing(input, by).map_err(engine),

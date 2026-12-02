@@ -163,6 +163,14 @@ fn the_outer_object_is_refused_with_interval_query_builder_s_messages() {
         "x_content_parse_exception",
         "[match] failed to parse field [filter]",
     );
+    let f = refused(r#"{"t":{"match":{"query":"a","filter":{"script":{"source":"true"}}}}}"#);
+    let cause = f.cause.expect("cause");
+    assert!(
+        cause
+            .reason
+            .contains("a [script] interval filter is not supported"),
+        "{cause:?}"
+    );
 }
 
 #[test]
@@ -240,7 +248,8 @@ fn a_rule_is_refused_with_its_constructing_parser_s_messages() {
 }
 
 const MAPPING: &str = r#"{"properties":{"t":{"type":"text"},"u":{"type":"text"},
-    "tag":{"type":"keyword"},"p":{"type":"text","analyzer":"ext_s"}}}"#;
+    "tag":{"type":"keyword"},"p":{"type":"text","analyzer":"ext_s"},
+    "off":{"type":"text","index":false}}}"#;
 
 /// Splits on spaces; `a|b` is `a` and its synonym `b` at one position.
 struct Synonyms;
@@ -393,6 +402,7 @@ fn unmapped_fields_match_nothing_and_other_types_are_refused() {
         r#"{"missing":{"match":{"query":"a"}}}"#,
         r#"{"t":{"match":{"query":"a","use_field":"missing"}}}"#,
         r#"{"t":{"any_of":{"intervals":[{"match":{"query":"a"}},{"match":{"query":"b","use_field":"gone"}}]}}}"#,
+        r#"{"t":{"all_of":{"intervals":[{"match":{"query":"b","use_field":"gone"}}]}}}"#,
         // Even a rule that would fail to build: Java checks the fields first.
         r#"{"missing":{"match":{"query":"a","filter":{"near":{"match":{"query":"c"}}}}}}"#,
     ] {
@@ -438,3 +448,28 @@ fn too_many_disjunctions_for_an_ordered_phrase_are_refused() {
     ));
     assert!(f.reason.contains("maxClauseCount"), "{f:?}");
 }
+
+#[test]
+fn a_filter_reads_the_use_field_and_its_own_use_field_must_be_mapped() {
+    // The filter is analysed for, and reads, the field `use_field` names.
+    assert_eq!(
+        tree(
+            r#"{"t":{"match":{"query":"a","use_field":"p","filter":{"containing":{"match":{"query":"b|c"}}}}}}"#
+        ),
+        "t:CONTAINING(FIELD(p,a),or(b,c))"
+    );
+    // Java's `extractFields` does not look inside a filter, and then fails
+    // on the missing field; this node refuses it as an illegal argument.
+    let f = build_failure(
+        r#"{"t":{"match":{"query":"a","filter":{"containing":{"match":{"query":"b","use_field":"gone"}}}}}}"#,
+    );
+    assert_eq!(f.reason, "no field [gone] to read intervals from");
+    let f = build_failure(r#"{"off":{"match":{"query":"a"}}}"#);
+    assert_eq!(
+        f.reason,
+        "Cannot create intervals over field [off] with no positions indexed"
+    );
+}
+
+#[path = "intervals_limit_tests.rs"]
+mod limits;
