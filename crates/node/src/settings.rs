@@ -135,7 +135,7 @@ mod tests {
                     + if writer { 53 + usize::from(reader) } else { 0 }
                     + usize::from(reader && writer)
                     + 2 * usize::from(writer && cfg!(feature = "coordinator"))
-                    + 2 * usize::from(reader && cfg!(feature = "coordinator"))
+                    + 3 * usize::from(reader && cfg!(feature = "coordinator"))
                     + usize::from(cfg!(feature = "extensions"))
             );
             assert_eq!(

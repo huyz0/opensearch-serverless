@@ -46,7 +46,7 @@ pub(crate) struct PlanReads {
     /// Each planned index's descriptor register, for an index not open here.
     descriptors: HashMap<String, Vec<u8>>,
     /// What each descriptor read describes.
-    metas: HashMap<String, IndexMeta>,
+    metas: HashMap<String, Arc<IndexMeta>>,
     /// Commit registers read ahead, by index and shard: `None` for an
     /// absent one.
     registers: HashMap<String, HashMap<u32, Option<Vec<u8>>>>,
@@ -77,17 +77,22 @@ impl PlanReads {
     }
 
     /// What the descriptor read for `index` describes, if one was.
-    pub(crate) fn meta(&self, index: &str) -> Option<&IndexMeta> {
+    pub(crate) fn meta(&self, index: &str) -> Option<&Arc<IndexMeta>> {
         self.metas.get(index)
     }
 
     /// Keeps the descriptor register `bytes` read for `index`, which
     /// describes `meta`.
-    pub(crate) fn keep_descriptor(&mut self, index: &str, bytes: Vec<u8>, meta: IndexMeta) {
+    pub(crate) fn keep_descriptor(
+        &mut self,
+        index: &str,
+        bytes: Vec<u8>,
+        meta: impl Into<Arc<IndexMeta>>,
+    ) {
         // ALLOC: one name, descriptor and meta an index not open here, at most the search's index cap.
         self.descriptors.insert(index.to_owned(), bytes);
         // ALLOC: as above.
-        self.metas.insert(index.to_owned(), meta);
+        self.metas.insert(index.to_owned(), meta.into());
     }
 
     /// Keeps the commit register read for shard `shard` of `index`: `None`
