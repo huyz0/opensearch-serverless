@@ -14,7 +14,7 @@ tests/leases/budget.rs	new		request budgets
 tests/leases/java.rs	new		a Java lease on the filesystem store
 src/placement/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/ShardAssignment.java@1455ff58	ShardAssignment, and the role names from node/NodeCore.java
 src/placement/hash.rs	port	server/src/main/java/org/opensearch/cluster/routing/Murmur3HashFunction.java@3.3.0	hash(String) over each UTF-16 unit, and String.hashCode, both taking a key in parts
-src/placement/rendezvous.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/Rendezvous.java@1455ff58	owner, and ReaderPlacement.candidatesFor as readers_for
+src/placement/rendezvous.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/Rendezvous.java@1455ff58	owner, and ReaderPlacement.candidatesFor as readers_for; owner_weighted and owner_with_added (placing a key again over joiners) are new
 src/placement/spread.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/HotShardSpread.java@1455ff58	the rate, width and two-choice pick; settings are a constructor argument until a node wires them
 src/zones/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/Zones.java@429b4cbc	attribute, localZone, zoneOf, same, crosses, normalise; the awareness list is read as Settings.getAsList reads flat settings (comma list or the key.0 array form, at most 64 entries)
 src/zones/preference.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/cluster/ZonePreference.java@1455ff58	ZonePreference.order; its settings come with the node wiring

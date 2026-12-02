@@ -167,6 +167,18 @@ fn one_pass_moves_at_most_its_share_and_the_next_pass_moves_the_rest() {
 }
 
 #[test]
+fn a_pass_out_of_time_moves_nothing_more_and_the_next_moves_the_rest() {
+    let names = placed_on("node-2", 3);
+    let (_c, one) = writing(&names, true);
+    let members = fleet(&[member("node-2", 0, 0)]);
+    // A settle of 0 ms and no floor leave a pass no time at all.
+    one.role.set_hand_back_pass_floor_millis(0);
+    assert_eq!(one.role.hand_back(&members, 0, 0, "node-1"), 0);
+    one.role.set_hand_back_pass_floor_millis(60_000);
+    assert_eq!(one.role.hand_back(&members, 1, 0, "node-1"), 3);
+}
+
+#[test]
 fn a_pass_over_an_unchanged_fleet_with_nothing_to_move_asks_nothing() {
     let names = placed_on("node-2", 1);
     let (c, one) = writing(&names, true);
@@ -246,5 +258,74 @@ fn a_hand_back_costs_what_the_table_says() {
         "placement.hand_back.lists",
         c.store.meter().count(S3Op::List) - lists,
         "LISTs on either side",
+    );
+}
+
+/// Index names whose shard 0 placement over `fleet` gives to `to`, `n` of
+/// them, among those that `before` placed on node-1.
+fn moved_by(before: &[&str], fleet: &[&str], to: &str, n: usize) -> Vec<String> {
+    (0..)
+        .map(|i| format!("ix{i}"))
+        .filter(|name| owner(ShardKey::new(name, 0), before.iter().copied()) == Some("node-1"))
+        .filter(|name| owner(ShardKey::new(name, 0), fleet.iter().copied()) == Some(to))
+        .take(n)
+        .collect()
+}
+
+#[test]
+fn a_shard_placed_here_goes_to_a_writer_that_joins_later() {
+    let fleet3 = ["node-1", "node-2", "node-3"];
+    let joined = moved_by(&["node-1", "node-2"], &fleet3, "node-3", 1);
+    let stays = moved_by(&["node-1", "node-2"], &fleet3, "node-1", 1);
+    let names: Vec<String> = joined.iter().chain(&stays).cloned().collect();
+    let (_c, one) = writing(&names, true);
+    let two = [member("node-1", 0, 0), member("node-2", 0, 0)];
+    assert_eq!(
+        one.role.hand_back(&two, 0, 0, "node-1"),
+        0,
+        "all placed here"
+    );
+    let three = [
+        member("node-1", 0, 0),
+        member("node-2", 0, 0),
+        member("node-3", 0, 0),
+    ];
+    assert_eq!(
+        one.role.hand_back(&three, 1, 0, "node-1"),
+        1,
+        "the joiner's"
+    );
+    assert!(!one.role.held(&format!("u{}", joined[0]), 0));
+    assert!(one.role.held(&format!("u{}", stays[0]), 0));
+}
+
+#[test]
+fn a_shard_whose_owner_leaves_is_placed_again_over_every_writer() {
+    // Placed on node-3, which is full, so it stays here; node-3 leaving
+    // makes node-2 its owner, which takes it.
+    let names: Vec<String> = (0..)
+        .map(|i| format!("ix{i}"))
+        .filter(|n| {
+            owner(ShardKey::new(n, 0), ["node-1", "node-2", "node-3"]) == Some("node-3")
+                && owner(ShardKey::new(n, 0), ["node-1", "node-2"]) == Some("node-2")
+        })
+        .take(1)
+        .collect();
+    let (_c, one) = writing(&names, true);
+    let full = [
+        member("node-1", 0, 0),
+        member("node-2", 0, 0),
+        member("node-3", 4, 4),
+    ];
+    assert_eq!(
+        one.role.hand_back(&full, 0, 0, "node-1"),
+        0,
+        "node-3 is full"
+    );
+    let left = [member("node-1", 0, 0), member("node-2", 0, 0)];
+    assert_eq!(
+        one.role.hand_back(&left, 1, 0, "node-1"),
+        1,
+        "node-2 takes it"
     );
 }

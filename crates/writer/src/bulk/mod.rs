@@ -56,8 +56,36 @@ impl Default for StreamConfig {
     }
 }
 
+/// A bulk body that also holds the memory the request's answer grows to.
+pub trait ChargedBody: Read {
+    /// Holds `bytes` more for the items the request answers, beside what it
+    /// already holds for them.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a memory pool that cannot hold them; the request ends.
+    fn hold_more(&mut self, bytes: usize) -> Result<(), RestError>;
+}
+
+/// A body whose items are not charged: a caller with a small body of its
+/// own, such as a single document's write.
+struct Uncharged<'a>(&'a mut dyn Read);
+
+impl Read for Uncharged<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl ChargedBody for Uncharged<'_> {
+    fn hold_more(&mut self, _bytes: usize) -> Result<(), RestError> {
+        Ok(())
+    }
+}
+
 /// Reads `body` through `buffer`, a slice at a time, each slice granted
-/// from `budget` before its bytes are read, and applies it to `bulk`.
+/// from `budget` before its bytes are read, and applies it to `bulk`. The
+/// items it answers are not charged; [`stream_charged`] charges them.
 ///
 /// # Errors
 ///
@@ -71,8 +99,37 @@ pub fn stream<T: Target>(
     config: StreamConfig,
     bulk: &mut Bulk<'_, T>,
 ) -> Result<(), RestError> {
+    stream_charged(&mut Uncharged(body), buffer, defaults, budget, config, bulk)
+}
+
+/// As [`stream`], and holds the bytes the items keep until the answer
+/// through [`ChargedBody::hold_more`]: before each slice, the list grown by
+/// the slice's operations; after it, the texts its items hold as well. A
+/// slice's item texts (indices, ids, failures) are the only part held after
+/// they are made.
+///
+/// # Errors
+///
+/// As [`stream`], and the body's refusal to hold the items.
+pub fn stream_charged<T: Target>(
+    body: &mut dyn ChargedBody,
+    buffer: &mut [u8],
+    defaults: &Defaults,
+    budget: &BulkBudget,
+    config: StreamConfig,
+    bulk: &mut Bulk<'_, T>,
+) -> Result<(), RestError> {
     let mut reader = BodyReader::new(defaults);
     let mut grant = budget.acquire(config.slice_bytes, config.max_wait)?;
+    // The bytes held for the items so far; each hold adds what is missing.
+    let mut held = 0usize;
+    let mut hold = |body: &mut dyn ChargedBody, total: usize| -> Result<(), RestError> {
+        if total > held {
+            body.hold_more(total.saturating_sub(held))?;
+            held = total;
+        }
+        Ok(())
+    };
     loop {
         let n = match body.read(buffer) {
             Ok(0) => break,
@@ -89,8 +146,10 @@ pub fn stream<T: Target>(
         reader.feed(buffer.get(..n).unwrap_or_default())?;
         if reader.held() >= grant.bytes() {
             let ops = reader.take();
+            hold(body, bulk.items_bytes_with(ops.len()))?;
             bulk.slice(&ops)?;
             drop(ops);
+            hold(body, bulk.items_bytes())?;
             // Back in line for the next slice, behind whoever waits.
             drop(grant);
             grant = budget.acquire(config.slice_bytes, config.max_wait)?;
@@ -99,7 +158,9 @@ pub fn stream<T: Target>(
     reader.finish()?;
     let ops = reader.take();
     if !ops.is_empty() {
+        hold(body, bulk.items_bytes_with(ops.len()))?;
         bulk.slice(&ops)?;
+        hold(body, bulk.items_bytes())?;
     }
     drop(grant);
     Ok(())

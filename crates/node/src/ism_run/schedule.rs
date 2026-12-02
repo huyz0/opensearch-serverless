@@ -61,6 +61,19 @@ struct State {
     /// Per index: the register generation after this node's last claim, and
     /// the slot of that claim.
     held: HashMap<String, (u64, u64)>,
+    /// The slot of each index that is queued or running, so a pass does not
+    /// list it twice.
+    inflight: HashMap<String, u64>,
+}
+
+/// A managed index slot this node should evaluate: listed by
+/// [`Scheduler::collect`], run by [`Scheduler::execute`].
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    /// The managed index.
+    pub index: String,
+    /// The slot to claim.
+    pub slot: u64,
 }
 
 /// Decides, each tick, which managed indices this node evaluates.
@@ -138,8 +151,30 @@ impl Scheduler {
     ///
     /// [`MetaError`] when the registry, a set or a claim fails.
     pub fn tick(&self, now_ms: i64, live: &[&str]) -> Result<TickReport, MetaError> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut report = TickReport::default();
+        let (refreshed, due) = self.collect(now_ms, live)?;
+        report.refreshed = refreshed;
+        for (n, candidate) in due.iter().enumerate() {
+            if let Err(e) = self.execute_one(candidate, now_ms, &mut report) {
+                // The rest were listed and are not run this pass: list them again.
+                for rest in due.iter().skip(n.saturating_add(1)) {
+                    self.release(rest);
+                }
+                return Err(e);
+            }
+        }
+        Ok(report)
+    }
+
+    /// Refreshes when due, then lists the managed indices this node should
+    /// evaluate now, each marked in flight. Makes no claim; that is
+    /// [`Scheduler::execute`]'s.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError`] when the registry or a set cannot be read.
+    pub fn collect(&self, now_ms: i64, live: &[&str]) -> Result<(bool, Vec<Candidate>), MetaError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let moved = state
             .live
             .iter()
@@ -148,46 +183,109 @@ impl Scheduler {
         let due = state
             .refreshed_at
             .is_none_or(|at| now_ms.saturating_sub(at) >= self.refresh_ms);
-        if due || moved {
+        let refreshed = due || moved;
+        if refreshed {
             self.refresh(&mut state, now_ms, live)?;
-            report.refreshed = true;
         }
-        let mut marker = vec![0u8; self.buffer_bytes];
-        let mut stale = false;
-        for i in 0..state.owned.len() {
-            let Some(owned) = state.owned.get(i) else {
-                break;
-            };
-            let Some(at) = due_of(&owned.record).filter(|at| *at <= now_ms) else {
+        let State {
+            owned,
+            held,
+            inflight,
+            ..
+        } = &mut *state;
+        let mut found = Vec::new();
+        for o in owned.iter() {
+            let Some(at) = due_of(&o.record).filter(|at| *at <= now_ms) else {
                 continue;
             };
-            let index = owned.index.clone();
             let slot = u64::try_from(at).unwrap_or(0);
-            let held = state.held.get(&index).copied();
-            if held.is_some_and(|(_, last)| slot <= last) {
+            if held.get(&o.index).is_some_and(|(_, last)| slot <= *last)
+                || inflight.get(&o.index).is_some_and(|at| slot <= *at)
+            {
                 continue;
             }
-            let claim = self
-                .registry
-                .claim(TENANT, &index, slot, held.map(|(g, _)| g))?;
+            inflight.insert(o.index.clone(), slot);
+            found.push(Candidate {
+                index: o.index.clone(),
+                slot,
+            });
+        }
+        Ok((refreshed, found))
+    }
+
+    /// Claims and evaluates one listed index; the outcome goes into `report`.
+    /// Always clears the in-flight mark. A failure is the claim's or a set's.
+    pub fn execute(&self, candidate: &Candidate, now_ms: i64, report: &mut TickReport) {
+        // The failure is retried at the next pass, which lists the slot again.
+        let _ = self.execute_one(candidate, now_ms, report);
+    }
+
+    fn execute_one(
+        &self,
+        candidate: &Candidate,
+        now_ms: i64,
+        report: &mut TickReport,
+    ) -> Result<(), MetaError> {
+        let result = self.claim_and_evaluate(candidate, now_ms, report);
+        self.release(candidate);
+        result
+    }
+
+    fn claim_and_evaluate(
+        &self,
+        c: &Candidate,
+        now_ms: i64,
+        report: &mut TickReport,
+    ) -> Result<(), MetaError> {
+        let hint = {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.held.get(&c.index).map(|(g, _)| *g)
+        };
+        let claim = self.registry.claim(TENANT, &c.index, c.slot, hint)?;
+        let owned = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if !claim.won {
-                state.held.remove(&index);
-                report.lost.push(index);
-                stale = true;
-                continue;
+                state.held.remove(&c.index);
+                report.lost.push(c.index.clone());
+                // Another node moved this index; the next pass re-reads the set.
+                state.version = None;
+                state.refreshed_at = None;
+                return Ok(());
             }
-            state.held.insert(index.clone(), (claim.generation, slot));
-            if let Some(next) = self.run(&state.owned[i], slot, now_ms, &mut marker)? {
-                state.owned[i].record = next;
+            state
+                .held
+                .insert(c.index.clone(), (claim.generation, c.slot));
+            state
+                .owned
+                .iter()
+                .find(|o| o.index == c.index)
+                .map(|o| Owned {
+                    index: o.index.clone(),
+                    record: o.record.clone(),
+                    policy: o.policy.clone(),
+                })
+        };
+        let Some(owned) = owned else {
+            return Ok(());
+        };
+        let mut marker = vec![0u8; self.buffer_bytes];
+        let next = self.run(&owned, c.slot, now_ms, &mut marker)?;
+        if let Some(next) = next {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(o) = state.owned.iter_mut().find(|o| o.index == c.index) {
+                o.record = next;
             }
-            report.evaluated.push(index);
         }
-        if stale {
-            // Another node moved this index; the next tick re-reads the set.
-            state.version = None;
-            state.refreshed_at = None;
+        report.evaluated.push(c.index.clone());
+        Ok(())
+    }
+
+    /// Clears the in-flight mark of `candidate`, so it can be listed again.
+    pub fn release(&self, candidate: &Candidate) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.inflight.get(&candidate.index) == Some(&candidate.slot) {
+            state.inflight.remove(&candidate.index);
         }
-        Ok(report)
     }
 
     /// Re-reads the record (another writer may have changed it since the
@@ -321,5 +419,32 @@ impl Scheduler {
             });
         }
         Ok(())
+    }
+}
+
+impl crate::job_loop::JobKind for Scheduler {
+    type Item = Candidate;
+
+    fn name(&self) -> &'static str {
+        "index-state-management"
+    }
+
+    fn collect(&self, now_ms: i64, live: &[&str]) -> Vec<Candidate> {
+        // A failed read is tried again at the next pass.
+        self.collect(now_ms, live)
+            .map(|(_, due)| due)
+            .unwrap_or_default()
+    }
+
+    fn tenant(&self, _: &Candidate) -> String {
+        TENANT.to_owned()
+    }
+
+    fn execute(&self, item: &Candidate, now_ms: i64) {
+        self.execute(item, now_ms, &mut TickReport::default());
+    }
+
+    fn release(&self, item: &Candidate) {
+        self.release(item);
     }
 }

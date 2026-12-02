@@ -38,6 +38,41 @@ pub fn owner<'a>(
     best.map(|(id, _)| id)
 }
 
+/// [`owner`] with the winner's weight, which a caller keeps to place the key
+/// again over joiners alone ([`owner_with_added`]).
+pub fn owner_weighted<'a>(
+    key: ShardKey<'_>,
+    node_ids: impl IntoIterator<Item = &'a str>,
+) -> Option<(&'a str, i32)> {
+    let mut best: Option<(&'a str, i32)> = None;
+    for id in node_ids {
+        let w = weight(id, key, "/");
+        if best.is_none_or(|(b, bw)| before(w, id, bw, b)) {
+            best = Some((id, w));
+        }
+    }
+    best
+}
+
+/// The owner of `key` once `added` join members over which `best` (an id
+/// and its weight) was the owner: rendezvous moves a key only to a joiner,
+/// so only the joiners are hashed. Equal to [`owner`] over the old members
+/// and the joiners, while `best` is still a member.
+pub fn owner_with_added<'a>(
+    key: ShardKey<'_>,
+    best: (&'a str, i32),
+    added: impl IntoIterator<Item = &'a str>,
+) -> (&'a str, i32) {
+    let mut best = best;
+    for id in added {
+        let w = weight(id, key, "/");
+        if before(w, id, best.1, best.0) {
+            best = (id, w);
+        }
+    }
+    best
+}
+
 /// The `limit` members with `role` that rank highest for reading `key`
 /// (`ReaderPlacement.candidatesFor`), best first, with the process's slow
 /// start ([`super::ramp_config`]) read at the wall clock.
