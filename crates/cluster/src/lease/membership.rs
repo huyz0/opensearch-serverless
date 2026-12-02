@@ -246,6 +246,7 @@ impl Membership {
                         && other.ephemeral_id != lease.ephemeral_id
                         && other.expires_at_millis > now
                         && other.address != lease.address
+                        && !super::early_revoke::holder_is_gone(&other.address)
                     {
                         return Err(ClusterError::Duplicate {
                             node_id: other.node_id,

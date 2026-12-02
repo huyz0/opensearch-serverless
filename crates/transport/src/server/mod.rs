@@ -226,6 +226,9 @@ impl Server {
     }
 }
 
+/// The longest a stopping server waits for the requests it has taken.
+const DRAIN_LIMIT: Duration = Duration::from_secs(2);
+
 impl Drop for Server {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::Release);
@@ -233,6 +236,11 @@ impl Drop for Server {
         let _ = TcpStream::connect_timeout(&self.address, Duration::from_millis(100));
         if let Some(accept) = self.accept.take() {
             let _ = accept.join();
+        }
+        // Requests already taken are answered before their sockets close.
+        let began = std::time::Instant::now();
+        while self.shared.in_flight.load(Ordering::Acquire) > 0 && began.elapsed() < DRAIN_LIMIT {
+            thread::sleep(Duration::from_millis(5));
         }
         let open = std::mem::take(
             &mut *self
@@ -387,7 +395,9 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &SyncSender<
                             return;
                         }
                     }
-                    Err(TrySendError::Disconnected(_)) => return,
+                    Err(TrySendError::Disconnected(_)) => {
+                        return;
+                    }
                 }
             }
         }

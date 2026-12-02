@@ -19,6 +19,7 @@ use oss_transport::client::CallError;
 use oss_writer::bulk::{IndexInfo, ItemResult, Kind, Owner, Planned};
 use oss_writer::index::{Fetched, Outcome, Written};
 
+use crate::departed::Departed;
 use crate::forward::{BulkForwarder, ForwardError};
 use crate::push_link::Leases;
 use crate::read_forward::GetSend;
@@ -75,7 +76,13 @@ pub struct ClusterRoutes<S, L, B> {
     send: B,
     self_id: String,
     reads: Option<Arc<dyn GetSend>>,
+    gone: Arc<Departed>,
 }
+
+/// The kind a forward's failure carries when the owner refused the
+/// connection and its lease is revoked: nothing was sent, and the shard
+/// has another owner now.
+pub const OWNER_GONE: &str = "owner_gone_exception";
 
 impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
     /// Routes for node `self_id`: indexes from `indexes`, members from
@@ -88,7 +95,30 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
             // ALLOC: one id, once a node.
             self_id: self_id.to_owned(),
             reads: None,
+            gone: Arc::default(),
         }
+    }
+
+    /// Places no shard on the process of `node` whose lease this node holds.
+    fn mark_gone(&self, node: &str) {
+        let held = self.leases.current();
+        if let Some(lease) = held.iter().find(|l| l.node_id == node) {
+            self.gone.mark(&lease.node_id, &lease.ephemeral_id);
+        }
+    }
+
+    fn is_departed(&self, node: &str) -> bool {
+        let held = self.leases.current();
+        held.iter()
+            .any(|l| l.node_id == node && self.gone.is(&l.node_id, &l.ephemeral_id))
+    }
+
+    /// The same, sharing the set of processes left out of placement, which
+    /// a peer's leave announce also fills.
+    #[must_use]
+    pub fn with_departed(mut self, departed: Arc<Departed>) -> Self {
+        self.gone = departed;
+        self
     }
 
     /// The same, forwarding a get of a shard another node owns with `reads`.
@@ -202,7 +232,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
         let key = ShardKey::new(&index.name, i32::try_from(shard).unwrap_or(i32::MAX));
         let ids = leases
             .iter()
-            .filter(|l| live_writer(l))
+            .filter(|l| live_writer(l) && !self.gone.is(&l.node_id, &l.ephemeral_id))
             .map(|l| l.node_id.as_str());
         match owner(key, ids) {
             Some(id) if id != self.self_id => Owner::Node(id.to_owned()),
@@ -361,6 +391,17 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                         "content_too_long_exception",
                         "the bulk is too large to forward",
                     );
+                }
+                Err(ForwardError::Failed(oss_transport::client::CallError::Refused))
+                    if self.is_departed(node) =>
+                {
+                    // The node said it was leaving and its port is closed now.
+                    return failed_all(group, 503, OWNER_GONE, "the owner left");
+                }
+                Err(e @ (ForwardError::Gone | ForwardError::NoPeer)) => {
+                    // The owner's lease is revoked or released: nothing was sent.
+                    self.mark_gone(node);
+                    return failed_all(group, 503, OWNER_GONE, &e.to_string());
                 }
                 Err(e) => {
                     let why = e.to_string();

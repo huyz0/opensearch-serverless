@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_cluster::lease::Membership;
-use oss_transport::actions::lease::{ANNOUNCE_ACTION, AnnounceRequest, AnnounceResponse};
+use oss_transport::actions::lease::{
+    ANNOUNCE_ACTION, AnnounceRequest, AnnounceResponse, LEAVE_ACTION,
+};
 use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
 use oss_transport::client::{Call, Client, PeerId};
 use oss_transport::exception::RemoteException;
@@ -19,8 +21,10 @@ use oss_transport::stream::{Input, Output};
 
 use crate::push_link::Leases;
 
+mod leave;
 mod send;
 
+pub use leave::LeaveHandler;
 use send::{rotation, send_rounds};
 
 /// The most peers a joiner announces to: one cluster's most members, so every
@@ -32,6 +36,9 @@ pub const ANNOUNCE_WORKERS: usize = 8;
 
 /// How long one announce waits for its answer.
 pub const SEND_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// The longest a leaving node spends telling its peers.
+pub const LEAVE_LIMIT: Duration = Duration::from_secs(2);
 
 /// The largest announce message.
 const MAX_ANNOUNCE_BYTES: usize = 1024;
@@ -229,12 +236,39 @@ impl<L: Leases> Announcer<L> {
             peers,
             retries,
             ANNOUNCE_WORKERS,
-            |l| self.tell(l),
+            |l| self.tell(l, ANNOUNCE_ACTION),
             std::thread::sleep,
         )
     }
 
-    fn tell(&self, lease: &oss_format::NodeLease) -> Option<bool> {
+    /// Tells every live peer this node is leaving, so none places a shard on
+    /// it from now on; once each, no retry: the node is about to stop, and a
+    /// peer that misses it learns of the stop by the refused connect.
+    pub fn leave(&self) -> usize {
+        // A stopping node does not wait on peers that do not answer: past
+        // this, the rest learn of the stop by the refused connect.
+        let until = Instant::now().checked_add(LEAVE_LIMIT);
+        let leases = self.leases.current();
+        let peers: Vec<&oss_format::NodeLease> = leases
+            .iter()
+            .filter(|l| l.node_id != self.node_id && !l.revoked)
+            .take(MAX_ANNOUNCE)
+            .collect();
+        send_rounds(
+            peers,
+            &[],
+            ANNOUNCE_WORKERS,
+            |l| {
+                until
+                    .is_none_or(|u| Instant::now() < u)
+                    .then(|| self.tell(l, LEAVE_ACTION))
+                    .flatten()
+            },
+            std::thread::sleep,
+        )
+    }
+
+    fn tell(&self, lease: &oss_format::NodeLease, action: &'static str) -> Option<bool> {
         let address: SocketAddr = lease.address.parse().ok()?;
         // ALLOC: one announce message, at most MAX_ANNOUNCE_BYTES.
         let mut message = Vec::new();
@@ -246,7 +280,7 @@ impl<L: Leases> Announcer<L> {
         .write(&mut Output::new(&mut message, MAX_ANNOUNCE_BYTES))
         .ok()?;
         let mac = self.auth.sign(
-            ANNOUNCE_ACTION,
+            action,
             &message,
             &identity(&lease.node_id, &lease.ephemeral_id),
             &[],
@@ -259,7 +293,7 @@ impl<L: Leases> Announcer<L> {
             ephemeral_id: Some(lease.ephemeral_id.clone()),
         };
         let call = Call {
-            action: ANNOUNCE_ACTION,
+            action,
             headers: &headers,
             compress: false,
             deadline: Instant::now().checked_add(SEND_TIMEOUT)?,
@@ -334,6 +368,44 @@ mod tests {
         Ok(AnnounceResponse::read(&mut Input::new(&sink))
             .expect("read")
             .refreshed)
+    }
+
+    #[test]
+    fn a_leave_leaves_that_process_out_of_placement_and_reads_nothing() {
+        let departed = Arc::<crate::departed::Departed>::default();
+        let handler = LeaveHandler(Arc::clone(&departed));
+        let mut message = Vec::new();
+        AnnounceRequest {
+            node_id: "b".to_owned(),
+            ephemeral_id: "e2".to_owned(),
+        }
+        .write(&mut Output::new(&mut message, 64))
+        .expect("write");
+        let variable = VariableHeader::default();
+        let request = Request {
+            action: LeaveHandler::ACTION,
+            variable: &variable,
+            message: &message,
+            version: WireVersion::SHELL,
+        };
+        let mut sink = Vec::new();
+        handler
+            .handle(&request, &mut Output::new(&mut sink, 16))
+            .expect("answered");
+        assert!(departed.is("b", "e2"));
+        assert!(!departed.is("b", "e3"), "a restart is another process");
+        let mut bad = Vec::new();
+        assert!(
+            handler
+                .handle(
+                    &Request {
+                        message: &[],
+                        ..request
+                    },
+                    &mut Output::new(&mut bad, 16)
+                )
+                .is_err()
+        );
     }
 
     #[test]

@@ -46,7 +46,19 @@ impl WriterRole {
         shard: u32,
         group: &[Planned<'_>],
     ) -> Vec<ItemResult> {
-        let results = self.routes.forward(node, index, shard, group);
+        let mut results = self.routes.forward(node, index, shard, group);
+        if results.first().is_some_and(refused_as_gone) {
+            // Nothing reached the owner and its lease is revoked: place the
+            // group again, once, on whoever owns the shard now.
+            results = match self.routes.owner(index, shard) {
+                Owner::Node(next) if next != node => {
+                    self.routes.forward(&next, index, shard, group)
+                }
+                // Applied here or sent where the head names, never forwarded
+                // through this method again.
+                _ => self.take_after_refusal(node, index, shard, group, results),
+            };
+        }
         if results
             .iter()
             .any(|r| matches!(r, ItemResult::Failed { status, .. } if *status >= 500))
@@ -74,20 +86,34 @@ impl WriterRole {
         group: &[Planned<'_>],
         refused: Vec<ItemResult>,
     ) -> Vec<ItemResult> {
-        match self.slot_or_open(index, shard) {
-            Ok(slot) => {
-                let outcomes = self.group_on(slot, index, shard, group);
-                items_of(outcomes, index, shard)
+        // A node that is leaving still names itself on the head of a shard it
+        // has not given back yet: the head is read again until it is, for as
+        // long as the node needs to hand its shards over.
+        let leaving = refused.first().is_some_and(refused_as_leaving);
+        let until = std::time::Instant::now().checked_add(LEAVING_WAIT);
+        let mut reads = 0u32;
+        loop {
+            match self.slot_or_open(index, shard) {
+                Ok(slot) => {
+                    let outcomes = self.group_on(slot, index, shard, group);
+                    return items_of(outcomes, index, shard);
+                }
+                Err(OpenRefused {
+                    holder: Some(holder),
+                    ..
+                }) if holder != node => {
+                    // ALLOC: one entry a shard another node holds.
+                    lock(&self.redirects).insert((index.uuid.clone(), shard), holder.clone());
+                    return self.routes.forward(&holder, index, shard, group);
+                }
+                Err(OpenRefused {
+                    holder: Some(_), ..
+                }) if leaving && until.is_none_or(|u| std::time::Instant::now() < u) => {
+                    std::thread::sleep(leaving_pause(reads));
+                    reads = reads.saturating_add(1);
+                }
+                Err(_) => return refused,
             }
-            Err(OpenRefused {
-                holder: Some(holder),
-                ..
-            }) if holder != node => {
-                // ALLOC: one entry a shard another node holds.
-                lock(&self.redirects).insert((index.uuid.clone(), shard), holder.clone());
-                self.routes.forward(&holder, index, shard, group)
-            }
-            Err(_) => refused,
         }
     }
 
@@ -131,6 +157,34 @@ impl WriterRole {
         };
         items_of(outcomes, index, shard)
     }
+}
+
+/// Whether a node refused a forward because it is stopping.
+fn refused_as_leaving(result: &ItemResult) -> bool {
+    matches!(result, ItemResult::Failed { error, .. } if error.reason().contains("[serverless:leaving]"))
+}
+
+/// The longest a group waits for a leaving node to give its shard back.
+const LEAVING_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long it waits before the second read of the head; each wait after it
+/// doubles, to [`LEAVING_PAUSE_MAX`], so a group reads the head about ten
+/// times in [`LEAVING_WAIT`] and not once every few milliseconds.
+const LEAVING_PAUSE: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// The longest wait between two reads of the head.
+const LEAVING_PAUSE_MAX: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The wait after the `read`th read of the head.
+fn leaving_pause(read: u32) -> std::time::Duration {
+    LEAVING_PAUSE
+        .saturating_mul(1u32.checked_shl(read).unwrap_or(u32::MAX))
+        .min(LEAVING_PAUSE_MAX)
+}
+
+/// Whether a forward found its owner gone before sending anything.
+fn refused_as_gone(result: &ItemResult) -> bool {
+    matches!(result, ItemResult::Failed { error, .. } if error.kind() == crate::cluster_owner::OWNER_GONE)
 }
 
 /// Whether a forward was refused because the peer does not own the shard.
@@ -192,4 +246,22 @@ fn items_of(
             },
         })
         .collect()
+}
+
+#[cfg(test)]
+mod leaving_tests {
+    use super::*;
+
+    #[test]
+    fn a_group_waiting_for_a_leaver_reads_the_head_a_handful_of_times() {
+        let mut waited = std::time::Duration::ZERO;
+        let mut reads = 1u32;
+        while waited < LEAVING_WAIT {
+            waited = waited.saturating_add(leaving_pause(reads - 1));
+            reads += 1;
+        }
+        assert!(reads <= 12, "{reads} reads of the head in {LEAVING_WAIT:?}");
+        assert_eq!(leaving_pause(0), LEAVING_PAUSE);
+        assert_eq!(leaving_pause(40), LEAVING_PAUSE_MAX);
+    }
 }

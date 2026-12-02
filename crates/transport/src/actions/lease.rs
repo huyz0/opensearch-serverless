@@ -11,7 +11,12 @@ use crate::stream::{Input, Output};
 /// `internal:serverless/lease/announce`.
 pub const ANNOUNCE_ACTION: &str = "internal:serverless/lease/announce";
 
-/// A joined node naming itself.
+/// `internal:serverless/lease/leave`: a node told to stop names itself, with
+/// the same request and answer as the announce. The peer stops placing
+/// shards on it; nothing is read from the store.
+pub const LEAVE_ACTION: &str = "internal:serverless/lease/leave";
+
+/// A joined or leaving node naming itself.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AnnounceRequest {
     /// The joiner's node id.

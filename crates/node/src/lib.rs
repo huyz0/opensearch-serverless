@@ -61,6 +61,8 @@ pub(crate) mod create_settings;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod data_stream_route;
 #[cfg(feature = "writer")]
+pub mod departed;
+#[cfg(feature = "writer")]
 pub mod descriptor_routes;
 #[cfg(feature = "writer")]
 pub mod doc_route;

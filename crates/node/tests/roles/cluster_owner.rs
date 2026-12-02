@@ -297,6 +297,21 @@ fn a_gone_owner_a_large_request_and_a_short_answer_fail_their_items() {
     assert_eq!(r.iter().map(status).collect::<Vec<_>>(), [502, 502]);
 }
 
+#[test]
+fn an_owner_whose_lease_has_gone_is_answered_as_gone_so_the_group_is_placed_again() {
+    let ops = [op(Kind::Index, false, b"{}")];
+    let ids = ["1"];
+    let group = planned(&ops, &ids);
+    let f = fake(Answer::Fail(|| ForwardError::NoPeer));
+    let r = routes(fleet(), &f, "n1").forward("n2", &info(), 0, &group);
+    assert!(
+        matches!(&r[0], ItemResult::Failed { status: 503, error, .. }
+            if error.kind() == oss_node::cluster_owner::OWNER_GONE),
+        "{:?}",
+        r[0]
+    );
+}
+
 // AC-6
 #[test]
 fn an_update_or_bad_utf8_fails_alone_and_is_not_sent() {

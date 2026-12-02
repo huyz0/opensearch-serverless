@@ -178,8 +178,7 @@ pub struct NodeConfig {
     pub tenant_default_tier: &'static str,
     /// `OSS_TENANT_TICK_MS`: how often tenant levels are stepped.
     pub tenant_tick_millis: u64,
-    /// `serverless.write.backpressure.*`: what limits the writes waiting on
-    /// the write log.
+    /// `serverless.write.backpressure.*`: what limits the writes waiting on the log.
     pub write_limit: oss_writer::admission::LimiterConfig,
     /// `OSS_SEARCH_*`: the gate that orders searches under pressure; 0 slots is off.
     pub search_slots: crate::search_slots::Config,
@@ -195,14 +194,14 @@ pub struct NodeConfig {
     pub roles: Vec<&'static str>,
     /// How often the one sweeping node removes expired tombstones; 0 is off.
     pub tombstone_sweep_millis: u64,
-    /// `serverless.janitor.orphan_slice_budget`: the shard containers one
-    /// orphan-sweep slice judges; 0, the default, is off.
+    /// `serverless.janitor.orphan_slice_budget`: containers a slice judges; 0 is off.
     pub orphan_slice_budget: usize,
     /// `serverless.janitor.orphan_slice_interval_millis`.
     pub orphan_slice_millis: u64,
-    /// `serverless.takeover.proactive.enabled`: whether this node takes the
-    /// shards a dead node's log names before a write asks.
+    /// `serverless.takeover.proactive.enabled`: take a dead node's named shards early.
     pub proactive_takeover: bool,
+    /// `serverless.lease.early_revoke` (`OSS_LEASE_EARLY_REVOKE`).
+    pub early_revoke: bool,
     /// `serverless.takeover.proactive.reapers`.
     pub proactive_reapers: usize,
     /// `serverless.takeover.proactive.rust_reapers_only`.
@@ -480,6 +479,7 @@ impl NodeConfig {
             tenant_tick_millis,
             store_usage_max_indices: usize::try_from(store_usage_max_indices).unwrap_or(1000),
             proactive_takeover,
+            early_revoke: flag("OSS_LEASE_EARLY_REVOKE", "true")?,
             proactive_reapers: usize::try_from(proactive_reapers).unwrap_or(2),
             proactive_rust_reapers_only,
             proactive_max_concurrent: usize::try_from(proactive_max_concurrent).unwrap_or(16),
