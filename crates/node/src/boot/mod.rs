@@ -108,6 +108,7 @@ pub struct Node {
 /// A [`BootError`] naming what could not be set up.
 pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     config.plugins.apply_registry_defaults();
+    #[cfg(feature = "coordinator")]
     crate::by_query::set_wait_max_secs(config.plugins.tasks_wait_max_secs);
     let (store, usage) = usage_of(store_of(&config.store)?, config);
     let ramp_ledger = usage.clone();
