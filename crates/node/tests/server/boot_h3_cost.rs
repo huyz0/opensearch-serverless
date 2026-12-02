@@ -132,6 +132,18 @@ fn spent(server: &S3Server, work: impl FnOnce()) -> Vec<u64> {
         .collect()
 }
 
+/// How many times each protocol's request is measured. The node's own timers (lease renewals,
+/// polls) make requests too, and on a loaded machine one can land inside a measured window: the
+/// fewest of each operation over the attempts is what the request itself makes.
+const ATTEMPTS: usize = 3;
+
+/// The fewest of each operation over `attempts`.
+fn fewest(attempts: &[Vec<u64>]) -> Vec<u64> {
+    (0..S3Op::ALL.len())
+        .map(|op| attempts.iter().map(|a| a[op]).min().unwrap_or(0))
+        .collect()
+}
+
 // AC-13
 #[test]
 fn an_http3_bulk_and_search_make_the_blob_requests_their_http1_twins_make() {
@@ -151,7 +163,11 @@ fn an_http3_bulk_and_search_make_the_blob_requests_their_http1_twins_make() {
     let addr = node.h3_addr().expect("an h3 listener");
     let root = made.cert.der().clone();
 
-    for name in ["costw", "costr", "costq"] {
+    // Each attempt writes to an index of its own, so every bulk is a first write of the same ids.
+    let names: Vec<String> = std::iter::once("costw".to_owned())
+        .chain((0..ATTEMPTS).flat_map(|i| [format!("costr{i}"), format!("costq{i}")]))
+        .collect();
+    for name in &names {
         assert_eq!(rest(&node, "PUT", &format!("/{name}"), None).0, 200);
         let seed = rest(
             &node,
@@ -161,26 +177,32 @@ fn an_http3_bulk_and_search_make_the_blob_requests_their_http1_twins_make() {
         );
         assert_eq!(seed.0, 201, "{}", seed.1);
     }
-    // The node's first search pays once for what it keeps afterwards; a third index takes it.
+    // The node's first search pays once for what it keeps afterwards; another index takes it.
     let warm = "{\"query\":{\"match\":{\"t\":\"seed\"}}}";
     assert_eq!(rest(&node, "POST", "/costw/_search", Some(warm)).0, 200);
 
     let bulk = "{\"index\":{\"_id\":\"1\"}}\n{\"n\":1,\"t\":\"alpha\"}\n{\"create\":{\"_id\":\"2\"}}\n{\"n\":2,\"t\":\"beta\"}\n{\"delete\":{\"_id\":\"0\"}}\n";
-    let over1_bulk = spent(&server, || {
-        let (status, answer) = rest(&node, "POST", "/costr/_bulk?refresh=true", Some(bulk));
-        assert_eq!(status, 200, "{answer}");
-    });
-    let over3_bulk = spent(&server, || {
-        let (status, answer) = h3(addr, &root, "POST", "/costq/_bulk?refresh=true", bulk);
-        assert_eq!(status, 200, "{answer}");
-    });
+    let (mut over1_bulk, mut over3_bulk) = (Vec::new(), Vec::new());
+    for i in 0..ATTEMPTS {
+        over1_bulk.push(spent(&server, || {
+            let target = format!("/costr{i}/_bulk?refresh=true");
+            let (status, answer) = rest(&node, "POST", &target, Some(bulk));
+            assert_eq!(status, 200, "{answer}");
+        }));
+        over3_bulk.push(spent(&server, || {
+            let target = format!("/costq{i}/_bulk?refresh=true");
+            let (status, answer) = h3(addr, &root, "POST", &target, bulk);
+            assert_eq!(status, 200, "{answer}");
+        }));
+    }
+    let (over1_bulk, over3_bulk) = (fewest(&over1_bulk), fewest(&over3_bulk));
     assert!(over1_bulk.iter().sum::<u64>() > 0, "the bulk wrote blobs");
     assert_eq!(over3_bulk, over1_bulk, "bulk, in S3Op::ALL order");
 
     let query = "{\"query\":{\"match\":{\"t\":\"alpha\"}},\"size\":10}";
-    // Each index pays its first search's one-time cost here, so the two measured searches are
-    // both steady-state and the order they run in does not matter.
-    for name in ["costr", "costq"] {
+    // Each index pays its first search's one-time cost here, so the measured searches are
+    // all steady-state and the order they run in does not matter.
+    for name in ["costr0", "costq0"] {
         for _ in 0..2 {
             assert_eq!(
                 rest(&node, "POST", &format!("/{name}/_search"), Some(query)).0,
@@ -188,14 +210,21 @@ fn an_http3_bulk_and_search_make_the_blob_requests_their_http1_twins_make() {
             );
         }
     }
-    let over1_search = spent(&server, || {
-        let (status, answer) = rest(&node, "POST", "/costr/_search", Some(query));
-        assert_eq!(status, 200, "{answer}");
-    });
-    let over3_search = spent(&server, || {
-        let (status, answer) = h3(addr, &root, "POST", "/costq/_search", query);
-        assert_eq!(status, 200, "{answer}");
-        assert!(answer["hits"].is_object(), "{answer}");
-    });
-    assert_eq!(over3_search, over1_search, "search, in S3Op::ALL order");
+    let (mut over1_search, mut over3_search) = (Vec::new(), Vec::new());
+    for _ in 0..ATTEMPTS {
+        over1_search.push(spent(&server, || {
+            let (status, answer) = rest(&node, "POST", "/costr0/_search", Some(query));
+            assert_eq!(status, 200, "{answer}");
+        }));
+        over3_search.push(spent(&server, || {
+            let (status, answer) = h3(addr, &root, "POST", "/costq0/_search", query);
+            assert_eq!(status, 200, "{answer}");
+            assert!(answer["hits"].is_object(), "{answer}");
+        }));
+    }
+    assert_eq!(
+        fewest(&over3_search),
+        fewest(&over1_search),
+        "search, in S3Op::ALL order"
+    );
 }
