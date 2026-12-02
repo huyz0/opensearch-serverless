@@ -148,7 +148,7 @@ pub struct NodeConfig {
     /// `serverless.reader.vector_warm.at_open`.
     pub vector_warm_at_open: bool,
     /// `OSS_LOG_WINDOW_MILLIS`: the write-log window, 100, 200 or 250.
-    pub log_window_millis: u64,
+    pub log_window: write_limit::log_window::LogWindow,
     /// `OSS_READER_RAMP_MAX_SECS` and `OSS_READER_RAMP_MIN_SECS`: a joining reader's slow start.
     pub reader_ramp: reader_ramp::Secs,
     /// Where hints about the fleet come from (`serverless.membership.*`).
@@ -465,7 +465,7 @@ impl NodeConfig {
             nested: flag("OSS_NESTED", "true")?,
             geo: geo::read(&flag, &bounded)?,
             vector_warm_at_open: flag("OSS_VECTOR_WARM_AT_OPEN", "false")?,
-            log_window_millis: write_limit::log_window::read(&get)?,
+            log_window: write_limit::log_window::read(&get)?,
             reader_ramp: reader_ramp::read(&get)?,
             membership: membership::read(&or, &flag, &bounded)?,
             painless_native_compile: flag("OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE", "false")?,
