@@ -159,3 +159,18 @@ fn a_body_that_is_not_json_is_an_error() {
     assert!(f.feed(b"{\"a\":", &mut out).is_ok());
     assert!(f.finish(&mut out).is_err());
 }
+
+// docs/specs/filter-path AC-10
+#[test]
+fn a_glob_of_many_stars_over_a_long_name_matches_in_linear_steps() {
+    let name = "a".repeat(64 << 10);
+    let pattern = format!("{}b", "*a".repeat(20));
+    let started = std::time::Instant::now();
+    assert!(!glob(&pattern, &name));
+    assert!(glob(&format!("{}*", "*a".repeat(20)), &name));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}

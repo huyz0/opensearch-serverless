@@ -20,6 +20,7 @@ No switch: the old behaviour was a refusal, and a multi get makes the requests t
 - AC-2: an `ids` multi get under `/{index}/_mget` answers each id, the URL's `_source_excludes` applied to each.
 - AC-3: no documents, a document with no index, a document with no id, a bad `_source` and more than 10,000 documents are refused with 400.
 - AC-4: with security on, `/_mget` and `/{index}/_mget` need `all_access`.
+- AC-5: with `refresh=true`, each shard the items name is refreshed once, however many of its documents are asked for.
 
 ## Tests
 

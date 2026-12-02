@@ -11,3 +11,4 @@ Run on 2026-12-02 in a Linux sandbox: `cargo test -p oss-rest` and `cargo test -
 - AC-7: `filter_path_keeps_the_named_keys_on_any_route_and_leaves_errors_whole`.
 - AC-8: `an_exclusion_drops_what_it_names_and_wins_over_an_include`, and the exclusion in `filter_path_keeps_the_named_keys_on_any_route_and_leaves_errors_whole`.
 - AC-9: `source_false_leaves_the_source_out_and_lists_filter_it` (`cargo test -p oss-node --features reader,writer,coordinator --test server get_route`) and `source_includes_and_excludes_filter_a_stored_document`.
+- AC-10: `a_glob_of_many_stars_over_a_long_name_matches_in_linear_steps` in crates/rest/src/filter_path/tests.rs (hung past 120 s before the matcher was made iterative)

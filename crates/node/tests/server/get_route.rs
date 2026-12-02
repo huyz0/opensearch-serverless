@@ -57,6 +57,9 @@ fn info(name: &str, shards: u32, routing_required: bool) -> IndexInfo {
 /// `remote` has a shard another node owns.
 struct Cluster;
 
+/// The refreshes asked of `node-4`, which owns only `counted`.
+static COUNTED_REFRESHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Routes for Cluster {
     fn index(&self, name: &str) -> Option<IndexInfo> {
         match name {
@@ -65,6 +68,7 @@ impl Routes for Cluster {
             "routed" => Some(info("routed", 1, true)),
             "remote" => Some(info("remote", 2, false)),
             "dead" => Some(info("dead", 1, false)),
+            "counted" => Some(info("counted", 1, false)),
             _ => None,
         }
     }
@@ -72,6 +76,8 @@ impl Routes for Cluster {
     fn owner(&self, index: &IndexInfo, shard: u32) -> Owner {
         if index.name == "remote" && shard == 1 {
             Owner::Node("node-2".into())
+        } else if index.name == "counted" {
+            Owner::Node("node-4".into())
         } else if index.name == "dead" {
             Owner::Node("node-3".into())
         } else {
@@ -80,6 +86,10 @@ impl Routes for Cluster {
     }
 
     fn refresh_remote(&self, node: &str, _: &IndexInfo, _: u32) -> Result<(), String> {
+        if node == "node-4" {
+            COUNTED_REFRESHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Ok(());
+        }
         (node == "node-2")
             .then_some(())
             .ok_or_else(|| "no answer".to_owned())
@@ -100,7 +110,7 @@ impl Routes for Cluster {
                 source: br#"{"far":true}"#.to_vec(),
                 routing: None,
             })),
-            ("node-2", _) => Ok(None),
+            ("node-2" | "node-4", _) => Ok(None),
             _ => Err("no answer".to_owned()),
         }
     }
@@ -436,5 +446,23 @@ fn a_multi_get_answers_each_document_as_a_get_and_a_failure_in_its_place() {
         unnamed.text().contains("index is missing for doc 0"),
         "{}",
         unnamed.text()
+    );
+}
+
+// docs/specs/multi-get AC-5
+#[test]
+fn a_multi_get_with_refresh_refreshes_each_shard_once() {
+    let r = rig();
+    let reply = call(
+        &r,
+        "GET",
+        "/counted/_mget?refresh=true",
+        Some(r#"{"ids":["1","2","3","4"]}"#),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(json_of(&reply)["docs"][3]["found"], false);
+    assert_eq!(
+        COUNTED_REFRESHES.load(std::sync::atomic::Ordering::SeqCst),
+        1
     );
 }

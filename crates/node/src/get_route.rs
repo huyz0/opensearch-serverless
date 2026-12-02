@@ -2,6 +2,7 @@
 //! this node writes: the realtime read of one document, answered as
 //! `RestGetAction` and `RestGetSourceAction` do.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -230,12 +231,31 @@ impl GetService {
         realtime: bool,
         refresh: bool,
     ) -> Result<(IndexInfo, Option<Fetched>), RestError> {
+        // ALLOC: none; an empty set.
+        let mut once = HashSet::new();
+        self.fetch_refreshing(name, id, routing, realtime, refresh.then_some(&mut once))
+    }
+
+    /// [`Self::fetch`], refreshing the shard first only when `refreshed` is
+    /// given and does not hold it yet, so a request of many gets refreshes
+    /// each shard once.
+    pub(crate) fn fetch_refreshing(
+        &self,
+        name: &str,
+        id: &str,
+        routing: Option<&str>,
+        realtime: bool,
+        refreshed: Option<&mut HashSet<(String, u32)>>,
+    ) -> Result<(IndexInfo, Option<Fetched>), RestError> {
         let index = self
             .role
             .index_info(name)
             .ok_or_else(|| index_not_found(name))?;
         let shard = shard_of(&index, id, routing)?;
-        if refresh {
+        // ALLOC: one entry a shard refreshed, bounded by the gets of the request.
+        if let Some(seen) = refreshed
+            && seen.insert((index.name.clone(), shard))
+        {
             self.role
                 .refresh_owned(&index, shard)
                 .map_err(|e| RestError::simple(500, e))?;

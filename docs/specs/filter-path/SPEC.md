@@ -26,6 +26,7 @@ No switch: the old behaviour was a refusal. The filter costs nothing unless a re
 - AC-8: an exclude drops what it names, wins over an include, and leaves a kept object it emptied as `{}`.
 - AC-9: a get with `_source=<list>`, `_source_includes` or `_source_excludes` answers its `_source` filtered by them, on the document and source APIs; `_source=false` leaves it out.
 - AC-7: over a real server, `filter_path` is taken on any route and filters its JSON answer; an error answer and a text answer are left whole; an exclusion drops its keys.
+- AC-10: a glob is matched in at most pattern x name steps, so a path of many `*` against a long key (20 stars, a 64 KiB name) answers at once rather than in time exponential in the stars.
 
 ## Tests
 

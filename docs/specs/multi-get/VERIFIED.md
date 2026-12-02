@@ -6,3 +6,4 @@ Run on 2026-12-02 in a Linux sandbox, emulator numbers provisional: `cargo test 
 - AC-2: `a_multi_get_answers_each_document_as_a_get_and_a_failure_in_its_place`, `docs_and_ids_are_read_as_stock_reads_them`.
 - AC-3: `a_body_that_names_nothing_or_misses_a_name_is_refused`, and the refusals in `a_multi_get_answers_each_document_as_a_get_and_a_failure_in_its_place`.
 - AC-4: `the_discovery_routes_are_cluster_monitor_actions_and_a_multi_get_needs_all_access`.
+- AC-5: `a_multi_get_with_refresh_refreshes_each_shard_once` in crates/node/tests/server/get_route.rs (4 refreshes before, 1 after)

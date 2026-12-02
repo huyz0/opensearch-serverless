@@ -8,6 +8,7 @@
 //! owner, as a get of it alone would be, so the request costs what its
 //! gets cost and nothing more.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -169,6 +170,8 @@ fn handle(
     SourceAsk::new(fetch, &includes, &excludes)?;
     let body = read_body(req, MAX_BODY, "a multi get body is at most 1 MiB")?;
     let items = items(&body, default.as_deref())?;
+    // ALLOC: one entry a shard refreshed, bounded by the items.
+    let mut refreshed = HashSet::new();
     let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
     out.write_all(b"{\"docs\":[")?;
     for (i, item) in items.iter().enumerate() {
@@ -182,7 +185,13 @@ fn handle(
         };
         let got = source.and_then(|s| {
             service
-                .fetch(&item.index, &item.id, routing, realtime, refresh)
+                .fetch_refreshing(
+                    &item.index,
+                    &item.id,
+                    routing,
+                    realtime,
+                    refresh.then_some(&mut refreshed),
+                )
                 .map(|(index, found)| (index, found, s))
         });
         match got {

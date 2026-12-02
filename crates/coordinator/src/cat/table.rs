@@ -285,14 +285,37 @@ fn compare(a: &str, b: &str) -> Ordering {
 
 /// Whether `name` matches `glob`, `*` matching any run, as `Regex.simpleMatch`.
 fn glob(glob: &str, name: &str) -> bool {
-    match glob.split_once('*') {
-        None => glob == name,
-        Some((head, rest)) => name.strip_prefix(head).is_some_and(|tail| {
-            (0..=tail.len())
-                .filter(|&i| tail.is_char_boundary(i))
-                .any(|i| self::glob(rest, &tail[i..]))
-        }),
+    // Iterative two-pointer match over bytes (`*` is ASCII, so a literal
+    // byte run matches exactly what a character run would): at most
+    // pattern x name steps, no recursion.
+    let (pattern, text) = (glob.as_bytes(), name.as_bytes());
+    let (mut p, mut t) = (0usize, 0usize);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                star = Some((p, t));
+                p = p.saturating_add(1);
+            }
+            Some(c) if text.get(t) == Some(c) => {
+                p = p.saturating_add(1);
+                t = t.saturating_add(1);
+            }
+            _ => match star {
+                Some((sp, st)) => {
+                    p = sp.saturating_add(1);
+                    t = st.saturating_add(1);
+                    star = Some((sp, t));
+                }
+                None => return false,
+            },
+        }
     }
+    pattern
+        .get(p..)
+        .unwrap_or_default()
+        .iter()
+        .all(|&c| c == b'*')
 }
 
 /// A cell's width in UTF-16 units, as Java's `String.length` counts it.
