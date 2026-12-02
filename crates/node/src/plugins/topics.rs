@@ -73,7 +73,7 @@ impl PluginTopics {
     }
 
     /// The node's own: change hints through the process-wide hook, the gap
-    /// from [`GAP_VARIABLE`].
+    /// from `OSS_PLUGIN_HINT_GAP_MS`.
     pub fn for_node(topics: Topics, bus: Bus) -> Self {
         let setting = std::env::var(GAP_VARIABLE).ok();
         Self::new(
