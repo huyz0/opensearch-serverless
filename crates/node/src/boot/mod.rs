@@ -20,6 +20,7 @@ mod limits;
 mod loops;
 mod node_impl;
 mod pack_collect;
+mod placement;
 mod provider;
 mod renew;
 mod retire;
@@ -40,8 +41,7 @@ use oss_cluster::{
 };
 use oss_mem::MemoryBudget;
 use oss_meta::{ChangeStripes, DeleteMode, DescriptorStore};
-use oss_transport::actions::read::GET_ACTION;
-use oss_transport::actions::write::BULK_ACTION;
+use oss_transport::actions::{read::GET_ACTION, write::BULK_ACTION};
 use oss_transport::auth::{AuthConfig, Authenticator};
 use oss_transport::client::{Client, ClientConfig};
 use oss_transport::server::{Server as TransportServer, ServerConfig as TransportConfig};
@@ -52,15 +52,13 @@ use crate::bulk_handler::BulkHandler;
 use crate::cluster_owner::ClusterRoutes;
 use crate::descriptor_routes::DescriptorRoutes;
 use crate::forward::BulkForwarder;
-use crate::handlers::Registry;
-use crate::health_route::StoreHealth;
-use crate::index_cache::IndexCache;
 use crate::read_forward::{GetForwarder, GetHandler};
 use crate::usage_route;
 use crate::writer::{
     DeadLogParts, DeadLogPass, DeadMailbox, DeadSnapshot, DescriptorIncarnation, HeadAdmission,
     HeadOpener, OrphanTimer, ShardNames, ShardOpener, Takeover,
 };
+use crate::{handlers::Registry, health_route::StoreHealth, index_cache::IndexCache};
 
 pub use config::commits::Logged;
 pub use config::{MIN_MEMORY_BYTES, NodeConfig, StoreChoice};
@@ -172,6 +170,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     registry.add(BULK_ACTION, late).map_err(cluster)?;
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
+    let late_prepare = placement::register(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
     let read_clock = join::register(&mut registry, &membership)?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
@@ -381,6 +380,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let get = GetHandler::new(Arc::clone(&assembled.role), &config.node_id);
     late_get_slot.set(Arc::new(get)).ok();
     tasks::wire(&assembled, &late_tasks_slot, &client, &auth, &membership);
+    placement::wire(&assembled, &late_prepare);
     async_search::wire(&assembled, &late_search, &client, &auth, &membership);
     let push = crate::push::PushHandler::new(Arc::clone(&assembled.search));
     late_push_slot.set(Arc::new(push)).ok();

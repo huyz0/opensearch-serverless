@@ -213,6 +213,8 @@ pub mod plugin_proxy;
 pub mod plugins;
 pub mod plugins_grpc_setting;
 pub mod plugins_native_setting;
+#[cfg(feature = "writer")]
+pub mod prepare_handler;
 #[cfg(feature = "reader")]
 pub mod push;
 #[cfg(feature = "writer")]

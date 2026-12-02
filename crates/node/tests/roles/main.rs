@@ -7,6 +7,7 @@ mod bucket_wiring;
 mod bulk_handler;
 mod cluster_live;
 mod cluster_owner;
+mod cluster_prepare;
 mod descriptor_routes;
 mod exit_gate;
 mod forward;

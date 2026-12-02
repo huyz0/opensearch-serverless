@@ -11,15 +11,18 @@ use std::sync::Arc;
 use oss_cluster::placement::{ROLE_INGEST, ShardKey, has_role, owner};
 use oss_format::NodeLease;
 use oss_rest::{Exception, Meta};
+use oss_transport::actions::placement::{PrepareRequest, PrepareResponse};
 use oss_transport::actions::read::GetRequest;
+use oss_transport::actions::tail::ShardRef;
 use oss_transport::actions::write::{BulkOperation, BulkOutcome, BulkRequest, BulkResponse};
+use oss_transport::client::CallError;
 use oss_writer::bulk::{IndexInfo, ItemResult, Kind, Owner, Planned};
 use oss_writer::index::{Fetched, Outcome, Written};
 
 use crate::forward::{BulkForwarder, ForwardError};
 use crate::push_link::Leases;
 use crate::read_forward::GetSend;
-use crate::writer::Routes;
+use crate::writer::{PrepareOutcome, Routes};
 
 /// Which indexes exist.
 pub trait IndexSource: Send + Sync {
@@ -35,11 +38,33 @@ pub trait BulkSend: Send + Sync {
     ///
     /// [`ForwardError`]: nothing sent, the owner gone, or the call failed.
     fn bulk(&self, node_id: &str, request: &BulkRequest<'_>) -> Result<BulkResponse, ForwardError>;
+
+    /// Asks node `node_id` to prepare a shard about to be handed to it. A
+    /// sender with no transport asks no one.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    fn prepare(
+        &self,
+        _node_id: &str,
+        _request: &PrepareRequest,
+    ) -> Result<PrepareResponse, ForwardError> {
+        Err(ForwardError::NoPeer)
+    }
 }
 
 impl<L: Leases> BulkSend for BulkForwarder<L> {
     fn bulk(&self, node_id: &str, request: &BulkRequest<'_>) -> Result<BulkResponse, ForwardError> {
         BulkForwarder::bulk(self, node_id, request)
+    }
+
+    fn prepare(
+        &self,
+        node_id: &str,
+        request: &PrepareRequest,
+    ) -> Result<PrepareResponse, ForwardError> {
+        BulkForwarder::prepare(self, node_id, request)
     }
 }
 
@@ -198,6 +223,47 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
             Ok(response) if response.refreshed => Ok(()),
             Ok(_) => Err("the owner did not refresh the shard".to_owned()),
             Err(e) => Err(format!("the owner could not be asked to refresh: {e:?}")),
+        }
+    }
+
+    fn prepare_remote(
+        &self,
+        node: &str,
+        index: &IndexInfo,
+        shard: u32,
+        term: i64,
+        generation: i64,
+    ) -> PrepareOutcome {
+        let Ok(number) = i32::try_from(shard) else {
+            return PrepareOutcome::Failed("a shard number past the wire's range".to_owned());
+        };
+        let request = PrepareRequest {
+            parent: oss_transport::stream::TaskId::default(),
+            shard: ShardRef {
+                // ALLOC: one request's strings.
+                index_name: index.name.clone(),
+                index_uuid: index.uuid.clone(),
+                shard: number,
+            },
+            // ALLOC: as above.
+            from: self.self_id.clone(),
+            term,
+            generation,
+        };
+        match self.send.prepare(node, &request) {
+            Ok(PrepareResponse {
+                ephemeral_id: Some(id),
+                refused: None,
+            }) => PrepareOutcome::Ready(id),
+            Ok(PrepareResponse { refused, .. }) => PrepareOutcome::Refused(
+                // ALLOC: error path; one message.
+                refused.unwrap_or_else(|| "the node did not prepare the shard".to_owned()),
+            ),
+            Err(ForwardError::Failed(CallError::Remote(e))) if e.is_action_not_found() => {
+                PrepareOutcome::Unsupported
+            }
+            // ALLOC: error path; one message.
+            Err(e) => PrepareOutcome::Failed(format!("{e:?}")),
         }
     }
 

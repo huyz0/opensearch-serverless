@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oss_cluster::{EarlyRevoke, LeaseClock, Verdict};
+use oss_transport::actions::placement::{PREPARE_ACTION, PrepareRequest, PrepareResponse};
 use oss_transport::actions::write::{BULK_ACTION, BulkRequest, BulkResponse};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::{CallError, Client};
@@ -56,6 +57,9 @@ impl std::fmt::Display for ForwardError {
 }
 
 impl std::error::Error for ForwardError {}
+
+/// The size a prepare request is encoded into at first: names and numbers.
+const PREPARE_HINT_BYTES: usize = 256;
 
 /// Sends bulks to shard owners over the transport client, signed.
 pub struct BulkForwarder<L> {
@@ -133,5 +137,30 @@ impl<L: Leases> BulkForwarder<L> {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// Asks node `node_id` to prepare a shard about to be handed to it, and
+    /// reads its answer.
+    ///
+    /// # Errors
+    ///
+    /// [`ForwardError`]: nothing sent, the node gone, or the call failed.
+    pub fn prepare(
+        &self,
+        node_id: &str,
+        request: &PrepareRequest,
+    ) -> Result<PrepareResponse, ForwardError> {
+        let (lease, address) = owner_of(&self.leases, node_id)?;
+        let answer = signed_call(
+            &self.client,
+            &self.auth,
+            PREPARE_ACTION,
+            (&lease, address),
+            self.timeout,
+            PREPARE_HINT_BYTES,
+            |out| request.write(out),
+        )?;
+        PrepareResponse::read(&mut Input::new(answer.message()))
+            .map_err(|_| ForwardError::BadAnswer)
     }
 }
