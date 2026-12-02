@@ -135,12 +135,65 @@ fn run(shard: &OpenShard<Emulator>, body: &str) -> usize {
     hits.hits.len()
 }
 
+const AGGS: &[(&str, &str)] = &[
+    (
+        "agg terms tag",
+        r#"{"size":0,"aggs":{"a":{"terms":{"field":"tag"}}}}"#,
+    ),
+    (
+        "agg terms k0 filtered",
+        r#"{"size":0,"query":{"match":{"x0":"w3"}},"aggs":{"a":{"terms":{"field":"k0"}}}}"#,
+    ),
+    (
+        "agg terms n",
+        r#"{"size":0,"aggs":{"a":{"terms":{"field":"n"}}}}"#,
+    ),
+    (
+        "agg histogram n",
+        r#"{"size":0,"aggs":{"a":{"histogram":{"field":"n","interval":1000}}}}"#,
+    ),
+    (
+        "agg date_histogram n",
+        r#"{"size":0,"aggs":{"a":{"date_histogram":{"field":"n","fixed_interval":"1s"}}}}"#,
+    ),
+    (
+        "agg stats n",
+        r#"{"size":0,"aggs":{"a":{"stats":{"field":"n"}}}}"#,
+    ),
+    (
+        "agg sum n filtered",
+        r#"{"size":0,"query":{"match":{"x0":"w3"}},"aggs":{"a":{"sum":{"field":"n"}}}}"#,
+    ),
+    (
+        "agg cardinality tag",
+        r#"{"size":0,"aggs":{"a":{"cardinality":{"field":"tag"}}}}"#,
+    ),
+    (
+        "agg terms tag > avg n",
+        r#"{"size":0,"aggs":{"a":{"terms":{"field":"tag"},"aggs":{"b":{"avg":{"field":"n"}}}}}}"#,
+    ),
+    (
+        "agg histogram > max n",
+        r#"{"size":0,"aggs":{"a":{"histogram":{"field":"n","interval":10000},"aggs":{"b":{"max":{"field":"n"}}}}}}"#,
+    ),
+];
+
+#[test]
+#[ignore = "a timing run; prints its numbers"]
+fn agg_timings() {
+    time_bodies(AGGS);
+}
+
 #[test]
 #[ignore = "a timing run; prints its numbers"]
 fn timings() {
+    time_bodies(BODIES);
+}
+
+fn time_bodies(bodies: &[(&str, &str)]) {
     let shard = shard();
     let only = std::env::var("ONLY").ok();
-    for (name, body) in BODIES {
+    for (name, body) in bodies {
         if only.as_deref().is_some_and(|o| !name.contains(o)) {
             continue;
         }

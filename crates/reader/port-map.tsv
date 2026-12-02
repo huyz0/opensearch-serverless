@@ -83,7 +83,8 @@ src/response_hits_tests.rs	new		tests of response.rs's hits over a real index
 src/search_tests.rs	new		tests of search.rs
 src/search_sort_tests.rs	new		tests of search_sort.rs
 src/search_sort.rs	port	server/src/main/java/org/opensearch/search/sort/SortBuilder.java@3.10.0	buildSort and FieldSortBuilder.build: the body's sort keys as the engine's sort fields
-src/search_top.rs	port	server/src/main/java/org/opensearch/search/query/TopDocsCollectorContext.java@3.10.0	the score and field top-docs collectors with the exact-count threshold, shared by a search's hits and each top_hits
+src/search_top.rs	port	server/src/main/java/org/opensearch/search/query/TopDocsCollectorContext.java@3.10.0	the score and field top-docs collectors with the exact-count threshold, shared by a search's hits and each top_hits; size 0 counts through EmptyTopDocsCollectorContext's early-terminating TotalHitCountCollector (CountUpTo)
+src/search_top_count_tests.rs	new		tests of search_top.rs's CountUpTo
 src/search.rs	port	server/src/main/java/org/opensearch/search/query/QueryPhase.java@3.10.0	the query phase over lucene-rust with TopDocsCollectorContext's counting and DefaultSearchContext's result window; the reported total is SearchPhaseController.TopDocsStats.getTotalHits
 src/open_cost.rs	new		what an open shard keeps in the heap, estimated before opening (ADR 0014); the Java's ShardReaders keeps readers unbounded
 src/aggs/mod.rs	new		module root: aggregations on one shard
