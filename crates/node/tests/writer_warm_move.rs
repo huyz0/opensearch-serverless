@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 
 use hand_back::support::*;
 use hand_back::*;
-use oss_blob::{BlobStore, S3Op};
+use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_cluster::heads::shard_head_key;
 use oss_format::ShardHead;
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
@@ -39,6 +39,14 @@ struct Warm {
     forwarded: Arc<AtomicUsize>,
     placed: Arc<AtomicBool>,
     answer: Answer,
+    /// node-1's role, and a write it takes before node-2 is asked: one
+    /// landing between the holder's first publish and its quiesce.
+    one: Arc<OnceLock<Arc<WriterRole>>>,
+    write_first: Arc<AtomicBool>,
+    /// Set: the answer of the next PUT after node-2 prepares (the head's
+    /// transfer, when nothing is owed) is lost after it lands.
+    lose_transfer: Arc<AtomicBool>,
+    store: Arc<Emulator>,
 }
 
 impl Routes for Warm {
@@ -78,7 +86,14 @@ impl Routes for Warm {
         generation: i64,
     ) -> PrepareOutcome {
         assert_eq!(node, "node-2");
-        match self.answer {
+        if self.write_first.swap(false, Ordering::Relaxed) {
+            let one = self.one.get().expect("node-1 is up");
+            assert!(matches!(
+                write_in(one, index.0, "between"),
+                ItemResult::Written { .. }
+            ));
+        }
+        let answer = match self.answer {
             Answer::Role => match self
                 .two
                 .get()
@@ -90,7 +105,11 @@ impl Routes for Warm {
             },
             Answer::Refuse => PrepareOutcome::Refused("no room".into()),
             Answer::Fail => PrepareOutcome::Failed("timed out".into()),
+        };
+        if self.lose_transfer.swap(false, Ordering::Relaxed) {
+            self.store.lose_response_next(S3Op::Put, 1);
         }
+        answer
     }
 }
 
@@ -101,6 +120,8 @@ struct Pair {
     forwarded: Arc<AtomicUsize>,
     pool: MemoryBudget,
     name: String,
+    write_first: Arc<AtomicBool>,
+    lose_transfer: Arc<AtomicBool>,
 }
 
 impl Pair {
@@ -140,12 +161,17 @@ fn pair(answer: Answer) -> Pair {
     let two_slot = Arc::new(OnceLock::new());
     let forwarded = Arc::new(AtomicUsize::new(0));
     let placed = Arc::new(AtomicBool::new(false));
+    let one_slot = Arc::new(OnceLock::new());
+    let write_first = Arc::new(AtomicBool::new(false));
     let store: Arc<dyn BlobStore> = c.store.clone();
     let (slot, count, flag) = (
         Arc::clone(&two_slot),
         Arc::clone(&forwarded),
         Arc::clone(&placed),
     );
+    let (one_at, first) = (Arc::clone(&one_slot), Arc::clone(&write_first));
+    let lose_transfer = Arc::new(AtomicBool::new(false));
+    let (lose, emulator) = (Arc::clone(&lose_transfer), Arc::clone(&c.store));
     let one = node_routed(
         &c,
         "node-1",
@@ -159,10 +185,15 @@ fn pair(answer: Answer) -> Pair {
                 forwarded: count,
                 placed: flag,
                 answer,
+                one: one_at,
+                write_first: first,
+                lose_transfer: lose,
+                store: emulator,
             })
         },
     );
     one.role.set_hand_back(true);
+    one_slot.set(Arc::clone(&one.role)).ok();
     assert!(matches!(
         write_in(&one.role, &name, "0"),
         ItemResult::Written { .. }
@@ -190,6 +221,8 @@ fn pair(answer: Answer) -> Pair {
         forwarded,
         pool,
         name,
+        write_first,
+        lose_transfer,
     }
 }
 
@@ -240,7 +273,7 @@ fn a_refused_or_failed_prepare_leaves_the_shard_where_it_is_this_pass() {
 }
 
 #[test]
-fn writes_and_refreshes_racing_a_warm_move_land_once_and_none_is_lost() {
+fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lost() {
     for depth in [1usize, 8] {
         let p = pair(Answer::Role);
         p.one.role.set_pipeline_depth(depth);
@@ -255,8 +288,8 @@ fn writes_and_refreshes_racing_a_warm_move_land_once_and_none_is_lost() {
                 })
             })
             .collect();
-        // Refreshes race the move: none may write a commit after the head
-        // moves, or node-2's adoption is lost.
+        // Refreshes and the publish timer's passes race the move: none may
+        // write a commit after the head moves, or node-2's adoption is lost.
         let refresher = {
             let (role, info, uuid, stop) = (
                 Arc::clone(&p.one.role),
@@ -267,6 +300,8 @@ fn writes_and_refreshes_racing_a_warm_move_land_once_and_none_is_lost() {
             std::thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) && role.held(&uuid, 0) {
                     let _ = role.refresh(&info, 0);
+                    // The publish timer's pass, as the node's timer runs it.
+                    let _ = role.publish_due();
                 }
             })
         };
@@ -353,4 +388,65 @@ fn a_warm_move_costs_what_the_table_says() {
         p.c.store.meter().count(S3Op::List) - lists,
         "LISTs on either side",
     );
+}
+
+#[test]
+fn a_warm_move_of_a_shard_written_during_its_prepare_costs_what_the_table_says() {
+    use oss_testkit::budget;
+    let p = pair(Answer::Role);
+    p.write_first.store(true, Ordering::Relaxed);
+    let before = requests(&p.c);
+    assert_eq!(p.pass(), 1);
+    budget::check(
+        "placement.hand_back.warm.delta.move.requests",
+        requests(&p.c) - before,
+        "two publishes, the standby, a write and the head transfer",
+    );
+    let before = requests(&p.c);
+    assert!(matches!(
+        write_in(&p.one.role, &p.name, "2"),
+        ItemResult::Written { .. }
+    ));
+    budget::check(
+        "placement.hand_back.warm.delta.taker.requests",
+        requests(&p.c) - before,
+        "the open fetching the delta, and the first write",
+    );
+    assert_eq!(p.two.role.transfer_opens(), (1, 0), "warm");
+    p.two.role.refresh(&p.info(), 0).expect("publishes");
+    assert!(
+        p.two
+            .role
+            .get(&p.info(), 0, "between", true)
+            .expect("reads")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_transfer_whose_answer_is_lost_sleeps_the_shard_and_its_next_write_reaches_the_new_owner() {
+    let p = pair(Answer::Role);
+    // The unquiesced publish leaves nothing owed, so the next PUT after the
+    // prepare is the head's swap.
+    assert!(matches!(
+        write_in(&p.one.role, &p.name, "1"),
+        ItemResult::Written { .. }
+    ));
+    p.one.role.refresh(&p.info(), 0).expect("publishes");
+    let term = p.term();
+    p.lose_transfer.store(true, Ordering::Relaxed);
+    assert_eq!(p.pass(), 0, "an answer lost is no move counted");
+    assert!(!p.one.role.held(&p.uuid(), 0), "let go, asleep");
+    assert_eq!(
+        head_owner(&p.c, &p.name).as_deref(),
+        Some("node-2"),
+        "it landed"
+    );
+    assert_eq!(p.term(), term + 1);
+    // node-1's next write wakes the shard, finds node-2 holding it, and
+    // goes there; node-2 opens it as handed over, with no swap.
+    let next = write_in(&p.one.role, &p.name, "2");
+    assert!(matches!(next, ItemResult::Written { .. }), "{next:?}");
+    assert_eq!(p.term(), term + 1, "nobody took it back");
+    assert_eq!(p.two.role.transfer_opens(), (1, 0));
 }
