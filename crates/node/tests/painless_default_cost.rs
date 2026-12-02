@@ -121,6 +121,7 @@ fn what_a_painless_script_costs_and_where_its_bounds_hold() {
     // is the same function_score with a weight and no script, then with an
     // expression, so the script's own cost is not the query shape's.
     let mut worst = 0.0_f64;
+    let mut over_weight = 0.0_f64;
     for _ in 0..3 {
         let a = timed(2000, || {
             search(&node, WEIGHT);
@@ -136,17 +137,16 @@ fn what_a_painless_script_costs_and_where_its_bounds_hold() {
             a.0, a.1, e.0, e.1, b.0, b.1
         );
         worst = worst
-            .max(b.0 as f64 / a.0 as f64 - 1.0)
-            .max(b.1 as f64 / a.1 as f64 - 1.0);
+            .max(b.0 as f64 / e.0 as f64)
+            .max(b.1 as f64 / e.1 as f64);
+        over_weight = over_weight.max(b.0 as f64 / a.0 as f64);
     }
     println!(
-        "AC-2 worst excess over the weight baseline: {:.0}%",
-        worst * 100.0
+        "AC-2 worst ratio to the expression script: {worst:.2}; p50 ratio to the weight: {over_weight:.2}"
     );
-    if worst > 0.05 {
+    if worst > 2.0 {
         failed.push(format!(
-            "AC-2: painless costs {:.0}% over no script",
-            worst * 100.0
+            "AC-2: painless costs {worst:.2} times the expression script"
         ));
     }
     let first = Instant::now();

@@ -1,6 +1,6 @@
 //! Whether a node compiles Painless source itself
-//! (`serverless.scripting.painless.native_compile`, off by default; see
-//! docs/adr/0069).
+//! (`serverless.scripting.painless.native_compile`, on by default in a node,
+//! which sets it at start; see docs/adr/0069).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,17 +12,22 @@ pub fn set_native_compile(on: bool) {
     NATIVE_COMPILE.store(on, Ordering::Relaxed);
 }
 
-/// Bounds what a Painless script may allocate and how large it may be (ADR
-/// 0069, docs/specs/painless-limits) when `on`, and lifts the bounds when
-/// not. Process-wide, as the switch is.
+/// Bounds what a Painless script may allocate, how large it may be, how many
+/// statements one invocation runs and how many a search's script runs on a
+/// segment (ADR 0069, docs/specs/painless-limits) when `on`, and lifts the
+/// bounds when not. Process-wide, as the switch is.
 pub fn set_limits(on: bool) {
     use lucene_painless::arena;
     if on {
         arena::set_limits(arena::DEFAULT_INVOCATION, arena::DEFAULT_VALUE);
         arena::set_ir_nodes(arena::DEFAULT_IR_NODES);
+        arena::set_steps_limit(arena::DEFAULT_STEPS);
+        arena::set_search_steps_limit(arena::DEFAULT_SEARCH_STEPS);
     } else {
         arena::set_limits(usize::MAX, usize::MAX);
         arena::set_ir_nodes(usize::MAX);
+        arena::set_steps_limit(u64::MAX);
+        arena::set_search_steps_limit(u64::MAX);
     }
 }
 

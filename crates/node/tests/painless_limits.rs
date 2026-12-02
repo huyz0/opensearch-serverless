@@ -68,6 +68,14 @@ fn a_script_past_its_limits_is_refused_and_the_node_goes_on() {
     let (status, body) = script(&node, &big);
     assert_eq!(status, 400, "{body}");
     assert!(body.contains("over the limit of 20000"), "{body}");
+    // AC-6: recursion with no loop, 2^30 calls, is stopped at the statement
+    // limit instead of run out (the per-loop counter never sees it).
+    let endless = "int f(int n) { return n == 0 ? 1 : f(n - 1) + f(n - 1); } return f(30);";
+    let started = std::time::Instant::now();
+    let (status, body) = script(&node, endless);
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("executed more than the limit"), "{body}");
+    println!("stopped after {:?}", started.elapsed());
     // AC-4
     // The allocator's high-water mark settles in the first few failures.
     for _ in 0..20 {

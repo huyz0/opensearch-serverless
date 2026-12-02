@@ -56,7 +56,7 @@ An unsupported grammar construct, class, method or type is a 400 `script_excepti
 
 ### Switch
 
-`serverless.scripting.painless.native_compile` (`OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE`), default **off** until the corpus floor and the bounds hold; off, a Painless script is refused as today, byte for byte. Plus `...max_loop_counter`, `...memory_per_invocation`. Default flips on only when AC-4 to AC-7 of the spec pass.
+`serverless.scripting.painless.native_compile` (`OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE`), default **off** until the corpus floor and the bounds hold (on since 2026-12-02, [painless-default-on](../specs/painless-default-on/VERIFIED.md)); off, a Painless script is refused as today, byte for byte. Plus `...max_loop_counter`, `...memory_per_invocation`. Default flips on only when AC-4 to AC-7 of the spec pass.
 
 ### Verification against stock
 

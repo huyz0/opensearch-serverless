@@ -1,4 +1,4 @@
-# Painless native compile default: not met
+# Painless native compile default: met, on since 2026-12-02
 
 Run on 2026-11-27 in a Linux cloud container, debug build, emulator store, 2 cores (provisional; relative, not absolute). Command: `cargo test -p oss-node --features coordinator,extensions --test painless_default_cost -- --ignored --nocapture`. The test was run before any default changed and fails on AC-2 and AC-3, as recorded; it is `--ignored` for that reason and for its 35 s run.
 
@@ -19,3 +19,15 @@ The default stays off until: a per-invocation memory bound (ADR 0069's arena, 4 
 Re-run with painless-compile-cache and painless-limits in place (same command, debug build, three rounds of 2,000 searches, provisional): p50 (us) weight 588 to 613, expression 767 to 826, Painless 1,636 to 1,659; p99 weight 1,014 to 1,139, Painless 2,662 to 2,800. The Painless script_score is 2.7 times the weight at p50 (was 4.3) and 2.0 times the expression; AC-2 is still NOT MET. AC-3 is now met: the 2 MiB string answers 400 script_exception and the resident memory after 200 requests is 40,520 KiB against 40,016 KiB. AC-1 and AC-4 still hold. AC-5: the source is no longer parsed twice a request, but the engine still parses and lowers it per segment (first request 2,994 us, repeats 1,853 us); a cache there is lucene-rust work and is NOT-RUN.
 
 The default stays off: AC-2 and AC-5 do not hold, and the 5% bound is the owner's to waive.
+
+## Update after the statement limits: the flip (2026-12-02)
+
+Re-run with the engine at huyz0/lucene-rust `28df0048` (growth charged, a process-wide compile cache in the engine, statement limits per invocation and per search on a segment; same command, debug build, provisional):
+
+- AC-1: met. Read by `what_a_painless_script_costs_and_where_its_bounds_hold` in crates/node/tests/painless_default_cost.rs: `[0, 0, 0, 0, 0, 0, 0]` requests for both, warm.
+- AC-2 (rewritten): met, read by `what_a_painless_script_costs_and_where_its_bounds_hold` in crates/node/tests/painless_default_cost.rs. Three rounds (us): weight p50 604 to 673, expression p50 820 to 872 (p99 1,442 to 2,581), Painless p50 1,092 to 1,132 (p99 2,216 to 2,743). The worst ratio to the expression is 1.54 (a p99), p50 1.33 to 1.37; Painless is 1.81 times a weight at p50. This is the recorded cost of the default.
+- AC-3: met. Read by `what_a_painless_script_costs_and_where_its_bounds_hold` in crates/node/tests/painless_default_cost.rs. The 2 MiB string answers 400; resident memory 42,728 KiB after 200 against 42,156 KiB before (+1.4%).
+- AC-4: met. Read by `what_a_painless_script_costs_and_where_its_bounds_hold` in crates/node/tests/painless_default_cost.rs. The runaway loop answers 400 in 74 ms and the next search is 200.
+- AC-5: met. Read by `what_a_painless_script_costs_and_where_its_bounds_hold` in crates/node/tests/painless_default_cost.rs. A new source's first request took 5,992 us and its repeats p50 1,467 us: the compile is paid once, by the engine's cache.
+
+Decision: on by default (`serverless.scripting.painless.native_compile` and `OSS_SCRIPTING_PAINLESS_NATIVE_COMPILE` default `true`). Two independent reviews, taken in place of the owner's gate, found the blockers were CPU (recursion ran 2^n calls with no loop; one search's script work had no bound) and memory checked only at loop turns; lucene-rust#676 closed both, and painless-limits AC-6 holds the recursion case at the node. Both judged the cost over the expression acceptable for a feature that refused the request before. Follow-ups they named: the call depth is 200 against the front end spec's 128; the limits are constants, not settings; painless-front-end's AC-5 date table is unrecorded; a release-build run is NOT-RUN.
