@@ -137,6 +137,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::MoreLikeThis(q, _) => super::more_like_this::build(cx, q),
         More::DistanceFeature(q, _) => super::distance_feature::build(cx, q),
         More::RankFeature(q, _) => super::rank_feature::build(cx, q),
+        More::ParentId(q, _) => super::parent_id::build(cx, q),
         More::CombinedFields(q, _) => super::combined_fields::build(cx, q),
         More::Common(q, _) => super::common::build(cx, q),
         More::Intervals(q, _) => super::intervals_build::build(cx, q),
@@ -434,8 +435,7 @@ fn exists_one(cx: &QueryContext<'_>, field: &str) -> Result<Clause, Failure> {
 
 /// Whether `name` is a field under the object `object`.
 fn is_under(object: &str, name: &str) -> bool {
-    // A mapped name never ends in a dot, so a dot after the object's name
-    // is followed by a sub-field's.
+    // A mapped name never ends in a dot: a dot after the object's name starts a sub-field's.
     name.strip_prefix(object)
         .is_some_and(|rest| rest.starts_with('.'))
 }

@@ -348,7 +348,10 @@ impl<'d> Shard<'d> {
         let trusted = fast.is_some();
         let parsed = match fast {
             Some(_) => None,
-            None => Some(document::parse(&self.mapping, id, source).map_err(Refused::Mapping)?),
+            None => Some(
+                document::parse_routed(&self.mapping, id, routing, source)
+                    .map_err(Refused::Mapping)?,
+            ),
         };
         let key = uid(id).map_err(Refused::Mapping)?;
         // The Java publishes a document's mapping update before the engine

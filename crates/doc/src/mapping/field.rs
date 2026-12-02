@@ -116,6 +116,9 @@ impl Leaf {
         node: &[(String, Json)],
         multi: bool,
     ) -> Result<Self, MappingError> {
+        if ty == FieldType::Join {
+            return super::join::parse(name, node);
+        }
         let mut leaf = Leaf::new(ty);
         let defs = ty.defs();
         // Which parameters the mapping set: at most 17, one bit each.
@@ -428,6 +431,7 @@ impl Leaf {
             }
             // `index` has no effect on a geo_point and is not written back.
             (FieldType::GeoPoint, "index") => false,
+            (FieldType::Join, _) => true,
             _ => self.configured(i),
         };
         if !write {
@@ -464,6 +468,8 @@ fn fixed_default(d: D, kind: Kind) -> Value {
         D::Float(f) => Value::Float(f),
         // ALLOC: a parameter's default text; once a parameter a field.
         D::Str(s) => Value::Str(s.to_owned()),
+        // ALLOC: none; an empty map.
+        D::Empty if kind == Kind::Relations => Value::Relations(Vec::new()),
         // ALLOC: none; an empty map.
         D::Empty => Value::Meta(Vec::new()),
         D::Same(_) => Value::Null,

@@ -1,6 +1,8 @@
-//! What a [`FieldType`] is called when a refusal names it, and the `knn_vector` field's space.
+//! What a [`FieldType`] is called when a refusal names it, the `knn_vector` field's space, and
+//! the `join` field's relations.
 
-use crate::mapping::FieldType;
+use crate::dsl::tokens::{Kind, Parser};
+use crate::mapping::{Fetch, Field, FieldType, MAX_FIELDS};
 
 impl FieldType {
     /// How a refusal names a type this reader does not serve in some place
@@ -65,6 +67,8 @@ impl FieldType {
             ("double", None) => FieldType::Double,
             ("half_float", None) => FieldType::HalfFloat,
             ("geo_point", None) => FieldType::GeoPoint,
+            // `JoinFieldType` and `ParentIdFieldType` are untokenized string fields.
+            ("join", None) => FieldType::Keyword,
             ("scaled_float", None) if scaling.is_some_and(|f| f.is_finite() && f > 0.0) => {
                 FieldType::Scaled(scaling.unwrap_or(1.0).to_bits())
             }
@@ -144,4 +148,90 @@ impl KnnField {
             },
         }
     }
+}
+
+/// A `join` field (`ParentJoinFieldMapper`): its name, and each parent
+/// relation with its children.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Join {
+    /// The field's name.
+    pub field: String,
+    /// Each parent with its children.
+    pub relations: Vec<(String, Vec<String>)>,
+}
+
+impl Join {
+    /// The parent of the child relation `child` (`getParentIdFieldMapper(child, false)`).
+    pub fn parent_of(&self, child: &str) -> Option<&str> {
+        self.relations
+            .iter()
+            .find(|(_, children)| children.iter().any(|c| c == child))
+            .map(|(p, _)| p.as_str())
+    }
+
+    /// The field a parent's children join on: `<field>#<parent>`.
+    pub fn parent_id_field(&self, parent: &str) -> String {
+        // ALLOC: one name a query.
+        format!("{}#{parent}", self.field)
+    }
+}
+
+/// A join field's `relations`, as the writer keeps them: on the object's
+/// start, reads to its end. Each parent names one child or an array.
+pub(crate) fn read_relations(p: &mut Parser<'_>) -> Vec<(String, Vec<String>)> {
+    // ALLOC: none until a relation is read; one entry a parent, bounded by the recorded mapping.
+    let mut out = Vec::new();
+    while let Some(Kind::FieldName) = p.next_token() {
+        // ALLOC: as above.
+        let parent = p.text().to_owned();
+        // ALLOC: one name a child, as above.
+        let mut children = Vec::new();
+        match p.next_token() {
+            Some(Kind::String) => children.push(p.text().to_owned()),
+            Some(Kind::StartArray) => {
+                while p.next_token() == Some(Kind::String) {
+                    // ALLOC: as above.
+                    children.push(p.text().to_owned());
+                }
+            }
+            _ => p.skip_children(),
+        }
+        out.push((parent, children));
+    }
+    out
+}
+
+/// The join field `name`'s parent-id fields, searched as untokenized
+/// strings with doc values, and the field itself.
+pub(crate) fn join_fields(
+    name: &str,
+    relations: Vec<(String, Vec<String>)>,
+) -> (Vec<(String, Field)>, Join) {
+    let fields = relations
+        .iter()
+        .take(MAX_FIELDS)
+        .map(|(parent, _)| {
+            let field = Field {
+                ty: FieldType::Keyword,
+                analyzer: None,
+                indexed: true,
+                doc_values: true,
+                knn: None,
+                rank_feature: None,
+                fetch: Fetch {
+                    unserved: Some("join"),
+                    ..Fetch::default()
+                },
+            };
+            // ALLOC: one name a parent relation, bounded by the recorded mapping.
+            (format!("{name}#{parent}"), field)
+        })
+        // ALLOC: one entry a parent relation, as above.
+        .collect();
+    let join = Join {
+        // ALLOC: one name a mapping.
+        field: name.to_owned(),
+        relations,
+    };
+    (fields, join)
 }

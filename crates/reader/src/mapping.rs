@@ -100,7 +100,7 @@ pub struct Fetch {
     pub ignore_malformed: bool,
 }
 
-pub use crate::mapping_types::{Engine, KnnField, Space};
+pub use crate::mapping_types::{Engine, Join, KnnField, Space};
 
 /// An index's fields by full name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -114,6 +114,8 @@ pub struct Mapping {
     objects: BTreeSet<String>,
     /// The model each `knn_vector` field names (`model_id`), by full field name.
     models: BTreeMap<String, String>,
+    /// The `join` field, of which a mapping has at most one.
+    join: Option<Join>,
 }
 
 pub use crate::mapping_error::MappingError;
@@ -190,6 +192,11 @@ impl Mapping {
         }
         mapping.object(&mut p, "", pins)?;
         Ok(mapping)
+    }
+
+    /// The `join` field, when the mapping has one.
+    pub fn join(&self) -> Option<&Join> {
+        self.join.as_ref()
     }
 
     /// The field named `name`.
@@ -329,6 +336,7 @@ impl Mapping {
         let mut engine = None;
         let mut model = None;
         let mut positive = true;
+        let mut relations = None;
         let (mut analyzer, mut search, mut quote) = (None, None, None);
         while let Some(Kind::FieldName) = p.next_token() {
             let key = p.text();
@@ -343,6 +351,9 @@ impl Mapping {
                 "space_type" => space = Some(text),
                 "model_id" => model = Some(text),
                 "positive_score_impact" => positive = text != "false",
+                "relations" if p.current_token() == Some(Kind::StartObject) => {
+                    relations = Some(crate::mapping_types::read_relations(p));
+                }
                 "method" if p.current_token() == Some(Kind::StartObject) => {
                     while let Some(Kind::FieldName) = p.next_token() {
                         let inner = p.text();
@@ -427,6 +438,13 @@ impl Mapping {
             }
         }
         let is_knn = ty == "knn_vector";
+        if ty == "join" {
+            fetch.unserved = Some("join");
+            let (fields, join) =
+                crate::mapping_types::join_fields(name, relations.unwrap_or_default());
+            self.fields.extend(fields);
+            self.join = Some(join);
+        }
         let rank_feature = (ty == "rank_feature" && options.is_none()).then_some(positive);
         let ty = FieldType::of(ty, options, scaling);
         if self.fields.len() >= MAX_FIELDS {

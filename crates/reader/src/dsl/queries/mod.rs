@@ -38,6 +38,7 @@ mod leaf_common;
 pub mod more_like_this;
 pub mod nested;
 pub mod nested_build;
+pub mod parent_id;
 pub mod phrase_prefix;
 pub mod query_string;
 pub mod query_string_build;
@@ -95,6 +96,7 @@ pub const NAMES: &[&str] = &[
     "more_like_this",
     "distance_feature",
     "rank_feature",
+    "parent_id",
     "combined_fields",
     "common",
     "intervals",
@@ -311,6 +313,8 @@ pub enum More {
     DistanceFeature(Box<distance_feature::DistanceFeature>, f32),
     /// `RankFeatureQueryBuilder`, and its boost.
     RankFeature(Box<rank_feature::RankFeature>, f32),
+    /// `ParentIdQueryBuilder`, and its boost.
+    ParentId(Box<parent_id::ParentId>, f32),
     /// `CombinedFieldsQueryBuilder`, and its boost.
     CombinedFields(Box<combined_fields::CombinedFields>, f32),
     /// `CommonTermsQueryBuilder`, and its boost.
@@ -350,6 +354,7 @@ impl More {
             | More::MoreLikeThis(_, boost)
             | More::DistanceFeature(_, boost)
             | More::RankFeature(_, boost)
+            | More::ParentId(_, boost)
             | More::CombinedFields(_, boost)
             | More::Common(_, boost)
             | More::Intervals(_, boost)
@@ -397,6 +402,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "more_like_this" => more_like_this::parse(p),
         "distance_feature" => distance_feature::parse(p),
         "rank_feature" => rank_feature::parse(p),
+        "parent_id" => parent_id::parse(p),
         "combined_fields" => combined_fields::parse(p),
         "common" => common::parse(p),
         "intervals" => intervals::parse(p),

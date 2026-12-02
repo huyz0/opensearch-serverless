@@ -38,6 +38,9 @@ pub enum Value {
     Geo(f64, f64),
     /// A `knn_vector` field's `method`.
     Method(Box<super::knn::KnnMethod>),
+    /// A `join` field's `relations`: each parent, in the mapping's order,
+    /// with its children in the order Java's `HashSet` iterates them.
+    Relations(Vec<(String, Vec<String>)>),
 }
 
 impl Value {
@@ -66,6 +69,8 @@ impl Value {
                 super::json::java_double(*lon)
             ),
             Value::Method(m) => m.name.clone(),
+            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
+            Value::Relations(r) => format!("{r:?}"),
         }
     }
 
@@ -104,6 +109,7 @@ impl Value {
                 );
             }
             Value::Method(m) => m.write_json(out),
+            Value::Relations(r) => super::join::write_relations(r, out),
         }
     }
 
@@ -158,6 +164,8 @@ pub enum Kind {
     KnnMethod,
     /// A `knn_vector` top-level `space_type`.
     KnnSpace,
+    /// A `join` field's `relations`.
+    Relations,
 }
 
 /// How a parameter is merged.

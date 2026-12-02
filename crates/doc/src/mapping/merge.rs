@@ -32,6 +32,9 @@ impl Leaf {
                 incoming.ty.name()
             )));
         }
+        if self.ty == FieldType::Join {
+            return super::join::merge(self, incoming, full_name);
+        }
         let mut merged = self.clone();
         if !incoming.copy_to.is_empty() {
             // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).

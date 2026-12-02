@@ -6,7 +6,8 @@
 //! Ported from the field mappers' `parseCreateField`, `IdFieldMapper`,
 //! `SeqNoFieldMapper`, `VersionFieldMapper`, `SourceFieldMapper`,
 //! `FieldNamesFieldMapper` and `IgnoredFieldMapper` (server, OpenSearch
-//! 3.10), `RankFeatureFieldMapper`, and `IndexingChain.invert`'s postings.
+//! 3.10), `RankFeatureFieldMapper`, `ParentJoinFieldMapper`, and
+//! `IndexingChain.invert`'s postings.
 
 mod block;
 mod builder;
@@ -372,16 +373,14 @@ impl Indexer {
     ) -> Result<(), MappingError> {
         let spent = AtomicU64::new(0);
         for (name, value) in fields {
+            if self.add_term_only(numbers, out, name, value)? {
+                continue;
+            }
             // The mapping, not the spec first registered: an update may change it.
             let leaf = leaf(mapping.root(), name).ok_or_else(|| {
                 // ALLOC: error path; one message.
                 MappingError::illegal_state(&format!("no mapper for field [{name}]"))
             })?;
-            if let FieldValue::Feature(v) = value {
-                let n = self.meta(numbers, MetaField::Feature)?;
-                out.feature(n, name, *v);
-                continue;
-            }
             let mut spec = Spec::of(leaf);
             let model = self.model_of(leaf, value, &mut spec)?;
             if !spec.adds_anything() {

@@ -50,6 +50,9 @@ pub enum Shape {
     GeoPoint,
     /// A `rank_feature`: a term of `_feature`, not a field of its own.
     Feature,
+    /// A `join` field's or a parent-id field's term: untokenized, with
+    /// sorted doc values.
+    Join,
 }
 
 /// What a `knn_vector` field gives its `FieldInfo` and its graph.
@@ -201,6 +204,8 @@ impl Spec {
             // A geo_point's `index` parameter has no effect: it is always indexed.
             FieldType::GeoPoint => (Shape::GeoPoint, IndexOptions::None, true, false),
             FieldType::RankFeature => (Shape::Feature, IndexOptions::None, false, false),
+            // Its values are join terms (`Spec::join_term`), never the leaf's own.
+            FieldType::Join => (Shape::Join, IndexOptions::None, false, false),
             FieldType::Number(n) => {
                 let shape = match n {
                     NumType::Byte | NumType::Short | NumType::Integer => Shape::Int,
@@ -237,6 +242,15 @@ impl Spec {
         }
     }
 
+    /// A join term's field: docs only, no norms, sorted doc values.
+    pub(super) fn join_term() -> Self {
+        Spec {
+            shape: Shape::Join,
+            doc_values: true,
+            ..Spec::meta_term()
+        }
+    }
+
     /// Whether the field's terms are indexed.
     pub fn inverted(&self) -> bool {
         self.index_options != IndexOptions::None
@@ -268,10 +282,10 @@ impl Spec {
             .with_index_options(self.index_options)
             .with_omit_norms(self.inverted() && !self.norms);
         if self.doc_values {
-            let ty = if self.shape == Shape::Keyword {
-                DocValuesType::SortedSet
-            } else {
-                DocValuesType::SortedNumeric
+            let ty = match self.shape {
+                Shape::Keyword => DocValuesType::SortedSet,
+                Shape::Join => DocValuesType::Sorted,
+                _ => DocValuesType::SortedNumeric,
             };
             let skip = if self.shape == Shape::Date && name == TIMESTAMP_FIELD {
                 DocValuesSkipIndexType::Range

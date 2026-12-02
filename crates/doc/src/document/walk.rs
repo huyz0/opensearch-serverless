@@ -58,11 +58,12 @@ pub struct Parser<'m, 'a> {
     pub(super) array_depth: usize,
     pub(super) out: ParsedDocument,
     pub(super) update: Object,
-    /// Fields the mapping had, and fields the update adds, as the total
-    /// fields limit counts them.
+    /// Fields the mapping had, and fields the update adds, as the total fields limit counts them.
     pub(super) existing: usize,
     pub(super) added: usize,
     pub(super) conflict: Option<MappingError>,
+    /// Whether the document has a routing value, where the caller knows (`parse_routed`).
+    pub(super) routed: Option<bool>,
 }
 
 impl<'m, 'a> Parser<'m, 'a> {
@@ -81,11 +82,11 @@ impl<'m, 'a> Parser<'m, 'a> {
             existing: mapping.field_count(),
             added: 0,
             conflict: None,
+            routed: None,
         }
     }
 
-    /// The values, the dynamic additions, and the first conflict between
-    /// two of them.
+    /// The values, the dynamic additions, and the first conflict between two of them.
     pub fn finish(self) -> (ParsedDocument, Object, Option<MappingError>) {
         (self.out, self.update, self.conflict)
     }
@@ -320,11 +321,11 @@ impl<'m, 'a> Parser<'m, 'a> {
         full: &str,
         tok: Tok,
     ) -> Result<(), MappingError> {
-        if leaf.ty() == FieldType::Knn {
-            return self.vector_value(leaf, full, tok);
-        }
-        if leaf.ty() == FieldType::GeoPoint {
-            return self.geo_value(leaf, full, tok);
+        match leaf.ty() {
+            FieldType::Knn => return self.vector_value(leaf, full, tok),
+            FieldType::GeoPoint => return self.geo_value(leaf, full, tok),
+            FieldType::Join => return self.join_value(leaf, full, tok),
+            _ => {}
         }
         let at = self.reader.at();
         let taken = take(leaf, &tok, at).and_then(|t| match t {
