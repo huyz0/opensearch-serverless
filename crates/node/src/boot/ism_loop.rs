@@ -1,12 +1,29 @@
 //! The thread that evaluates the managed indices this node owns.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use oss_blob::BlobStore;
 use oss_cluster::lease::{LeaseClock, Membership};
+use oss_transport::actions::threshold::THRESHOLD_ACTION;
+use oss_transport::server::Handler;
 
 use super::renew::Renewal;
 use crate::assemble::Assembled;
+
+/// Where the threshold handler is set once the scheduler exists.
+pub(super) type Slot = Arc<OnceLock<Arc<dyn Handler>>>;
+
+/// Registers `THRESHOLD_ACTION` with an empty slot, set when the runner starts.
+pub(super) fn register_threshold(
+    registry: &mut crate::handlers::Registry,
+) -> Result<Slot, super::BootError> {
+    let late = super::transport::Late::default();
+    let slot = late.slot();
+    registry
+        .add(THRESHOLD_ACTION, late)
+        .map_err(|e| super::BootError::Cluster(e.to_string()))?;
+    Ok(slot)
+}
 
 /// Starts the loop; `None` when it cannot start, and always on a node
 /// without the coordinator role (its actions need the index services).
@@ -17,7 +34,7 @@ pub(super) fn run_policies(
     _: &Assembled,
     _: (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     _: &Arc<crate::meta_hint::Epoch>,
-    _: Option<&Arc<crate::job_loop::Pool>>,
+    (_, _): (Option<&Arc<crate::job_loop::Pool>>, &Slot),
 ) -> Option<Renewal> {
     None
 }
@@ -30,7 +47,7 @@ pub(super) fn run_policies(
     assembled: &Assembled,
     (store, membership, clock): (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     hint: &Arc<crate::meta_hint::Epoch>,
-    pool: Option<&Arc<crate::job_loop::Pool>>,
+    (pool, threshold): (Option<&Arc<crate::job_loop::Pool>>, &Slot),
 ) -> Option<Renewal> {
     use std::time::Duration;
 
@@ -58,9 +75,28 @@ pub(super) fn run_policies(
     }
     let (members, clock, hint) = (Arc::clone(membership), Arc::clone(clock), Arc::clone(hint));
     let mut seen = 0;
+    let scheduler = Arc::new(scheduler);
+    // A writer that sees a shard's count reach a threshold tells this node,
+    // when it owns the index, through this handler.
+    if let Ok(descriptors) = oss_meta::DescriptorStore::new(
+        Arc::clone(store),
+        &boot.base,
+        oss_meta::DeleteMode::Conditional,
+    ) {
+        let counts = crate::ism_counts::RegisterCounts::new(
+            Arc::clone(store),
+            descriptors,
+            &boot.base,
+            node_config.pit_buffer_bytes,
+        );
+        let handler = crate::ism_threshold::ThresholdHandler::new(
+            Arc::clone(&scheduler) as Arc<dyn crate::ism_threshold::Waiting>,
+            Arc::new(counts),
+        );
+        threshold.set(Arc::new(handler)).ok();
+    }
     if let Some(pool) = pool {
         // Due evaluations run on the shared pool.
-        let scheduler = Arc::new(scheduler);
         let driver = crate::job_loop::Driver::new(Arc::clone(&scheduler), Arc::clone(pool))
             .with_optional_tasks(super::loops::run_tasks(assembled));
         return Renewal::spawn_named("ism-runner", EVERY, move || {

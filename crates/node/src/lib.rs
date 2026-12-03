@@ -129,6 +129,8 @@ pub mod ip2geo;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 pub mod ip2geo_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
+pub mod ism_counts;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ism_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ism_run;

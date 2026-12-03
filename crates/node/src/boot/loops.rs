@@ -11,7 +11,7 @@ use super::NodeConfig;
 use super::ad_loop::run_detectors;
 use super::alerting_loop::run_monitors;
 use super::ip2geo_loop::run_refreshes;
-use super::ism_loop::run_policies;
+use super::ism_loop::{Slot, run_policies};
 use super::renew::Renewal;
 use crate::assemble::Assembled;
 use crate::assemble::Config;
@@ -26,6 +26,7 @@ pub(super) fn start(
     (node, boot, assembled): (&Config, &NodeConfig, &Assembled),
     shared: (&Arc<dyn BlobStore>, &Arc<Membership>, &Arc<dyn LeaseClock>),
     hint: &Arc<Epoch>,
+    threshold: &Slot,
 ) -> Vec<Renewal> {
     // One pool for every kind that runs due work, so the tenant cap and the queue bound hold across them.
     let pool = boot.plugins.jobs.then(|| {
@@ -38,7 +39,14 @@ pub(super) fn start(
     [
         run_detectors(node, boot, assembled, shared, hint, pool.as_ref()),
         run_monitors(boot, assembled, shared, hint, pool.as_ref()),
-        run_policies(boot, node, assembled, shared, hint, pool.as_ref()),
+        run_policies(
+            boot,
+            node,
+            assembled,
+            shared,
+            hint,
+            (pool.as_ref(), threshold),
+        ),
         run_refreshes(assembled, (shared.1, shared.2), pool.as_ref()),
     ]
     .into_iter()
