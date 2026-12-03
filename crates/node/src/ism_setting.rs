@@ -1,6 +1,6 @@
 //! Whether this node serves index state management.
 
-use oss_types::settings::{BoolSetting, Scope, Setting};
+use oss_types::settings::{BoolSetting, IntSetting, Scope, Setting};
 
 /// `serverless.ism.enabled`: serve `/_plugins/_ism` and `/_opendistro/_ism`,
 /// the stock plugin's routes, natively. On by default, as every plugin is;
@@ -26,5 +26,24 @@ pub const ISM_HISTORY: BoolSetting = BoolSetting::new(
      managed index's record.",
 );
 
+/// `serverless.ism.action_timeout_millis`: how long one action of a step (a
+/// rollover, a delete, a snapshot take, a notification) may take before the
+/// step fails and is retried as the policy says. Below the step's claim of
+/// ten minutes, so an action never outlives it. Dynamic.
+pub const ISM_ACTION_TIMEOUT_MS: IntSetting = IntSetting::new(
+    "serverless.ism.action_timeout_millis",
+    300_000,
+    1_000,
+    540_000,
+    Scope::Node,
+    "How long, in milliseconds, one action of an index state management step may take before \
+     the step fails; below the ten minutes a step's claim stands.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[ISM_ENABLED.setting(), ISM_HISTORY.setting()];
+pub static SETTINGS: &[&Setting] = &[
+    ISM_ENABLED.setting(),
+    ISM_HISTORY.setting(),
+    ISM_ACTION_TIMEOUT_MS.setting(),
+];

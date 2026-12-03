@@ -3,6 +3,7 @@
 use super::*;
 use backend::Unsupported;
 use serde_json::json;
+use std::sync::Arc;
 
 fn policy(action: Value) -> Value {
     json!({"policy_id":"p","default_state":"a","states":[
@@ -128,4 +129,55 @@ fn a_cron_transition_waits_for_the_next_match_after_the_state_began() {
         &Unsupported,
     );
     assert_eq!(bad.next_eval, None);
+}
+
+/// A backend whose rollover never answers until released.
+struct Hangs(Arc<std::sync::atomic::AtomicBool>);
+
+impl Backend for Hangs {
+    fn set_read_only(&self, _: &str, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_replicas(&self, _: &str, _: u32) -> Result<(), String> {
+        Ok(())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_alias(&self, _: &str, _: bool, _: &str, _: Option<bool>) -> Result<(), String> {
+        Ok(())
+    }
+    fn notify(&self, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn snapshot(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn rollover(&self, _: &str) -> Result<(), String> {
+        while !self.0.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn an_action_past_its_limit_fails_the_step_and_is_retried_as_the_policy_says() {
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+    let release = Arc::new(AtomicBool::new(false));
+    let backend = timed::TimedBackend::new(
+        Arc::new(Hangs(Arc::clone(&release))),
+        Arc::new(AtomicU64::new(30)),
+    );
+    let p = policy(
+        json!({"rollover":{"min_index_age":"1s"},"retry":{"count":2,"delay":"1m","backoff":"constant"}}),
+    );
+    let s = evaluate(&started(), &p, 2000, &backend);
+    release.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(s.record["step"]["step_status"], "failed");
+    let message = s.record["info"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("timed out"), "{message}");
+    // a retry is counted and the next evaluation waits out the delay
+    assert_eq!(s.record["retry_info"]["consumed_retries"], 1);
+    assert_eq!(s.next_eval, Some(2000 + 60_000));
 }
