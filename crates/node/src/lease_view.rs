@@ -21,7 +21,8 @@ use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
 
-/// How long one pull waits for its answer.
+/// The longest one pull waits for its answer; a node waits less when its
+/// renewal period is short, because the pull runs on the thread that renews.
 pub const PULL_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Answers a peer's request with this node's view.
@@ -65,6 +66,7 @@ pub struct TransportViewSource {
     auth: Arc<Authenticator>,
     membership: Arc<Membership>,
     node_id: String,
+    timeout: Duration,
 }
 
 impl TransportViewSource {
@@ -74,8 +76,10 @@ impl TransportViewSource {
         auth: Arc<Authenticator>,
         membership: Arc<Membership>,
         node_id: &str,
+        timeout: Duration,
     ) -> Self {
         Self {
+            timeout: timeout.min(PULL_TIMEOUT),
             client,
             auth,
             membership,
@@ -138,7 +142,7 @@ impl ViewSource for TransportViewSource {
             action: VIEW_ACTION,
             headers: &headers,
             compress: false,
-            deadline: Instant::now().checked_add(PULL_TIMEOUT)?,
+            deadline: Instant::now().checked_add(self.timeout)?,
         };
         let answer = self.client.call(&peer, call, |_| Ok(())).ok()?;
         let view = ViewResponse::read(&mut Input::new(answer.message())).ok()?;

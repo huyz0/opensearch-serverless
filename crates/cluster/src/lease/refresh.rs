@@ -228,7 +228,9 @@ impl Membership {
         view.source_read_at = Some(now);
         // ALLOC: the dead members that name epochs, at most max_members.
         view.dead.clone_from(&dead);
-        Ok(self.publish(live, dead))
+        let refreshed = self.publish(live, dead);
+        self.set_snapshot(&refreshed, view.index_generation, now);
+        Ok(refreshed)
     }
 
     /// Makes `live` the observed view and reports what changed since the

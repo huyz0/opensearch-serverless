@@ -136,6 +136,7 @@ pub(super) fn view_source(
             Arc::clone(auth),
             Arc::clone(membership),
             &config.node_id,
+            config.renew_every().checked_div(8).unwrap_or_default(),
         )
     });
     let max_age = i64::try_from(config.refresh_every().as_millis()).unwrap_or(i64::MAX);

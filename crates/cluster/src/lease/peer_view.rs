@@ -9,7 +9,10 @@
 //! never gets older by being passed on without that showing. Nothing that
 //! decides ownership consults the view: a takeover reads the lease itself.
 
-use oss_format::NodeLease;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use oss_format::{NodeLease, lease_key};
 use oss_types::settings::{BoolSetting, Scope};
 
 use super::lock;
@@ -59,21 +62,49 @@ pub enum Origin {
 /// How many peers a refresh asks before it reads the store.
 pub const PULL_ATTEMPTS: usize = 2;
 
+/// What a node hands a peer: its view as of one store read or adoption.
+#[derive(Debug)]
+pub(crate) struct Snapshot {
+    live: Arc<[NodeLease]>,
+    dead: Vec<NodeLease>,
+    index_generation: u64,
+    /// When the store read behind it was made, by the lease clock.
+    read_at: i64,
+    /// The latest time any export saw: a clock that goes back is no clock
+    /// to measure an age by, and the view is withheld until it is replaced.
+    high_water: AtomicI64,
+}
+
 impl Membership {
+    /// Records the view a peer may take: `refreshed` as of the store read at
+    /// `read_at`.
+    pub(super) fn set_snapshot(&self, refreshed: &Refreshed, generation: u64, read_at: i64) {
+        // ALLOC: one snapshot a refresh, bounded by max_members.
+        let snapshot = Arc::new(Snapshot {
+            live: Arc::clone(&refreshed.live),
+            dead: refreshed.dead_with_epochs.clone(),
+            index_generation: generation,
+            read_at,
+            high_water: AtomicI64::new(self.clock.now_millis()),
+        });
+        *lock(&self.snapshot) = Some(snapshot);
+    }
+
     /// This node's view and the age of the store read it derives from, or
-    /// `None` before it has one.
+    /// `None` before it has one or when the lease clock went backwards since.
     pub fn export_view(&self) -> Option<PeerView> {
+        let snapshot = Arc::clone(lock(&self.snapshot).as_ref()?);
         let now = self.clock.now_millis();
-        let view = lock(&self.view);
-        let read_at = view.source_read_at?;
-        // ALLOC: one copy of the view, bounded by max_members.
-        let live = lock(&self.observed).to_vec();
+        if snapshot.high_water.fetch_max(now, Ordering::AcqRel) > now || now < snapshot.read_at {
+            return None;
+        }
         Some(PeerView {
-            live,
+            // ALLOC: one copy of the view, bounded by max_members.
+            live: snapshot.live.to_vec(),
             // ALLOC: as above.
-            dead: view.dead.clone(),
-            index_generation: view.index_generation,
-            age_millis: now.saturating_sub(read_at).max(0),
+            dead: snapshot.dead.clone(),
+            index_generation: snapshot.index_generation,
+            age_millis: now.saturating_sub(snapshot.read_at),
         })
     }
 
@@ -89,16 +120,16 @@ impl Membership {
         source: &dyn ViewSource,
         max_age_millis: i64,
     ) -> Result<(Refreshed, Origin), ClusterError> {
-        let now = self.clock.now_millis();
         let writing = {
             let view = lock(&self.view);
-            self.writes_digest(&view, now)
+            self.writes_digest(&view, self.clock.now_millis())
         };
         if !writing {
             for _ in 0..PULL_ATTEMPTS {
                 let Some(pulled) = source.pull() else {
-                    break;
+                    continue;
                 };
+                let now = self.clock.now_millis();
                 if let Some(refreshed) = self.adopt(pulled, max_age_millis, now) {
                     return Ok((refreshed, Origin::Peer));
                 }
@@ -107,8 +138,12 @@ impl Membership {
         self.refresh().map(|refreshed| (refreshed, Origin::Store))
     }
 
-    /// Takes `pulled` as the view if it is young and not older than the
-    /// index generation held; `None` otherwise.
+    /// Takes `pulled` as the view if it is young, newer than the one held
+    /// and not older than the index generation held; `None` otherwise.
+    /// What a store refresh would see and a peer may not have: this node's
+    /// own lease is laid over the answer, a lease that expired or was revoked
+    /// while naming write-log epochs is a dead member, and an id that is not
+    /// a node id, or repeats, is dropped.
     fn adopt(&self, pulled: PeerView, max_age_millis: i64, now: i64) -> Option<Refreshed> {
         let max = self.config.max_members;
         if !(0..=max_age_millis).contains(&pulled.age_millis)
@@ -117,28 +152,59 @@ impl Membership {
         {
             return None;
         }
+        let read_at = now.saturating_sub(pulled.age_millis);
         let mut view = lock(&self.view);
-        if view.index_generation != oss_blob::register::ABSENT_GENERATION
-            && pulled.index_generation < view.index_generation
+        if view.source_read_at.is_some_and(|held| read_at < held)
+            || (view.index_generation != oss_blob::register::ABSENT_GENERATION
+                && pulled.index_generation < view.index_generation)
         {
             return None;
         }
-        let live: Vec<NodeLease> = pulled
-            .live
-            .into_iter()
-            .filter(|l| !l.revoked && !l.is_expired_at(now))
-            .collect();
+        // ALLOC: one entry a member, at most max_members.
+        let mut live: std::collections::BTreeMap<String, NodeLease> = Default::default();
+        // ALLOC: the dead members that name epochs, at most max_members.
+        let mut dead: std::collections::BTreeMap<String, NodeLease> = Default::default();
+        for lease in pulled.live.into_iter().chain(pulled.dead) {
+            if lease_key("", &lease.node_id).is_err() {
+                continue;
+            }
+            let gone = lease.revoked || lease.is_expired_at(now);
+            let into = if !gone {
+                &mut live
+            } else if !lease.node_log.is_empty() {
+                &mut dead
+            } else {
+                continue;
+            };
+            let later = into
+                .get(&lease.node_id)
+                .is_none_or(|held| lease.expires_at_millis > held.expires_at_millis);
+            if later {
+                into.insert(lease.node_id.clone(), lease);
+            }
+        }
+        if let Some(own) = lock(&self.own_lease).as_ref()
+            && !own.is_expired_at(now)
+        {
+            dead.remove(&own.node_id);
+            live.insert(own.node_id.clone(), own.clone());
+        }
+        dead.retain(|id, _| !live.contains_key(id));
+        let live: Vec<NodeLease> = live.into_values().collect();
+        let dead: Vec<NodeLease> = dead.into_values().collect();
         view.last_read.clear();
         for lease in &live {
             // ALLOC: one entry a member, at most max_members.
             view.last_read.insert(lease.node_id.clone(), lease.clone());
         }
         view.index_generation = pulled.index_generation;
-        view.refreshed_at = Some(now);
-        view.source_read_at = Some(now.saturating_sub(pulled.age_millis));
+        view.refreshed_at = Some(read_at);
+        view.source_read_at = Some(read_at);
         // ALLOC: the dead members that name epochs, at most max_members.
-        view.dead.clone_from(&pulled.dead);
+        view.dead.clone_from(&dead);
         drop(view);
-        Some(self.publish(live, pulled.dead))
+        let refreshed = self.publish(live, dead);
+        self.set_snapshot(&refreshed, pulled.index_generation, read_at);
+        Some(refreshed)
     }
 }

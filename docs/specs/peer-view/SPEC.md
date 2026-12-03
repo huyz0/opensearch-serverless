@@ -20,10 +20,15 @@
 - AC-4: a taken view keeps the age of its store read: the age it exports grows from that read, not from the pull.
 - AC-5: a view whose index generation is older than the one held is refused.
 - AC-6: expired and revoked leases in a pulled view are dropped; a list longer than `max_members` refuses the view.
-- AC-7: an idle hour of 20 nodes at the shipped timing with the setting on makes the store requests of the rows `lease.peer_view.idle.*`: the writer's reads unchanged, the others' far below the 6,800 of the same hour without it, 0 LIST.
+- AC-7: an idle hour of 20 nodes at the shipped timing with the setting on makes the store requests of the rows `lease.peer_view.idle.*`: the writer's reads unchanged, the others' far below the 6,800 of the same hour without it (a best case, every node ticking at one instant), 0 LIST.
 - AC-8: the answer round-trips on the wire; a truncated or empty one and a list past the bound are refused.
 - AC-9: a peer of the node's own zone is chosen first, else any, never itself or a revoked one; the handler answers the view it holds and refuses before it has one.
 - AC-10: started as real nodes over the real transport, two nodes with the setting on make fewer store GETs in a window than the same two without it.
+- AC-12: an adopted view carries this node's own lease and does not report it as having left.
+- AC-13: a lease that expired or was revoked while naming write-log epochs is in `dead_with_epochs`, one that names none is dropped, and neither is live.
+- AC-14: a view whose store read is older than the one held is refused; a clock that went back withholds the exported view until a store read replaces it.
+- AC-15: repeated and malformed node ids in a pulled view are dropped.
+- AC-16: with nodes ticking spread over the refresh period the others' reads stay at the row `lease.peer_view.idle.spread_others_gets_per_hour`.
 - AC-11: the setting is off unless set, and a value that is not a boolean refuses boot.
 
 ## Test plan

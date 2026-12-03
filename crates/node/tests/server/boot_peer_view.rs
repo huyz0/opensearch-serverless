@@ -64,7 +64,13 @@ fn window(peer_view: bool) -> f64 {
     }
     let before = gets(&b) + gets(&c);
     std::thread::sleep(Duration::from_secs(6));
-    gets(&b) + gets(&c) - before
+    let used = gets(&b) + gets(&c) - before;
+    // Whatever the views came from, each node still sees the whole fleet.
+    for node in [&a, &b, &c] {
+        let nodes = support::request(node.addr(), "GET", "/_cat/nodes", None);
+        assert_eq!(nodes.text().lines().count(), 3, "{}", nodes.text());
+    }
+    used
 }
 
 #[test]

@@ -205,11 +205,114 @@ fn an_expired_or_revoked_lease_in_a_pulled_view_is_dropped_and_a_long_list_refus
     assert_eq!(origin, Origin::Store, "more members than the bound");
 }
 
+#[test]
+fn this_nodes_own_lease_is_in_the_adopted_view_and_it_is_not_reported_as_having_left() {
+    let f = Fleet::new();
+    let (_, nodes) = fleet_of(3, &f);
+    let mut view = nodes[0].export_view().unwrap();
+    view.live.retain(|l| l.node_id != "n0002");
+    let (refreshed, origin) = nodes[2]
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+        .unwrap();
+    assert_eq!(origin, Origin::Peer);
+    assert!(
+        ids(&refreshed.live).contains(&"n0002"),
+        "its own lease is laid over the answer"
+    );
+    assert!(refreshed.delta.left.iter().all(|l| l.node_id != "n0002"));
+}
+
+#[test]
+fn a_member_that_died_naming_epochs_is_dead_in_the_adopted_view_not_missing() {
+    let f = Fleet::new();
+    let (_, nodes) = fleet_of(3, &f);
+    let mut view = nodes[0].export_view().unwrap();
+    let mut dying = view.live[1].clone();
+    dying.expires_at_millis = 1;
+    dying.node_log = vec![oss_format::NodeLogEpoch {
+        epoch: 7,
+        trim: 0,
+        landed: 0,
+    }];
+    let dying_id = dying.node_id.clone();
+    view.live[1] = dying;
+    let mut quiet = view.live[0].clone();
+    quiet.expires_at_millis = 1;
+    quiet.node_id = "n0009".to_owned();
+    view.live.push(quiet);
+    let (refreshed, _) = nodes[2]
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+        .unwrap();
+    assert_eq!(
+        refreshed
+            .dead_with_epochs
+            .iter()
+            .map(|l| l.node_id.as_str())
+            .collect::<Vec<_>>(),
+        [dying_id.as_str()],
+        "one that names epochs is dead, one that names none is nothing"
+    );
+    assert!(!ids(&refreshed.live).contains(&dying_id.as_str()));
+}
+
+#[test]
+fn a_view_that_is_not_newer_than_the_one_held_is_refused() {
+    let f = Fleet::new();
+    let (_, nodes) = fleet_of(3, &f);
+    f.clock.advance(8_000);
+    let view = nodes[0].export_view().unwrap();
+    let take = |age| {
+        nodes[2]
+            .refresh_from_peer(
+                &Fixed(Mutex::new(Some(PeerView {
+                    age_millis: age,
+                    ..view.clone()
+                }))),
+                20_000,
+            )
+            .unwrap()
+            .1
+    };
+    assert_eq!(take(2_000), Origin::Peer);
+    assert_eq!(take(9_000), Origin::Store, "a read older than the one held");
+}
+
+#[test]
+fn a_clock_that_went_back_withholds_the_view_until_it_is_replaced() {
+    let f = Fleet::new();
+    let (_, nodes) = fleet_of(3, &f);
+    f.clock.advance(5_000);
+    assert!(nodes[0].export_view().is_some());
+    f.clock.advance(-4_000);
+    assert!(nodes[0].export_view().is_none(), "no age can be told");
+    f.clock.advance(20_000);
+    nodes[0].refresh().unwrap();
+    assert!(nodes[0].export_view().is_some(), "replaced by a store read");
+}
+
+#[test]
+fn a_repeated_or_malformed_id_in_a_pulled_view_is_dropped() {
+    let f = Fleet::new();
+    let (_, nodes) = fleet_of(3, &f);
+    let mut view = nodes[0].export_view().unwrap();
+    view.live.push(view.live[0].clone());
+    let mut bad = view.live[0].clone();
+    bad.node_id = "a/b".to_owned();
+    view.live.push(bad);
+    let (refreshed, _) = nodes[2]
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+        .unwrap();
+    assert_eq!(ids(&refreshed.live), ["n0000", "n0001", "n0002"]);
+}
+
 /// An idle hour of 20 nodes renewing and refreshing every 20 s at a 60 s
 /// lifetime, each taking its view from a peer: the GETs the digest writer
 /// and the others make.
-#[test]
-fn an_idle_hour_with_peer_views_costs_what_the_table_says() {
+/// The GETs of an idle hour of 20 nodes, each advancing the clock by
+/// `step` millis before its turn so that, with `step` of 1,000, the nodes
+/// tick spread over the refresh period as real ones do: the writer's and
+/// the others'.
+fn idle_hour(step: i64) -> (u64, u64, u64) {
     let n = 20;
     let f = Fleet::new();
     let (names, nodes) = fleet_of(n, &f);
@@ -222,8 +325,11 @@ fn an_idle_hour_with_peer_views_costs_what_the_table_says() {
         .collect();
     let (mut writer, mut others, mut puts, mut lists) = (0u64, 0u64, 0u64, 0u64);
     for _ in 0..180 {
-        f.clock.advance(20_000);
+        if step == 0 {
+            f.clock.advance(20_000);
+        }
         for i in 0..n {
+            f.clock.advance(step);
             let (g, p, l) = (f.count(S3Op::Get), f.count(S3Op::Put), f.count(S3Op::List));
             nodes[i].renew(&lease(&names[i])).unwrap();
             nodes[i].refresh_from_peer(&sources[i], 20_000).unwrap();
@@ -237,8 +343,27 @@ fn an_idle_hour_with_peer_views_costs_what_the_table_says() {
             lists += f.count(S3Op::List) - l;
         }
     }
-    let detail = format!("writer {writer}, others {others} GETs, {puts} PUTs, {lists} LISTs");
+    let _ = puts;
+    (writer, others, lists)
+}
+
+#[test]
+fn an_idle_hour_with_peer_views_costs_what_the_table_says() {
+    let (writer, others, lists) = idle_hour(0);
+    let detail = format!("writer {writer}, others {others} GETs, {lists} LISTs");
     budget::check("lease.peer_view.idle.writer_gets_per_hour", writer, &detail);
     budget::check("lease.peer_view.idle.others_gets_per_hour", others, &detail);
     budget::check("lease.peer_view.idle.lists_per_hour", lists, &detail);
+}
+
+#[test]
+fn an_idle_hour_with_nodes_ticking_spread_over_the_period_costs_what_the_table_says() {
+    let (_, others, lists) = idle_hour(1_000);
+    let detail = format!("others {others} GETs, {lists} LISTs");
+    budget::check(
+        "lease.peer_view.idle.spread_others_gets_per_hour",
+        others,
+        &detail,
+    );
+    assert_eq!(lists, 0);
 }
