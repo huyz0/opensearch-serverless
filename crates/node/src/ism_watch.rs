@@ -103,12 +103,16 @@ impl WatchTable {
 mod count;
 mod handler;
 mod link;
+mod send;
+mod watch_link;
 
 pub use count::{CountWatch, Reporter};
 pub use handler::{LastDocs, WatchHandler};
 pub use link::{
     LocalAnswer, LocalOwner, QueuedReporter, Sending, ThresholdLink, TransportThresholdLink,
 };
+pub use send::{LocalWatch, Parts, REMIND_MS, Shapes, Waits, WatchLink, Watcher};
+pub use watch_link::TransportWatchLink;
 
 #[cfg(test)]
 mod tests;

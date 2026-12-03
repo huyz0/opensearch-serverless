@@ -24,7 +24,7 @@ const ACTION_COMMON: &[&str] = &["timeout", "retry"];
 /// Rollover keys that are served.
 const ROLLOVER_KEYS: &[&str] = &["min_index_age", "copy_alias"];
 /// Transition conditions that are served.
-const CONDITIONS: &[&str] = &["min_index_age", "min_rollover_age", "cron"];
+const CONDITIONS: &[&str] = &["min_index_age", "min_rollover_age", "min_doc_count", "cron"];
 
 /// Why an action is refused, for the ones the plugin has and this node does not.
 fn action_refusal(name: &str) -> String {
@@ -41,9 +41,11 @@ fn action_refusal(name: &str) -> String {
 
 fn condition_refusal(name: &str) -> String {
     let why = match name {
-        "min_doc_count" | "min_size" | "min_primary_shard_size" => {
-            "a count or a size would need a request per index over time"
+        "min_doc_count" => {
+            "a rollover action's count would need a request per index over time; \
+             a transition's [min_doc_count] is served"
         }
+        "min_size" | "min_primary_shard_size" => "a size would need a request per index over time",
         _ => "it is not a condition of the plugin",
     };
     format!("condition [{name}] is not supported: {why}")
@@ -158,6 +160,12 @@ fn transition(t: &Value, state: &str, names: &[&str]) -> Result<(), String> {
             }
             if key == "cron" {
                 cron(value)?;
+            } else if key == "min_doc_count" {
+                if value.as_u64().is_none() {
+                    return Err(
+                        "[min_doc_count] must be a number of documents of zero or more".to_owned(),
+                    );
+                }
             } else {
                 time_value(key, value)?;
             }
@@ -423,6 +431,24 @@ mod tests {
         for (states, word) in cases {
             let e = checked("p", &put(states), 0).unwrap_err();
             assert!(e.contains(word), "{word}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_transition_may_wait_on_a_document_count_and_nothing_else_than_a_number() {
+        let with = |c: &str| {
+            format!(r#"[{{"name":"a","transitions":[{{"state_name":"a","conditions":{c}}}]}}]"#)
+        };
+        for good in [r#"{"min_doc_count":1000}"#, r#"{"min_doc_count":0}"#] {
+            assert!(checked("p", &put(&with(good)), 0).is_ok(), "{good}");
+        }
+        for bad in [
+            r#"{"min_doc_count":"1000"}"#,
+            r#"{"min_doc_count":-5}"#,
+            r#"{"min_doc_count":1.5}"#,
+        ] {
+            let e = checked("p", &put(&with(bad)), 0).unwrap_err();
+            assert!(e.contains("number of documents"), "{bad}: {e}");
         }
     }
 

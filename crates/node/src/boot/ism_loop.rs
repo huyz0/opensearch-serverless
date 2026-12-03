@@ -10,15 +10,29 @@ use oss_transport::server::Handler;
 use super::renew::Renewal;
 use crate::assemble::Assembled;
 
-/// Where the threshold handler is set once the scheduler exists.
-pub(super) type Slot = Arc<OnceLock<Arc<dyn Handler>>>;
+/// The handler of the threshold action, set once the scheduler exists, and
+/// what the owner needs to tell writers of a count watch, set at boot.
+#[derive(Clone, Default)]
+pub(super) struct Slot {
+    pub(super) handler: Arc<OnceLock<Arc<dyn Handler>>>,
+    pub(super) watching: Arc<OnceLock<WatchPieces>>,
+}
+
+/// How the owner reaches a shard's writer: another node, or this one.
+pub(super) type WatchPieces = (
+    Arc<dyn crate::ism_watch::WatchLink>,
+    Arc<dyn crate::ism_watch::LocalWatch>,
+);
 
 /// Registers `THRESHOLD_ACTION` with an empty slot, set when the runner starts.
 pub(super) fn register_threshold(
     registry: &mut crate::handlers::Registry,
 ) -> Result<Slot, super::BootError> {
     let late = super::transport::Late::default();
-    let slot = late.slot();
+    let slot = Slot {
+        handler: late.slot(),
+        ..Slot::default()
+    };
     registry
         .add(THRESHOLD_ACTION, late)
         .map_err(|e| super::BootError::Cluster(e.to_string()))?;
@@ -76,6 +90,7 @@ pub(super) fn run_policies(
     let (members, clock, hint) = (Arc::clone(membership), Arc::clone(clock), Arc::clone(hint));
     let mut seen = 0;
     let scheduler = Arc::new(scheduler);
+    let mut shapes: Option<Arc<dyn crate::ism_watch::Shapes>> = None;
     // A writer that sees a shard's count reach a threshold tells this node,
     // when it owns the index, through this handler.
     if let Ok(descriptors) = oss_meta::DescriptorStore::new(
@@ -83,18 +98,26 @@ pub(super) fn run_policies(
         &boot.base,
         oss_meta::DeleteMode::Conditional,
     ) {
-        let counts = crate::ism_counts::RegisterCounts::new(
+        let counts = Arc::new(crate::ism_counts::RegisterCounts::new(
             Arc::clone(store),
             descriptors,
             &boot.base,
             node_config.pit_buffer_bytes,
-        );
+        ));
+        shapes = Some(Arc::clone(&counts) as _);
         let handler = crate::ism_threshold::ThresholdHandler::new(
             Arc::clone(&scheduler) as Arc<dyn crate::ism_threshold::Waiting>,
-            Arc::new(counts),
+            counts,
         );
-        threshold.set(Arc::new(handler)).ok();
+        threshold.handler.set(Arc::new(handler)).ok();
     }
+    let telling = Telling {
+        watching: Arc::clone(&threshold.watching),
+        shapes,
+        scheduler: Arc::clone(&scheduler),
+        watcher: OnceLock::new(),
+        self_id: boot.node_id.clone(),
+    };
     if let Some(pool) = pool {
         // Due evaluations run on the shared pool.
         let driver = crate::job_loop::Driver::new(Arc::clone(&scheduler), Arc::clone(pool))
@@ -112,6 +135,7 @@ pub(super) fn run_policies(
             if hint.moved(&mut seen) {
                 scheduler.refresh_soon();
             }
+            telling.pass(clock.now_millis(), &members.current());
             let _ = driver.pass(clock.now_millis(), &refs);
         })
         .ok();
@@ -130,7 +154,44 @@ pub(super) fn run_policies(
         if hint.moved(&mut seen) {
             scheduler.refresh_soon();
         }
+        telling.pass(clock.now_millis(), &members.current());
         let _ = scheduler.tick(clock.now_millis(), &refs);
     })
     .ok()
+}
+
+/// Tells the writers of the indices this node owns that wait on a count, from
+/// the runner's tick.
+#[cfg(feature = "coordinator")]
+struct Telling {
+    watching: Arc<OnceLock<WatchPieces>>,
+    shapes: Option<Arc<dyn crate::ism_watch::Shapes>>,
+    scheduler: Arc<crate::ism_run::schedule::Scheduler>,
+    watcher: OnceLock<crate::ism_watch::Watcher>,
+    self_id: String,
+}
+
+#[cfg(feature = "coordinator")]
+impl Telling {
+    fn pass(&self, now_ms: i64, leases: &[oss_format::NodeLease]) {
+        let watcher = match self.watcher.get() {
+            Some(watcher) => watcher,
+            None => {
+                let (Some(shapes), Some((link, local))) = (&self.shapes, self.watching.get())
+                else {
+                    return;
+                };
+                self.watcher.get_or_init(|| {
+                    crate::ism_watch::Watcher::new(crate::ism_watch::Parts {
+                        waits: Arc::clone(&self.scheduler) as _,
+                        shapes: Arc::clone(shapes),
+                        link: Arc::clone(link),
+                        local: Arc::clone(local),
+                        self_id: self.self_id.clone(),
+                    })
+                })
+            }
+        };
+        watcher.pass(u64::try_from(now_ms).unwrap_or(0), leases);
+    }
 }

@@ -9,7 +9,8 @@
 //! least `ceil(N / S)`: the writer starts there, and each answer that is
 //! short raises its threshold by the share of what is missing.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_transport::actions::threshold::{ThresholdRequest, ThresholdResponse};
 use oss_transport::exception::RemoteException;
@@ -44,6 +45,10 @@ pub struct Verified {
     pub total: u64,
     /// The index's shards.
     pub shards: u32,
+    /// The documents each shard's register holds, by shard. A shard whose
+    /// writer staged a commit its register does not hold yet counts fewer
+    /// here than its writer reports.
+    pub per_shard: Vec<u64>,
 }
 
 /// Reads the whole count of an index: one register read a shard.
@@ -61,13 +66,29 @@ pub trait Counts: Send + Sync {
 pub struct ThresholdHandler {
     waiting: Arc<dyn Waiting>,
     counts: Arc<dyn Counts>,
+    /// What each shard's writer last reported, and when: a writer's staged
+    /// commit reaches its register only at the checkpoint, so the registers
+    /// alone read behind. Soft state, rebuilt by the writers' next reports.
+    reported: Mutex<HashMap<(String, i32), (u64, i64)>>,
 }
+
+/// How long a report stands in place of a register that reads behind, in
+/// milliseconds: two periods of the owner's repeat.
+const REPORT_TTL_MS: i64 = 10 * 60 * 1000;
+
+/// The most reports kept; past it all are dropped and the writers' next
+/// reports make them again.
+const MAX_REPORTS: usize = 100_000;
 
 impl ThresholdHandler {
     /// A handler over `waiting` and `counts`.
     #[must_use]
     pub fn new(waiting: Arc<dyn Waiting>, counts: Arc<dyn Counts>) -> Self {
-        Self { waiting, counts }
+        Self {
+            waiting,
+            counts,
+            reported: Mutex::new(HashMap::new()),
+        }
     }
 
     /// The answer to `request` at `now_ms`.
@@ -88,8 +109,10 @@ impl ThresholdHandler {
         let Ok(Some(seen)) = self.counts.verify(&request.index, &request.uuid) else {
             return again;
         };
-        if seen.total >= wanted {
-            return if self.waiting.poke(&request.index, seen.total, now_ms) {
+        let total = self.merged(request, &seen, now_ms);
+        if total >= wanted {
+            return if self.waiting.poke(&request.index, total, now_ms) {
+                self.forget(&request.uuid);
                 ThresholdResponse {
                     settled: true,
                     next: 0,
@@ -99,12 +122,56 @@ impl ThresholdHandler {
             };
         }
         // Short by `wanted - total`: this shard's share of it, rounded up.
-        let missing = wanted.saturating_sub(seen.total);
+        let missing = wanted.saturating_sub(total);
         let share = missing.div_ceil(u64::from(seen.shards.max(1)));
         ThresholdResponse {
             settled: false,
             next: request.docs.saturating_add(share.max(1)),
         }
+    }
+}
+
+impl ThresholdHandler {
+    /// The index's count with each shard at the larger of its register and
+    /// its writer's fresh report, this request's included.
+    fn merged(&self, request: &ThresholdRequest, seen: &Verified, now_ms: i64) -> u64 {
+        let mut reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
+        if reported.len() >= MAX_REPORTS {
+            reported.clear();
+        }
+        // ALLOC: one entry a reporting shard, bounded by MAX_REPORTS.
+        reported.insert(
+            (request.uuid.clone(), request.shard),
+            (request.docs, now_ms),
+        );
+        let mut total = 0u64;
+        for (shard, registered) in seen.per_shard.iter().enumerate() {
+            let at = i32::try_from(shard).unwrap_or(i32::MAX);
+            let held = reported
+                .get(&(request.uuid.clone(), at))
+                .filter(|(_, when)| now_ms.saturating_sub(*when) < REPORT_TTL_MS)
+                .map_or(0, |(docs, _)| *docs);
+            total = total.saturating_add((*registered).max(held));
+        }
+        // A verification that gave no per-shard counts stands as it is.
+        if seen.per_shard.is_empty() {
+            return seen.total;
+        }
+        total
+    }
+
+    /// Drops the reports of `uuid`: its index was evaluated.
+    fn forget(&self, uuid: &str) {
+        self.reported
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(u, _), _| u != uuid);
+    }
+}
+
+impl crate::ism_watch::Waits for Scheduler {
+    fn waiting(&self) -> Vec<(String, u64)> {
+        Scheduler::waiting(self)
     }
 }
 
@@ -158,11 +225,11 @@ mod tests {
         fn verify(&self, _: &str, _: &str) -> Result<Option<Verified>, String> {
             let mut reads = self.reads.lock().unwrap();
             *reads = reads.saturating_add(1);
-            Ok(self
-                .seen
-                .lock()
-                .unwrap()
-                .map(|(total, shards)| Verified { total, shards }))
+            Ok(self.seen.lock().unwrap().map(|(total, shards)| Verified {
+                total,
+                shards,
+                per_shard: Vec::new(),
+            }))
         }
     }
 
@@ -242,6 +309,58 @@ mod tests {
                 next: 35
             }
         );
+        assert!(f.pokes.lock().unwrap().is_empty());
+    }
+
+    struct Registers(Vec<u64>);
+
+    impl Counts for Registers {
+        fn verify(&self, _: &str, _: &str) -> Result<Option<Verified>, String> {
+            Ok(Some(Verified {
+                total: self.0.iter().sum(),
+                shards: u32::try_from(self.0.len()).unwrap(),
+                per_shard: self.0.clone(),
+            }))
+        }
+    }
+
+    fn report(h: &ThresholdHandler, shard: i32, docs: u64, now: i64) -> ThresholdResponse {
+        h.answer(
+            &ThresholdRequest {
+                index: "logs".into(),
+                uuid: "u".into(),
+                shard,
+                docs,
+            },
+            now,
+        )
+    }
+
+    #[test]
+    fn a_register_behind_its_writer_counts_the_writers_report() {
+        let f = fake(Some(90), None);
+        let h = ThresholdHandler::new(f.clone(), Arc::new(Registers(vec![10, 50])));
+        // shard 0's register holds 10 but its writer reports 40: 40 + 50
+        assert!(report(&h, 0, 40, 5_000).settled);
+        assert_eq!(*f.pokes.lock().unwrap(), [("logs".to_string(), 90, 5_000)]);
+    }
+
+    #[test]
+    fn a_shards_earlier_report_stands_for_its_register_until_it_expires() {
+        let f = fake(Some(100), None);
+        let h = ThresholdHandler::new(f.clone(), Arc::new(Registers(vec![10, 20])));
+        // 40 + 20 = 60 of 100: short
+        assert!(!report(&h, 0, 40, 1_000).settled);
+        // shard 1 reports 60: 40 (remembered) + 60 = 100
+        assert!(report(&h, 1, 60, 2_000).settled);
+        assert_eq!(f.pokes.lock().unwrap().len(), 1);
+        // the index was evaluated: the reports are dropped, so shard 1's
+        // alone is 10 + 60 = 70 of 100
+        let f = fake(Some(100), None);
+        let h = ThresholdHandler::new(f.clone(), Arc::new(Registers(vec![10, 20])));
+        assert!(!report(&h, 0, 40, 1_000).settled);
+        // past the ttl the report of shard 0 no longer stands for its register
+        assert!(!report(&h, 1, 60, 1_000 + REPORT_TTL_MS).settled);
         assert!(f.pokes.lock().unwrap().is_empty());
     }
 

@@ -163,7 +163,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
 /// refresh keeps a lease's copy until it runs out, so a live node's copy
 /// can pass its stamp for up to a renewal before the next refresh reads
 /// the renewed one, and the refresh itself drops a lease that lapsed.
-fn live_writer(lease: &NodeLease) -> bool {
+pub(crate) fn live_writer(lease: &NodeLease) -> bool {
     !lease.revoked && has_role(lease, ROLE_INGEST)
 }
 

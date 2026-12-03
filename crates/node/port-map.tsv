@@ -710,3 +710,6 @@ src/ism_watch/link.rs	new		the queue and thread that carry a node's count report
 src/ism_watch/link_tests.rs	new		the report link tests
 src/writer/count_watch.rs	new		the writer role tells the owner's count watch of each staged commit and each opened shard
 src/boot/push_wiring/count_wiring.rs	new		starts the count watch at boot: its handler, the report thread and the writer role hooks
+src/ism_watch/send.rs	new		the owner tells the writers of each index waiting on a count the shard count at which to report, on entering the state and every period
+src/ism_watch/send_tests.rs	new		the owner's watch sender tests
+src/ism_watch/watch_link.rs	new		the transport link that carries the owner's watch to another node's writer
