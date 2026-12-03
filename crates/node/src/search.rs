@@ -59,12 +59,6 @@ pub(crate) struct Held<S: BlobStore + 'static> {
     pub(crate) unpublished: bool,
 }
 
-/// How many shards' pushed commits a node keeps for the opens that follow.
-const PUSHED_SHARDS: usize = 4096;
-
-/// The most bytes of pushed commits a node keeps.
-const PUSHED_BYTES: usize = 4_194_304;
-
 /// Serves searches of the indexes under one deployment base.
 pub struct SearchService<S: BlobStore + 'static> {
     store: Arc<PooledStore<S>>,
@@ -142,7 +136,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             node_id: node_id.to_owned(),
             budget: crate::painless_setting::installing_compile_cache(budget),
             open: Mutex::default(),
-            pushed: Mutex::new(PushedCommits::new(PUSHED_SHARDS, PUSHED_BYTES)),
+            pushed: Mutex::new(PushedCommits::new(4096, 4_194_304)),
             #[cfg(feature = "coordinator")]
             shapes: Mutex::default(),
             #[cfg(feature = "coordinator")]
@@ -278,6 +272,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Ok(_) => {}
             Err(Answer::Rest(e)) => return Err(e),
             Err(Answer::Search(e)) => return send(resp, &e),
+        }
+        if let Some(done) = self.hybrid_route(resp, &index, &source, started) {
+            return done;
         }
         let held = match self.shard(&index) {
             Ok(held) => held,
@@ -463,6 +460,9 @@ pub mod cold_cap;
 #[cfg(feature = "coordinator")]
 #[path = "coordinate.rs"]
 mod coordinate;
+#[cfg(not(feature = "coordinator"))]
+#[path = "search_hybrid_alone.rs"]
+mod hybrid_alone;
 #[cfg(feature = "coordinator")]
 #[path = "search_plan.rs"]
 mod plan;

@@ -131,6 +131,12 @@ pub fn check_depth_of(p: &Parser<'_>, what: &str) -> Result<(), DslError> {
     Ok(())
 }
 
+/// Parses the search's own `query`, the one place a `hybrid` query may stand.
+pub fn parse_top(p: &mut Parser<'_>) -> Result<Query, DslError> {
+    p.mark_top();
+    parse_inner(p)
+}
+
 /// `parseInnerQueryBuilder`: the parser is on (or just before) the query
 /// object's start; afterwards it is on the query object's end.
 pub fn parse_inner(p: &mut Parser<'_>) -> Result<Query, DslError> {
@@ -140,6 +146,7 @@ pub fn parse_inner(p: &mut Parser<'_>) -> Result<Query, DslError> {
             "[_na] query malformed, must start with start_object",
         ));
     }
+    let top = p.take_top();
     check_depth(p)?;
     if p.next_token() == Some(Kind::EndObject) {
         let at = p.location();
@@ -175,6 +182,9 @@ pub fn parse_inner(p: &mut Parser<'_>) -> Result<Query, DslError> {
         // ALLOC: one box a bool query, nested at most as deep as the tokenizer allows.
         "bool" => Query::Bool(Box::new(parse_bool(p)?)),
         // The query a wrapper holds, parsed in its place.
+        // The fused query, which only a search's own `query` may be.
+        // ALLOC: one entry a clause of the query, bounded by the request body.
+        "hybrid" => Query::More(Box::new(crate::dsl::queries::hybrid::parse(p, top)?)),
         "wrapper" => crate::dsl::queries::wrapper::parse(p)?,
         // The query a template holds, parsed in its place.
         "template" => crate::dsl::queries::template_query::parse(p)?,

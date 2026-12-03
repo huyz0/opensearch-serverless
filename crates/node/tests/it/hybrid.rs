@@ -1,0 +1,241 @@
+//! docs/specs/hybrid-query: the `hybrid` query end to end on one shard, with
+//! the normalization-processor held in memory. The stock answers, over one and
+//! several shards, are the compat fixtures'; these cover what depends on this
+//! node's own rules.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::search_pipeline::Held;
+use crate::support::{Node, request, start};
+
+const FUSE: &str = r#"{"phase_results_processors":[{"normalization-processor":{}}]}"#;
+const THREE: &str = r#"{"phase_results_processors":[{"normalization-processor":{"combination":{"technique":"arithmetic_mean","parameters":{"weights":[0.2,0.3,0.5]}}}}]}"#;
+const WITH_FILTER: &str = r#"{"request_processors":[{"filter_query":{"query":{"term":{"tag":"animal"}}}}],"phase_results_processors":[{"normalization-processor":{}}],"response_processors":[{"truncate_hits":{"target_size":1}}]}"#;
+
+const FOX: &str = r#"{"match":{"title":"fox"}}"#;
+const BROWN: &str = r#"{"match":{"title":"brown"}}"#;
+
+fn node() -> Node {
+    let node = start();
+    let held = Held(HashMap::from([
+        ("fuse", FUSE),
+        ("three", THREE),
+        ("filtered", WITH_FILTER),
+        ("plain", crate::search_pipeline::CUT),
+    ]));
+    assert!(node.service.set_search_pipelines(Arc::new(held)));
+    node
+}
+
+fn search(node: &Node, pipeline: &str, body: &str) -> (u16, String) {
+    let r = request(
+        node.addr(),
+        "POST",
+        &format!("/compat-term/_search?search_pipeline={pipeline}"),
+        Some(body.as_bytes()),
+    );
+    (r.status, r.text())
+}
+
+fn hybrid(extra: &str) -> String {
+    format!(r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]{extra}}}}},"size":10}}"#)
+}
+
+fn ids(body: &str) -> Vec<String> {
+    body.split(r#""_id":""#)
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+fn total(body: &str) -> Option<u64> {
+    let (_, rest) = body.split_once(r#""total":{"value":"#)?;
+    rest.chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+
+fn scores(body: &str) -> Vec<f64> {
+    body.split(r#""_score":"#)
+        .skip(1)
+        .map(|rest| {
+            rest.chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == 'E' || *c == '-')
+                .collect::<String>()
+                .parse()
+                .expect("a score")
+        })
+        .collect()
+}
+
+// AC-1
+#[test]
+fn a_hybrid_search_answers_every_document_a_sub_query_matches_best_first() {
+    let node = node();
+    let (s, body) = search(&node, "fuse", &hybrid(""));
+    assert_eq!(s, 200, "{body}");
+    let got = ids(&body);
+    assert_eq!(got.len(), 3, "{body}");
+    assert_eq!(total(&body), Some(3), "{body}");
+    // Document 1 matches both sub-queries and 4 and 5 one each.
+    assert_eq!(got.first().map(String::as_str), Some("1"), "{body}");
+    let found = scores(&body);
+    assert!(found.windows(2).all(|w| w[0] >= w[1]), "{found:?}");
+    assert!(found.iter().all(|s| *s > 0.0 && *s <= 1.0), "{found:?}");
+    assert!(
+        body.contains(&format!(r#""max_score":{}"#, found[0])),
+        "{body}"
+    );
+}
+
+// AC-2
+#[test]
+fn a_depth_keeps_that_many_hits_a_sub_query_and_the_total_still_counts_every_match() {
+    let node = node();
+    let (s, body) = search(&node, "fuse", &hybrid(r#","pagination_depth":1"#));
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(ids(&body).len(), 2, "one hit from each sub-query: {body}");
+    assert_eq!(total(&body), Some(3), "{body}");
+    // Without a depth the search's size is the depth.
+    let sized = r#"{"query":{"hybrid":{"queries":[{"match":{"title":"fox"}},{"match":{"title":"brown"}}]}},"size":1}"#;
+    let (s, body) = search(&node, "fuse", sized);
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(ids(&body).len(), 1, "{body}");
+    assert_eq!(total(&body), Some(3), "{body}");
+}
+
+// AC-3
+#[test]
+fn a_page_past_the_first_needs_a_depth() {
+    let node = node();
+    let body = r#"{"query":{"hybrid":{"queries":[{"match":{"title":"fox"}},{"match":{"title":"brown"}}]}},"from":1,"size":1}"#;
+    let (s, refused) = search(&node, "fuse", body);
+    assert_eq!(s, 400, "{refused}");
+    assert!(
+        refused.contains("pagination_depth param is missing in the search request"),
+        "{refused}"
+    );
+    let with = body.replace(r#"]}},"#, r#"],"pagination_depth":5}},"#);
+    let (s, page) = search(&node, "fuse", &with);
+    assert_eq!(s, 200, "{page}");
+    assert_eq!(ids(&page).len(), 1, "{page}");
+    assert_eq!(total(&page), Some(3), "{page}");
+}
+
+// AC-4
+#[test]
+fn a_hybrid_search_needs_a_normalization_processor() {
+    let node = node();
+    let (s, none) = search(&node, "_none", &hybrid(""));
+    assert_eq!(s, 400, "{none}");
+    assert!(none.contains("normalization-processor"), "{none}");
+    let (s, plain) = search(&node, "plain", &hybrid(""));
+    assert_eq!(s, 400, "a pipeline without one is no pipeline: {plain}");
+}
+
+// AC-5
+#[test]
+fn what_is_not_fused_is_refused_by_name() {
+    let node = node();
+    for (name, extra) in [
+        ("sort", r#","sort":[{"year":"asc"}]"#),
+        ("post_filter", r#","post_filter":{"term":{"tag":"animal"}}"#),
+        ("aggregations", r#","aggs":{"t":{"terms":{"field":"tag"}}}"#),
+        ("explain", r#","explain":true"#),
+        ("min_score", r#","min_score":0.1"#),
+        ("highlight", r#","highlight":{"fields":{"title":{}}}"#),
+    ] {
+        let body = format!(r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}}{extra}}}"#);
+        let (s, refused) = search(&node, "fuse", &body);
+        assert_eq!(s, 501, "{name}: {refused}");
+        assert!(refused.contains(&format!("[{name}]")), "{name}: {refused}");
+    }
+}
+
+// AC-6
+#[test]
+fn weights_must_fit_the_sub_queries_and_the_failure_is_the_phase() {
+    let node = node();
+    let (s, refused) = search(&node, "three", &hybrid(""));
+    assert_eq!(s, 400, "{refused}");
+    assert!(
+        refused.contains("The phase has failed")
+            && refused.contains("number of weights [3] must match number of sub-queries [2]"),
+        "{refused}"
+    );
+}
+
+// AC-7
+#[test]
+fn a_hybrid_query_is_the_top_level_query_only() {
+    let node = node();
+    let body = format!(r#"{{"query":{{"bool":{{"must":[{{"hybrid":{{"queries":[{FOX}]}}}}]}}}}}}"#);
+    let (s, refused) = search(&node, "fuse", &body);
+    assert_eq!(s, 400, "{refused}");
+    assert!(refused.contains("top-level query"), "{refused}");
+}
+
+// AC-8
+#[test]
+fn a_pipeline_with_a_normalization_processor_leaves_other_searches_alone() {
+    let node = node();
+    let plain = r#"{"query":{"match":{"title":"fox"}},"size":10}"#;
+    let (s, through) = search(&node, "fuse", plain);
+    let (_, bare) = search(&node, "_none", plain);
+    assert_eq!(s, 200, "{through}");
+    assert_eq!(scores(&through), scores(&bare));
+}
+
+// AC-10
+#[test]
+fn the_pipeline_s_other_processors_run_around_the_fusion() {
+    let node = node();
+    let (s, body) = search(&node, "filtered", &hybrid(""));
+    assert_eq!(s, 200, "{body}");
+    // The filter keeps animals (documents 1 and 5), and the cut keeps one.
+    assert_eq!(ids(&body).len(), 1, "{body}");
+    assert_eq!(total(&body), Some(2), "{body}");
+}
+
+// AC-11
+#[test]
+fn a_total_turned_off_is_not_written() {
+    let node = node();
+    let body = hybrid("").replace(r#""size":10"#, r#""size":10,"track_total_hits":false"#);
+    let (s, body) = search(&node, "fuse", &body);
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(total(&body), None, "{body}");
+    assert_eq!(ids(&body).len(), 3, "{body}");
+}
+
+// AC-16
+#[test]
+fn a_hybrid_item_of_a_multi_search_is_fused_and_gated_as_a_search_is() {
+    let node = node();
+    let item = |pipeline: &str| {
+        format!(
+            "{{}}\n{}\n",
+            hybrid("").replacen('{', &format!(r#"{{"search_pipeline":"{pipeline}","#), 1)
+        )
+    };
+    let ask = |pipeline: &str| {
+        let r = request(
+            node.addr(),
+            "POST",
+            "/compat-term/_msearch",
+            Some(item(pipeline).as_bytes()),
+        );
+        assert_eq!(r.status, 200, "{}", r.text());
+        r.text()
+    };
+    let fused = ask("fuse");
+    let (_, alone) = search(&node, "fuse", &hybrid(""));
+    assert_eq!(scores(&fused), scores(&alone), "{fused}");
+    assert!(!scores(&fused).is_empty(), "{fused}");
+    let refused = ask("three");
+    assert!(refused.contains("number of weights [3]"), "{refused}");
+    assert!(refused.contains(r#""status":400"#), "{refused}");
+}

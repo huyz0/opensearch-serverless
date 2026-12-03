@@ -12,7 +12,7 @@ use crate::aggs::metric::{MetricAgg, parse::parse_aggregations_with_meta};
 use crate::aggs::pipeline::PipelineAgg;
 use crate::dsl::error::DslError;
 use crate::dsl::pit::{PitRef, parse_pit};
-use crate::dsl::query::{Query, parse_inner};
+use crate::dsl::query::{Query, parse_inner, parse_top};
 use crate::dsl::search_after::{AfterValue, parse_search_after};
 use crate::dsl::sort::{SortKey, parse_sort};
 use crate::dsl::tokens::{Kind, Parser, Recorder};
@@ -136,6 +136,9 @@ pub struct SearchSource {
     /// Set by a search pipeline's `truncate_hits`: the hits answered are
     /// cut to this many. The search itself still asks for `size`.
     pub response_size_cap: Option<usize>,
+    /// Set by a search pipeline's normalization-processor: how a `hybrid`
+    /// query's sub-query scores are fused.
+    pub fusion: Option<crate::fusion::Fusion>,
     /// `search_pipeline`: the stored pipeline the body names.
     pub search_pipeline: Option<String>,
     /// The instant `now` in date math means: set by a caller that has one
@@ -202,6 +205,7 @@ impl Default for SearchSource {
             collapse: None,
             pit: None,
             response_size_cap: None,
+            fusion: None,
             search_pipeline: None,
             now_millis: None,
             total_as_int: false,
@@ -394,7 +398,7 @@ impl SearchSource {
 
     fn object(&mut self, p: &mut Parser<'_>, name: &str) -> Result<(), DslError> {
         match name {
-            "query" => self.query = Some(parse_inner(p)?),
+            "query" => self.query = Some(parse_top(p)?),
             "sort" => self.sort = parse_sort(p)?,
             "aggregations" | "aggs" => {
                 (self.aggs, self.pipelines, self.metas) = parse_aggregations_with_meta(p)?;

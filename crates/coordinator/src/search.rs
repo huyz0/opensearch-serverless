@@ -14,6 +14,7 @@ use crate::fanout::{self, TaskError};
 use crate::reduce::aggs::{AggsError, reduce_shards};
 use crate::reduce::hits::{MergeError, Merger, ShardAnswer, ShardHit, SortSpec};
 use crate::reduce::top_hits::{RenderError, fetch_page, reduce_top_hits, render_page};
+use crate::search_fuse::fuse_shards;
 use crate::search_nested;
 use oss_reader::aggs::metric::top_hits::TopHitsResult;
 use oss_reader::aggs::partial::Value;
@@ -37,6 +38,13 @@ pub trait Shards: Sync {
 
     /// The hits `query` found.
     fn hits<'a>(&self, query: &'a Self::Query) -> &'a Hits;
+
+    /// Replaces the scores of `query`'s hits (in order) with the fused ones;
+    /// only a `hybrid` search asks, and a shard of any other kind never
+    /// answers one.
+    fn set_scores(&self, query: &mut Self::Query, scores: &[f32]) {
+        let _ = (query, scores);
+    }
 
     /// Writes the JSON object of each of `positions` among `query`'s hits,
     /// in the order asked.
@@ -104,6 +112,9 @@ pub struct Params {
     pub total_as_int: bool,
     /// Whether each aggregation's key carries its type (`typed_keys`).
     pub typed_keys: bool,
+    /// How a `hybrid` query's sub-query scores are fused; `Some` exactly when
+    /// the search is one.
+    pub fusion: Option<oss_reader::fusion::Fusion>,
     /// The sibling pipeline aggregations to compute over the reduced aggregations.
     pub pipelines: Vec<oss_reader::aggs::pipeline::PipelineAgg>,
     /// The `meta` of the top-level aggregations, as `(name, JSON text)`.
@@ -129,6 +140,8 @@ pub enum SearchFailure<E> {
     Merge(MergeError),
     /// The shards' aggregations cannot be reduced.
     Aggs(AggsError),
+    /// The sub-query scores of a `hybrid` query cannot be fused.
+    Fusion(String),
     /// A shard could not render the hits the page took from it.
     Fetch {
         /// The shard's number.
@@ -196,27 +209,49 @@ fn search_scoped<T: Shards>(
             }),
         };
     }
+    let fused = match &p.fusion {
+        Some(fusion) => fuse_shards(t, &mut queries, fusion)?,
+        // ALLOC: one entry a hit the shards kept, at most five times the pagination depth.
+        None => Vec::new(),
+    };
     let mut merger: Merger<(usize, usize)> = Merger::new(p.from, p.size, p.sorts.clone());
     for (shard, query) in queries.iter().enumerate() {
         let Some(query) = query else { continue };
         let found = t.hits(query);
-        let hits = found
-            .hits
-            .iter()
-            .enumerate()
-            .map(|(at, hit)| ShardHit {
-                score: hit.score,
-                // ALLOC: one copy a merged hit, at most MAX_SORT_KEYS values.
-                sort: hit.sort.to_vec(),
-                payload: (shard, at),
-            })
-            // ALLOC: one entry a hit the shard kept, at most from + size.
-            .collect();
+        let hits = match fused.get(shard).and_then(Option::as_ref) {
+            Some(order) => order
+                .iter()
+                .map(|&(at, score)| ShardHit {
+                    score: Some(score),
+                    // ALLOC: one entry a hit the shards kept, at most five times the pagination depth.
+                    sort: Vec::new(),
+                    payload: (shard, at),
+                })
+                // ALLOC: one entry a hit the shard kept, at most five times its pagination depth.
+                .collect(),
+            None => found
+                .hits
+                .iter()
+                .enumerate()
+                .map(|(at, hit)| ShardHit {
+                    score: hit.score,
+                    // ALLOC: one copy a merged hit, at most MAX_SORT_KEYS values.
+                    sort: hit.sort.to_vec(),
+                    payload: (shard, at),
+                })
+                // ALLOC: one entry a hit the shard kept, at most from + size.
+                .collect(),
+        };
+        let max_score = match fused.get(shard).and_then(Option::as_ref) {
+            // A hybrid shard with no hit still reports 0, as the plugin's does.
+            Some(order) => Some(order.first().map_or(0.0, |&(_, score)| score)),
+            None => found.max_score,
+        };
         merger
             .absorb(ShardAnswer {
                 total: found.total,
                 exact: found.exact,
-                max_score: found.max_score,
+                max_score,
                 hits,
                 timed_out: false,
                 terminated_early: found.terminated_early,

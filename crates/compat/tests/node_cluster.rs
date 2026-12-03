@@ -192,6 +192,7 @@ fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bo
         publish_every: Duration::from_millis(10),
         publish_age_millis: 0,
         geo,
+        search_pipelines: true,
         security,
         security_admin: security.then(|| {
             (
@@ -338,6 +339,8 @@ fn an_assembled_node_answers_every_metric_fixture_as_stock_opensearch_did() {
 
 #[path = "node_cluster/geo.rs"]
 mod geo;
+#[path = "node_cluster/hybrid.rs"]
+mod hybrid;
 #[path = "node_cluster/knn_nested.rs"]
 mod knn_nested;
 

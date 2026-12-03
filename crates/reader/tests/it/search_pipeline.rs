@@ -93,8 +93,8 @@ fn what_opensearch_ships_and_this_node_does_not_build_is_unsupported_by_name() {
         (r#"{"response_processors":[{"sort":{}}]}"#, "sort"),
         (r#"{"response_processors":[{"split":{}}]}"#, "split"),
         (
-            r#"{"phase_results_processors":[{"normalization-processor":{}}]}"#,
-            "phase_results_processors",
+            r#"{"phase_results_processors":[{"score-ranker-processor":{}}]}"#,
+            "score-ranker-processor",
         ),
         (
             r#"{"request_processors":[{"oversample":{"sample_factor":2,"ignore_failure":true}}]}"#,
@@ -205,4 +205,179 @@ fn a_factor_of_one_is_allowed_and_a_string_factor_is_read_as_a_number() {
         invalid(r#"{"request_processors":[{"oversample":{"sample_factor":"many"}}]}"#)
             .contains("sample_factor")
     );
+}
+
+#[test]
+fn a_filter_over_a_hybrid_query_joins_its_own_filter() {
+    use oss_reader::dsl::queries::More;
+    let pipe = compile(r#"{"request_processors":[{"filter_query":{"query":{"term":{"a":1}}}}]}"#)
+        .expect("compiles");
+    let hybrid_filter = |s: &SearchSource| match &s.query {
+        Some(Query::More(m)) => match m.as_ref() {
+            More::Hybrid(h) => h.filter.clone(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    let mut s = source(r#"{"query":{"hybrid":{"queries":[{"match_all":{}}]}}}"#);
+    pipe.apply(&mut s).expect("runs");
+    assert!(
+        matches!(hybrid_filter(&s), Some(Query::Term { .. })),
+        "{:?}",
+        s.query
+    );
+    let mut s =
+        source(r#"{"query":{"hybrid":{"queries":[{"match_all":{}}],"filter":{"term":{"b":2}}}}}"#);
+    pipe.apply(&mut s).expect("runs");
+    assert!(matches!(hybrid_filter(&s), Some(Query::Bool(_))));
+}
+
+fn phase(config: &str) -> Result<SearchPipeline, Refused> {
+    compile(&format!(
+        r#"{{"phase_results_processors":[{{"normalization-processor":{config}}}]}}"#
+    ))
+}
+
+fn refusal_text(r: Result<SearchPipeline, Refused>) -> (&'static str, String) {
+    match r {
+        Err(Refused::Argument(m)) => ("argument", m),
+        Err(Refused::Parse(m)) => ("parse", m),
+        Err(Refused::Invalid(m)) => ("invalid", m),
+        Err(Refused::Unsupported(m)) => ("unsupported", m),
+        other => panic!("expected a refusal, got {:?}", other.map(drop)),
+    }
+}
+
+#[test]
+fn the_normalization_processor_sets_the_search_s_fusion() {
+    use oss_reader::fusion::{Combination, Normalization};
+    let pipe = phase(
+        r#"{"normalization":{"technique":"l2"},"combination":{"technique":"harmonic_mean","parameters":{"weights":[0.4,0.6]}}}"#,
+    )
+    .expect("compiles");
+    let mut s = source("{}");
+    pipe.apply(&mut s).expect("runs");
+    let f = s.fusion.expect("fusion set");
+    assert_eq!(f.normalization, Normalization::L2);
+    assert_eq!(f.combination, Combination::Harmonic);
+    assert_eq!(f.weights, vec![0.4, 0.6]);
+    let mut s = source("{}");
+    phase("{}").expect("defaults").apply(&mut s).expect("runs");
+    assert_eq!(
+        s.fusion.as_ref().expect("set").combination,
+        Combination::Arithmetic
+    );
+    compile("{}").expect("none").apply(&mut s).expect("runs");
+    assert!(s.fusion.is_none(), "a pipeline without one clears it");
+    phase(r#"{"combination":{"technique":"geometric_mean"}}"#).expect("geometric");
+}
+
+#[test]
+fn the_normalization_processor_refuses_what_stock_refuses() {
+    for (config, kind, text) in [
+        (r#"{"bogus":1}"#, "parse", "[bogus]"),
+        (
+            r#"{"ignore_failure":true}"#,
+            "unsupported",
+            "ignore_failure",
+        ),
+        (r#"{"normalization":5}"#, "parse", "isn't a map"),
+        (
+            r#"{"normalization":{"technique":5}}"#,
+            "parse",
+            "[technique]",
+        ),
+        (
+            r#"{"normalization":{"parameters":[]}}"#,
+            "parse",
+            "[parameters]",
+        ),
+        (
+            r#"{"normalization":{"technique":"x"}}"#,
+            "argument",
+            "normalization technique",
+        ),
+        (
+            r#"{"normalization":{"parameters":{"lower_bounds":[]}}}"#,
+            "unsupported",
+            "bounds",
+        ),
+        (
+            r#"{"normalization":{"technique":"l2","parameters":{"lower_bounds":[]}}}"#,
+            "argument",
+            "unrecognized",
+        ),
+        (
+            r#"{"combination":{"technique":"rrf"}}"#,
+            "argument",
+            "rrf is not supported",
+        ),
+        (
+            r#"{"normalization":{"technique":"l2"},"combination":{"technique":"rrf"}}"#,
+            "argument",
+            "normalization technique l2",
+        ),
+        (
+            r#"{"combination":{"technique":"x"}}"#,
+            "argument",
+            "combination technique",
+        ),
+        (
+            r#"{"combination":{"parameters":{"k":1}}}"#,
+            "argument",
+            "[weights]",
+        ),
+        (
+            r#"{"combination":{"parameters":{"weights":5}}}"#,
+            "argument",
+            "collection",
+        ),
+        (
+            r#"{"combination":{"parameters":{"weights":["a"]}}}"#,
+            "argument",
+            "collection",
+        ),
+        (
+            r#"{"combination":{"parameters":{"weights":[1.5,-0.5]}}}"#,
+            "argument",
+            "range",
+        ),
+        (
+            r#"{"combination":{"parameters":{"weights":[0.2,0.2]}}}"#,
+            "argument",
+            "sum of weights",
+        ),
+    ] {
+        let (got, m) = refusal_text(phase(config));
+        assert_eq!(got, kind, "{config}: {m}");
+        assert!(m.contains(text), "{config}: {m}");
+    }
+    for (config, ty) in [
+        (r#"{"normalization":true}"#, "Boolean"),
+        (r#"{"normalization":1.5}"#, "Double"),
+        (r#"{"normalization":1}"#, "Integer"),
+        (r#"{"normalization":"s"}"#, "String"),
+        (r#"{"normalization":[]}"#, "ArrayList"),
+        (r#"{"normalization":null}"#, "null"),
+    ] {
+        let (_, m) = refusal_text(phase(config));
+        assert!(m.contains(ty), "{m}");
+    }
+    let (kind, m) = refusal_text(phase("[]"));
+    assert_eq!(kind, "invalid", "{m}");
+    for def in [
+        r#"{"phase_results_processors":[5]}"#,
+        r#"{"phase_results_processors":[{"normalization-processor":{},"x":{}}]}"#,
+        r#"{"phase_results_processors":[{"nope":{}}]}"#,
+    ] {
+        assert_eq!(refusal_text(compile(def)).0, "invalid", "{def}");
+    }
+    let (kind, _) = refusal_text(compile(
+        r#"{"phase_results_processors":[{"normalization-processor":{}},{"normalization-processor":{}}]}"#,
+    ));
+    assert_eq!(kind, "unsupported");
+    let (kind, _) = refusal_text(compile(
+        r#"{"phase_results_processors":[{"score-ranker-processor":{}}]}"#,
+    ));
+    assert_eq!(kind, "unsupported");
 }

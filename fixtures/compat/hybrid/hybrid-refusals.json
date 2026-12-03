@@ -1,0 +1,1377 @@
+{
+  "name": "hybrid query, refusals",
+  "description": "Definitions the normalization-processor refuses when stored, and hybrid requests it refuses when run.",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "cleanup": [
+    {
+      "method": "DELETE",
+      "path": "/compat-hybrid-refuse",
+      "query": {
+        "ignore_unavailable": "true"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-refuse-def"
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-refuse-two"
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-refuse-bad"
+    }
+  ],
+  "steps": [
+    {
+      "name": "create compat-hybrid-refuse",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-hybrid-refuse",
+        "body": {
+          "mappings": {
+            "properties": {
+              "n": {
+                "type": "integer"
+              },
+              "t": {
+                "type": "text"
+              },
+              "tag": {
+                "type": "keyword"
+              },
+              "v": {
+                "dimension": 2,
+                "method": {
+                  "engine": "lucene",
+                  "name": "hnsw",
+                  "space_type": "l2"
+                },
+                "type": "knn_vector"
+              }
+            }
+          },
+          "settings": {
+            "index.knn": true,
+            "number_of_replicas": 0,
+            "number_of_shards": 1
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": "compat-hybrid-refuse"
+        }
+      }
+    },
+    {
+      "name": "bulk",
+      "request": {
+        "method": "POST",
+        "path": "/_bulk",
+        "ndjson": [
+          {
+            "index": {
+              "_id": "1",
+              "_index": "compat-hybrid-refuse"
+            }
+          },
+          {
+            "n": 1,
+            "t": "banana",
+            "tag": "odd",
+            "v": [
+              0.5,
+              4.0
+            ]
+          },
+          {
+            "index": {
+              "_id": "2",
+              "_index": "compat-hybrid-refuse"
+            }
+          },
+          {
+            "n": 2,
+            "t": "cherry",
+            "tag": "even",
+            "v": [
+              1.0,
+              3.6666666666666665
+            ]
+          },
+          {
+            "index": {
+              "_id": "3",
+              "_index": "compat-hybrid-refuse"
+            }
+          },
+          {
+            "n": 3,
+            "t": "apple apple",
+            "tag": "odd",
+            "v": [
+              1.5,
+              3.3333333333333335
+            ]
+          },
+          {
+            "index": {
+              "_id": "4",
+              "_index": "compat-hybrid-refuse"
+            }
+          },
+          {
+            "n": 4,
+            "t": "banana cherry",
+            "tag": "even",
+            "v": [
+              2.0,
+              3.0
+            ]
+          },
+          {
+            "index": {
+              "_id": "5",
+              "_index": "compat-hybrid-refuse"
+            }
+          },
+          {
+            "n": 5,
+            "t": "apple cherry banana",
+            "tag": "odd",
+            "v": [
+              2.5,
+              2.6666666666666665
+            ]
+          },
+          {
+            "index": {
+              "_id": "6",
+              "_index": "compat-hybrid-refuse"
+            }
+          },
+          {
+            "n": 6,
+            "t": "apple",
+            "tag": "even",
+            "v": [
+              3.0,
+              2.3333333333333335
+            ]
+          }
+        ],
+        "query": {
+          "refresh": "true"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 14,
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-hybrid-refuse",
+                "_id": "1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 0,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-refuse",
+                "_id": "2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 1,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-refuse",
+                "_id": "3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 2,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-refuse",
+                "_id": "4",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 3,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-refuse",
+                "_id": "5",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 4,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-refuse",
+                "_id": "6",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 5,
+                "_primary_term": 1,
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "put compat-hybrid-refuse-def",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-def",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {}
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "name": "put compat-hybrid-refuse-two",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-two",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "parameters": {
+                    "weights": [
+                      0.5,
+                      0.5
+                    ]
+                  },
+                  "technique": "arithmetic_mean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "name": "put pipeline: zscore normalisation",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-bad",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "normalization": {
+                  "technique": "zscore"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "provided normalization technique is not supported"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "provided normalization technique is not supported"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "put pipeline: unknown combination",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-bad",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "technique": "median"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "provided combination technique is not supported"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "provided combination technique is not supported"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "put pipeline: weights not summing to one",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-bad",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "parameters": {
+                    "weights": [
+                      0.5,
+                      0.7
+                    ]
+                  },
+                  "technique": "arithmetic_mean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "sum of weights for combination must be equal to 1.0, submitted weights: [0.5, 0.7]"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "sum of weights for combination must be equal to 1.0, submitted weights: [0.5, 0.7]"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "put pipeline: weight out of range",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-bad",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "parameters": {
+                    "weights": [
+                      1.5,
+                      -0.5
+                    ]
+                  },
+                  "technique": "arithmetic_mean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "all weights must be in range [0.0 ... 1.0], submitted weights: [1.5, -0.5]"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "all weights must be in range [0.0 ... 1.0], submitted weights: [1.5, -0.5]"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "put pipeline: weights not numbers",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-bad",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "parameters": {
+                    "weights": [
+                      "a",
+                      "b"
+                    ]
+                  },
+                  "technique": "arithmetic_mean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "parameter [weights] must be a collection of numbers"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "parameter [weights] must be a collection of numbers"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "put pipeline: weights not a list",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-bad",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "parameters": {
+                    "weights": 1
+                  },
+                  "technique": "arithmetic_mean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "parameter [weights] must be a collection of numbers"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "parameter [weights] must be a collection of numbers"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "put pipeline: unknown combination parameter",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-bad",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "parameters": {
+                    "foo": 1
+                  },
+                  "technique": "arithmetic_mean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "provided parameter for combination technique is not supported. supported parameters are [weights]"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "provided parameter for combination technique is not supported. supported parameters are [weights]"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "put pipeline: unknown normalisation parameter",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-bad",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "normalization": {
+                  "parameters": {
+                    "foo": 1
+                  },
+                  "technique": "l2"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "unrecognized parameters in normalization technique"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "unrecognized parameters in normalization technique"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "put pipeline: unknown processor key",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-refuse-bad",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "foo": 1
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "parse_exception",
+                "reason": "processor [normalization-processor] doesn't support one or more provided configuration parameters: [foo]"
+              }
+            ],
+            "type": "parse_exception",
+            "reason": "processor [normalization-processor] doesn't support one or more provided configuration parameters: [foo]"
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "six sub-queries",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-refuse/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-refuse-def"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "parsing_exception",
+                "reason": "Number of sub-queries exceeds maximum supported by [hybrid] query",
+                "line": 1,
+                "col": 152
+              }
+            ],
+            "type": "parsing_exception",
+            "reason": "Number of sub-queries exceeds maximum supported by [hybrid] query",
+            "line": 1,
+            "col": 152
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "no queries key",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-refuse/_search",
+        "body": {
+          "query": {
+            "hybrid": {}
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-refuse-def"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "parsing_exception",
+                "reason": "[hybrid] requires 'queries' field with at least one clause",
+                "line": 1,
+                "col": 21
+              }
+            ],
+            "type": "parsing_exception",
+            "reason": "[hybrid] requires 'queries' field with at least one clause",
+            "line": 1,
+            "col": 21
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "empty queries",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-refuse/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": []
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-refuse-def"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "parsing_exception",
+                "reason": "[_na] query malformed, must start with start_object",
+                "line": 1,
+                "col": 32
+              }
+            ],
+            "type": "parsing_exception",
+            "reason": "[_na] query malformed, must start with start_object",
+            "line": 1,
+            "col": 32
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "queries not an array",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-refuse/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": {
+                "match": {
+                  "t": "apple"
+                }
+              }
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-refuse-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 3,
+              "relation": "eq"
+            },
+            "max_score": 1.0,
+            "hits": [
+              {
+                "_index": "compat-hybrid-refuse",
+                "_id": "3",
+                "_score": 1.0,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-refuse",
+                "_id": "6",
+                "_score": 0.80646867,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-refuse",
+                "_id": "5",
+                "_score": 0.001,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "unknown field",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-refuse/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "foo": 1,
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-refuse-def"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "parsing_exception",
+                "reason": "Field is not supported by [hybrid] query",
+                "line": 1,
+                "col": 27
+              }
+            ],
+            "type": "parsing_exception",
+            "reason": "Field is not supported by [hybrid] query",
+            "line": 1,
+            "col": 27
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "pagination depth zero",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-refuse/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "pagination_depth": 0,
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-refuse-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/error/root_cause/0/index_uuid",
+          "reason": "index uuid"
+        },
+        {
+          "pointer": "/body/error/failed_shards/0/node",
+          "reason": "node id"
+        },
+        {
+          "pointer": "/body/error/failed_shards/0/reason/index_uuid",
+          "reason": "index uuid"
+        },
+        {
+          "pointer": "/body/error/caused_by/index_uuid",
+          "reason": "index uuid"
+        }
+      ],
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "query_shard_exception",
+                "reason": "failed to create query: pagination_depth must not be zero",
+                "index": "compat-hybrid-refuse",
+                "index_uuid": "3BV__7dHTVe-IeskdBroSw"
+              }
+            ],
+            "type": "search_phase_execution_exception",
+            "reason": "all shards failed",
+            "phase": "query",
+            "grouped": true,
+            "failed_shards": [
+              {
+                "shard": 0,
+                "index": "compat-hybrid-refuse",
+                "node": "5nVBRtHuSM21UeMwnH76aQ",
+                "reason": {
+                  "type": "query_shard_exception",
+                  "reason": "failed to create query: pagination_depth must not be zero",
+                  "index": "compat-hybrid-refuse",
+                  "index_uuid": "3BV__7dHTVe-IeskdBroSw",
+                  "caused_by": {
+                    "type": "illegal_argument_exception",
+                    "reason": "pagination_depth must not be zero"
+                  }
+                }
+              }
+            ],
+            "caused_by": {
+              "type": "query_shard_exception",
+              "reason": "failed to create query: pagination_depth must not be zero",
+              "index": "compat-hybrid-refuse",
+              "index_uuid": "3BV__7dHTVe-IeskdBroSw",
+              "caused_by": {
+                "type": "illegal_argument_exception",
+                "reason": "pagination_depth must not be zero"
+              }
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "pagination depth over max_result_window",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-refuse/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "pagination_depth": 10001,
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-refuse-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/error/root_cause/0/index_uuid",
+          "reason": "index uuid"
+        },
+        {
+          "pointer": "/body/error/failed_shards/0/node",
+          "reason": "node id"
+        },
+        {
+          "pointer": "/body/error/failed_shards/0/reason/index_uuid",
+          "reason": "index uuid"
+        },
+        {
+          "pointer": "/body/error/caused_by/index_uuid",
+          "reason": "index uuid"
+        }
+      ],
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "query_shard_exception",
+                "reason": "failed to create query: pagination_depth should be less than or equal to index.max_result_window setting",
+                "index": "compat-hybrid-refuse",
+                "index_uuid": "3BV__7dHTVe-IeskdBroSw"
+              }
+            ],
+            "type": "search_phase_execution_exception",
+            "reason": "all shards failed",
+            "phase": "query",
+            "grouped": true,
+            "failed_shards": [
+              {
+                "shard": 0,
+                "index": "compat-hybrid-refuse",
+                "node": "5nVBRtHuSM21UeMwnH76aQ",
+                "reason": {
+                  "type": "query_shard_exception",
+                  "reason": "failed to create query: pagination_depth should be less than or equal to index.max_result_window setting",
+                  "index": "compat-hybrid-refuse",
+                  "index_uuid": "3BV__7dHTVe-IeskdBroSw",
+                  "caused_by": {
+                    "type": "illegal_argument_exception",
+                    "reason": "pagination_depth should be less than or equal to index.max_result_window setting"
+                  }
+                }
+              }
+            ],
+            "caused_by": {
+              "type": "query_shard_exception",
+              "reason": "failed to create query: pagination_depth should be less than or equal to index.max_result_window setting",
+              "index": "compat-hybrid-refuse",
+              "index_uuid": "3BV__7dHTVe-IeskdBroSw",
+              "caused_by": {
+                "type": "illegal_argument_exception",
+                "reason": "pagination_depth should be less than or equal to index.max_result_window setting"
+              }
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "from without a depth",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-refuse/_search",
+        "body": {
+          "from": 1,
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-refuse-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/error/failed_shards/0/node",
+          "reason": "node id"
+        }
+      ],
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "pagination_depth param is missing in the search request"
+              }
+            ],
+            "type": "search_phase_execution_exception",
+            "reason": "all shards failed",
+            "phase": "query",
+            "grouped": true,
+            "failed_shards": [
+              {
+                "shard": 0,
+                "index": "compat-hybrid-refuse",
+                "node": "5nVBRtHuSM21UeMwnH76aQ",
+                "reason": {
+                  "type": "illegal_argument_exception",
+                  "reason": "pagination_depth param is missing in the search request"
+                }
+              }
+            ],
+            "caused_by": {
+              "type": "illegal_argument_exception",
+              "reason": "pagination_depth param is missing in the search request",
+              "caused_by": {
+                "type": "illegal_argument_exception",
+                "reason": "pagination_depth param is missing in the search request"
+              }
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "weights fewer than sub-queries",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-refuse/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "cherry"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-refuse-two"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [],
+            "type": "search_phase_execution_exception",
+            "reason": "The phase has failed",
+            "phase": "query",
+            "grouped": true,
+            "failed_shards": [],
+            "caused_by": {
+              "type": "illegal_argument_exception",
+              "reason": "number of weights [2] must match number of sub-queries [3] in hybrid query"
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "weights more than sub-queries",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-refuse/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-refuse-two"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [],
+            "type": "search_phase_execution_exception",
+            "reason": "The phase has failed",
+            "phase": "query",
+            "grouped": true,
+            "failed_shards": [],
+            "caused_by": {
+              "type": "illegal_argument_exception",
+              "reason": "number of weights [2] must match number of sub-queries [1] in hybrid query"
+            }
+          },
+          "status": 400
+        }
+      }
+    }
+  ]
+}

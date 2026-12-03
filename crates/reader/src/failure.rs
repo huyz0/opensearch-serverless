@@ -139,15 +139,31 @@ pub struct SearchError {
     /// Set when the failure happened on a shard, after the request was
     /// parsed: the body is then `SearchPhaseExecutionException`'s.
     pub shard: Option<ShardFailure>,
+    /// Set when the coordinator failed the query phase itself, not a shard:
+    /// the body is `SearchPhaseExecutionException`'s with no failed shards,
+    /// and `failure` is its cause.
+    pub phase_failed: bool,
 }
 
 impl SearchError {
+    /// A failure of the query phase on the coordinator, which wraps `cause`
+    /// as `The phase has failed`.
+    pub fn phase_failed(status: u16, cause: Failure) -> Self {
+        Self {
+            status,
+            failure: cause,
+            shard: None,
+            phase_failed: true,
+        }
+    }
+
     /// A failure of the request itself.
     pub fn request(status: u16, failure: Failure) -> Self {
         Self {
             status,
             failure,
             shard: None,
+            phase_failed: false,
         }
     }
 
@@ -158,11 +174,21 @@ impl SearchError {
             status,
             failure,
             shard: Some(shard),
+            phase_failed: false,
         }
     }
 
     /// Writes the JSON error body.
     pub fn write_body(&self, out: &mut dyn Write) -> io::Result<()> {
+        if self.phase_failed {
+            out.write_all(
+                b"{\"error\":{\"root_cause\":[],\"type\":\"search_phase_execution_exception\",\
+                  \"reason\":\"The phase has failed\",\"phase\":\"query\",\"grouped\":true,\
+                  \"failed_shards\":[],\"caused_by\":{",
+            )?;
+            self.failure.write_fields(out, true)?;
+            return write!(out, "}}}},\"status\":{}}}", self.status);
+        }
         out.write_all(b"{\"error\":{\"root_cause\":[{")?;
         self.failure.root().write_fields(out, false)?;
         out.write_all(b"}],")?;

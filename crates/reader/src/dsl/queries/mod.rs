@@ -31,6 +31,7 @@ pub mod geo_polygon;
 pub mod geo_shape;
 mod geo_shape_build;
 pub mod has_join;
+pub mod hybrid;
 pub mod inner_hits;
 pub mod intervals;
 pub mod intervals_build;
@@ -313,6 +314,8 @@ pub enum More {
     GeoShape(Box<geo_shape::GeoShape>),
     /// The k-NN plugin's `KNNQueryBuilder`.
     Knn(Box<knn::Knn>),
+    /// The neural-search plugin's `HybridQueryBuilder`.
+    Hybrid(Box<hybrid::Hybrid>),
     /// The learning to rank plugin's `sltr`, served as a rescore query.
     Sltr(Box<sltr::Sltr>),
     /// `TermsSetQueryBuilder`, and its boost.
@@ -377,6 +380,7 @@ impl More {
             | More::MatchNone { boost } => *boost,
             More::Knn(q) => q.boost,
             More::Percolate(q) => q.boost,
+            More::Hybrid(_) => 1.0,
             More::GeoBoundingBox(q) => q.boost,
             More::GeoDistance(q) => q.boost,
             More::GeoPolygon(q) => q.boost,
@@ -449,6 +453,8 @@ mod geo_distance_tests;
 mod geo_polygon_tests;
 #[cfg(test)]
 mod geo_shape_tests;
+#[cfg(test)]
+mod hybrid_tests;
 #[cfg(test)]
 mod knn_tests;
 #[cfg(test)]

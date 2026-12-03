@@ -132,6 +132,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
             .knn
             .and_then(|r| r.answer_at(std::ptr::from_ref(q.as_ref()).addr()))
             .ok_or_else(super::percolate::not_run),
+        More::Hybrid(_) => Err(unsupported("the [hybrid] query here")),
         More::Nested(q, _) => super::nested_build::nested(q, cx),
         More::GeoBoundingBox(q) => super::geo_bounding_box::build(cx, q),
         More::GeoDistance(q) => super::geo_distance::build(cx, q),

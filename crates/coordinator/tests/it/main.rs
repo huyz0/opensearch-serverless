@@ -12,6 +12,7 @@ mod filters_reduce;
 mod get;
 mod histogram_reduce;
 mod hit_merge;
+mod hybrid_fusion;
 mod index_admin;
 mod index_create;
 mod index_create_inherit;

@@ -421,7 +421,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
         {
             let mut reads = super::plan::PlanReads::default();
             let (shards, only) = self.shard_plan(index, route, &mut reads)?;
-            if shards > 1 || only.is_some() {
+            let hybrid = oss_reader::hybrid::of(source).is_some(); // fused by the merge, even on one shard
+            if shards > 1 || only.is_some() || hybrid {
                 let visit = super::coordinate::Visit {
                     shards,
                     only: only.as_deref(),
@@ -434,7 +435,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
             }
         }
         #[cfg(not(feature = "coordinator"))]
-        let _ = route;
+        {
+            let _ = route;
+            super::hybrid_alone::refuse(source)?;
+        }
         if stop.is_some_and(|stop| stop()) {
             return Err(Answer::Search(super::cancelled()));
         }

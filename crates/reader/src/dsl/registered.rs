@@ -25,6 +25,7 @@ pub const REGISTERED_QUERIES: &[&str] = &[
     "geo_shape",
     "has_child",
     "has_parent",
+    "hybrid",
     "ids",
     "intervals",
     "knn",
