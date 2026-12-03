@@ -35,7 +35,8 @@ const PARAMS: &[&str] = &[
     "preference",
 ];
 
-/// The most items one request names.
+/// The most items one request names. Each item holds its options; an
+/// artificial document in `parameters` is shared among them.
 const MAX_ITEMS: usize = 100;
 
 /// One document asked for.
@@ -92,6 +93,15 @@ impl<S: BlobStore + 'static> SearchService<S> {
         // With security on, the view is the path index's, and an item that
         // names another index is refused rather than read under it.
         let secured = self.scope.get().is_some();
+        if secured && path.is_none() {
+            return Err(Answer::Rest(RestError::exception(
+                403,
+                oss_rest::Exception::new(
+                    "security_exception",
+                    "under security, a multi term vectors request names its index in the path",
+                ),
+            )));
+        }
         let view = self.security_view(req)?;
         let mut out = resp
             .start(200, Some(JSON), Length::Chunked, &[])
@@ -221,6 +231,12 @@ fn items(req: &mut Request<'_>, path: Option<&str>) -> Result<Vec<Item>, RestErr
             Some(Value::Number(n)) => Some(n.to_string()),
             Some(_) => return Err(RestError::illegal_argument("[_id] is a string")),
         };
+        if id.is_some() && doc.contains_key("doc") {
+            return Err(RestError::illegal_argument(
+                "either [id] or [doc] can be specified, but not both!",
+            ));
+        }
+        // The template's artificial document is shared, never copied.
         let mut ask = template.clone();
         apply_keys(&mut ask, doc)?;
         if id.is_none() && ask.doc.is_none() {
@@ -258,9 +274,10 @@ fn write_failure(out: &mut dyn Write, item: &Item, e: &Answer) -> std::io::Resul
         .and_then(|mut v| v.get_mut("error").map(Value::take));
     out.write_all(b"{\"_index\":")?;
     write_json_str(&mut *out, &item.index)?;
-    if let Some(id) = &item.id {
-        out.write_all(b",\"_id\":")?;
-        write_json_str(&mut *out, id)?;
+    out.write_all(b",\"_id\":")?;
+    match &item.id {
+        Some(id) => write_json_str(&mut *out, id)?,
+        None => out.write_all(b"null")?,
     }
     out.write_all(b",\"error\":")?;
     match error {

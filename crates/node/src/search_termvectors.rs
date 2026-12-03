@@ -52,7 +52,8 @@ struct Ask {
     want: Want,
     positions: bool,
     offsets: bool,
-    doc: Option<Vec<u8>>,
+    /// An artificial document, shared by the items of a multi request.
+    doc: Option<Arc<[u8]>>,
     routing: Option<String>,
 }
 
@@ -238,7 +239,7 @@ fn apply_keys(ask: &mut Ask, keys: serde_json::Map<String, Value>) -> Result<(),
                     return Err(RestError::illegal_argument("[doc] is a JSON object"));
                 }
                 // ALLOC: the artificial document, bounded by the body.
-                ask.doc = Some(value.to_string().into_bytes());
+                ask.doc = Some(Arc::from(value.to_string().into_bytes()));
             }
             "fields" => {
                 let names = value

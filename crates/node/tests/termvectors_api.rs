@@ -282,7 +282,7 @@ fn a_multi_term_vectors_answers_each_item_as_term_vectors_answers_it() {
         "POST",
         "/_mtermvectors",
         Some(
-            r#"{"docs":[{"_index":"nosuch","_id":"a"},{"_index":"docs","_id":"zz"},{"_index":"docs","_id":"c"}]}"#,
+            r#"{"docs":[{"_index":"nosuch","_id":"a"},{"_index":"docs","_id":"zz"},{"_index":"docs","_id":"c"},{"_index":"nosuch","doc":{"t":"x"}}]}"#,
         ),
     );
     assert_eq!(mixed.status, 200, "{}", mixed.text());
@@ -301,6 +301,11 @@ fn a_multi_term_vectors_answers_each_item_as_term_vectors_answers_it() {
     );
     assert_eq!(m["docs"][1]["found"], false, "{m}");
     assert_eq!(m["docs"][2]["found"], true, "{m}");
+    assert!(m["docs"][3]["_id"].is_null(), "{m}");
+    assert!(
+        m["docs"][3].get("_id").is_some(),
+        "stock writes a null id: {m}"
+    );
 
     // AC-4: what stock's validation refuses, and the cap.
     let many = format!(
@@ -315,6 +320,10 @@ fn a_multi_term_vectors_answers_each_item_as_term_vectors_answers_it() {
         ("/_mtermvectors", r#"{"docs":[{"_id":"a"}]}"#),
         ("/docs/_mtermvectors", r#"{"docs":[{"fields":["t"]}]}"#),
         ("/docs/_mtermvectors", r#"{"docs":[{"_id":"a"}],"other":1}"#),
+        (
+            "/docs/_mtermvectors",
+            r#"{"docs":[{"_id":"a","doc":{"t":"x"}}]}"#,
+        ),
         ("/docs/_mtermvectors", many.as_str()),
     ] {
         let refused = call("POST", target, Some(body));

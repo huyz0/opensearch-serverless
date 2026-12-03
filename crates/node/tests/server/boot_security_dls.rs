@@ -147,6 +147,43 @@ fn a_dls_role_sees_only_matching_documents_through_search_and_count() {
     assert!(!hidden.1.contains("term_vectors"), "{hidden:?}");
     let ungranted = send(&n, USER, "GET", "/other/_termvectors/1", None);
     assert_eq!(ungranted.0, 403, "{ungranted:?}");
+    // docs/specs/mtermvectors AC-7: `_mtermvectors` holds every item to the
+    // path's index under its view, and needs a path index.
+    let multi = send(
+        &n,
+        USER,
+        "POST",
+        "/docs/_mtermvectors",
+        Some(r#"{"docs":[{"_id":"1"},{"_id":"3"},{"_index":"other","_id":"1"}]}"#),
+    );
+    assert_eq!(multi.0, 200, "{multi:?}");
+    let v: serde_json::Value = serde_json::from_str(&multi.1).expect("json");
+    assert_eq!(v["docs"][0]["found"], true, "{multi:?}");
+    assert_eq!(v["docs"][1]["found"], false, "{multi:?}");
+    assert_eq!(
+        v["docs"][2]["error"]["type"], "security_exception",
+        "{multi:?}"
+    );
+    assert!(v["docs"][2].get("term_vectors").is_none(), "{multi:?}");
+    let pathless = send(
+        &n,
+        USER,
+        "POST",
+        "/_mtermvectors",
+        Some(r#"{"docs":[{"_index":"docs","_id":"1"}]}"#),
+    );
+    assert_eq!(pathless.0, 403, "{pathless:?}");
+    let pathless = admin(
+        &n,
+        "POST",
+        "/_mtermvectors",
+        Some(r#"{"docs":[{"_index":"docs","_id":"1"}]}"#),
+    );
+    assert_eq!(pathless.0, 403, "{pathless:?}");
+    assert!(
+        pathless.1.contains("names its index in the path"),
+        "{pathless:?}"
+    );
     // Nobody else's view changes.
     let admin_all = admin(
         &n,
