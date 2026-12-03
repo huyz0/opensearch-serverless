@@ -736,3 +736,4 @@ src/by_query/tasks/limit_tests.rs	new		one user's share of the running by-query 
 src/by_query/tasks/limit.rs	new		the per-user cap on running by-query tasks; no Java counterpart
 src/writer/percolator_check.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorFieldMapper.java@429b4cbc	parse: the stored query parsed and built with the reader query parser against the index mapping; a pinned field read as no tokens
 src/writer/percolator_check_tests.rs	new		tests of the writer check of a stored percolator query
+src/assemble_reader_store.rs	new		the reader's hedged store and its buffer count, split from assemble.rs

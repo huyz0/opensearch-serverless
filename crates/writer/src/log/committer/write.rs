@@ -153,7 +153,7 @@ impl NodeLogCommitter {
         add_nanos(&self.timings.put_nanos, took);
         self.timings.puts.fetch_add(1, Ordering::Relaxed);
         if appended.is_ok() {
-            self.hedge_delay.note_put_took(took, len);
+            self.hedge_delay.note_took(took, len);
         }
         let landed_records: u64 = batches
             .iter()
