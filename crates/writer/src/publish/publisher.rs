@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use lucene_store::Directory;
 use oss_blob::{BlobStore, SwapOutcome};
-use oss_format::{ManifestEntry, ShardRef, encode_manifest_with_digest};
+use oss_format::{ManifestEntry, ShardRef, encode_manifest_with_docs};
 
 use super::PublishError;
 use super::commit_register::{CommitRegister, OwnRegister};
@@ -57,6 +57,8 @@ pub struct ShardPublisher {
     /// [`Self::set_digest`]; taken by that publish, so a publish nobody gave
     /// one to writes none.
     pub(super) digest: Option<oss_format::PruningDigest>,
+    /// The next commit's live documents ([`Self::set_docs`]), taken like the digest.
+    pub(super) docs: Option<u64>,
     /// A commit adopted for a hand-over: until one swap lands, no publish
     /// reads the register to build on, so a register that moved is never
     /// overwritten.
@@ -101,6 +103,7 @@ impl ShardPublisher {
             adopted: None,
             strict: false,
             digest: None,
+            docs: None,
         })
     }
 
@@ -121,8 +124,7 @@ impl ShardPublisher {
     }
 
     /// Sends this shard's next publishes' small segment blobs to node packs
-    /// (`Some`), or to blobs of their own (`None`, the default). Decided per
-    /// publish, so a switch of the setting takes effect at the next one.
+    /// (`Some`) or to blobs of their own (`None`, the default), per publish.
     pub fn use_packs(&mut self, placement: Option<PackPlacement>) {
         self.packs = placement;
     }
@@ -133,10 +135,14 @@ impl ShardPublisher {
         self.swap_deadline = deadline;
     }
 
-    /// Gives the next publish the pruning digest of the commit it uploads.
-    /// The digest must describe exactly that commit's files, or be wider.
+    /// Gives the next publish its commit's pruning digest: exact, or wider.
     pub fn set_digest(&mut self, digest: Option<oss_format::PruningDigest>) {
         self.digest = digest;
+    }
+
+    /// Gives the next publish its commit's live document count (ADR 0111).
+    pub fn set_docs(&mut self, docs: Option<u64>) {
+        self.docs = docs;
     }
 
     /// Publishes the commit whose files are `files` in `dir`, as `writer` of
@@ -249,7 +255,7 @@ impl ShardPublisher {
         // An adopted commit's one chance: it is spent by this publish, and a
         // swap lost over it is not retried over what the register holds now.
         let adopted = self.adopted.take();
-        let digest = self.digest.take();
+        let (digest, docs) = (self.digest.take(), self.docs.take());
         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
         let mut uploaded: BTreeMap<String, Known> = BTreeMap::new();
         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
@@ -302,13 +308,14 @@ impl ShardPublisher {
             } else {
                 -1
             };
-            let manifest = encode_manifest_with_digest(
+            let manifest = encode_manifest_with_docs(
                 term,
                 writer,
                 &refs,
                 wal_ordinal,
                 stage_sequence,
                 digest.as_ref(),
+                docs,
             )?;
             // Collection deletes a pack no manifest names once it is old
             // enough; a swap this late could name one already gone.
