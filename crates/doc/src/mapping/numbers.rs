@@ -75,8 +75,9 @@ impl Num {
 }
 
 /// `Double.parseDouble`: optional surrounding whitespace, a sign, digits with
-/// an optional fraction and exponent, an optional `d`/`f` suffix, or `NaN`
-/// and `Infinity`. Hexadecimal floating point is not taken.
+/// an optional fraction and exponent, or a hexadecimal significand with a
+/// binary exponent (`0x1.8p3`), an optional `d`/`f` suffix, or `NaN` and
+/// `Infinity`.
 pub fn java_parse_double(text: &str) -> Option<f64> {
     let t = text.trim_matches(|c: char| c <= ' ');
     let unsigned = t.strip_prefix(['+', '-']).unwrap_or(t);
@@ -95,6 +96,10 @@ pub fn java_parse_double(text: &str) -> Option<f64> {
     let body = unsigned
         .strip_suffix(['d', 'D', 'f', 'F'])
         .unwrap_or(unsigned);
+    if let Some(hex) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+        let v = parse_hex_double(hex)?;
+        return Some(if negative { -v } else { v });
+    }
     let b = body.as_bytes();
     let digits = |from: usize| {
         b.get(from..)
@@ -126,6 +131,83 @@ pub fn java_parse_double(text: &str) -> Option<f64> {
     }
     let v = body.parse::<f64>().ok()?;
     Some(if negative { -v } else { v })
+}
+
+/// `FloatingDecimal.parseHexString` after the `0x`: hexadecimal digits with
+/// an optional point, then `p` and a signed decimal exponent, rounded to the
+/// nearest double, ties to even, subnormals included.
+fn parse_hex_double(hex: &str) -> Option<f64> {
+    let (significand, exponent) = hex.split_once(['p', 'P'])?;
+    let (whole, fraction) = significand.split_once('.').unwrap_or((significand, ""));
+    if whole.len().saturating_add(fraction.len()) == 0 {
+        return None;
+    }
+    let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    // Saturates far beyond any double's range; the result is then 0 or infinity.
+    let magnitude = digits.bytes().fold(0i64, |acc, c| {
+        acc.saturating_mul(10)
+            .saturating_add(i64::from(c.wrapping_sub(b'0')))
+            .min(1 << 40)
+    });
+    let mut exp = if exponent.starts_with('-') {
+        0i64.saturating_sub(magnitude)
+    } else {
+        magnitude
+    };
+    // The first 60 significant bits, and whether any bit after them is set.
+    let mut mantissa: u64 = 0;
+    let mut sticky = false;
+    for (i, c) in whole.chars().chain(fraction.chars()).enumerate() {
+        let d = u64::from(c.to_digit(16)?);
+        let in_fraction = i >= whole.len();
+        if mantissa >> 56 == 0 {
+            mantissa = (mantissa << 4) | d;
+            if in_fraction {
+                exp = exp.saturating_sub(4);
+            }
+        } else {
+            sticky |= d != 0;
+            if !in_fraction {
+                exp = exp.saturating_add(4);
+            }
+        }
+    }
+    if mantissa == 0 {
+        return Some(0.0);
+    }
+    // Round to 53 bits, or fewer where the result is subnormal (its lowest
+    // bit no lower than 2^-1074).
+    let bits = i64::from(64u32.saturating_sub(mantissa.leading_zeros()));
+    let shift = (bits.saturating_sub(53)).max((-1074i64).saturating_sub(exp));
+    if shift > 0 {
+        // Past 61 bits every bit is dropped and below half: the result is 0.
+        let by = u32::try_from(shift.min(62)).unwrap_or(62);
+        let kept = mantissa >> by;
+        let dropped = mantissa & 1u64.wrapping_shl(by).wrapping_sub(1);
+        let half = 1u64.wrapping_shl(by.saturating_sub(1));
+        let round_up = dropped > half || (dropped == half && (sticky || kept & 1 == 1));
+        mantissa = kept.saturating_add(u64::from(round_up));
+        exp = exp.saturating_add(shift);
+    }
+    // `mantissa` fits 54 bits, so it converts exactly; scaling by powers of
+    // two is exact until it overflows to infinity or the value is subnormal,
+    // where the rounding above already made it exact.
+    #[allow(clippy::cast_precision_loss)]
+    let mut v = mantissa as f64;
+    while exp > 0 && v.is_finite() {
+        let step = exp.min(1000);
+        v *= 2f64.powi(i32::try_from(step).unwrap_or(1000));
+        exp = exp.saturating_sub(step);
+    }
+    while exp < 0 && v != 0.0 {
+        let step = exp.max(-1000);
+        v *= 2f64.powi(i32::try_from(step).unwrap_or(-1000));
+        exp = exp.saturating_sub(step);
+    }
+    Some(v)
 }
 
 /// What Jackson reads from a JSON value, as the Java's `value.toString()`.

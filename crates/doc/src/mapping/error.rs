@@ -168,6 +168,31 @@ impl MappingError {
         Self::new("parse_exception", reason)
     }
 
+    /// `OpenSearchException` itself, which renders as `exception`.
+    pub fn opensearch(reason: &str) -> Self {
+        Self::new("exception", reason)
+    }
+
+    /// `XContentParseException`.
+    pub fn x_content_parse(reason: &str) -> Self {
+        Self::new("x_content_parse_exception", reason)
+    }
+
+    /// `InvalidShapeException`.
+    pub fn invalid_shape(reason: &str) -> Self {
+        Self::new("invalid_shape_exception", reason)
+    }
+
+    /// `IndexOutOfBoundsException`.
+    pub fn index_out_of_bounds(reason: &str) -> Self {
+        Self::new("index_out_of_bounds_exception", reason)
+    }
+
+    /// `UnsupportedOperationException`.
+    pub fn unsupported_operation(reason: &str) -> Self {
+        Self::new("unsupported_operation_exception", reason)
+    }
+
     /// A valid mapping this node does not index yet.
     pub fn unsupported(reason: &str) -> Self {
         Self::new(UNSUPPORTED, reason)
