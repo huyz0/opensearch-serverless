@@ -3,9 +3,10 @@
 //! `AggregatorFactories.Builder.validate` makes of one inside its bucket
 //! aggregation.
 
+use crate::aggs::bucket::date_histogram_parse::time_value_millis;
 use crate::aggs::metric::{Metric, MetricAgg};
 use crate::aggs::pipeline::parse::{has_buckets, metric_builder, reads_metric, validation};
-use crate::aggs::pipeline::{BucketValue, PipelineAgg, PipelineKind};
+use crate::aggs::pipeline::{BucketValue, PipelineAgg, PipelineKind, SiblingOptions};
 use crate::dsl::error::DslError;
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::suggest;
@@ -60,6 +61,7 @@ pub(super) fn pipeline(
 fn derivative(p: &mut Parser<'_>, name: &str) -> Result<PipelineAgg, DslError> {
     let mut path: Option<Path> = None;
     let mut insert_zeros = false;
+    let mut unit: Option<f64> = None;
     let mut key = "";
     loop {
         let token = match p.next_token() {
@@ -77,11 +79,11 @@ fn derivative(p: &mut Parser<'_>, name: &str) -> Result<PipelineAgg, DslError> {
                 "insert_zeros" => insert_zeros = true,
                 other => return Err(invalid_gap(p, other)),
             },
-            (Kind::String, "format" | "unit") => {
-                // ALLOC: error path; one message.
-                return Err(DslError::unsupported(&format!(
-                    "the [{key}] of a [derivative] aggregation"
-                )));
+            (Kind::String, "unit") => unit = Some(derivative_unit(p.text())?),
+            (Kind::String, "format") => {
+                return Err(DslError::unsupported(
+                    "the [format] of a [derivative] aggregation",
+                ));
             }
             (Kind::String | Kind::StartArray, _)
                 if !(token == Kind::StartArray && key == "buckets_path") =>
@@ -133,7 +135,34 @@ fn derivative(p: &mut Parser<'_>, name: &str) -> Result<PipelineAgg, DslError> {
             format!("Missing required field [buckets_path] for derivative aggregation [{name}]"),
         ));
     };
-    Ok(pipeline(name, PipelineKind::Derivative, path, insert_zeros))
+    let mut derivative = pipeline(name, PipelineKind::Derivative, path, insert_zeros);
+    // ALLOC: one boxed option, only for a derivative with a unit.
+    derivative.options = unit.map(|ms| Box::new(SiblingOptions::Unit(ms)));
+    Ok(derivative)
+}
+
+/// `DerivativePipelineAggregationBuilder.createInternal`'s `xAxisUnits`: a
+/// calendar unit's base duration, or a time value, in milliseconds.
+fn derivative_unit(text: &str) -> Result<f64, DslError> {
+    // `DateTimeUnit`'s base units: a year and a month are their average
+    // lengths in the Gregorian cycle, a quarter a fourth of a year.
+    let calendar = match text {
+        "year" | "1y" => Some(31_556_952_000.0),
+        "quarter" | "1q" => Some(7_889_238_000.0),
+        "month" | "1M" => Some(2_629_746_000.0),
+        "week" | "1w" => Some(604_800_000.0),
+        "day" | "1d" => Some(86_400_000.0),
+        "hour" | "1h" => Some(3_600_000.0),
+        "minute" | "1m" => Some(60_000.0),
+        "second" | "1s" => Some(1_000.0),
+        _ => None,
+    };
+    match calendar {
+        Some(ms) => Ok(ms),
+        None => time_value_millis(text, "DerivativePipelineAggregationBuilder.unit")
+            .map(|ms| ms as f64)
+            .map_err(DslError::illegal),
+    }
 }
 
 pub(super) fn invalid_gap(p: &Parser<'_>, given: &str) -> DslError {

@@ -346,7 +346,7 @@ fn typed_keys_name_a_result_by_its_type() {
     let body = r#"{"buckets":[{"key":1,"doc_count":1,"sum#s":{"value":1.0}},{"key":2,"doc_count":1,"sum#s":{"value":4.0}}]}"#;
     assert_eq!(
         applied(&[&d], body, true),
-        r#"{"buckets":[{"key":1,"doc_count":1,"sum#s":{"value":1.0}},{"key":2,"doc_count":1,"sum#s":{"value":4.0},"simple_value#d":{"value":3.0}}]}"#
+        r#"{"buckets":[{"key":1,"doc_count":1,"sum#s":{"value":1.0}},{"key":2,"doc_count":1,"sum#s":{"value":4.0},"derivative#d":{"value":3.0}}]}"#
     );
 }
 

@@ -21,6 +21,8 @@ mod sort_parse;
 #[cfg(test)]
 mod bucket_stats_tests;
 #[cfg(test)]
+mod derivative_unit_tests;
+#[cfg(test)]
 mod moving_tests;
 #[cfg(test)]
 mod parent_parse_tests;
@@ -142,7 +144,10 @@ impl PipelineKind {
             Self::Stats => "stats_bucket",
             Self::ExtendedStats => "extended_stats_bucket",
             Self::Percentiles => "percentiles_bucket",
-            Self::Derivative | Self::CumulativeSum | Self::SerialDiff => "simple_value",
+            // `InternalDerivative` names its own type; the others are
+            // `InternalSimpleValue`.
+            Self::Derivative => "derivative",
+            Self::CumulativeSum | Self::SerialDiff => "simple_value",
             Self::BucketSort => "bucket_sort",
             Self::BucketScript | Self::MovingFn => "simple_value",
             Self::BucketSelector => "bucket_selector",
@@ -228,6 +233,10 @@ pub enum SiblingOptions {
     },
     /// An `extended_stats_bucket`'s `sigma`, at least 0.
     Sigma(f64),
+    /// A `derivative`'s `unit`, in milliseconds: each result is also
+    /// written per unit of the bucket keys' distance, as
+    /// `normalized_value`.
+    Unit(f64),
 }
 
 /// `PercentilesBucketPipelineAggregationBuilder`'s default `percents`.
