@@ -203,3 +203,23 @@ fn a_multi_term_vectors_is_its_index_read_action() {
         );
     }
 }
+
+// docs/specs/index-stats: an index's stats is its monitor action, and the
+// index-less form needs all_access.
+#[test]
+fn index_stats_is_its_index_monitor_action() {
+    for path in ["/{index}/_stats", "/{index}/_stats/{metric}"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), path),
+            Rule::Index("indices:monitor/stats"),
+            "{path}"
+        );
+    }
+    for path in ["/_stats", "/_stats/{metric}"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), path),
+            Rule::AllAccess,
+            "{path}"
+        );
+    }
+}

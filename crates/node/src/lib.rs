@@ -123,6 +123,8 @@ pub mod index_cache;
 pub mod index_delete;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_route;
+#[cfg(feature = "writer")]
+mod index_stats;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_templates;
 #[cfg(feature = "writer")]

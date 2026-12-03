@@ -488,5 +488,5 @@ pub fn routes(router: Router, service: Arc<CatService>) -> Result<Router, RouteE
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.segments(req, resp),
         )?;
     }
-    Ok(router)
+    crate::index_stats::routes(router, &service)
 }

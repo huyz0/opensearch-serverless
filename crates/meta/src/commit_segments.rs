@@ -1,6 +1,7 @@
 //! The segments of a shard's live commit, from the file names and lengths
-//! its manifest records. Read for `_cat/segments`, one register GET a shard
-//! (a bucketed member's from its bucket's manifest), nothing else.
+//! its manifest records. Read for `_cat/segments` and index `_stats`, one
+//! register GET a shard (a bucketed member's from its bucket's manifest),
+//! nothing else.
 
 use std::collections::BTreeMap;
 
@@ -30,6 +31,9 @@ pub struct CommitSegments {
     pub segments: Vec<SegmentSummary>,
     /// The commit's live documents.
     pub docs: Option<u64>,
+    /// The bytes of every file of the commit, `segments_N` too, as
+    /// `commit_bytes` sums them; none when a length is not recorded.
+    pub bytes: Option<u64>,
 }
 
 impl DescriptorStore {
@@ -120,6 +124,7 @@ fn segments_of(manifest: &CommitManifest<'_>) -> CommitSegments {
     CommitSegments {
         segments,
         docs: u64::try_from(manifest.docs).ok(),
+        bytes: crate::commit_bytes::summed(manifest),
     }
 }
 
@@ -153,6 +158,7 @@ mod tests {
             encode_manifest_with_docs(1, None, &entries, -1, -1, None, Some(4)).expect("manifest");
         let got = segments_of(&CommitManifest::parse(&value).expect("parses"));
         assert_eq!(got.docs, Some(4));
+        assert_eq!(got.bytes, Some(155), "segments_N counted too");
         assert_eq!(
             got.segments,
             [

@@ -55,7 +55,7 @@ impl DescriptorStore {
 }
 
 /// The manifest's file lengths summed; none when one is not recorded.
-fn summed(manifest: &CommitManifest<'_>) -> Option<u64> {
+pub(crate) fn summed(manifest: &CommitManifest<'_>) -> Option<u64> {
     manifest
         .files()
         .iter()
