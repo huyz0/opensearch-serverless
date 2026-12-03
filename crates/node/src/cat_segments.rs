@@ -37,12 +37,11 @@ const COLUMNS: [&str; 15] = [
 ];
 
 /// The columns drawn when `h` names none: stock's, less the three a
-/// segment's own files hold.
+/// segment's own files hold and `ip`, as no node holds a shard.
 const DEFAULTS: &[&str] = &[
     "index",
     "shard",
     "prirep",
-    "ip",
     "segment",
     "generation",
     "size",
@@ -81,6 +80,9 @@ const ALIASES: &[(&str, &str)] = &[
     ("isCompound", "compound"),
 ];
 
+/// The most rows a table draws, as `_cat/shards`'s.
+const MAX_ROWS: usize = indices::MAX_SIZE;
+
 /// Where `size` is in a row, in bytes until drawn.
 const SIZE_AT: usize = 9;
 
@@ -98,8 +100,7 @@ impl CatService {
         let sort = req.param("s");
         let format = req.param("format");
         let verbose = flag(req, "v", false);
-        let unit = indices::byte_unit(req.param("bytes").as_deref())
-            .map_err(RestError::illegal_argument)?;
+        let bytes = req.param("bytes");
         req.body().reserve(DESCRIPTOR_BUFFER)?;
         // ALLOC: one buffer a request, DESCRIPTOR_BUFFER, reserved above.
         let mut buf = vec![0u8; DESCRIPTOR_BUFFER];
@@ -136,6 +137,11 @@ impl CatService {
         table
             .shape(columns.as_deref(), sort.as_deref())
             .map_err(RestError::illegal_argument)?;
+        let unit = if table.draws("size") {
+            indices::byte_unit(bytes.as_deref()).map_err(RestError::illegal_argument)?
+        } else {
+            None
+        };
         // ALLOC: one commit a shard, at most MAX_SIZE_READS.
         let commits: Vec<Commit<'_>> = shards
             .iter()
@@ -152,13 +158,28 @@ impl CatService {
                 .ok()
                 .flatten()
         })?;
+        let rows = read
+            .iter()
+            .flatten()
+            .fold(0usize, |n, c| n.saturating_add(c.segments.len()));
+        if rows > MAX_ROWS {
+            return Err(refuse(
+                400,
+                "too_many_segments",
+                // ALLOC: error path; the refusal's words.
+                format!(
+                    "these shards hold {rows} segments, and at most {MAX_ROWS} are drawn a \
+                     request: name fewer indices"
+                ),
+            ));
+        }
         for ((index, _, _, shard), commit) in shards.iter().zip(read) {
             let Some(CommitSegments { segments, docs }) = commit else {
                 continue;
             };
             let one = segments.len() == 1;
             for segment in segments {
-                // ALLOC: fifteen short cells a segment, bounded by the commits read.
+                // ALLOC: fifteen short cells a segment, at most MAX_ROWS segments.
                 table.row_opt([
                     Some(index.clone()),
                     Some(shard.to_string()),

@@ -70,7 +70,6 @@ fn a_row_is_a_segment_of_each_live_commit_at_a_get_a_shard() {
             "index",
             "shard",
             "prirep",
-            "ip",
             "segment",
             "generation",
             "size",
@@ -116,6 +115,12 @@ fn the_columns_answer_by_alias_and_docs_only_when_named() {
     assert_eq!(v[0]["dc"], "5", "a one-segment shard's docs: {v}");
     assert_eq!(v[1]["s"], "1", "{v}");
     assert!(v[1]["dc"].is_null() || v[1]["dc"] == "null", "{v}");
+    assert_eq!(v.as_array().map(Vec::len), Some(3), "{v}");
+    let sorted = get(&r, "/_cat/segments/one?h=seg,size&s=size:desc");
+    assert_eq!(sorted.text(), "_a 100b\n_0 10b\n_1 10b\n", "by bytes");
+    // A unit is read only when the size is drawn.
+    assert_eq!(get(&r, "/_cat/segments/one?h=seg&bytes=bogus").status, 200);
+    assert_eq!(get(&r, "/_cat/segments/one?bytes=bogus").status, 400);
     let plain = get(&r, "/_cat/segments/one?v");
     assert!(!plain.text().contains("docs.count"), "{}", plain.text());
 }
@@ -124,9 +129,42 @@ fn the_columns_answer_by_alias_and_docs_only_when_named() {
 #[test]
 fn past_the_shard_bound_nothing_is_read() {
     let r = rig();
+    index(&r, "hundred", 100);
+    let (at, read) = sent(&r, || get(&r, "/_cat/segments/hundred"));
+    assert_eq!(at.status, 200, "{}", at.text());
+    assert_eq!(
+        read,
+        [(S3Op::Get, 101)],
+        "at the bound, every shard is read"
+    );
     index(&r, "big", 101);
     let (reply, read) = sent(&r, || get(&r, "/_cat/segments/big"));
     assert_eq!(reply.status, 400, "{}", reply.text());
     assert!(reply.text().contains("too_many_shards"), "{}", reply.text());
     assert_eq!(read, [(S3Op::Get, 1)], "the descriptor alone");
+}
+
+// docs/specs/cat-segments AC-5
+#[test]
+fn past_the_row_bound_the_table_is_refused() {
+    let r = rig();
+    index(&r, "many", 1);
+    // ALLOC: a test manifest of single-file segments.
+    let names: Vec<String> = (0..5_001).map(|g| format!("_{g}.si")).collect();
+    let files: Vec<(&str, u64)> = names.iter().map(|n| (n.as_str(), 1)).collect();
+    publish(&r, "many", 0, &files, None);
+    let refused = get(&r, "/_cat/segments/many");
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(
+        refused.text().contains("too_many_segments"),
+        "{}",
+        refused.text()
+    );
+    index(&r, "most", 1);
+    let names: Vec<String> = (0..5_000).map(|g| format!("_{g}.si")).collect();
+    let files: Vec<(&str, u64)> = names.iter().map(|n| (n.as_str(), 1)).collect();
+    publish(&r, "most", 0, &files, None);
+    let at = get(&r, "/_cat/segments/most?h=seg");
+    assert_eq!(at.status, 200);
+    assert_eq!(at.text().lines().count(), 5_000);
 }
