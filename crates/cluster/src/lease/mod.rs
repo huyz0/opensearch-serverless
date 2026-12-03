@@ -30,6 +30,7 @@ mod oracle;
 mod peer_view;
 mod peers;
 mod refresh;
+pub mod verdict;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;

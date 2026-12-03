@@ -53,3 +53,4 @@ src/routing/index.rs	port	serverless/shell/src/main/java/org/opensearch/serverle
 src/lease/peer_view.rs	new		a node takes the fleet view from a peer that read the store lately (ADR 0113); the Java reads the store every refresh
 src/lease/heartbeat.rs	new		the heartbeat ring and the tracker of silent nodes (ADR 0113 stage 2); the Java judges liveness by lease expiry alone
 src/lease/dead.rs	new		a verdict that a node is dead: revoke the lease first, then the index (ADR 0113 stage 2); the Java revokes only an expired lease
+src/lease/verdict.rs	new		the rules for deciding a silent node is dead: watchers, probes, stand-down and a rate cap (ADR 0113 stage 2); the Java judges liveness by lease expiry alone
