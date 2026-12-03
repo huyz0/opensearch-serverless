@@ -53,10 +53,10 @@ impl Membership {
         }
     }
 
-    /// `lease` with the heartbeat role added when advertised.
+    /// `lease` with the heartbeat role added when advertised (the role set
+    /// holds each role once).
     pub(super) fn with_handler_role(&self, mut lease: NodeLease) -> NodeLease {
-        let has = lease.roles().iter().any(|r| r == HEARTBEAT_ROLE);
-        if !has && self.advertise_heartbeat.load(Ordering::Acquire) {
+        if self.advertise_heartbeat.load(Ordering::Acquire) {
             let mut roles = lease.roles().to_vec(); // ALLOC: a node's few roles, a renewal.
             roles.push(HEARTBEAT_ROLE.to_owned()); // ALLOC: one role.
             lease.set_roles(roles);

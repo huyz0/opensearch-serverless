@@ -446,3 +446,28 @@ fn cat_recovery_answers_no_recoveries_with_stock_columns() {
     let one = text(&r, "/_cat/recovery/logs?format=json");
     assert_eq!(one.trim(), "[]");
 }
+
+#[test]
+fn the_role_that_says_a_node_answers_heartbeats_is_shown_on_no_route() {
+    let r = rig();
+    *r.fake.members.lock().expect("lock") = vec![lease(
+        "n1",
+        "10.0.0.1:9300",
+        &["heartbeat", "ingest", "search"],
+        None,
+    )];
+    let info = json(&r, "/_nodes");
+    assert_eq!(
+        info["nodes"]["n1"]["roles"],
+        serde_json::json!(["ingest", "search"])
+    );
+    let stats = json(&r, "/_nodes/stats");
+    assert_eq!(
+        stats["nodes"]["n1"]["roles"],
+        serde_json::json!(["ingest", "search"])
+    );
+    let (reply, _) = sent(&r, || get(&r, "/_cat/nodes?format=json"));
+    let rows: serde_json::Value = serde_json::from_str(&reply.text()).expect("JSON");
+    assert_eq!(rows[0]["node.roles"], "ingest,search");
+    assert_eq!(rows[0]["node.role"], "is");
+}

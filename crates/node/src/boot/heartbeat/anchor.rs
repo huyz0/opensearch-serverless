@@ -187,4 +187,14 @@ mod tests {
         m.renew(&base).expect("renew");
         assert!(!has_role(&m));
     }
+
+    #[test]
+    fn turning_the_mode_off_while_the_anchor_is_stamped_rolls_the_stamp_back() {
+        let m = fleet(&[("a", true)]);
+        assert!(apply(&m, Mode::Anchor));
+        m.take_renewal_request();
+        assert!(!apply(&m, Mode::Off));
+        assert_eq!(m.stamp_lifetime_millis(), 60_000);
+        assert!(m.take_renewal_request(), "cut back at the next tick");
+    }
 }

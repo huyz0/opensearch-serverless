@@ -22,7 +22,7 @@ use crate::health_route::HealthSource;
 use crate::info_route::STOCK_VERSION;
 use crate::route_util::{flag, refuse, send_table};
 
-mod roles;
+pub(crate) mod roles;
 use roles::{abbreviations, shown_roles};
 
 #[path = "nodes_stats.rs"]
@@ -402,7 +402,6 @@ fn publish_address(bound: SocketAddr, host: &str) -> String {
     }
 }
 
-/// Stock's one-letter role abbreviations, `-` for none.
 /// Registers `GET /_nodes`, `GET /_nodes/{node_id}`, `GET
 /// /_nodes/{node_id}/{metric}`, the stats routes under them and `GET
 /// /_cluster/stats`, `GET /_cat/nodes` and `GET

@@ -4,7 +4,7 @@ use oss_format::NodeLease;
 
 /// The roles a client is shown: the node's own, without the one that says
 /// it answers heartbeats, which is for its peers.
-pub(super) fn shown_roles(lease: &NodeLease) -> Vec<String> {
+pub(crate) fn shown_roles(lease: &NodeLease) -> Vec<String> {
     lease
         .roles()
         .iter()
@@ -13,6 +13,7 @@ pub(super) fn shown_roles(lease: &NodeLease) -> Vec<String> {
         .collect() // ALLOC: as above.
 }
 
+/// Stock's one-letter role abbreviations, `-` for none.
 pub(super) fn abbreviations(roles: &[String]) -> String {
     // ALLOC: one letter a role.
     let letters: String = roles
