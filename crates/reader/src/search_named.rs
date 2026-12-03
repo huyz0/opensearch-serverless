@@ -3,6 +3,7 @@
 //! subphase/) answers it at OpenSearch 3.10.0. Each named query is built on
 //! its own and scored at the hits' documents only.
 
+use lucene_search::directory_reader::DirectoryReader;
 use lucene_search::index_searcher::IndexSearcher;
 
 use crate::dsl::Query;
@@ -92,7 +93,7 @@ pub fn collect_all<'q>(queries: &[&'q Query]) -> Vec<(&'q str, &'q Query)> {
 /// The failure of building a named query, and `illegal_argument_exception`
 /// for more than [`MAX_NAMED`] names.
 pub fn matched(
-    searcher: &IndexSearcher<'_, '_>,
+    (searcher, reader): (&IndexSearcher<'_, '_>, &DirectoryReader),
     queries: &[&Query],
     cx: &QueryContext<'_>,
     hits: &[Hit],
@@ -122,6 +123,10 @@ pub fn matched(
     let mut out: Vec<Vec<(String, f32)>> = vec![Vec::new(); hits.len()];
     for (name, q) in named {
         let lucene = to_lucene(q, cx)?;
+        // A join scores against this searcher's segments, as the query does.
+        let lucene = crate::search_join::resolve_on(searcher, reader, lucene)
+            // ALLOC: error path; one message.
+            .map_err(|e| Failure::plain("illegal_state_exception", e.to_string()))?;
         let scores = searcher
             .scores_at(&lucene, &docs)
             // ALLOC: error path; one message.

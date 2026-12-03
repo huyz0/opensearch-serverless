@@ -210,6 +210,7 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
         .saturating_add(state_bytes(&source.aggs))
         .saturating_add(crate::search_nested_bytes::bytes(source, shard))
         .saturating_add(crate::search_nested_bytes::list_bytes(source, shard))
+        .saturating_add(crate::search_join::reserved(source, shard))
 }
 
 /// What a `terms` holds for each distinct value it counts while it
@@ -355,6 +356,7 @@ pub fn search_with<S: BlobStore + 'static>(
         opened.open_points().map_err(ShardError::engine)?;
     }
     let segments = opened.as_open_segments();
+    let query = crate::search_join::resolve(shard, &segments, &norms, query)?;
     let match_all = to_lucene(&crate::dsl::Query::MatchAll { boost: 1.0 }, &cx)
         .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
     let mut aggregations = metric::collect_with_auto(
@@ -484,8 +486,9 @@ pub fn search_with<S: BlobStore + 'static>(
             .collect();
         crate::search_named::aggregation_filters(&source.aggs, &mut queries);
         let searcher = IndexSearcher::new(&segments, &norms).map_err(ShardError::engine)?;
-        hits.matched = crate::search_named::matched(&searcher, &queries, &cx, &hits.hits)
-            .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
+        hits.matched =
+            crate::search_named::matched((&searcher, &shard.reader), &queries, &cx, &hits.hits)
+                .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
     }
     Ok(hits)
 }

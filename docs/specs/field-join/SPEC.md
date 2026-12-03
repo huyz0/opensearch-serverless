@@ -39,10 +39,10 @@ None: a field type and a query that were refused are now served as OpenSearch se
 Memory: two or three terms and doc values a document, bounded by its bytes; the query holds two terms.
 
 Differs from OpenSearch:
-- `has_child`, `has_parent`, the `parent` aggregation, `children` and inner hits on a join field stay refused (a later slice).
+- `has_child` and `has_parent` came later ([join-queries](../join-queries/SPEC.md)); the `parent` and `children` aggregations and inner hits on a join field stay refused.
 - A second value for the join field in one document is refused while the document is read, with Lucene's message, wrapped in `failed to parse`. Java refuses it while indexing, unwrapped.
 - A nested object inside a `{"name":..,"parent":..}` value is skipped. Java's loop reads it as part of the value and then fails on the rest of the document.
 - `index.allow_expensive_queries` is not read: the reader has no such setting.
-- A join field on an index with `routing_partition_size` is accepted; Java refuses it (`cannot create join field [...] for the partitioned index [...]`). The joins that need children beside their parent come in a later slice, which adds the check.
+- A join field on an index with `routing_partition_size` is accepted; Java refuses it (`cannot create join field [...] for the partitioned index [...]`). The check belongs to index creation ([join-queries](../join-queries/SPEC.md)).
 - A `copy_to` into a join field is refused as unsupported; Java parses the copied value as a relation name.
 - Two mappings whose `relations` list the same parents in another order compare unequal.

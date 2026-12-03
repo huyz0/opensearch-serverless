@@ -50,6 +50,7 @@ mod search_finish;
 mod search_inner_hits;
 #[cfg(test)]
 mod search_inner_hits_tests;
+mod search_join;
 mod search_ltr;
 pub mod search_ltr_log;
 mod search_named;

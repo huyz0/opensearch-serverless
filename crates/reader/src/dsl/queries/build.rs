@@ -4,7 +4,6 @@
 //! `regexpQuery`, `fuzzyQuery` and `existsQuery`
 //! (server/src/main/java/org/opensearch/index/mapper/), and
 //! `ExistsQueryBuilder.newFilter`, at OpenSearch 3.10.0.
-//!
 //! Multi-term queries are constant-scored, as `CONSTANT_SCORE_BLENDED_REWRITE` scores them; a
 //! keyword field's index-or-doc-values form is searched by its index alone: the same documents.
 
@@ -138,6 +137,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::DistanceFeature(q, _) => super::distance_feature::build(cx, q),
         More::RankFeature(q, _) => super::rank_feature::build(cx, q),
         More::ParentId(q, _) => super::parent_id::build(cx, q),
+        More::HasJoin(q, _) => super::has_join::build_join(cx, q),
         More::CombinedFields(q, _) => super::combined_fields::build(cx, q),
         More::Common(q, _) => super::common::build(cx, q),
         More::Intervals(q, _) => super::intervals_build::build(cx, q),

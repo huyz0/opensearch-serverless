@@ -190,3 +190,11 @@ fn a_pool_that_holds_the_plain_search_refuses_the_one_with_a_nested_aggregation(
         "a refusal reserves nothing"
     );
 }
+
+// AC-1
+#[test]
+fn a_nested_join_inside_a_parent_child_join_reserves_its_bit_set() {
+    let shard = shard();
+    let body = format!(r#"{{"has_child":{{"type":"a","query":{NESTED}}}}}"#);
+    assert_eq!(of(&shard, &query(&body)), ONE);
+}
