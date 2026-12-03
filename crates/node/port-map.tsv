@@ -695,3 +695,4 @@ src/search_shards_route.rs	port	server/src/main/java/org/opensearch/rest/action/
 src/nodes_stats.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesStatsAction.java@3.10.0	_nodes/stats for the asking node alone and _cluster/stats from the leases, in the shape of NodesStatsResponse and ClusterStatsResponse, with what is not measured as zeros of stock's types
 src/proc_stats.rs	new		the process's and host's figures read from /proc for the stats routes, where stock reads them from the JVM
 src/cat_node_route.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestThreadPoolAction.java@3.10.0	_cat/thread_pool with the standard pools of the answering node at zero, and RestCatRecoveryAction's columns for _cat/recovery with no rows, as no shard copy is recovered
+src/ism_run/schedule/history.rs	new		the history document a runner step leaves, through the doc sink

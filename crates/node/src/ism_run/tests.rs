@@ -381,6 +381,24 @@ fn a_rollover_age_without_a_rollover_waits_for_an_outside_change() {
 }
 
 #[test]
+fn a_doc_count_waits_for_a_count_the_owner_has_seen_and_then_transitions() {
+    let p = policy(json!({"min_doc_count":100}));
+    let first = ev(&record(), &p, 5000).record;
+    // no count seen: not met, and no time to come back at
+    let none = ev(&first, &p, 9000);
+    assert_eq!(none.record["state"]["name"], "hot");
+    assert_eq!(none.record["step"]["step_status"], "condition_not_met");
+    assert_eq!(none.next_eval, None);
+    let mut short = first.clone();
+    short["docs_seen"] = json!(99);
+    assert_eq!(ev(&short, &p, 9000).next_eval, None);
+    let mut met = first;
+    met["docs_seen"] = json!(100);
+    let s = ev(&met, &p, 9000);
+    assert_eq!(s.record["state"], json!({"name":"ro","start_time":9000}));
+}
+
+#[test]
 fn the_record_says_failed_only_when_the_retries_are_spent() {
     let p = acting(json!([{"read_only":{},"retry":{"count":1,"delay":"1s"}}]));
     let bad = Fake {
