@@ -17,6 +17,16 @@ impl Membership {
         }
     }
 
+    /// The lifetime the last renewal stamped (the lease time before the
+    /// first): what a peer reads of this node's lease, and so the period the
+    /// next renewal is due by, a third of it.
+    pub fn stamped_lifetime_millis(&self) -> i64 {
+        match self.stamped_millis.load(Ordering::Acquire) {
+            0 => self.config.ttl_millis,
+            written => written,
+        }
+    }
+
     /// Stamps `longer` milliseconds from the next renewal, or the lease time
     /// for `None` (and for a value that is not longer than it). Going back to
     /// a shorter stamp asks for a renewal at the next tick, since the lease

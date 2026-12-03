@@ -48,3 +48,71 @@ fn a_lifetime_shorter_than_the_lease_time_is_not_taken() {
     node.set_stamp_lifetime(Some(0));
     assert_eq!(node.stamp_lifetime_millis(), TTL);
 }
+
+#[test]
+fn the_stamped_lifetime_is_the_one_the_last_renewal_wrote_not_the_one_set_since() {
+    let fleet = Fleet::new();
+    let node = fleet.node();
+    assert_eq!(
+        node.stamped_lifetime_millis(),
+        TTL,
+        "before a first renewal"
+    );
+    node.renew(&lease("n1")).unwrap();
+    node.set_stamp_lifetime(Some(5 * TTL));
+    assert_eq!(
+        node.stamped_lifetime_millis(),
+        TTL,
+        "set but not yet written"
+    );
+    node.renew(&lease("n1")).unwrap();
+    assert_eq!(node.stamped_lifetime_millis(), 5 * TTL);
+}
+
+#[test]
+fn a_longer_value_is_taken_only_above_the_lease_time_and_a_change_between_longer_values_asks_nothing()
+ {
+    let fleet = Fleet::new();
+    let node = fleet.node();
+    node.set_stamp_lifetime(Some(TTL));
+    assert_eq!(node.stamp_lifetime_millis(), TTL);
+    node.set_stamp_lifetime(Some(TTL + 1));
+    assert_eq!(
+        node.stamp_lifetime_millis(),
+        TTL + 1,
+        "one past the lease time is longer"
+    );
+    node.set_stamp_lifetime(Some(5 * TTL));
+    node.set_stamp_lifetime(Some(6 * TTL));
+    assert!(
+        !node.take_renewal_request(),
+        "longer to longer asks nothing"
+    );
+    node.set_stamp_lifetime(Some(5 * TTL));
+    assert!(
+        node.take_renewal_request(),
+        "longer to less long is cut back"
+    );
+}
+
+#[test]
+fn a_rollback_that_lands_while_a_long_renewal_runs_is_not_lost() {
+    let fleet = Fleet::new();
+    let racing = crate::Racing::new(fleet.store.clone());
+    let node = std::sync::Arc::new(fleet.node_on(racing.clone()));
+    node.renew(&lease("n1")).unwrap();
+    node.set_stamp_lifetime(Some(5 * TTL));
+    let rolling = std::sync::Arc::clone(&node);
+    // The lifetime is read first; the store call that follows is when the rollback lands.
+    racing.set(move |_| rolling.set_stamp_lifetime(None));
+    node.renew(&lease("n1")).unwrap();
+    assert_eq!(
+        node.stamped_lifetime_millis(),
+        5 * TTL,
+        "this write kept the long stamp"
+    );
+    assert!(
+        node.take_renewal_request(),
+        "so the rollback's request stands"
+    );
+}

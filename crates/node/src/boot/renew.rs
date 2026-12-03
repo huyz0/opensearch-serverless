@@ -141,7 +141,9 @@ pub(super) fn due(
     now: Instant,
     membership: &oss_cluster::lease::Membership,
 ) -> bool {
-    let third = u64::try_from(membership.stamp_lifetime_millis() / 3).unwrap_or(1);
+    // By what the lease in the store was stamped for, not what is wanted
+    // next: a node going longer renews by the short stamp once more first.
+    let third = u64::try_from(membership.stamped_lifetime_millis() / 3).unwrap_or(1);
     cadence.set_renew_every(Duration::from_millis(third.max(1)));
     cadence.renew_due(now, membership.take_renewal_request())
 }
@@ -340,15 +342,25 @@ mod tests {
         let mut cadence = Cadence::new(ms(20_000), ms(20_000), start);
         assert!(!due(&mut cadence, start + ms(19_999), &membership));
         assert!(due(&mut cadence, start + ms(20_000), &membership));
+        let renewed = || {
+            membership
+                .renew(&oss_format::NodeLease::new("n", "e", "127.0.0.1:1", 0))
+                .expect("renew");
+        };
+        renewed();
         membership.set_stamp_lifetime(Some(300_000));
+        // The lease in the store is still a short one: due by its stamp.
+        assert!(!due(&mut cadence, start + ms(39_999), &membership));
+        assert!(due(&mut cadence, start + ms(40_000), &membership));
+        renewed();
         assert!(
-            !due(&mut cadence, start + ms(119_999), &membership),
-            "100 s under the anchor"
+            !due(&mut cadence, start + ms(139_999), &membership),
+            "100 s once a long one is written"
         );
-        assert!(due(&mut cadence, start + ms(120_000), &membership));
+        assert!(due(&mut cadence, start + ms(140_000), &membership));
         membership.set_stamp_lifetime(None);
         assert!(
-            due(&mut cadence, start + ms(120_001), &membership),
+            due(&mut cadence, start + ms(140_001), &membership),
             "cut back at once"
         );
     }
@@ -376,7 +388,15 @@ mod tests {
             let mut cadence = Cadence::new(ms(20_000), ms(20_000), start);
             let every = cadence.tick_every();
             (1..=720_u32)
-                .filter(|n| due(&mut cadence, start + every * *n, &membership))
+                .filter(|n| {
+                    let renewing = due(&mut cadence, start + every * *n, &membership);
+                    if renewing {
+                        membership
+                            .renew(&oss_format::NodeLease::new("n", "e", "127.0.0.1:1", 0))
+                            .expect("renew");
+                    }
+                    renewing
+                })
                 .count()
         };
         assert_eq!(hour(None), 180);
