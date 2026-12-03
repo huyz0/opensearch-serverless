@@ -52,6 +52,8 @@ pub enum SourceType {
     GeoPoint(GeoRead),
     /// `ip`: the address as `InetAddresses.toAddrString` writes it.
     Ip,
+    /// `boolean`: `true` or `false`, an empty string `false`.
+    Boolean,
 }
 
 /// Where a `fields` entry's values sit and how they read.
@@ -199,6 +201,8 @@ fn source_type(
         FieldType::Date if format.is_some() => return Err(unsupported("a [fields] format")),
         FieldType::Ip if format.is_some() => return Err(no_format("ip")),
         FieldType::Ip => SourceType::Ip,
+        FieldType::Boolean if format.is_some() => return Err(no_format("boolean")),
+        FieldType::Boolean => SourceType::Boolean,
         FieldType::Text => SourceType::Text,
         FieldType::Keyword => SourceType::Keyword(field.fetch.ignore_above),
         FieldType::Int { min, max, .. } => SourceType::Int(*min, *max),
@@ -320,6 +324,17 @@ fn parse(ty: &SourceType, v: &Value<'_>) -> io::Result<Option<Out>> {
             let bytes = oss_doc::ip::parse(&text)
                 .ok_or_else(|| io::Error::other("a [fields] value that is not an ip"))?;
             Some(Out::Text(oss_doc::ip::format(&bytes)))
+        }
+        // `BooleanFieldMapper.parseSourceValue`: `Booleans.parseBoolean`, empty false.
+        SourceType::Boolean => {
+            let truth = match v {
+                Value::Bool(b) => *b,
+                Value::Str("" | "false") => false,
+                Value::Str("true") => true,
+                _ => return Err(io::Error::other("a [fields] value that is not a boolean")),
+            };
+            // ALLOC: one word.
+            Some(Out::Raw(truth.to_string()))
         }
         SourceType::Date => {
             let millis = parse_to_millis(&to_text(v)?, false)

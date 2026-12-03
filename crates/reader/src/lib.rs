@@ -8,6 +8,7 @@
 //! (docs/roadmap.md).
 
 pub mod aggs;
+mod boolean_query;
 pub mod commit_push;
 pub mod date;
 pub mod date_math;

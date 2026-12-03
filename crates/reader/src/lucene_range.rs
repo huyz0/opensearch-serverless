@@ -120,6 +120,9 @@ pub(crate) fn range_in(
             }
         }
         FieldType::Ip => crate::ip_query::range(field, from, to, include_lower, include_upper),
+        FieldType::Boolean => {
+            crate::boolean_query::range(field, from, to, include_lower, include_upper)
+        }
         FieldType::Text | FieldType::Keyword | FieldType::GeoPoint | FieldType::Unsupported(_) => {
             // ALLOC: error path; one message.
             Err(unsupported(&format!(

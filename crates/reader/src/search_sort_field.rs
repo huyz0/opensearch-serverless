@@ -194,7 +194,7 @@ fn typed_sort<S: BlobStore + 'static>(
             "the field [{name}] without doc values"
         )));
     }
-    if let FieldType::Unsupported(_) = &field.ty {
+    if matches!(field.ty, FieldType::Unsupported(_) | FieldType::Boolean) {
         // ALLOC: error path; one message.
         return Err(unsupported(&format!(
             "{} [{name}]",
@@ -366,6 +366,7 @@ fn numeric_sort(
         FieldType::Keyword
         | FieldType::GeoPoint
         | FieldType::Ip
+        | FieldType::Boolean
         | FieldType::Text
         | FieldType::Unsupported(_) => Err(unsupported("this field")),
     }

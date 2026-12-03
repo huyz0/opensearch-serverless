@@ -148,6 +148,8 @@ pub enum ValueKind {
     Term,
     /// Sorted set 16-byte addresses, written as `InetAddresses.toAddrString` text.
     Ip,
+    /// Sorted numeric 1 and 0, written as `true` and `false` (`DocValueFormat.BOOLEAN`).
+    Boolean,
     /// A script's number, written as a Java double.
     Script,
     /// Values read from the hit's `_source` (the `fields` API).
@@ -213,13 +215,13 @@ pub fn resolve(fields: &[DocValueField], mapping: &Mapping) -> Result<Vec<HitFie
             .as_deref()
             .is_some_and(|f| f != "use_field_mapping")
         {
-            if mapping
-                .get(name)
-                .is_some_and(|f| f.ty == FieldType::GeoPoint)
+            if let Some(ty @ (FieldType::GeoPoint | FieldType::Boolean)) =
+                mapping.get(name).map(|f| &f.ty)
             {
                 // ALLOC: error path; one message.
                 return Err(bad_request(format!(
-                    "Field [{name}] of type [geo_point] does not support custom formats"
+                    "Field [{name}] of type [{}] does not support custom formats",
+                    crate::mapping_types::type_name(ty)
                 )));
             }
             return Err(unsupported("a [docvalue_fields] format"));
@@ -303,6 +305,7 @@ fn kind_of(name: &str, mapping: &Mapping) -> Result<ValueKind, ShardError> {
         }
         FieldType::Keyword => (ValueKind::Term, "keyword"),
         FieldType::Ip => (ValueKind::Ip, "ip"),
+        FieldType::Boolean => (ValueKind::Boolean, "boolean"),
         FieldType::Int { name: ty, .. } => (ValueKind::Long, *ty),
         FieldType::Long => (ValueKind::Long, "long"),
         FieldType::Double => (ValueKind::Double, "double"),
@@ -345,7 +348,7 @@ pub fn write_fields(
                 }
                 continue;
             }
-            ValueKind::Long | ValueKind::Date | ValueKind::GeoPoint => {
+            ValueKind::Long | ValueKind::Date | ValueKind::GeoPoint | ValueKind::Boolean => {
                 numbers(segment, &field.name, doc)?
             }
             ValueKind::Double | ValueKind::Float | ValueKind::HalfFloat | ValueKind::Scaled(_) => {
@@ -369,6 +372,9 @@ pub fn write_fields(
             match (field.kind, value) {
                 (ValueKind::Long, Value::Long(n)) => write!(out, "{n}")?,
                 (ValueKind::GeoPoint, Value::Long(n)) => write_point(out, *n)?,
+                (ValueKind::Boolean, Value::Long(n)) => {
+                    out.write_all(if *n == 0 { b"false" } else { b"true" })?;
+                }
                 (_, Value::Double(d)) => {
                     out.write_all(crate::template::java_double(*d).as_bytes())?;
                 }

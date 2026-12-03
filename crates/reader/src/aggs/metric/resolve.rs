@@ -45,6 +45,7 @@ pub(crate) fn type_name(ty: &FieldType) -> &str {
         FieldType::Scaled(_) => "scaled_float",
         FieldType::GeoPoint => "geo_point",
         FieldType::Ip => "ip",
+        FieldType::Boolean => "boolean",
         FieldType::Unsupported(what) => what,
     }
 }
@@ -341,7 +342,7 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                 ),
             )));
         }
-        other @ (FieldType::Unsupported(_) | FieldType::Ip) => {
+        other @ (FieldType::Unsupported(_) | FieldType::Ip | FieldType::Boolean) => {
             let what = other.refusal_name();
             return Err(bad_request(Failure::plain(
                 "illegal_argument_exception",

@@ -15,6 +15,7 @@ impl FieldType {
             FieldType::Scaled(_) => "a [scaled_float] field",
             FieldType::GeoPoint => "a [geo_point] field",
             FieldType::Ip => "an [ip] field",
+            FieldType::Boolean => "a [boolean] field",
             FieldType::Unsupported(what) => what,
             FieldType::Text => "a [text] field",
             FieldType::Keyword => "a [keyword] field",
@@ -39,6 +40,7 @@ pub(crate) fn type_name(ty: &FieldType) -> &str {
         FieldType::Scaled(_) => "scaled_float",
         FieldType::GeoPoint => "geo_point",
         FieldType::Ip => "ip",
+        FieldType::Boolean => "boolean",
         FieldType::Unsupported(what) => what,
     }
 }
@@ -87,6 +89,7 @@ impl FieldType {
             ("half_float", None) => FieldType::HalfFloat,
             ("geo_point", None) => FieldType::GeoPoint,
             ("ip", None) => FieldType::Ip,
+            ("boolean", None) => FieldType::Boolean,
             // `JoinFieldType` and `ParentIdFieldType` are untokenized string fields.
             ("join", None) => FieldType::Keyword,
             ("scaled_float", None) if scaling.is_some_and(|f| f.is_finite() && f > 0.0) => {
