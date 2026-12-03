@@ -27,8 +27,8 @@ mod support;
 mod tail;
 mod tasks;
 mod threshold;
-mod watch;
 mod warm;
+mod watch;
 
 use std::net::IpAddr;
 use std::path::PathBuf;

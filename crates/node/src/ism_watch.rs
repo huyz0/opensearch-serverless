@@ -58,14 +58,24 @@ impl WatchTable {
         })
     }
 
-    /// Applies the owner's answer to a report: settled drops the watch, and a
-    /// higher count replaces the threshold.
-    pub fn on_answer(&mut self, uuid: &str, shard: i32, answer: ThresholdResponse) {
+    /// Applies the owner's answer to a report of `shard`: settled drops the
+    /// watch, and a higher count replaces the threshold. An answer that is
+    /// not settled starts a watch when the report was a hello and none stands.
+    pub fn on_answer(
+        &mut self,
+        index: &str,
+        uuid: &str,
+        shard: i32,
+        answer: ThresholdResponse,
+        now_ms: u64,
+    ) {
         let key = (uuid.to_owned(), shard);
         if answer.settled {
             self.entries.remove(&key);
         } else if let Some(entry) = self.entries.get_mut(&key) {
             entry.threshold = entry.threshold.max(answer.next);
+        } else {
+            self.on_watch(index, uuid, shard, answer.next, now_ms);
         }
     }
 
@@ -89,6 +99,10 @@ impl WatchTable {
         self.entries.is_empty()
     }
 }
+
+mod count;
+
+pub use count::{CountWatch, Reporter};
 
 #[cfg(test)]
 mod tests;

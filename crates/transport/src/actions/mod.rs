@@ -12,6 +12,6 @@ pub mod search_shard;
 pub mod tail;
 pub mod tasks;
 pub mod threshold;
-pub mod watch;
 pub mod warm;
+pub mod watch;
 pub mod write;
