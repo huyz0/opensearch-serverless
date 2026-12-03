@@ -6,7 +6,10 @@
 // ARITH: test arithmetic over small fixed counts.
 #![allow(clippy::arithmetic_side_effects)]
 
-use super::{STORED, candidates_of, verified, written};
+use lucene_analysis::Analyzer;
+
+use super::{DOCS, STORED, Stored, candidates_of, split_over, stored_source, verified};
+use crate::lucene_query::{QueryContext, to_lucene};
 
 const WORDS: &[&str] = &["red", "blue", "green", "fox", "dog", "cat", "big", "old"];
 
@@ -88,6 +91,57 @@ fn document(r: &mut Rng) -> String {
     )
 }
 
+/// The fields part C writes for a stored query, from its analysis.
+fn written(query: &str) -> String {
+    let mapping = crate::mapping::Mapping::from_json(DOCS).expect("mapping");
+    let analyzer = Analyzer::standard(None);
+    let volatile = std::sync::atomic::AtomicBool::new(false);
+    let cx = QueryContext {
+        mapping: &mapping,
+        analyzer: &analyzer,
+        max_doc: 5,
+        knn: None,
+        pinned: None,
+        now_millis: Some(1_700_000_000_000),
+        shard: None,
+        volatile: Some(&volatile),
+        unmapped: crate::unmapped::Unmapped::Lenient,
+    };
+    let parsed = crate::percolate::parse_stored(query).expect("parses");
+    let built = to_lucene(&parsed, &cx).expect("builds");
+    let a = crate::percolate_analyze::analyze_built(
+        &built,
+        volatile.load(std::sync::atomic::Ordering::Relaxed),
+    );
+    let results: Vec<&str> = if a.unknown {
+        vec!["failed"]
+    } else if a.match_all {
+        if a.verified {
+            vec!["failed", "complete"]
+        } else {
+            vec!["failed"]
+        }
+    } else if a.verified {
+        vec!["complete"]
+    } else {
+        vec!["partial"]
+    };
+    let terms = if a.unknown {
+        vec![]
+    } else {
+        a.terms
+            .iter()
+            .map(|(f, v)| (f.clone(), String::from_utf8(v.clone()).expect("utf-8")))
+            .collect()
+    };
+    let msm = (!a.unknown).then(|| i64::try_from(a.msm).expect("small"));
+    stored_source(&Stored {
+        results: &results,
+        terms,
+        msm,
+    })
+}
+
 #[test]
 fn every_stored_query_that_matches_is_a_candidate() {
     let mut r = Rng(0x2545_f491_4f6c_dd1d);
@@ -112,4 +166,44 @@ fn every_stored_query_that_matches_is_a_candidate() {
         narrowed > 1_000,
         "only {narrowed} stored queries narrowed away"
     );
+}
+
+/// docs/specs/query-percolate-shortcut AC-1: a candidate the shortcut
+/// takes unverified, for one document without nested ones, does match it.
+#[test]
+fn every_candidate_taken_unverified_matches() {
+    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+    let queries: Vec<String> = (0..300).map(|_| query(&mut r, 3)).collect();
+    let stored: Vec<String> = queries.iter().map(|q| written(q)).collect();
+    let mut taken = 0usize;
+    for _ in 0..40 {
+        let words: Vec<&str> = (0..r.next(5)).map(|_| r.word()).collect();
+        let doc = format!(
+            r#"{{"t":"{}","k":"{}","n":{}}}"#,
+            words.join(" "),
+            r.word(),
+            r.next(10)
+        );
+        let docs = [doc];
+        let matches = verified(&queries, &docs);
+        let parts: [super::Part<'_>; 1] = [(STORED, &stored, &[])];
+        let split = split_over(&parts, &docs, true).remove(0);
+        for m in split.verified() {
+            assert!(
+                matches.contains(m),
+                "{} is taken unverified for {docs:?} and does not match: {}",
+                queries[usize::try_from(*m).expect("small")],
+                stored[usize::try_from(*m).expect("small")]
+            );
+        }
+        for m in &matches {
+            assert!(
+                split.docs.contains(m),
+                "{} matches {docs:?} and is no candidate",
+                queries[usize::try_from(*m).expect("small")]
+            );
+        }
+        taken = taken.saturating_add(split.verified);
+    }
+    assert!(taken > 100, "only {taken} candidates taken unverified");
 }

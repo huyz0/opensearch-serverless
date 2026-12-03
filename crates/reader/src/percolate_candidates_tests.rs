@@ -13,7 +13,7 @@ use lucene_util::fixed_bit_set::FixedBitSet;
 use oss_doc::mapping::Mapping as DocMapping;
 use oss_format::WalRecord;
 
-use super::candidates;
+use super::{Candidates, candidates};
 use crate::lucene_query::{QueryContext, to_lucene};
 use crate::overlay::{Overlay, estimate_bytes};
 
@@ -85,6 +85,18 @@ type Part<'a> = (&'a str, &'a [String], &'a [i64]);
 /// The candidates of each of `parts`, one stored segment each, laid out
 /// one after another as a shard's segments are, for the documents `docs`.
 fn candidates_over(parts: &[Part<'_>], docs: &[String]) -> Vec<Vec<i32>> {
+    split_over(parts, docs, false)
+        .into_iter()
+        .map(|c| {
+            assert_eq!(c.verified, 0, "nothing is verified without the shortcut");
+            c.docs
+        })
+        .collect()
+}
+
+/// [`candidates_over`], each segment's candidates split by `complete` when
+/// `shortcut`.
+fn split_over(parts: &[Part<'_>], docs: &[String], shortcut: bool) -> Vec<Candidates> {
     let overlays: Vec<Overlay> = parts.iter().map(|(m, s, _)| overlay(m, s)).collect();
     let readers: Vec<_> = overlays
         .iter()
@@ -151,6 +163,7 @@ fn candidates_over(parts: &[Part<'_>], docs: &[String]) -> Vec<Vec<i32>> {
         &shard_readers,
         "q",
         given_open.first().expect("one segment").fields,
+        shortcut,
     )
     .expect("candidates");
     assert_eq!(found.len(), parts.len(), "a list a segment");
@@ -409,56 +422,8 @@ fn a_java_range_field_or_no_extracted_terms_falls_back() {
 #[path = "percolate_duel_tests.rs"]
 mod duel;
 
-/// The fields part C writes for a stored query, from its analysis.
-fn written(query: &str) -> String {
-    let mapping = crate::mapping::Mapping::from_json(DOCS).expect("mapping");
-    let analyzer = Analyzer::standard(None);
-    let volatile = std::sync::atomic::AtomicBool::new(false);
-    let cx = QueryContext {
-        mapping: &mapping,
-        analyzer: &analyzer,
-        max_doc: 5,
-        knn: None,
-        pinned: None,
-        now_millis: Some(1_700_000_000_000),
-        shard: None,
-        volatile: Some(&volatile),
-        unmapped: crate::unmapped::Unmapped::Lenient,
-    };
-    let parsed = crate::percolate::parse_stored(query).expect("parses");
-    let built = to_lucene(&parsed, &cx).expect("builds");
-    let a = crate::percolate_analyze::analyze_built(
-        &built,
-        volatile.load(std::sync::atomic::Ordering::Relaxed),
-    );
-    let results: Vec<&str> = if a.unknown {
-        vec!["failed"]
-    } else if a.match_all {
-        if a.verified {
-            vec!["failed", "complete"]
-        } else {
-            vec!["failed"]
-        }
-    } else if a.verified {
-        vec!["complete"]
-    } else {
-        vec!["partial"]
-    };
-    let terms = if a.unknown {
-        vec![]
-    } else {
-        a.terms
-            .iter()
-            .map(|(f, v)| (f.clone(), String::from_utf8(v.clone()).expect("utf-8")))
-            .collect()
-    };
-    let msm = (!a.unknown).then(|| i64::try_from(a.msm).expect("small"));
-    stored_source(&Stored {
-        results: &results,
-        terms,
-        msm,
-    })
-}
+#[path = "percolate_shortcut_tests.rs"]
+mod shortcut;
 
 /// The stored queries that match one of `docs`, verifying every one.
 fn verified(queries: &[String], docs: &[String]) -> BTreeSet<i32> {

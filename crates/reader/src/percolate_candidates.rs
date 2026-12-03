@@ -17,7 +17,7 @@ use lucene_codecs::doc_values::{NumericEntry, numeric_value};
 use lucene_search::directory_reader::SegmentReader;
 use lucene_search::multi_segment::OpenSegment;
 use lucene_search::{Clause, TermQuery};
-use oss_doc::document::{EXTRACTION_FAILED, extraction_result_field};
+use oss_doc::document::{EXTRACTION_COMPLETE, EXTRACTION_FAILED, extraction_result_field};
 
 use crate::failure::Failure;
 
@@ -72,6 +72,78 @@ impl lucene_search::collector::Collector for Failed<'_> {
             *c = FAILED;
         }
     }
+}
+
+/// Marks the candidates that also hold `complete` by negating them; both
+/// the candidates and the collected documents ascend, so one cursor walks
+/// both.
+struct Complete<'c> {
+    docs: &'c mut [i32],
+    at: usize,
+}
+
+impl lucene_search::collector::Collector for Complete<'_> {
+    fn collect(&mut self, doc_id: i32) {
+        while self.docs.get(self.at).is_some_and(|d| *d < doc_id) {
+            self.at = self.at.saturating_add(1);
+        }
+        if let Some(d) = self.docs.get_mut(self.at).filter(|d| **d == doc_id) {
+            *d = !*d;
+        }
+    }
+}
+
+/// One segment's candidates: the first `verified` of `docs` match without
+/// being verified, and the rest are to be verified; each part ascends.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Candidates {
+    pub(crate) docs: Vec<i32>,
+    pub(crate) verified: usize,
+}
+
+impl Candidates {
+    /// The candidates to verify.
+    pub(crate) fn to_verify(&self) -> &[i32] {
+        self.docs.get(self.verified..).unwrap_or_default()
+    }
+
+    /// The candidates that match without verification.
+    pub(crate) fn verified(&self) -> &[i32] {
+        self.docs.get(..self.verified).unwrap_or_default()
+    }
+}
+
+/// Splits ascending `docs` by the postings of `complete` in `segment`: the
+/// candidates that hold it first, in place, so no list is added.
+fn split(
+    segment: &OpenSegment<'_>,
+    complete: Option<&TermQuery>,
+    mut docs: Vec<i32>,
+) -> Result<Candidates, Failure> {
+    let Some(complete) = complete.filter(|_| !docs.is_empty()) else {
+        return Ok(Candidates { docs, verified: 0 });
+    };
+    lucene_search::search_term_query(
+        segment.fields,
+        segment.doc_in,
+        segment.live_docs,
+        complete,
+        &mut Complete {
+            docs: &mut docs,
+            at: 0,
+        },
+    )
+    .map_err(engine)?;
+    let verified = docs.iter().filter(|d| **d < 0).count();
+    // The marked first, each part ascending; keys are distinct, so the
+    // unstable sort, which allocates nothing, is enough.
+    docs.sort_unstable_by_key(|d| if *d < 0 { (false, !*d) } else { (true, *d) });
+    for d in &mut docs {
+        if *d < 0 {
+            *d = !*d;
+        }
+    }
+    Ok(Candidates { docs, verified })
 }
 
 /// Collects a segment's matching documents.
@@ -218,7 +290,9 @@ fn look_up(
 
 /// The live stored queries of `field` in each of `segments` that may match
 /// a document whose in-memory segment's terms are `document`, by their
-/// numbers in the segment, ascending; `readers` are the shard's.
+/// numbers in the segment; `readers` are the shard's. With `shortcut`, the
+/// candidates that hold `complete` are split off as verified
+/// (`PercolatorFieldMapper.percolateQuery`'s `verifiedMatchesQuery`).
 ///
 /// # Errors
 /// A segment that cannot be read.
@@ -227,8 +301,15 @@ pub(crate) fn candidates(
     readers: &[SegmentReader],
     field: &str,
     document: &BlockTreeFields,
-) -> Result<Vec<Vec<i32>>, Failure> {
+    shortcut: bool,
+) -> Result<Vec<Candidates>, Failure> {
     let failed = TermQuery::new(extraction_result_field(field), EXTRACTION_FAILED.as_bytes());
+    let complete = shortcut.then(|| {
+        TermQuery::new(
+            extraction_result_field(field),
+            EXTRACTION_COMPLETE.as_bytes(),
+        )
+    });
     let extracted = extracted_terms_field(field);
     let mut plans: Vec<Plan<'_>> = segments
         .iter()
@@ -263,8 +344,11 @@ pub(crate) fn candidates(
         .collect();
     let _ = lucene_store::prefetch(&minimums);
     let mut batch = lucene_search::BooleanQuery::new();
-    // ALLOC: one clause, the batch's first.
+    // ALLOC: one clause, the batch's first, and `complete` for the shortcut.
     batch.should.push(Clause::Term(failed.clone()));
+    if let Some(complete) = &complete {
+        batch.should.push(Clause::Term(complete.clone()));
+    }
     let counting = plans.iter().any(|p| matches!(p, Plan::Count { .. }));
     let mut bytes = 0usize;
     for (name, own) in document.iter_fields().filter(|_| counting) {
@@ -298,8 +382,11 @@ pub(crate) fn candidates(
         .iter()
         .zip(plans)
         .map(|(segment, plan)| match plan {
-            Plan::Done(docs) => Ok(docs),
-            Plan::Failed => failed_only(segment, &failed),
+            // Java's candidates here come from its covering query with
+            // ranges, which is not built: every live stored query is one,
+            // so `complete` says nothing of a match.
+            Plan::Done(docs) => Ok(Candidates { docs, verified: 0 }),
+            Plan::Failed => split(segment, complete.as_ref(), failed_only(segment, &failed)?),
             Plan::Count {
                 mut counts,
                 data,
@@ -321,7 +408,7 @@ pub(crate) fn candidates(
                         out.push(doc);
                     }
                 }
-                Ok(out)
+                split(segment, complete.as_ref(), out)
             }
         })
         // ALLOC: one list a segment.
