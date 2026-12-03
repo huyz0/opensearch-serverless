@@ -28,3 +28,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
         ))
     }
 }
+
+/// Refuses a hybrid `source` on a node without the coordinator role.
+pub(super) fn refuse(source: &SearchSource) -> Result<(), super::Answer> {
+    if oss_reader::hybrid::of(source).is_none() {
+        return Ok(());
+    }
+    let failure = oss_reader::failure::Failure::plain(
+        "not_implemented",
+        "a [hybrid] query needs the coordinator role on this node",
+    );
+    Err(super::Answer::Search(Box::new(
+        oss_reader::failure::SearchError::request(501, failure),
+    )))
+}
