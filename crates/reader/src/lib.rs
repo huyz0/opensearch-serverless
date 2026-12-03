@@ -35,6 +35,7 @@ pub mod open_cost;
 pub mod overlay;
 pub mod painless_cache;
 pub mod painless_switch;
+mod percolate;
 pub mod pin_settings;
 pub mod pinned;
 pub mod prefetch;

@@ -87,12 +87,12 @@ fn a_template_is_refused_with_the_rewrite_s_messages() {
         r#"Failed to rewrite template query: {"nope":{"a":"x\u0001\n"}}"#
     );
     // This node's own refusals are not the rewrite's, and are not wrapped.
-    let f = refused(r#"{"template":{"percolate":{"field":"q"}}}"#);
+    let f = refused(r#"{"template":{"script":{"script":{"source":"1"}}}}"#);
     assert_eq!(
         (f.kind, f.reason.as_str()),
         (
             "illegal_argument_exception",
-            "the [percolate] query is not supported by this node yet"
+            "the [script] query is not supported by this node yet"
         )
     );
     assert!(f.cause.is_none());
