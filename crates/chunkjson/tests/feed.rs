@@ -81,7 +81,7 @@ fn push(bytes: &[u8], size: usize, cfg: Config) -> (Vec<String>, Result<(), Erro
 }
 
 const BYTES: &[u8] =
-    b"{}[]:,\"\\/ubfnrt0123456789-e \n\x00\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80\xed\xa0\xff";
+    b"{}[]:,\"\\/ubfnrt0123456789-e.+Ex \n\x00\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80\xed\xa0\xff";
 
 fn config() -> impl Strategy<Value = Config> {
     (
@@ -184,6 +184,17 @@ fn limits_hold_through_the_fast_loop() {
         (chunkjson::ErrorKind::NumberTooLong, 3)
     );
     assert!(push(b"[12]", 64, short).1.is_ok());
+    // Past the limit, then invalid: too long, as the pull path says, however
+    // the chunks split the number (issue 1481).
+    let pulled = pull(b"[1234.x]", usize::MAX, short);
+    let err = pulled.1.unwrap_err();
+    assert_eq!(
+        (err.kind(), err.offset()),
+        (chunkjson::ErrorKind::NumberTooLong, 3)
+    );
+    for size in [1, 2, 3, 4, 5, 6, 7, 8, 64] {
+        assert_eq!(push(b"[1234.x]", size, short), pulled, "chunks of {size}");
+    }
 }
 
 #[test]

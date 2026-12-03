@@ -133,7 +133,15 @@ impl Tokenizer {
                     j += 1;
                 }
                 Step::End => break,
-                Step::Invalid => return Err(self.err(ErrorKind::InvalidNumber, j)),
+                Step::Invalid => {
+                    // Past the limit before the invalid byte: too long, at
+                    // the limit, as when the number arrives in pieces.
+                    let room = self.config.max_number_len.saturating_sub(self.numbuf.len());
+                    if j - start > room {
+                        return Err(self.err(ErrorKind::NumberTooLong, start.saturating_add(room)));
+                    }
+                    return Err(self.err(ErrorKind::InvalidNumber, j));
+                }
             }
         }
         let bytes = input.get(start..j).unwrap_or_default();
