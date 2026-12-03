@@ -158,6 +158,34 @@ fn a_slot_claimed_by_a_node_that_died_is_evaluated_by_a_later_tick() {
     assert_eq!(record(&s, "logs")["state"]["name"], "ro");
 }
 
+#[test]
+fn two_hundred_indices_due_in_one_slot_all_complete_at_a_bounded_cost_each() {
+    let s = store();
+    attach(&s, "i000", 1_000);
+    let mut marker = vec![0u8; BUF];
+    let set = DocSet::new(dynstore(&s), "", DocKind::IsmManaged).unwrap();
+    for k in 1..200 {
+        let name = format!("i{k:03}");
+        let record = json!({"policy_id":"p","index":name,"index_uuid":"u","index_creation_date":1_000,
+            "state":{"name":"hot","start_time":1_000},"enabled":true});
+        set.put(&name, record.to_string().as_bytes(), false, &mut marker)
+            .unwrap();
+    }
+    let n = node(&s, "a");
+    let before = requests(&s);
+    let done = n.tick(1_000, &["a"]).unwrap();
+    assert_eq!(done.evaluated.len(), 200, "every index runs its step");
+    assert!(done.lost.is_empty());
+    let spent = requests(&s) - before;
+    // the refresh reads each record once, then a claim and a record update
+    // each: linear in the indices, ten an index in the emulator
+    assert!(spent <= 200 * 11, "{spent} requests for 200 steps");
+    for k in [0, 99, 199] {
+        let r = record(&s, &format!("i{k:03}"));
+        assert_eq!(r["info"]["message"], "Successfully initialized policy: p");
+    }
+}
+
 /// A backend that deletes what it is asked to and remembers it.
 #[derive(Default)]
 struct Deleting(std::sync::Mutex<Vec<String>>);
