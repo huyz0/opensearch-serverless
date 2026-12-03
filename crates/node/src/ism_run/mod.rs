@@ -44,7 +44,7 @@ fn millis(value: &Value) -> Option<i64> {
 
 /// When a transition's conditions are met: `Some(t)` is the first moment,
 /// `None` is "not by any time this record fixes" (a rollover that has not
-/// happened; a cron expression with no match).
+/// happened; a cron expression with no match; a document count not yet seen).
 fn due(conditions: &Value, record: &Value) -> Option<i64> {
     if conditions.is_null() {
         return Some(i64::MIN);
@@ -53,6 +53,14 @@ fn due(conditions: &Value, record: &Value) -> Option<i64> {
         return record["index_creation_date"]
             .as_i64()
             .map(|c| c.saturating_add(age));
+    }
+    if let Some(wanted) = conditions.get("min_doc_count").and_then(Value::as_u64) {
+        // Met by the count the index's owner last verified (`docs_seen`); no
+        // time fixes when it will be, so an unmet one waits for a poke.
+        return record["docs_seen"]
+            .as_u64()
+            .filter(|seen| *seen >= wanted)
+            .map(|_| i64::MIN);
     }
     if let Some(cron) = conditions.get("cron") {
         let expression = cron["expression"].as_str()?;

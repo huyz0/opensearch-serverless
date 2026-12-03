@@ -25,8 +25,13 @@ fn requests(s: &Emulator) -> u64 {
 
 /// A policy `p` that moves `hot` to `ro` after a day, and one managed index.
 fn attach(s: &Arc<Emulator>, index: &str, created: i64) {
+    attach_on(s, index, created, json!({"min_index_age":"1d"}));
+}
+
+/// [`attach`], the transition's conditions being `conditions`.
+fn attach_on(s: &Arc<Emulator>, index: &str, created: i64, conditions: Value) {
     let policy = json!({"seq_no":1,"policy":{"policy_id":"p","default_state":"hot","states":[
-        {"name":"hot","actions":[],"transitions":[{"state_name":"ro","conditions":{"min_index_age":"1d"}}]},
+        {"name":"hot","actions":[],"transitions":[{"state_name":"ro","conditions":conditions}]},
         {"name":"ro","actions":[{"read_only":{}}],"transitions":[]}]}});
     let mut marker = vec![0u8; BUF];
     DocSet::new(dynstore(s), "", DocKind::IsmPolicies)
@@ -184,6 +189,34 @@ fn two_hundred_indices_due_in_one_slot_all_complete_at_a_bounded_cost_each() {
         let r = record(&s, &format!("i{k:03}"));
         assert_eq!(r["info"]["message"], "Successfully initialized policy: p");
     }
+}
+
+#[test]
+fn a_poke_with_the_count_makes_a_waiting_index_due_and_costs_no_request() {
+    let s = store();
+    attach_on(&s, "logs", 1_000, json!({"min_doc_count":100}));
+    let n = node(&s, "a");
+    n.tick(1_000, &["a"]).unwrap();
+    assert_eq!(n.tick(1_001, &["a"]).unwrap().evaluated, ["logs"]);
+    assert_eq!(
+        record(&s, "logs")["step"]["step_status"],
+        "condition_not_met"
+    );
+    // nothing is due, and the index is not asked after
+    let before = requests(&s);
+    assert!(n.tick(1_002, &["a"]).unwrap().evaluated.is_empty());
+    assert_eq!(requests(&s), before);
+    // a count short of the wanted one evaluates and waits again
+    assert!(n.poke("logs", 40, 2_000_000));
+    assert_eq!(n.tick(2_000_000, &["a"]).unwrap().evaluated, ["logs"]);
+    assert_eq!(record(&s, "logs")["state"]["name"], "hot");
+    assert!(n.poke("logs", 100, 3_000_000));
+    assert_eq!(n.tick(3_000_000, &["a"]).unwrap().evaluated, ["logs"]);
+    assert_eq!(record(&s, "logs")["state"]["name"], "ro");
+    assert!(
+        !n.poke("elsewhere", 5, 3_000_001),
+        "an index it does not own"
+    );
 }
 
 /// A backend that deletes what it is asked to and remembers it.
