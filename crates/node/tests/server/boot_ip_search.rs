@@ -41,19 +41,47 @@ const DOCS: [(u32, Option<&str>); 6] = [
     (6, None),
 ];
 
+/// The zone of an address: `dc` for 10/8, `v6` for IPv6 text, else `lan`.
+fn zone(ip: &str) -> &'static str {
+    if ip.contains("10.0.0.") {
+        "dc"
+    } else if ip.contains(':') {
+        "v6"
+    } else {
+        "lan"
+    }
+}
+
 fn written(node: &Node) {
-    let mapping = r#"{"mappings":{"properties":{"ip":{"type":"ip"},"n":{"type":"integer"}}}}"#;
-    let made = call(node, "PUT", "/hosts", Some(mapping));
+    written_into(node, "hosts", 1);
+}
+
+fn written_into(node: &Node, index: &str, shards: u32) {
+    let mapping = r#"{"mappings":{"properties":{"ip":{"type":"ip"},"n":{"type":"integer"},"zone":{"type":"keyword"}}}}"#;
+    let mapping = mapping.replacen(
+        "{\"mappings\"",
+        &format!("{{\"settings\":{{\"number_of_shards\":{shards}}},\"mappings\""),
+        1,
+    );
+    let made = call(node, "PUT", &format!("/{index}"), Some(&mapping));
     assert_eq!(made.status, 200, "{}", made.text());
     let mut body = String::new();
     for (n, ip) in DOCS {
         body.push_str(&format!("{{\"index\":{{\"_id\":\"{n}\"}}}}\n"));
         match ip {
-            Some(ip) => body.push_str(&format!("{{\"n\":{n},\"ip\":\"{ip}\"}}\n")),
-            None => body.push_str(&format!("{{\"n\":{n}}}\n")),
+            Some(ip) => body.push_str(&format!(
+                "{{\"n\":{n},\"zone\":\"{}\",\"ip\":\"{ip}\"}}\n",
+                zone(ip)
+            )),
+            None => body.push_str(&format!("{{\"n\":{n},\"zone\":\"lan\"}}\n")),
         }
     }
-    let r = call(node, "POST", "/hosts/_bulk?refresh=true", Some(&body));
+    let r = call(
+        node,
+        "POST",
+        &format!("/{index}/_bulk?refresh=true"),
+        Some(&body),
+    );
     assert_eq!(r.status, 200, "{}", r.text());
     assert!(r.text().contains("\"errors\":false"), "{}", r.text());
 }
@@ -188,11 +216,48 @@ fn bad_addresses_and_unserved_uses_are_refused() {
             "an [ip] field [ip] is not supported by this node yet",
         ),
         (
-            r#"{"size":0,"aggs":{"t":{"terms":{"field":"ip"}}}}"#,
+            r#"{"size":0,"aggs":{"a":{"avg":{"field":"ip"}}}}"#,
+            "Field [ip] of type [ip] is not supported for aggregation [avg]",
+        ),
+        (
+            r#"{"size":0,"aggs":{"t":{"terms":{"field":"ip","include":"10.*"}}}}"#,
+            "[include] of the ip field [ip] is not supported by this node yet",
+        ),
+        (
+            r#"{"size":0,"aggs":{"t":{"composite":{"sources":[{"ip":{"terms":{"field":"ip"}}}]}}}}"#,
             "aggregating an [ip] field [ip] is not supported by this node yet",
         ),
     ] {
         let text = refusal(&node, body);
         assert!(text.contains(reason), "{body}: {text}");
     }
+}
+
+#[test]
+fn an_ip_field_is_bucketed_and_counted_by_address() {
+    let dir = TempDir::new("boot-ip-aggs");
+    let node = boot(dir.path());
+    // Two shards: each bucket's key is merged across them.
+    written_into(&node, "hosts", 2);
+    let r = search(
+        &node,
+        r#"{"size":0,"aggs":{"t":{"terms":{"field":"ip","order":{"_key":"asc"}}},"c":{"cardinality":{"field":"ip"}},"z":{"terms":{"field":"zone","order":{"_key":"asc"}},"aggs":{"ips":{"terms":{"field":"ip"},"aggs":{"top":{"max":{"field":"n"}}}}}}}}"#,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let text = r.text();
+    // By the addresses' bytes: IPv4 mapped into IPv6 sorts before 2001:db8::.
+    assert!(
+        text.contains(
+            r#""t":{"doc_count_error_upper_bound":0,"sum_other_doc_count":0,"buckets":[{"key":"10.0.0.1","doc_count":1},{"key":"10.0.0.2","doc_count":1},{"key":"192.168.1.10","doc_count":1},{"key":"192.168.2.20","doc_count":1},{"key":"2001:db8::1","doc_count":1}]}"#
+        ),
+        "{text}"
+    );
+    assert!(text.contains(r#""_shards":{"total":2,"#), "{text}");
+    assert!(text.contains(r#""c":{"value":5}"#), "{text}");
+    assert!(
+        text.contains(
+            r#"{"key":"dc","doc_count":2,"ips":{"doc_count_error_upper_bound":0,"sum_other_doc_count":0,"buckets":[{"key":"10.0.0.1","doc_count":1,"top":{"value":3.0}},{"key":"10.0.0.2","doc_count":1,"top":{"value":5.0}}]}}"#
+        ),
+        "{text}"
+    );
 }

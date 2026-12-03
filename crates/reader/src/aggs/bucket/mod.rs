@@ -36,6 +36,7 @@ pub mod histogram_collect;
 pub mod histogram_parse;
 pub mod histogram_render;
 pub mod histogram_sub_order;
+pub mod ip_keys;
 pub mod keyed_subs;
 pub mod keyword_collect;
 pub mod keyword_options;

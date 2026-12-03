@@ -258,7 +258,11 @@ pub fn write_keyword_terms(out: &mut dyn Write, result: &KeywordTermsResult) -> 
             out.write_all(b",")?;
         }
         out.write_all(b"{\"key\":")?;
-        oss_rest::write_json_str(out, term)?;
+        if reduced.spec.keyword.ip_keys {
+            super::ip_keys::write(out, term)?;
+        } else {
+            oss_rest::write_json_str(out, term)?;
+        }
         write!(out, ",\"doc_count\":{count}")?;
         if reduced.spec.show_error {
             let error = reduced.bucket_errors.get(i).copied().unwrap_or(0);
