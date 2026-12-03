@@ -41,9 +41,15 @@ impl Handler for TaskHandler {
             // ALLOC: error path; one message.
             RemoteException::status(&format!("bad task request: {e}"), "BAD_REQUEST")
         })?;
-        self.tasks.call(call, now_millis()).write(out).map_err(|_| {
-            RemoteException::status("the answer is too large to send", "INTERNAL_SERVER_ERROR")
-        })
+        // The caller's own node vouches for the user it names: the peer link
+        // is signed.
+        let viewer = call.viewer.clone();
+        self.tasks
+            .call_as(call, viewer.as_deref(), now_millis())
+            .write(out)
+            .map_err(|_| {
+                RemoteException::status("the answer is too large to send", "INTERNAL_SERVER_ERROR")
+            })
     }
 }
 

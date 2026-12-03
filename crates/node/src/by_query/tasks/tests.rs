@@ -1,8 +1,8 @@
 //! The registry's bounds, with the clock passed in.
 
 use super::*;
-use oss_mem::BudgetConfig;
 use crate::forward::ForwardError;
+use oss_mem::BudgetConfig;
 use oss_transport::actions::tasks::{TaskRequest, TaskResponse};
 
 fn budget(request_bodies: usize) -> MemoryBudget {
@@ -271,6 +271,7 @@ fn a_call_answers_with_the_rest_status_and_body() {
             cancel: false,
             number: id,
             actions: None,
+            viewer: None,
         },
         1,
     );
@@ -281,6 +282,7 @@ fn a_call_answers_with_the_rest_status_and_body() {
             cancel: true,
             number: id,
             actions: None,
+            viewer: None,
         },
         1,
     );
@@ -291,6 +293,7 @@ fn a_call_answers_with_the_rest_status_and_body() {
             cancel: false,
             number: 7,
             actions: None,
+            viewer: None,
         },
         1,
     );
@@ -349,7 +352,7 @@ fn an_async_search_job_is_listed_as_a_search_task_and_a_task_cancel_stops_it() {
         Limits::default(),
         Arc::new(crate::by_query::now_millis),
     );
-    jobs.set_run_tasks(Arc::new(Arc::clone(&t)));
+    jobs.set_run_tasks(Arc::new(Arc::clone(&t)), true);
     let who = Who {
         tenant: "t".into(),
         user: "u".into(),

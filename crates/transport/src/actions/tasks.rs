@@ -26,6 +26,11 @@ pub struct TaskRequest {
     /// For a listing (number 0): the action patterns to keep, none for all. Sent
     /// only with number 0, so a call an older node sent reads as before.
     pub actions: Option<String>,
+    /// The user the caller acts as, written last and only when there is one:
+    /// a task owned by a user is listed, read and cancelled only for them. A
+    /// call without it, an older node's included, reads as none, which sees
+    /// no owned task.
+    pub viewer: Option<String>,
 }
 
 impl TaskRequest {
@@ -43,6 +48,9 @@ impl TaskRequest {
         if self.number == LIST {
             out.optional_string(self.actions.as_deref())?;
         }
+        if let Some(viewer) = &self.viewer {
+            out.string(viewer)?;
+        }
         Ok(())
     }
 
@@ -53,7 +61,15 @@ impl TaskRequest {
             cancel: false,
             number: LIST,
             actions: actions.map(str::to_owned),
+            viewer: None,
         }
+    }
+
+    /// The request, made for the user `viewer`.
+    #[must_use]
+    pub fn for_viewer(mut self, viewer: Option<&str>) -> Self {
+        self.viewer = viewer.map(str::to_owned);
+        self
     }
 
     /// Reads a request.
@@ -71,10 +87,16 @@ impl TaskRequest {
         } else {
             None
         };
+        let viewer = if input.remaining() > 0 {
+            Some(input.string(WHAT)?)
+        } else {
+            None
+        };
         Ok(Self {
             cancel,
             number,
             actions,
+            viewer,
         })
     }
 }

@@ -35,7 +35,9 @@ fn answer(
             cancel,
             number,
             actions: None,
-        };
+            viewer: None,
+        }
+        .for_viewer(Some(user));
         let TaskResponse { status, body } = match remote {
             None => service.tasks.call_as(request, Some(user), now_millis()),
             Some(node) => service.tasks.remote(node, request)?,

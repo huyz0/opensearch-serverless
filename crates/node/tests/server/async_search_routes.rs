@@ -219,3 +219,52 @@ fn reads_deletes_and_stats_make_no_object_store_request() {
         "",
     );
 }
+
+// docs/specs/job-framework AC-23: with the node's wiring, a running search
+// is a task of the user who submitted it (here the anonymous one), and the
+// plugins' registry leaves its tasks unowned.
+#[cfg(all(feature = "writer", feature = "coordinator"))]
+#[test]
+fn a_running_search_is_a_task_of_its_submitter_only() {
+    use oss_node::by_query::Tasks;
+    use oss_transport::actions::tasks::TaskRequest;
+
+    let config = BudgetConfig::new(64 << 20)
+        .with_pool(Pool::RequestBodies, 16 << 20)
+        .and_then(|c| c.with_pool(Pool::OpenIndexes, 16 << 20))
+        .and_then(|c| c.with_pool(Pool::Extensions, 16 << 20))
+        .expect("fits");
+    let budget = MemoryBudget::new(&config);
+    let clock: Arc<dyn Fn() -> u64 + Send + Sync> = Arc::new(|| 0);
+    let backend = Arc::new(Backend::default());
+    let service = Arc::new(Service::new(
+        Jobs::new("n1", &budget, Limits::default(), Arc::clone(&clock)),
+        Arc::new(SearchRunner::new(Arc::clone(&backend) as _)),
+        "opensearch",
+        "n1",
+    ));
+    let plugins = Arc::new(Jobs::new("n1", &budget, Limits::default(), clock));
+    let tasks = Arc::new(Tasks::new("n1", &budget, 1_000));
+    oss_node::jobs::list_as_tasks(&plugins, Some(&service), &tasks);
+    let router = routes(Router::new(), &service).expect("routes");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let server =
+        Server::start(listener, support::server_config(), router, &budget).expect("starts");
+    let reply = support::request(
+        server.local_addr(),
+        "POST",
+        &format!("{ROOT}?keep_on_completion=true&wait_for_completion_timeout=1ms"),
+        Some(br#"{"query":{"match":{"slow":"yes"}}}"#),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let listing = |viewer: Option<&str>| {
+        tasks
+            .call_as(TaskRequest::list(None), viewer, 1)
+            .body
+            .contains("cluster:search/job")
+    };
+    assert!(listing(Some("")), "the submitter sees it");
+    assert!(!listing(Some("someone-else")));
+    assert!(!listing(None));
+    backend.open();
+}

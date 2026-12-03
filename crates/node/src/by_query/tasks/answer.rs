@@ -4,8 +4,8 @@
 use oss_rest::RestError;
 use oss_transport::actions::tasks::{TaskRequest, TaskResponse};
 
-use crate::forward::ForwardError;
 use super::{Tasks, not_found};
+use crate::forward::ForwardError;
 
 impl Tasks {
     /// This node's answer to `request`: what `GET /_tasks/{id}` or the

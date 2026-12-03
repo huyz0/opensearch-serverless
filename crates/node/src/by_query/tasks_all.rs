@@ -57,7 +57,7 @@ impl Tasks {
                 let asked: Vec<_> = chunk
                     .iter()
                     .map(|id| {
-                        let request = TaskRequest::list(actions);
+                        let request = TaskRequest::list(actions).for_viewer(viewer);
                         scope.spawn(move || forward.call_within(id, request, PER_NODE))
                     })
                     .collect();
