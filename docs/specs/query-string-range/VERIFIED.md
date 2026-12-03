@@ -4,7 +4,7 @@ Recorded on 2026-12-03.
 
 - AC-1: `a_range_on_a_string_field_is_a_range_of_its_terms` (`crates/reader/src/lucene_query_tests.rs`) and `a_range_on_a_string_field_matches_the_terms_in_its_bounds` (`crates/node/tests/string_range.rs`)
 - AC-2: `a_range_on_a_string_field_is_a_range_of_its_terms` and `a_range_on_a_string_field_matches_the_terms_in_its_bounds`
-- AC-3: `a_range_of_strings_normalizes_its_bounds_by_the_field` (`crates/reader/src/dsl/queries/query_string_build_tests.rs`) and `a_range_on_a_string_field_matches_the_terms_in_its_bounds`
+- AC-3: `a_range_of_strings_normalizes_its_bounds_by_the_field` (`crates/reader/src/dsl/queries/query_string_range_tests.rs`) and `a_range_on_a_string_field_matches_the_terms_in_its_bounds`
 - AC-4: `span_multi_builds_lucene_s_wrapper`, `span_multi_refuses_what_this_node_cannot_build` and `span_multi_finds_the_documents_its_terms_match_in_place` (`crates/reader/src/dsl/queries/span_multi_tests.rs`), and `a_range_on_a_string_field_matches_the_terms_in_its_bounds`
 
 Each was seen red:

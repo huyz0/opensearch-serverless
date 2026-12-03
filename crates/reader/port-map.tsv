@@ -64,6 +64,7 @@ src/dsl/queries/build_tests.rs	new		tests of build.rs
 src/dsl/queries/full_text_tests.rs	new		tests of full_text.rs and full_text_build.rs
 src/dsl/queries/query_string_tests.rs	new		tests of query_string.rs, against messages recorded from OpenSearch
 src/dsl/queries/query_string_build_tests.rs	new		tests of query_string_build.rs, against queries OpenSearch built
+src/dsl/queries/query_string_range_tests.rs	new		tests of query_string ranges over text and keyword fields
 src/dsl/queries/query_string_zone.rs	port	server/src/main/java/org/opensearch/index/search/QueryStringQueryParser.java@3.10.0	getPossiblyAnalyzedPrefixQuery (analyze_wildcard), getRangeQuerySingle's timeZone, getFieldQuery's EXISTS_FIELD, its date word under a time zone and its comparisons
 src/dsl/queries/query_string_zone_tests.rs	new		tests of analyze_wildcard, time_zone and _exists_ in query_string
 src/dsl/queries/function_score_tests.rs	new		tests of function_score.rs, against messages recorded from OpenSearch
