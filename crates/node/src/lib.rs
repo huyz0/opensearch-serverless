@@ -45,6 +45,8 @@ pub mod cat_node_route;
 #[cfg(feature = "writer")]
 pub mod cat_route;
 #[cfg(feature = "writer")]
+mod cat_segments;
+#[cfg(feature = "writer")]
 mod cat_shards;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod clock;

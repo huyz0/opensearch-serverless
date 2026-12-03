@@ -51,6 +51,7 @@ mod changes;
 mod claim;
 mod cluster_config;
 mod commit_bytes;
+mod commit_segments;
 mod descriptors;
 mod doc_cache;
 mod doc_set;
@@ -92,6 +93,7 @@ pub use change_hook::{
 pub use changes::{ChangeStripes, Snapshot};
 pub use claim::Claim;
 pub use cluster_config::{ClusterConfig, ConfigValue};
+pub use commit_segments::{CommitSegments, SegmentSummary};
 pub use descriptors::{
     BUCKET_MILLIS, DEFAULT_QUARANTINE_MILLIS, DeleteMode, DescriptorStore, Listener,
     REAP_DEADLINE_MILLIS, REAP_HANDOFF_MILLIS, Resolution, Target,

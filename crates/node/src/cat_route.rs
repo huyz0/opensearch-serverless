@@ -479,5 +479,14 @@ pub fn routes(router: Router, service: Arc<CatService>) -> Result<Router, RouteE
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.shards(req, resp),
         )?;
     }
+    for path in ["/_cat/segments", "/_cat/segments/{index}"] {
+        let service = Arc::clone(&service);
+        router = router.route(
+            Method::Get,
+            path,
+            SHARDS_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.segments(req, resp),
+        )?;
+    }
     Ok(router)
 }

@@ -148,13 +148,30 @@ impl CatService {
         req: &mut Request<'_>,
         commits: &[Commit<'_>],
     ) -> Result<Vec<Option<u64>>, RestError> {
+        self.read_each(req, commits, |c, buf| {
+            self.descriptors
+                .commit_bytes(c.index, c.uuid, c.bucket, c.shard, buf)
+                .ok()
+                .flatten()
+        })
+    }
+
+    /// What `read` makes of each `commits` entry's live commit, in order,
+    /// `SIZE_READERS` at once, each through its reader's buffer. The caller
+    /// bounds the reads; the buffers are reserved here.
+    pub(crate) fn read_each<T: Send>(
+        &self,
+        req: &mut Request<'_>,
+        commits: &[Commit<'_>],
+        read: impl Fn(&Commit<'_>, &mut [u8]) -> Option<T> + Sync,
+    ) -> Result<Vec<Option<T>>, RestError> {
         let readers = SIZE_READERS.min(commits.len());
         if readers > 0 {
             req.body().reserve(COMMIT_BUFFER.saturating_mul(readers))?;
         }
         let next = std::sync::atomic::AtomicUsize::new(0);
         // ALLOC: one slot a read, bounded by the caller.
-        let read: Vec<std::sync::Mutex<Option<u64>>> = commits
+        let slots: Vec<std::sync::Mutex<Option<T>>> = commits
             .iter()
             .map(|_| std::sync::Mutex::new(None))
             .collect();
@@ -165,20 +182,16 @@ impl CatService {
                     let mut buf = vec![0u8; COMMIT_BUFFER];
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let (Some(c), Some(slot)) = (commits.get(i), read.get(i)) else {
+                        let (Some(c), Some(slot)) = (commits.get(i), slots.get(i)) else {
                             break;
                         };
-                        let bytes = self
-                            .descriptors
-                            .commit_bytes(c.index, c.uuid, c.bucket, c.shard, &mut buf)
-                            .ok()
-                            .flatten();
-                        *slot.lock().unwrap_or_else(|p| p.into_inner()) = bytes;
+                        let got = read(c, &mut buf);
+                        *slot.lock().unwrap_or_else(|p| p.into_inner()) = got;
                     }
                 });
             }
         });
-        Ok(read
+        Ok(slots
             .into_iter()
             .map(|m| m.into_inner().unwrap_or_else(|p| p.into_inner()))
             .collect())
