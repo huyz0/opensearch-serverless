@@ -63,7 +63,7 @@ pub fn answers_heartbeats(lease: &NodeLease) -> bool {
 /// FNV-1a over the candidate and the watched node, so every node ranks the
 /// same candidates the same way with no coordination.
 fn score(candidate: &str, watched: &str) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2645;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in candidate.bytes().chain([0]).chain(watched.bytes()) {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
@@ -212,6 +212,13 @@ mod tests {
         assert_eq!(Mode::Anchor.effective(&live), Mode::Verdict);
         assert_eq!(Mode::Verdict.effective(&live), Mode::Verdict);
         assert_eq!(Mode::Off.effective(&live), Mode::Off);
+    }
+
+    #[test]
+    fn the_rank_is_the_fnv_1a_of_the_candidate_a_zero_byte_and_the_watched_node() {
+        assert_eq!(score("a", "b"), 0xe5d2_9919_0426_66b2);
+        assert_eq!(score("b", "a"), 0xffcf_4719_12de_ca5a);
+        assert_eq!(score("", ""), 0xaf63_bd4c_8601_b7df);
     }
 
     #[test]
