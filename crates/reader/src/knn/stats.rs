@@ -48,6 +48,20 @@ static PROCESS: Counters = Counters {
 /// Counts one `knn` node run in this process.
 pub(crate) fn record(with_filter: bool) {
     PROCESS.record(with_filter);
+    #[cfg(test)]
+    THREAD.with(|n| n.set(n.get().saturating_add(1)));
+}
+
+#[cfg(test)]
+thread_local! {
+    static THREAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The `knn` nodes this thread has run, for a test that must not count
+/// another test's.
+#[cfg(test)]
+pub(crate) fn thread_queries() -> u64 {
+    THREAD.with(std::cell::Cell::get)
 }
 
 /// This process's counts.

@@ -158,22 +158,44 @@ pub fn search<S: BlobStore + 'static>(
         )));
     }
     let depth = h.pagination_depth.unwrap_or(source.size);
-    let subs = narrowed(h);
+    // The sub-queries sit in the count pass's tree from the start, so each
+    // `knn` node keeps one address and is answered once for every pass.
+    // ALLOC: one box holding at most five sub-queries, once.
+    let mut count_query = Query::Bool(Box::new(BoolQuery {
+        should: narrowed(h),
+        // ALLOC: one short string, once.
+        minimum_should_match: Some("1".to_owned()),
+        adjust_pure_negative: true,
+        boost: 1.0,
+        ..BoolQuery::default()
+    }));
+    let shared = shared_knn(
+        shard,
+        index,
+        &count_query,
+        source.now_millis,
+        analyzer,
+        pinned,
+    )?;
+    let subs = should_len(&count_query);
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
     let mut union: Vec<Hit> = Vec::new();
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
     let mut at: HashMap<i32, usize> = HashMap::new();
     // ALLOC: one list a sub-query, at most five, of at most the pagination depth.
-    let mut lists: Vec<Vec<(usize, f32)>> = Vec::with_capacity(subs.len());
+    let mut lists: Vec<Vec<(usize, f32)>> = Vec::with_capacity(subs);
     let mut template: Option<Hits> = None;
-    for sub in &subs {
+    for i in 0..subs {
         let mut own = source.clone();
-        own.query = Some(sub.clone());
+        own.query = Some(take_sub(&mut count_query, i));
         own.from = 0;
         own.size = depth;
         own.track_total_hits = None;
         own.fusion = None;
-        let found = crate::search::search_with(shard, index, &own, analyzer, pinned)?;
+        let found =
+            crate::search::search_shared(shard, index, &own, analyzer, pinned, shared.as_ref());
+        put_sub(&mut count_query, i, own.query.take());
+        let found = found?;
         // ALLOC: one entry a hit the sub-query kept, at most the pagination depth.
         let mut list = Vec::with_capacity(found.hits.len());
         for hit in &found.hits {
@@ -219,20 +241,71 @@ pub fn search<S: BlobStore + 'static>(
             count.from = 0;
             count.size = 0;
             count.fusion = None;
-            // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
-            count.query = Some(Query::Bool(Box::new(BoolQuery {
-                should: subs,
-                // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
-                minimum_should_match: Some("1".to_owned()),
-                adjust_pure_negative: true,
-                boost: 1.0,
-                ..BoolQuery::default()
-            })));
-            let counted = crate::search::search_with(shard, index, &count, analyzer, pinned)?;
+            count.query = Some(count_query);
+            let counted = crate::search::search_shared(
+                shard,
+                index,
+                &count,
+                analyzer,
+                pinned,
+                shared.as_ref(),
+            )?;
             hits.total = counted.total;
             hits.exact = counted.exact;
         }
     }
     hits.parts = Some(Parts { lists });
     Ok(hits)
+}
+
+/// The `knn` answers of every sub-query of `tree`, found once, or none when
+/// it holds no `knn` or `percolate` node to answer.
+fn shared_knn<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    index: &str,
+    tree: &Query,
+    now_millis: Option<i64>,
+    analyzer: &Analyzer,
+    pinned: Option<&dyn crate::pinned::PinnedTokens>,
+) -> Result<Option<crate::knn::KnnResults>, ShardError> {
+    let meta = &shard.meta;
+    crate::knn::models::ensure(&meta.mapping).map_err(ShardError::engine)?;
+    let cx = crate::lucene_query::QueryContext {
+        mapping: &meta.mapping,
+        analyzer,
+        max_doc: shard.reader.max_doc(),
+        knn: None,
+        pinned,
+        now_millis,
+        shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
+        volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
+    };
+    Ok(crate::knn::prepare(shard, Some(tree), &cx)
+        .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
+        .map(|(answers, _segments)| answers))
+}
+
+/// How many sub-queries `tree` holds.
+fn should_len(tree: &Query) -> usize {
+    match tree {
+        Query::Bool(b) => b.should.len(),
+        _ => 0,
+    }
+}
+
+/// Moves sub-query `i` out of `tree`, leaving a placeholder; a `knn` node
+/// inside it keeps its address, because it sits behind a box.
+fn take_sub(tree: &mut Query, i: usize) -> Query {
+    match tree {
+        Query::Bool(b) => std::mem::replace(&mut b.should[i], Query::MatchAll { boost: 1.0 }),
+        other => std::mem::replace(other, Query::MatchAll { boost: 1.0 }),
+    }
+}
+
+/// Puts sub-query `i` back where [`take_sub`] found it.
+fn put_sub(tree: &mut Query, i: usize, sub: Option<Query>) {
+    if let (Query::Bool(b), Some(sub)) = (tree, sub) {
+        b.should[i] = sub;
+    }
 }

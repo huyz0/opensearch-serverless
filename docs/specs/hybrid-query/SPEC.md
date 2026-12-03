@@ -35,7 +35,7 @@ AC-1 to AC-8, AC-10, AC-11: `crates/node/tests/it/hybrid.rs`, each red before it
 
 ## S3 request budget
 
-Unchanged, plus the pipeline resolve every hybrid search needs (one marker GET, `search_pipeline.resolve.requests`, no LIST; the budget test holds the pipeline in memory so the rows exclude it): sub-queries share one shard open, so a cold hybrid search costs the same 3 requests and 3 round trips as a one-query search and a warm one costs none. No LIST, no new request class. CPU: each sub-query is one search; the total adds one count pass over the sub-queries (knn runs twice when the total is tracked).
+Unchanged, plus the pipeline resolve every hybrid search needs (one marker GET, `search_pipeline.resolve.requests`, no LIST; the budget test holds the pipeline in memory so the rows exclude it): sub-queries share one shard open, so a cold hybrid search costs the same 3 requests and 3 round trips as a one-query search and a warm one costs none. No LIST, no new request class. CPU: each sub-query is one search; the total adds one count pass over the sub-queries, which reuses the sub-queries' knn answers (each knn node runs once, held by `knn::stats` test `a_hybrid_with_a_tracked_total_runs_its_knn_node_once`).
 
 ## Switch
 
@@ -43,4 +43,4 @@ Search pipelines (the cluster setting `serverless.search.pipelines.enabled`) sta
 
 ## Risks
 
-Score parity (held by the replay). Per-shard document placement differs from stock, so multi-shard fixtures use placement-independent scoring. The count pass repeats knn; sharing the answers is a follow-up.
+Score parity (held by the replay). Per-shard document placement differs from stock, so multi-shard fixtures use placement-independent scoring. The count pass reuses the knn answers of the sub-query passes.
