@@ -245,6 +245,8 @@ pub mod prepare_handler;
 pub(crate) mod proc_stats;
 #[cfg(feature = "reader")]
 pub mod push;
+#[cfg(feature = "reader")]
+pub mod push_blocks;
 #[cfg(feature = "writer")]
 pub mod push_link;
 #[cfg(feature = "writer")]
