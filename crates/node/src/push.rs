@@ -115,11 +115,19 @@ impl<S: BlobStore + 'static> PushHandler<S> {
     }
 }
 
+fn self_blocks<S: BlobStore + 'static>(service: &SearchService<S>, blocks: &[(String, Vec<u8>)]) {
+    if !blocks.is_empty() {
+        service.take_blocks(blocks);
+    }
+}
+
 impl<S: BlobStore + 'static> Handler for PushHandler<S> {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
         let push = PushRequest::read(&mut Input::new(request.message))
             .map_err(|_| RemoteException::status("malformed commit push", "BAD_REQUEST"))?;
         let shard = u32::try_from(push.shard).unwrap_or(u32::MAX);
+        // Stored before the shard is let go, so the reopen finds them.
+        self_blocks(&self.service, &push.blocks);
         let open = self
             .service
             .take_push(&push.index_name, &push.index_uuid, shard, &push.commit);

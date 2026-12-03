@@ -1,0 +1,47 @@
+# A commit push carries the blocks of its new files
+
+## Serves
+
+[reader-commit-push](../reader-commit-push/SPEC.md) and [node-commit-push](../node-commit-push/SPEC.md), which list "pushes carry no inline blocks" as not done; invariant I-4's neighbour, the read-latency goal. The Java shell already does this (`CommitPush.newBlocks`, `serverless.search.commit_push.inline_bytes`, 1 MB, 0 turns it off); this ports it, with a cap that follows free cache.
+
+## Change
+
+A reader that takes a push drops its open shard, and its next search reopens on the pushed commit: the descriptor GET and one merged ranged read of the new segment's opening files, two rounds. The writer built those bytes a moment ago. It sends the head, footer and term-dictionary index pages of each new file along in the push's existing `blocks` field (already in the wire), and the reader stores them in its page cache before the reopen, so the reopen finds them.
+
+- Writer: after a publish, for readers that said at the last push they hold the shard open and are not in another zone, the pages of the commit's new files that were not in the previous push, up to `serverless.search.commit_push.inline_bytes` per push (default 1 MiB, 0 off). Index and footer pages go before data pages. The cap is lowered to a share of the reader's free page-cache budget when the reader's last answer reported one (see Open questions). Bytes come from the writer's own copy: no request to the object store.
+- Reader: each block is `insert_page` into the page cache before the shard is let go; a page already held is not replaced; a block whose key it cannot read is dropped.
+- Block key: `<file cache key>#<page number>`. The Java shell's keys name its own block cache, so a Rust writer sends blocks only to Rust readers; a Rust reader drops a key that does not parse.
+
+Not changed: the wire, the mailbox, the reopen, the tail overlay, what a reader does with no disk tier (see Risks).
+
+## Acceptance criteria
+
+- AC-1: with the setting on, a push of a commit with a new segment followed by a search on a reader that holds the shard costs no object-store request for the segment's opening pages (the meter shows the descriptor GET at most).
+- AC-2: with the setting at 0 the push carries no blocks and the search costs what it costs today (descriptor GET and the opening read).
+- AC-3: a push never carries more than `inline_bytes` of blocks, index and footer pages first.
+- AC-4: a block already held is not replaced; a block with an unreadable key, or a page that does not fit a slot, is dropped without error.
+- AC-5: blocks go only to readers whose last answer said the shard is open, and not across zones.
+- AC-6: the writer makes no object-store request to build the blocks.
+
+## Test plan
+
+AC-1, AC-2: `crates/node/tests/it/` with the Java latency profile at 20 ms a request; fails first because no block rides along. AC-3 to AC-5: unit tests over the block builder and the receive side. AC-6: the meter around a publish with the setting on and off.
+
+## S3 request budget
+
+PUT, LIST, HEAD: none. GET: down by the opening read on the first search after a refresh (a new `search.refresh.requests` row, enforced, with the baseline recorded before the change). Transport: up to `inline_bytes` per push per reader, one message that is already sent. Idle shards send nothing.
+
+## Switch
+
+`serverless.search.commit_push.inline_bytes` (node scope, `OSS_COMMIT_PUSH_INLINE_BYTES`), default 0 until the measured gain on the first search after a refresh is in the PR, then 1 MiB if the push's transport cost and p99 are within 5 percent.
+
+## Risks
+
+- Pages the search reads live in the resident mapping, and `insert_page` stores only into the disk tier. A node with no `OSS_PAGE_CACHE_DIR` has nowhere to put a block, so the gain is zero there until the mapping can be filled from a block. Measure on a node with the tier before claiming a number.
+- Mixed fleets: a Java reader would store a Rust-keyed block uselessly; the writer therefore sends blocks only to peers that report a Rust build.
+- A reader that never searches the shard again wastes up to `inline_bytes` of transport and cache per push; the open-reader rule bounds it to readers that answered "open".
+
+## Open questions
+
+- Does the reader's answer carry free-cache space? The Java's does not; the free-cache cap needs a field or a node-local estimate.
+- Where does the writer hold the bytes after upload: kept in memory, or read back from its local copy?
