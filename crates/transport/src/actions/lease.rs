@@ -348,4 +348,33 @@ mod tests {
         assert!(HeartbeatAck::read(&mut Input::new(&bytes[..bytes.len() - 1])).is_err());
         assert!(HeartbeatAck::read(&mut Input::new(&[])).is_err());
     }
+
+    /// Provisional: the payload bytes of one ping and its answer for typical ids.
+    #[test]
+    #[ignore = "a measurement, run with --ignored --nocapture"]
+    fn measure_the_ping_payload() {
+        let mut ask = Vec::new();
+        HeartbeatRequest {
+            from: "opensearch-serverless-reader-0123".to_owned(),
+            ephemeral_id: "Zk3pWq9RTeS2mYxA1b7NfQ".to_owned(),
+        }
+        .write(&mut Output::new(&mut ask, 256))
+        .expect("write");
+        let mut answer = Vec::new();
+        HeartbeatAck {
+            same_process: true,
+            held: 12,
+            cap: 100,
+            in_use: 7,
+            refused: 0,
+            draining: false,
+        }
+        .write(&mut Output::new(&mut answer, 256))
+        .expect("write");
+        println!(
+            "ping payload {} B, ack payload {} B",
+            ask.len(),
+            answer.len()
+        );
+    }
 }
