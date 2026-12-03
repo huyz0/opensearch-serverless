@@ -238,17 +238,30 @@ fn each_matched_slot_is_highlighted_with_the_hits_stored_query() {
     let r = cluster.call(0, "POST", "/one/_search", Some(body));
     assert_eq!(r.status, 200, "{}", r.text());
     let raw = r.text();
-    assert_eq!(raw.matches("\"fields\":{").count(), 2, "{raw}");
+    // serde keeps the last of two keys, so each hit's raw text is counted.
+    let hits: Vec<&str> = raw.split("\"_id\":").skip(1).collect();
+    assert_eq!(hits.len(), 2, "{raw}");
+    for hit in &hits {
+        assert_eq!(hit.matches("\"fields\":{").count(), 1, "{raw}");
+    }
     let v: Value = serde_json::from_str(&raw).expect("json");
-    let brown = v["hits"]["hits"]
-        .as_array()
-        .expect("hits")
-        .iter()
-        .find(|h| h["_id"] == "brown")
-        .expect("the brown hit");
+    let fields_of = |id: &str| {
+        v["hits"]["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .find(|h| h["_id"] == id)
+            .map(|h| h["fields"].clone())
+            .expect("the hit")
+    };
     assert_eq!(
-        brown["fields"],
+        fields_of("brown"),
         json!({"_percolator_document_slot":[0],"msg":["brown note"]}),
+        "{raw}"
+    );
+    assert_eq!(
+        fields_of("fox"),
+        json!({"_percolator_document_slot":[0]}),
         "{raw}"
     );
 

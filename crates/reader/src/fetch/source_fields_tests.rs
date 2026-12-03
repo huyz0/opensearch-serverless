@@ -330,3 +330,22 @@ fn a_double_and_a_float_read_from_the_source_as_the_mapper_parses_them() {
         "Field [d] of type [double] doesn't support formats."
     );
 }
+
+#[test]
+fn an_object_another_writer_opened_is_joined_not_opened_again() {
+    let hit = resolved(r#"["tag"]"#).expect("resolves");
+    // The slots or the LTR log opened the object first.
+    let mut out = br#","fields":{"_percolator_document_slot":[0]"#.to_vec();
+    let mut opened = true;
+    write_fields(&mut out, &hit, br#"{"tag":"a"}"#, &mut opened).expect("writes");
+    crate::fetch::docvalue_fields::close_fields(&mut out, opened).expect("closes");
+    assert_eq!(
+        String::from_utf8(out).expect("utf-8"),
+        r#","fields":{"_percolator_document_slot":[0],"tag":["a"]}"#
+    );
+    // Nothing to add leaves an open object open, for the caller to close.
+    let mut out = Vec::new();
+    let mut opened = true;
+    write_fields(&mut out, &hit, br#"{"other":1}"#, &mut opened).expect("writes");
+    assert!(out.is_empty() && opened);
+}
