@@ -158,3 +158,72 @@ fn the_owner_dying_mid_wait_leaves_the_next_owner_to_move_the_index_on() {
         .text();
     assert_eq!(state_of(&cluster, survivor), "big", "{explained}");
 }
+
+#[test]
+fn a_writer_dying_mid_wait_leaves_its_successor_to_report_the_count() {
+    let mut cluster = started();
+    let made = cluster.call(
+        0,
+        "PUT",
+        "/logs",
+        Some(r#"{"settings":{"index":{"number_of_shards":2}},"mappings":{"properties":{"n":{"type":"integer"}}}}"#),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    assert_eq!(
+        cluster
+            .call(0, "PUT", "/_plugins/_ism/policies/p", Some(POLICY))
+            .status,
+        201
+    );
+    let added = cluster.call(
+        0,
+        "POST",
+        "/_plugins/_ism/add/logs",
+        Some(r#"{"policy_id":"p"}"#),
+    );
+    assert_eq!(added.status, 200, "{}", added.text());
+    wait_for("the index enters its first state", 60, || {
+        state_of(&cluster, 0) == "small"
+    });
+    write(&cluster, 0, 2);
+    std::thread::sleep(Duration::from_secs(8));
+    assert_eq!(state_of(&cluster, 0), "small");
+    // The node that writes shard 0 and is not the run owner is killed while
+    // the index waits.
+    let runs = cluster.ism_owner_slot("logs").expect("an owner");
+    let writer = (0..3)
+        .find(|s| *s != runs && Some(*s) == cluster.owner_slot("logs", 0))
+        .or_else(|| (0..3).find(|s| *s != runs))
+        .expect("a node that does not own the runs");
+    cluster.kill(writer);
+    let survivor = cluster.live()[0];
+    wait_for("the survivors see two nodes", 60, || {
+        cluster.live().iter().all(|s| cluster.nodes_seen(*s) == 2)
+    });
+    let body = {
+        let mut b = String::new();
+        for id in 2..12u32 {
+            b.push_str(&format!(
+                "{{\"index\":{{\"_index\":\"logs\",\"_id\":\"{id}\"}}}}\n{{\"n\":{id}}}\n"
+            ));
+        }
+        b
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let r = cluster.call(survivor, "POST", "/_bulk?refresh=true", Some(&body));
+        if r.status == 200 && r.text().contains("\"errors\":false") {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "{}", r.text());
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(240);
+    while state_of(&cluster, survivor) != "big" && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let explained = cluster
+        .call(survivor, "GET", "/_plugins/_ism/explain/logs", None)
+        .text();
+    assert_eq!(state_of(&cluster, survivor), "big", "{explained}");
+}
