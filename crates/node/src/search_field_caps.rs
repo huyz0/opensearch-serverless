@@ -13,12 +13,18 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_doc::mapping::json::write_str;
 use oss_doc::mapping::{FieldType, Mapping, Value};
-use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{Exception, JSON, Meta, Method, Request, Response, RestError, RouteError, Router};
 
 use super::{Answer, SearchService, send};
 
-/// The URL parameters `_field_caps` takes.
-const FIELD_CAPS_PARAMS: &[&str] = &["fields", "ignore_unavailable"];
+/// The URL parameters `_field_caps` takes. `expand_wildcards` changes
+/// nothing, since a pattern is refused.
+const FIELD_CAPS_PARAMS: &[&str] = &[
+    "fields",
+    "ignore_unavailable",
+    "allow_no_indices",
+    "expand_wildcards",
+];
 
 /// The routes of `_field_caps`: on named indices by GET and POST, and the
 /// index-less forms, which answer the refusal.
@@ -197,6 +203,20 @@ fn render(indices: &[String], per_index: &[BTreeMap<String, Cap>]) -> String {
     out
 }
 
+/// `IndexNotFoundException((String) null)` over the names asked, which
+/// `allow_no_indices=false` raises once no index is left.
+fn no_indices(asked: &str) -> RestError {
+    RestError::exception(
+        404,
+        // ALLOC: error path; one message and the names.
+        Exception::new("index_not_found_exception", "no such index [null]")
+            .with_meta("resource.type", Meta::Str("index_expression".to_owned()))
+            .with_meta("resource.id", Meta::Str(asked.to_owned()))
+            .with_meta("index_uuid", Meta::Str("_na_".to_owned()))
+            .with_meta("index", Meta::Str("null".to_owned())),
+    )
+}
+
 impl<S: BlobStore + 'static> SearchService<S> {
     /// Handles one `_field_caps`.
     pub fn handle_field_caps(
@@ -216,6 +236,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 ),
             ));
         };
+        let allow_none = match req.param("allow_no_indices") {
+            None => true,
+            Some(text) => super::multi::parse_flag(Some(&text))?,
+        };
         let indices: Vec<String> = asked.split(',').map(str::to_owned).collect();
         if indices
             .iter()
@@ -229,6 +253,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let mut indices = self.expand_names(indices.iter().map(String::as_str))?;
         if super::multi::ignore_unavailable(req)? {
             indices = self.skip_unavailable(indices)?;
+        }
+        // `IndexNameExpressionResolver`: no index left fails unless allowed.
+        if indices.is_empty() && !allow_none {
+            return Err(no_indices(&asked));
         }
         let patterns: Vec<&str> = fields.split(',').filter(|p| !p.is_empty()).collect();
         let mut per_index = Vec::new();

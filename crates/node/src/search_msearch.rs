@@ -41,7 +41,9 @@ const MAX_HEADER_BYTES: usize = 64 << 10;
 
 /// The URL parameters `_msearch` takes; all but `rest_total_hits_as_int` and
 /// `typed_keys` are accepted without effect: a node runs the items one at a
-/// time on one serving path.
+/// time on one serving path, has no throttled index, and refuses an item's
+/// pattern, so `ignore_throttled`, `allow_no_indices` and `expand_wildcards`
+/// change nothing.
 const MSEARCH_PARAMS: &[&str] = &[
     "rest_total_hits_as_int",
     "typed_keys",
@@ -50,6 +52,9 @@ const MSEARCH_PARAMS: &[&str] = &[
     "max_concurrent_shard_requests",
     "pre_filter_shard_size",
     "ccs_minimize_roundtrips",
+    "ignore_throttled",
+    "allow_no_indices",
+    "expand_wildcards",
 ];
 
 /// The routes of `_msearch` and `_msearch/template`, with and without an

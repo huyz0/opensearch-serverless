@@ -424,6 +424,18 @@ fn ignore_unavailable_on_field_caps_skips_the_names_that_are_no_index() {
     assert_eq!(text, r#"{"indices":[],"fields":{}}"#);
     let (status, text) = caps("/compat-term/_field_caps?fields=*&ignore_unavailable=maybe");
     assert_eq!(status, 400, "{text}");
+    // Dashboards' index pattern asks with `allow_no_indices=false`: the same
+    // answer while an index remains, and a 404 once none does.
+    let (status, text) = caps(
+        "/compat-term,no-such-index/_field_caps?fields=*&ignore_unavailable=true&allow_no_indices=false&expand_wildcards=open",
+    );
+    assert_eq!((status, &text), (200, &one));
+    let (status, text) =
+        caps("/no-such-index/_field_caps?fields=*&ignore_unavailable=true&allow_no_indices=false");
+    assert_eq!(status, 404, "{text}");
+    assert!(text.contains("no such index [null]"), "{text}");
+    let (status, text) = caps("/compat-term/_field_caps?fields=*&allow_no_indices=maybe");
+    assert_eq!(status, 400, "{text}");
 }
 
 #[test]
