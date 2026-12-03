@@ -12,7 +12,7 @@ Capabilities by type, from the Java mappers: `searchable` is the field's `index`
 
 A field of the same type in some of the indices lists no `indices`; a field of several types lists, under each type, the indices that have it. A field of one type searchable (or aggregatable) in some of the indices and not in others is `false` and lists the others as `non_searchable_indices` (`non_aggregatable_indices`).
 
-Not here: `/_field_caps` and a pattern or `_all` as the index (they need the index list; an alias of one index is served by [search-on-alias](../search-on-alias/SPEC.md)), the `fields` body key, `include_unmapped`, `filters`, `types` and `index_filter`, and the metadata fields (`_id`, `_index`, `_source` and the rest), which this answer does not list.
+Not here: `/_field_caps` and a pattern or `_all` as the index (they need the index list; an alias of one index is served by [search-on-alias](../search-on-alias/SPEC.md)), the `fields` body key, `filters`, `types` and `index_filter`, and the metadata fields (`_id`, `_index`, `_source` and the rest), which this answer does not list.
 
 ## Acceptance criteria
 
@@ -24,6 +24,7 @@ Not here: `/_field_caps` and a pattern or `_all` as the index (they need the ind
 - AC-6: an unknown index answers the 404 `index_not_found_exception` a search does; `_field_caps` without an index, a wildcard or `_all` answers 400 `illegal_argument_exception` "not supported by this node yet".
 - AC-7: over an index of two shards the answer is the one-shard answer.
 - AC-8: `GET` and `POST` answer alike, and a call over a warm open index makes no object-store request.
+- AC-9: `include_unmapped=true` lists, for a field some of the indices lack, a type `unmapped` (not searchable, not aggregatable) naming those indices, as `TransportFieldCapabilitiesAction.addUnmappedFields` does; a field every index maps, and a call without it or with `false`, are unchanged; an empty value is `true`. A value other than these is 400, before any index is opened. The answer lists the indices by name, as `merge` sorts them.
 
 ## Test plan
 

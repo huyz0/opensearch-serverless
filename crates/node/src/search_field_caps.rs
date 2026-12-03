@@ -24,6 +24,7 @@ const FIELD_CAPS_PARAMS: &[&str] = &[
     "ignore_unavailable",
     "allow_no_indices",
     "expand_wildcards",
+    "include_unmapped",
 ];
 
 /// The routes of `_field_caps`: on named indices by GET and POST, and the
@@ -113,12 +114,21 @@ fn caps_of(mapping: &Mapping, patterns: &[&str]) -> BTreeMap<String, Cap> {
     out
 }
 
+/// What an index without a field says of it, under `include_unmapped`.
+static UNMAPPED: Cap = Cap {
+    ty: "unmapped",
+    searchable: false,
+    aggregatable: false,
+};
+
 fn refusal(reason: &str) -> RestError {
     RestError::illegal_argument(format!("{reason} is not supported by this node yet"))
 }
 
-/// The answer for `indices` and the capabilities each reported.
-fn render(indices: &[String], per_index: &[BTreeMap<String, Cap>]) -> String {
+/// The answer for `indices` and the capabilities each reported; with
+/// `unmapped`, a field some of them lack also lists those under the type
+/// `unmapped`, as `TransportFieldCapabilitiesAction.addUnmappedFields` does.
+fn render(indices: &[String], per_index: &[BTreeMap<String, Cap>], unmapped: bool) -> String {
     // field -> type -> (index position, cap)
     let mut merged: Merged<'_> = BTreeMap::new();
     for (at, caps) in per_index.iter().enumerate() {
@@ -129,6 +139,18 @@ fn render(indices: &[String], per_index: &[BTreeMap<String, Cap>]) -> String {
                 .entry(cap.ty)
                 .or_default()
                 .push((at, cap));
+        }
+    }
+    if unmapped {
+        for (name, types) in &mut merged {
+            // ALLOC: one entry an index lacking the field, bounded by the indices.
+            let lacking: Vec<(usize, &Cap)> = (0..per_index.len())
+                .filter(|at| per_index.get(*at).is_some_and(|c| !c.contains_key(*name)))
+                .map(|at| (at, &UNMAPPED))
+                .collect();
+            if !lacking.is_empty() {
+                types.insert(UNMAPPED.ty, lacking);
+            }
         }
     }
     let names = |picked: &mut dyn Iterator<Item = usize>| {
@@ -240,6 +262,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             None => true,
             Some(text) => super::multi::parse_flag(Some(&text))?,
         };
+        let unmapped = super::multi::parse_flag(req.param("include_unmapped").as_deref())?;
         let indices: Vec<String> = asked.split(',').map(str::to_owned).collect();
         if indices
             .iter()
@@ -254,6 +277,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if super::multi::ignore_unavailable(req)? {
             indices = self.skip_unavailable(indices)?;
         }
+        // The answer lists the indices by name, as `TransportFieldCapabilitiesAction.merge` sorts them.
+        indices.sort_unstable();
         // `IndexNameExpressionResolver`: no index left fails unless allowed.
         if indices.is_empty() && !allow_none {
             return Err(no_indices(&asked));
@@ -280,7 +305,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             };
             per_index.push(caps_of(&mapping, &patterns));
         }
-        let body = render(&indices, &per_index);
+        let body = render(&indices, &per_index, unmapped);
         resp.send(200, JSON, body.as_bytes())
     }
 }
@@ -307,6 +332,7 @@ mod tests {
         let out = render(
             &["a".to_owned(), "b".to_owned()],
             &[cap("integer"), cap("long")],
+            false,
         );
         assert_eq!(
             out,
@@ -320,7 +346,7 @@ mod tests {
 
     #[test]
     fn a_field_of_one_type_has_no_leading_comma() {
-        let out = render(&["a".to_owned()], &[cap("long")]);
+        let out = render(&["a".to_owned()], &[cap("long")], false);
         assert_eq!(
             out,
             concat!(
@@ -328,5 +354,22 @@ mod tests {
                 r#""long":{"type":"long","metadata_field":false,"searchable":true,"aggregatable":true}}}}"#,
             )
         );
+    }
+
+    #[test]
+    fn include_unmapped_lists_the_indices_lacking_a_field_as_unmapped() {
+        let indices = ["a".to_owned(), "b".to_owned(), "c".to_owned()];
+        let per_index = [cap("long"), BTreeMap::new(), cap("long")];
+        assert_eq!(
+            render(&indices, &per_index, true),
+            concat!(
+                r#"{"indices":["a","b","c"],"fields":{"year":{"#,
+                r#""long":{"type":"long","metadata_field":false,"searchable":true,"aggregatable":true,"indices":["a","c"]},"#,
+                r#""unmapped":{"type":"unmapped","metadata_field":false,"searchable":false,"aggregatable":false,"indices":["b"]}}}}"#,
+            )
+        );
+        // Without it, or with every index mapping the field, no `unmapped`.
+        assert!(!render(&indices, &per_index, false).contains("unmapped"));
+        assert!(!render(&indices[..1], &per_index[..1], true).contains("unmapped"));
     }
 }
