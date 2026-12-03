@@ -93,6 +93,27 @@ fn reads_decimal(metric: Metric) -> bool {
     )
 }
 
+/// `ip_range` reads an `ip` field's values (`CoreValuesSourceType.IP`); an
+/// unmapped field counts nothing, as its range filters match nothing.
+fn check_ip_range<S: BlobStore + 'static>(
+    agg: &MetricAgg,
+    shard: &OpenShard<S>,
+) -> Result<(), ShardError> {
+    match shard.meta.mapping.get(&agg.field) {
+        None => Ok(()),
+        Some(f) if f.ty == FieldType::Ip => Ok(()),
+        Some(f) => Err(bad_request(Failure::plain(
+            "illegal_argument_exception",
+            // ALLOC: error path; one message.
+            format!(
+                "Field [{}] of type [{}] is not supported for aggregation [ip_range]",
+                agg.field,
+                type_name(&f.ty)
+            ),
+        ))),
+    }
+}
+
 /// How the engine reads the values of `agg`'s field.
 pub(crate) fn value_kind<S: BlobStore + 'static>(
     agg: &MetricAgg,
@@ -116,6 +137,9 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
     agg: &MetricAgg,
     shard: &OpenShard<S>,
 ) -> Result<Resolved, ShardError> {
+    if agg.metric == Metric::IpRange {
+        check_ip_range(agg, shard)?;
+    }
     if crate::aggs::bucket::filters_collect::counts_by_query(agg) {
         return Ok(Resolved::Queries);
     }

@@ -13,6 +13,7 @@ pub(super) fn holds_subs(metric: Metric) -> bool {
             | Metric::DateRange
             | Metric::GeoDistance
             | Metric::Filters
+            | Metric::IpRange
             | Metric::Filter
             | Metric::Missing
             | Metric::Global
@@ -44,6 +45,7 @@ pub(super) fn nests_under(sub: Metric, parent: Metric) -> bool {
             | Metric::DateRange
             | Metric::GeoDistance
             | Metric::Filters
+            | Metric::IpRange
             | Metric::Filter
             | Metric::Missing
             | Metric::Histogram
@@ -55,6 +57,7 @@ pub(super) fn nests_under(sub: Metric, parent: Metric) -> bool {
                 | Metric::DateRange
                 | Metric::GeoDistance
                 | Metric::Filters
+                | Metric::IpRange
                 | Metric::Filter
                 | Metric::Missing
                 | Metric::Global
@@ -76,6 +79,7 @@ pub(super) fn geo_under(sub: Metric, parent: Metric) -> bool {
                 | Metric::DateRange
                 | Metric::GeoDistance
                 | Metric::Filters
+                | Metric::IpRange
                 | Metric::Filter
                 | Metric::Missing
                 | Metric::Global

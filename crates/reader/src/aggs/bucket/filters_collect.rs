@@ -41,7 +41,14 @@ fn collect_queries(
     out: &mut Vec<BooleanQuery>,
     enclosing: Option<&str>,
 ) -> Result<(), Failure> {
-    if let Some(spec) = agg.filters.as_deref() {
+    // An `ip_range` over a field of another type fails when it is resolved,
+    // with stock's refusal rather than its range query's.
+    let refused = agg.metric == crate::aggs::metric::Metric::IpRange
+        && cx
+            .mapping
+            .get(&agg.field)
+            .is_some_and(|f| f.ty != crate::mapping::FieldType::Ip);
+    if let Some(spec) = agg.filters.as_deref().filter(|_| !refused) {
         for (_, filter) in &spec.filters {
             out.push(to_lucene(filter, cx)?);
         }
@@ -188,6 +195,7 @@ pub fn value(agg: &MetricAgg, docs: &[u64]) -> Value {
         single: spec.single,
         keyed: spec.keyed,
         buckets,
+        bounds: spec.bounds,
         ..FiltersResult::default()
     }))
 }

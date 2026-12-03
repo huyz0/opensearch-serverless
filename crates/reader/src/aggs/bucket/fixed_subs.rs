@@ -26,6 +26,7 @@ pub fn is_fixed(agg: &MetricAgg) -> bool {
             | Metric::DateRange
             | Metric::GeoDistance
             | Metric::Filters
+            | Metric::IpRange
             | Metric::Filter
             | Metric::Missing
             | Metric::Global

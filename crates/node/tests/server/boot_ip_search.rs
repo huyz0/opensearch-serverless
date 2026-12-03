@@ -261,3 +261,43 @@ fn an_ip_field_is_bucketed_and_counted_by_address() {
         "{text}"
     );
 }
+
+#[test]
+fn an_ip_range_counts_addresses_in_ranges_and_blocks() {
+    let dir = TempDir::new("boot-ip-range");
+    let node = boot(dir.path());
+    written_into(&node, "hosts", 2);
+    let r = search(
+        &node,
+        r#"{"size":0,"aggs":{"r":{"ip_range":{"field":"ip","ranges":[{"to":"10.0.0.2"},{"from":"10.0.0.2"},{"mask":"192.168.0.0/16"},{"key":"v6","mask":"2001:db8::/32"}]},"aggs":{"top":{"max":{"field":"n"}}}},"k":{"ip_range":{"field":"ip","keyed":true,"ranges":[{"mask":"10.0.0.0/8"}]}},"u":{"ip_range":{"field":"nope","ranges":[{"to":"1.2.3.4"}]}}}}"#,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let text = r.text();
+    assert!(
+        text.contains(
+            r#""r":{"buckets":[{"key":"*-10.0.0.2","to":"10.0.0.2","doc_count":1,"top":{"value":3.0}},{"key":"10.0.0.2-*","from":"10.0.0.2","doc_count":4,"top":{"value":5.0}},{"key":"192.168.0.0/16","from":"192.168.0.0","to":"192.169.0.0","doc_count":2,"top":{"value":2.0}},{"key":"v6","from":"2001:db8::","to":"2001:db9::","doc_count":1,"top":{"value":4.0}}]}"#
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            r#""k":{"buckets":{"10.0.0.0/8":{"from":"10.0.0.0","to":"11.0.0.0","doc_count":2}}}"#
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#""u":{"buckets":[{"key":"*-1.2.3.4","to":"1.2.3.4","doc_count":0}]}"#),
+        "{text}"
+    );
+    let r = search(
+        &node,
+        r#"{"size":0,"aggs":{"r":{"ip_range":{"field":"zone","ranges":[{"to":"1.2.3.4"}]}}}}"#,
+    );
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(
+        r.text()
+            .contains("Field [zone] of type [keyword] is not supported for aggregation [ip_range]"),
+        "{}",
+        r.text()
+    );
+}

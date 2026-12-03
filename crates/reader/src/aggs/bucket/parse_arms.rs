@@ -105,6 +105,11 @@ pub fn parse_bucket(p: &mut Parser<'_>, agg: &mut MetricAgg) -> Result<bool, Dsl
             // ALLOC: one box a `global`, bounded by the body's recording.
             agg.filters = Some(Box::new(parse_global_body(p, &name)?));
         }
+        Metric::IpRange => {
+            let (field, spec) = crate::aggs::bucket::ip_range_parse::parse_ip_range_body(p, &name)?;
+            // ALLOC: one box an `ip_range`, bounded by the body's recording.
+            (agg.field, agg.filters) = (field, Some(Box::new(spec)));
+        }
         Metric::Missing => {
             let (field, spec) = parse_missing_body(p)?;
             // ALLOC: one box a `missing`, bounded by the body's recording.
