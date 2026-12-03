@@ -416,6 +416,7 @@ fn parse_definition(
                     scripted: None,
                     script: None,
                     wrap_longitude: true,
+                    missing: None,
                     // ALLOC: empty; the definition's `aggs` fill it.
                     subs: Vec::new(),
                 };
@@ -437,9 +438,10 @@ fn parse_definition(
                             agg.scripted = Some(Box::new(scripted_metric::parse_body(p, name)?));
                         }
                         _ => {
-                            let (field, options, script, number) =
+                            let (field, options, script, number, missing) =
                                 parse_body::parse_metric_body(p, metric, name)?;
                             (agg.field, agg.cardinality, agg.script) = (field, options, script);
+                            agg.missing = missing;
                             if metric == Metric::MedianAbsoluteDeviation {
                                 agg.percentiles.compression = number;
                             } else {

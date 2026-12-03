@@ -201,6 +201,7 @@ fn a_cardinality_reserves_its_sketch_only_once_it_can_have_one() {
         scripted: None,
         script: None,
         wrap_longitude: true,
+        missing: None,
     };
     let plain = state_bytes(&[MetricAgg {
         metric: Metric::Min,

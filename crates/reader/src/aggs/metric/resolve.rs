@@ -126,9 +126,11 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
         return Ok(Resolved::Composite(composite_collect::runs(agg, shard)?));
     }
     if agg.script.is_some() || agg.scripted.is_some() {
+        super::missing::check(agg, super::missing::Over::Script)?;
         return Ok(Resolved::Numeric(Format::Raw));
     }
     let Some(field) = shard.meta.mapping.get(&agg.field) else {
+        super::missing::check(agg, super::missing::Over::Unmapped)?;
         return Ok(Resolved::Unmapped);
     };
     let grid = crate::aggs::bucket::geo_grid_collect::kind_of(agg.metric).is_some();
@@ -305,6 +307,9 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
             ),
         )));
     }
+    // Once the field is one the aggregation reads, as Java replaces missing
+    // values after resolving the values source.
+    super::missing::check(agg, super::missing::Over::Field(&field.ty))?;
     if field.ty == FieldType::Keyword || agg.metric == Metric::RareTerms {
         return Ok(Resolved::Keyword);
     }

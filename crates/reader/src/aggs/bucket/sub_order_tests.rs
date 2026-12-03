@@ -39,6 +39,7 @@ fn sub(name: &str, metric: Metric) -> MetricAgg {
         scripted: None,
         script: None,
         wrap_longitude: true,
+        missing: None,
     }
 }
 
