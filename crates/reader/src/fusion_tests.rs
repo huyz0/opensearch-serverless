@@ -23,6 +23,7 @@ fn weighted(normalization: Normalization, combination: Combination, w: &[f32]) -
         weights: w.to_vec(),
         rank_constant: None,
         min_score: None,
+        sorted: false,
     }
 }
 
