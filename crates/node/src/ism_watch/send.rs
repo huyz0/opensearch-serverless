@@ -5,8 +5,9 @@
 //!
 //! The index's uuid and shard count are read from its descriptor once, on
 //! entering the state: one request an index entering a count state, none
-//! while it waits. A message lost, a writer restarted or a shard moved costs
-//! at most one period of delay.
+//! while it waits. A watch that did not arrive is sent again for that shard
+//! alone after [`RETRY_MS`]; a writer restarted or a shard moved costs at
+//! most one period of delay.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,6 +21,11 @@ use crate::push_sender::LinkError;
 /// How long a watch stands before the owner tells the writers again, in
 /// milliseconds. The writer's expiry is three of these.
 pub const REMIND_MS: u64 = 5 * 60 * 1000;
+
+/// How long the owner waits before telling a shard's writer again after a
+/// watch that did not arrive, in milliseconds. Only the shards that were
+/// lost are sent again, and a send costs no S3 request.
+pub const RETRY_MS: u64 = 30 * 1000;
 
 /// The indices this node owns whose state waits on a count.
 pub trait Waits: Send + Sync {
@@ -77,6 +83,8 @@ struct Told {
     shards: u32,
     wanted: u64,
     at_ms: u64,
+    /// The shards whose last watch did not arrive.
+    lost: Vec<u32>,
 }
 
 /// Tells the writers of the waiting indices this node owns.
@@ -124,29 +132,46 @@ impl Watcher {
                         shards,
                         wanted: u64::MAX,
                         at_ms: now_ms,
+                        lost: Vec::new(),
                     })
                 }
             };
             let fresh = entry.wanted == u64::MAX;
             let due =
                 fresh || entry.wanted != wanted || now_ms.saturating_sub(entry.at_ms) >= REMIND_MS;
-            if !due {
+            let retry =
+                !due && !entry.lost.is_empty() && now_ms.saturating_sub(entry.at_ms) >= RETRY_MS;
+            if !due && !retry {
                 continue;
             }
+            if entry.shards == 0 {
+                entry.wanted = wanted;
+                entry.at_ms = now_ms;
+                continue;
+            }
+            // A full pass tells every shard; a retry only those that were lost.
+            // ALLOC: at most one number a shard of an index waiting on a count.
+            let shards: Vec<u32> = if due {
+                (0..entry.shards).collect()
+            } else {
+                std::mem::take(&mut entry.lost)
+            };
             entry.wanted = wanted;
             entry.at_ms = now_ms;
-            if entry.shards == 0 {
-                continue;
-            }
+            entry.lost.clear();
             let threshold = wanted.div_ceil(u64::from(entry.shards)).max(1);
-            for shard in 0..entry.shards {
+            for shard in shards {
                 let request = WatchRequest {
                     index: index.clone(),
                     uuid: entry.uuid.clone(),
                     shard: i32::try_from(shard).unwrap_or(i32::MAX),
                     threshold,
                 };
-                sent = sent.saturating_add(usize::from(self.tell(&request, leases)));
+                if self.tell(&request, leases) {
+                    sent = sent.saturating_add(1);
+                } else {
+                    entry.lost.push(shard);
+                }
             }
         }
         sent

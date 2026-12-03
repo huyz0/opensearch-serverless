@@ -2,6 +2,7 @@
 //! documents written through the node, `geo_shape` points, boxes, a line and
 //! a box across the dateline, and `geo_point` points, equal those worked out
 //! here for each relation; the score is constant, its boost 0 unless named.
+//! AC-9: `geo_bounding_box` and `geo_distance` reach the same shapes.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 // ARITH: test arithmetic is on small numbers; an overflow panics the test.
@@ -249,4 +250,38 @@ fn the_score_is_the_boost_and_refusals_name_the_field() {
     )
     .expect("ignored");
     assert!(ids(&ignored).is_empty(), "{ignored}");
+}
+
+// docs/specs/field-geo-shape AC-9
+#[test]
+fn bounding_box_and_distance_queries_reach_shape_fields() {
+    let cluster = cluster();
+    // The same box as `geo_shape`'s intersects: the grid points, boxes 0 to
+    // 3, and the box across its eastern edge.
+    let bbox = r#"{"geo_bounding_box":{"s":{"top_left":{"lat":4.5,"lon":-2.5},"bottom_right":{"lat":-1.5,"lon":3.5}}}}"#;
+    let mut want: Vec<usize> = (0..400)
+        .filter(|&i| {
+            let (lon, lat) = grid(i);
+            (-2..=3).contains(&lon) && (-1..=4).contains(&lat)
+        })
+        .collect();
+    want.extend((0..4).map(|k| 1000 + k));
+    want.push(STRADDLE);
+    assert_eq!(hits(&cluster, bbox), want);
+    // Across the dateline, as a WKT box.
+    let east = r#"{"geo_bounding_box":{"s":{"wkt":"BBOX (175, -175, 5, -5)"}}}"#;
+    assert_eq!(hits(&cluster, east), vec![DATELINE]);
+    // Coerce wraps 185 east to 175 west first, as on a point field.
+    let wrapped = r#"{"geo_bounding_box":{"validation_method":"coerce","s":{"top_left":{"lat":5,"lon":175},"bottom_right":{"lat":-5,"lon":185}}}}"#;
+    assert_eq!(hits(&cluster, wrapped), vec![DATELINE]);
+    // 120 km around (0, 0): the origin, its four neighbours, and box 0,
+    // which holds the origin; box 1 is 0.75 degrees (83 km) away.
+    let near = r#"{"geo_distance":{"distance":"120km","s":{"lat":0,"lon":0}}}"#;
+    assert_eq!(
+        hits(&cluster, near),
+        vec![190, 209, 210, 211, 230, 1000, 1001]
+    );
+    // 40 km around 5.5 N 0.3 E meets only the line along latitude 5.5.
+    let line = r#"{"geo_distance":{"distance":"40km","s":[0.3,5.5]}}"#;
+    assert_eq!(hits(&cluster, line), vec![LINE]);
 }

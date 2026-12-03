@@ -155,6 +155,8 @@ mod keyword_partition_tests;
 mod keyword_subs_tests;
 #[cfg(test)]
 mod keyword_terms_tests;
+#[cfg(test)]
+mod sketch_subs_tests;
 
 #[cfg(test)]
 mod geo_distance_tests;

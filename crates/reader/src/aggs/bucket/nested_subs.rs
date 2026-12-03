@@ -236,7 +236,13 @@ pub fn reserved<S: BlobStore + 'static>(
         | Metric::Global
         | Metric::Nested
         | Metric::ReverseNested => fixed_subs::width(agg).saturating_mul(parents),
-        _ => keyed_subs::values(shard, &agg.field).saturating_mul(fanout),
+        // Each value lands in at most `fanout` parents' buckets; the span's
+        // intervals bound each parent's own.
+        _ => {
+            let held = keyed_subs::values(shard, &agg.field).saturating_mul(fanout);
+            keyed_subs::span_buckets(shard, agg)
+                .map_or(held, |n| held.min(n.saturating_mul(parents)))
+        }
     }
     .min(BUCKET_LIMIT);
     let per_bucket = std::mem::size_of::<Value>().saturating_mul(SUB_COPIES);

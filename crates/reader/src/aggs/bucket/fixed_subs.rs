@@ -168,7 +168,10 @@ pub fn subs_bytes<S: BlobStore + 'static>(
                 fanout.saturating_mul(own_fanout(shard, agg)),
             )
         } else {
-            buckets.saturating_mul(per_value)
+            buckets.saturating_mul(
+                per_value
+                    .saturating_add(crate::aggs::metric::sketch_subs::bucket_bytes(shard, sub)),
+            )
         })
     })
 }

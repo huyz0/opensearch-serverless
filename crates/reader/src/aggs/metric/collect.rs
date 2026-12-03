@@ -74,7 +74,7 @@ pub(crate) fn value_of(agg: &MetricAgg, state: &MetricState) -> Value {
         Metric::ValueCount => Value::ValueCount(state.count),
         Metric::Cardinality => Value::Cardinality(None),
         Metric::Percentiles | Metric::PercentileRanks | Metric::MedianAbsoluteDeviation => {
-            percentiles_of(agg, None)
+            super::sketch_subs::percentiles_of(agg, None)
         }
         Metric::GeoCentroid => geo::centroid_of(&GeoState::default()),
         Metric::GeoBounds => geo::bounds_of(&GeoState::default(), agg.wrap_longitude),
@@ -132,31 +132,6 @@ pub(crate) fn value_of(agg: &MetricAgg, state: &MetricState) -> Value {
             // ALLOC: one box a `scripted_metric`, bounded by the request's.
             |spec| Value::Scripted(Box::new(scripted_metric::empty(spec))),
         ),
-    }
-}
-
-/// `agg`'s percentiles over `digest`, settled here once so the response
-/// and a reduce read it without changing it.
-fn percentiles_of(agg: &MetricAgg, digest: Option<Digest>) -> Value {
-    if agg.metric == Metric::MedianAbsoluteDeviation {
-        return Value::MedianAbsoluteDeviation {
-            compression: agg.percentiles.compression,
-            digest: digest.map(|mut d| {
-                d.settle();
-                d
-            }),
-        };
-    }
-    Value::Percentiles {
-        ranks: agg.metric == Metric::PercentileRanks,
-        // ALLOC: one key an asked-for percent, bounded by the request's.
-        keys: agg.percentiles.keys.clone(),
-        keyed: agg.percentiles.keyed,
-        compression: agg.percentiles.compression,
-        digest: digest.map(|mut d| {
-            d.settle();
-            d
-        }),
     }
 }
 
@@ -246,7 +221,7 @@ pub(crate) fn value_from(agg: &MetricAgg, result: Option<AggResult>) -> Result<V
         Some(AggResult::Digests {
             digests,
             nan: false,
-        }) => Ok(percentiles_of(
+        }) => Ok(super::sketch_subs::percentiles_of(
             agg,
             digests
                 .into_iter()

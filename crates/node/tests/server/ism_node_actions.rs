@@ -58,6 +58,43 @@ fn a_rollover_action_rolls_the_alias_of_the_index_setting_through_the_node() {
 }
 
 #[test]
+fn a_rollover_run_again_after_the_alias_moved_is_a_success_that_rolls_nothing() {
+    let (node, _store, budget) = assembled_with(&config(), 256 << 20);
+    let backend = node.ism_backend();
+    let running = node
+        .start(
+            TcpListener::bind("127.0.0.1:0").expect("binds"),
+            support::server_config(),
+            &budget,
+        )
+        .expect("starts");
+    let made = call(
+        &running,
+        "PUT",
+        "/logs-000001",
+        Some(&format!(r#"{{"settings":{{"{KEY}":"logs"}}}}"#)),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    call(
+        &running,
+        "POST",
+        "/_aliases",
+        Some(
+            r#"{"actions":[{"add":{"index":"logs-000001","alias":"logs","is_write_index":true}}]}"#,
+        ),
+    );
+    backend.rollover("logs-000001").expect("rolls over");
+    // a step re-run after an abandoned claim asks again for the old index
+    backend
+        .rollover("logs-000001")
+        .expect("the alias already moved: a success");
+    let third = call(&running, "GET", "/logs-000003", None);
+    assert_eq!(third.status, 404, "a second roll made {}", third.text());
+    let aliases = call(&running, "GET", "/_alias/logs", None).text();
+    assert!(aliases.contains("logs-000002"), "{aliases}");
+}
+
+#[test]
 fn a_snapshot_action_reaches_the_take_route_and_returns_its_refusal() {
     let on = Config {
         snapshots: true,

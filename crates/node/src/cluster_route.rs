@@ -12,7 +12,7 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_coordinator::cluster::settings::{
     BUCKET_KEY, CHECKPOINT_KEY, REFRESH_VISIBILITY_KEY, REPLICATION_KEY, SEGMENT_PLACEMENT_KEY,
-    Setting, Shown, TAIL_OVERLAY_KEY, ack_body, parse_update_noted, settings_body,
+    Setting, Shown, TAIL_OVERLAY_KEY, ack_body, parse_update_noted, settings_body_with,
 };
 use oss_format::{ClusterSettings, MAX_CLUSTER_SETTINGS_BYTES, Setting as Held};
 use oss_meta::{ClusterConfig, MetaError};
@@ -194,7 +194,14 @@ impl ClusterService {
         let defaults = flag(req, "include_defaults", false);
         let mut buf = Self::buffer(req)?;
         let value = self.config.read(&mut buf).map_err(|e| failed(&e))?;
-        let body = settings_body(&shown(&value.settings), flat, defaults);
+        let held = shown(&value.settings);
+        // A node with the plugin gates also declares the plugin's settings.
+        let plugin = if defaults && self.gates.is_some() {
+            crate::cluster_plugin_defaults::ism_defaults(&held)
+        } else {
+            Vec::new()
+        };
+        let body = settings_body_with(&held, flat, defaults.then_some(plugin.as_slice()));
         resp.send(200, JSON, body.as_bytes())
     }
 

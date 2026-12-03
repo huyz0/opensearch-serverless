@@ -1,5 +1,5 @@
 //! docs/specs/ism AC-13: the runner steps of the stock 3.10.0 recording
-//! (`fixtures/stock-plugins/ism.json`, steps 57 to 65) replayed on a booted
+//! (`fixtures/stock-plugins/ism.json`, steps 57 to 66) replayed on a booted
 //! cluster, where the runner runs: a policy that sets replicas, then waits for
 //! a document, then sets the index read-only.
 
@@ -18,8 +18,7 @@ use suite_rig::Cluster;
 
 const TTL_MS: u64 = 3_000;
 const FIRST: usize = 57;
-// Step 66 reads the plugin's whole `include_defaults` block, which is not served.
-const LAST: usize = 65;
+const LAST: usize = 66;
 
 /// The target of a recorded step, its query written out.
 fn target_of(req: &Value) -> String {
@@ -91,7 +90,16 @@ fn the_stock_runner_steps_replay_on_a_booted_cluster() {
         let wait = matches!(i, 61 | 62 | 64);
         found.extend(replay(&cluster, i, step, wait));
     }
-    // The one difference: the create answer of the index route also names
-    // `shards` (the gap of steps 25, 28 and 29).
-    assert_eq!(found, ["step 59: .shards: extra"], "{}", found.join("\n"));
+    // The differences left: the create answer of the index route also names
+    // `shards` (the gap of steps 25, 28 and 29), and the plugin's history is
+    // off here until the cost of its writes is measured.
+    assert_eq!(
+        found,
+        [
+            "step 59: .shards: extra",
+            "step 66: .defaults.plugins.index_state_management.history.enabled: wanted \"true\", got \"false\"",
+        ],
+        "{}",
+        found.join("\n")
+    );
 }

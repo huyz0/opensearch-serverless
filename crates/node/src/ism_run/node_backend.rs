@@ -116,6 +116,13 @@ impl Backend for NodeBackend {
         }
         let alias = alias
             .ok_or_else(|| format!("index [{index}] has no [{}] setting", ROLLOVER_ALIAS[0]))?;
+        // A step run again after an abandoned claim finds the alias already
+        // moved on: that is the end state, not another rollover.
+        if let Some(writing) = self.aliases.write_index(&alias)?
+            && writing != index
+        {
+            return Ok(());
+        }
         let done = self.call(Method::Post, &format!("/{alias}/_rollover"), b"{}")?;
         if done["rolled_over"] == true {
             Ok(())

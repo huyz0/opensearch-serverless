@@ -101,6 +101,7 @@ src/aggs/metric/extended_stats_tests.rs	new		tests of extended_stats parsing, re
 src/aggs/metric/mad_tests.rs	new		median_absolute_deviation parsed, resolved, reduced and written against the recorded Java
 src/aggs/metric/missing.rs	port	server/src/main/java/org/opensearch/search/aggregations/support/MissingValues.java@3.10.0	CoreValuesSourceType.NUMERIC.replaceMissing and MissingValues.replaceMissing for the numeric metrics, encoded for the column
 src/aggs/metric/missing_tests.rs	new		a numeric metric's missing read, encoded and refused
+src/aggs/metric/sketch_subs.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/AbstractTDigestPercentilesAggregator.java@3.10.0	buildAggregation per owning bucket for the t-digest metrics and CardinalityAggregator; the per-bucket reservation is new
 src/aggs/metric/render.rs	port	server/src/main/java/org/opensearch/search/aggregations/Aggregations.java@3.10.0	toXContent and each metric's doXContentBody
 src/aggs/metric/hash_order.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregations.java@3.10.0	reduce's HashMap listing order: String.hashCode, HashMap.hash and its resize rules
 src/aggs/metric/double.rs	new		Double.toString of JDK 19 and later, as Jackson writes a double; the JDK is not OpenSearch source
@@ -184,6 +185,7 @@ src/aggs/bucket/filters_tests.rs	new		tests of filters parsing, reduce and writi
 src/aggs/bucket/sub_values.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalAggregations.java@3.10.0	each bucket's sub-aggregation values reduced shard by shard (InternalAggregations.reduce) and written in Aggregations.toXContentInternal's order
 src/aggs/bucket/fixed_subs.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/BucketsAggregator.java@3.10.0	the sub-aggregations of the fixed buckets of range, filters and filter (BucketsAggregator.buildSubAggsForBuckets) over lucene-aggs' nodes
 src/aggs/bucket/fixed_subs_tests.rs	new		tests of sub-aggregations of range, filters and filter on a real index
+src/aggs/bucket/sketch_subs_tests.rs	new		cardinality and the t-digest metrics under bucket aggregations, and their reservation
 src/aggs/bucket/keyed_subs.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/BucketsAggregator.java@3.10.0	the sub-aggregations of the buckets of histogram and date_histogram (BucketsAggregator.buildSubAggsForBuckets) over lucene-aggs' nodes, and a reduce's empty value for a bucket it fills (InternalHistogram.createBucket over empty sub-aggregations)
 src/aggs/bucket/keyed_subs_tests.rs	new		tests of sub-aggregations of histogram and date_histogram on a real index and across shards
 src/aggs/bucket/with_subs.rs	new		picks the fixed-bucket or keyed-bucket sub-aggregation code for a bucket aggregation
@@ -242,7 +244,7 @@ src/dsl/sort_geo_tests.rs	new		tests of sort_geo.rs
 src/dsl/sort_script_tests.rs	new		tests of the _script sort in sort.rs
 src/dsl/parse_gaps_tests.rs	new		tests of pit, range and source-key parser branches
 src/search_sort_geo.rs	port	server/src/main/java/org/opensearch/search/sort/GeoDistanceSortBuilder.java	the sort key as the engine's OpenSearchGeoDistanceSort comparator, with the origin validation (build, localPoints)
-src/dsl/queries/geo_bounding_box.rs	port	server/src/main/java/org/opensearch/index/query/GeoBoundingBoxQueryBuilder.java	the geo_bounding_box query: corner forms, WKT envelope, geohash cell corners, validation, and the rectangle query on a point field (GeoBoundingBox.parseBoundingBox is folded in)
+src/dsl/queries/geo_bounding_box.rs	port	server/src/main/java/org/opensearch/index/query/GeoBoundingBoxQueryBuilder.java	the geo_bounding_box query: corner forms, WKT envelope, geohash cell corners, validation, and the rectangle query on a point field (GeoBoundingBox.parseBoundingBox is folded in); on a geo_shape field, the box through VectorGeoShapeQueryProcessor under intersects
 src/dsl/queries/geo_bounding_wkt.rs	port	server/src/main/java/org/opensearch/common/geo/parsers/GeoWKTParser.java	parseBoundingBox: the BBOX text a box may be given as, and the refusal of another geometry
 src/dsl/queries/geo_bounding_box_tests.rs	new		tests of geo_bounding_box.rs
 src/dsl/queries/geo_polygon.rs	port	server/src/main/java/org/opensearch/index/query/GeoPolygonQueryBuilder.java	the geo_polygon query: points in every form, the closed shell, validation, and the polygon query on a point field
@@ -250,7 +252,7 @@ src/dsl/queries/geo_polygon_tests.rs	new		tests of geo_polygon.rs
 src/dsl/queries/geo_shape.rs	port	server/src/main/java/org/opensearch/index/query/GeoShapeQueryBuilder.java@3.10.0	fromXContent and AbstractGeometryQueryBuilder.parsedParamsFromXContent (relation, strategy, shape through ShapeParser, indexed_shape, boost, _name, ignore_unmapped); the constructors' checks after the shape is built; ShapeRelation.getRelationByName; SpatialStrategy.fromString
 src/dsl/queries/geo_shape_build.rs	port	server/src/main/java/org/opensearch/index/query/VectorGeoShapeQueryProcessor.java@3.10.0	AbstractGeometryQueryBuilder.doToQuery, GeoShapeQueryBuilder.buildShapeQuery (ConstantScoreQuery), VectorGeoShapeQueryProcessor's LuceneGeometryCollector and VectorGeoPointShapeQueryProcessor's ShapeVisitor; GeoShapeUtils.toLuceneCircle/toLuceneRectangle
 src/dsl/queries/geo_shape_tests.rs	new		tests of geo_shape.rs and geo_shape_build.rs
-src/dsl/queries/geo_distance.rs	port	server/src/main/java/org/opensearch/index/query/GeoDistanceQueryBuilder.java	the geo_distance query: centre forms, distance units, validation methods, and the point-field radius query
+src/dsl/queries/geo_distance.rs	port	server/src/main/java/org/opensearch/index/query/GeoDistanceQueryBuilder.java	the geo_distance query: centre forms, distance units, validation methods, and the point-field radius query; on a geo_shape field, the circle through VectorGeoShapeQueryProcessor under intersects
 src/dsl/queries/geo_distance_tests.rs	new		tests of geo_distance.rs
 src/dsl/queries/knn.rs	new		the k-NN plugin's knn query parser, written to the answers the stock 3.10.0 node recorded (fixtures/compat/knn-search); its Java source is not in this repository
 src/dsl/queries/knn_tests.rs	new		tests of knn.rs, against messages recorded from the stock node

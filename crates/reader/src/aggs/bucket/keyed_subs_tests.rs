@@ -150,14 +150,14 @@ fn a_histogram_over_an_unmapped_field_has_no_bucket_and_the_empty_values() {
 #[test]
 fn a_bucket_sub_aggregation_under_a_histogram_is_refused() {
     let body = r#"{"aggs":{"h":{"histogram":{"field":"n","interval":5},
-        "aggs":{"r":{"percentiles":{"field":"n"}}}}}}"#;
+        "aggs":{"r":{"rare_terms":{"field":"tag"}}}}}}"#;
     let failure = parse_chunks([body.as_bytes()])
         .expect_err("refused")
         .into_failure();
     assert!(
         failure
             .reason
-            .contains("[percentiles] sub-aggregation of a [histogram]"),
+            .contains("[rare_terms] sub-aggregation of a [histogram]"),
         "{}",
         failure.reason
     );
@@ -246,8 +246,17 @@ fn a_histograms_sub_aggregations_reserve_for_the_fields_values() {
     );
     let per_bucket = std::mem::size_of::<lucene_aggs::metric_aggs::MetricState>()
         + 3 * std::mem::size_of::<Value>();
-    // `n` holds one value in each of the 200 documents.
-    assert_eq!(keyed_subs::reserved(&shard, &with), DOCS * per_bucket);
+    // `n` holds 0 to 199, which its doc values store in 8 bits: the span
+    // they state is 0 to 255, which intervals of 5 cross 51 times, and the
+    // partial intervals at both ends make 53 buckets.
+    assert_eq!(keyed_subs::reserved(&shard, &with), 53 * per_bucket);
+    // An interval of 1 crosses more intervals than `n` has values: one
+    // value in each of the 200 documents bounds it.
+    let fine = aggs(
+        r#"{"aggs":{"h":{"histogram":{"field":"n","interval":1},
+            "aggs":{"m":{"min":{"field":"n"}}}}}}"#,
+    );
+    assert_eq!(keyed_subs::reserved(&shard, &fine), DOCS * per_bucket);
     let plain = aggs(r#"{"aggs":{"h":{"histogram":{"field":"n","interval":5}}}}"#);
     assert_eq!(keyed_subs::reserved(&shard, &plain), 0);
     let unmapped = aggs(

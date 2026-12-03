@@ -26,6 +26,8 @@ impl Shapes for Shape {
 #[derive(Default)]
 struct Link {
     sent: Mutex<Vec<(String, WatchRequest)>>,
+    /// Sends that fail before the link delivers again.
+    drop_first: Mutex<u32>,
 }
 
 impl WatchLink for Link {
@@ -34,6 +36,13 @@ impl WatchLink for Link {
         lease: &NodeLease,
         request: &WatchRequest,
     ) -> Result<Option<WatchResponse>, LinkError> {
+        {
+            let mut drop = self.drop_first.lock().unwrap();
+            if *drop > 0 {
+                *drop = drop.saturating_sub(1);
+                return Err(LinkError);
+            }
+        }
         self.sent
             .lock()
             .unwrap()
@@ -161,6 +170,39 @@ fn the_watch_is_repeated_only_after_the_period_and_the_shape_is_read_once() {
     assert_eq!(r.watcher.pass(REMIND_MS - 1, &leases()), 0);
     assert_eq!(r.watcher.pass(REMIND_MS, &leases()), 2);
     assert_eq!(*r.shape.reads.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_watch_that_did_not_arrive_is_sent_again_soon_and_only_for_the_shard_it_lost() {
+    let r = rig(&[("logs", 100)], 4);
+    *r.link.drop_first.lock().unwrap() = 1;
+    r.watcher.pass(0, &leases());
+    let before = total(&r);
+    assert_eq!(
+        r.watcher.pass(RETRY_MS - 1, &leases()),
+        0,
+        "not before the retry period"
+    );
+    assert_eq!(
+        r.watcher.pass(RETRY_MS, &leases()),
+        1,
+        "only the lost shard"
+    );
+    assert_eq!(total(&r), before + 1);
+    assert!(
+        !r.link.sent.lock().unwrap().is_empty(),
+        "the lost one went through the link"
+    );
+    assert_eq!(
+        r.watcher.pass(RETRY_MS * 2, &leases()),
+        0,
+        "once it arrived, nothing more"
+    );
+    assert_eq!(
+        *r.shape.reads.lock().unwrap(),
+        1,
+        "no extra descriptor read"
+    );
 }
 
 #[test]
