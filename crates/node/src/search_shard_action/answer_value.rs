@@ -28,6 +28,13 @@ pub(super) fn value(
     format: Format,
     asked: &[AggRequest],
 ) -> Result<AggValue, RemoteException> {
+    // The wire writes the raw and the date formats alone.
+    if format == Format::Boolean {
+        return Err(refuse(
+            "an aggregation over a boolean field across nodes is not supported by this node yet",
+            "BAD_REQUEST",
+        ));
+    }
     Ok(match v {
         Part::Min(v) => AggValue::Min(*v),
         Part::Max(v) => AggValue::Max(*v),
@@ -107,4 +114,20 @@ pub(super) fn value(
             ));
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_boolean_field_s_result_is_refused_on_the_wire() {
+        let e = value("b", &Part::Max(1.0), Format::Boolean, &[]).expect_err("refused");
+        assert_eq!(e.status.as_deref(), Some("BAD_REQUEST"));
+        assert!(e.message.as_deref().is_some_and(|m| m.contains("boolean")));
+        assert!(matches!(
+            value("b", &Part::Max(1.0), Format::Raw, &[]),
+            Ok(AggValue::Max(_))
+        ));
+    }
 }
