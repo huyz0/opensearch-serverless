@@ -24,6 +24,23 @@ impl FieldType {
     }
 }
 
+/// The type name OpenSearch's messages give a field type.
+pub(crate) fn type_name(ty: &FieldType) -> &str {
+    match ty {
+        FieldType::Text => "text",
+        FieldType::Keyword => "keyword",
+        FieldType::Int { name, .. } => name,
+        FieldType::Long => "long",
+        FieldType::Date => "date",
+        FieldType::Float => "float",
+        FieldType::Double => "double",
+        FieldType::HalfFloat => "half_float",
+        FieldType::Scaled(_) => "scaled_float",
+        FieldType::GeoPoint => "geo_point",
+        FieldType::Unsupported(what) => what,
+    }
+}
+
 impl FieldType {
     /// The `scaling_factor` of a `scaled_float` field.
     pub fn scaling_factor(&self) -> Option<f64> {

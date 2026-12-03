@@ -7,6 +7,7 @@
 use lucene_index::document::{IndexableField, LatLonShape, ShapeTriangle, TRIANGLE_BYTES};
 use lucene_util::geo::{Line as LuceneLine, Polygon as LucenePolygon};
 
+use crate::geometry::query::{lucene, lucene_polygon};
 use crate::geometry::{self, Geometry, Line, Options, Polygon, Rectangle};
 use crate::mapping::json::Json;
 use crate::mapping::{Leaf, MappingError, Value};
@@ -21,22 +22,6 @@ const MIN_LON: f64 = -180.0;
 
 fn flag(leaf: &Leaf, name: &str) -> bool {
     leaf.get(name).is_some_and(Value::flag)
-}
-
-/// A Lucene refusal, as the `IllegalArgumentException` it is in Java.
-fn lucene(e: impl std::fmt::Display) -> MappingError {
-    // ALLOC: error path; one message.
-    MappingError::illegal_argument(&e.to_string())
-}
-
-/// `GeoShapeUtils.toLucenePolygon(Polygon)`.
-fn lucene_polygon(polygon: &Polygon) -> Result<LucenePolygon, MappingError> {
-    let holes = polygon
-        .holes
-        .iter()
-        .map(|h| LucenePolygon::new(&h.y, &h.x, Vec::new()).map_err(lucene))
-        .collect::<Result<Vec<_>, _>>()?;
-    LucenePolygon::new(&polygon.shell.y, &polygon.shell.x, holes).map_err(lucene)
 }
 
 /// `GeoShapeUtils.toLucenePolygon(Rectangle)` of the box `min_lon..max_lon`.

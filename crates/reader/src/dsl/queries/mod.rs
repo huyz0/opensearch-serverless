@@ -28,6 +28,8 @@ pub mod geo_bounding_box;
 mod geo_bounding_wkt;
 pub mod geo_distance;
 pub mod geo_polygon;
+pub mod geo_shape;
+mod geo_shape_build;
 pub mod has_join;
 pub mod inner_hits;
 pub mod intervals;
@@ -91,6 +93,7 @@ pub const NAMES: &[&str] = &[
     "geo_bounding_box",
     "geo_distance",
     "geo_polygon",
+    "geo_shape",
     "nested",
     "sltr",
     "terms_set",
@@ -304,6 +307,8 @@ pub enum More {
     GeoDistance(Box<geo_distance::GeoDistance>),
     /// `GeoPolygonQueryBuilder`.
     GeoPolygon(Box<geo_polygon::GeoPolygon>),
+    /// `GeoShapeQueryBuilder`.
+    GeoShape(Box<geo_shape::GeoShape>),
     /// The k-NN plugin's `KNNQueryBuilder`.
     Knn(Box<knn::Knn>),
     /// The learning to rank plugin's `sltr`, served as a rescore query.
@@ -370,6 +375,7 @@ impl More {
             More::GeoBoundingBox(q) => q.boost,
             More::GeoDistance(q) => q.boost,
             More::GeoPolygon(q) => q.boost,
+            More::GeoShape(q) => q.boost,
             More::Sltr(_) => 1.0,
         }
     }
@@ -402,6 +408,8 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "geo_bounding_box" => geo_bounding_box::parse(p).map(|q| More::GeoBoundingBox(Box::new(q))),
         "geo_polygon" => geo_polygon::parse(p).map(|q| More::GeoPolygon(Box::new(q))),
         "geo_distance" => geo_distance::parse(p).map(|q| More::GeoDistance(Box::new(q))),
+        // ALLOC: one boxed query per request, bounded by the body's recording.
+        "geo_shape" => geo_shape::parse(p).map(|q| More::GeoShape(Box::new(q))),
         "sltr" => sltr::parse_sltr(p),
         "nested" => nested::parse_nested(p),
         "terms_set" => terms_set::parse(p),
@@ -433,6 +441,8 @@ mod geo_bounding_box_tests;
 mod geo_distance_tests;
 #[cfg(test)]
 mod geo_polygon_tests;
+#[cfg(test)]
+mod geo_shape_tests;
 #[cfg(test)]
 mod knn_tests;
 #[cfg(test)]
