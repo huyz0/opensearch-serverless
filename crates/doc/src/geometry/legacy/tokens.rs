@@ -22,22 +22,6 @@ pub(super) enum Tok<'a> {
     Null,
 }
 
-impl Tok<'_> {
-    fn name(self) -> &'static str {
-        match self {
-            Tok::StartObject => "START_OBJECT",
-            Tok::EndObject => "END_OBJECT",
-            Tok::StartArray => "START_ARRAY",
-            Tok::EndArray => "END_ARRAY",
-            Tok::Field(_) => "FIELD_NAME",
-            Tok::Str(_) => "VALUE_STRING",
-            Tok::Num(_) => "VALUE_NUMBER",
-            Tok::Bool(_) => "VALUE_BOOLEAN",
-            Tok::Null => "VALUE_NULL",
-        }
-    }
-}
-
 /// The tokens of `value`, in order.
 fn flatten<'a>(value: &'a Json, depth: usize, out: &mut Vec<Tok<'a>>) -> Result<(), MappingError> {
     if depth > MAX_NESTING {
@@ -134,12 +118,16 @@ impl<'a> Stream<'a> {
             return;
         }
         let mut depth = 1usize;
-        while depth > 0 {
-            match self.next() {
-                Some(Tok::StartObject | Tok::StartArray) => depth = depth.saturating_add(1),
-                Some(Tok::EndObject | Tok::EndArray) => depth = depth.saturating_sub(1),
-                Some(_) => {}
-                None => return,
+        while let Some(tok) = self.next() {
+            match tok {
+                Tok::StartObject | Tok::StartArray => depth = depth.saturating_add(1),
+                Tok::EndObject | Tok::EndArray => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return;
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -151,8 +139,13 @@ impl<'a> Stream<'a> {
             Some(Tok::Str(s) | Tok::Num(s)) => Ok(s),
             Some(Tok::Bool(true)) => Ok("true"),
             Some(Tok::Bool(false)) => Ok("false"),
+            // A field's value is a value or the start of one.
             other => {
-                let name = other.map_or("null", Tok::name);
+                let name = match other {
+                    Some(Tok::StartObject) => "START_OBJECT",
+                    Some(Tok::StartArray) => "START_ARRAY",
+                    _ => "VALUE_NULL",
+                };
                 // ALLOC: error path; one message.
                 Err(MappingError::illegal_state(&format!(
                     "Can't get text on a {name}"

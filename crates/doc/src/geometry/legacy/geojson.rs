@@ -299,7 +299,7 @@ fn builder(ty: Type, node: Node, radius: Option<f64>) -> Result<Shape, MappingEr
             }
             Shape::MultiPoint(out)
         }
-        Type::LineString => Shape::Line(line_string(&node)?),
+        Type::LineString => Shape::Line(line_string(&node, ty)?),
         Type::MultiLineString => {
             let lines = children(&node, ty)?;
             if lines.is_empty() {
@@ -310,12 +310,12 @@ fn builder(ty: Type, node: Node, radius: Option<f64>) -> Result<Shape, MappingEr
             // ALLOC: one line a member of the shape.
             let mut out = Vec::with_capacity(lines.len());
             for l in lines {
-                out.push(Some(line_string(l)?));
+                out.push(Some(line_string(l, ty)?));
             }
             Shape::MultiLine(out)
         }
         Type::Polygon => {
-            let (shell, holes) = polygon(&node)?;
+            let (shell, holes) = polygon(&node, ty)?;
             Shape::Polygon(shell, holes)
         }
         Type::MultiPolygon => {
@@ -323,7 +323,7 @@ fn builder(ty: Type, node: Node, radius: Option<f64>) -> Result<Shape, MappingEr
             // ALLOC: one polygon a member of the shape.
             let mut out = Vec::with_capacity(polygons.len());
             for p in polygons {
-                out.push(polygon(p)?);
+                out.push(polygon(p, ty)?);
             }
             Shape::MultiPolygon(out)
         }
@@ -369,9 +369,9 @@ fn single(node: &Node) -> Result<Coord, MappingError> {
     }
 }
 
-/// `LINESTRING.getBuilder`: two points or more.
-fn line_string(node: &Node) -> Result<Vec<Coord>, MappingError> {
-    let ty = Type::LineString;
+/// `LINESTRING.getBuilder`: two points or more; `ty` names the shape the
+/// line belongs to in a refusal of the wrong depth.
+fn line_string(node: &Node, ty: Type) -> Result<Vec<Coord>, MappingError> {
     let points = children(node, ty)?;
     if points.len() < 2 {
         // ALLOC: error path; one message.
@@ -391,7 +391,7 @@ fn line_string(node: &Node) -> Result<Vec<Coord>, MappingError> {
 /// `POLYGON.validate` then `getBuilder`: every ring checked, then the shell
 /// and holes built. `PolygonBuilder` checks each ring again, and passes
 /// every ring `validate` passed.
-fn polygon(node: &Node) -> Result<(Ring, Vec<Ring>), MappingError> {
+fn polygon(node: &Node, ty: Type) -> Result<(Ring, Vec<Ring>), MappingError> {
     let rings = match node {
         Node::List(rings) if !rings.is_empty() => rings,
         _ => {
@@ -401,9 +401,9 @@ fn polygon(node: &Node) -> Result<(Ring, Vec<Ring>), MappingError> {
         }
     };
     for ring in rings {
-        linear_ring(ring)?;
+        linear_ring(ring, ty)?;
     }
-    let mut built = rings.iter().map(line_string);
+    let mut built = rings.iter().map(|r| line_string(r, ty));
     let shell = built.next().transpose()?.unwrap_or_default();
     // ALLOC: one ring a hole of the shape.
     let holes = built.collect::<Result<Vec<_>, _>>()?;
@@ -412,7 +412,7 @@ fn polygon(node: &Node) -> Result<(Ring, Vec<Ring>), MappingError> {
 
 /// `POLYGON.validateLinearRing` with `coerce` off: four points or more, the
 /// first and last the same.
-fn linear_ring(node: &Node) -> Result<(), MappingError> {
+fn linear_ring(node: &Node, ty: Type) -> Result<(), MappingError> {
     let points = match node {
         Node::List(points) if !points.is_empty() => points,
         Node::List(_) => {
@@ -433,7 +433,7 @@ fn linear_ring(node: &Node) -> Result<(), MappingError> {
             points.len()
         )));
     }
-    let first = points.first().map(|p| leaf(p, Type::Polygon)).transpose()?;
+    let first = points.first().map(|p| leaf(p, ty)).transpose()?;
     let last = points.last().and_then(|p| match p {
         Node::Leaf(c) => Some(*c),
         Node::List(_) => None,

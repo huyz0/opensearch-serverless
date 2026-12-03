@@ -59,6 +59,12 @@ fn each_shape_type_builds_its_geometry_without_altitude() {
             "GEOMETRYCOLLECTION (POINT (1 2), GEOMETRYCOLLECTION (LINESTRING (0 0, 1 1)))",
             "COLLECTION<POINT(1.0 2.0 NaN);COLLECTION<LINE[(0.0 0.0 NaN),(1.0 1.0 NaN)]>>",
         ),
+        // Each ring has its own coordinate list, and the build drops the
+        // altitudes, so rings of other dimensions mix.
+        (
+            "POLYGON ((0 0, 1 0, 1 1, 0 0), (0 0 1, 1 0 1, 1 1 1, 0 0 1))",
+            "POLYGON{[(0.0 0.0 NaN),(1.0 0.0 NaN),(1.0 1.0 NaN),(0.0 0.0 NaN)]|[(0.0 0.0 NaN),(1.0 0.0 NaN),(1.0 1.0 NaN),(0.0 0.0 NaN)]}",
+        ),
         // `-0.0` equals `0.0`, so the ring closes.
         (
             "POLYGON ((-0.0 0, 1 0, 1 1, 0 0))",
@@ -143,6 +149,8 @@ fn malformed_text_fails_as_the_parser_fails() {
             "illegal_argument_exception: unknown geo_shape [EMPTY]",
         ),
         ("(", "illegal_argument_exception: unknown geo_shape [(]"),
+        (")", "illegal_argument_exception: unknown geo_shape [)]"),
+        (",", "illegal_argument_exception: unknown geo_shape [,]"),
         (
             "CIRCLE (0 0 10)",
             "illegal_argument_exception: Unknown geometry type: circle",

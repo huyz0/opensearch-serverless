@@ -87,7 +87,7 @@ fn each_shape_type_builds_its_geometry_without_altitude() {
 fn fields_are_read_in_any_order_and_unknown_ones_skipped() {
     check(&[
         (
-            r#"{"foo":{"type":"polygon","coordinates":[]},"type":"point","bar":[1,[2]],"coordinates":[1,2]}"#,
+            r#"{"foo":{"type":"polygon","coordinates":[]},"type":"point","bar":[1,[2]],"baz":7,"coordinates":[1,2]}"#,
             PT,
         ),
         (
@@ -188,6 +188,15 @@ fn the_object_s_checks_come_in_the_java_s_order() {
             r#"{"radius":"1m","type":"point","coordinates":[1,2]}"#,
             "parse_exception: type already parsed as [circle] cannot redefine as [point]",
         ),
+        // Before the type is known, `orientation` is taken by any shape.
+        (
+            r#"{"orientation":"cw","type":"point","coordinates":[1,2]}"#,
+            PT,
+        ),
+        (
+            r#"{"geometries":[],"type":"point"}"#,
+            "parse_exception: type already parsed as [geometrycollection] cannot redefine as [point]",
+        ),
         (
             r#"{"type":"polygon","orientation":"Up","coordinates":[1,2]}"#,
             "illegal_argument_exception: Unknown orientation [up]",
@@ -199,6 +208,26 @@ fn the_object_s_checks_come_in_the_java_s_order() {
         (
             r#"{"type":["point"],"coordinates":[1,2]}"#,
             "illegal_state_exception: Can't get text on a START_ARRAY",
+        ),
+        (
+            r#"{"type":{"a":1},"coordinates":[1,2]}"#,
+            "illegal_state_exception: Can't get text on a START_OBJECT",
+        ),
+        (
+            r#"{"type":true,"coordinates":[1,2]}"#,
+            "illegal_argument_exception: unknown geo_shape [true]",
+        ),
+        (
+            r#"{"type":5,"coordinates":[1,2]}"#,
+            "illegal_argument_exception: unknown geo_shape [5]",
+        ),
+        (
+            r#"{"type":"polygon","orientation":false,"coordinates":[1,2]}"#,
+            "illegal_argument_exception: Unknown orientation [false]",
+        ),
+        (
+            r#"{"radius":"1m","type":"MultiPoint","coordinates":[1,2]}"#,
+            "parse_exception: type already parsed as [circle] cannot redefine as [multipoint]",
         ),
         (
             r#"{"type":"circle","coordinates":[1,2],"radius":"abc"}"#,
@@ -339,6 +368,18 @@ fn where_java_throws_a_null_pointer_exception_the_shape_is_refused() {
         (
             r#"{"type":"multilinestring","coordinates":[1,2]}"#,
             "parse_exception: invalid coordinates for geo_shape [multilinestring]",
+        ),
+        (
+            r#"{"type":"polygon","coordinates":[[[0,0],[[1,0]],[1,1],[0,0]]]}"#,
+            "parse_exception: invalid coordinates for geo_shape [polygon]",
+        ),
+        (
+            r#"{"type":"multilinestring","coordinates":[[[0,0],[[1,0]]]]}"#,
+            "parse_exception: invalid coordinates for geo_shape [multilinestring]",
+        ),
+        (
+            r#"{"type":"multipolygon","coordinates":[[[[[0,0]],[1,0],[1,1],[0,0]]]]}"#,
+            "parse_exception: invalid coordinates for geo_shape [multipolygon]",
         ),
         (
             r#"{"type":"multipolygon","coordinates":[1,2]}"#,
