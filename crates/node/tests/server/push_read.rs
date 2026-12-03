@@ -5,18 +5,23 @@
 
 use crate::support;
 
+use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::sync::Arc;
 
 use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_store::ByteBuffersDirectory;
+use lucene_store::page_cache::{PageCache, PageCacheConfig};
 use oss_blob::{BlobStore, FsStore, PooledStore, S3Op};
 use oss_format::ShardRef;
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
 use oss_node::push::PushHandler;
-use oss_node::search::{SearchService, start_reader};
+use oss_node::search::open_prefetch::OPEN_PREFETCH_SKIP_RESIDENT;
+use oss_node::search::{SearchService, routes};
+use oss_rest::Router;
 use oss_testkit::TempDir;
+use oss_types::settings::Live;
 use oss_writer::index::{Expect, Shard};
 use oss_writer::mapping::Mapping;
 use oss_writer::publish::ShardPublisher;
@@ -127,6 +132,18 @@ fn fixture<'d>(
     dir: &'d ByteBuffersDirectory,
     first: &[&str],
 ) -> Fixture<'d> {
+    fixture_over(root, dir, first, None, true)
+}
+
+/// As [`fixture`], over a page cache whose disk tier is `disk` when given,
+/// with the open prefetch skipping resident files or not.
+fn fixture_over<'d>(
+    root: &std::path::Path,
+    dir: &'d ByteBuffersDirectory,
+    first: &[&str],
+    disk: Option<&std::path::Path>,
+    skip_resident: bool,
+) -> Fixture<'d> {
     let writer_store = Arc::new(FsStore::new(root).expect("store"));
     writer_store
         .create_register("indices/logs", DESCRIPTOR.as_bytes())
@@ -156,15 +173,29 @@ fn fixture<'d>(
     let store = reader_store(root);
     let budget = MemoryBudget::new(&support::budget_config());
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-    let (server, service) = start_reader(
-        listener,
-        server_config(),
+    let cache = Arc::new(
+        PageCache::new(PageCacheConfig {
+            disk_dir: disk.map(std::path::Path::to_path_buf),
+            disk_budget: 64 << 20,
+            ..PageCacheConfig::default()
+        })
+        .expect("page cache"),
+    );
+    let service = Arc::new(SearchService::new(
         Arc::clone(&store),
+        cache,
         "",
         "reader-1",
         &budget,
-    )
-    .expect("starts");
+    ));
+    let node = BTreeMap::from([(
+        OPEN_PREFETCH_SKIP_RESIDENT.key().to_owned(),
+        skip_resident.to_string(),
+    )]);
+    service.set_settings(Arc::new(Live::new()), node);
+    let router = routes(Router::new(), Arc::clone(&service)).expect("routes");
+    let server =
+        oss_rest::Server::start(listener, server_config(), router, &budget).expect("starts");
     Fixture {
         writing,
         store,
@@ -386,4 +417,46 @@ fn a_replaced_or_deleted_document_is_not_found() {
     let reply = f.search();
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert_eq!(total(&reply.text()), 2, "{}", reply.text());
+}
+
+/// The requests the search that follows a push makes, over a reader whose
+/// disk tier holds the first commit, with the open prefetch skipping
+/// resident files or not.
+fn reopen_requests(skip_resident: bool) -> u64 {
+    let root = TempDir::new("push-reopen-root");
+    let disk = TempDir::new("push-reopen-disk");
+    let dir = ByteBuffersDirectory::new();
+    let mut f = fixture_over(
+        root.path(),
+        &dir,
+        &["a", "b", "c"],
+        Some(disk.path()),
+        skip_resident,
+    );
+    // Four commits in four segments, opened and so held by the disk tier.
+    for ids in [["d"], ["e"], ["f"]] {
+        f.writing.publish(&ids);
+    }
+    assert_eq!(total(&f.search().text()), 6);
+    let next = f.writing.publish(&["g"]);
+    assert!(f.service.take_push("logs", "u1", 0, &next));
+    let before = counts(&f.store);
+    let moved = f.search();
+    let after = counts(&f.store);
+    assert_eq!(total(&moved.text()), 7, "{}", moved.text());
+    after
+        .iter()
+        .zip(before)
+        .map(|(a, b)| a.saturating_sub(b))
+        .sum()
+}
+
+// docs/specs/open-prefetch-resident AC-1: the search after a refresh that
+// added one segment re-reads only what the disk tier lacks.
+#[test]
+fn the_search_after_a_refresh_reads_only_the_new_segment_when_skipping() {
+    let with = reopen_requests(true);
+    let without = reopen_requests(false);
+    eprintln!("requests of the search after a refresh: skipping {with}, default {without}");
+    assert!(with < without, "skipping {with} against {without}");
 }
