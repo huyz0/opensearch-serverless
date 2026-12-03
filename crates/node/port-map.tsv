@@ -749,3 +749,4 @@ src/boot/heartbeat/ping.rs	new		a watcher pings the nodes it watches every 5 s a
 src/boot/heartbeat/decide.rs	new		a watcher turns a silent node into a verdict: it asks the other watchers and three peers outside the ring to ping it, stands down when cut off, and revokes within a per-minute cap (ADR 0113 stage 2); the Java has no heartbeat
 src/boot/heartbeat/wire.rs	new		the signed ping and probe a watcher sends over the transport (ADR 0113 stage 2); the Java has no heartbeat
 src/boot/heartbeat/anchor.rs	new		stamps the lease for the anchor while every live node answers heartbeats (ADR 0113 stage 2); the Java stamps the lease time only
+src/nodes_route/roles.rs	new		the roles a node is shown with, without the one that is for its peers (ADR 0113 stage 2); moved out of nodes_route.rs
