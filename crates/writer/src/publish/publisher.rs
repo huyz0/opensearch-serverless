@@ -57,7 +57,6 @@ pub struct ShardPublisher {
     /// [`Self::set_digest`]; taken by that publish, so a publish nobody gave
     /// one to writes none.
     pub(super) digest: Option<oss_format::PruningDigest>,
-    /// The next commit's live documents ([`Self::set_docs`]), taken like the digest.
     pub(super) docs: Option<u64>,
     /// A commit adopted for a hand-over: until one swap lands, no publish
     /// reads the register to build on, so a register that moved is never
@@ -240,6 +239,8 @@ impl ShardPublisher {
         now_millis: u64,
         routine: bool,
     ) -> Result<Published, PublishError> {
+        // Taken first, so an early return still spends them.
+        let (digest, docs) = (self.digest.take(), self.docs.take());
         if self.adoption_lost() {
             return Err(PublishError::AdoptionLost);
         }
@@ -255,7 +256,6 @@ impl ShardPublisher {
         // An adopted commit's one chance: it is spent by this publish, and a
         // swap lost over it is not retried over what the register holds now.
         let adopted = self.adopted.take();
-        let (digest, docs) = (self.digest.take(), self.docs.take());
         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
         let mut uploaded: BTreeMap<String, Known> = BTreeMap::new();
         // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
