@@ -437,10 +437,14 @@ fn parse_definition(
                             agg.scripted = Some(Box::new(scripted_metric::parse_body(p, name)?));
                         }
                         _ => {
-                            let (field, options, script, sigma) =
+                            let (field, options, script, number) =
                                 parse_body::parse_metric_body(p, metric, name)?;
-                            (agg.field, agg.cardinality, agg.script, agg.sigma) =
-                                (field, options, script, sigma);
+                            (agg.field, agg.cardinality, agg.script) = (field, options, script);
+                            if metric == Metric::MedianAbsoluteDeviation {
+                                agg.percentiles.compression = number;
+                            } else {
+                                agg.sigma = number;
+                            }
                         }
                     }
                 }

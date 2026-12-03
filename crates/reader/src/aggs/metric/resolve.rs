@@ -85,6 +85,7 @@ fn reads_decimal(metric: Metric) -> bool {
             | Metric::Cardinality
             | Metric::Percentiles
             | Metric::PercentileRanks
+            | Metric::MedianAbsoluteDeviation
             | Metric::Histogram
             | Metric::Range
             | Metric::Terms
@@ -217,6 +218,18 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                     agg.metric.name(),
                     type_name(&field.ty),
                     agg.field
+                ),
+            )));
+        }
+        // `median_absolute_deviation` registers numbers alone.
+        FieldType::Date if agg.metric == Metric::MedianAbsoluteDeviation => {
+            return Err(bad_request(Failure::plain(
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "Field [{}] of type [date] is not supported for aggregation [{}]",
+                    agg.field,
+                    agg.metric.name()
                 ),
             )));
         }

@@ -264,6 +264,13 @@ pub(crate) fn write_body(out: &mut dyn Write, format: Format, value: &Value) -> 
             sigma,
         } => write_extended(out, dated, count, sum, min, max, sum_of_squares, sigma),
         Value::ValueCount(n) => write!(out, "\"value\":{n}"),
+        Value::MedianAbsoluteDeviation { ref digest, .. } => {
+            // `InternalMedianAbsoluteDeviation.doXContentBody`: null with no values.
+            match digest.as_ref().filter(|d| d.size() > 0) {
+                Some(d) => number(out, "value", super::mad::median_absolute_deviation(d), true),
+                None => out.write_all(b"\"value\":null"),
+            }
+        }
         Value::GeoCentroid { count, lat, lon } => super::geo::write_centroid(out, count, lat, lon),
         Value::GeoBounds {
             top,

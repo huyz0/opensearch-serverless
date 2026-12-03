@@ -153,3 +153,60 @@ fn percentiles_and_extended_stats_buckets_are_written_beside_the_terms() {
         "{text}"
     );
 }
+
+const MAD: &str = r#"{"size":0,"aggs":{"spread":{"median_absolute_deviation":{"field":"year"}}}}"#;
+
+/// The index's `year` values, from its hits.
+fn years() -> Vec<f64> {
+    let (status, text) = post("", r#"{"size":10000,"sort":["_doc"],"_source":["year"]}"#);
+    assert_eq!(status, 200, "{text}");
+    let v: serde_json::Value = serde_json::from_str(&text).expect("json");
+    v["hits"]["hits"]
+        .as_array()
+        .expect("hits")
+        .iter()
+        .filter_map(|h| h["_source"]["year"].as_f64())
+        .collect()
+}
+
+/// docs/specs/median-absolute-deviation-agg AC-5: a
+/// `median_absolute_deviation` over a numeric field gives the value of the
+/// field's values at the default compression, typed or not; a `compression`
+/// of 0 is refused, and so is one under a bucket aggregation.
+#[test]
+fn a_median_absolute_deviation_answers_over_a_numeric_field() {
+    use oss_reader::aggs::metric::mad::median_absolute_deviation;
+    use oss_reader::aggs::metric::tdigest::Digest;
+    let values = years();
+    assert!(values.len() > 2, "{values:?}");
+    let mut digest = Digest::new(1000.0);
+    for v in &values {
+        digest.add(*v);
+    }
+    digest.settle();
+    let expected = median_absolute_deviation(&digest);
+    let (status, plain) = post("", MAD);
+    assert_eq!(status, 200, "{plain}");
+    let v: serde_json::Value = serde_json::from_str(&plain).expect("json");
+    assert_eq!(
+        v["aggregations"]["spread"]["value"].as_f64(),
+        Some(expected),
+        "{plain}"
+    );
+    let (status, typed) = post("typed_keys=true", MAD);
+    assert_eq!(status, 200, "{typed}");
+    assert!(
+        typed.contains(r#""median_absolute_deviation#spread":{"value":"#),
+        "{typed}"
+    );
+    let bad = MAD.replace(r#""field":"year""#, r#""field":"year","compression":0"#);
+    let (status, text) = post("", &bad);
+    assert_eq!(status, 400, "{text}");
+    assert!(
+        text.contains("[compression] must be greater than 0. Found [0.0] in [spread]"),
+        "{text}"
+    );
+    let nested = r#"{"size":0,"aggs":{"by":{"terms":{"field":"year"},"aggs":{"spread":{"median_absolute_deviation":{"field":"year"}}}}}}"#;
+    let (status, text) = post("", nested);
+    assert_eq!(status, 400, "{text}");
+}

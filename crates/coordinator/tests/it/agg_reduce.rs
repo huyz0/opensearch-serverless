@@ -147,3 +147,39 @@ fn a_scripted_metric_whose_reduce_throws_fails_with_its_name() {
         Err(AggsError::Script { ref name, .. }) if name == "m"
     ));
 }
+
+/// docs/specs/median-absolute-deviation-agg AC-6: one shard's
+/// `median_absolute_deviation` passes through unreduced, as
+/// `InternalAggregations.reduce` passes one metric result through; two reduce.
+#[test]
+fn one_median_absolute_deviation_passes_through_and_two_reduce() {
+    use oss_reader::aggs::metric::tdigest::Digest;
+    let mad = |values: std::ops::Range<i32>| {
+        let mut d = Digest::new(100.0);
+        for v in values {
+            d.add(f64::from(v * 7 % 1000));
+        }
+        d.settle();
+        Value::MedianAbsoluteDeviation {
+            compression: 100.0,
+            digest: Some(d),
+        }
+    };
+    let one = mad(0..20_000);
+    let out = reduce_shards(&[vec![named("m", one.clone())]]).expect("reduces");
+    assert_eq!(out, vec![named("m", one.clone())]);
+    let out = reduce_shards(&[vec![named("m", one.clone())], vec![named("m", mad(5..900))]])
+        .expect("reduces");
+    let [
+        (
+            _,
+            Value::MedianAbsoluteDeviation {
+                digest: Some(d), ..
+            },
+        ),
+    ] = out.as_slice()
+    else {
+        panic!("{out:?}");
+    };
+    assert_eq!(d.size(), 20_000 + 895);
+}

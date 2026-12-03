@@ -44,6 +44,7 @@ fn type_name(value: &Value, format: Format) -> Option<&'static str> {
         Value::ValueCount(_) => "value_count",
         Value::Cardinality(_) => "cardinality",
         Value::Percentiles { ranks: false, .. } => "tdigest_percentiles",
+        Value::MedianAbsoluteDeviation { .. } => "median_absolute_deviation",
         Value::Percentiles { ranks: true, .. } => "tdigest_percentile_ranks",
         Value::TopHits(_) | Value::TopHitsParts(_) | Value::Rendered(_) => "top_hits",
         Value::Terms(_) if format == Format::Double => "dterms",

@@ -9,7 +9,9 @@ use crate::dsl::queries::function_score_script::ScriptScore;
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::suggest;
 
-/// A metric body's field, `cardinality` options, script and `sigma`.
+/// A metric body's field, `cardinality` options, script, and its own number:
+/// an `extended_stats`' `sigma` or a `median_absolute_deviation`'s
+/// `compression`.
 pub(super) type MetricBody = (String, CardinalityOptions, Option<Box<ScriptScore>>, f64);
 
 /// The `ObjectParser` of `metric`'s builder over its object, the parser on
@@ -20,11 +22,17 @@ pub(super) fn parse_metric_body(
     name: &str,
 ) -> Result<MetricBody, DslError> {
     let ty = metric.name();
-    let mut sigma = crate::aggs::metric::DEFAULT_SIGMA;
+    let mut sigma = if metric == Metric::MedianAbsoluteDeviation {
+        super::body_keys::MAD_COMPRESSION
+    } else {
+        crate::aggs::metric::DEFAULT_SIGMA
+    };
     let keys = if metric == Metric::Cardinality {
         super::body_keys::CARDINALITY_KEYS
     } else if metric == Metric::ExtendedStats {
         super::body_keys::KEYS
+    } else if metric == Metric::MedianAbsoluteDeviation {
+        super::body_keys::MAD_KEYS
     } else {
         super::body_keys::VALUES_SOURCE_KEYS
     };
@@ -59,7 +67,7 @@ pub(super) fn parse_metric_body(
         }
         let accepted = match key {
             "field" | "execution_hint" => kind == Kind::String,
-            "precision_threshold" | "rehash" | "sigma" => {
+            "precision_threshold" | "rehash" | "sigma" | "compression" => {
                 matches!(kind, Kind::Number | Kind::String)
             }
             _ => {
@@ -86,6 +94,7 @@ pub(super) fn parse_metric_body(
             // ALLOC: one hint an aggregation, bounded by the body's recording.
             "execution_hint" => options.execution_hint = Some(p.text().to_owned()),
             "sigma" => sigma = super::body_keys::sigma(p, kind, name)?,
+            "compression" => sigma = super::body_keys::compression(p, kind, name)?,
             _ => {
                 let failed = |cause: DslError| {
                     DslError::xcontent(

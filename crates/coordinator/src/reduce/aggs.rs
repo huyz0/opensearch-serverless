@@ -56,9 +56,14 @@ pub fn reduce_shards(shards: &[Vec<(String, Value)>]) -> Result<Vec<(String, Val
         if parts.iter().any(|v| matches!(v, Value::TopHits(_))) {
             return Err(AggsError::TopHits { name: name.into() });
         }
-        let mut value = reduce_total(&parts)
-            .map_err(|made| AggsError::TooManyBuckets { made })?
-            .ok_or_else(|| AggsError::Mismatched { name: name.into() })?;
+        // `InternalAggregations.reduce` passes one result of a metric through
+        // unreduced; a median absolute deviation's value would change.
+        let mut value = match parts.as_slice() {
+            [one @ Value::MedianAbsoluteDeviation { .. }] => one.clone(),
+            _ => reduce_total(&parts)
+                .map_err(|made| AggsError::TooManyBuckets { made })?
+                .ok_or_else(|| AggsError::Mismatched { name: name.into() })?,
+        };
         if let Value::Scripted(result) = &mut value {
             result.settle().map_err(|message| AggsError::Script {
                 name: name.into(), // ALLOC: error path; one name.

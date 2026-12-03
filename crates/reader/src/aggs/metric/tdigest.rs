@@ -93,21 +93,30 @@ impl Digest {
     /// `AbstractTDigest.add(TDigest other)`: every centroid of `other`,
     /// compressed first (`centroids()`), added with its count.
     pub fn add_digest(&mut self, other: &Digest) {
-        let mut other = other.clone();
-        other.compress();
-        for i in 0..other.last_used_cell {
-            let (Some(&m), Some(&w)) = (other.mean.get(i), other.weight.get(i)) else {
-                break;
-            };
-            // `centroid.count()`: an int of the weight.
-            // ARITH: none; a centroid's weight is a whole number of values.
-            #[allow(clippy::cast_possible_truncation)]
-            let count = f64::from(w as i32);
-            // `new Centroid(mean, count)` keeps `0 + count * (mean - 0) /
-            // count`, which is not always `mean` to the last bit.
-            let centroid = 0.0 + count * (m - 0.0) / count;
-            self.add_weighted(centroid, count);
+        for (count, mean) in other.centroids() {
+            self.add_weighted(mean, count);
         }
+    }
+
+    /// `centroids()`: each compressed cell as a `Centroid` (count, mean), whose
+    /// mean is `0 + count * (mean - 0) / count`, not always `mean` to the bit.
+    pub(crate) fn centroids(&self) -> Vec<(f64, f64)> {
+        let mut d = self.clone();
+        d.compress();
+        let cells = d.weight.iter().zip(&d.mean).take(d.last_used_cell);
+        // ARITH: none; a centroid's weight is a whole number of values.
+        #[allow(clippy::cast_possible_truncation)]
+        let centroid = |(w, m): (&f64, &f64)| {
+            let count = f64::from(*w as i32);
+            (count, 0.0 + count * (m - 0.0) / count)
+        };
+        // ALLOC: one entry a cell, at most the cells of `digest_bytes`.
+        cells.map(centroid).collect()
+    }
+
+    /// `add(x)`: one value.
+    pub fn add(&mut self, x: f64) {
+        self.add_weighted(x, 1.0);
     }
 
     /// What `TDigestState.write` puts on the wire from 3.4.0: `MergingDigest.asBytes`
@@ -136,7 +145,7 @@ impl Digest {
     }
 
     /// `compress()`: `mergeNewValues(true, publicCompression)`.
-    fn compress(&mut self) {
+    pub(crate) fn compress(&mut self) {
         self.merge_new_values(true, self.public_compression);
     }
 
