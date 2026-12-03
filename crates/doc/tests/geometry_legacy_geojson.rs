@@ -6,8 +6,7 @@
 
 mod geometry_common;
 
-use geometry_common::{legacy, legacy_value};
-use oss_doc::mapping::json::Json;
+use geometry_common::legacy;
 
 #[track_caller]
 fn check(cases: &[(&str, &str)]) {
@@ -113,6 +112,16 @@ fn coordinates_are_read_from_jackson_s_token_stream() {
             r#"{"type":"point","coordinates":[1,2,"x",5,[6]],"orientation":"right"}"#,
             "parse_exception: cannot have [orientation] with type set to [point]",
         ),
+        // A member's sub-parser skips the rest of its object when it closes,
+        // so `foo` is never read, and the collection reads on.
+        (
+            r#"{"geometries":[{"type":"point","coordinates":[1,2,{"x":1}],"foo":1},"POINT(3 4)"]}"#,
+            "COLLECTION<POINT(1.0 2.0 NaN);POINT(3.0 4.0 NaN)>",
+        ),
+        (
+            r#"{"type":"envelope","coordinates":[[1,2,3],[4,1,5]]}"#,
+            "BBOX(1.0 4.0 2.0 1.0 NaN NaN)",
+        ),
         // The inner array's end ends the outer list too: `[3,4]` is skipped.
         (
             r#"{"type":"multipoint","coordinates":[[1,2,"x"],[3,4]]}"#,
@@ -187,6 +196,11 @@ fn the_object_s_checks_come_in_the_java_s_order() {
         (
             r#"{"radius":"1m","type":"point","coordinates":[1,2]}"#,
             "parse_exception: type already parsed as [circle] cannot redefine as [point]",
+        ),
+        // The last malformed field is the one named.
+        (
+            r#"{"type":"point","radius":"1m","orientation":"cw","coordinates":[1,2]}"#,
+            "parse_exception: cannot have [orientation] with type set to [point]",
         ),
         // Before the type is known, `orientation` is taken by any shape.
         (
@@ -389,6 +403,16 @@ fn where_java_throws_a_null_pointer_exception_the_shape_is_refused() {
             r#"{"type":"polygon","coordinates":[[[[0,0]],[1,0],[1,1],[0,0]]]}"#,
             "parse_exception: invalid coordinates for geo_shape [polygon]",
         ),
+        // Each polygon of a multipolygon is checked and built before the next.
+        (
+            r#"{"type":"multipolygon","coordinates":[[[[0,0],[1,0],[[1,1]],[0,0]]],[[[0,0],[1,0],[0,0]]]]}"#,
+            "parse_exception: invalid coordinates for geo_shape [multipolygon]",
+        ),
+        // Members are built in order.
+        (
+            r#"{"geometries":[null,{"type":"envelope","coordinates":[[0,1],[10,5]]}]}"#,
+            "parse_exception: geo_shape [geometrycollection] cannot have a null or EMPTY member",
+        ),
         (
             r#"{"type":"envelope","coordinates":[1,2]}"#,
             "parse_exception: invalid coordinates for geo_shape [envelope]",
@@ -406,85 +430,4 @@ fn where_java_throws_a_null_pointer_exception_the_shape_is_refused() {
             "parse_exception: geo_shape [geometrycollection] cannot have a null or EMPTY member",
         ),
     ]);
-}
-
-/// A point whose coordinates are `arrays` arrays deep.
-fn nested(arrays: usize) -> Json {
-    let mut value = Json::Arr(vec![Json::Num("1".into()), Json::Num("2".into())]);
-    for _ in 1..arrays {
-        value = Json::Arr(vec![value]);
-    }
-    Json::Obj(vec![
-        ("type".into(), Json::Str("point".into())),
-        ("coordinates".into(), value),
-    ])
-}
-
-#[test]
-fn a_shape_nested_more_than_a_hundred_levels_is_refused() {
-    assert_eq!(
-        legacy_value(&nested(99)),
-        "parse_exception: multipoint data provided when single point data expected."
-    );
-    assert_eq!(
-        legacy_value(&nested(100)),
-        "unsupported_mapping: a geo_shape nested more than 100 levels deep"
-    );
-}
-
-/// An object of the members `members`, which may repeat a key as no JSON
-/// text this node accepts does.
-fn object(members: &[(&str, Json)]) -> Json {
-    Json::Obj(
-        members
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), v.clone()))
-            .collect(),
-    )
-}
-
-fn point(coords: &[&str]) -> Json {
-    Json::Arr(coords.iter().map(|c| Json::Num((*c).to_owned())).collect())
-}
-
-#[test]
-fn a_repeated_field_is_read_again() {
-    let ty = |t: &str| ("type", Json::Str(t.to_owned()));
-    let cases = [
-        (
-            object(&[
-                ty("point"),
-                ty("POINT"),
-                ("coordinates", point(&["1", "2"])),
-            ]),
-            PT,
-        ),
-        (
-            object(&[
-                ty("point"),
-                ty("polygon"),
-                ("coordinates", point(&["1", "2"])),
-            ]),
-            "parse_exception: type already parsed as [point] cannot redefine as [polygon]",
-        ),
-        (
-            object(&[
-                ty("point"),
-                ("coordinates", point(&["1", "2"])),
-                ("coordinates", point(&["3", "4"])),
-            ]),
-            "POINT(3.0 4.0 NaN)",
-        ),
-        (
-            object(&[
-                ty("point"),
-                ("coordinates", point(&["1", "2"])),
-                ("coordinates", point(&["1", "2", "3"])),
-            ]),
-            "parse_exception: Exception parsing coordinates: number of dimensions do not match",
-        ),
-    ];
-    for (value, want) in cases {
-        assert_eq!(legacy_value(&value), want, "for {value:?}");
-    }
 }

@@ -121,6 +121,7 @@ fn numbers_read_as_double_parse_double_reads_them() {
             "POINT (nan -nAn)",
             "parse_exception: invalid number found: -nAn",
         ),
+        ("POINT (-NaN +NaN)", "POINT(NaN NaN NaN)"),
         ("POINT (0x1p3 -Infinity)", "POINT(8.0 -Infinity NaN)"),
         ("POINT (+1e2 .5)", "POINT(100.0 0.5 NaN)"),
         ("POINT (1d 2f)", "POINT(1.0 2.0 NaN)"),

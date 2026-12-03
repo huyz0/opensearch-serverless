@@ -126,6 +126,7 @@ impl Tokenizer {
     /// `nextWord`: a word (`EMPTY` in any case as `EMPTY`), or a bracket or
     /// comma.
     fn next_word(&mut self) -> Result<Next, MappingError> {
+        // ALLOC: one word a token, bounded by the value's length.
         match self.next_token().clone() {
             Token::Word(w) if w.eq_ignore_ascii_case("EMPTY") => Ok(Next::Empty),
             Token::Word(w) => Ok(Next::Word(w)),
@@ -139,6 +140,7 @@ impl Tokenizer {
     /// `nextNumber`: a word read as `Double.parseDouble` reads it, `NaN` in
     /// any case.
     fn next_number(&mut self) -> Result<f64, MappingError> {
+        // ALLOC: one word a token, bounded by the value's length.
         let Token::Word(w) = self.next_token().clone() else {
             return Err(self.expected("number"));
         };

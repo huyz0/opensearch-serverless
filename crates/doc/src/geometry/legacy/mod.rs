@@ -81,6 +81,7 @@ enum Type {
 impl Type {
     /// `GeoShapeType.forName`: any case; `bbox` is `envelope`.
     fn for_name(name: &str) -> Result<Self, MappingError> {
+        // ALLOC: one name a shape, bounded by the value's bytes.
         Ok(match name.to_lowercase().as_str() {
             "point" => Type::Point,
             "multipoint" => Type::MultiPoint,

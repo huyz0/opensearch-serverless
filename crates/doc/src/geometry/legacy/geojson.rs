@@ -162,6 +162,7 @@ fn fields(s: &mut Stream<'_>) -> Result<Fields, MappingError> {
 
 /// `Orientation.fromString`; the orientation itself is dropped.
 fn orientation(text: &str) -> Result<(), MappingError> {
+    // ALLOC: one orientation a shape, bounded by the value's bytes.
     let lower = text.to_lowercase();
     match lower.as_str() {
         "right" | "counterclockwise" | "ccw" | "left" | "clockwise" | "cw" => Ok(()),
