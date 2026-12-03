@@ -190,5 +190,86 @@ fn each_matched_slot_is_highlighted_with_the_hits_stored_query() {
             ]),
             "{name}"
         );
+
+        // A percolate under `must_not` is not counted: the names stay bare.
+        let negated = highlights(
+            &cluster,
+            name,
+            &format!(
+                r#"{{"query":{{"bool":{{
+                    "must":[{{"percolate":{{"field":"query","document":{{"msg":"brown fox"}}}}}}],
+                    "must_not":[{{"percolate":{{"field":"query","name":"b","document":{{"msg":"zzz"}}}}}}]
+                }}}},{hl}}}"#
+            ),
+        );
+        assert_eq!(
+            negated,
+            expect(&[
+                ("brown", json!({"msg":["<em>brown</em> fox"]})),
+                ("fox", json!({"msg":["brown <em>fox</em>"]})),
+            ]),
+            "{name}"
+        );
+
+        // The names come out as Java's HashMap writes them, not as they were
+        // put: msg and 5_msg share bucket 0 in put order, 2_msg is bucket 9.
+        let six = r#"[{"msg":"c"},{"msg":"c"},{"msg":"a brown"},{"msg":"c"},{"msg":"c"},{"msg":"brown d"}]"#;
+        let body = format!(
+            r#"{{"query":{{"bool":{{
+                "must":[{{"percolate":{{"field":"query","documents":{six}}}}}],
+                "should":[{{"match":{{"msg":"note"}}}}]
+            }}}},{hl}}}"#
+        );
+        let r = cluster.call(0, "POST", &format!("/{name}/_search"), Some(&body));
+        assert_eq!(r.status, 200, "{}", r.text());
+        let raw = r.text();
+        let hit = raw.find("\"_id\":\"brown\"").expect("the brown hit");
+        let from = hit + raw[hit..].find("\"highlight\":{").expect("its highlight");
+        let to = from + raw[from..].find('}').expect("its end");
+        assert_eq!(
+            &raw[from..=to],
+            r#""highlight":{"msg":["brown <em>note</em>"],"5_msg":["<em>brown</em> d"],"2_msg":["a <em>brown</em>"]}"#,
+            "{name}"
+        );
     }
+
+    // A matched stored query the highlighter cannot read is refused before
+    // the response starts; without highlighting the search is served.
+    let made = cluster.call(
+        0,
+        "PUT",
+        "/odd",
+        Some(&format!(
+            r#"{{"settings":{{"index":{{"number_of_shards":1}}}},{MAPPINGS}}}"#
+        )),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    let r = cluster.call(
+        0,
+        "POST",
+        "/_bulk?refresh=true",
+        Some("{\"index\":{\"_index\":\"odd\",\"_id\":\"iv\"}}\n{\"query\":{\"intervals\":{\"msg\":{\"match\":{\"query\":\"brown\"}}}}}\n"),
+    );
+    assert!(r.text().contains("\"errors\":false"), "{}", r.text());
+    let plain = r#"{"query":{"percolate":{"field":"query","document":{"msg":"brown fox"}}}}"#;
+    wait_for("the stored query is searchable", 40, || {
+        let r = cluster.call(0, "POST", "/odd/_search", Some(plain));
+        r.status == 200 && r.text().contains("\"value\":1")
+    });
+    let refused = cluster.call(
+        0,
+        "POST",
+        "/odd/_search",
+        Some(&format!(
+            r#"{{"query":{{"percolate":{{"field":"query","document":{{"msg":"brown fox"}}}}}},{hl}}}"#
+        )),
+    );
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(
+        refused
+            .text()
+            .contains("highlighting an [intervals] query is not supported"),
+        "{}",
+        refused.text()
+    );
 }

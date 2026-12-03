@@ -59,3 +59,67 @@ fn a_pinned_index_and_an_oversized_document_are_refused_before_the_response() {
     assert_eq!(over.status, 400);
     assert!(format!("{:?}", over.failure).contains("1,000,000 bytes"));
 }
+
+fn plan_of(tag: &str) -> Plan {
+    use crate::fetch::highlight::FieldPlan;
+    use crate::fetch::highlight_parse::Options;
+    Plan {
+        query: Clause::Boolean(Box::default()),
+        fields: vec![FieldPlan {
+            name: "msg".into(),
+            keyword: false,
+            options: Options {
+                pre_tag: tag.into(),
+                post_tag: tag.into(),
+                fragment_size: 100,
+                number_of_fragments: 5,
+                no_match_size: 0,
+                score_ordered: false,
+                html: false,
+                require_field_match: true,
+                word_boundary: false,
+            },
+        }],
+        percolate: None,
+    }
+}
+
+fn sized(prefix: Option<&str>, lens: &[usize]) -> Node {
+    Node {
+        slot_field: "_percolator_document_slot".to_owned(),
+        prefix: prefix.map(str::to_owned),
+        field: "query".to_owned(),
+        documents: lens.iter().map(|n| "x".repeat(*n)).collect(),
+    }
+}
+
+#[test]
+fn the_scratch_holds_every_percolates_fragments_until_the_hit_is_written() {
+    let plan = plan_of("ab");
+    let a = sized(Some("a"), &[100, 7, 50]);
+    let b = sized(Some("b"), &[300]);
+    let base = need(&plan, 40, std::iter::empty());
+    assert_eq!(
+        base,
+        highlight::scratch_for(40, &plan) + scratch_bytes(40) * 3
+    );
+    // Each kept document holds 4 bytes a byte of text and of the widest tags.
+    let kept = |len: usize| len * (2 + 2 + 1) * 4;
+    let one = need(&plan, 40, [(&a, &[0u32, 2][..])].into_iter());
+    assert_eq!(
+        one,
+        base + highlight::scratch_for(100, &plan) + kept(100) + kept(50)
+    );
+    // A slot no given document holds counts nothing.
+    assert_eq!(need(&plan, 40, [(&a, &[0u32, 2, 9][..])].into_iter()), one);
+    // Two percolates: every fragment kept, and the largest document's work.
+    let both = need(
+        &plan,
+        40,
+        [(&a, &[0u32, 2][..]), (&b, &[0u32][..])].into_iter(),
+    );
+    assert_eq!(
+        both,
+        base + highlight::scratch_for(300, &plan) + kept(100) + kept(50) + kept(300)
+    );
+}

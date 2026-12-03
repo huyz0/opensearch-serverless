@@ -205,6 +205,7 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
             source.query.as_ref(),
             docs,
             source.from.saturating_add(source.size),
+            source.highlight.is_some(),
         ))
         .saturating_add(crate::search_collapse_inner::reserved(source, shard))
         .saturating_add(crate::suggest_term::reserved(

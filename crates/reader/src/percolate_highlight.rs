@@ -80,6 +80,35 @@ fn refuse_before(
     Ok(())
 }
 
+/// Refuses a hit of `node` on this page whose stored query the highlighter
+/// cannot read, as the verification recorded it.
+fn refuse_unreadable(
+    node: &crate::dsl::queries::percolate::Percolate,
+    slot_field: &str,
+    cx: &QueryContext<'_>,
+    hits: &Hits,
+) -> Result<(), ShardError> {
+    let addr = std::ptr::from_ref(node).addr();
+    let Some((docs, what)) = cx.knn.and_then(|a| a.unhighlightable(addr)) else {
+        return Ok(());
+    };
+    let slots = hits
+        .fields
+        .iter()
+        .find(|f| f.kind == ValueKind::PercolatorSlots && f.name == slot_field)
+        .and_then(|f| f.slots.as_ref());
+    let shown = |doc: i32| slots.is_some_and(|s| s.of(doc).is_some());
+    if hits
+        .hits
+        .iter()
+        .any(|h| docs.contains(&h.doc) && shown(h.doc))
+    {
+        // ALLOC: error path; one message.
+        return Err(refused(&format!("highlighting {what} query")));
+    }
+    Ok(())
+}
+
 /// The highlight plan of `source` over `query`, with what its percolate
 /// queries need to highlight their documents. What would fail while a hit
 /// is written is refused here, before the response starts.
@@ -111,14 +140,15 @@ pub(crate) fn plan<S: BlobStore + 'static>(
             continue;
         }
         refuse_before(cx.pinned, &node.documents)?;
+        refuse_unreadable(node, &slot_field, cx, hits)?;
         nodes.push(Node {
             slot_field,
             // ALLOC: one name a percolate query.
             prefix: (!single).then(|| node.name.clone().unwrap_or_else(|| node.field.clone())),
             // ALLOC: as above.
             field: node.field.clone(),
-            // ALLOC: one copy of the given documents, which the search's
-            // reservation counts once for the in-memory segment.
+            // ALLOC: one copy of the given documents, which the search
+            // reserves when it highlights (`percolate::reserved`).
             documents: node.documents.clone(),
         });
     }
@@ -155,20 +185,18 @@ pub(crate) fn write<S: BlobStore + 'static>(
     let Some(percolated) = plan.percolate.as_deref() else {
         return highlight::write_shown(out, &shown);
     };
-    for node in &percolated.nodes {
-        let Some(slots) = fields
+    let matched = || {
+        percolated
+            .nodes
             .iter()
-            .find(|f| f.kind == ValueKind::PercolatorSlots && f.name == node.slot_field)
-            .and_then(|f| f.slots.as_ref())
-            .and_then(|s| s.of(doc))
-        else {
-            continue;
-        };
-        let need = need(plan, source.len(), node, slots);
-        if let Some(more) = need.checked_sub(*scratch).filter(|n| *n > 0) {
-            reserve(more)?;
-            *scratch = need;
-        }
+            .filter_map(|n| slots_of(fields, n, doc).map(|s| (n, s)))
+    };
+    let need = need(plan, source.len(), matched());
+    if let Some(more) = need.checked_sub(*scratch).filter(|n| *n > 0) {
+        reserve(more)?;
+        *scratch = need;
+    }
+    for (node, slots) in matched() {
         let analyzer = Analyzer::standard(None);
         let cx = QueryContext {
             mapping: &shard.meta.mapping,
@@ -192,7 +220,7 @@ pub(crate) fn write<S: BlobStore + 'static>(
                 "highlighting {what} query is not supported by this node yet"
             )));
         }
-        // ALLOC: one copy of the stored query, bounded by its source, reserved above.
+        // ALLOC: one box for the stored query built above, reserved above.
         let query = Clause::Boolean(Box::new(built));
         let mut theirs = Highlighters::with_query(&query, &plan.fields)?;
         for &slot in slots {
@@ -202,27 +230,36 @@ pub(crate) fn write<S: BlobStore + 'static>(
             else {
                 continue;
             };
-            let found = theirs.fragments(document.as_bytes())?;
+            let mut found = theirs.fragments(document.as_bytes())?;
             // ALLOC: one name a field that shows something.
             let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
             // ALLOC: one index a field that shows something.
             let mut order = Vec::new();
             java_hash_order(&names, &mut order);
+            drop(names);
             for &i in &order {
-                let Some((name, fragments)) = found.get(i) else {
+                let Some((name, fragments)) = found.get_mut(i) else {
                     continue;
                 };
                 let name = put_name(node, node.documents.len() == 1, slot, name);
+                let fragments = std::mem::take(fragments);
                 match shown.iter_mut().find(|(n, _)| *n == name) {
-                    // ALLOC: one list of fragments a field, reserved above.
-                    Some(entry) => entry.1 = fragments.clone(),
-                    // ALLOC: as above.
-                    None => shown.push((name, fragments.clone())),
+                    Some(entry) => entry.1 = fragments,
+                    None => shown.push((name, fragments)),
                 }
             }
         }
     }
     highlight::write_shown(out, &shown)
+}
+
+/// The slots of `node` that global document `doc` matched, if any.
+fn slots_of<'f>(fields: &'f [HitField], node: &Node, doc: i32) -> Option<&'f [u32]> {
+    fields
+        .iter()
+        .find(|f| f.kind == ValueKind::PercolatorSlots && f.name == node.slot_field)
+        .and_then(|f| f.slots.as_ref())
+        .and_then(|s| s.of(doc))
 }
 
 /// The name a percolated document's field is kept under.
@@ -239,11 +276,16 @@ fn put_name(node: &Node, one_document: bool, slot: u32, field: &str) -> String {
     }
 }
 
-/// The scratch highlighting `slots` of `node` holds for a hit of `len`
-/// bytes of source: its stored query's tree, parse and build (each bounded
-/// by the source's tokens and text), the most any one document's
-/// highlighting holds, and every document's fragments, kept to merge.
-fn need(plan: &Plan, len: usize, node: &Node, slots: &[u32]) -> usize {
+/// The scratch highlighting the `matched` slots of each percolate holds
+/// for a hit of `len` bytes of source: one stored query's tree, parse and
+/// build at a time (each bounded by the source's tokens and text), the most
+/// any one document's highlighting holds, and every document's fragments of
+/// every percolate, kept to merge until the hit is written.
+fn need<'a>(
+    plan: &Plan,
+    len: usize,
+    matched: impl Iterator<Item = (&'a Node, &'a [u32])>,
+) -> usize {
     let tags = plan
         .fields
         .iter()
@@ -256,9 +298,11 @@ fn need(plan: &Plan, len: usize, node: &Node, slots: &[u32]) -> usize {
         .max()
         .unwrap_or(0)
         .saturating_add(1);
-    let documents = slots
-        .iter()
-        .filter_map(|s| usize::try_from(*s).ok().and_then(|s| node.documents.get(s)));
+    let documents = matched.flat_map(|(node, slots)| {
+        slots
+            .iter()
+            .filter_map(|s| usize::try_from(*s).ok().and_then(|s| node.documents.get(s)))
+    });
     let (most, kept) = documents.fold((0usize, 0usize), |(most, kept), d| {
         (
             most.max(highlight::scratch_for(d.len(), plan)),
