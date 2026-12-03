@@ -212,8 +212,12 @@ fn bad_addresses_and_unserved_uses_are_refused() {
             "CIDR notation is not allowed with IPv6-mapped IPv4 address [::ffff:10.0.0.0 as it",
         ),
         (
-            r#"{"sort":["ip"]}"#,
-            "an [ip] field [ip] is not supported by this node yet",
+            r#"{"sort":["ip"],"search_after":["10.0.0"]}"#,
+            "'10.0.0' is not an IP string literal.",
+        ),
+        (
+            r#"{"sort":[{"ip":{"mode":"avg"}}]}"#,
+            "we only support AVG, MEDIAN and SUM on number based fields",
         ),
         (
             r#"{"size":0,"aggs":{"a":{"avg":{"field":"ip"}}}}"#,
@@ -300,4 +304,41 @@ fn an_ip_range_counts_addresses_in_ranges_and_blocks() {
         "{}",
         r.text()
     );
+}
+
+/// The ids and sort values of a search sorted by `sort`.
+fn sorted(node: &Node, sort: &str, after: &str) -> (Vec<u32>, String) {
+    let body = format!(r#"{{"size":10,"_source":false,"sort":{sort}{after}}}"#);
+    let r = search(node, &body);
+    assert_eq!(r.status, 200, "{body}: {}", r.text());
+    let text = r.text();
+    let ids = text
+        .split("\"_id\":\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next()?.parse().ok())
+        .collect();
+    (ids, text)
+}
+
+#[test]
+fn an_ip_field_sorts_by_its_bytes_and_pages_after_an_address() {
+    let dir = TempDir::new("boot-ip-sort");
+    let node = boot(dir.path());
+    written_into(&node, "hosts", 2);
+    let (ids, text) = sorted(&node, r#"["ip"]"#, "");
+    // IPv4 mapped into IPv6 sorts before 2001:db8::, a missing address last.
+    assert_eq!(ids, [3, 5, 1, 2, 4, 6], "{text}");
+    assert!(text.contains(r#""sort":["10.0.0.1"]"#), "{text}");
+    assert!(text.contains(r#""sort":["2001:db8::1"]"#), "{text}");
+    assert!(text.contains(r#""sort":[null]"#), "{text}");
+    let (ids, _) = sorted(&node, r#"[{"ip":"desc"}]"#, "");
+    assert_eq!(ids, [4, 2, 1, 5, 3, 6]);
+    let (ids, _) = sorted(&node, r#"[{"ip":{"order":"asc","missing":"_first"}}]"#, "");
+    assert_eq!(ids, [6, 3, 5, 1, 2, 4]);
+    let (ids, _) = sorted(
+        &node,
+        r#"["ip"]"#,
+        r#","search_after":["::ffff:192.168.1.10"]"#,
+    );
+    assert_eq!(ids, [2, 4, 6]);
 }

@@ -87,6 +87,7 @@ src/response_hits_tests.rs	new		tests of response.rs's hits over a real index
 src/search_tests.rs	new		tests of search.rs
 src/search_sort_tests.rs	new		tests of search_sort.rs
 src/search_sort.rs	port	server/src/main/java/org/opensearch/search/sort/SortBuilder.java@3.10.0	buildSort: the body's sort keys as the engine's sort fields
+src/search_sort_value.rs	new		a hit's sort value, split out of search.rs
 src/search_top.rs	port	server/src/main/java/org/opensearch/search/query/TopDocsCollectorContext.java@3.10.0	the score and field top-docs collectors with the exact-count threshold, shared by a search's hits and each top_hits; size 0 counts through EmptyTopDocsCollectorContext's early-terminating TotalHitCountCollector (CountUpTo)
 src/search_top_count_tests.rs	new		tests of search_top.rs's CountUpTo
 src/search.rs	port	server/src/main/java/org/opensearch/search/query/QueryPhase.java@3.10.0	the query phase over lucene-rust with TopDocsCollectorContext's counting and DefaultSearchContext's result window; the reported total is SearchPhaseController.TopDocsStats.getTotalHits
@@ -294,6 +295,7 @@ src/search_nested_tests.rs	new		searches over an index of nested objects
 src/search_nested_sort_tests.rs	new		tests of search_sort_nested.rs
 src/search_nested_bytes.rs	new		the bytes a search reserves for the parent bit sets of its nested joins
 src/search_nested_bytes_tests.rs	new		tests of search_nested_bytes.rs
+src/search_sort_missing.rs	port	server/src/main/java/org/opensearch/index/fielddata/IndexFieldData.java@3.10.0	XFieldComparatorSource.missingObject for numeric keys, split out of search_sort_field.rs
 src/search_sort_nested.rs	port	server/src/main/java/org/opensearch/search/sort/FieldSortBuilder.java@3.10.0	the nested part of FieldSortBuilder.build and SortBuilder.resolveNested: the parents, the children and the block-join sort field
 src/search_inner_hits_tests.rs	new		tests of search_inner_hits.rs
 src/search_join.rs	port	modules/parent-join/src/main/java/org/opensearch/join/query/HasChildQueryBuilder.java@3.10.0	LateParsingQuery.rewrite: the late joins resolved against the searcher by global ordinals

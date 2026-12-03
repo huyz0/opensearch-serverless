@@ -223,6 +223,7 @@ pub(crate) fn after_key(
                     lucene_search::top_field::SortType::Custom(_),
                     crate::search_sort::KeyKind::Double,
                 ) => AfterKey::Double(f.field.as_str()),
+                (_, crate::search_sort::KeyKind::Ip) => AfterKey::Ip,
                 _ => AfterKey::of(f, is_date),
             })
             // ALLOC: one key a sort key, at most MAX_SORT_KEYS.

@@ -46,20 +46,7 @@ pub const MAX_RESULT_WINDOW: usize = 10_000;
 /// `track_total_hits`' default: matches are counted exactly up to here.
 pub const TRACK_TOTAL_HITS: u64 = crate::dsl::source::DEFAULT_TRACK_TOTAL_HITS;
 
-/// One sort value of a hit.
-#[derive(Clone, Debug, PartialEq)]
-pub enum SortValue {
-    /// A numeric field's value (or its missing value), or a document id.
-    Long(i64),
-    /// A keyword's term; `None` for a document without one.
-    Term(Option<Vec<u8>>),
-    /// The score.
-    Score(f32),
-    /// A script's or a `double` field's number.
-    Double(f64),
-    /// A `float` field's number.
-    Float(f32),
-}
+pub use crate::search_sort_value::SortValue;
 
 /// One hit: the document and what it is ranked by.
 #[derive(Clone, Debug, PartialEq)]
