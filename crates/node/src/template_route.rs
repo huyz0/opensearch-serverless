@@ -16,6 +16,8 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use crate::route_util::{read_body, refuse, refused};
 
+pub mod legacy;
+
 /// The query parameters a template request accepts and has nothing to do
 /// for: there is no cluster manager to time out against.
 const PARAMS: &[&str] = &[
@@ -132,6 +134,34 @@ impl TemplateService {
     }
 }
 
+impl TemplateService {
+    /// The stored index templates, by name, from the set's cached snapshot:
+    /// no request while the snapshot is current.
+    ///
+    /// # Errors
+    ///
+    /// The request's memory, or the set's read.
+    pub(crate) fn index_templates(
+        &self,
+        req: &mut Request<'_>,
+    ) -> Result<Vec<(String, Vec<u8>)>, RestError> {
+        req.body().reserve(self.buffer_bytes.saturating_mul(2))?;
+        // ALLOC: two scratch buffers a request, buffer_bytes each, reserved above.
+        let mut marker = vec![0u8; self.buffer_bytes];
+        let mut doc = vec![0u8; self.buffer_bytes];
+        let snapshot = self
+            .index
+            .docs
+            .snapshot(&self.index.cache, &mut marker, &mut doc)
+            .map_err(|e| failed(Kind::Index, "", &e))?;
+        // ALLOC: the templates, at most the set's cap.
+        Ok(snapshot
+            .docs()
+            .map(|(name, body)| (name.to_owned(), body.to_vec()))
+            .collect())
+    }
+}
+
 fn missing(name: &str) -> RestError {
     // ALLOC: error path; one message.
     refuse(404, "template_missing", format!("no such template: {name}"))
@@ -157,6 +187,23 @@ fn failed(kind: Kind, name: &str, e: &MetaError) -> RestError {
         // ALLOC: error path; one message.
         other => refuse(500, "template_failure", other.to_string()),
     }
+}
+
+/// The template routes when `templates` is on, and the legacy gets and
+/// `_cat/templates` always.
+///
+/// # Errors
+///
+/// A route registered twice.
+pub fn wired(
+    router: Router,
+    templates: Option<Arc<TemplateService>>,
+) -> Result<Router, RouteError> {
+    let router = match &templates {
+        Some(service) => routes(router, service)?,
+        None => router,
+    };
+    legacy::routes(router, templates)
 }
 
 /// The template routes: both sets, by `PUT`, `POST`, `GET`, `HEAD` and
