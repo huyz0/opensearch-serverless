@@ -164,6 +164,7 @@ impl Recorder {
             pos: None,
             open: 0,
             name: RefCell::new(None),
+            top: std::cell::Cell::new(false),
             host: None,
         }
     }
@@ -330,6 +331,8 @@ pub struct Parser<'r> {
     open: usize,
     /// The `_name` the query just parsed carried, taken by `parse_inner`.
     name: RefCell<Option<String>>,
+    /// Whether the query about to be parsed is the search's top-level one.
+    top: std::cell::Cell<bool>,
     /// What the request lends the parse; none where a query that needs it
     /// is refused.
     host: Option<Host<'r>>,
@@ -339,6 +342,17 @@ impl<'r> Parser<'r> {
     /// Keeps the `_name` of the query being parsed for [`Parser::take_name`].
     pub fn set_name(&self, name: String) {
         *self.name.borrow_mut() = Some(name);
+    }
+
+    /// Marks the next query parsed as the search's top-level one.
+    pub fn mark_top(&self) {
+        self.top.set(true);
+    }
+
+    /// Whether the query now being parsed is the top-level one; read once,
+    /// so every query inside it reads false.
+    pub fn take_top(&self) -> bool {
+        self.top.replace(false)
     }
 
     /// The `_name` the query just parsed carried, once.

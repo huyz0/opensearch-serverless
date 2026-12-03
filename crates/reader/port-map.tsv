@@ -511,3 +511,10 @@ src/percolate_analyze/result.rs	port	modules/percolator/src/main/java/org/opense
 src/percolate_analyze/tests.rs	new		QueryAnalyzerTests ported case for case
 src/percolate_analyze/dsl_tests.rs	new		stored queries as JSON built by the reader and analysed
 src/percolate_analyze/boolean_tests.rs	new		the boolean cases of QueryAnalyzerTests
+src/fusion.rs	port	neural-search/src/main/java/org/opensearch/neuralsearch/processor/normalization/MinMaxScoreNormalizationTechnique.java@3.10.0	min_max, l2 and the three weighted means with the plugin's float arithmetic
+src/fusion_tests.rs	new		tests of fusion.rs
+src/hybrid.rs	new		the shard side of a hybrid search: one search a sub-query, the union and the count pass; the filter pushed into knn
+src/dsl/queries/hybrid.rs	port	neural-search/src/main/java/org/opensearch/neuralsearch/query/HybridQueryBuilder.java@3.10.0	fromXContent and its messages
+src/dsl/queries/hybrid_tests.rs	new		tests of hybrid.rs
+src/search_pipeline_phase.rs	port	neural-search/src/main/java/org/opensearch/neuralsearch/factory/NormalizationProcessorFactory.java@3.10.0	the normalization-processor configuration and ScoreCombinationUtil weights checks
+src/search_window.rs	new		the bytes a window of hits holds, split from search.rs

@@ -24,6 +24,9 @@ use crate::dsl::{BoolQuery, Query, Recorder, SearchSource};
 /// The request processors this node builds.
 pub const REQUEST_PROCESSORS: &[&str] = &["filter_query", "oversample"];
 
+/// The phase results processors this node builds.
+pub const PHASE_PROCESSORS: &[&str] = &["normalization-processor"];
+
 /// The response processors this node builds.
 pub const RESPONSE_PROCESSORS: &[&str] = &["truncate_hits"];
 
@@ -61,6 +64,12 @@ pub enum Refused {
     Invalid(String),
     /// The definition is valid OpenSearch this node does not run: 501.
     Unsupported(String),
+    /// A phase processor's argument is wrong, as the plugin reports it:
+    /// 400 `illegal_argument_exception`.
+    Argument(String),
+    /// A phase processor's configuration is malformed, as the plugin reports
+    /// it: 400 `parse_exception`.
+    Parse(String),
 }
 
 /// A processor failed while running over a search: 500.
@@ -94,22 +103,25 @@ enum ResponseStep {
 pub struct SearchPipeline {
     request: Vec<RequestStep>,
     response: Vec<ResponseStep>,
+    /// The normalization-processor's fusion, when the pipeline has one.
+    phase: Option<crate::fusion::Fusion>,
 }
 
 fn supported() -> String {
     // ALLOC: error path; one message.
     format!(
-        "supported request processors: {}; response processors: {}",
+        "supported request processors: {}; response processors: {}; phase results processors: {}",
         REQUEST_PROCESSORS.join(", "),
-        RESPONSE_PROCESSORS.join(", ")
+        RESPONSE_PROCESSORS.join(", "),
+        PHASE_PROCESSORS.join(", ")
     )
 }
 
-fn invalid(reason: impl Into<String>) -> Refused {
+pub(crate) fn invalid(reason: impl Into<String>) -> Refused {
     Refused::Invalid(reason.into())
 }
 
-fn unsupported(what: &str) -> Refused {
+pub(crate) fn unsupported(what: &str) -> Refused {
     // ALLOC: error path; one message.
     Refused::Unsupported(format!(
         "{what} is not supported by this node; {}",
@@ -137,13 +149,11 @@ impl SearchPipeline {
             return Err(invalid(format!("unknown pipeline field [{k}]")));
         }
         let def = Json::Obj(top);
-        if let Some(phase) = def.get("phase_results_processors") {
-            match phase {
-                Json::Arr(items) if items.is_empty() => {}
-                Json::Arr(_) => return Err(unsupported("[phase_results_processors]")),
-                _ => return Err(invalid("[phase_results_processors] must be an array")),
-            }
-        }
+        let phase = match def.get("phase_results_processors") {
+            None => None,
+            Some(Json::Arr(items)) => crate::search_pipeline_phase::compile(items)?,
+            Some(_) => return Err(invalid("[phase_results_processors] must be an array")),
+        };
         let request = list(def.get("request_processors"), true)?
             .into_iter()
             .map(|(kind, config)| request_step(kind, config))
@@ -152,7 +162,11 @@ impl SearchPipeline {
             .into_iter()
             .map(|(kind, config)| response_step(kind, config))
             .collect::<Result<_, _>>()?;
-        Ok(Self { request, response })
+        Ok(Self {
+            request,
+            response,
+            phase,
+        })
     }
 
     /// Runs the request processors over `source` and fixes what the response
@@ -163,6 +177,7 @@ impl SearchPipeline {
     /// [`RunError`] for a `truncate_hits` with no `target_size` and no
     /// earlier `oversample` under its prefix.
     pub fn apply(&self, source: &mut SearchSource) -> Result<(), RunError> {
+        source.fusion.clone_from(&self.phase);
         // ALLOC: one entry an oversample processor.
         let mut context: HashMap<String, usize> = HashMap::new();
         for step in &self.request {
@@ -174,6 +189,26 @@ impl SearchPipeline {
                     source.size = oversized(original, *factor);
                 }
                 RequestStep::Filter(filter) => {
+                    if let Some(Query::More(more)) = source.query.as_mut()
+                        && let crate::dsl::queries::More::Hybrid(h) = more.as_mut()
+                    {
+                        // ALLOC: compiled once a search that names the pipeline; bounded by its definition.
+                        h.filter = Some(match h.filter.take() {
+                            None => filter.clone(),
+                            Some(old) => {
+                                let mut both = BoolQuery {
+                                    adjust_pure_negative: true,
+                                    boost: 1.0,
+                                    ..BoolQuery::default()
+                                };
+                                both.filter.push(old);
+                                both.filter.push(filter.clone());
+                                // ALLOC: compiled once a search that names the pipeline; bounded by its definition (at most 1 MiB).
+                                Query::Bool(Box::new(both))
+                            }
+                        });
+                        continue;
+                    }
                     let mut wrapped = BoolQuery {
                         adjust_pure_negative: true,
                         boost: 1.0,

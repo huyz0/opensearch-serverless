@@ -120,5 +120,11 @@ pub fn validate_search(body: &[u8]) -> Result<(), Refusal> {
         Err(oss_reader::search_pipeline::Refused::Unsupported(m)) => {
             Err(Refusal::new(501, "not_implemented", m))
         }
+        Err(oss_reader::search_pipeline::Refused::Argument(m)) => {
+            Err(Refusal::new(400, "illegal_argument_exception", m))
+        }
+        Err(oss_reader::search_pipeline::Refused::Parse(m)) => {
+            Err(Refusal::new(400, "parse_exception", m))
+        }
     }
 }

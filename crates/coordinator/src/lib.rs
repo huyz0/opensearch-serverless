@@ -17,6 +17,7 @@ pub mod reduce;
 pub mod repository_admin;
 pub mod route;
 pub mod search;
+mod search_fuse;
 pub mod search_nested;
 pub mod security;
 pub mod snapshot_admin;

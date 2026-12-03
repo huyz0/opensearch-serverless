@@ -14,10 +14,10 @@
 use std::collections::HashMap;
 
 use lucene_analysis::Analyzer;
+use lucene_search::Explanation;
 use lucene_search::collector::TotalHitsRelation;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
-use lucene_search::{Explanation, top_field::FieldDoc};
 use oss_blob::BlobStore;
 
 use crate::OpenShard;
@@ -26,7 +26,7 @@ use crate::aggs::bucket::filters_collect;
 use crate::aggs::bucket::{fixed_subs, keyed_subs, keyword_collect, keyword_subs, query_ranges};
 use crate::aggs::metric::{self, Partial, state_bytes};
 use crate::aggs::metric::{top_hits, top_hits_sub};
-use crate::dsl::{SearchSource, SortKey};
+use crate::dsl::SearchSource;
 use crate::failure::Failure;
 use crate::fetch::docvalue_fields::{self, HitField};
 use crate::fetch::explain;
@@ -78,6 +78,8 @@ pub struct Hits {
     pub aggregations: Vec<Partial>,
     /// Whether the response carries the total (`track_total_hits` not off).
     pub tracked: bool,
+    /// What a `hybrid` query keeps for each sub-query, for the merge to fuse.
+    pub parts: Option<crate::hybrid::Parts>,
     /// Whether the total is written as a bare number (`rest_total_hits_as_int`).
     pub total_as_int: bool,
     /// Whether each aggregation's key carries its type (`typed_keys`).
@@ -121,10 +123,8 @@ impl Hits {
 }
 
 pub use crate::search_error::ShardError;
-
-/// The longest term Lucene indexes (`IndexWriter.MAX_TERM_LENGTH`): the
-/// most bytes one keyword sort value can hold.
-pub const MAX_TERM_BYTES: usize = 32_766;
+pub(crate) use crate::search_window::window_bytes;
+pub use crate::search_window::{MAX_TERM_BYTES, TERMS_BYTES_PER_VALUE};
 
 /// The most bytes a search of `source` on `shard` holds for its hits, which
 /// the caller reserves before searching: the engine's collected hits and this
@@ -142,6 +142,16 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
         .saturating_add(source.size)
         .min(MAX_RESULT_WINDOW)
         .min(docs);
+    // A hybrid shard holds a pagination depth of hits for each sub-query, plus the template and the one found.
+    let window = match crate::hybrid::of(source) {
+        Some(h) => h
+            .pagination_depth
+            .unwrap_or(source.size)
+            .min(MAX_RESULT_WINDOW)
+            .min(docs)
+            .saturating_mul(h.queries.len().max(1).saturating_add(2)),
+        None => window,
+    };
     // Each `top_hits` collects its own window, in its own sort.
     let inner = source
         .aggs
@@ -200,36 +210,6 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
         .saturating_add(crate::percolate::reserved(source.query.as_ref(), docs))
 }
 
-/// What a `terms` holds for each distinct value it counts while it
-/// collects: its key, its count and its index entry.
-pub const TERMS_BYTES_PER_VALUE: usize = 64;
-
-/// The bytes `window` hits sorted by `sort` hold: see [`hits_bytes`].
-pub(crate) fn window_bytes<S: BlobStore + 'static>(
-    window: usize,
-    sort: &[SortKey],
-    shard: &OpenShard<S>,
-) -> usize {
-    let terms = sort
-        .iter()
-        .filter(|key| match key {
-            SortKey::Field { field, .. } => shard
-                .meta
-                .mapping
-                .get(field)
-                .is_some_and(|f| f.ty == FieldType::Keyword),
-            SortKey::Score { .. } | SortKey::Script { .. } | SortKey::GeoDistance(_) => false,
-        })
-        .count();
-    let per_hit = std::mem::size_of::<Hit>()
-        .saturating_add(std::mem::size_of::<FieldDoc>().saturating_mul(2))
-        .saturating_add(sort.len().saturating_mul(
-            std::mem::size_of::<SortValue>().saturating_add(std::mem::size_of::<[i64; 2]>()),
-        ))
-        .saturating_add(terms.saturating_mul(MAX_TERM_BYTES.saturating_mul(2)));
-    window.saturating_mul(per_hit)
-}
-
 /// The total a search reports, as `SearchPhaseController.TopDocsStats.getTotalHits`
 /// gives it for `track_total_hits` of `limit`: a count past the limit is
 /// reported as that many, at least. The engine may
@@ -261,6 +241,9 @@ pub fn search_with<S: BlobStore + 'static>(
     analyzer: &Analyzer,
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
 ) -> Result<Hits, ShardError> {
+    if let Some(h) = crate::hybrid::of(source) {
+        return crate::hybrid::search(shard, index, source, analyzer, pinned, h);
+    }
     let meta = &shard.meta;
     crate::knn::models::ensure(&meta.mapping).map_err(ShardError::engine)?;
     let mut cx = QueryContext {
@@ -426,6 +409,7 @@ pub fn search_with<S: BlobStore + 'static>(
         hits: top.hits,
         aggregations,
         tracked: source.track_total_hits.is_some(),
+        parts: None,
         total_as_int: source.total_as_int,
         typed_keys: source.typed_keys,
         // ALLOC: one entry a pipeline aggregation, bounded by the request's.

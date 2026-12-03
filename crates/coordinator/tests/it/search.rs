@@ -32,6 +32,7 @@ fn hits(total: u64, scored: &[f32], aggs: Vec<Partial>) -> Hits {
             .collect(),
         aggregations: aggs,
         tracked: true,
+        parts: None,
         total_as_int: false,
         typed_keys: false,
         metas: Vec::new(),
@@ -105,6 +106,7 @@ impl Shards for Fake {
 
 fn params(from: usize, size: usize) -> Params {
     Params {
+        fusion: None,
         from,
         size,
         sorts: None,

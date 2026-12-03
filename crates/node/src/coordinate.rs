@@ -12,19 +12,23 @@ use std::time::Instant;
 
 use oss_blob::BlobStore;
 use oss_coordinator::reduce::aggs::AggsError;
-use oss_coordinator::reduce::hits::SortSpec;
 use oss_coordinator::search::{Params, SearchFailure, Shards, TopHitsWindow, search};
 use oss_format::PointInTime;
 use oss_mem::{Pool, Reservation};
 use oss_reader::aggs::bucket::BUCKET_LIMIT;
 use oss_reader::aggs::bucket::terms_collect::too_many_buckets;
-use oss_reader::dsl::{SearchSource, SortKey};
+use oss_reader::dsl::SearchSource;
 use oss_reader::failure::{Failure, SearchError};
 use oss_reader::search::Hits;
 use oss_rest::{JSON, Length, Response, RestError};
 
 use super::{Answer, SearchService, ShardQuery, Stop, cancelled, send};
 
+#[path = "coordinate_hybrid.rs"]
+mod hybrid;
+#[path = "coordinate_sorts.rs"]
+mod sorting;
+use sorting::{find_top_hits, sorts};
 #[path = "coordinate_plan.rs"]
 mod plan;
 pub(super) use plan::routed;
@@ -139,6 +143,12 @@ impl<S: BlobStore + 'static> Shards for Local<'_, S> {
         &query.hits
     }
 
+    fn set_scores(&self, query: &mut ShardQuery<S>, scores: &[f32]) {
+        for (hit, score) in query.hits.hits.iter_mut().zip(scores) {
+            hit.score = Some(*score);
+        }
+    }
+
     fn render(
         &self,
         _shard: usize,
@@ -175,49 +185,12 @@ impl<S: BlobStore + 'static> Shards for Local<'_, S> {
 }
 
 /// The first `top_hits` named `name` among `aggs` or beneath them.
-fn find_top_hits<'a>(
-    aggs: &'a [oss_reader::aggs::metric::MetricAgg],
-    name: &str,
-) -> Option<&'a oss_reader::aggs::metric::TopHitsSpec> {
-    aggs.iter().find_map(|a| {
-        a.top_hits
-            .as_deref()
-            .filter(|_| a.name == name)
-            .or_else(|| find_top_hits(&a.subs, name))
-    })
-}
-
 fn render_error(e: io::Error) -> ShardError {
     // ALLOC: error path; one box.
     ShardError(Box::new(SearchError::request(
         500,
         Failure::plain("exception", e.to_string()),
     )))
-}
-
-/// The sort the merge orders by; `None` for the score. A keyword's missing
-/// value is a null the merge places: first in either direction on `_first`.
-fn sorts(keys: &[SortKey]) -> Option<Vec<SortSpec>> {
-    use oss_reader::dsl::sort_options::Missing;
-    let spec = |key: &SortKey| match key {
-        SortKey::Score { ascending } | SortKey::Script { ascending, .. } => (*ascending, false),
-        SortKey::Field {
-            ascending, options, ..
-        } => (*ascending, options.missing == Some(Missing::First)),
-        SortKey::GeoDistance(sort) => (sort.ascending, false),
-    };
-    // ALLOC: one entry a sort key, at most the parser's bound.
-    (!keys.is_empty()).then(|| {
-        keys.iter()
-            .map(|key| {
-                let (ascending, missing_first) = spec(key);
-                SortSpec {
-                    descending: !ascending,
-                    missing_first,
-                }
-            })
-            .collect()
-    })
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -301,7 +274,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
             reads,
             skipped,
         } = visit;
+        let fusion = self.hybrid_gate(index, source)?;
         let params = Params {
+            fusion,
             from: source.from,
             // A search pipeline's truncate_hits cuts the merge window, so the rows past it are never fetched; each shard is still asked for from + size.
             size: source
@@ -349,6 +324,13 @@ pub(super) fn refusal(failure: SearchFailure<ShardError>) -> Box<SearchError> {
             400,
             Failure::plain("illegal_argument_exception", e.to_string()),
         ),
+        SearchFailure::Fusion(reason) => {
+            // ALLOC: error path; one box.
+            return Box::new(SearchError::phase_failed(
+                400,
+                Failure::plain("illegal_argument_exception", reason),
+            ));
+        }
         SearchFailure::Aggs(AggsError::TooManyBuckets { made }) => {
             let refused = too_many_buckets(made, BUCKET_LIMIT);
             (refused.status, refused.failure)

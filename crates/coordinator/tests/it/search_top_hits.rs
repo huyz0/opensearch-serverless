@@ -47,6 +47,7 @@ fn shard(scores: &[f32]) -> Hits {
             value: Value::TopHits(Box::new(top(scores))),
         }],
         tracked: true,
+        parts: None,
         total_as_int: false,
         typed_keys: false,
         metas: Vec::new(),
@@ -124,6 +125,7 @@ fn fake(window: Option<(usize, usize)>) -> Fake {
 
 fn params() -> Params {
     Params {
+        fusion: None,
         from: 0,
         size: 0,
         sorts: None,

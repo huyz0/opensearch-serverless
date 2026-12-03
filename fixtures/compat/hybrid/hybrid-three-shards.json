@@ -1,0 +1,3043 @@
+{
+  "name": "hybrid query, three shards",
+  "description": "min_max and l2 take their extremes over every shard's sub-query hits. The sub-queries score by field value and by a k that holds every document, so no score depends on which shard holds a document.",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "cleanup": [
+    {
+      "method": "DELETE",
+      "path": "/compat-hybrid-three",
+      "query": {
+        "ignore_unavailable": "true"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-three-mm"
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-three-l2"
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-three-geo"
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-three-har"
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-three-def"
+    }
+  ],
+  "steps": [
+    {
+      "name": "create compat-hybrid-three",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-hybrid-three",
+        "body": {
+          "mappings": {
+            "properties": {
+              "n": {
+                "type": "integer"
+              },
+              "t": {
+                "type": "text"
+              },
+              "tag": {
+                "type": "keyword"
+              },
+              "v": {
+                "dimension": 2,
+                "method": {
+                  "engine": "lucene",
+                  "name": "hnsw",
+                  "space_type": "l2"
+                },
+                "type": "knn_vector"
+              }
+            }
+          },
+          "settings": {
+            "index.knn": true,
+            "number_of_replicas": 0,
+            "number_of_shards": 3
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": "compat-hybrid-three"
+        }
+      }
+    },
+    {
+      "name": "bulk",
+      "request": {
+        "method": "POST",
+        "path": "/_bulk",
+        "ndjson": [
+          {
+            "index": {
+              "_id": "1",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 1,
+            "t": "banana",
+            "tag": "odd",
+            "v": [
+              0.5,
+              4.0
+            ]
+          },
+          {
+            "index": {
+              "_id": "2",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 2,
+            "t": "cherry",
+            "tag": "even",
+            "v": [
+              1.0,
+              3.6666666666666665
+            ]
+          },
+          {
+            "index": {
+              "_id": "3",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 3,
+            "t": "apple apple",
+            "tag": "odd",
+            "v": [
+              1.5,
+              3.3333333333333335
+            ]
+          },
+          {
+            "index": {
+              "_id": "4",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 4,
+            "t": "banana cherry",
+            "tag": "even",
+            "v": [
+              2.0,
+              3.0
+            ]
+          },
+          {
+            "index": {
+              "_id": "5",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 5,
+            "t": "apple cherry banana",
+            "tag": "odd",
+            "v": [
+              2.5,
+              2.6666666666666665
+            ]
+          },
+          {
+            "index": {
+              "_id": "6",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 6,
+            "t": "apple",
+            "tag": "even",
+            "v": [
+              3.0,
+              2.3333333333333335
+            ]
+          },
+          {
+            "index": {
+              "_id": "7",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 7,
+            "t": "banana",
+            "tag": "odd",
+            "v": [
+              3.5,
+              2.0
+            ]
+          },
+          {
+            "index": {
+              "_id": "8",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 8,
+            "t": "cherry",
+            "tag": "even",
+            "v": [
+              4.0,
+              1.6666666666666667
+            ]
+          },
+          {
+            "index": {
+              "_id": "9",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 9,
+            "t": "apple apple",
+            "tag": "odd",
+            "v": [
+              4.5,
+              1.3333333333333333
+            ]
+          },
+          {
+            "index": {
+              "_id": "10",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 10,
+            "t": "banana cherry",
+            "tag": "even",
+            "v": [
+              5.0,
+              1.0
+            ]
+          },
+          {
+            "index": {
+              "_id": "11",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 11,
+            "t": "apple cherry banana",
+            "tag": "odd",
+            "v": [
+              5.5,
+              0.6666666666666666
+            ]
+          },
+          {
+            "index": {
+              "_id": "12",
+              "_index": "compat-hybrid-three"
+            }
+          },
+          {
+            "n": 12,
+            "t": "apple",
+            "tag": "even",
+            "v": [
+              6.0,
+              0.3333333333333333
+            ]
+          }
+        ],
+        "query": {
+          "refresh": "true"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        },
+        {
+          "pointer": "/body/items/*/index/_seq_no",
+          "reason": "which shard holds a document decides its sequence number"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 20,
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 0,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 0,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 1,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "4",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 2,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "5",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 0,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "6",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 1,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "7",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 1,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 2,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "9",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 3,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "10",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 3,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "11",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 4,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-three",
+                "_id": "12",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 4,
+                "_primary_term": 1,
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "put compat-hybrid-three-mm",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-three-mm",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "parameters": {
+                    "weights": [
+                      0.3,
+                      0.7
+                    ]
+                  },
+                  "technique": "arithmetic_mean"
+                },
+                "normalization": {
+                  "technique": "min_max"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "name": "put compat-hybrid-three-l2",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-three-l2",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "parameters": {
+                    "weights": [
+                      0.3,
+                      0.7
+                    ]
+                  },
+                  "technique": "arithmetic_mean"
+                },
+                "normalization": {
+                  "technique": "l2"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "name": "put compat-hybrid-three-geo",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-three-geo",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "parameters": {
+                    "weights": [
+                      0.4,
+                      0.6
+                    ]
+                  },
+                  "technique": "geometric_mean"
+                },
+                "normalization": {
+                  "technique": "min_max"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "name": "put compat-hybrid-three-har",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-three-har",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "combination": {
+                  "parameters": {
+                    "weights": [
+                      0.4,
+                      0.6
+                    ]
+                  },
+                  "technique": "harmonic_mean"
+                },
+                "normalization": {
+                  "technique": "min_max"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "name": "put compat-hybrid-three-def",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-three-def",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {}
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "name": "search through compat-hybrid-three-mm",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 20
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-mm"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 17,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 12,
+              "relation": "eq"
+            },
+            "max_score": 0.8090909,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "5",
+                "_score": 0.8090909,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "6",
+                "_score": 0.79248893,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "7",
+                "_score": 0.5631944,
+                "_source": {
+                  "n": 7,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    3.5,
+                    2.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "4",
+                "_score": 0.5388827,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_score": 0.40441668,
+                "_source": {
+                  "n": 8,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    4.0,
+                    1.6666666
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "9",
+                "_score": 0.32941243,
+                "_source": {
+                  "n": 9,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    4.5,
+                    1.3333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "3",
+                "_score": 0.3020202,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "12",
+                "_score": 0.3007,
+                "_source": {
+                  "n": 12,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    6.0,
+                    0.33333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "10",
+                "_score": 0.29997367,
+                "_source": {
+                  "n": 10,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    5.0,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "11",
+                "_score": 0.29377437,
+                "_source": {
+                  "n": 11,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    5.5,
+                    0.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_score": 0.15690234,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "1",
+                "_score": 0.06527485,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "search through compat-hybrid-three-l2",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 20
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-l2"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 5,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 12,
+              "relation": "eq"
+            },
+            "max_score": 0.450621,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "5",
+                "_score": 0.450621,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "6",
+                "_score": 0.4397849,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "7",
+                "_score": 0.31937522,
+                "_source": {
+                  "n": 7,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    3.5,
+                    2.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "4",
+                "_score": 0.31370014,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_score": 0.23529398,
+                "_source": {
+                  "n": 8,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    4.0,
+                    1.6666666
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "9",
+                "_score": 0.19437057,
+                "_source": {
+                  "n": 9,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    4.5,
+                    1.3333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "3",
+                "_score": 0.19395812,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "10",
+                "_score": 0.1769213,
+                "_source": {
+                  "n": 10,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    5.0,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "12",
+                "_score": 0.17236844,
+                "_source": {
+                  "n": 12,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    6.0,
+                    0.33333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "11",
+                "_score": 0.17144437,
+                "_source": {
+                  "n": 11,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    5.5,
+                    0.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_score": 0.12148047,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "1",
+                "_score": 0.07640509,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "search through compat-hybrid-three-geo",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 20
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-geo"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 12,
+              "relation": "eq"
+            },
+            "max_score": 0.70172054,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "6",
+                "_score": 0.70172054,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "5",
+                "_score": 0.6672167,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "7",
+                "_score": 0.5605218,
+                "_source": {
+                  "n": 7,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    3.5,
+                    2.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "4",
+                "_score": 0.46048883,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_score": 0.40932786,
+                "_source": {
+                  "n": 8,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    4.0,
+                    1.6666666
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "9",
+                "_score": 0.291981,
+                "_source": {
+                  "n": 9,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    4.5,
+                    1.3333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "3",
+                "_score": 0.2709659,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "10",
+                "_score": 0.199531,
+                "_source": {
+                  "n": 10,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    5.0,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_score": 0.13931781,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "11",
+                "_score": 0.117570765,
+                "_source": {
+                  "n": 11,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    5.5,
+                    0.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "12",
+                "_score": 0.015848929,
+                "_source": {
+                  "n": 12,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    6.0,
+                    0.33333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "1",
+                "_score": 0.015156131,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "search through compat-hybrid-three-har",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 20
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-har"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 12,
+              "relation": "eq"
+            },
+            "max_score": 0.65784204,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "6",
+                "_score": 0.65784204,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "5",
+                "_score": 0.58823526,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "7",
+                "_score": 0.56038266,
+                "_source": {
+                  "n": 7,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    3.5,
+                    2.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "4",
+                "_score": 0.41918626,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_score": 0.38525036,
+                "_source": {
+                  "n": 8,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    4.0,
+                    1.6666666
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "3",
+                "_score": 0.25659823,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "9",
+                "_score": 0.23116362,
+                "_source": {
+                  "n": 9,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    4.5,
+                    1.3333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_score": 0.13089004,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "10",
+                "_score": 0.12206125,
+                "_source": {
+                  "n": 10,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    5.0,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "11",
+                "_score": 0.049031015,
+                "_source": {
+                  "n": 11,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    5.5,
+                    0.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "1",
+                "_score": 0.0024602422,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "12",
+                "_score": 0.0016655562,
+                "_source": {
+                  "n": 12,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    6.0,
+                    0.33333334
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "search through compat-hybrid-three-def",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 20
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 12,
+              "relation": "eq"
+            },
+            "max_score": 0.69593364,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "6",
+                "_score": 0.69593364,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "5",
+                "_score": 0.6818182,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "7",
+                "_score": 0.55812585,
+                "_source": {
+                  "n": 7,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    3.5,
+                    2.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "12",
+                "_score": 0.5005,
+                "_source": {
+                  "n": 12,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    6.0,
+                    0.33333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_score": 0.47068724,
+                "_source": {
+                  "n": 8,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    4.0,
+                    1.6666666
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "11",
+                "_score": 0.4695791,
+                "_source": {
+                  "n": 11,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    5.5,
+                    0.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "4",
+                "_score": 0.4628383,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "10",
+                "_score": 0.44803315,
+                "_source": {
+                  "n": 10,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    5.0,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "9",
+                "_score": 0.4430868,
+                "_source": {
+                  "n": 9,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    4.5,
+                    1.3333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "3",
+                "_score": 0.26767677,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_score": 0.13804713,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "1",
+                "_score": 0.04691061,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "three sub-queries",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "factor": 0.5,
+                      "field": "n",
+                      "modifier": "sqrt"
+                    },
+                    "query": {
+                      "range": {
+                        "n": {
+                          "lte": 8
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "constant_score": {
+                    "boost": 2.0,
+                    "filter": {
+                      "term": {
+                        "tag": "odd"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 20
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 4,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 12,
+              "relation": "eq"
+            },
+            "max_score": 0.815182,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "7",
+                "_score": 0.815182,
+                "_source": {
+                  "n": 7,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    3.5,
+                    2.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "5",
+                "_score": 0.6798882,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "11",
+                "_score": 0.6363637,
+                "_source": {
+                  "n": 11,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    5.5,
+                    0.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "9",
+                "_score": 0.57575756,
+                "_source": {
+                  "n": 9,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    4.5,
+                    1.3333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_score": 0.54545456,
+                "_source": {
+                  "n": 8,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    4.0,
+                    1.6666666
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "3",
+                "_score": 0.52739674,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "6",
+                "_score": 0.4157659,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "1",
+                "_score": 0.334,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "12",
+                "_score": 0.33333334,
+                "_source": {
+                  "n": 12,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    6.0,
+                    0.33333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "4",
+                "_score": 0.27321514,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "10",
+                "_score": 0.27272728,
+                "_source": {
+                  "n": 10,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    5.0,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_score": 0.105816685,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "some documents in one sub-query only",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "factor": 0.5,
+                      "field": "n",
+                      "modifier": "sqrt"
+                    },
+                    "query": {
+                      "range": {
+                        "n": {
+                          "lte": 8
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "filter": {
+                        "range": {
+                          "n": {
+                            "lte": 5
+                          }
+                        }
+                      },
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 20
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 5,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 8,
+              "relation": "eq"
+            },
+            "max_score": 0.838014,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "5",
+                "_score": 0.838014,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "4",
+                "_score": 0.58217883,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_score": 0.5,
+                "_source": {
+                  "n": 8,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    4.0,
+                    1.6666666
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "7",
+                "_score": 0.4500457,
+                "_source": {
+                  "n": 7,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    3.5,
+                    2.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "6",
+                "_score": 0.39637616,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "3",
+                "_score": 0.34388098,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_score": 0.16417772,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "1",
+                "_score": 0.001,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "page 2 with depth 12",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "from": 3,
+          "query": {
+            "hybrid": {
+              "pagination_depth": 12,
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 3
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 12,
+              "relation": "eq"
+            },
+            "max_score": 0.69593364,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "12",
+                "_score": 0.5005,
+                "_source": {
+                  "n": 12,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    6.0,
+                    0.33333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_score": 0.47068724,
+                "_source": {
+                  "n": 8,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    4.0,
+                    1.6666666
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "11",
+                "_score": 0.4695791,
+                "_source": {
+                  "n": 11,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    5.5,
+                    0.6666667
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "page 3 with depth 12",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "from": 9,
+          "query": {
+            "hybrid": {
+              "pagination_depth": 12,
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 5
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 12,
+              "relation": "eq"
+            },
+            "max_score": 0.69593364,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "3",
+                "_score": 0.26767677,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_score": 0.13804713,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "1",
+                "_score": 0.04691061,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "track_total_hits false",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 20,
+          "track_total_hits": false
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 4,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "max_score": 0.69593364,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "6",
+                "_score": 0.69593364,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "5",
+                "_score": 0.6818182,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "7",
+                "_score": 0.55812585,
+                "_source": {
+                  "n": 7,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    3.5,
+                    2.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "12",
+                "_score": 0.5005,
+                "_source": {
+                  "n": 12,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    6.0,
+                    0.33333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_score": 0.47068724,
+                "_source": {
+                  "n": 8,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    4.0,
+                    1.6666666
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "11",
+                "_score": 0.4695791,
+                "_source": {
+                  "n": 11,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    5.5,
+                    0.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "4",
+                "_score": 0.4628383,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "10",
+                "_score": 0.44803315,
+                "_source": {
+                  "n": 10,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    5.0,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "9",
+                "_score": 0.4430868,
+                "_source": {
+                  "n": 9,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    4.5,
+                    1.3333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "3",
+                "_score": 0.26767677,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_score": 0.13804713,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "1",
+                "_score": 0.04691061,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "hybrid filter",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "filter": {
+                "term": {
+                  "tag": "even"
+                }
+              },
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 20
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 5,
+          "timed_out": false,
+          "_shards": {
+            "total": 3,
+            "successful": 3,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 0.7,
+            "hits": [
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "6",
+                "_score": 0.7,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "12",
+                "_score": 0.5005,
+                "_source": {
+                  "n": 12,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    6.0,
+                    0.33333334
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "8",
+                "_score": 0.4627034,
+                "_source": {
+                  "n": 8,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    4.0,
+                    1.6666666
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "4",
+                "_score": 0.4483058,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "10",
+                "_score": 0.4415463,
+                "_source": {
+                  "n": 10,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    5.0,
+                    1.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-three",
+                "_id": "2",
+                "_score": 0.09928419,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "page 2 without a depth",
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-three/_search",
+        "body": {
+          "from": 3,
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "boost_mode": "replace",
+                    "field_value_factor": {
+                      "field": "n"
+                    },
+                    "query": {
+                      "match_all": {}
+                    }
+                  }
+                },
+                {
+                  "knn": {
+                    "v": {
+                      "k": 12,
+                      "vector": [
+                        3,
+                        3
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "size": 3
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-three-def"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/error/failed_shards/0/node",
+          "reason": "node id"
+        }
+      ],
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "pagination_depth param is missing in the search request"
+              }
+            ],
+            "type": "search_phase_execution_exception",
+            "reason": "all shards failed",
+            "phase": "query",
+            "grouped": true,
+            "failed_shards": [
+              {
+                "shard": 0,
+                "index": "compat-hybrid-three",
+                "node": "5nVBRtHuSM21UeMwnH76aQ",
+                "reason": {
+                  "type": "illegal_argument_exception",
+                  "reason": "pagination_depth param is missing in the search request"
+                }
+              }
+            ],
+            "caused_by": {
+              "type": "illegal_argument_exception",
+              "reason": "pagination_depth param is missing in the search request",
+              "caused_by": {
+                "type": "illegal_argument_exception",
+                "reason": "pagination_depth param is missing in the search request"
+              }
+            }
+          },
+          "status": 400
+        }
+      }
+    }
+  ]
+}
