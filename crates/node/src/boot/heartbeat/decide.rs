@@ -90,7 +90,7 @@ fn answers_now(ping: &dyn Ping, suspect: &NodeLease) -> bool {
 }
 
 /// Turns suspects into revokes: at most [`cap_per_minute`] a minute from
-/// this node, and none while it is cut off.
+/// this node and from the whole cluster, and none while it is cut off.
 pub struct Judge {
     membership: Arc<Membership>,
     spent: Mutex<Spent>,
@@ -133,11 +133,14 @@ impl Judge {
                 continue;
             }
             let now = u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX);
+            // This node's own count first, with no request; then the
+            // cluster's register, so the cap holds across observers.
             if !self
                 .spent
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(now, cap)
+                || !self.membership.take_verdict_slot(cap).unwrap_or(false)
             {
                 break;
             }
@@ -338,5 +341,21 @@ mod tests {
         let woke = Woke(dead(&["n3"]));
         assert!(judge.act(&woke, &me, &["n3".to_owned()]).is_empty());
         assert!(!revoked(&m, "n3"));
+    }
+
+    #[test]
+    fn the_cap_holds_across_observers_not_once_for_each() {
+        let m = membership(30);
+        let (first, second) = (Judge::new(Arc::clone(&m)), Judge::new(Arc::clone(&m)));
+        let down = dead(&["n3", "n4", "n5"]);
+        let all: Vec<String> = ["n3", "n4", "n5"].map(str::to_owned).to_vec();
+        let recorded = first.act(&down, "n0", &all);
+        assert_eq!(recorded.len(), cap_per_minute(30));
+        let left: Vec<String> = all.into_iter().filter(|i| !recorded.contains(i)).collect();
+        assert!(
+            second.act(&down, "n0", &left).is_empty(),
+            "the minute's slots are spent cluster-wide, though this observer spent none"
+        );
+        assert!(!revoked(&m, &left[0]));
     }
 }

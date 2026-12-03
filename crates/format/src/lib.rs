@@ -88,6 +88,7 @@ mod stock;
 mod tombstone;
 mod transport_secret;
 mod unit_layout;
+mod verdicts;
 mod wal_record;
 
 pub use ad_checkpoint::{
@@ -207,6 +208,7 @@ pub use stock::{
     verified_body as stock_verified_body,
 };
 pub use tombstone::{MAX_TOMBSTONE_BYTES, Tombstone, tombstone_bucket, tombstone_bucket_start};
+pub use verdicts::{MAX_VERDICTS, decode_verdicts, encode_verdicts, verdicts_key};
 
 /// Node pack format constants and the header-length probe.
 pub mod node_pack_format {

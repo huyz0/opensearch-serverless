@@ -15,6 +15,7 @@ mod early_bounds;
 mod head_registers;
 mod heads;
 mod java;
+mod ledger;
 mod peer_view;
 mod provider;
 mod refresh;

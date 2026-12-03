@@ -79,3 +79,4 @@ src/ad_checkpoint.rs	new		the checkpoint marker register and the keys of its chu
 src/pruning_digest.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/PruningDigest.java@31f9e070	toXContent, parse, FieldRange, union; types not digested and bounds outside their type are dropped; floating union orders -0.0 below +0.0
 src/plugin_jobs.rs	new		a plugin's scheduled jobs for one tenant (job framework, slice 5b); no Java counterpart
 tests/plugin_jobs.rs	new		the plugin job register: order, bounds, damage and the key
+src/verdicts.rs	new		the register counting death verdicts a minute across the cluster (ADR 0113 stage 2); the Java shell never reads it
