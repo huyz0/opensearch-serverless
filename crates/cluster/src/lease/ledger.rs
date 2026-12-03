@@ -12,7 +12,7 @@
 use oss_blob::SwapOutcome;
 use oss_blob::register::ABSENT_GENERATION;
 use oss_format::{
-    FormatError, MAX_VERDICTS, MAX_WHO_BYTES, Verdict, decode_verdicts, encode_verdicts,
+    FormatError, MAX_VERDICTS, MAX_VERDICTS_BYTES, Verdict, decode_verdicts, encode_verdicts,
     verdicts_key,
 };
 
@@ -24,10 +24,6 @@ const WINDOW_MILLIS: u64 = 60_000;
 
 /// The most times a lost swap is retried: past it the slot is not taken.
 const ATTEMPTS: u32 = 3;
-
-/// The bytes of a full register: a line is a time of at most 20 digits, a
-/// space, a name and a newline.
-const REGISTER_BYTES: usize = MAX_VERDICTS * (MAX_WHO_BYTES + 22);
 
 impl Membership {
     /// Takes one of the `cap` verdict slots of the last minute from the
@@ -44,7 +40,7 @@ impl Membership {
     pub fn take_verdict_slot(&self, who: &str, cap: usize) -> Result<bool, ClusterError> {
         let key = verdicts_key(&self.base)?;
         // ALLOC: one register buffer a verdict, at most MAX_VERDICTS times.
-        let mut buf = vec![0u8; REGISTER_BYTES];
+        let mut buf = vec![0u8; MAX_VERDICTS_BYTES];
         let now = u64::try_from(self.clock.now_millis()).unwrap_or(0);
         for _ in 0..ATTEMPTS {
             let (generation, mut times) = match self.store.read_register(&key, &mut buf)? {

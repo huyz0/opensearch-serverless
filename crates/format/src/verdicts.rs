@@ -52,6 +52,10 @@ fn check_who(who: &str) -> Result<(), FormatError> {
 /// The longest `who`: a node id, a `#` and an ephemeral id.
 pub const MAX_WHO_BYTES: usize = 160;
 
+/// The bytes of a full register: [`MAX_VERDICTS`] lines of a 20-digit time, a
+/// space and a [`MAX_WHO_BYTES`] name, with a newline between them.
+pub const MAX_VERDICTS_BYTES: usize = 186_367;
+
 /// Reads the verdicts, oldest first.
 ///
 /// # Errors
@@ -157,6 +161,19 @@ mod tests {
             2,
             "blank lines skipped"
         );
+    }
+
+    #[test]
+    fn the_longest_name_is_taken_and_a_full_register_is_exactly_the_stated_size() {
+        let who = "x".repeat(MAX_WHO_BYTES);
+        let full: Vec<Verdict> = (0..MAX_VERDICTS).map(|_| v(u64::MAX, &who)).collect();
+        let mut buf = vec![0u8; MAX_VERDICTS_BYTES];
+        assert_eq!(
+            encode_verdicts(&full, &mut buf).unwrap(),
+            MAX_VERDICTS_BYTES
+        );
+        assert_eq!(decode_verdicts(&buf).unwrap().len(), MAX_VERDICTS);
+        assert!(encode_verdicts(&full, &mut buf[..MAX_VERDICTS_BYTES - 1]).is_err());
     }
 
     #[test]
