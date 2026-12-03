@@ -54,7 +54,7 @@ impl RevCache {
         let keeps = registry.keeps_revs();
         // ALLOC: one entry a tenant, once a refresh.
         let mut plan: Vec<(String, bool, usize)> = Vec::new();
-        for shard in registry.visit_shards()? {
+        for shard in registry.visit_shards_in(keep)? {
             if !keep(shard) {
                 continue;
             }
@@ -90,6 +90,7 @@ impl RevCache {
         let names: std::collections::HashSet<&str> =
             plan.iter().map(|(t, _, _)| t.as_str()).collect();
         self.indexes.retain(|t, _| names.contains(t.as_str()));
+        self.shards.retain(|s, _| keep(*s));
         Ok(plan)
     }
 
@@ -195,5 +196,23 @@ mod tests {
         let mut cache = RevCache::default();
         let _ = cache.plan(&counting).unwrap();
         assert!(cache.plan(&counting).unwrap().iter().all(|(_, c)| !c));
+    }
+
+    // docs/specs/job-framework slice 9
+    #[test]
+    fn a_shard_lost_and_regained_is_read_again_in_full() {
+        let registry = ScheduleRegistry::new(store(), "b/").unwrap().with_revs();
+        registry.register("a").unwrap();
+        let mut cache = RevCache::default();
+        let first = cache.plan_with(&registry, &|_| true).unwrap();
+        assert_eq!(first.len(), 1);
+        assert!(first[0].1);
+        let again = cache.plan_with(&registry, &|_| true).unwrap();
+        assert!(!again[0].1, "nothing moved");
+        let shard = again[0].2;
+        let lost = cache.plan_with(&registry, &|s| s != shard).unwrap();
+        assert!(lost.is_empty(), "a shard not kept is not visited");
+        let back = cache.plan_with(&registry, &|_| true).unwrap();
+        assert!(back[0].1, "a regained shard is read, not trusted");
     }
 }

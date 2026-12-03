@@ -305,3 +305,53 @@ fn shard_placement_has_only_the_shards_claimers_read_the_registry_and_run_the_sl
     // monitor's own body for its claimers.
     assert!(mine * 5 < all * 2, "{sharded:?} against {every:?}");
 }
+
+// docs/specs/job-framework slice 9: when a claimer leaves and later returns
+// the slot is still run exactly once, by whichever claimers the live list names.
+#[test]
+fn shard_placement_runs_each_slot_once_as_a_claimer_leaves_and_returns() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    let names: Vec<String> = (0..6).map(|i| format!("n{i}")).collect();
+    let all: Vec<&str> = names.iter().map(String::as_str).collect();
+    let r = rig();
+    let (status, made) = call(&r, "POST", BASE, Some(&monitor("run", true)));
+    assert_eq!(status, 201, "{made}");
+    let searches = Arc::new(AtomicUsize::new(0));
+    let nodes: Vec<Scheduler> = all
+        .iter()
+        .map(|n| node(&r, n, &searches).with_policy(Some(true), 2))
+        .collect();
+    let lag = Timing::DEFAULT.max_skew_ms + Timing::DEFAULT.visibility_lag_ms;
+    // One slot, ticked by the nodes in `live` at its due time and after the
+    // backup grace; the indexes of the nodes that ran it.
+    let slot = |n: i64, live: &[&str]| -> Vec<usize> {
+        let at = PERIOD * n + lag;
+        let mut ran = Vec::new();
+        for when in [at, at + 20_000] {
+            for (i, node) in nodes.iter().enumerate() {
+                if live.contains(&names[i].as_str()) {
+                    let report = node.tick(when, live).expect("tick");
+                    if !report.ran.is_empty() {
+                        ran.push(i);
+                    }
+                }
+            }
+        }
+        ran
+    };
+    let first = slot(1, &all);
+    assert_eq!(first.len(), 1, "{first:?}");
+    // The node that ran it leaves: the others still run the next slot once.
+    let without: Vec<&str> = all
+        .iter()
+        .copied()
+        .filter(|n| *n != names[first[0]])
+        .collect();
+    let second = slot(2, &without);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_ne!(second[0], first[0]);
+    // It returns, and the slot after is run once again.
+    let third = slot(3, &all);
+    assert_eq!(third.len(), 1, "{third:?}");
+}

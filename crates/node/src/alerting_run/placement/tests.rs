@@ -93,3 +93,22 @@ fn a_node_that_knows_no_live_list_reads_every_shard_and_one_node_is_every_claime
         "at least one claimer"
     );
 }
+
+// A fixed expectation, so the namespace and the rendezvous rule are pinned
+// apart from the code that derives them.
+#[test]
+fn shard_placement_is_pinned_to_the_alerting_namespace() {
+    let nodes = ["a", "b", "c", "d", "e", "f"];
+    let placed: Vec<Vec<&str>> = (0..3)
+        .map(|s| crate::job_loop::shard_nodes("alerting", s, &nodes, 2))
+        .collect();
+    let p = super::Placement::new(Some(true), 2);
+    for (shard, expected) in placed.iter().enumerate() {
+        assert_eq!(&p.ranking("x", shard, &nodes), expected);
+    }
+    assert_ne!(
+        p.ranking("x", 0, &nodes),
+        crate::job_loop::shard_nodes("ism", 0, &nodes, 2),
+        "another namespace places the shard elsewhere"
+    );
+}

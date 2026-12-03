@@ -424,3 +424,31 @@ fn a_tenant_registered_without_a_bit_is_found_by_the_repair_scan() {
     }
     assert_eq!(found_at, Some(11), "the repair scan runs every 12th visit");
 }
+
+// docs/specs/job-framework slice 9
+#[test]
+fn the_repair_scan_reads_only_the_shards_a_node_keeps() {
+    let b = &all()[0];
+    let r = active_registry(b);
+    assert!(r.visit_shards().unwrap().is_empty());
+    registry(b).register("legacy").unwrap();
+    let shard = registry_shard_of("legacy");
+    let skip = |s: usize| s != shard;
+    let mut reads = 0;
+    for visit in 1..=12 {
+        let (found, sent) = counted(b.meter(), || r.visit_shards_in(&skip).unwrap());
+        assert!(!found.contains(&shard), "visit {visit}");
+        reads = reads.max(total(&sent));
+    }
+    // The repair visit scanned 255 shards and the bitmap, not all 256.
+    assert_eq!(reads, 1 + 255, "bitmap and the kept shards");
+    // A node that keeps the shard finds it at its next repair.
+    let mut at = None;
+    for visit in 1..=12 {
+        if r.visit_shards_in(&|_| true).unwrap().contains(&shard) {
+            at = Some(visit);
+            break;
+        }
+    }
+    assert!(at.is_some());
+}

@@ -725,3 +725,4 @@ src/ism_run/timed_tests.rs	new		the timed backend tests
 src/cat_segments.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestSegmentsAction.java@3.10.0	_cat/segments: a row a segment of each live shard's commit, from its commit manifest at a register GET a shard, capped at 100 shards; docs and version columns only when named
 src/alerting_run/placement.rs	new		which nodes try a monitor and read a registry shard, per monitor or per shard
 src/alerting_run/placement/tests.rs	new		the placement rules, checked against the rule they replace
+src/alerting_run/kinds.rs	new		reading a monitor's period or cron schedule string; no Java counterpart

@@ -24,7 +24,7 @@ pub const JOBS_CLAIMERS: IntSetting = IntSetting::new(
     1,
     4,
     Scope::Node,
-    "How many nodes list each registry shard when job placement is shard.",
+    "How many nodes try each monitor, or list each registry shard when job placement is shard.",
 );
 
 /// `serverless.tasks.wait.max` (`OSS_TASKS_WAIT_MAX_SECS`): the longest, in

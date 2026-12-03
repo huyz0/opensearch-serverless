@@ -21,6 +21,7 @@ use oss_format::MAX_MONITOR_BYTES;
 use oss_meta::{MetaError, Monitors, ScheduleRegistry};
 use serde_json::Value;
 
+use super::kinds::{cron_of, period_ms};
 use super::placement::Placement;
 use crate::ad_route::{Timing, latest_due};
 use crate::alerting_route::AlertingService;
@@ -144,28 +145,6 @@ impl crate::job_loop::JobKind for Scheduler {
     fn release(&self, item: &Candidate) {
         self.release(item);
     }
-}
-
-/// A period schedule's length in milliseconds; a cron schedule has none.
-fn period_ms(schedule: &str) -> Option<i64> {
-    let mut parts = schedule.split(':');
-    let (Some("period"), Some(interval), Some(unit)) = (parts.next(), parts.next(), parts.next())
-    else {
-        return None;
-    };
-    let unit = match unit {
-        "MINUTES" => 60_000_i64,
-        "HOURS" => 3_600_000,
-        "DAYS" => 86_400_000,
-        _ => return None,
-    };
-    interval.parse::<i64>().ok()?.checked_mul(unit)
-}
-
-/// A cron schedule's expression and zone; a period schedule has none.
-fn cron_of(schedule: &str) -> Option<(String, String)> {
-    let (zone, expression) = schedule.strip_prefix("cron:")?.split_once(':')?;
-    Some((expression.to_owned(), zone.to_owned()))
 }
 
 impl Scheduler {
@@ -353,6 +332,15 @@ impl Scheduler {
         let ready = now_ms.saturating_sub(self.timing.wait_ms());
         let hint = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            // A monitor this node no longer holds is not claimed: winning the
+            // slot would leave nobody to run it.
+            if !state
+                .owned
+                .iter()
+                .any(|m| m.tenant == c.tenant && m.id == c.id)
+            {
+                return Outcome::Gone;
+            }
             state.claims.get(&c.name).copied()
         };
         // A backup reads the claim first: a blind swap that loses is a billed write.
@@ -428,6 +416,7 @@ impl Scheduler {
         // ALLOC: one body buffer a refresh, MAX_MONITOR_BYTES.
         let mut buf = vec![0u8; MAX_MONITOR_BYTES];
         let mut owned = Vec::new();
+        let mut shard_rankings: HashMap<usize, Vec<&str>> = HashMap::new();
         for (tenant, changed, shard) in tenants {
             let monitors = Monitors::new(&self.store, &self.base, &tenant)?;
             let index = state.cache.index(&monitors, &tenant, changed)?;
@@ -439,10 +428,18 @@ impl Scheduler {
                 else {
                     continue;
                 };
-                let Some(backup) =
+                let ranking = if self.placement.per_shard() {
+                    // ALLOC: one ranking a shard that holds a monitor, at most 256.
+                    shard_rankings
+                        .entry(shard)
+                        .or_insert_with(|| self.placement.ranking("", shard, live))
+                        .clone()
+                } else {
+                    // ALLOC: at most `claimers` ids, once a monitor a refresh.
                     self.placement
-                        .role(&self.node, &format!("{tenant}/{id}"), shard, live)
-                else {
+                        .ranking(&format!("{tenant}/{id}"), shard, live)
+                };
+                let Some(backup) = Placement::role_in(&self.node, &ranking) else {
                     continue;
                 };
                 let kept = held

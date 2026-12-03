@@ -44,6 +44,8 @@ pub(crate) const ACTIVE_BYTES: usize = REGISTRY_SHARDS / 8;
 /// Every this many visits a reader scans all shards and adds any it finds
 /// that the bitmap lacks, so a tenant an older build registered without a bit
 /// is seen within this many refreshes.
+mod active;
+
 const REPAIR_EVERY: u32 = 12;
 
 /// Whether registries made from now on keep the active-shard bitmap: set once
@@ -150,6 +152,18 @@ impl ScheduleRegistry {
     ///
     /// [`MetaError::Format`]; [`MetaError::Blob`].
     pub fn visit_shards(&self) -> Result<Vec<usize>, MetaError> {
+        self.visit_shards_in(&|_| true)
+    }
+
+    /// [`ScheduleRegistry::visit_shards`] where the periodic repair scans only
+    /// the shards `keep` accepts, so a node that reads a fraction of the
+    /// shards also repairs only that fraction; every shard has a node that
+    /// does. Building an absent bitmap scans them all.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError::Format`]; [`MetaError::Blob`].
+    pub fn visit_shards_in(&self, keep: &dyn Fn(usize) -> bool) -> Result<Vec<usize>, MetaError> {
         let Some(active) = &self.active else {
             // ALLOC: at most REGISTRY_SHARDS ids, once a refresh.
             return Ok((0..REGISTRY_SHARDS).collect());
@@ -157,7 +171,9 @@ impl ScheduleRegistry {
         let visit = active.visits.fetch_add(1, Ordering::Relaxed);
         let bits = match self.read_active()? {
             None => self.seed()?,
-            Some((bits, _)) if visit % REPAIR_EVERY == REPAIR_EVERY - 1 => self.repair(bits)?,
+            Some((bits, _)) if visit % REPAIR_EVERY == REPAIR_EVERY - 1 => {
+                self.repair(bits, keep)?
+            }
             Some((bits, _)) => bits,
         };
         // ALLOC: at most REGISTRY_SHARDS ids, once a refresh.
@@ -171,71 +187,6 @@ impl ScheduleRegistry {
             .store
             .read_register(&key, &mut buf)?
             .map(|read| (buf, read.generation)))
-    }
-
-    /// The bitmap of shards that hold a tenant, by reading every shard.
-    fn scan(&self) -> Result<[u8; ACTIVE_BYTES], MetaError> {
-        let mut bits = [0u8; ACTIVE_BYTES];
-        for shard in 0..REGISTRY_SHARDS {
-            if !self.tenants(shard)?.is_empty() {
-                set_bit(&mut bits, shard);
-            }
-        }
-        Ok(bits)
-    }
-
-    /// Builds the bitmap from a scan and creates it; when another node
-    /// created it first, that one is merged with the scan.
-    fn seed(&self) -> Result<[u8; ACTIVE_BYTES], MetaError> {
-        let scanned = self.scan()?;
-        let key = registry_active_key_in(&self.base, &self.namespace)?;
-        if matches!(
-            self.store.create_register(&key, &scanned)?,
-            SwapOutcome::Applied(_)
-        ) {
-            return Ok(scanned);
-        }
-        self.merge(scanned)
-    }
-
-    /// Adds the bits of a full scan that the bitmap lacks.
-    fn repair(&self, current: [u8; ACTIVE_BYTES]) -> Result<[u8; ACTIVE_BYTES], MetaError> {
-        let scanned = self.scan()?;
-        if scanned.iter().zip(current.iter()).all(|(s, c)| s & !c == 0) {
-            return Ok(current);
-        }
-        self.merge(scanned)
-    }
-
-    /// Ors `add` into the stored bitmap by compare-and-swap; the result.
-    fn merge(&self, add: [u8; ACTIVE_BYTES]) -> Result<[u8; ACTIVE_BYTES], MetaError> {
-        let key = registry_active_key_in(&self.base, &self.namespace)?;
-        for _ in 0..ATTEMPTS {
-            let Some((mut bits, generation)) = self.read_active()? else {
-                if matches!(
-                    self.store.create_register(&key, &add)?,
-                    SwapOutcome::Applied(_)
-                ) {
-                    return Ok(add);
-                }
-                continue;
-            };
-            let mut changed = false;
-            for (b, a) in bits.iter_mut().zip(add.iter()) {
-                changed |= *a & !*b != 0;
-                *b |= *a;
-            }
-            if !changed {
-                return Ok(bits);
-            }
-            if matches!(
-                self.store.swap_register(&key, generation, &bits)?,
-                SwapOutcome::Applied(_)
-            ) {
-                return Ok(bits);
-            }
-        }
-        Err(MetaError::Contended)
     }
 
     /// Sets the bit of the tenant's shard before the tenant is named in it,
@@ -252,7 +203,7 @@ impl ScheduleRegistry {
         set_bit(&mut add, shard);
         let bits = match self.read_active()? {
             None => {
-                let mut seeded = self.scan()?;
+                let mut seeded = self.scan(&|_| true)?;
                 set_bit(&mut seeded, shard);
                 self.merge(seeded)?
             }

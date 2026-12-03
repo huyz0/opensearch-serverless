@@ -49,15 +49,33 @@ impl Placement {
             || shard_nodes(NAMESPACE, shard, live, self.claimers).contains(&node)
     }
 
-    /// Whether `node` is the first (`Some(false)`) or a later (`Some(true)`)
-    /// claimer of monitor `name`, held by registry shard `shard`, or neither.
-    pub(super) fn role(&self, node: &str, name: &str, shard: usize, live: &[&str]) -> Option<bool> {
-        let ranked: Vec<&str> = if self.by_shard {
+    /// The nodes that try monitor `name`, held by registry shard `shard`,
+    /// best first: the shard's claimers in `shard` placement (the same for
+    /// every monitor of the shard), the monitor's own otherwise.
+    pub(super) fn ranking<'a>(&self, name: &str, shard: usize, live: &[&'a str]) -> Vec<&'a str> {
+        if self.by_shard {
             shard_nodes(NAMESPACE, shard, live, self.claimers)
         } else {
             ranked(ShardKey::new(name, 0), live, self.claimers)
-        };
-        ranked.iter().position(|n| *n == node).map(|at| at > 0)
+        }
+    }
+
+    /// Whether the ranking is the same for every monitor of a shard, so a
+    /// refresh can compute it once a shard.
+    pub(super) fn per_shard(&self) -> bool {
+        self.by_shard
+    }
+
+    /// Whether `node` is the first (`Some(false)`) or a later (`Some(true)`)
+    /// of `ranking`, or not in it.
+    pub(super) fn role_in(node: &str, ranking: &[&str]) -> Option<bool> {
+        ranking.iter().position(|n| *n == node).map(|at| at > 0)
+    }
+
+    /// [`Placement::role_in`] over the ranking of monitor `name` in `shard`.
+    #[cfg(test)]
+    pub(super) fn role(&self, node: &str, name: &str, shard: usize, live: &[&str]) -> Option<bool> {
+        Self::role_in(node, &self.ranking(name, shard, live))
     }
 }
 
