@@ -6,6 +6,7 @@ use crate::aggs::bucket::running;
 use crate::aggs::bucket::sub_values::reduce_fixed;
 use crate::aggs::partial::{Format, Value};
 use crate::date_pattern::DatePattern;
+use crate::date_zone::TimeZone;
 
 /// One range asked for: `from <= value < to`, an unbounded end an infinity
 /// (`RangeAggregator.Range`).
@@ -40,8 +41,10 @@ impl RangeSpec {
         }
         // ARITH: none; a date's milliseconds are far below 2^53.
         #[allow(clippy::cast_precision_loss)]
+        let spec = zoned(self.zone);
         let at = |text: &str, unread: f64| {
-            crate::date_math::parse_at(text, false, Some(now)).map_or(unread, |m| m as f64)
+            crate::date_math::parse_at_with(text, false, Some(now), spec)
+                .map_or(unread, |m| m as f64)
         };
         for range in &mut self.ranges {
             if let Some(math) = range.math.take() {
@@ -56,6 +59,25 @@ impl RangeSpec {
         }
         sort_ranges(&mut self.ranges);
     }
+}
+
+/// The date spec that reads a bound in `zone`: the default format, in UTC
+/// when there is none.
+pub(crate) fn zoned(zone: Option<TimeZone>) -> crate::date::DateSpec {
+    zone.map_or_else(crate::date::DateSpec::default, |z| crate::date::DateSpec {
+        zone: z.fixed,
+        region: z.region,
+        named: true,
+        ..crate::date::DateSpec::default()
+    })
+}
+
+/// The offset in milliseconds `zone` has at the instant `at`.
+pub(crate) fn offset_ms(zone: Option<TimeZone>, at: i64) -> i64 {
+    zone.map_or(0, |z| {
+        z.region
+            .map_or(z.fixed.saturating_mul(1000), |r| r.offset_ms(at))
+    })
 }
 
 /// `AbstractRangeBuilder.sortRanges`: a stable sort by `from`, then `to`, as
@@ -75,6 +97,9 @@ pub struct RangeSpec {
     pub keyed: bool,
     /// A `date_range`'s `format`, which prints its bounds and keys.
     pub format: Option<DatePattern>,
+    /// A `date_range`'s `time_zone`: its text bounds are read, and its bounds
+    /// and keys printed, in it; `None` for UTC.
+    pub zone: Option<TimeZone>,
     /// The ranges, sorted by `from` and then `to` as
     /// `AbstractRangeBuilder.sortRanges` sorts them, equal ones in request
     /// order.
@@ -103,6 +128,8 @@ pub struct RangeResult {
     pub keyed: bool,
     /// The `format` that prints a date bound; `None` for the default.
     pub format: Option<DatePattern>,
+    /// The `time_zone` a date bound is printed in; `None` for UTC.
+    pub zone: Option<TimeZone>,
     /// One bucket a range of the request, in the sorted order.
     pub buckets: Vec<RangeBucket>,
     /// The name and format of each sub-aggregation, in request order.

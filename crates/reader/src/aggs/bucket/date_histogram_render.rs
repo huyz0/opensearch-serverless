@@ -27,6 +27,12 @@ pub(super) fn write_zoned(
     if let Some(pattern) = format {
         return pattern.write(out, key, zone_ms);
     }
+    write_at_offset(out, key, zone_ms)
+}
+
+/// The instant `key` in the default date format at the offset `zone_ms`:
+/// the local time, then `Z` for a zero offset or `+hh:mm`.
+pub(crate) fn write_at_offset(out: &mut dyn Write, key: i64, zone_ms: i64) -> io::Result<()> {
     if zone_ms == 0 {
         return write_date(out, key);
     }

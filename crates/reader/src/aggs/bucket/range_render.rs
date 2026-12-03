@@ -5,37 +5,46 @@ use std::io::{self, Write};
 
 use oss_rest::write_json_str;
 
+use crate::aggs::bucket::range::offset_ms;
 use crate::aggs::bucket::range::{RangeBucket, RangeResult};
 use crate::aggs::bucket::sub_values::write_subs;
 use crate::aggs::metric::date_text::write_date_of_double;
 use crate::aggs::metric::double::write_java_double;
 use crate::aggs::partial::Format;
 use crate::date_pattern::DatePattern;
+use crate::date_zone::TimeZone;
 
 /// `format.format(value)`: a date field's bound as text, any other as the
 /// double.
 fn write_bound(
     out: &mut dyn Write,
     format: Format,
-    pattern: Option<&DatePattern>,
+    (pattern, zone): Printer<'_>,
     value: f64,
 ) -> io::Result<()> {
-    match (format, pattern) {
-        (Format::Raw | Format::Double, _) => write_java_double(out, value),
-        // ARITH: none; a double is cast to a long first, as `format(double)` does.
-        #[allow(clippy::cast_possible_truncation)]
-        (Format::Date, Some(p)) => p.write(out, value as i64, 0),
-        (Format::Date, None) => write_date_of_double(out, value),
+    // ARITH: none; a double is cast to a long first, as `format(double)` does.
+    #[allow(clippy::cast_possible_truncation)]
+    let millis = value as i64;
+    match (format, pattern, zone) {
+        (Format::Raw | Format::Double, _, _) => write_java_double(out, value),
+        (Format::Date, Some(p), _) => p.write(out, millis, offset_ms(zone, millis)),
+        (Format::Date, None, None) => write_date_of_double(out, value),
+        (Format::Date, None, Some(_)) => {
+            crate::aggs::bucket::date_histogram_render::write_at_offset(
+                out,
+                millis,
+                offset_ms(zone, millis),
+            )
+        }
     }
 }
 
+/// What prints a date bound: the `format`, and the `time_zone`.
+pub type Printer<'a> = (Option<&'a DatePattern>, Option<TimeZone>);
+
 /// The key of `bucket`: the one asked for, else `from-to` with `*` for an
 /// unbounded end (`InternalRange.Bucket.generateKey`).
-pub fn key_of(
-    format: Format,
-    pattern: Option<&DatePattern>,
-    bucket: &RangeBucket,
-) -> io::Result<Vec<u8>> {
+pub fn key_of(format: Format, pattern: Printer<'_>, bucket: &RangeBucket) -> io::Result<Vec<u8>> {
     // ALLOC: one key a bucket, bounded by the request's ranges.
     let mut key = Vec::new();
     if let Some(asked) = &bucket.key {
@@ -70,7 +79,7 @@ fn write_end(
     out: &mut dyn Write,
     first: &mut bool,
     format: Format,
-    pattern: Option<&DatePattern>,
+    pattern: Printer<'_>,
     name: &str,
     value: f64,
 ) -> io::Result<()> {
@@ -100,8 +109,12 @@ pub fn write_range(out: &mut dyn Write, format: Format, result: &RangeResult) ->
         if i > 0 {
             out.write_all(b",")?;
         }
-        let key =
-            String::from_utf8_lossy(&key_of(format, result.format.as_ref(), bucket)?).into_owned();
+        let key = String::from_utf8_lossy(&key_of(
+            format,
+            (result.format.as_ref(), result.zone),
+            bucket,
+        )?)
+        .into_owned();
         let mut first = true;
         // The keyed form names the object by the key; the other writes it.
         if result.keyed {
@@ -114,13 +127,13 @@ pub fn write_range(out: &mut dyn Write, format: Format, result: &RangeResult) ->
         }
         if result.geo && bucket.from == f64::NEG_INFINITY {
             // A `geo_distance` writes its open lower end as the shortest distance.
-            write_end(out, &mut first, format, None, "from", 0.0)?;
+            write_end(out, &mut first, format, (None, None), "from", 0.0)?;
         } else if !bucket.from.is_infinite() {
             write_end(
                 out,
                 &mut first,
                 format,
-                result.format.as_ref(),
+                (result.format.as_ref(), result.zone),
                 "from",
                 bucket.from,
             )?;
@@ -130,7 +143,7 @@ pub fn write_range(out: &mut dyn Write, format: Format, result: &RangeResult) ->
                 out,
                 &mut first,
                 format,
-                result.format.as_ref(),
+                (result.format.as_ref(), result.zone),
                 "to",
                 bucket.to,
             )?;

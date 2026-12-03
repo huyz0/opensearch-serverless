@@ -82,6 +82,7 @@ pub fn from_counts(spec: &RangeSpec, docs: &[u64]) -> RangeResult {
     RangeResult {
         keyed: spec.keyed,
         format: spec.format.clone(),
+        zone: spec.zone,
         geo: spec.geo.is_some(),
         // ALLOC: one bucket a range, which the shard bounds before it runs.
         buckets: spec

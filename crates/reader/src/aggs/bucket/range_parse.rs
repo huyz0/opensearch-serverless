@@ -33,6 +33,38 @@ const DATE_KEYS: &[&str] = &[
     "ranges",
 ];
 
+/// A bound given as text: the milliseconds it parsed to, the text, and the
+/// range and end it bounds.
+struct TextBound {
+    millis: f64,
+    text: String,
+    range: usize,
+    from: bool,
+}
+
+/// A `time_zone`, the parser on it: a zone id, or hours east of UTC as a
+/// number (`ZoneOffset.ofHours`).
+fn time_zone(p: &Parser<'_>, kind: Kind) -> Result<crate::date_zone::TimeZone, DslError> {
+    let text = p.text();
+    let zone = if kind == Kind::Number {
+        text.parse::<i64>()
+            .ok()
+            .filter(|h| h.abs() <= 18)
+            .map(|h| crate::date_zone::TimeZone {
+                fixed: h.saturating_mul(3600),
+                region: None,
+            })
+    } else {
+        crate::date_zone::parse_time_zone(text)
+    };
+    zone.ok_or_else(|| {
+        // ALLOC: error path; one message.
+        DslError::unsupported(&format!(
+            "the [date_range] aggregation's time zone [{text}]"
+        ))
+    })
+}
+
 /// Every key a range declares.
 const RANGE_KEYS: &[&str] = &["key", "from", "to"];
 
@@ -56,7 +88,7 @@ fn parse_body(p: &mut Parser<'_>, name: &str, agg: &str) -> Result<(String, Rang
     let mut spec = RangeSpec::default();
     // The bounds given as text, each with the milliseconds it parsed to.
     // ALLOC: one entry a text bound, bounded by the body's recording.
-    let mut texts: Vec<(f64, String)> = Vec::new();
+    let mut texts: Vec<TextBound> = Vec::new();
     let mut key = "";
     let mut key_at = p.location();
     loop {
@@ -77,7 +109,8 @@ fn parse_body(p: &mut Parser<'_>, name: &str, agg: &str) -> Result<(String, Rang
                 None,
             ));
         }
-        if !(matches!(key, "field" | "keyed" | "ranges") || key == "format" && agg == "date_range")
+        if !(matches!(key, "field" | "keyed" | "ranges")
+            || matches!(key, "format" | "time_zone") && agg == "date_range")
         {
             // ALLOC: error path; one message.
             return Err(DslError::unsupported(&format!(
@@ -87,6 +120,8 @@ fn parse_body(p: &mut Parser<'_>, name: &str, agg: &str) -> Result<(String, Rang
         let accepted = match key {
             "field" | "format" => kind == Kind::String,
             "keyed" => matches!(kind, Kind::Bool | Kind::String),
+            // `ObjectParser.ValueType.LONG`: a zone id, or hours as a number.
+            "time_zone" => matches!(kind, Kind::String | Kind::Number),
             _ => matches!(kind, Kind::StartArray | Kind::StartObject),
         };
         if !accepted {
@@ -122,10 +157,33 @@ fn parse_body(p: &mut Parser<'_>, name: &str, agg: &str) -> Result<(String, Rang
                     ))
                 })?);
             }
+            "time_zone" => spec.zone = Some(time_zone(p, kind)?),
             _ => parse_ranges(p, kind, &mut spec.ranges, &mut texts, agg)?,
         }
     }
-    check_texts(spec.format.as_ref(), &texts)?;
+    // A text bound is read in the zone, which may follow the ranges.
+    if spec.zone.is_some() {
+        for bound in &mut texts {
+            let millis = crate::date::parse_to_millis_with(
+                &bound.text,
+                false,
+                crate::aggs::bucket::range::zoned(spec.zone),
+            )
+            .map_err(|e| DslError::Failure(e.into_failure(&bound.text)))?;
+            // ARITH: none; a date's milliseconds are far below 2^53.
+            #[allow(clippy::cast_precision_loss)]
+            let millis = millis as f64;
+            bound.millis = millis;
+            if let Some(range) = spec.ranges.get_mut(bound.range) {
+                if bound.from {
+                    range.from = millis;
+                } else {
+                    range.to = millis;
+                }
+            }
+        }
+    }
+    check_texts(spec.format.as_ref(), spec.zone, &texts)?;
     let field = field.ok_or_else(|| {
         DslError::illegal("Required one of fields [field, script], but none were specified. ")
     })?;
@@ -159,7 +217,7 @@ fn parse_ranges(
     p: &mut Parser<'_>,
     kind: Kind,
     out: &mut Vec<RangeDef>,
-    texts: &mut Vec<(f64, String)>,
+    texts: &mut Vec<TextBound>,
     agg: &str,
 ) -> Result<(), DslError> {
     let failed = |p: &Parser<'_>, cause: DslError| {
@@ -171,7 +229,7 @@ fn parse_ranges(
         )
     };
     if kind == Kind::StartObject {
-        let def = parse_range(p, texts, agg).map_err(|e| failed(p, e))?;
+        let def = parse_range(p, texts, out.len(), agg).map_err(|e| failed(p, e))?;
         out.push(def);
         return Ok(());
     }
@@ -179,7 +237,7 @@ fn parse_ranges(
         match p.next_token() {
             Some(Kind::EndArray) | None => return Ok(()),
             Some(Kind::StartObject) => {
-                let def = parse_range(p, texts, agg).map_err(|e| failed(p, e))?;
+                let def = parse_range(p, texts, out.len(), agg).map_err(|e| failed(p, e))?;
                 // ALLOC: one range, bounded by the body's recording.
                 out.push(def);
             }
@@ -206,7 +264,8 @@ fn parse_ranges(
 /// parsed by the field's format, which is not served yet.
 fn parse_range(
     p: &mut Parser<'_>,
-    texts: &mut Vec<(f64, String)>,
+    texts: &mut Vec<TextBound>,
+    range: usize,
     agg: &str,
 ) -> Result<RangeDef, DslError> {
     let mut def = RangeDef {
@@ -259,7 +318,12 @@ fn parse_range(
                 match date_bound(p, key, agg)? {
                     Some(value) => {
                         // ALLOC: one text a text bound, bounded by the body's recording.
-                        texts.push((value, p.text().to_owned()));
+                        texts.push(TextBound {
+                            millis: value,
+                            text: p.text().to_owned(),
+                            range,
+                            from: key == "from",
+                        });
                         if key == "from" {
                             def.from = value;
                         } else {
@@ -327,16 +391,25 @@ fn date_bound(p: &Parser<'_>, key: &str, agg: &str) -> Result<Option<f64>, DslEr
 /// node only prints: it is served when the format prints the parsed instant
 /// as the very text given (the default parser then reads what the format
 /// would), and refused otherwise.
-fn check_texts(format: Option<&DatePattern>, texts: &[(f64, String)]) -> Result<(), DslError> {
+fn check_texts(
+    format: Option<&DatePattern>,
+    zone: Option<crate::date_zone::TimeZone>,
+    texts: &[TextBound],
+) -> Result<(), DslError> {
     let Some(pattern) = format else {
         return Ok(());
     };
-    for (millis, text) in texts {
+    for TextBound { millis, text, .. } in texts {
         // ALLOC: one date text, bounded by the format.
         let mut printed = Vec::new();
         // ARITH: none; a parsed date's milliseconds are far below 2^63.
         #[allow(clippy::cast_possible_truncation)]
-        let wrote = pattern.write(&mut printed, *millis as i64, 0);
+        let millis = *millis as i64;
+        let wrote = pattern.write(
+            &mut printed,
+            millis,
+            crate::aggs::bucket::range::offset_ms(zone, millis),
+        );
         if wrote.is_err() || printed != text.as_bytes() {
             return Err(DslError::unsupported(
                 // ALLOC: error path; one message.

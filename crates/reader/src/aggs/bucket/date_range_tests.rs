@@ -77,7 +77,7 @@ fn bad_bodies_and_unserved_options_fail_by_name() {
         r#"{"field":"n","format":"yyyy","ranges":[{"to":"2002-01-01"}]}"#,
         r#"{"field":"n","format":"dd/MM/yyyy","ranges":[{"to":"2002-01-01"}]}"#,
         r#"{"field":"n","format":"nope","ranges":[{"to":1}]}"#,
-        r#"{"field":"n","time_zone":"+01:00","ranges":[{"to":1}]}"#,
+        r#"{"field":"n","time_zone":"Mars/Olympus","ranges":[{"to":1}]}"#,
     ] {
         let got = parsed(body).expect_err("refused");
         assert!(

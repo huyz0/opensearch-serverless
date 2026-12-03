@@ -29,4 +29,4 @@ None: the bounds are read in memory before the shards are asked.
 
 ## Risks
 
-A `time_zone` on `date_range` is still refused, so `now/d` rounds on UTC days. A bound with date math under a `format` is not checked against the format (the format only prints here).
+A `time_zone` on `date_range` rounds `now/d` on the zone's days ([date-range-time-zone](../date-range-time-zone/SPEC.md)). A bound with date math under a `format` is not checked against the format (the format only prints here).
