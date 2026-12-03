@@ -28,7 +28,7 @@ use std::sync::atomic::AtomicU64;
 
 use lucene_analysis::Analyzer;
 use lucene_codecs::field_infos::FieldInfo;
-use lucene_codecs::stored_fields::{FieldValue as Stored, StoredField};
+use lucene_codecs::stored_fields::FieldValue as Stored;
 use lucene_index::index_writer::{DocumentVector, ExplicitDocument};
 use lucene_ivf::SharedModel;
 use oss_ext::analyzer::Analyze;
@@ -439,39 +439,8 @@ impl Indexer {
                     out.stored(number, Stored::String(text.clone()));
                 }
             }
-            (Shape::Keyword, FieldValue::Keyword(term)) => {
-                if spec.inverted() {
-                    out.inverted(number, spec).keyword(term.as_bytes());
-                }
-                if spec.store {
-                    // ALLOC: one stored value, bounded by the document's bytes.
-                    out.stored(number, Stored::Binary(term.as_bytes().to_vec()));
-                }
-                if spec.doc_values {
-                    // ALLOC: one doc value, bounded by the document's bytes.
-                    out.doc_values.push(StoredField {
-                        field_number: number,
-                        value: Stored::Binary(term.as_bytes().to_vec()),
-                    });
-                }
-            }
-            // `IpFieldMapper.parseCreateField`: the point and the doc value
-            // (one `InetAddressField` when both), and the stored bytes.
-            (Shape::Ip, FieldValue::Ip(bytes)) => {
-                if spec.points {
-                    out.point(number, bytes.to_vec());
-                }
-                if spec.doc_values {
-                    // ALLOC: one doc value, 16 bytes.
-                    out.doc_values.push(StoredField {
-                        field_number: number,
-                        value: Stored::Binary(bytes.to_vec()),
-                    });
-                }
-                if spec.store {
-                    out.stored(number, Stored::Binary(bytes.to_vec()));
-                }
-            }
+            (Shape::Keyword, FieldValue::Keyword(term)) => out.keyword(number, spec, term),
+            (Shape::Ip, FieldValue::Ip(bytes)) => out.ip(number, spec, bytes),
             (Shape::Bool, FieldValue::Bool(b)) => {
                 let text = if *b { "T" } else { "F" };
                 if spec.inverted() {

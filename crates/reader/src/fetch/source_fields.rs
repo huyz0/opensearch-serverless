@@ -50,6 +50,8 @@ pub enum SourceType {
     Date,
     /// `geo_point`: WKT when set, else GeoJSON.
     GeoPoint(GeoRead),
+    /// `ip`: the address as `InetAddresses.toAddrString` writes it.
+    Ip,
 }
 
 /// Where a `fields` entry's values sit and how they read.
@@ -195,6 +197,8 @@ fn source_type(
         FieldType::HalfFloat if format.is_some() => return Err(no_format("half_float")),
         FieldType::Scaled(_) if format.is_some() => return Err(no_format("scaled_float")),
         FieldType::Date if format.is_some() => return Err(unsupported("a [fields] format")),
+        FieldType::Ip if format.is_some() => return Err(no_format("ip")),
+        FieldType::Ip => SourceType::Ip,
         FieldType::Text => SourceType::Text,
         FieldType::Keyword => SourceType::Keyword(field.fetch.ignore_above),
         FieldType::Int { min, max, .. } => SourceType::Int(*min, *max),
@@ -311,6 +315,12 @@ fn parse(ty: &SourceType, v: &Value<'_>) -> io::Result<Option<Out>> {
             Some(Out::Double((d * factor + 0.5).floor() / factor))
         }
         SourceType::GeoPoint(_) => None,
+        SourceType::Ip => {
+            let text = to_text(v)?;
+            let bytes = oss_doc::ip::parse(&text)
+                .ok_or_else(|| io::Error::other("a [fields] value that is not an ip"))?;
+            Some(Out::Text(oss_doc::ip::format(&bytes)))
+        }
         SourceType::Date => {
             let millis = parse_to_millis(&to_text(v)?, false)
                 .map_err(|_| io::Error::other("a [fields] value that is not a date"))?;

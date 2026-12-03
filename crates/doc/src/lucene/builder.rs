@@ -173,6 +173,43 @@ impl Builder {
     }
 
     /// A `half_float`: its sortable short in a 2-byte point and as the doc value.
+    /// `KeywordFieldMapper.parseCreateField`: the term inverted, stored and
+    /// as a sorted-set doc value, as the field asks.
+    pub(super) fn keyword(&mut self, number: i32, spec: &Spec, term: &str) {
+        if spec.inverted() {
+            self.inverted(number, spec).keyword(term.as_bytes());
+        }
+        if spec.store {
+            // ALLOC: one stored value, bounded by the document's bytes.
+            self.stored(number, Stored::Binary(term.as_bytes().to_vec()));
+        }
+        if spec.doc_values {
+            // ALLOC: one doc value, bounded by the document's bytes.
+            self.doc_values.push(StoredField {
+                field_number: number,
+                value: Stored::Binary(term.as_bytes().to_vec()),
+            });
+        }
+    }
+
+    /// `IpFieldMapper.parseCreateField`: the point and the doc value (one
+    /// `InetAddressField` when both), and the stored bytes.
+    pub(super) fn ip(&mut self, number: i32, spec: &Spec, bytes: &crate::ip::Encoded) {
+        if spec.points {
+            self.point(number, bytes.to_vec());
+        }
+        if spec.doc_values {
+            // ALLOC: one doc value, 16 bytes.
+            self.doc_values.push(StoredField {
+                field_number: number,
+                value: Stored::Binary(bytes.to_vec()),
+            });
+        }
+        if spec.store {
+            self.stored(number, Stored::Binary(bytes.to_vec()));
+        }
+    }
+
     pub(super) fn half_float(&mut self, number: i32, spec: &Spec, f: f32) {
         let s = half_float_to_sortable_short(f);
         self.number(number, spec, short_point(s), i64::from(s), Stored::Float(f));

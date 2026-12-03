@@ -9,6 +9,7 @@
 mod copy;
 mod dynamic;
 mod feature;
+mod field_value;
 pub mod geo;
 mod join;
 mod lookup;

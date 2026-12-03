@@ -146,6 +146,8 @@ pub enum ValueKind {
     GeoPoint,
     /// Sorted set terms, written as strings.
     Term,
+    /// Sorted set 16-byte addresses, written as `InetAddresses.toAddrString` text.
+    Ip,
     /// A script's number, written as a Java double.
     Script,
     /// Values read from the hit's `_source` (the `fields` API).
@@ -300,6 +302,7 @@ fn kind_of(name: &str, mapping: &Mapping) -> Result<ValueKind, ShardError> {
             )));
         }
         FieldType::Keyword => (ValueKind::Term, "keyword"),
+        FieldType::Ip => (ValueKind::Ip, "ip"),
         FieldType::Int { name: ty, .. } => (ValueKind::Long, *ty),
         FieldType::Long => (ValueKind::Long, "long"),
         FieldType::Double => (ValueKind::Double, "double"),
@@ -348,7 +351,7 @@ pub fn write_fields(
             ValueKind::Double | ValueKind::Float | ValueKind::HalfFloat | ValueKind::Scaled(_) => {
                 decimals(segment, &field.name, doc, field.kind)?
             }
-            ValueKind::Term => terms(segment, &field.name, doc)?,
+            ValueKind::Term | ValueKind::Ip => terms(segment, &field.name, doc)?,
             ValueKind::Script => crate::fetch::script_fields::values(field, segment, doc)?,
         };
         if values.is_empty() {
@@ -374,6 +377,7 @@ pub fn write_fields(
                     write_date(out, *n)?;
                     out.write_all(b"\"")?;
                 }
+                (ValueKind::Ip, Value::Term(t)) => write_ip(out, t)?,
                 (_, Value::Term(t)) => write_json_str(out, &String::from_utf8_lossy(t))?,
             }
         }
@@ -383,6 +387,14 @@ pub fn write_fields(
         out.write_all(b"}")?;
     }
     Ok(())
+}
+
+/// `DocValueFormat.IP.format`: a 16-byte address as its text.
+fn write_ip(out: &mut dyn Write, bytes: &[u8]) -> io::Result<()> {
+    let bytes: oss_doc::ip::Encoded = bytes
+        .try_into()
+        .map_err(|_| io::Error::other("an ip doc value that is not 16 bytes"))?;
+    write_json_str(out, &oss_doc::ip::format(&bytes))
 }
 
 /// A packed point as `SortedNumericDocValues` of a `geo_point` holds it

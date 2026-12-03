@@ -111,6 +111,7 @@ pub(crate) fn range_in(
                 None => Ok(match_none()),
             }
         }
+        FieldType::Ip => crate::ip_query::range(field, from, to, include_lower, include_upper),
         FieldType::Text | FieldType::Keyword | FieldType::GeoPoint | FieldType::Unsupported(_) => {
             // ALLOC: error path; one message.
             Err(unsupported(&format!(
