@@ -211,9 +211,15 @@ pub(crate) fn index_documents(
 /// The bytes a search's percolate queries hold on a shard of `docs`
 /// documents for a result window of `window` hits: for each, the in-memory
 /// segment of its documents, a batch of its terms, a count, a candidate and
-/// a match a stored query, and the slots of each hit it can match. What the
-/// caller reserves before searching.
-pub(crate) fn reserved(query: Option<&Query>, docs: usize, window: usize) -> usize {
+/// a match a stored query, the slots of each hit it can match, and with
+/// `highlighted` the highlight plan's copy of its documents. What the caller
+/// reserves before searching.
+pub(crate) fn reserved(
+    query: Option<&Query>,
+    docs: usize,
+    window: usize,
+    highlighted: bool,
+) -> usize {
     let Some(query) = query else {
         return 0;
     };
@@ -229,6 +235,19 @@ pub(crate) fn reserved(query: Option<&Query>, docs: usize, window: usize) -> usi
             .saturating_add(docs.saturating_mul(BYTES_A_STORED_QUERY))
             .saturating_add(crate::percolate_candidates::BATCH_RESERVED)
             .saturating_add(window.min(docs).saturating_mul(a_hit))
+            .saturating_add(if highlighted {
+                copied(&node.documents)
+            } else {
+                0
+            })
+    })
+}
+
+/// The highlight plan's copy of `documents`, held for the response.
+fn copied(documents: &[String]) -> usize {
+    documents.iter().fold(0usize, |n, d| {
+        n.saturating_add(d.len())
+            .saturating_add(std::mem::size_of::<String>())
     })
 }
 
@@ -236,15 +255,17 @@ pub(crate) fn reserved(query: Option<&Query>, docs: usize, window: usize) -> usi
 /// terms (4 bytes), its number among the segment's candidates (4 bytes, 8
 /// once the list doubles), the stored-field
 /// prefetch's chunk range and slice for it (16 each), its match's document
-/// and score (8, 16 once doubled), `DocAndScoreQuery`'s split copy of those
+/// and score (8, 16 once doubled), its place among the matches the
+/// highlighter cannot read (4, 8 once doubled), `DocAndScoreQuery`'s split copy of those
 /// (8) and the segment's local numbers taken from it (4).
-const BYTES_A_STORED_QUERY: usize = 76;
+const BYTES_A_STORED_QUERY: usize = 84;
 
 // The count of matched terms, candidates doubled, the prefetch's range and
-// slice, matches doubled, their split copy and a segment's local numbers.
+// slice, matches doubled, unreadable matches doubled, their split copy and
+// a segment's local numbers.
 const _: () = assert!(
     BYTES_A_STORED_QUERY
-        >= crate::percolate_candidates::BYTES_A_COUNT + 2 * 4 + 16 + 16 + 2 * 8 + 8 + 4
+        >= crate::percolate_candidates::BYTES_A_COUNT + 2 * 4 + 16 + 16 + 2 * 8 + 2 * 4 + 8 + 4
 );
 
 /// The best score of `query` over the given documents' roots, if it
@@ -282,13 +303,36 @@ pub(crate) fn stored_query<S: BlobStore + 'static>(
     let Some(source) = crate::response::stored_source(shard, doc).map_err(engine)? else {
         return Ok(None);
     };
+    built_from(&source, &node.field, stored_cx)
+}
+
+/// The query in `field` of stored source `source`, built against
+/// `stored_cx`; `None` when the source holds none.
+pub(crate) fn built_from(
+    source: &[u8],
+    field: &str,
+    stored_cx: &QueryContext<'_>,
+) -> Result<Option<BooleanQuery>, Failure> {
     // ALLOC: one stored document's tree at a time, bounded by its source.
-    let source = json::parse(&source).map_err(|e| engine(format!("{e:?}")))?;
-    let Some(stored) = at_path(&source, &node.field) else {
+    let source = json::parse(source).map_err(|e| engine(format!("{e:?}")))?;
+    let Some(stored) = at_path(&source, field) else {
         return Ok(None);
     };
     let query = parse_stored(&stored.to_json())?;
     to_lucene(&query, stored_cx).map(Some)
+}
+
+/// How a stored query of `shard` reads a field its mapping lacks: as text
+/// under `index.percolator.map_unmapped_fields_as_text`, else leniently, so
+/// one an earlier version accepted still runs.
+pub(crate) fn unmapped_rule<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+) -> crate::unmapped::Unmapped {
+    if crate::unmapped::maps_unmapped_as_text(&shard.meta.settings) {
+        crate::unmapped::Unmapped::AsText
+    } else {
+        crate::unmapped::Unmapped::Lenient
+    }
 }
 
 /// The score of the stored query of shard document `doc` over the given
@@ -297,15 +341,27 @@ fn verify<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     doc: i32,
     node: &Percolate,
-    overlay: &Overlay,
-    stored_cx: &QueryContext<'_>,
+    (overlay, stored_cx): (&Overlay, &QueryContext<'_>),
     cx: &QueryContext<'_>,
+    unreadable: &mut Unreadable,
 ) -> Result<Option<f32>, Failure> {
-    match stored_query(shard, doc, node, stored_cx)? {
-        Some(built) => best_score(overlay, built, cx.mapping),
-        None => Ok(None),
+    let Some(built) = stored_query(shard, doc, node, stored_cx)? else {
+        return Ok(None);
+    };
+    let what = crate::search_query_fields::unhighlightable(&built);
+    let score = best_score(overlay, built, cx.mapping)?;
+    if let (Some(what), Some(_)) = (what, score) {
+        unreadable.1.get_or_insert(what);
+        // ALLOC: one entry a match the highlighter cannot read, within the
+        // matches' reservation.
+        unreadable.0.push(doc);
     }
+    Ok(score)
 }
+
+/// The matches whose stored query the highlighter cannot read, and what the
+/// first is.
+type Unreadable = (Vec<i32>, Option<&'static str>);
 
 /// What a stored query is built against over `overlay`: the search's
 /// mapping and analysers, with the shard's unmapped-field rule.
@@ -314,13 +370,7 @@ pub(crate) fn stored_context<'a, S: BlobStore + 'static>(
     overlay: &Overlay,
     cx: &QueryContext<'a>,
 ) -> QueryContext<'a> {
-    // With the setting off a stored query verifies leniently, so one an
-    // earlier version accepted over a missing field still runs.
-    let unmapped = if crate::unmapped::maps_unmapped_as_text(&shard.meta.settings) {
-        crate::unmapped::Unmapped::AsText
-    } else {
-        crate::unmapped::Unmapped::Lenient
-    };
+    let unmapped = unmapped_rule(shard);
     QueryContext {
         mapping: cx.mapping,
         analyzer: cx.analyzer,
@@ -379,6 +429,8 @@ pub(crate) fn run<S: BlobStore + 'static>(
         let found = candidates(segments, readers, &node.field, terms, shortcut)?;
         // ALLOC: one entry a match, at most the candidates.
         let mut pairs = Vec::new();
+        // ALLOC: none until a match the highlighter cannot read.
+        let mut unreadable: Unreadable = (Vec::new(), None);
         for (segment, found) in segments.iter().zip(found) {
             pairs.extend(
                 found
@@ -400,7 +452,8 @@ pub(crate) fn run<S: BlobStore + 'static>(
             }
             for &local in docs {
                 let doc = segment.doc_base.saturating_add(local);
-                if let Some(score) = verify(shard, doc, node, &overlay, &stored_cx, cx)? {
+                let at = (&overlay, &stored_cx);
+                if let Some(score) = verify(shard, doc, node, at, cx, &mut unreadable)? {
                     pairs.push((doc, score));
                 }
             }
@@ -411,6 +464,9 @@ pub(crate) fn run<S: BlobStore + 'static>(
             // Kept for the slots of the hits, within the reservation the
             // segment already holds for the search.
             results.keep_overlay(std::ptr::from_ref(node).addr(), overlay);
+        }
+        if let (docs, Some(what)) = unreadable {
+            results.keep_unhighlightable(std::ptr::from_ref(node).addr(), docs, what);
         }
         results.insert_at(
             std::ptr::from_ref(node).addr(),

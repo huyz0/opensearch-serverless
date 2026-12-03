@@ -35,6 +35,9 @@ SITES = {
     "crates/reader/src/dsl/queries/query_string_build.rs",
     "crates/reader/src/fetch/highlight.rs",
     "crates/reader/src/pinned.rs",
+    # Highlights percolated documents only on an index that pins no
+    # analyzer: one that does is refused before the response starts.
+    "crates/reader/src/percolate_highlight.rs",
     # Builds only the document-level security filter of the lookup, its
     # pinned fields read through the shard's modules; a field whose analyzer
     # is pinned is refused before its vectors are computed.

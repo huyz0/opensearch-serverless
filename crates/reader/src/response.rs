@@ -436,7 +436,16 @@ fn write_hit_list<S: BlobStore + 'static>(
                 (stored.reserve)(need.saturating_sub(*scratch))?;
                 *scratch = need;
             }
-            h.write(out, &stored.source)?;
+            let at = (shard, view.fields, hit.doc);
+            crate::percolate_highlight::write(
+                out,
+                h,
+                plan,
+                at,
+                &stored.source,
+                stored.reserve,
+                scratch,
+            )?;
         }
         write_sort(out, &hit.sort)?;
         if let Some(m) = view.matched.get(i).filter(|m| !m.is_empty()) {

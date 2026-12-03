@@ -424,5 +424,6 @@ fn joined_highlight(
             ..BooleanQuery::default()
         })),
         fields,
+        percolate: None,
     })
 }

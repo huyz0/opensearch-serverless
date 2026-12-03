@@ -58,6 +58,9 @@ pub struct Plan {
     pub query: Clause,
     /// The fields, in the order their fetch builders are made.
     pub fields: Vec<FieldPlan>,
+    /// The given documents of the search's percolate queries, highlighted
+    /// with each hit's stored query; `None` without a percolate.
+    pub percolate: Option<Arc<crate::percolate_highlight::Percolated>>,
 }
 
 fn refused(reason: String) -> ShardError {
@@ -141,6 +144,7 @@ pub fn plan(
         // ALLOC: one copy of the query, bounded by its recording.
         query: Clause::Boolean(Box::new(query.clone())),
         fields,
+        percolate: None,
     }))
 }
 
@@ -155,9 +159,17 @@ impl<'p> Highlighters<'p> {
     /// # Errors
     /// The engine's message.
     pub fn new(plan: &'p Plan) -> io::Result<Self> {
+        Self::with_query(&plan.query, &plan.fields)
+    }
+
+    /// [`Highlighters::new`] for `fields`, with matches taken from `query`.
+    ///
+    /// # Errors
+    /// The engine's message.
+    pub fn with_query(query: &Clause, plan_fields: &'p [FieldPlan]) -> io::Result<Self> {
         // ALLOC: one highlighter a field, bounded by the mapping's fields.
-        let mut fields = Vec::with_capacity(plan.fields.len());
-        for f in &plan.fields {
+        let mut fields = Vec::with_capacity(plan_fields.len());
+        for f in plan_fields {
             let o = &f.options;
             let (breaks, max_passages) = if o.number_of_fragments == 0 || f.keyword {
                 (
@@ -206,7 +218,7 @@ impl<'p> Highlighters<'p> {
             } else {
                 Analyzer::standard(None)
             };
-            let h = CustomUnifiedHighlighter::new(engine, &plan.query, Some(Arc::new(analyzer)))
+            let h = CustomUnifiedHighlighter::new(engine, query, Some(Arc::new(analyzer)))
                 .map_err(io::Error::other)?;
             fields.push((f, h));
         }
@@ -220,6 +232,16 @@ impl<'p> Highlighters<'p> {
     /// A source that is not a JSON object or is too long to re-analyse, a
     /// failure of the engine, or a write failure.
     pub fn write(&mut self, out: &mut dyn Write, source: &[u8]) -> io::Result<()> {
+        let shown = self.fragments(source)?;
+        write_shown(out, &shown)
+    }
+
+    /// The fragments each field of `source` shows, by field; a field with
+    /// nothing to show is left out.
+    ///
+    /// # Errors
+    /// As [`Highlighters::write`], less the write.
+    pub fn fragments(&mut self, source: &[u8]) -> io::Result<Vec<(String, Vec<String>)>> {
         if source.len() > MAX_ANALYZED_OFFSET {
             return Err(io::Error::other(
                 "highlighting a _source over 1,000,000 bytes is not supported by this node yet",
@@ -241,7 +263,7 @@ impl<'p> Highlighters<'p> {
         };
         let tree = read(&mut p, Kind::StartObject);
         // ALLOC: one entry a field that shows something.
-        let mut shown: Vec<(&str, Vec<String>)> = Vec::new();
+        let mut shown: Vec<(String, Vec<String>)> = Vec::new();
         for (plan, highlighter) in &mut self.fields {
             // ALLOC: one string a value of the field, bounded by the source.
             let mut values = Vec::new();
@@ -277,37 +299,50 @@ impl<'p> Highlighters<'p> {
             if plan.options.score_ordered {
                 kept.sort_by(|a, b| b.0.total_cmp(&a.0));
             }
-            // ALLOC: one fragment a passage, as above.
-            shown.push((&plan.name, kept.into_iter().map(|(_, t)| t).collect()));
+            // ALLOC: one name and one fragment a passage, as above.
+            shown.push((
+                plan.name.clone(),
+                kept.into_iter().map(|(_, t)| t).collect(),
+            ));
         }
-        if shown.is_empty() {
-            return Ok(());
+        Ok(shown)
+    }
+}
+
+/// Writes `,"highlight":{...}` holding `shown`, in the order a
+/// `java.util.HashMap` of its names writes them, or nothing when it is
+/// empty.
+///
+/// # Errors
+/// A write failure.
+pub fn write_shown(out: &mut dyn Write, shown: &[(String, Vec<String>)]) -> io::Result<()> {
+    if shown.is_empty() {
+        return Ok(());
+    }
+    // ALLOC: one name a field that shows something.
+    let names: Vec<&str> = shown.iter().map(|(n, _)| n.as_str()).collect();
+    // ALLOC: one index a field that shows something.
+    let mut order = Vec::new();
+    java_hash_order(&names, &mut order);
+    out.write_all(b",\"highlight\":{")?;
+    for (n, &i) in order.iter().enumerate() {
+        let Some((name, fragments)) = shown.get(i) else {
+            continue;
+        };
+        if n > 0 {
+            out.write_all(b",")?;
         }
-        // ALLOC: one name a field that shows something.
-        let names: Vec<&str> = shown.iter().map(|(n, _)| *n).collect();
-        // ALLOC: one index a field that shows something.
-        let mut order = Vec::new();
-        java_hash_order(&names, &mut order);
-        out.write_all(b",\"highlight\":{")?;
-        for (n, &i) in order.iter().enumerate() {
-            let Some((name, fragments)) = shown.get(i) else {
-                continue;
-            };
-            if n > 0 {
+        write_json_str(out, name)?;
+        out.write_all(b":[")?;
+        for (k, f) in fragments.iter().enumerate() {
+            if k > 0 {
                 out.write_all(b",")?;
             }
-            write_json_str(out, name)?;
-            out.write_all(b":[")?;
-            for (k, f) in fragments.iter().enumerate() {
-                if k > 0 {
-                    out.write_all(b",")?;
-                }
-                write_json_str(out, f)?;
-            }
-            out.write_all(b"]")?;
+            write_json_str(out, f)?;
         }
-        out.write_all(b"}")
+        out.write_all(b"]")?;
     }
+    out.write_all(b"}")
 }
 
 /// The values a path reads from a source, each as Java prints it: a string

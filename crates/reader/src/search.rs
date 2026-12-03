@@ -28,7 +28,7 @@ use crate::aggs::metric::{top_hits, top_hits_sub};
 use crate::dsl::SearchSource;
 use crate::fetch::docvalue_fields::{self, HitField};
 use crate::fetch::explain;
-use crate::fetch::highlight::{self, Plan};
+use crate::fetch::highlight::Plan;
 use crate::fetch::hit_meta::HitMeta;
 use crate::fetch::source_filter::SourceFilter;
 use crate::lucene_query::{QueryContext, shard_failure, to_lucene};
@@ -205,6 +205,7 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
             source.query.as_ref(),
             docs,
             source.from.saturating_add(source.size),
+            source.highlight.is_some(),
         ))
         .saturating_add(crate::search_collapse_inner::reserved(source, shard))
         .saturating_add(crate::suggest_term::reserved(
@@ -456,7 +457,8 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         crate::percolate_slots::attach(shard, source.query.as_ref(), &cx, &mut hits)?;
     }
     if let Some(spec) = source.highlight.as_ref().filter(|_| !hits.hits.is_empty()) {
-        hits.highlight = highlight::plan(spec, &meta.mapping, &query)?;
+        hits.highlight =
+            crate::percolate_highlight::plan(spec, shard, (source, &cx), &query, &hits)?;
     }
     if source.explain && !hits.hits.is_empty() {
         let searcher = IndexSearcher::new(&segments, &norms).map_err(ShardError::engine)?;

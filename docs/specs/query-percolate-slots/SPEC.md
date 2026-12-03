@@ -2,7 +2,7 @@
 
 ## Serves
 
-Slice 5 of [ADR 0112](../../adr/0112-percolator-queries-are-analysed-at-index-time-through-an-injected-analyser.md), its first half: the matched slots. Highlighting the given documents follows in a change of its own. It follows [query-percolate](../query-percolate/SPEC.md). Invariants: I-13 (REST matches OpenSearch), ADR 0004 (bounded memory), and the S3 cost rules.
+Slice 5 of [ADR 0112](../../adr/0112-percolator-queries-are-analysed-at-index-time-through-an-injected-analyser.md), its first half: the matched slots. Highlighting the given documents is [query-percolate-highlight](../query-percolate-highlight/SPEC.md). It follows [query-percolate](../query-percolate/SPEC.md). Invariants: I-13 (REST matches OpenSearch), ADR 0004 (bounded memory), and the S3 cost rules.
 
 ## Change
 

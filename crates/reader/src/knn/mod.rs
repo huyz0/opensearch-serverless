@@ -40,6 +40,9 @@ pub struct KnnResults {
     scopes: HashMap<usize, String>,
     /// The in-memory segment of each `percolate` node of several documents.
     overlays: HashMap<usize, crate::overlay::Overlay>,
+    /// The matches of each `percolate` node whose stored query the
+    /// highlighter cannot read, with what it is.
+    unhighlightable: HashMap<usize, (Vec<i32>, &'static str)>,
 }
 
 impl KnnResults {
@@ -67,6 +70,17 @@ impl KnnResults {
     /// The in-memory segment kept for the `percolate` node at `addr`.
     pub(crate) fn overlay(&self, addr: usize) -> Option<&crate::overlay::Overlay> {
         self.overlays.get(&addr)
+    }
+
+    /// Keeps the matches of the `percolate` node at `addr` whose stored
+    /// query the highlighter cannot read, `what` naming the first.
+    pub(crate) fn keep_unhighlightable(&mut self, addr: usize, docs: Vec<i32>, what: &'static str) {
+        self.unhighlightable.insert(addr, (docs, what));
+    }
+
+    /// [`KnnResults::keep_unhighlightable`]'s matches for `addr`.
+    pub(crate) fn unhighlightable(&self, addr: usize) -> Option<&(Vec<i32>, &'static str)> {
+        self.unhighlightable.get(&addr)
     }
 
     /// Records `answer` as the node at address `addr`'s.

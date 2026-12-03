@@ -71,7 +71,7 @@ pub fn write(out: &mut dyn Write, name: &str, slots: &[u32]) -> io::Result<()> {
 
 /// The name of `node`'s field: bare when the search has one percolate, and
 /// suffixed with its `name` (the field's by default) when it has several.
-fn field_name(node: &Percolate, single: bool) -> String {
+pub(crate) fn field_name(node: &Percolate, single: bool) -> String {
     if single {
         // ALLOC: one name a percolate query.
         return FIELD.to_owned();
