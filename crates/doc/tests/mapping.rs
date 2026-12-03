@@ -12,7 +12,7 @@ fn parse(json: &str) -> Result<Mapping, oss_doc::mapping::MappingError> {
 fn unsupported_types_and_parameters_are_refused_as_unsupported() {
     for json in [
         r#"{"properties":{"a":{"type":"nested"}}}"#,
-        r#"{"properties":{"a":{"type":"ip"}}}"#,
+        r#"{"properties":{"a":{"type":"binary"}}}"#,
         r#"{"properties":{"a":{"type":"text","analyzer":"english"}}}"#,
         r#"{"properties":{"a":{"type":"text","term_vector":"yes"}}}"#,
         r#"{"properties":{"a":{"type":"text","index_phrases":true}}}"#,

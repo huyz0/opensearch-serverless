@@ -32,6 +32,9 @@ pub enum FieldType {
     RankFeature,
     /// `join`: a relation name, and the id a parent and its children join on.
     Join,
+    /// `ip`: an IPv4 or IPv6 address, as a 16-byte `InetAddressPoint` and a
+    /// sorted-set doc value of the same bytes.
+    Ip,
     /// `percolator`: a stored query, checked at index time and indexed as
     /// its extraction fields.
     Percolator,
@@ -59,6 +62,7 @@ impl FieldType {
             "rank_feature" => FieldType::RankFeature,
             "join" => FieldType::Join,
             "percolator" => FieldType::Percolator,
+            "ip" => FieldType::Ip,
             _ => return None,
         })
     }
@@ -77,6 +81,7 @@ impl FieldType {
             FieldType::RankFeature => "rank_feature",
             FieldType::Join => "join",
             FieldType::Percolator => "percolator",
+            FieldType::Ip => "ip",
         }
     }
 
@@ -95,6 +100,7 @@ impl FieldType {
             FieldType::RankFeature => RANK_FEATURE,
             FieldType::Join => JOIN,
             FieldType::Percolator => PERCOLATOR,
+            FieldType::Ip => IP,
         }
     }
 }
@@ -106,7 +112,6 @@ pub(crate) const OTHER_TYPES: &[&str] = &[
     "binary",
     "unsigned_long",
     "date_nanos",
-    "ip",
     "completion",
     "search_as_you_type",
     "token_count",
@@ -311,6 +316,16 @@ const BOOLEAN: &[Def] = &[
     p("index", Kind::Bool, Fixed, D::Bool(true)),
     p("null_value", Kind::NullBool, Fixed, D::Null),
     p("store", Kind::Bool, Fixed, D::Bool(false)),
+];
+
+/// `IpFieldMapper.Builder.getParameters`, in its order.
+const IP: &[Def] = &[
+    p("index", Kind::Bool, Fixed, D::Bool(true)),
+    p("doc_values", Kind::Bool, Fixed, D::Bool(true)),
+    p("store", Kind::Bool, Fixed, D::Bool(false)),
+    p("ignore_malformed", Kind::Explicit, Upd, D::Bool(false)),
+    p("null_value", Kind::NullString, Fixed, D::Null),
+    p("meta", Kind::Meta, Upd, D::Empty),
 ];
 
 /// Parameters `ParametrizedFieldMapper.Builder.parse` drops with a

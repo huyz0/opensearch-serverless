@@ -46,6 +46,8 @@ pub enum Shape {
     Bool,
     /// A float vector, in a Lucene HNSW graph.
     Vector,
+    /// An `ip`: a 16-byte point and a sorted-set doc value of the same bytes.
+    Ip,
     /// A `geo_point`: a two-dimension point and a packed doc value.
     GeoPoint,
     /// A `geo_shape`: seven-dimension triangle points, four indexed, and a
@@ -203,6 +205,7 @@ impl Spec {
                 false,
             ),
             FieldType::Date => (Shape::Date, IndexOptions::None, index, false),
+            FieldType::Ip => (Shape::Ip, IndexOptions::None, index, false),
             FieldType::Knn => (Shape::Vector, IndexOptions::None, false, false),
             // A geo_point's `index` parameter has no effect: it is always indexed.
             FieldType::GeoPoint => (Shape::GeoPoint, IndexOptions::None, true, false),
@@ -291,7 +294,7 @@ impl Spec {
             .with_omit_norms(self.inverted() && !self.norms);
         if self.doc_values {
             let ty = match self.shape {
-                Shape::Keyword => DocValuesType::SortedSet,
+                Shape::Keyword | Shape::Ip => DocValuesType::SortedSet,
                 Shape::Join => DocValuesType::Sorted,
                 Shape::Triangles => DocValuesType::Binary,
                 _ => DocValuesType::SortedNumeric,
@@ -310,6 +313,7 @@ impl Spec {
             let bytes = match self.shape {
                 Shape::HalfFloat => 2,
                 Shape::Int | Shape::Float => 4,
+                Shape::Ip => 16,
                 _ => 8,
             };
             info = match self.shape {

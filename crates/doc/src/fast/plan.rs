@@ -171,7 +171,13 @@ fn entry(name: &str, leaf: &Leaf, spec: Spec, number: i32) -> Option<Entry> {
         Shape::Date => e.kind = ingest::DATE,
         Shape::Bool => e.kind = ingest::BOOLEAN,
         // A vector goes through the complete path, which hands the engine its vectors.
-        Shape::Vector | Shape::GeoPoint | Shape::Triangles | Shape::Feature | Shape::Join => {
+        // The ingest has no ip kind.
+        Shape::Ip
+        | Shape::Vector
+        | Shape::GeoPoint
+        | Shape::Triangles
+        | Shape::Feature
+        | Shape::Join => {
             return None;
         }
     }
