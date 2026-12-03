@@ -163,7 +163,7 @@ pub(super) fn values<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) 
 }
 
 /// The most bytes the sub-aggregations of every `histogram` and
-/// `date_histogram` in `aggs` hold on `shard`, for at most [`buckets`]
+/// `date_histogram` in `aggs` hold on `shard`, for at most `buckets`
 /// buckets each.
 pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, aggs: &[MetricAgg]) -> usize {
     aggs.iter()
