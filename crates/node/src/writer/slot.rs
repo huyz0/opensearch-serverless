@@ -175,6 +175,11 @@ impl ShardSlot {
         self.cell.with_dependent(|_, shard| shard.max_seq_no())
     }
 
+    /// The live documents of the shard, when it counts them.
+    pub(super) fn live_docs(&self) -> Option<u64> {
+        self.cell.with_dependent(|_, shard| shard.live_docs())
+    }
+
     /// Whether a staged group of the shard failed, so the slot is to be released.
     pub(super) fn failed(&self) -> bool {
         self.pipeline.failed()

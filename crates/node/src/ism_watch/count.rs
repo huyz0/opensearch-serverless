@@ -66,6 +66,9 @@ impl CountWatch {
     /// count reached the threshold. A manifest that does not say its count
     /// reports nothing.
     pub fn committed(&self, uuid: &str, shard: i32, manifest: &[u8]) {
+        if self.table().is_empty() {
+            return;
+        }
         let Some(docs) = CommitManifest::parse(manifest)
             .ok()
             .and_then(|m| u64::try_from(m.docs).ok())

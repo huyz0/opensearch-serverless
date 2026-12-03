@@ -10,6 +10,8 @@ use oss_transport::actions::held::HELD_ACTION;
 use oss_transport::actions::push::PUSH_ACTION;
 use oss_transport::server::Handler;
 
+mod count_wiring;
+
 use super::BootError;
 use super::NodeConfig;
 use super::renew::Renewal;
@@ -26,6 +28,7 @@ const ANNOUNCE_EVERY: Duration = Duration::from_secs(1);
 pub(super) struct Slots {
     push: Arc<OnceLock<Arc<dyn Handler>>>,
     held: Arc<OnceLock<Arc<dyn Handler>>>,
+    pub(super) watch: Arc<OnceLock<Arc<dyn Handler>>>,
 }
 
 /// Registers the push and held-shards actions.
@@ -41,6 +44,7 @@ pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots
     Ok(Slots {
         push: slot(PUSH_ACTION)?,
         held: slot(HELD_ACTION)?,
+        watch: slot(oss_transport::actions::watch::WATCH_ACTION)?,
     })
 }
 
@@ -50,7 +54,7 @@ pub(super) fn register(registry: &mut crate::handlers::Registry) -> Result<Slots
 /// writer that it has the shard open, on the thread returned.
 pub(super) fn wire_commit_push(
     assembled: &crate::assemble::Assembled,
-    slots: &Slots,
+    (slots, threshold): (&Slots, &super::ism_loop::Slot),
     (client, auth): (
         &Arc<oss_transport::client::Client>,
         &Arc<oss_transport::auth::Authenticator>,
@@ -59,6 +63,12 @@ pub(super) fn wire_commit_push(
     config: &NodeConfig,
     departed: &Arc<crate::departed::Departed>,
 ) -> Result<Option<Renewal>, BootError> {
+    count_wiring::wire(
+        assembled,
+        (&slots.watch, threshold),
+        (client, auth),
+        (membership, &config.node_id),
+    )?;
     let push = crate::push::PushHandler::new(Arc::clone(&assembled.search));
     slots.push.set(Arc::new(push)).ok();
     use crate::push_link::{PlacementTargets, TransportPushLink};

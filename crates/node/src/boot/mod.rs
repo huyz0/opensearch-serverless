@@ -383,7 +383,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     shard_action.install(&assembled.role, &assembled.search, config, &budget);
     let held_readers = push_wiring::wire_commit_push(
         &assembled,
-        &push_slots,
+        (&push_slots, &threshold_slot),
         (&client, &auth),
         &membership,
         config,

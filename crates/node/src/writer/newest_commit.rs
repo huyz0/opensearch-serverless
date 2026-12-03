@@ -31,6 +31,7 @@ impl WriterRole {
         // ALLOC: one manifest a held shard, at most MAX_NEWEST_BYTES.
         lock(&self.newest).insert(key, Arc::from(manifest));
         drop(shards);
+        self.count_committed(index_uuid, shard, manifest);
         if let (Some(sink), Some(index)) = (self.commits.get(), self.names.name_of(index_uuid)) {
             sink.published(&index, index_uuid, shard, manifest, taken);
         }
