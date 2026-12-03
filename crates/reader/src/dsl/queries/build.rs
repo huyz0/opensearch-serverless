@@ -132,6 +132,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::GeoBoundingBox(q) => super::geo_bounding_box::build(cx, q),
         More::GeoDistance(q) => super::geo_distance::build(cx, q),
         More::GeoPolygon(q) => super::geo_polygon::build(cx, q),
+        More::GeoShape(q) => super::geo_shape_build::build(cx, q),
         More::TermsSet(q, _) => super::terms_set::build(cx, q),
         More::MoreLikeThis(q, _) => super::more_like_this::build(cx, q),
         More::DistanceFeature(q, _) => super::distance_feature::build(cx, q),
@@ -172,22 +173,7 @@ fn constant(inner: Clause) -> Clause {
     Clause::ConstantScore(Box::new(ConstantScoreQuery::new(inner, 1.0)))
 }
 
-/// The type name OpenSearch's messages give a field type.
-pub(super) fn type_name(ty: &FieldType) -> &str {
-    match ty {
-        FieldType::Text => "text",
-        FieldType::Keyword => "keyword",
-        FieldType::Int { name, .. } => name,
-        FieldType::Long => "long",
-        FieldType::Date => "date",
-        FieldType::Float => "float",
-        FieldType::Double => "double",
-        FieldType::HalfFloat => "half_float",
-        FieldType::Scaled(_) => "scaled_float",
-        FieldType::GeoPoint => "geo_point",
-        FieldType::Unsupported(what) => what,
-    }
-}
+pub(super) use crate::mapping_types::type_name;
 
 /// `prefixQuery` on one field, as `newPrefixQuery` builds it per field.
 pub(crate) fn prefix_clause(

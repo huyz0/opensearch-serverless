@@ -247,6 +247,9 @@ src/dsl/queries/geo_bounding_wkt.rs	port	server/src/main/java/org/opensearch/com
 src/dsl/queries/geo_bounding_box_tests.rs	new		tests of geo_bounding_box.rs
 src/dsl/queries/geo_polygon.rs	port	server/src/main/java/org/opensearch/index/query/GeoPolygonQueryBuilder.java	the geo_polygon query: points in every form, the closed shell, validation, and the polygon query on a point field
 src/dsl/queries/geo_polygon_tests.rs	new		tests of geo_polygon.rs
+src/dsl/queries/geo_shape.rs	port	server/src/main/java/org/opensearch/index/query/GeoShapeQueryBuilder.java@3.10.0	fromXContent and AbstractGeometryQueryBuilder.parsedParamsFromXContent (relation, strategy, shape through ShapeParser, indexed_shape, boost, _name, ignore_unmapped); the constructors' checks after the shape is built; ShapeRelation.getRelationByName; SpatialStrategy.fromString
+src/dsl/queries/geo_shape_build.rs	port	server/src/main/java/org/opensearch/index/query/VectorGeoShapeQueryProcessor.java@3.10.0	AbstractGeometryQueryBuilder.doToQuery, GeoShapeQueryBuilder.buildShapeQuery (ConstantScoreQuery), VectorGeoShapeQueryProcessor's LuceneGeometryCollector and VectorGeoPointShapeQueryProcessor's ShapeVisitor; GeoShapeUtils.toLuceneCircle/toLuceneRectangle
+src/dsl/queries/geo_shape_tests.rs	new		tests of geo_shape.rs and geo_shape_build.rs
 src/dsl/queries/geo_distance.rs	port	server/src/main/java/org/opensearch/index/query/GeoDistanceQueryBuilder.java	the geo_distance query: centre forms, distance units, validation methods, and the point-field radius query
 src/dsl/queries/geo_distance_tests.rs	new		tests of geo_distance.rs
 src/dsl/queries/knn.rs	new		the k-NN plugin's knn query parser, written to the answers the stock 3.10.0 node recorded (fixtures/compat/knn-search); its Java source is not in this repository

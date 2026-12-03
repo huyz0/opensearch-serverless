@@ -8,17 +8,20 @@
 //! build.
 
 mod coordinates;
+mod equality;
 mod geojson;
 mod legacy;
 mod line_split;
 mod normalize;
 mod polygon_split;
 mod prepare;
+pub(crate) mod query;
 mod validate;
 mod wkt;
 
-pub use legacy::parse as parse_legacy;
+pub use legacy::{LegacyShape, parse as parse_legacy, parse_shape as parse_legacy_shape};
 pub use prepare::prepare;
+pub use query::{query_lines, query_polygons};
 
 use crate::mapping::MappingError;
 use crate::mapping::json::{Json, java_double};
@@ -68,13 +71,6 @@ impl Point {
     #[must_use]
     pub fn has_z(&self) -> bool {
         !self.z.is_nan()
-    }
-}
-
-impl PartialEq for Point {
-    /// `Point.equals`.
-    fn eq(&self, o: &Self) -> bool {
-        self.empty == o.empty && same(self.y, o.y) && same(self.x, o.x) && same(self.z, o.z)
     }
 }
 
@@ -324,7 +320,7 @@ impl Circle {
 }
 
 /// Any geometry Java's `Geometry` can be.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Geometry {
     /// `Point`.
     Point(Point),

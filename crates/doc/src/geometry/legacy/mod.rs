@@ -199,13 +199,41 @@ fn line(points: Vec<Coord>) -> Result<Vec<Coord>, MappingError> {
 /// # Errors
 /// The Java's exception type and message for a malformed shape.
 pub fn parse(value: &Json) -> Result<Option<Geometry>, MappingError> {
+    parse_shape(value)?
+        .as_ref()
+        .map(LegacyShape::build)
+        .transpose()
+}
+
+/// What `ShapeParser.parse` returns: a shape not yet built. The query
+/// builds it only once the whole query is read, so a refusal at build time
+/// follows every refusal of the query's own parse.
+#[derive(Debug)]
+pub struct LegacyShape(Shape);
+
+impl LegacyShape {
+    /// `buildGeometry`.
+    ///
+    /// # Errors
+    /// The refusals of the `libs/geo` constructors, and a `null` member.
+    pub fn build(&self) -> Result<Geometry, MappingError> {
+        build(&self.0)
+    }
+}
+
+/// `ShapeParser.parse` alone: the shape, or `None` for `null` and WKT's
+/// `EMPTY` point, line, polygon, multipolygon, envelope and collection.
+///
+/// # Errors
+/// The Java's exception type and message for a malformed shape.
+pub fn parse_shape(value: &Json) -> Result<Option<LegacyShape>, MappingError> {
     let shape = match value {
         Json::Null => None,
         Json::Obj(_) => Some(geojson::parse(value)?),
         Json::Str(text) => wkt::parse(text)?,
         _ => return Err(not_a_shape()),
     };
-    shape.as_ref().map(build).transpose()
+    Ok(shape.map(LegacyShape))
 }
 
 /// `ShapeParser.parse`'s refusal of a value that is no shape.
