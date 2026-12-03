@@ -22,7 +22,7 @@ use crate::boot::renew::Renewal;
 pub(super) const PING_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How long a watched node may stay silent before it is suspect.
-pub(super) const SUSPECT_AFTER: Duration = Duration::from_secs(15);
+pub const SUSPECT_AFTER: Duration = Duration::from_secs(15);
 
 /// How often a watcher pings.
 const PING_EVERY: Duration = Duration::from_secs(5);
