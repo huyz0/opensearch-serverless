@@ -31,6 +31,40 @@ pub struct Pinger<P> {
     node_id: String,
     tracker: Mutex<Tracker>,
     origin: Instant,
+    /// The ids this node watches, for the fleet it was worked out for (a
+    /// fingerprint of the live leases), so a round that finds the same fleet
+    /// does not rank every node's watchers again.
+    ring: Mutex<Option<(u64, Vec<String>)>>,
+}
+
+/// A fingerprint of what the ring depends on: who is live, in which zone,
+/// and whether it answers heartbeats.
+fn fingerprint(live: &[NodeLease]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for lease in live {
+        let zone = lease.zone().unwrap_or("");
+        for byte in lease
+            .node_id
+            .bytes()
+            .chain([0])
+            .chain(zone.bytes())
+            .chain([u8::from(answers_heartbeats(lease))])
+        {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+/// The ids of the nodes `me` watches among `live`: every node that answers
+/// heartbeats and has `me` among its watchers.
+fn watched_ids(live: &[NodeLease], me: &str) -> Vec<String> {
+    live.iter()
+        .filter(|l| l.node_id != me && answers_heartbeats(l))
+        .filter(|l| watchers(l, live).iter().any(|w| w == me))
+        .map(|l| l.node_id.clone()) // ALLOC: the nodes this node watches, a few.
+        .collect() // ALLOC: as above.
 }
 
 impl<P: Ping> Pinger<P> {
@@ -48,6 +82,7 @@ impl<P: Ping> Pinger<P> {
             node_id: node_id.to_owned(),
             tracker: Mutex::new(Tracker::new(capacity)),
             origin: Instant::now(),
+            ring: Mutex::new(None),
         }
     }
 
@@ -66,10 +101,21 @@ impl<P: Ping> Pinger<P> {
             .filter(|l| !l.revoked)
             .cloned() // ALLOC: one lease a live node, at most max_members.
             .collect(); // ALLOC: one lease a live node, at most max_members.
+        let print = fingerprint(&live);
+        let watched = {
+            let mut ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+            match ring.as_ref() {
+                Some((seen, ids)) if *seen == print => ids.clone(), // ALLOC: a few ids.
+                _ => {
+                    let ids = watched_ids(&live, &self.node_id);
+                    *ring = Some((print, ids.clone())); // ALLOC: a few ids.
+                    ids
+                }
+            }
+        };
         let targets: Vec<&NodeLease> = live
             .iter()
-            .filter(|l| l.node_id != self.node_id && answers_heartbeats(l))
-            .filter(|l| watchers(l, &live).contains(&self.node_id))
+            .filter(|l| watched.contains(&l.node_id))
             .collect(); // ALLOC: the nodes this node watches, a few.
         let now = millis(self.origin.elapsed());
         // ALLOC: the watched ids, a few.
@@ -324,5 +370,97 @@ mod tests {
         assert_eq!(cell.get(), Mode::Anchor, "a bad word keeps the mode");
         cell.apply(&BTreeMap::new());
         assert_eq!(cell.get(), Mode::Off, "removed means the default");
+    }
+
+    fn leases(n: usize) -> Vec<NodeLease> {
+        (0..n)
+            .map(|i| {
+                let mut l = NodeLease::new(&format!("n{i}"), "e", "127.0.0.1:9300", 0);
+                l.set_roles(vec![HEARTBEAT_ROLE.to_owned()]);
+                l.set_zone(Some(["a", "b", "c"][i % 3].to_owned()));
+                l
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_fingerprint_changes_with_who_is_live_their_zone_and_the_handler_and_not_otherwise() {
+        let base = leases(6);
+        let print = fingerprint(&base);
+        assert_eq!(
+            print,
+            fingerprint(&leases(6)),
+            "same fleet, same fingerprint"
+        );
+        assert_ne!(print, fingerprint(&leases(7)), "a node joined");
+        assert_ne!(print, fingerprint(&base[1..]), "a node left");
+        let mut moved = leases(6);
+        moved[2].set_zone(Some("z".to_owned()));
+        assert_ne!(print, fingerprint(&moved), "a zone changed");
+        let mut plain = leases(6);
+        plain[2].set_roles(Vec::<String>::new());
+        assert_ne!(
+            print,
+            fingerprint(&plain),
+            "a node stopped answering heartbeats"
+        );
+        let mut restarted = leases(6);
+        restarted[2].ephemeral_id = "other".to_owned();
+        assert_eq!(
+            print,
+            fingerprint(&restarted),
+            "the ring does not depend on the process"
+        );
+    }
+
+    #[test]
+    fn the_watched_ids_are_what_every_nodes_watchers_say_and_a_cached_round_pings_the_same() {
+        let live = leases(20);
+        let all: Vec<Vec<String>> = (0..20)
+            .map(|i| watched_ids(&live, &format!("n{i}")))
+            .collect();
+        for target in &live {
+            let mut watching: Vec<String> = (0..20)
+                .filter(|i| all[*i].contains(&target.node_id))
+                .map(|i| format!("n{i}"))
+                .collect::<Vec<_>>();
+            watching.sort();
+            let mut expected = watchers(target, &live);
+            expected.sort();
+            assert_eq!(watching, expected, "{}", target.node_id);
+        }
+        let (pinger, fake) = watcher(8);
+        pinger.round(Mode::Verdict);
+        let first = fake.pinged.lock().expect("pinged").clone();
+        fake.pinged.lock().expect("pinged").clear();
+        pinger.round(Mode::Verdict);
+        assert_eq!(
+            first,
+            *fake.pinged.lock().expect("pinged"),
+            "the cached ring pings the same nodes"
+        );
+    }
+
+    /// Provisional, sandbox: the cost of working out who a node watches, ranked
+    /// afresh (a changed fleet) and read from the cache (an unchanged one).
+    #[test]
+    #[ignore = "a measurement, run with --release --ignored --nocapture"]
+    fn measure_the_ring_cost() {
+        for n in [100_usize, 400, 1000] {
+            let live = leases(n);
+            let t = Instant::now();
+            let ids = watched_ids(&live, "n0");
+            let ranked = t.elapsed();
+            let t = Instant::now();
+            let rounds = 1000_u32;
+            for _ in 0..rounds {
+                std::hint::black_box(fingerprint(&live));
+            }
+            let print = t.elapsed() / rounds;
+            println!(
+                "N={n}: rank {ranked:?} ({} watched), fingerprint {print:?} a round",
+                ids.len()
+            );
+        }
     }
 }
