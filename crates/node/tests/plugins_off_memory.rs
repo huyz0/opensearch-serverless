@@ -72,8 +72,26 @@ fn write_all(root: &TempDir, value: &str) {
         .expect("written");
 }
 
+/// Waits until the process's live heap has not fallen for a second: a node
+/// dropped just before may still be freeing on its own threads, and a
+/// baseline taken then would count that freeing against the next node.
+fn quiesce() {
+    let mut last = ALLOC.allocated();
+    let mut steady = 0;
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(200));
+        let now = ALLOC.allocated();
+        steady = if now < last { 0 } else { steady + 1 };
+        if steady == 5 {
+            return;
+        }
+        last = now;
+    }
+}
+
 /// Live heap a node holds once settled, above what was live before it booted.
 fn held(root: &TempDir, then_off_live: bool) -> (usize, Option<usize>) {
+    quiesce();
     let window = PeakWindow::start(&ALLOC);
     let node = boot(root.path().to_str().expect("utf-8"));
     std::thread::sleep(SETTLE);
