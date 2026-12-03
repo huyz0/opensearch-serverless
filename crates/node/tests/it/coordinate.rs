@@ -380,3 +380,26 @@ fn a_terms_split_by_a_date_histogram_answers_over_two_shards() {
         "{body}"
     );
 }
+
+#[test]
+fn a_weighted_avg_reduces_over_two_shards() {
+    let node = two("compat-paging-sort", "compat-paging-sort-uuid", "weighted");
+    let body = run(
+        &node,
+        "weighted",
+        2,
+        r#"{"size":0,"aggs":{"w":{"weighted_avg":{"value":{"field":"year"},"weight":{"field":"year"}}},"t":{"terms":{"field":"tag","size":1},"aggs":{"w":{"weighted_avg":{"value":{"field":"year"},"weight":{"field":"year"}}}}}}}"#,
+        &grant,
+    )
+    .expect("searches");
+    // Both shards hold the same five years: the sum of their squares over
+    // their sum, overall and for the three of `animal`.
+    assert!(
+        body.contains(r#""w":{"value":2002.8070701018573}"#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"{"key":"animal","doc_count":6,"w":{"value":2000.6674441852715}}"#),
+        "{body}"
+    );
+}

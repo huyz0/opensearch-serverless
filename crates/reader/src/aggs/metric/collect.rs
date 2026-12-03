@@ -71,6 +71,7 @@ pub(crate) fn value_of(agg: &MetricAgg, state: &MetricState) -> Value {
             sigma: agg.sigma,
         },
         Metric::ValueCount => Value::ValueCount(state.count),
+        Metric::WeightedAvg => super::weighted::value_of(None),
         Metric::Cardinality => Value::Cardinality(None),
         Metric::Percentiles | Metric::PercentileRanks | Metric::MedianAbsoluteDeviation => {
             super::sketch_subs::percentiles_of(agg, None)
@@ -163,6 +164,7 @@ pub(crate) fn node(agg: &MetricAgg, precision: u32, values: ValueKind) -> AggNod
         Metric::Composite | Metric::MultiTerms => {
             unreachable!("a composite's node is made by composite_collect::node")
         }
+        Metric::WeightedAvg => unreachable!("a weighted_avg's node is made by weighted::node"),
         Metric::Cardinality => AggNode::Cardinality {
             field,
             kind: CardinalityKind::Numeric(values),
@@ -206,6 +208,7 @@ pub(crate) fn value_from(agg: &MetricAgg, result: Option<AggResult>) -> Result<V
                 _ => geo::centroid_of(&state),
             })
         }
+        Some(AggResult::Weighted(sums)) => Ok(super::weighted::value_of(sums.first())),
         Some(AggResult::Metric(states)) => Ok(value_of(
             agg,
             states.first().unwrap_or(&MetricState::default()),
@@ -320,7 +323,11 @@ pub fn collect<S: BlobStore + 'static>(
         let mut queries = filters_collect::Queries::new(filters.get(i));
         match r {
             Resolved::Numeric(_) => {
-                let mut made = node(agg, precision, value_kind(agg, shard));
+                let mut made = if agg.metric == Metric::WeightedAvg {
+                    super::weighted::node(agg, shard)
+                } else {
+                    node(agg, precision, value_kind(agg, shard))
+                };
                 if let (Some(script), AggNode::Metric { script: slot, .. }) =
                     (agg.script.as_deref(), &mut made)
                 {

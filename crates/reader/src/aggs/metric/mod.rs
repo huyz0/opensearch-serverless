@@ -43,6 +43,7 @@ pub mod tdigest;
 pub mod top_hits;
 pub mod top_hits_sub;
 pub mod typed;
+pub mod weighted;
 
 pub use crate::aggs::partial::{Format, Partial, Value};
 pub use collect::collect;
@@ -83,6 +84,9 @@ pub enum Metric {
     /// `median_absolute_deviation`: the median of the values' distances from
     /// their median, both read from a t-digest.
     MedianAbsoluteDeviation,
+    /// `weighted_avg`: the values' average, each counted by its document's
+    /// weight, read from a second field.
+    WeightedAvg,
     /// `cardinality`: an estimate of how many distinct values, from a
     /// HyperLogLog++ sketch.
     Cardinality,
@@ -160,7 +164,7 @@ pub enum Metric {
 
 impl Metric {
     /// Every metric served, by its aggregation type name.
-    pub const ALL: [Metric; 36] = [
+    pub const ALL: [Metric; 37] = [
         Metric::Min,
         Metric::Max,
         Metric::Sum,
@@ -172,6 +176,7 @@ impl Metric {
         Metric::Percentiles,
         Metric::PercentileRanks,
         Metric::MedianAbsoluteDeviation,
+        Metric::WeightedAvg,
         Metric::TopHits,
         Metric::Terms,
         Metric::Histogram,
@@ -213,6 +218,7 @@ impl Metric {
             Metric::Percentiles => "percentiles",
             Metric::PercentileRanks => "percentile_ranks",
             Metric::MedianAbsoluteDeviation => "median_absolute_deviation",
+            Metric::WeightedAvg => "weighted_avg",
             Metric::TopHits => "top_hits",
             Metric::Terms => "terms",
             Metric::Histogram => "histogram",
@@ -304,6 +310,9 @@ pub struct MetricAgg {
     /// `missing`, as written: the value a document without one reads, on the
     /// numeric metrics that serve it; `None` when not set.
     pub missing: Option<String>,
+    /// A `weighted_avg`'s weight: its field and `missing` (its `value` is
+    /// `field` and `missing`); `None` for every other aggregation.
+    pub weight: Option<Box<weighted::WeightSource>>,
 }
 
 impl MetricAgg {
@@ -333,6 +342,7 @@ impl MetricAgg {
             scripted: None,
             script: None,
             wrap_longitude: true,
+            weight: None,
             missing: None,
             // ALLOC: empty.
             subs: Vec::new(),

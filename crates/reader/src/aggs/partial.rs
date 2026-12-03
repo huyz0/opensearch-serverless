@@ -97,6 +97,13 @@ pub enum Value {
         /// `None` when no document matched.
         digest: Option<Digest>,
     },
+    /// `InternalWeightedAvg`: the values' weighted sum and the weights' sum.
+    WeightedAvg {
+        /// Each value times its document's weight, summed.
+        sum: f64,
+        /// The weights, one a value, summed.
+        weight: f64,
+    },
     /// `InternalGeoCentroid`: the centroid and how many points made it;
     /// `lat` and `lon` mean nothing at a count of 0.
     GeoCentroid {

@@ -59,6 +59,7 @@ pub(crate) fn check(agg: &MetricAgg, over: Over<'_>) -> Result<(), ShardError> {
             | Metric::ExtendedStats
             | Metric::ValueCount
             | Metric::MedianAbsoluteDeviation
+            | Metric::WeightedAvg
             | Metric::Percentiles
             | Metric::PercentileRanks
     ) {

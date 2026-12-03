@@ -264,6 +264,13 @@ pub(crate) fn write_body(out: &mut dyn Write, format: Format, value: &Value) -> 
             sigma,
         } => write_extended(out, dated, count, sum, min, max, sum_of_squares, sigma),
         Value::ValueCount(n) => write!(out, "\"value\":{n}"),
+        // `InternalWeightedAvg.doXContentBody`: null of no weight.
+        Value::WeightedAvg { sum, weight } => number(
+            out,
+            "value",
+            super::weighted::average(sum, weight),
+            weight != 0.0,
+        ),
         Value::MedianAbsoluteDeviation { ref digest, .. } => {
             // `InternalMedianAbsoluteDeviation.doXContentBody`: null with no values.
             match digest.as_ref().filter(|d| d.size() > 0) {

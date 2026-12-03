@@ -40,6 +40,7 @@ fn agg(name: &str, metric: Metric, field: &str) -> MetricAgg {
         scripted: None,
         script: None,
         wrap_longitude: true,
+        weight: None,
         missing: None,
         name: name.to_owned(),
         metric,
