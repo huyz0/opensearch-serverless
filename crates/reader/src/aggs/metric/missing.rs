@@ -9,7 +9,8 @@
 //! `double` or `float` field. The engine takes the value in the column's
 //! encoding, so an integer or `long` field takes one only when the double is
 //! a long, and a `float` field only when it is a float.
-//! The rest is refused by name: a date (its text is a date), a `half_float`
+//! The rest is refused by name: a keyword or `ip` field (stock takes its text
+//! as a value of the field), a date (its text is a date), a `half_float`
 //! or `scaled_float` (no exact encoding), an unmapped field (every document
 //! would read the value), and a script.
 
@@ -68,6 +69,15 @@ pub(crate) fn check(agg: &MetricAgg, over: Over<'_>) -> Result<(), ShardError> {
     // Stock parses a boolean field's as `true` or `false`.
     if let Over::Field(FieldType::Boolean) = over {
         return refuse(" over a boolean field");
+    }
+    // Stock takes a keyword's or an address's text as it is.
+    if let Over::Field(ty @ (FieldType::Keyword | FieldType::Ip)) = over {
+        // ALLOC: error path; one message.
+        return refuse(&format!(
+            " over the {} field [{}]",
+            type_name(ty),
+            agg.field
+        ));
     }
     // Stock parses the value on every values source, an empty or a script
     // one too, so a value it cannot parse fails first.
