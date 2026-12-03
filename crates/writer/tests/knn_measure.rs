@@ -25,6 +25,7 @@ use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_search::directory_reader::DirectoryReader;
 use lucene_search::knn_search::{KnnTarget, knn_top_hits};
+use lucene_search::query::{BooleanQuery, Clause, TermQuery};
 use lucene_store::ByteBuffersDirectory;
 use oss_testkit::{CountingAllocator, PeakWindow, counting_allocator};
 use oss_writer::index::{Expect, Shard};
@@ -219,6 +220,180 @@ fn measure() {
             "recall@{k}: {:.4} over {queries} queries, mean search {:.2} ms",
             hit as f64 / (k * queries) as f64,
             total_us as f64 / queries as f64 / 1000.0
+        );
+    }
+}
+
+/// Recall and latency of a filtered `knn` search across filter
+/// selectivities. The filter is a set of `g` keyword values chosen
+/// independently of the vector (uncorrelated), so `s` of 100 values pass
+/// `s` percent. Truth is exact search over the passing documents.
+///
+/// ```text
+/// KNN_N=100000 KNN_DIM=128 KNN_BATCH=100000 \
+///   cargo test -p oss-writer --release --test knn_measure filtered -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn measure_filtered() {
+    let n: usize = env("KNN_N", 100_000);
+    let dim: usize = env("KNN_DIM", 128);
+    let batch: usize = env("KNN_BATCH", n);
+    let queries: usize = env("KNN_QUERIES", 50);
+    let k: usize = env("KNN_K", 10);
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let centres: Vec<Vec<f32>> = (0..100)
+        .map(|_| (0..dim).map(|_| 2.0 * rng.gauss()).collect())
+        .collect();
+    let data = vectors(n, dim, true, &mut rng, &centres);
+    let qs = vectors(queries, dim, true, &mut rng, &centres);
+    let group: Vec<usize> = (0..n).map(|_| (rng.next() % 100) as usize).collect();
+    let mapping = format!(
+        r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":{dim},"method":{{"name":"hnsw","engine":"lucene","space_type":"l2","parameters":{{"m":16,"ef_construction":100}}}}}},"g":{{"type":"keyword"}},"b2":{{"type":"keyword"}},"b10":{{"type":"keyword"}}}}}}"#
+    );
+    let mapping = Mapping::parse_with(
+        mapping.as_bytes(),
+        ParseOptions {
+            knn: Some(true),
+            ..ParseOptions::default()
+        },
+    )
+    .expect("mapping");
+    let dir = ByteBuffersDirectory::new();
+    let mut w = IndexWriter::open(&dir, Vec::new(), "Lucene104", VERSION).expect("writer");
+    w.enable_explicit_documents().expect("explicit");
+    let mut shard = Shard::new(&dir, w, mapping, 1, Box::new(|| 0)).expect("shard");
+    let mut text = String::new();
+    for (i, v) in data.chunks(dim).enumerate() {
+        text.clear();
+        text.push_str(r#"{"v":["#);
+        for (j, x) in v.iter().enumerate() {
+            if j > 0 {
+                text.push(',');
+            }
+            text.push_str(&x.to_string());
+        }
+        text.push_str(&format!(
+            r#"],"g":"g{}","b2":"b{}","b10":"b{}"}}"#,
+            group[i],
+            group[i] % 2,
+            group[i] % 10
+        ));
+        shard
+            .index(&format!("d{i}"), text.as_bytes(), false, &Expect::default())
+            .expect("index");
+        if (i + 1) % batch == 0 || i + 1 == n {
+            shard.refresh().expect("refresh");
+        }
+    }
+    drop(shard);
+    let reader = DirectoryReader::open(&dir).expect("open");
+    let segments = reader.open_segments().expect("segments");
+    let open = segments.as_open_segments();
+    println!(
+        "config: n={n} dim={dim} k={k} segments={} queries={queries}",
+        open.len()
+    );
+    println!(
+        "selectivity | passing | recall@{k} | knn ms | exact-scan ms (scalar, filtered docs only)"
+    );
+    for pct in [100usize, 90, 50, 25, 10, 5, 1] {
+        let filter = (pct < 100).then(|| {
+            Clause::Boolean(Box::new(BooleanQuery {
+                should: (0..pct)
+                    .map(|g| Clause::Term(TermQuery::new("g", format!("g{g}").into_bytes())))
+                    .collect(),
+                ..BooleanQuery::default()
+            }))
+        });
+        let passing: Vec<usize> = (0..n).filter(|i| group[*i] < pct).collect();
+        let (mut hit, mut knn_us, mut exact_us) = (0usize, 0u128, 0u128);
+        for q in qs.chunks(dim) {
+            let t = Instant::now();
+            let got = knn_top_hits(
+                &open,
+                "v",
+                &KnnTarget::Float(q.to_vec()),
+                k,
+                k,
+                filter.as_ref(),
+            )
+            .expect("knn");
+            knn_us += t.elapsed().as_micros();
+            let t = Instant::now();
+            let mut exact: Vec<(f32, usize)> = passing
+                .iter()
+                .map(|&i| (score("l2", q, &data[i * dim..(i + 1) * dim]), i))
+                .collect();
+            exact.sort_by(|a, b| b.0.total_cmp(&a.0));
+            exact_us += t.elapsed().as_micros();
+            let truth: std::collections::HashSet<usize> =
+                exact.iter().take(k).map(|(_, i)| *i).collect();
+            hit += got
+                .iter()
+                .filter(|h| truth.contains(&(h.doc_id as usize)))
+                .count();
+        }
+        println!(
+            "{pct:>3}% | {:>6} | {:.3} | {:.2} | {:.2}",
+            passing.len(),
+            hit as f64 / (k * queries) as f64,
+            knn_us as f64 / queries as f64 / 1000.0,
+            exact_us as f64 / queries as f64 / 1000.0
+        );
+    }
+    println!("single-term filter | passing | recall@{k} | knn ms");
+    for (label, field, term, pass) in [
+        (
+            "50% b2=b0",
+            "b2",
+            "b0",
+            (0..n).filter(|i| group[*i] % 2 == 0).collect::<Vec<_>>(),
+        ),
+        (
+            "10% b10=b0",
+            "b10",
+            "b0",
+            (0..n).filter(|i| group[*i] % 10 == 0).collect::<Vec<_>>(),
+        ),
+        (
+            "1% g=g0",
+            "g",
+            "g0",
+            (0..n).filter(|i| group[*i] == 0).collect::<Vec<_>>(),
+        ),
+    ] {
+        let filter = Clause::Term(TermQuery::new(field, term.as_bytes().to_vec()));
+        let (mut hit, mut knn_us) = (0usize, 0u128);
+        for q in qs.chunks(dim) {
+            let t = Instant::now();
+            let got = knn_top_hits(
+                &open,
+                "v",
+                &KnnTarget::Float(q.to_vec()),
+                k,
+                k,
+                Some(&filter),
+            )
+            .expect("knn");
+            knn_us += t.elapsed().as_micros();
+            let mut exact: Vec<(f32, usize)> = pass
+                .iter()
+                .map(|&i| (score("l2", q, &data[i * dim..(i + 1) * dim]), i))
+                .collect();
+            exact.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let truth: std::collections::HashSet<usize> =
+                exact.iter().take(k).map(|(_, i)| *i).collect();
+            hit += got
+                .iter()
+                .filter(|h| truth.contains(&(h.doc_id as usize)))
+                .count();
+        }
+        println!(
+            "{label:<12} | {:>6} | {:.3} | {:.2}",
+            pass.len(),
+            hit as f64 / (k * queries) as f64,
+            knn_us as f64 / queries as f64 / 1000.0
         );
     }
 }
