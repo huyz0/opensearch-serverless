@@ -150,7 +150,6 @@ fn what_is_not_fused_is_refused_by_name() {
     for (name, extra) in [
         ("sort", r#","sort":[{"year":"asc"}]"#),
         ("post_filter", r#","post_filter":{"term":{"tag":"animal"}}"#),
-        ("aggregations", r#","aggs":{"t":{"terms":{"field":"tag"}}}"#),
         ("explain", r#","explain":true"#),
         ("min_score", r#","min_score":0.1"#),
         ("highlight", r#","highlight":{"fields":{"title":{}}}"#),
@@ -272,4 +271,48 @@ fn rrf_weights_must_fit_the_sub_queries() {
     let (s, body) = search(&node, "rank_three", &hybrid(""));
     assert_eq!(s, 400, "{body}");
     assert!(body.contains("The phase has failed"), "{body}");
+}
+
+/// The `doc_count`s of a response, summed.
+fn doc_counts(body: &str) -> u64 {
+    body.split(r#""doc_count":"#)
+        .skip(1)
+        .map(|rest| {
+            rest.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                .parse::<u64>()
+                .expect("a count")
+        })
+        .sum()
+}
+
+// AC-1, AC-2
+#[test]
+fn aggregations_cover_every_document_a_sub_query_matches_not_the_page() {
+    let node = node();
+    let aggs = r#""aggs":{"t":{"terms":{"field":"tag"}},"n":{"value_count":{"field":"year"}}}"#;
+    let body = |hybrid_extra: &str, extra: &str| {
+        format!(
+            r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]{hybrid_extra}}}}},{extra}{aggs}}}"#
+        )
+    };
+    // A page of one and a depth of one still count the three matches.
+    let (s, found) = search(
+        &node,
+        "fuse",
+        &body(r#","pagination_depth":1"#, r#""size":1,"#),
+    );
+    assert_eq!(s, 200, "{found}");
+    assert_eq!(ids(&found).len(), 1, "{found}");
+    assert_eq!(doc_counts(&found), 3, "{found}");
+    assert!(found.contains(r#""n":{"value":3}"#), "{found}");
+    // With the total off the aggregations are still written.
+    let (s, found) = search(&node, "fuse", &body("", r#""track_total_hits":false,"#));
+    assert_eq!(s, 200, "{found}");
+    assert_eq!(total(&found), None, "{found}");
+    assert_eq!(doc_counts(&found), 3, "{found}");
+    // Without any, none are written.
+    let (_, plain) = search(&node, "fuse", &hybrid(""));
+    assert!(!plain.contains("aggregations"), "{plain}");
 }

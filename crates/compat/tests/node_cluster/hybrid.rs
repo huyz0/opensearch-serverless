@@ -20,8 +20,8 @@ fn an_assembled_node_answers_every_hybrid_fixture_as_the_stock_plugin_did() {
         .collect();
     assert_eq!(
         fixtures.len(),
-        7,
-        "one shard, three shards, filtered knn, refusals, and RRF on one shard, on three, and its configuration"
+        9,
+        "one shard, three shards, filtered knn, refusals, RRF on one shard, on three, and its configuration, and aggregations on one shard and on three"
     );
     let failed: Vec<String> = fixtures
         .into_iter()
