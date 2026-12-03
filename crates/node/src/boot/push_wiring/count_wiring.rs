@@ -14,12 +14,13 @@ use oss_transport::version::WireVersion;
 use crate::boot::BootError;
 use crate::boot::ism_loop::Slot;
 use crate::ism_watch::{
-    CountWatch, LocalAnswer, QueuedReporter, Sending, TransportThresholdLink, WatchHandler,
+    CountWatch, LocalAnswer, LocalWatch, QueuedReporter, Sending, TransportThresholdLink,
+    TransportWatchLink, WatchHandler,
 };
 
 /// The owner on this node, reached through the handler `ism_loop` sets once
 /// the scheduler exists.
-struct ThroughSlot(Slot);
+struct ThroughSlot(Arc<OnceLock<Arc<dyn Handler>>>);
 
 impl LocalAnswer for ThroughSlot {
     fn answer(&self, request: &ThresholdRequest, _: i64) -> ThresholdResponse {
@@ -53,6 +54,35 @@ impl LocalAnswer for ThroughSlot {
     }
 }
 
+/// This node's writer, reached through the watch action's handler.
+struct WatchThroughSlot(Arc<OnceLock<Arc<dyn Handler>>>);
+
+impl LocalWatch for WatchThroughSlot {
+    fn watch(&self, request: &oss_transport::actions::watch::WatchRequest) -> bool {
+        let Some(handler) = self.0.get() else {
+            return false;
+        };
+        let mut message = Vec::new();
+        if request
+            .write(&mut Output::new(&mut message, 64 << 10))
+            .is_err()
+        {
+            return false;
+        }
+        let variable = VariableHeader::default();
+        let asked = Request {
+            action: oss_transport::actions::watch::WATCH_ACTION,
+            variable: &variable,
+            message: &message,
+            version: WireVersion::SHELL,
+        };
+        let mut answer = Vec::new();
+        handler
+            .handle(&asked, &mut Output::new(&mut answer, 4096))
+            .is_ok()
+    }
+}
+
 fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -71,7 +101,7 @@ pub(super) fn wire(
 ) -> Result<(), BootError> {
     let local = Arc::new(OnceLock::new());
     local
-        .set(Arc::new(ThroughSlot(Arc::clone(threshold))) as Arc<dyn LocalAnswer>)
+        .set(Arc::new(ThroughSlot(Arc::clone(&threshold.handler))) as Arc<dyn LocalAnswer>)
         .ok();
     let cell = Arc::new(OnceLock::new());
     let reporter = QueuedReporter::start(Sending {
@@ -90,6 +120,17 @@ pub(super) fn wire(
     cell.set(Arc::clone(&watch)).ok();
     let handler = WatchHandler::new(Arc::clone(&watch), Arc::clone(&assembled.role) as _);
     watch_slot.set(Arc::new(handler)).ok();
+    // The owner, on a node that runs the runner, tells writers through these.
+    threshold
+        .watching
+        .set((
+            Arc::new(TransportWatchLink::new(
+                Arc::clone(client),
+                Arc::clone(auth),
+            )),
+            Arc::new(WatchThroughSlot(Arc::clone(watch_slot))),
+        ))
+        .ok();
     assembled.role.set_count_watch(watch);
     Ok(())
 }

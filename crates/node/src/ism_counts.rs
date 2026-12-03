@@ -55,6 +55,8 @@ impl Counts for RegisterCounts {
             _ => return Ok(None),
         };
         let mut total = 0u64;
+        // ALLOC: one count a shard of the index being verified.
+        let mut per_shard = Vec::with_capacity(usize::try_from(shards).unwrap_or(0));
         for shard in 0..shards {
             let at = ShardRef { index, uuid, shard };
             let key = at.manifest_key(&self.base).map_err(|e| e.to_string())?;
@@ -72,8 +74,27 @@ impl Counts for RegisterCounts {
                 return Ok(None);
             };
             total = total.saturating_add(docs);
+            per_shard.push(docs);
         }
-        Ok(Some(Verified { total, shards }))
+        Ok(Some(Verified {
+            total,
+            shards,
+            per_shard,
+        }))
+    }
+}
+
+impl crate::ism_watch::Shapes for RegisterCounts {
+    fn shape(&self, index: &str) -> Result<Option<(String, u32)>, String> {
+        // ALLOC: one buffer a read of a descriptor, buffer_bytes.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        Ok(self
+            .descriptors
+            .get(index, &mut buf)
+            .map_err(|e| e.to_string())?
+            // A bucketed index's manifests are in its bucket's: not watched.
+            .filter(|record| record.bucket.is_none())
+            .map(|record| (record.uuid.into_owned(), record.number_of_shards)))
     }
 }
 
