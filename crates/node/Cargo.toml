@@ -59,6 +59,7 @@ writer = [
     "dep:webpki-roots",
     "dep:oss-ml",
     "dep:zip",
+    "dep:serde_json",
 ]
 # The Kubernetes membership provider (docs/adr/0105): endpoint slices over ureq, off by default.
 kubernetes = ["dep:ureq", "dep:serde_json", "dep:oss-cluster"]
