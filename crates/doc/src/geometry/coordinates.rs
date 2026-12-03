@@ -52,7 +52,7 @@ fn flatten(value: &Json, out: &mut Vec<Tok>) {
 
 /// Jackson's `getDoubleValue` of a number token: an integer token is read
 /// as an integer first, so `-0` is `0.0` where `-0.0` stays negative.
-fn json_double(text: &str) -> f64 {
+pub(super) fn json_double(text: &str) -> f64 {
     let v = crate::mapping::java_parse_double(text).unwrap_or(f64::NAN);
     let integer = !text.contains(['.', 'e', 'E']);
     if integer && v == 0.0 { 0.0 } else { v }

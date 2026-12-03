@@ -1,0 +1,40 @@
+// Inputs for LegacyWktTokens.java, one a line, Java escapes decoded.
+POINT (1 2)
+POINT(1.5 -2e3)
+point ( +1 , 2 )
+LINESTRING (0 0, 1 1)
+BBOX (1, 2, 3, 4)
+POINT EMPTY
+GEOMETRYCOLLECTION (POINT (1 2), LINESTRING (0 0, 1 1))
+\u0001POINT\u0002(\u00031\u001f2 )
+POINT\t(1\n2\r)
+POINT (1 2) # a comment
+POINT # comment\n(1 2)
+POINT #\r(1 2)
+#only a comment
+POINT (1 2)#x\n)
+POINT (1 2)*
+POINT ("1" '2')
+POINT (1;2)
+POINT (\u00a01 2)
+POINT (\u00ff2 3)
+POINT (\u007f 3)
+POINT (\u0080 3)
+POINT (\u009f 3)
+POINT (\u0100x 3)
+POINT (\u4e2d\u6587 3)
+POINT (\ud83d\ude00 3)
+POINT (1_2 3)
+POINT (1/2 3)
+POINT (1e+5 -.5)
+POINT (0x1p3 NaN)
+POINT (Infinity -Infinity)
+EMPTY
+   
+POINT (1 2)\u0000
+a-b+c.d
+((,))
+POINT (1 2) extra
+[POINT]
+{1 2}
+POINT (1\\2)
