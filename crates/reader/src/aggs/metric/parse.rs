@@ -423,8 +423,9 @@ fn parse_definition(
                 if !parse_bucket(p, &mut agg)? {
                     match metric {
                         Metric::Percentiles | Metric::PercentileRanks => {
-                            let (field, options) = parse_percentiles_body(p, metric, name)?;
-                            (agg.field, agg.percentiles) = (field, options);
+                            let (field, options, missing) =
+                                parse_percentiles_body(p, metric, name)?;
+                            (agg.field, agg.percentiles, agg.missing) = (field, options, missing);
                         }
                         Metric::TopHits => {
                             // ALLOC: one box a `top_hits`, bounded by the body's recording.

@@ -4,8 +4,9 @@
 //! response body, at OpenSearch 3.10.0
 //! (server/src/main/java/org/opensearch/search/aggregations/metrics/).
 //!
-//! Only the t-digest method is served; `hdr`, `missing`, `value_type`,
-//! `format` and `script` are refused as not served yet.
+//! Only the t-digest method is served; `missing` is read as the numeric
+//! metrics read it (`missing.rs`); `hdr`, `value_type`, `format` and
+//! `script` are refused as not served yet.
 
 use std::io::{self, Write};
 
@@ -263,7 +264,7 @@ pub fn parse_percentiles_body(
     p: &mut Parser<'_>,
     metric: Metric,
     name: &str,
-) -> Result<(String, PercentilesOptions), DslError> {
+) -> Result<(String, PercentilesOptions, Option<String>), DslError> {
     let ty = metric.name();
     let ranks = metric == Metric::PercentileRanks;
     let (keys, values_key) = if ranks {
@@ -274,6 +275,7 @@ pub fn parse_percentiles_body(
     let mut field: Option<String> = None;
     let mut options = PercentilesOptions::default();
     let mut points: Option<Vec<f64>> = None;
+    let mut missing: Option<String> = None;
     let mut key = "";
     let mut key_at = p.location();
     loop {
@@ -297,6 +299,8 @@ pub fn parse_percentiles_body(
         let accepted = match key {
             "field" => kind == Kind::String,
             "keyed" => matches!(kind, Kind::Bool | Kind::String),
+            // `objectText`, as the other metrics read it.
+            "missing" => matches!(kind, Kind::Number | Kind::String | Kind::Bool),
             "tdigest" => kind == Kind::StartObject,
             k if k == values_key => {
                 matches!(kind, Kind::StartArray | Kind::Number | Kind::String)
@@ -315,6 +319,8 @@ pub fn parse_percentiles_body(
             // ALLOC: one field name an aggregation, bounded by the body's recording.
             "field" => field = Some(p.text().to_owned()),
             "keyed" => options.keyed = bool_value(p).map_err(|e| failed(p, ty, key, e))?,
+            // ALLOC: one value an aggregation, bounded by the body's recording.
+            "missing" => missing = Some(p.text().to_owned()),
             "tdigest" => options.compression = parse_tdigest(p, ty)?,
             _ => points = Some(parse_doubles(p, kind, ty, key)?),
         }
@@ -343,7 +349,7 @@ pub fn parse_percentiles_body(
             )));
         }
     }
-    Ok((field, options))
+    Ok((field, options, missing))
 }
 
 /// The builders' constructors: the keys checked and sorted, the default
