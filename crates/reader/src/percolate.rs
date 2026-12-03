@@ -1,0 +1,350 @@
+//! The matches of a `percolate` query, found before the query tree is
+//! built, as `PercolateQuery` (modules/percolator, OpenSearch 3.10.0) finds
+//! them: the given documents are indexed in one in-memory segment, and each
+//! stored query of the shard is run over it.
+//!
+//! Slice 1 extracts no terms, so every stored query is a candidate: those
+//! whose `<field>.extraction_result` holds `failed`. Each one's `_source` is
+//! read, its query taken from the field, parsed and built against the
+//! mapping, and run over the segment. A candidate matches when its query
+//! matches a given root document; its score is the query's best score
+//! there, as `PercolateQuery` scores with scores needed.
+
+use std::collections::HashMap;
+
+use lucene_search::extended_query::{DocAndScoreQuery, ExtendedQuery};
+use lucene_search::field_norms::FieldNorms;
+use lucene_search::index_searcher::IndexSearcher;
+use lucene_search::multi_segment::OpenSegment;
+use lucene_search::{BooleanQuery, Clause, TermQuery};
+use oss_blob::BlobStore;
+use oss_doc::document::{EXTRACTION_FAILED, extraction_result_field};
+use oss_doc::mapping::json::{self, Json};
+use oss_doc::mapping::{FieldType as DocType, Mapping as DocMapping};
+use oss_format::WalRecord;
+use oss_rest::json::{Limits, Tokenizer};
+
+use crate::OpenShard;
+use crate::dsl::queries::More;
+use crate::dsl::queries::nested_build::skip_nested;
+use crate::dsl::queries::percolate::Percolate;
+use crate::dsl::{Query, Recorder, SearchSource};
+use crate::failure::Failure;
+use crate::knn::KnnResults;
+use crate::lucene_query::{QueryContext, to_lucene};
+use crate::overlay::{Overlay, estimate_bytes};
+use crate::search_query_fields::scored_fields;
+
+/// The most bytes a stored query's recorded tokens may take: a document's
+/// bound.
+const MAX_QUERY_RECORDED_BYTES: usize = 4 << 20;
+
+/// Calls `f` for each `percolate` node a search reaches: through `bool`,
+/// `constant_score`, `dis_max`, `function_score`'s query and `nested`, as a
+/// top-k `knn` is reached. A node anywhere else is refused when the tree is
+/// built.
+fn visit<'q>(q: &'q Query, f: &mut dyn FnMut(&'q Percolate)) {
+    match q {
+        Query::Named(n) => visit(&n.query, f),
+        Query::Bool(b) => b
+            .must
+            .iter()
+            .chain(&b.should)
+            .chain(&b.must_not)
+            .chain(&b.filter)
+            .for_each(|c| visit(c, f)),
+        Query::More(m) => match m.as_ref() {
+            More::Percolate(p) => f(p),
+            More::ConstantScore { filter, .. } => visit(filter, f),
+            More::DisMax { queries, .. } => queries.iter().for_each(|q| visit(q, f)),
+            More::FunctionScore(fs, _) => {
+                if let Some(q) = &fs.query {
+                    visit(q, f);
+                }
+            }
+            More::Nested(n, _) => visit(&n.query, f),
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
+/// Every `percolate` node of `query` that is run before the tree is built.
+pub(crate) fn nodes(query: &Query) -> Vec<&Percolate> {
+    // ALLOC: one entry a percolate query, at most the query's clauses.
+    let mut out = Vec::new();
+    visit(query, &mut |p| out.push(p));
+    out
+}
+
+fn engine(e: impl std::fmt::Display) -> Failure {
+    // ALLOC: error path; one message.
+    Failure::plain("illegal_state_exception", e.to_string())
+}
+
+fn shard_failure(reason: String) -> Failure {
+    Failure::opensearch("query_shard_exception", reason)
+}
+
+/// The index's mapping as the writer reads it, to index the given documents.
+fn doc_mapping<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    pinned: bool,
+) -> Result<DocMapping, Failure> {
+    let text = shard.meta.mapping.json();
+    let text = (!text.trim().is_empty()).then_some(text);
+    if pinned {
+        DocMapping::from_descriptor_pinned(text)
+    } else {
+        DocMapping::from_descriptor(text)
+    }
+    // ALLOC: error path; one message.
+    .map_err(|e| engine(format!("mapping: {e:?}")))
+}
+
+/// `doToQuery`'s checks of the field.
+fn check_field(mapping: &DocMapping, field: &str) -> Result<(), Failure> {
+    let leaves = mapping.leaves();
+    let Some((_, leaf)) = leaves.iter().find(|(path, _)| path == field) else {
+        // ALLOC: error path; one message.
+        return Err(shard_failure(format!("field [{field}] does not exist")));
+    };
+    if leaf.ty() != DocType::Percolator {
+        // ALLOC: error path; one message.
+        return Err(shard_failure(format!(
+            "expected field [{field}] to be of type [percolator], but is of type [{}]",
+            leaf.ty().name()
+        )));
+    }
+    Ok(())
+}
+
+/// The value at the dotted `path` of a stored document's source: a dotted
+/// name may be split at any of its dots, `a.b.c` being `a` then `b.c`, or
+/// `a.b` then `c`.
+fn at_path<'j>(source: &'j Json, path: &str) -> Option<&'j Json> {
+    if let Some(v) = source.get(path) {
+        return Some(v);
+    }
+    path.match_indices('.').find_map(|(i, _)| {
+        let (head, rest) = path.split_at(i);
+        let inner = source.get(head)?;
+        at_path(inner, rest.strip_prefix('.')?)
+    })
+}
+
+/// A stored query's text read as a search body's `query`.
+fn parse_stored(query: &str) -> Result<Query, Failure> {
+    // ALLOC: one body a stored query, bounded by the stored document.
+    let body = format!("{{\"query\":{query}}}");
+    let mut rec = Recorder::new(MAX_QUERY_RECORDED_BYTES);
+    let mut t = Tokenizer::new(Limits::default());
+    t.feed(body.as_bytes(), &mut rec)
+        .and_then(|()| t.finish(&mut rec))
+        .map_err(|e| e.into_failure())?;
+    let source = SearchSource::parse(&rec).map_err(|e| e.into_failure())?;
+    Ok(source.query.unwrap_or(Query::MatchAll { boost: 1.0 }))
+}
+
+/// The given documents as records of the writer's log, numbered from 0.
+fn records(documents: &[String]) -> Vec<WalRecord<'_>> {
+    documents
+        .iter()
+        .zip(0_i64..)
+        // ALLOC: one id a given document, bounded by the request body.
+        .map(|(doc, n)| WalRecord::index(n.to_string(), doc.as_str(), n, 1, 1))
+        // ALLOC: one record a given document, as above.
+        .collect()
+}
+
+/// The given documents, indexed as the writer would index them.
+fn index_documents(
+    mapping: &DocMapping,
+    documents: &[String],
+    cx: &QueryContext<'_>,
+) -> Result<Overlay, Failure> {
+    let records = records(documents);
+    let modules = cx.pinned.map(|p| p.modules()).unwrap_or_default();
+    let bytes = estimate_bytes(&records);
+    Overlay::build_over_with(mapping, &records, -1, bytes, &Default::default(), &modules).map_err(
+        |e| match e {
+            crate::overlay::BuildError::Record { reason, .. } => {
+                Failure::plain("mapper_parsing_exception", reason)
+            }
+            // ALLOC: error path; one message.
+            other => engine(format!("{other:?}")),
+        },
+    )
+}
+
+/// Collects a segment's matching documents.
+struct Docs(Vec<i32>);
+
+impl lucene_search::collector::Collector for Docs {
+    fn collect(&mut self, doc_id: i32) {
+        // ALLOC: one entry a stored query of the segment, within the bytes
+        // `reserved` counts for the search.
+        self.0.push(doc_id);
+    }
+}
+
+/// The live stored queries of `field` in `segment`, by their numbers in the
+/// segment, ascending: the postings of `failed` in `<field>.extraction_result`.
+fn candidates(segment: &OpenSegment<'_>, field: &str) -> Result<Vec<i32>, Failure> {
+    let query = TermQuery::new(extraction_result_field(field), EXTRACTION_FAILED.as_bytes());
+    // ALLOC: empty until the collector pushes.
+    let mut docs = Docs(Vec::new());
+    lucene_search::search_term_query(
+        segment.fields,
+        segment.doc_in,
+        segment.live_docs,
+        &query,
+        &mut docs,
+    )
+    .map_err(engine)?;
+    Ok(docs.0)
+}
+
+/// The bytes a search's percolate queries hold on a shard of `docs`
+/// documents: for each, the in-memory segment of its documents, one
+/// segment's candidates and one document and score a match, at most one of
+/// each a document. What the caller reserves before searching.
+pub(crate) fn reserved(query: Option<&Query>, docs: usize) -> usize {
+    let Some(query) = query else {
+        return 0;
+    };
+    nodes(query).iter().fold(0usize, |total, node| {
+        let records = records(&node.documents);
+        total
+            .saturating_add(estimate_bytes(&records))
+            .saturating_add(docs.saturating_mul(BYTES_A_STORED_QUERY))
+    })
+}
+
+/// What one stored query costs at the pass's peak: its number among the
+/// segment's candidates (4 bytes, 8 once the list doubles), the stored-field
+/// prefetch's chunk range and slice for it (16 each), its match's document
+/// and score (8, 16 once doubled), `DocAndScoreQuery`'s split copy of those
+/// (8) and the segment's local numbers taken from it (4).
+const BYTES_A_STORED_QUERY: usize = 72;
+
+/// The best score of `query` over the given documents' roots, if it
+/// matches one.
+fn best_score(
+    overlay: &Overlay,
+    query: BooleanQuery,
+    mapping: &crate::mapping::Mapping,
+) -> Result<Option<f32>, Failure> {
+    let Some(reader) = overlay.reader() else {
+        return Ok(None);
+    };
+    let query = skip_nested(query, mapping);
+    let fields = scored_fields(&query);
+    let owned = reader.field_norms_by_field(&fields).map_err(engine)?;
+    // ALLOC: one entry a segment, one segment.
+    let norms: Vec<Option<&HashMap<String, FieldNorms<'_>>>> = owned.iter().map(Some).collect();
+    let mut opened = reader.open_segments().map_err(engine)?;
+    // The segment is in memory: its points cost nothing to open.
+    opened.open_points().map_err(engine)?;
+    let segments = opened.as_open_segments();
+    let searcher = IndexSearcher::new(&segments, &norms).map_err(engine)?;
+    let top = searcher.search(&query, 1).map_err(engine)?;
+    Ok(top.score_docs.first().map(|d| d.score))
+}
+
+/// The score of the stored query of shard document `doc` over the given
+/// documents, if it matches one of them.
+fn verify<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    doc: i32,
+    node: &Percolate,
+    overlay: &Overlay,
+    stored_cx: &QueryContext<'_>,
+    cx: &QueryContext<'_>,
+) -> Result<Option<f32>, Failure> {
+    let Some(source) = crate::response::stored_source(shard, doc).map_err(engine)? else {
+        return Ok(None);
+    };
+    // ALLOC: one stored document's tree at a time, bounded by its source.
+    let source = json::parse(&source).map_err(|e| engine(format!("{e:?}")))?;
+    let Some(stored) = at_path(&source, &node.field) else {
+        return Ok(None);
+    };
+    let query = parse_stored(&stored.to_json())?;
+    let built = to_lucene(&query, stored_cx)?;
+    best_score(overlay, built, cx.mapping)
+}
+
+/// Finds the matches of each of `nodes` over `segments` of `shard`, and
+/// records each as a fixed set of documents and scores in `results`.
+pub(crate) fn run<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    segments: &[OpenSegment<'_>],
+    nodes: &[&Percolate],
+    cx: &QueryContext<'_>,
+    results: &mut KnnResults,
+) -> Result<(), Failure> {
+    if nodes.is_empty() {
+        return Ok(());
+    }
+    let pinned = cx.pinned.is_some_and(|p| !p.modules().is_empty());
+    let mapping = doc_mapping(shard, pinned)?;
+    // ALLOC: one entry a segment.
+    let bases: Vec<i32> = segments.iter().map(|s| s.doc_base).collect();
+    let readers = shard.reader.segment_readers();
+    for node in nodes {
+        if node.documents.is_empty() {
+            return Err(Failure::plain(
+                "illegal_state_exception",
+                "no document to percolate",
+            ));
+        }
+        check_field(&mapping, &node.field)?;
+        let overlay = index_documents(&mapping, &node.documents, cx)?;
+        let stored_cx = QueryContext {
+            mapping: cx.mapping,
+            analyzer: cx.analyzer,
+            max_doc: overlay.doc_count(),
+            knn: None,
+            pinned: cx.pinned,
+            now_millis: cx.now_millis,
+            shard: None,
+        };
+        // ALLOC: one entry a match, at most the candidates.
+        let mut pairs = Vec::new();
+        for segment in segments {
+            let docs = candidates(segment, &node.field)?;
+            if docs.is_empty() {
+                continue;
+            }
+            // The fetch phase's prefetch: the chunks of every candidate's
+            // stored fields arrive as one batch, not one read a query.
+            // A segment with candidates holds documents, so no empty segment
+            // at the same base is taken for it.
+            let reader = readers
+                .iter()
+                .find(|r| r.doc_base == segment.doc_base && r.max_doc > 0);
+            if let Some(reader) = reader {
+                reader.prefetch_stored_documents(&docs).map_err(engine)?;
+            }
+            for local in docs {
+                let doc = segment.doc_base.saturating_add(local);
+                if let Some(score) = verify(shard, doc, node, &overlay, &stored_cx, cx)? {
+                    pairs.push((doc, score));
+                }
+            }
+        }
+        results.insert_at(
+            std::ptr::from_ref(*node).addr(),
+            // ALLOC: one box a percolate query.
+            Clause::Extended(Box::new(ExtendedQuery::DocAndScore(DocAndScoreQuery::new(
+                pairs, &bases,
+            )))),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "percolate_tests.rs"]
+mod tests;

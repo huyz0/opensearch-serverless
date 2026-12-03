@@ -58,6 +58,10 @@ pub fn explain_id<S: BlobStore + 'static>(
         ))
     };
     if let Some(q) = &source.query {
+        // Refused before the pass would run every stored query.
+        if !crate::percolate::nodes(q).is_empty() {
+            return Err(refused("a percolate query"));
+        }
         let knn = crate::knn::prepare(shard, Some(q), &cx)
             .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?;
         if knn.is_some() {

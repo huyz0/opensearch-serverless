@@ -139,16 +139,15 @@ pub use crate::search_error::ShardError;
 /// most bytes one keyword sort value can hold.
 pub const MAX_TERM_BYTES: usize = 32_766;
 
-/// The most bytes a search of `source` on `shard` holds for its hits: the
-/// engine's collected hits and this module's, each with its sort values,
-/// and the engine's collector queue and value slots, which live beside its
-/// collected hits while they are built (counted as one more engine hit),
-/// for no more hits than the window or the shard's documents. A keyword
-/// sort value is counted at [`MAX_TERM_BYTES`] twice: two copies of a term
-/// are alive at once, the engine's slot and hit, then its hit and this
-/// module's. What the caller reserves before searching. A full window of
-/// 10,000 hits sorted by a long was measured at 157 bytes a hit beyond a
-/// one-hit search; this counts 192.
+/// The most bytes a search of `source` on `shard` holds for its hits, which
+/// the caller reserves before searching: the engine's collected hits and this
+/// module's, each with its sort values, and the engine's collector queue and
+/// value slots, which live beside its collected hits while they are built
+/// (one more engine hit), for no more hits than the window or the shard's
+/// documents. A keyword sort value counts [`MAX_TERM_BYTES`] twice: the
+/// engine's slot and hit, then its hit and this module's, are alive at once.
+/// A full window of 10,000 hits sorted by a long was measured at 157 bytes a
+/// hit beyond a one-hit search; this counts 192.
 pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenShard<S>) -> usize {
     let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(0);
     let window = source
@@ -211,6 +210,7 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
         .saturating_add(crate::search_nested_bytes::bytes(source, shard))
         .saturating_add(crate::search_nested_bytes::list_bytes(source, shard))
         .saturating_add(crate::search_join::reserved(source, shard))
+        .saturating_add(crate::percolate::reserved(source.query.as_ref(), docs))
 }
 
 /// What a `terms` holds for each distinct value it counts while it

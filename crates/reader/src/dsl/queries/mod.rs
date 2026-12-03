@@ -42,6 +42,7 @@ pub mod more_like_this;
 pub mod nested;
 pub mod nested_build;
 pub mod parent_id;
+pub mod percolate;
 pub mod phrase_prefix;
 pub mod query_string;
 pub mod query_string_build;
@@ -101,6 +102,7 @@ pub const NAMES: &[&str] = &[
     "distance_feature",
     "rank_feature",
     "parent_id",
+    "percolate",
     "has_child",
     "has_parent",
     "combined_fields",
@@ -323,6 +325,8 @@ pub enum More {
     RankFeature(Box<rank_feature::RankFeature>, f32),
     /// `ParentIdQueryBuilder`, and its boost.
     ParentId(Box<parent_id::ParentId>, f32),
+    /// `PercolateQueryBuilder`.
+    Percolate(Box<percolate::Percolate>),
     /// `HasChildQueryBuilder` or `HasParentQueryBuilder`, and its boost.
     HasJoin(Box<has_join::HasJoin>, f32),
     /// `CombinedFieldsQueryBuilder`, and its boost.
@@ -372,6 +376,7 @@ impl More {
             | More::Span(_, boost)
             | More::MatchNone { boost } => *boost,
             More::Knn(q) => q.boost,
+            More::Percolate(q) => q.boost,
             More::GeoBoundingBox(q) => q.boost,
             More::GeoDistance(q) => q.boost,
             More::GeoPolygon(q) => q.boost,
@@ -417,6 +422,7 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "distance_feature" => distance_feature::parse(p),
         "rank_feature" => rank_feature::parse(p),
         "parent_id" => parent_id::parse(p),
+        "percolate" => percolate::parse(p),
         "has_child" => has_join::parse(p, true),
         "has_parent" => has_join::parse(p, false),
         "combined_fields" => combined_fields::parse(p),

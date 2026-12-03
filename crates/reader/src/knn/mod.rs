@@ -46,6 +46,17 @@ impl KnnResults {
         self.by_node.get(&std::ptr::from_ref(node).addr()).cloned()
     }
 
+    /// The answer found for the node at address `addr` before the tree was
+    /// built, such as a `percolate` query's matches.
+    pub fn answer_at(&self, addr: usize) -> Option<Clause> {
+        self.by_node.get(&addr).cloned()
+    }
+
+    /// Records `answer` as the node at address `addr`'s.
+    pub(crate) fn insert_at(&mut self, addr: usize, answer: Clause) {
+        self.by_node.insert(addr, answer);
+    }
+
     /// The path of the `nested` query around `node`.
     pub fn scope(&self, node: &Knn) -> Option<&str> {
         self.scopes
@@ -268,7 +279,8 @@ pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
     if query.is_some_and(any) {
         crate::vector_warm::warm(shard);
     }
-    if nodes.is_empty() {
+    let percolates = query.map(crate::percolate::nodes).unwrap_or_default();
+    if nodes.is_empty() && percolates.is_empty() {
         return Ok((!scopes.is_empty()).then(|| {
             (
                 KnnResults {
@@ -283,7 +295,10 @@ pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
     if nodes.iter().any(|k| k.filter.is_some()) {
         segments.open_points().map_err(engine)?;
     }
-    let results = run(&nodes, &segments.as_open_segments(), cx, scopes)?;
+    let open = segments.as_open_segments();
+    let mut results = run(&nodes, &open, cx, scopes)?;
+    crate::percolate::run(shard, &open, &percolates, cx, &mut results)?;
+    drop(open);
     Ok(Some((results, Some(segments))))
 }
 
