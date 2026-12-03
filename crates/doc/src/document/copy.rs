@@ -22,7 +22,7 @@ impl<'m> Parser<'m, '_> {
             // ALLOC: document parse or error path; one part a segment of a target's name.
             let parts: Vec<&str> = target.split('.').collect();
             match get_mapper(Some(mapping.root()), &parts) {
-                Some(Mapper::Leaf(l)) if l.ty() != FieldType::Knn => {
+                Some(Mapper::Leaf(l)) if !matches!(l.ty(), FieldType::Knn | FieldType::Join) => {
                     // ALLOC: document parse path; one target a `copy_to` name, bounded by the mapping.
                     targets.push((target.as_str(), l));
                 }

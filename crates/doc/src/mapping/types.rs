@@ -26,6 +26,10 @@ pub enum FieldType {
     Knn,
     /// `geo_point`: a latitude and longitude, as `LatLonPoint`s and doc values.
     GeoPoint,
+    /// `rank_feature`: one positive float, as a term of the `_feature` field.
+    RankFeature,
+    /// `join`: a relation name, and the id a parent and its children join on.
+    Join,
 }
 
 impl FieldType {
@@ -46,6 +50,8 @@ impl FieldType {
             "boolean" => FieldType::Boolean,
             "knn_vector" => FieldType::Knn,
             "geo_point" => FieldType::GeoPoint,
+            "rank_feature" => FieldType::RankFeature,
+            "join" => FieldType::Join,
             _ => return None,
         })
     }
@@ -60,6 +66,8 @@ impl FieldType {
             FieldType::Boolean => "boolean",
             FieldType::Knn => "knn_vector",
             FieldType::GeoPoint => "geo_point",
+            FieldType::RankFeature => "rank_feature",
+            FieldType::Join => "join",
         }
     }
 
@@ -74,6 +82,8 @@ impl FieldType {
             FieldType::Boolean => BOOLEAN,
             FieldType::Knn => KNN,
             FieldType::GeoPoint => GEO_POINT,
+            FieldType::RankFeature => RANK_FEATURE,
+            FieldType::Join => JOIN,
         }
     }
 }
@@ -100,10 +110,8 @@ pub(crate) const OTHER_TYPES: &[&str] = &[
     "double_range",
     "date_range",
     "ip_range",
-    "rank_feature",
     "rank_features",
     "percolator",
-    "join",
     "derived",
     "star_tree",
     "semantic",
@@ -321,6 +329,20 @@ pub(crate) const GEO_POINT: &[Def] = &[
     p("ignore_malformed", Kind::Explicit, Upd, D::Bool(false)),
     p("ignore_z_value", Kind::Explicit, Upd, D::Bool(true)),
     p("null_value", Kind::NullGeo, Upd, D::Null),
+];
+
+/// `RankFeatureFieldMapper.Builder.getParameters`
+/// (modules/mapper-extras), in its order.
+pub(crate) const RANK_FEATURE: &[Def] = &[
+    p("positive_score_impact", Kind::Bool, Fixed, D::Bool(true)),
+    p("meta", Kind::Meta, Upd, D::Empty),
+];
+
+/// What `ParentJoinFieldMapper.doXContentBody` writes, in its order: both,
+/// always. Its own parser reads them (`super::join`).
+pub(crate) const JOIN: &[Def] = &[
+    p("eager_global_ordinals", Kind::Bool, Upd, D::Bool(true)),
+    p("relations", Kind::Relations, Upd, D::Empty),
 ];
 
 /// `KNNVectorFieldMapper.Builder.getParameters`, in its order. The stored,

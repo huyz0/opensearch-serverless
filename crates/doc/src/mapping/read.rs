@@ -56,6 +56,7 @@ pub(super) fn parse_value(
         Kind::KnnDataType => Value::Str(super::knn::parse_data_type(node)?),
         Kind::KnnMethod => Value::Method(Box::new(super::knn::parse_method(node)?)),
         Kind::KnnSpace => Value::Str(super::knn::parse_space(node)?),
+        Kind::Relations => Value::Relations(super::join::relations(node)?),
         Kind::ScalingFactor => Value::Double(numbers::scaling_factor(node)?),
         Kind::NullGeo => {
             let (lat, lon) = crate::document::geo::null_point(node)?;

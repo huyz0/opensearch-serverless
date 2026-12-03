@@ -82,7 +82,10 @@ impl Shard<'_> {
             };
             let parsed = match fast {
                 Some(_) => None,
-                None => Some(document::parse(&self.mapping, id, source).map_err(Refused::Mapping)?),
+                None => Some(
+                    document::parse_routed(&self.mapping, id, routing, source)
+                        .map_err(Refused::Mapping)?,
+                ),
             };
             if let Some(grown) = parsed.as_ref().and_then(|p| p.grown.as_ref()) {
                 // ALLOC: the grown mapping, bounded by the total fields limit.

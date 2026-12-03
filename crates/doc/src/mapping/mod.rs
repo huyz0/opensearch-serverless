@@ -1,20 +1,17 @@
-//! An index's mapping: read from a request or a descriptor, merged with an
-//! update, and written back in the form `MapperService` keeps.
+//! An index's mapping: read from a request or a descriptor, merged with an update, and written
+//! back in the form `MapperService` keeps.
 //!
-//! Ported from `MapperService.merge`, `DocumentMapperParser.parse`,
-//! `RootObjectMapper` and the field mappers in `field` (server,
-//! OpenSearch 3.10), for the field types this writer indexes. The written
-//! form is `DocumentMapper.mappingSource()` without its `_doc` wrapper, as
-//! the shell stores it after an update and as `GET /<index>/_mapping`
-//! shows it: `dynamic`, `enabled`, metadata fields, the root's options,
-//! then `properties`, children sorted by name, each parameter written only
-//! when it differs from its default.
+//! Ported from `MapperService.merge`, `DocumentMapperParser.parse`, `RootObjectMapper` and the
+//! field mappers in `field` (server, OpenSearch 3.10), for the field types this writer indexes.
+//! The written form is `DocumentMapper.mappingSource()` without its `_doc` wrapper, as the shell
+//! stores it after an update and as `GET /<index>/_mapping` shows it: `dynamic`, `enabled`,
+//! metadata fields, the root's options, then `properties`, children sorted by name, each
+//! parameter written only when it differs from its default.
 //!
-//! The shell re-serializes a merged mapping through a `HashMap`, so the
-//! mappings it stores keep their members in hash order; two mappings are
-//! the same when they parse to the same [`Mapping`], whatever their order.
-//! A mapping this writer cannot index (a type or parameter it does not
-//! support) is refused with [`MappingError::unsupported`].
+//! The shell re-serializes a merged mapping through a `HashMap`, so the mappings it stores keep
+//! their members in hash order; two mappings are the same when they parse to the same
+//! [`Mapping`], whatever their order. A mapping this writer cannot index (a type or parameter it
+//! does not support) is refused with [`MappingError::unsupported`].
 
 mod copy_to;
 mod date_text;
@@ -23,6 +20,7 @@ mod error;
 mod field;
 mod geo;
 mod intern;
+mod join;
 pub mod json;
 mod knn;
 mod knn_faiss;
@@ -40,6 +38,7 @@ pub use dates::{Format, Formats};
 pub use error::{JAVA_PARSE, MappingError, UNSUPPORTED};
 pub use field::Leaf;
 pub use intern::{MappingInterner, TextInterner};
+pub use join::relations_of;
 pub use numbers::{Num, NumType, java_parse_double};
 pub use object::{Dynamic, Mapper, Object};
 pub use params::Value;
@@ -95,8 +94,7 @@ const ANALYZER_KEYS: [&str; 3] = ["analyzer", "search_analyzer", "search_quote_a
 /// What a caller of [`Mapping::parse_with`] indexes beyond the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParseOptions {
-    /// `None`: `knn_vector` is unsupported (the default). `Some(flag)`: it is
-    /// indexed, on an index whose `index.knn` setting is `flag`.
+    /// `None`: `knn_vector` is unsupported (default); `Some(flag)`: indexed, `index.knn` is `flag`.
     pub knn: Option<bool>,
     /// Whether a `knn_vector` that names a `model_id` is indexed: the caller
     /// holds the models. Off, such a mapping is unsupported.
@@ -143,7 +141,9 @@ impl Mapping {
     }
 
     fn parse_inner(text: &[u8], options: ParseOptions, pinned: bool) -> Result<Self, MappingError> {
-        let mapping = Self::parse_unwrapped(text).map_err(MappingError::failed_to_parse)?;
+        let mapping = Self::parse_unwrapped(text)
+            .and_then(|m| m.check_join().map(|()| m))
+            .map_err(MappingError::failed_to_parse)?;
         mapping.check_knn(options)?;
         mapping.check_nested(options)?;
         mapping.check_geo(options)?;
@@ -346,6 +346,7 @@ impl Mapping {
                 update.templates.clone()
             },
         };
+        merged.check_join()?;
         merged.check_limits()?;
         Ok(merged)
     }
@@ -447,14 +448,14 @@ impl Mapping {
 
     /// `MappingLookup.checkLimits`: fields and objects at most
     /// [`TOTAL_FIELDS_LIMIT`], objects at most [`DEPTH_LIMIT`] deep.
-    /// How many fields the total-fields limit counts: every object and
-    /// field, and every multi-field.
+    /// How many fields the total-fields limit counts: every object and field, every multi-field,
+    /// and a join field's parent-id fields and `_parent_join`.
     pub fn field_count(&self) -> usize {
         let mut count = 0usize;
         self.root.walk("", &mut |_, mapper| {
             count = count.saturating_add(1);
             if let Mapper::Leaf(leaf) = mapper {
-                count = count.saturating_add(leaf.multi_fields().len());
+                count = count.saturating_add(join::fields_beside(leaf));
             }
         });
         count

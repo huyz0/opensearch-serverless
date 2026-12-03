@@ -24,6 +24,11 @@ pub enum FieldValue {
     Bool(bool),
     /// A `knn_vector`'s components.
     Vector(Vec<f32>),
+    /// A `rank_feature`'s value, as `FeatureField` takes it.
+    Feature(f32),
+    /// A term of a `join` field or of one of its parent-id fields: one
+    /// untokenized term with sorted doc values.
+    JoinKey(String),
     /// A `geo_point`'s latitude and longitude.
     GeoPoint {
         /// Degrees north.
@@ -97,10 +102,13 @@ pub fn take(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
         FieldType::Boolean => boolean(leaf, tok, at),
         FieldType::Date => date(leaf, tok, at),
         FieldType::Number(ty) => number(leaf, ty, tok, at),
+        FieldType::RankFeature => super::feature::read(tok, at),
         // Read by the walker, which holds the array's tokens.
         FieldType::Knn => Err(MappingError::unsupported("knn_vector values")),
         // Read by the walker, which holds the value's tokens.
         FieldType::GeoPoint => Err(MappingError::unsupported("geo_point values")),
+        // Read by the walker, which adds the fields the relation joins on.
+        FieldType::Join => Err(MappingError::unsupported("join values")),
     }
 }
 

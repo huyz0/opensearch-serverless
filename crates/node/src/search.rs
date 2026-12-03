@@ -443,7 +443,7 @@ mod sql;
 #[path = "search_template.rs"]
 mod template;
 #[path = "search_uri_query.rs"]
-mod uri_query;
+pub(crate) mod uri_query;
 pub use body::DocSource;
 use body::{read_source, record_body};
 pub(crate) use open_shard::lock_pushed;

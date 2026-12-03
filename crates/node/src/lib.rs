@@ -275,6 +275,8 @@ pub mod search_pipeline_route;
 pub mod search_queue;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod search_shard_action;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+pub mod search_shards_route;
 #[cfg(feature = "reader")]
 pub mod search_slots;
 #[cfg(feature = "writer")]

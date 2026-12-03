@@ -72,8 +72,12 @@ fn bulk(cluster: &Cluster, slot: usize, index: &str, ids: std::ops::Range<u32>) 
             "{{\"index\":{{\"_index\":\"{index}\",\"_id\":\"w{n}\"{routing}}}}}\n{{\"n\":{n}}}\n"
         ));
     }
-    let r = cluster.call(slot, "POST", "/_bulk", Some(&body));
-    r.status == 200 && r.text().contains("\"errors\":false")
+    // A stalled node can hold a write past the client's read timeout, and
+    // the reply then has no head: not acknowledged, as a refusal is.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cluster.call(slot, "POST", "/_bulk", Some(&body))
+    }))
+    .is_ok_and(|r| r.status == 200 && r.text().contains("\"errors\":false"))
 }
 
 /// Writes `w{n}` for each `n` of `ids` under the one routing value `same`.

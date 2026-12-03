@@ -10,14 +10,14 @@ use crate::mapping::{
 use super::lookup::{contains_disabled, get_mapper};
 use super::preview::preview;
 use super::reader::{Reader, Tok};
-use super::values::{Taken, take};
+use super::values::{FieldValue, Taken, take};
 use super::{ParsedDocument, dynamic_object, split_path};
 
 /// `index.mapping.depth.limit`'s default, for objects and for arrays.
 const DEPTH_LIMIT: usize = 20;
 
 /// Metadata fields a document body may not hold.
-const METADATA_FIELDS: [&str; 10] = [
+const METADATA_FIELDS: [&str; 11] = [
     "_id",
     "_index",
     "_routing",
@@ -28,6 +28,7 @@ const METADATA_FIELDS: [&str; 10] = [
     "_field_names",
     "_ignored",
     "_nested_path",
+    "_feature",
 ];
 
 /// The metadata field a document may set: `DocCountFieldMapper`.
@@ -57,11 +58,12 @@ pub struct Parser<'m, 'a> {
     pub(super) array_depth: usize,
     pub(super) out: ParsedDocument,
     pub(super) update: Object,
-    /// Fields the mapping had, and fields the update adds, as the total
-    /// fields limit counts them.
+    /// Fields the mapping had, and fields the update adds, as the total fields limit counts them.
     pub(super) existing: usize,
     pub(super) added: usize,
     pub(super) conflict: Option<MappingError>,
+    /// Whether the document has a routing value, where the caller knows (`parse_routed`).
+    pub(super) routed: Option<bool>,
 }
 
 impl<'m, 'a> Parser<'m, 'a> {
@@ -80,11 +82,11 @@ impl<'m, 'a> Parser<'m, 'a> {
             existing: mapping.field_count(),
             added: 0,
             conflict: None,
+            routed: None,
         }
     }
 
-    /// The values, the dynamic additions, and the first conflict between
-    /// two of them.
+    /// The values, the dynamic additions, and the first conflict between two of them.
     pub fn finish(self) -> (ParsedDocument, Object, Option<MappingError>) {
         (self.out, self.update, self.conflict)
     }
@@ -319,14 +321,20 @@ impl<'m, 'a> Parser<'m, 'a> {
         full: &str,
         tok: Tok,
     ) -> Result<(), MappingError> {
-        if leaf.ty() == FieldType::Knn {
-            return self.vector_value(leaf, full, tok);
-        }
-        if leaf.ty() == FieldType::GeoPoint {
-            return self.geo_value(leaf, full, tok);
+        match leaf.ty() {
+            FieldType::Knn => return self.vector_value(leaf, full, tok),
+            FieldType::GeoPoint => return self.geo_value(leaf, full, tok),
+            FieldType::Join => return self.join_value(leaf, full, tok),
+            _ => {}
         }
         let at = self.reader.at();
-        match take(leaf, &tok, at) {
+        let taken = take(leaf, &tok, at).and_then(|t| match t {
+            Taken::Value(FieldValue::Feature(v)) => {
+                super::feature::rank_feature(leaf, full, v, &self.out.fields)
+            }
+            t => Ok(t),
+        });
+        match taken {
             // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
             Ok(Taken::Value(v)) => self.out.fields.push((full.to_owned(), v)),
             Ok(Taken::Nothing) => {}

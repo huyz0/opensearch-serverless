@@ -8,7 +8,9 @@
 
 mod copy;
 mod dynamic;
+mod feature;
 pub mod geo;
+mod join;
 mod lookup;
 mod nested;
 mod preview;
@@ -64,7 +66,32 @@ pub struct ParsedDocument {
 /// or a dynamic field whose values disagree on its type
 /// (`illegal_argument_exception`).
 pub fn parse(mapping: &Mapping, id: &str, source: &[u8]) -> Result<ParsedDocument, MappingError> {
+    parse_with(walk::Parser::new(mapping, id, source), mapping)
+}
+
+/// As [`parse`], for a document written with `routing`, which a child of a
+/// `join` field must have: the writer's parse. The reader's overlay reads
+/// documents the writer accepted with [`parse`].
+///
+/// # Errors
+///
+/// As [`parse`], and `[routing] is missing for join field [...]`.
+pub fn parse_routed(
+    mapping: &Mapping,
+    id: &str,
+    routing: Option<&str>,
+    source: &[u8],
+) -> Result<ParsedDocument, MappingError> {
     let mut parser = walk::Parser::new(mapping, id, source);
+    // `IndexRequest.routing("")` keeps no routing.
+    parser.routed = Some(routing.is_some_and(|r| !r.is_empty()));
+    parse_with(parser, mapping)
+}
+
+fn parse_with(
+    mut parser: walk::Parser<'_, '_>,
+    mapping: &Mapping,
+) -> Result<ParsedDocument, MappingError> {
     parser.document().map_err(wrap)?;
     let (mut doc, update, conflict) = parser.finish();
     if let Some(e) = conflict {

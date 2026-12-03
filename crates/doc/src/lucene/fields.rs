@@ -48,6 +48,11 @@ pub enum Shape {
     Vector,
     /// A `geo_point`: a two-dimension point and a packed doc value.
     GeoPoint,
+    /// A `rank_feature`: a term of `_feature`, not a field of its own.
+    Feature,
+    /// A `join` field's or a parent-id field's term: untokenized, with
+    /// sorted doc values.
+    Join,
 }
 
 /// What a `knn_vector` field gives its `FieldInfo` and its graph.
@@ -198,6 +203,9 @@ impl Spec {
             FieldType::Knn => (Shape::Vector, IndexOptions::None, false, false),
             // A geo_point's `index` parameter has no effect: it is always indexed.
             FieldType::GeoPoint => (Shape::GeoPoint, IndexOptions::None, true, false),
+            FieldType::RankFeature => (Shape::Feature, IndexOptions::None, false, false),
+            // Its values are join terms (`Spec::join_term`), never the leaf's own.
+            FieldType::Join => (Shape::Join, IndexOptions::None, false, false),
             FieldType::Number(n) => {
                 let shape = match n {
                     NumType::Byte | NumType::Short | NumType::Integer => Shape::Int,
@@ -218,6 +226,28 @@ impl Spec {
             doc_values,
             store,
             vector: (leaf.ty() == FieldType::Knn).then(|| VectorSpec::of(leaf)),
+        }
+    }
+
+    /// A metadata field's untokenized terms: docs only, no norms.
+    pub(super) fn meta_term() -> Self {
+        Spec {
+            shape: Shape::Keyword,
+            index_options: IndexOptions::Docs,
+            points: false,
+            norms: false,
+            doc_values: false,
+            store: false,
+            vector: None,
+        }
+    }
+
+    /// A join term's field: docs only, no norms, sorted doc values.
+    pub(super) fn join_term() -> Self {
+        Spec {
+            shape: Shape::Join,
+            doc_values: true,
+            ..Spec::meta_term()
         }
     }
 
@@ -252,10 +282,10 @@ impl Spec {
             .with_index_options(self.index_options)
             .with_omit_norms(self.inverted() && !self.norms);
         if self.doc_values {
-            let ty = if self.shape == Shape::Keyword {
-                DocValuesType::SortedSet
-            } else {
-                DocValuesType::SortedNumeric
+            let ty = match self.shape {
+                Shape::Keyword => DocValuesType::SortedSet,
+                Shape::Join => DocValuesType::Sorted,
+                _ => DocValuesType::SortedNumeric,
             };
             let skip = if self.shape == Shape::Date && name == TIMESTAMP_FIELD {
                 DocValuesSkipIndexType::Range
@@ -310,6 +340,9 @@ pub enum MetaField {
     /// `__soft_deletes`: numeric doc values 1 on a replaced or deleted
     /// document, the engine's soft-deletes field.
     SoftDeletes,
+    /// `_feature`: one term a `rank_feature` value, its field's full name,
+    /// at the frequency that encodes the value (`FeatureField`).
+    Feature,
 }
 
 impl MetaField {
@@ -327,6 +360,7 @@ impl MetaField {
             MetaField::NestedPath => "_nested_path",
             MetaField::Tombstone => "_tombstone",
             MetaField::SoftDeletes => "__soft_deletes",
+            MetaField::Feature => "_feature",
         }
     }
 
@@ -343,6 +377,9 @@ impl MetaField {
             | MetaField::Ignored
             | MetaField::NestedPath => info
                 .with_index_options(IndexOptions::Docs)
+                .with_omit_norms(true),
+            MetaField::Feature => info
+                .with_index_options(IndexOptions::DocsAndFreqs)
                 .with_omit_norms(true),
             MetaField::SeqNo => numeric(info).with_points(1, 1, 8),
             MetaField::PrimaryTerm | MetaField::Version | MetaField::Tombstone => numeric(info),

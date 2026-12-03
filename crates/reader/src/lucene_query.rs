@@ -246,6 +246,17 @@ pub(crate) fn field_type<'m>(
 
 /// `MappedFieldType.termQuery` for each type of the subset.
 pub(crate) fn term(cx: &QueryContext<'_>, field: &str, value: &Value) -> Result<Clause, Failure> {
+    if cx
+        .mapping
+        .get(field)
+        .is_some_and(|f| f.rank_feature.is_some())
+    {
+        // `RankFeatureFieldType.termQuery`.
+        return Err(Failure::plain(
+            "illegal_argument_exception",
+            "Queries on [rank_feature] fields are not supported",
+        ));
+    }
     let Some(ty) = field_type(cx, field)? else {
         return Ok(match_none());
     };
