@@ -39,6 +39,7 @@ fn shard(docs: &[i32], lists: Vec<Vec<(usize, f32)>>) -> Hits {
         meta: oss_reader::fetch::hit_meta::HitMeta::default(),
         inner: Vec::new(),
         terminated_early: None,
+        suggest: Vec::new(),
     }
 }
 
@@ -258,4 +259,21 @@ fn a_min_score_total_is_held_to_the_tracked_bound_and_a_shard_with_no_hits_adds_
     // A bound of zero or below counts every hit.
     let exact = run(Some(-1));
     assert!(exact.contains(r#""value":2,"relation":"eq""#), "{exact}");
+}
+
+#[test]
+fn a_field_sorted_hybrid_search_skips_the_fusion_and_keeps_the_merge_order() {
+    let make = || {
+        let mut one = shard(&[1], vec![vec![(0, 4.0)]]);
+        one.hits[0].score = Some(3.0);
+        Fake(vec![Some(one)])
+    };
+    let sorted = Fusion {
+        sorted: true,
+        ..Fusion::default()
+    };
+    let b = body(&make(), &params(Some(sorted), 10));
+    assert!(b.contains(r#""s":3"#), "{b}");
+    let fused = body(&make(), &params(Some(Fusion::default()), 10));
+    assert!(!fused.contains(r#""s":3"#), "{fused}");
 }

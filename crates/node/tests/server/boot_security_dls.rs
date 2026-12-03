@@ -231,6 +231,12 @@ fn a_dls_identity_is_refused_the_routes_that_cannot_carry_the_filter() {
         ("POST", "/docs/_delete_by_query", Some("{}")),
         ("GET", "/docs/_search_shards", None),
         ("GET", "/_search_shards", None),
+        // The suggester reads terms of documents the filter hides.
+        (
+            "POST",
+            "/docs/_search",
+            Some(r#"{"suggest":{"s":{"text":"s3","term":{"field":"secret"}}}}"#),
+        ),
     ] {
         let r = send(&n, USER, method, target, body);
         assert_eq!(r.0, 403, "{method} {target}: {r:?}");

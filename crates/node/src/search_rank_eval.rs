@@ -157,6 +157,7 @@ fn search_source(
         (!source.aggs.is_empty(), "contain aggregations"),
         (source.explain, "use explain"),
         (source.highlight.is_some(), "contain a highlighter section"),
+        (source.suggest.is_some(), "contain a suggest section"),
     ] {
         if present {
             return Err(RestError::illegal_argument(if what == "use explain" {

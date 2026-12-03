@@ -60,6 +60,9 @@ pub struct Fusion {
     /// dropped after the fusion, and the total counts the hits that remain.
     /// Set from the request, not by a processor.
     pub min_score: Option<f32>,
+    /// Whether the search sorts by fields: the hits are then the sub-queries'
+    /// own, ordered by the sort, and no score is fused. Set from the request.
+    pub sorted: bool,
 }
 
 impl Default for Fusion {
@@ -71,6 +74,7 @@ impl Default for Fusion {
             weights: Vec::new(),
             rank_constant: None,
             min_score: None,
+            sorted: false,
         }
     }
 }

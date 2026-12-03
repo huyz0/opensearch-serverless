@@ -210,6 +210,16 @@ pub fn suggest(unknown: &str, candidates: &[&str]) -> String {
     format!(" did you mean any of [{}]?", keys.join(", "))
 }
 
+/// `from(int)`: refuses a negative value.
+pub(crate) fn non_negative(name: &str, n: i32) -> Result<usize, DslError> {
+    usize::try_from(n).map_err(|_| {
+        // ALLOC: error path; one message.
+        DslError::illegal(format!(
+            "[{name}] parameter cannot be negative, found [{n}]"
+        ))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

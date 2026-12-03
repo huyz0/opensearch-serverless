@@ -142,6 +142,8 @@ pub enum SearchFailure<E> {
     Aggs(AggsError),
     /// The sub-query scores of a `hybrid` query cannot be fused.
     Fusion(String),
+    /// The shards' suggestions cannot be merged: they analysed a text apart.
+    Suggest(String),
     /// A shard could not render the hits the page took from it.
     Fetch {
         /// The shard's number.
@@ -210,8 +212,11 @@ fn search_scoped<T: Shards>(
         };
     }
     let fused = match &p.fusion {
-        Some(fusion) => fuse_shards(t, &mut queries, fusion)?,
-        // ALLOC: one entry a hit the shards kept, at most five times the pagination depth.
+        Some(fusion) if !fusion.sorted => fuse_shards(t, &mut queries, fusion)?,
+        // A sort by fields orders the sub-queries' own hits, with no fusion.
+        // ALLOC: empty, nothing is reserved until a hit is pushed.
+        Some(_) => Vec::new(),
+        // ALLOC: empty, nothing is reserved until a hit is pushed.
         None => Vec::new(),
     };
     let mut merger: Merger<(usize, usize)> = Merger::new(p.from, p.size, p.sorts.clone());
@@ -290,6 +295,15 @@ fn search_scoped<T: Shards>(
             })
         },
     )?;
+    let suggest = oss_reader::suggest_reduce::reduce(
+        queries
+            .iter()
+            .flatten()
+            // ALLOC: each shard's suggestions, bounded by the request's.
+            .map(|q| t.hits(q).suggest.clone())
+            .collect(),
+    )
+    .map_err(SearchFailure::Suggest)?;
     // ALLOC: the response, bounded by the page's rendered hits.
     let mut out = Vec::new();
     // Writing to a vector cannot fail.
@@ -299,11 +313,9 @@ fn search_scoped<T: Shards>(
         &merged,
         &rendered,
         &failures,
-        shards,
-        answered,
+        (shards, answered),
         t,
-        &parts,
-        &top_bodies,
+        (&parts, &top_bodies, &suggest),
     );
     Ok(out)
 }

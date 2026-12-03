@@ -31,6 +31,8 @@ lucene-highlighter = { workspace = true }
 lucene-queryparser = { workspace = true }
 lucene-engine = { workspace = true }
 lucene-ivf = { workspace = true }
+# The term suggester: `DirectSpellChecker` and its string distances.
+lucene-suggest = { workspace = true }
 h3o = { workspace = true }
 
 [dev-dependencies]

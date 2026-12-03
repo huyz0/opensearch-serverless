@@ -87,5 +87,6 @@ mod shards;
 mod sql_budgets;
 mod sql_dedup;
 mod sql_where;
+mod term_suggest;
 mod uri_query;
 mod validate_query;

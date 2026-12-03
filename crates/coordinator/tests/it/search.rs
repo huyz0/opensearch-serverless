@@ -46,6 +46,7 @@ fn hits(total: u64, scored: &[f32], aggs: Vec<Partial>) -> Hits {
         meta: oss_reader::fetch::hit_meta::HitMeta::default(),
         inner: Vec::new(),
         terminated_early: None,
+        suggest: Vec::new(),
     }
 }
 

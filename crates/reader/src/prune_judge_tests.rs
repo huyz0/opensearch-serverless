@@ -197,4 +197,8 @@ fn a_search_whose_answer_needs_unmatched_documents_is_not_judged() {
     assert!(!judgeable(
         r#"{"query":{"match_all":{}},"rescore":{"query":{"rescore_query":{"match_all":{}}}}}"#
     ));
+    // Each shard's terms count towards a suggestion, matched or not.
+    assert!(!judgeable(
+        r#"{"query":{"match_all":{}},"suggest":{"s":{"text":"x","term":{"field":"tag"}}}}"#
+    ));
 }

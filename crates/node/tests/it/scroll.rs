@@ -296,6 +296,10 @@ fn what_a_scroll_cannot_read_page_after_page_is_refused_and_freezes_nothing() {
         ),
         ("/compat-term/_search?scroll=1m", &big),
         ("/compat-term/_search?scroll=1m", r#"{"terminate_after":1}"#),
+        (
+            "/compat-term/_search?scroll=1m",
+            r#"{"suggest":{"s":{"text":"quik","term":{"field":"title"}}}}"#,
+        ),
     ] {
         let reply = s.call("POST", target, Some(body));
         assert_eq!(reply.status, 400, "{target} {body:.60}: {}", reply.text());

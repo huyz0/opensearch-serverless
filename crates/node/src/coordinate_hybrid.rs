@@ -87,6 +87,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .check(h.queries.len())
             .map_err(SearchFailure::Fusion)?;
         fusion.min_score = source.min_score;
+        fusion.sorted = oss_reader::hybrid::field_sorted(source);
         Ok(Some(fusion))
     }
 }

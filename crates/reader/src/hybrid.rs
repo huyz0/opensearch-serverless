@@ -43,6 +43,17 @@ pub fn of(source: &SearchSource) -> Option<&Hybrid> {
     }
 }
 
+/// Whether the search sorts by something other than the fused score: the
+/// plugin then orders the sub-queries' own hits by the sort and fuses nothing.
+#[must_use]
+pub fn field_sorted(source: &SearchSource) -> bool {
+    use crate::dsl::SortKey;
+    source
+        .sort
+        .iter()
+        .any(|key| !matches!(key, SortKey::Score { .. }))
+}
+
 /// What a hybrid search takes beside its query, refused by name: the rest
 /// of a search is not fused.
 ///
@@ -50,12 +61,28 @@ pub fn of(source: &SearchSource) -> Option<&Hybrid> {
 ///
 /// A 501 naming the first option that is set.
 pub fn refusal(source: &SearchSource) -> Result<(), ShardError> {
-    let named: [(&str, bool); 7] = [
-        ("sort", !source.sort.is_empty()),
+    let sorted = field_sorted(source);
+    let named: [(&str, bool); 9] = [
+        (
+            "sort by score alone, ascending",
+            !sorted
+                && source
+                    .sort
+                    .iter()
+                    .any(|k| matches!(k, crate::dsl::SortKey::Score { ascending: true })),
+        ),
+        (
+            "min_score with a sort",
+            sorted && source.min_score.is_some(),
+        ),
+        ("track_scores with a sort", sorted && source.track_scores),
         ("rescore", !source.rescore.is_empty()),
         ("collapse", source.collapse.is_some()),
         ("explain", source.explain),
-        ("search_after", !source.search_after.is_empty()),
+        (
+            "search_after without a sort by fields",
+            !sorted && !source.search_after.is_empty(),
+        ),
         ("ltr_log", !source.ltr_log.is_empty()),
         ("pit", source.pit.is_some()),
     ];
@@ -243,6 +270,9 @@ pub fn search<S: BlobStore + 'static>(
         count.size = 0;
         count.fusion = None;
         count.min_score = None;
+        // The aggregations and the total cover every match, whatever the sort.
+        count.sort = Vec::new(); // ALLOC: empty, no allocation
+        count.search_after = Vec::new(); // ALLOC: empty, no allocation
         count.query = Some(count_query);
         let counted =
             crate::search::search_shared(shard, index, &count, analyzer, pinned, shared.as_ref())?;

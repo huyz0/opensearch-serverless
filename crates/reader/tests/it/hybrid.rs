@@ -71,7 +71,22 @@ fn aggregations_cover_the_union_of_the_sub_queries_whatever_the_page_and_the_tot
 #[test]
 fn what_is_not_fused_is_refused_by_name_with_a_501() {
     for (name, rest) in [
-        ("sort", r#""sort":[{"n":"asc"}]"#),
+        (
+            "sort by score alone, ascending",
+            r#""sort":[{"_score":"asc"}]"#,
+        ),
+        (
+            "min_score with a sort",
+            r#""sort":[{"n":"asc"}],"min_score":1"#,
+        ),
+        (
+            "track_scores with a sort",
+            r#""sort":[{"n":"asc"}],"track_scores":true"#,
+        ),
+        (
+            "search_after without a sort by fields",
+            r#""search_after":[1]"#,
+        ),
         ("explain", r#""explain":true"#),
     ] {
         let body = format!(r#"{{{},{rest}}}"#, hybrid(""));
@@ -85,6 +100,17 @@ fn what_is_not_fused_is_refused_by_name_with_a_501() {
     }
     let ok = parse_chunks([format!("{{{}}}", hybrid("")).as_bytes()]).expect("parses");
     assert!(oss_reader::hybrid::refusal(&ok).is_ok());
+    assert!(!oss_reader::hybrid::field_sorted(&ok));
+    for (sorted, rest) in [
+        (true, r#""sort":[{"n":"asc"}],"search_after":[3]"#),
+        (false, r#""sort":["_score"]"#),
+        (false, r#""sort":[{"_score":"desc"}]"#),
+    ] {
+        let body = format!("{{{},{rest}}}", hybrid(""));
+        let source = parse_chunks([body.as_bytes()]).expect("parses");
+        assert!(oss_reader::hybrid::refusal(&source).is_ok(), "{rest}");
+        assert_eq!(oss_reader::hybrid::field_sorted(&source), sorted, "{rest}");
+    }
     let with_aggs =
         parse_chunks([format!("{{{},{AGGS}}}", hybrid("")).as_bytes()]).expect("parses");
     assert!(oss_reader::hybrid::refusal(&with_aggs).is_ok());
