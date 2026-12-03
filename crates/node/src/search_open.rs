@@ -439,6 +439,13 @@ pub(crate) fn lock_pushed(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+impl<S: BlobStore + 'static> SearchService<S> {
+    /// The page cache a push's blocks are stored in.
+    pub(crate) fn block_cache(&self) -> &Arc<lucene_store::page_cache::PageCache> {
+        &self.cache
+    }
+}
+
 #[cfg(test)]
 mod refusal_tests {
     use super::refusal;
@@ -457,12 +464,5 @@ mod refusal_tests {
         ] {
             assert_eq!(refusal(why), (503, "extension_unavailable"), "{why}");
         }
-    }
-}
-
-impl<S: BlobStore + 'static> SearchService<S> {
-    /// The page cache a push's blocks are stored in.
-    pub(crate) fn block_cache(&self) -> &Arc<lucene_store::page_cache::PageCache> {
-        &self.cache
     }
 }
