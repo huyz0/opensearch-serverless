@@ -1,8 +1,9 @@
-//! `GET /_cat/nodeattrs`, `GET /_cat/pending_tasks` and `GET
-//! /_cluster/pending_tasks`, in the shape of `RestNodeAttrsAction` and the
-//! two `RestPendingClusterTasksAction`s (server/src/main/java/org/opensearch/
-//! rest/action/) at 3.10.0 (docs/specs/cat-nodeattrs-pending). None makes a
-//! store request.
+//! `GET /_cat/nodeattrs`, `GET /_cat/pending_tasks`, `GET
+//! /_cluster/pending_tasks` and `GET /_cat/fielddata[/{fields}]`, in the
+//! shape of `RestNodeAttrsAction`, the two `RestPendingClusterTasksAction`s
+//! and `RestFielddataAction` (server/src/main/java/org/opensearch/
+//! rest/action/) at 3.10.0 (docs/specs/cat-nodeattrs-pending,
+//! docs/specs/recovery-shard-stores). None makes a store request.
 //!
 //! The attributes are the live leases' zones, as `_nodes` draws them. No
 //! node manages the cluster, so there is no queue of cluster state updates
@@ -31,6 +32,9 @@ const PARAMS: &[&str] = &[
     "cluster_manager_timeout",
 ];
 
+/// What `_cat/fielddata` takes: the table's options, `bytes`, and `fields`.
+const FIELDDATA_PARAMS: &[&str] = &["format", "v", "h", "s", "help", "local", "bytes", "fields"];
+
 /// The node attribute columns, as `RestNodeAttrsAction#getTableWithHeader`.
 const ATTR_COLUMNS: [&str; 8] = ["node", "id", "pid", "host", "ip", "port", "attr", "value"];
 
@@ -49,6 +53,12 @@ const ATTR_ALIASES: &[(&str, &str)] = &[
 
 /// The pending task columns, as the cat `RestPendingClusterTasksAction`.
 const TASK_COLUMNS: [&str; 4] = ["insertOrder", "timeInQueue", "priority", "source"];
+
+/// The field data columns, as `RestFielddataAction#getTableWithHeader`.
+const FIELDDATA_COLUMNS: [&str; 6] = ["id", "host", "ip", "node", "field", "size"];
+
+const FIELDDATA_ALIASES: &[(&str, &str)] =
+    &[("h", "host"), ("n", "node"), ("f", "field"), ("s", "size")];
 
 const TASK_ALIASES: &[(&str, &str)] = &[
     ("o", "insertOrder"),
@@ -108,11 +118,22 @@ fn cat_pending(req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), Res
     send_table(resp, &table.answer(format.as_deref(), verbose, None))
 }
 
+/// No node keeps field data on the heap, so the table has no rows.
+fn cat_fielddata(req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+    let format = req.param("format");
+    let verbose = flag(req, "v", false);
+    let mut table = Table::new(FIELDDATA_COLUMNS).with_aliases(FIELDDATA_ALIASES);
+    table
+        .shape(req.param("h").as_deref(), req.param("s").as_deref())
+        .map_err(RestError::illegal_argument)?;
+    send_table(resp, &table.answer(format.as_deref(), verbose, None))
+}
+
 fn cluster_pending(_req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
     resp.send(200, JSON, b"{\"tasks\":[]}")
 }
 
-/// Registers the three routes, answering as node `local` over `source`'s
+/// Registers the five routes, answering as node `local` over `source`'s
 /// leases.
 ///
 /// # Errors
@@ -135,6 +156,18 @@ pub(crate) fn routes(
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.nodeattrs(req, resp),
         )?
         .route(Method::Get, "/_cat/pending_tasks", PARAMS, cat_pending)?
+        .route(
+            Method::Get,
+            "/_cat/fielddata",
+            FIELDDATA_PARAMS,
+            cat_fielddata,
+        )?
+        .route(
+            Method::Get,
+            "/_cat/fielddata/{fields}",
+            FIELDDATA_PARAMS,
+            cat_fielddata,
+        )?
         .route(
             Method::Get,
             "/_cluster/pending_tasks",

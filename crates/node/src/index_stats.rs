@@ -435,7 +435,7 @@ fn level(level: Option<&str>) -> Result<bool, RestError> {
     ))
 }
 
-/// Registers the four stats paths.
+/// Registers the four stats paths, and the [`crate::index_recovery`] ones.
 ///
 /// # Errors
 ///
@@ -456,5 +456,5 @@ pub(crate) fn routes(router: Router, service: &Arc<CatService>) -> Result<Router
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.index_stats(req, resp),
         )?;
     }
-    Ok(router)
+    crate::index_recovery::routes(router, service)
 }
