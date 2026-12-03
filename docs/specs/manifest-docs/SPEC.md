@@ -33,4 +33,4 @@ One sum over the segment readers of the shard's open reader, once a commit; no a
 ## Risks
 
 - A Java writer does not write the key; every consumer reads absent as unknown, never as zero (ADR 0111).
-- The count includes nested child documents, as the Lucene document count does, so it reads high against `_count` on an index with nested fields (ADR 0111).
+- The count is of root documents: nested child documents are left out, so it equals `_count` on an index with nested fields (ADR 0111).

@@ -6,4 +6,4 @@ Run on 2026-12-03 in a Linux sandbox.
 - AC-2: `a_shard_with_no_commit_has_no_count`, `the_count_is_the_live_documents_of_every_segment_of_the_commit` in crates/writer/tests/it/shard_docs.rs (the sum test spans several segments; not run red).
 - AC-3: `a_published_commit_carries_its_live_document_count` and `a_commit_a_takeover_publishes_carries_the_count_too` in crates/node/tests/roles/manifest_docs.rs. Red first, each: with the writer not handing the count to its publisher the register read -1, not 2; with the takeover's publish not setting it the register read -1, not 3.
 
-NOT-RUN: nested child documents counted with their parent (the writer's shard test mapping does not take `nested`; the node's block write does), so that line of ADR 0111 is the Lucene count's definition, not a test.
+Nested child documents are left out of the count: `the_count_leaves_out_nested_child_documents_as_the_plugins_docs_count_does` in crates/writer/tests/it/shard_docs.rs.
