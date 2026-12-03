@@ -50,13 +50,9 @@ pub fn of(source: &SearchSource) -> Option<&Hybrid> {
 ///
 /// A 501 naming the first option that is set.
 pub fn refusal(source: &SearchSource) -> Result<(), ShardError> {
-    let named: [(&str, bool); 11] = [
+    let named: [(&str, bool); 10] = [
         ("sort", !source.sort.is_empty()),
         ("post_filter", source.post_filter.is_some()),
-        (
-            "aggregations",
-            !source.aggs.is_empty() || !source.pipelines.is_empty(),
-        ),
         ("highlight", source.highlight.is_some()),
         ("rescore", !source.rescore.is_empty()),
         ("collapse", source.collapse.is_some()),
@@ -192,6 +188,9 @@ pub fn search<S: BlobStore + 'static>(
         own.size = depth;
         own.track_total_hits = None;
         own.fusion = None;
+        // The aggregations run once, over the documents any sub-query matches.
+        own.aggs = Vec::new(); // ALLOC: empty, no allocation
+        own.pipelines = Vec::new(); // ALLOC: empty, no allocation
         let found =
             crate::search::search_shared(shard, index, &own, analyzer, pinned, shared.as_ref());
         put_sub(&mut count_query, i, own.query.take());
@@ -216,7 +215,7 @@ pub fn search<S: BlobStore + 'static>(
     };
     hits.hits = union;
     hits.max_score = None;
-    // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
+    // ALLOC: empty, no allocation.
     hits.aggregations = Vec::new();
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
     hits.explanations = Vec::new();
@@ -230,29 +229,29 @@ pub fn search<S: BlobStore + 'static>(
     } else {
         crate::fetch::script_fields::all(source, &meta.mapping)?
     };
-    // The total counts every document any sub-query matches.
-    match source.track_total_hits {
-        None => {
+    // The total and the aggregations cover every document any sub-query
+    // matches: one pass over the sub-queries as a `should`, no hits.
+    let tracked = source.track_total_hits.is_some();
+    if tracked || !source.aggs.is_empty() {
+        let mut count = source.clone();
+        count.from = 0;
+        count.size = 0;
+        count.fusion = None;
+        count.query = Some(count_query);
+        let counted =
+            crate::search::search_shared(shard, index, &count, analyzer, pinned, shared.as_ref())?;
+        if tracked {
+            hits.total = counted.total;
+            hits.exact = counted.exact;
+        } else {
             hits.total = 0;
             hits.exact = true;
         }
-        Some(_) => {
-            let mut count = source.clone();
-            count.from = 0;
-            count.size = 0;
-            count.fusion = None;
-            count.query = Some(count_query);
-            let counted = crate::search::search_shared(
-                shard,
-                index,
-                &count,
-                analyzer,
-                pinned,
-                shared.as_ref(),
-            )?;
-            hits.total = counted.total;
-            hits.exact = counted.exact;
-        }
+        hits.aggregations = counted.aggregations;
+        hits.pipelines = counted.pipelines;
+    } else {
+        hits.total = 0;
+        hits.exact = true;
     }
     hits.parts = Some(Parts { lists });
     Ok(hits)
