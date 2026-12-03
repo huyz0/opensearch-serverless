@@ -170,8 +170,9 @@ pub fn subs_bytes<S: BlobStore + 'static>(
         .saturating_add(SUB_COPIES.saturating_mul(std::mem::size_of::<Value>()));
     agg.subs.iter().fold(0usize, |total, sub| {
         // A numeric field holds numeric values; a keyword field none.
-        let numeric_terms =
-            sub.metric == Metric::Terms && keyed_subs::values(shard, &sub.field) > 0;
+        // A script's string keys are counted by an id, as numbers.
+        let numeric_terms = sub.metric == Metric::Terms
+            && (sub.script_keys.is_some() || keyed_subs::values(shard, &sub.field) > 0);
         total.saturating_add(if sub.metric == Metric::Terms && !numeric_terms {
             keyword_subs::reserved(shard, sub, parent, ranges)
         } else if sub.metric == Metric::SignificantTerms {

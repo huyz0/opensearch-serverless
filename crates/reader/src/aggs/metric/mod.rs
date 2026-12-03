@@ -317,6 +317,9 @@ pub struct MetricAgg {
     pub script: Option<Box<crate::dsl::queries::function_score_script::ScriptScore>>,
     /// A `scripted_metric`'s scripts; `None` for every other aggregation.
     pub scripted: Option<Box<scripted_metric::ScriptedMetricSpec>>,
+    /// A `terms` over a script with string keys: the keys its documents gave,
+    /// shared by the clones of the request; `None` for every other aggregation.
+    pub script_keys: Option<std::sync::Arc<crate::aggs::bucket::script_keys::ScriptKeys>>,
     /// A `geo_bounds`' `wrap_longitude`; true for every other aggregation.
     pub wrap_longitude: bool,
     /// `missing`, as written: the value a document without one reads, on the
@@ -353,6 +356,7 @@ impl MetricAgg {
             geo_grid: None,
             scripted: None,
             script: None,
+            script_keys: None,
             wrap_longitude: true,
             weight: None,
             missing: None,

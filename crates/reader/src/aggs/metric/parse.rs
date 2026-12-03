@@ -419,6 +419,7 @@ fn parse_definition(
                     geo_grid: None,
                     scripted: None,
                     script: None,
+                    script_keys: None,
                     wrap_longitude: true,
                     weight: None,
                     missing: None,

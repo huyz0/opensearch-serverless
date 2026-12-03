@@ -21,6 +21,10 @@ pub fn state_bytes(aggs: &[MetricAgg]) -> usize {
     aggs.iter().fold(0usize, |total, agg| {
         let sketch = match agg.metric {
             Metric::Cardinality => agg.cardinality.precision().map_or(0, hll::sketch_bytes),
+            // A script's string keys: every key, as `MapStringTermsAggregator` keeps.
+            Metric::Terms if agg.script_keys.is_some() => {
+                crate::aggs::bucket::script_keys::state_bytes(agg)
+            }
             Metric::Terms => agg.terms.as_ref().map_or(0, |t| {
                 t.shard_size
                     .min(crate::aggs::bucket::BUCKET_LIMIT)

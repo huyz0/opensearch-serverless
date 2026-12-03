@@ -342,14 +342,16 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     )?;
     let match_all = to_lucene(&crate::dsl::Query::MatchAll { boost: 1.0 }, &cx)
         .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
+    let aggs = crate::aggs::bucket::script_keys::fresh(&source.aggs);
     let mut aggregations = metric::collect_with_auto(
-        &source.aggs,
+        &aggs,
         shard,
         &segments,
         (&query, &match_all),
         &filter_plans,
         &norms,
     )?;
+    crate::aggs::bucket::script_keys_convert::convert(&aggs, &mut aggregations)?;
     top_hits::fill(
         &mut aggregations,
         &source.aggs,
