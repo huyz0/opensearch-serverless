@@ -12,7 +12,7 @@ mod config;
 mod edge;
 mod error;
 mod follow;
-mod heartbeat;
+pub mod heartbeat;
 mod hints;
 mod ip2geo_loop;
 mod ism_loop;
@@ -396,6 +396,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     shard_action.age.mark();
     let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
     let view = renew::view_source(config, &client, &auth, &membership);
+    let pinging = heartbeat::ping::start(&membership, &client, &auth, config, &following)?;
     let farewell = join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
     let listener = TcpListener::bind(config.http)
         .map_err(|e| BootError::Bind(format!("{}: {e}", config.http)))?;
@@ -408,7 +409,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         &hints.schedules,
         &threshold_slot,
     );
-    loops.extend(probe);
+    loops.extend(probe.into_iter().chain([pinging]));
     loops.extend(held_readers);
     let events = assembled.events.clone();
     let running = assembled

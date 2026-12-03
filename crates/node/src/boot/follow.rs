@@ -23,6 +23,7 @@ pub(super) struct Following {
     reread: Arc<dyn Fn() + Send + Sync>,
     /// The generation of the register this node has put in force.
     generation: Generation,
+    heartbeat: Arc<super::heartbeat::ping::ModeCell>,
     _thread: Renewal,
 }
 
@@ -43,6 +44,11 @@ impl Following {
         Arc::clone(&self.live)
     }
 
+    /// The heartbeat mode the cluster settings name, which the poll updates.
+    pub(super) fn heartbeat(&self) -> Arc<super::heartbeat::ping::ModeCell> {
+        Arc::clone(&self.heartbeat)
+    }
+
     /// The mode the writer is in, when the overlay is on.
     pub(super) fn mode(&self) -> Option<RefreshVisibility> {
         self.handle.as_ref().map(VisibilityHandle::writer_mode)
@@ -52,7 +58,13 @@ impl Following {
 /// Puts the settings a register snapshot names in force beside the plugin
 /// switches: the checkpoint age commits are staged for, when they are, and
 /// the Painless limits. A value out of bounds keeps the one in force.
-fn apply(snapshot: &dyn Source, checkpoint: Option<&CheckpointAge>, get_hedge: &GetHedge) {
+fn apply(
+    snapshot: &dyn Source,
+    checkpoint: Option<&CheckpointAge>,
+    get_hedge: &GetHedge,
+    heartbeat: &super::heartbeat::ping::ModeCell,
+) {
+    heartbeat.apply(snapshot);
     if let Err(why) = get_hedge.apply(snapshot) {
         eprintln!("cluster settings: {why}; the read hedging in force is kept");
     }
@@ -75,6 +87,8 @@ pub(super) fn start(
     store: Arc<dyn BlobStore>,
     config: &NodeConfig,
 ) -> Result<Following, BootError> {
+    let heartbeat = Arc::<super::heartbeat::ping::ModeCell>::default();
+    let applying = Arc::clone(&heartbeat);
     let (handle, gates) = (assembled.tail_visibility(), node.live.clone());
     let checkpoint = assembled.role.checkpoint_age();
     let get_hedge = Arc::clone(&assembled.get_hedge);
@@ -90,7 +104,7 @@ pub(super) fn start(
             if let Ok(true) = feed.read() {
                 let held = feed.live().current();
                 gates.apply(&*held);
-                apply(&*held, checkpoint.as_ref(), &get_hedge);
+                apply(&*held, checkpoint.as_ref(), &get_hedge, &applying);
                 if let Some(handle) = &handle {
                     handle.set(visibility(&*held, node));
                 }
@@ -112,6 +126,7 @@ pub(super) fn start(
         live,
         reread: tick,
         generation,
+        heartbeat,
         _thread: thread,
     })
 }
@@ -137,11 +152,26 @@ mod tests {
                 ),
             ])
         };
-        apply(&snap("true", "30"), None, &hedge);
+        apply(
+            &snap("true", "30"),
+            None,
+            &hedge,
+            &crate::boot::heartbeat::ping::ModeCell::default(),
+        );
         assert!(hedge.enabled());
-        apply(&snap("false", "oops"), None, &hedge);
+        apply(
+            &snap("false", "oops"),
+            None,
+            &hedge,
+            &crate::boot::heartbeat::ping::ModeCell::default(),
+        );
         assert!(hedge.enabled(), "a refused snapshot keeps what is in force");
-        apply(&BTreeMap::new(), None, &hedge);
+        apply(
+            &BTreeMap::new(),
+            None,
+            &hedge,
+            &crate::boot::heartbeat::ping::ModeCell::default(),
+        );
         assert!(
             !hedge.enabled(),
             "a snapshot without the key is the default: off"

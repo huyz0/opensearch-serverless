@@ -5,6 +5,8 @@
 //! The answer is advisory like the fleet view: it decides who is silent, and
 //! a verdict is written down by `Membership::revoke_dead`, never by this.
 
+pub mod ping;
+
 use std::sync::Arc;
 
 use oss_cluster::lease::Membership;
