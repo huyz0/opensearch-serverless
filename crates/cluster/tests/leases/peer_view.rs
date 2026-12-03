@@ -308,6 +308,91 @@ fn a_repeated_or_malformed_id_in_a_pulled_view_is_dropped() {
 /// An idle hour of 20 nodes renewing and refreshing every 20 s at a 60 s
 /// lifetime, each taking its view from a peer: the GETs the digest writer
 /// and the others make.
+/// A node bounded to `max` members that holds one store read, and the view
+/// of another node with `live` and `dead` leases at its index generation.
+fn bounded(max: usize, live: usize, dead: usize) -> (Origin, Vec<String>) {
+    let f = Fleet::new();
+    let node = f.node_with(cfg(max));
+    node.renew(&lease("n0000")).unwrap();
+    node.refresh().unwrap();
+    let generation = node.export_view().unwrap().index_generation;
+    let mut view = PeerView {
+        index_generation: generation,
+        age_millis: 0,
+        ..PeerView::default()
+    };
+    view.live = (1..=live).map(|i| lease(&format!("n{i:04}"))).collect();
+    view.live
+        .iter_mut()
+        .for_each(|l| l.expires_at_millis = i64::MAX);
+    view.dead = (0..dead).map(|i| lease(&format!("d{i:04}"))).collect();
+    let (refreshed, origin) = node
+        .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+        .unwrap();
+    (
+        origin,
+        ids(&refreshed.live)
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
+    )
+}
+
+#[test]
+fn a_view_with_exactly_the_most_members_is_taken_and_one_more_in_either_list_is_not() {
+    assert_eq!(bounded(2, 2, 2).0, Origin::Peer, "at the bound");
+    assert_eq!(
+        bounded(2, 3, 0).0,
+        Origin::Store,
+        "one live member too many"
+    );
+    assert_eq!(
+        bounded(2, 0, 3).0,
+        Origin::Store,
+        "one dead member too many"
+    );
+}
+
+#[test]
+fn of_a_node_listed_twice_the_later_expiry_wins_whatever_the_order_and_a_tie_keeps_the_first() {
+    let f = Fleet::new();
+    let (_, nodes) = fleet_of(3, &f);
+    let base = nodes[0].export_view().unwrap();
+    let pick = |first: (i64, &str), second: (i64, &str)| {
+        let mut view = base.clone();
+        view.live.retain(|l| l.node_id != "n0001");
+        for (expiry, address) in [first, second] {
+            let mut l = lease("n0001");
+            l.expires_at_millis = expiry;
+            l.address = address.to_owned();
+            view.live.push(l);
+        }
+        let (refreshed, _) = nodes[2]
+            .refresh_from_peer(&Fixed(Mutex::new(Some(view))), MAX_AGE)
+            .unwrap();
+        let held = refreshed
+            .live
+            .iter()
+            .find(|l| l.node_id == "n0001")
+            .unwrap();
+        (held.expires_at_millis, held.address.clone())
+    };
+    let soon = f.clock.now() + 50_000;
+    assert_eq!(
+        pick((soon, "a"), (soon + 5, "b")),
+        (soon + 5, "b".to_owned())
+    );
+    assert_eq!(
+        pick((soon + 5, "a"), (soon, "b")),
+        (soon + 5, "a".to_owned())
+    );
+    assert_eq!(
+        pick((soon, "a"), (soon, "b")),
+        (soon, "a".to_owned()),
+        "a tie keeps the first"
+    );
+}
+
 /// The GETs of an idle hour of 20 nodes, each advancing the clock by
 /// `step` millis before its turn so that, with `step` of 1,000, the nodes
 /// tick spread over the refresh period as real ones do: the writer's and
