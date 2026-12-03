@@ -28,8 +28,8 @@ pub(crate) fn is_sketch(metric: Metric) -> bool {
 /// The most bytes `sub` holds for one bucket it sits under on `shard`,
 /// beyond what every sub-aggregation's bucket holds: the engine's sketch, the
 /// shard's and its written form, and a reduce's copy; a keyword
-/// `cardinality` also keeps a bit a term of its field for each bucket.
-/// 0 for a metric that keeps no sketch.
+/// `cardinality` also keeps a bit a term of its field for each bucket, and a
+/// geo metric the part of its state past a scalar metric's. 0 for any other.
 pub(crate) fn bucket_bytes<S: oss_blob::BlobStore + 'static>(
     shard: &crate::OpenShard<S>,
     sub: &MetricAgg,
@@ -56,6 +56,11 @@ pub(crate) fn bucket_bytes<S: oss_blob::BlobStore + 'static>(
         // The deviations' digest is made one bucket at a time, as the
         // response is written: `state_bytes` holds room for one.
         Metric::MedianAbsoluteDeviation => digest,
+        // A geo metric's engine state is larger than a scalar one's.
+        Metric::GeoCentroid | Metric::GeoBounds => {
+            std::mem::size_of::<lucene_aggs::geo_aggs::GeoState>()
+                .saturating_sub(std::mem::size_of::<lucene_aggs::metric_aggs::MetricState>())
+        }
         _ => 0,
     }
 }

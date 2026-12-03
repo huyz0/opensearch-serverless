@@ -156,3 +156,47 @@ fn an_unmapped_field_is_empty_and_a_keyword_field_is_refused() {
         r.text()
     );
 }
+
+// docs/specs/geo-grid-geo-subs AC-3: each cell of a grid answers the
+// centroid of its own points, merged across the three shards.
+#[test]
+fn a_grids_cells_answer_their_centroids_over_three_shards() {
+    let cluster = cluster();
+    let points = corpus();
+    let body = r#"{"size":0,"aggs":{"g":{"geotile_grid":{"field":"loc","precision":1},"aggs":{"c":{"geo_centroid":{"field":"loc"}},"b":{"geo_bounds":{"field":"loc"}}}}}}"#;
+    let got = search(&cluster, body);
+    let buckets = got["aggregations"]["g"]["buckets"]
+        .as_array()
+        .expect("buckets");
+    // Zoom 1 splits the world at the meridian and the equator: tile x is 1
+    // east of the meridian, tile y is 1 south of the equator.
+    let mut seen = 0;
+    for bucket in buckets {
+        let key = bucket["key"].as_str().expect("key");
+        let mine: Vec<_> = points
+            .iter()
+            .filter(|(lat, lon)| {
+                format!("1/{}/{}", u8::from(*lon >= 0.0), u8::from(*lat < 0.0)) == key
+            })
+            .collect();
+        let n = mine.len() as f64;
+        let c = &bucket["c"];
+        assert_eq!(bucket["doc_count"], mine.len(), "{key}");
+        assert_eq!(c["count"], mine.len(), "{key}");
+        let lat = mine.iter().map(|p| p.0).sum::<f64>() / n;
+        let lon = mine.iter().map(|p| p.1).sum::<f64>() / n;
+        assert!(
+            close(c["location"]["lat"].as_f64().unwrap(), lat),
+            "{key}: {c}"
+        );
+        assert!(
+            close(c["location"]["lon"].as_f64().unwrap(), lon),
+            "{key}: {c}"
+        );
+        let top = mine.iter().map(|p| p.0).fold(f64::MIN, f64::max);
+        assert!(close(corner(&bucket["b"], "top_left").0, top), "{key}");
+        seen += mine.len();
+    }
+    assert_eq!(buckets.len(), 4);
+    assert_eq!(seen, points.len());
+}

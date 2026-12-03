@@ -79,6 +79,9 @@ pub(super) fn geo_under(sub: Metric, parent: Metric) -> bool {
                 | Metric::Filter
                 | Metric::Missing
                 | Metric::Global
+                | Metric::GeohashGrid
+                | Metric::GeotileGrid
+                | Metric::GeohexGrid
         )
 }
 
