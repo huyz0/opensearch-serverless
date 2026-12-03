@@ -371,7 +371,7 @@ fn an_async_search_job_is_listed_as_a_search_task_and_a_task_cancel_stops_it() {
     let listing = t.running_json(Some("cluster:search/job"), now);
     assert!(listing.contains("cluster:search/job"), "{listing}");
     assert!(listing.contains(&jobs.id(num)), "{listing}");
-    // By-query tasks are not counted against, and the listing filter keeps it apart.
+    // The action filter keeps the search job apart from by-query tasks.
     assert!(
         !t.running_json(Some("indices:*"), now)
             .contains("search/job")
