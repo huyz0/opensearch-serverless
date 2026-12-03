@@ -1,5 +1,6 @@
 //! Pipeline aggregations at OpenSearch 3.10.0: the sibling ones (`avg_bucket`,
-//! `sum_bucket`, `min_bucket`, `max_bucket` and `stats_bucket`) and the parent
+//! `sum_bucket`, `min_bucket`, `max_bucket`, `stats_bucket`,
+//! `extended_stats_bucket` and `percentiles_bucket`) and the parent
 //! ones inside a bucket aggregation (`derivative`, `cumulative_sum` and
 //! `bucket_sort`). Parsed beside the aggregations a shard collects, checked as
 //! `AggregatorFactories.Builder.validate` checks them, and computed after the
@@ -17,6 +18,8 @@ mod script_parse;
 mod serial_parse;
 mod sort_parse;
 
+#[cfg(test)]
+mod bucket_stats_tests;
 #[cfg(test)]
 mod moving_tests;
 #[cfg(test)]
@@ -44,6 +47,10 @@ pub enum PipelineKind {
     Max,
     /// `stats_bucket`.
     Stats,
+    /// `extended_stats_bucket`.
+    ExtendedStats,
+    /// `percentiles_bucket`.
+    Percentiles,
     /// `derivative`, a parent pipeline.
     Derivative,
     /// `cumulative_sum`, a parent pipeline.
@@ -69,6 +76,8 @@ impl PipelineKind {
             "min_bucket" => Self::Min,
             "max_bucket" => Self::Max,
             "stats_bucket" => Self::Stats,
+            "extended_stats_bucket" => Self::ExtendedStats,
+            "percentiles_bucket" => Self::Percentiles,
             "derivative" => Self::Derivative,
             "cumulative_sum" => Self::CumulativeSum,
             "bucket_sort" => Self::BucketSort,
@@ -95,6 +104,8 @@ impl PipelineKind {
             Self::Min => "min_bucket",
             Self::Max => "max_bucket",
             Self::Stats => "stats_bucket",
+            Self::ExtendedStats => "extended_stats_bucket",
+            Self::Percentiles => "percentiles_bucket",
             Self::Derivative => "derivative",
             Self::CumulativeSum => "cumulative_sum",
             Self::BucketSort => "bucket_sort",
@@ -127,6 +138,8 @@ impl PipelineKind {
             Self::Avg | Self::Sum => "simple_value",
             Self::Min | Self::Max => "bucket_metric_value",
             Self::Stats => "stats_bucket",
+            Self::ExtendedStats => "extended_stats_bucket",
+            Self::Percentiles => "percentiles_bucket",
             Self::Derivative | Self::CumulativeSum | Self::SerialDiff => "simple_value",
             Self::BucketSort => "bucket_sort",
             Self::BucketScript | Self::MovingFn => "simple_value",
@@ -195,7 +208,31 @@ pub struct PipelineAgg {
     /// A `bucket_script`'s or `bucket_selector`'s script and variables;
     /// `None` for every other pipeline.
     pub script: Option<Box<script::ScriptPipe>>,
+    /// A `percentiles_bucket`'s or `extended_stats_bucket`'s options, when
+    /// the body set any; `None` keeps the builder's defaults.
+    pub options: Option<Box<SiblingOptions>>,
 }
+
+/// The options of the sibling pipelines that take more than a path and a gap
+/// policy.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SiblingOptions {
+    /// A `percentiles_bucket`'s `percents` and `keyed`.
+    Percentiles {
+        /// The percents asked for, each from 0 to 100.
+        percents: Vec<f64>,
+        /// Whether `values` is an object keyed by percent, not a list.
+        keyed: bool,
+    },
+    /// An `extended_stats_bucket`'s `sigma`, at least 0.
+    Sigma(f64),
+}
+
+/// `PercentilesBucketPipelineAggregationBuilder`'s default `percents`.
+pub const DEFAULT_PERCENTS: [f64; 7] = [1.0, 5.0, 25.0, 50.0, 75.0, 95.0, 99.0];
+
+/// `ExtendedStatsBucketPipelineAggregationBuilder`'s default `sigma`.
+pub const DEFAULT_SIGMA: f64 = 2.0;
 
 /// A `bucket_sort`'s sorts and window over its buckets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

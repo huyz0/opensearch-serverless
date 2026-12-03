@@ -1,6 +1,7 @@
 //! A sibling pipeline aggregation's result over the rendered body of the
 //! aggregation it reads (`BucketMetricsPipelineAggregator.doReduce` and its
-//! `avg`, `sum`, `min`, `max` and `stats` collectors).
+//! `avg`, `sum`, `min`, `max`, `stats`, `extended_stats` and `percentiles`
+//! collectors).
 
 use std::io::{self, Write};
 
@@ -8,7 +9,10 @@ use oss_doc::mapping::json::{Json, parse};
 use oss_rest::write_json_str;
 
 use crate::aggs::metric::double::write_java_double;
-use crate::aggs::pipeline::{BucketValue, PipelineAgg, PipelineKind};
+use crate::aggs::metric::render::write_extended;
+use crate::aggs::pipeline::{
+    BucketValue, DEFAULT_PERCENTS, DEFAULT_SIGMA, PipelineAgg, PipelineKind, SiblingOptions,
+};
 
 /// Writes the body of `pipeline`'s result (the members after the braces) from
 /// `target`, the rendered body of the aggregation it reads, braces included.
@@ -103,7 +107,82 @@ pub fn write_result(out: &mut dyn Write, pipeline: &PipelineAgg, target: &[u8]) 
             out.write_all(b",")?;
             number(out, "sum", sum)
         }
+        PipelineKind::ExtendedStats => {
+            let sigma = match pipeline.options.as_deref() {
+                Some(SiblingOptions::Sigma(sigma)) => *sigma,
+                _ => DEFAULT_SIGMA,
+            };
+            let sum = values.iter().fold(0.0, |a, b| a + b);
+            let squares = values.iter().fold(0.0, |a, b| a + b * b);
+            let min = values.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let count = u64::try_from(values.len()).unwrap_or(u64::MAX);
+            write_extended(out, false, count, sum, min, max, squares, sigma)
+        }
+        PipelineKind::Percentiles => {
+            let (percents, keyed) = match pipeline.options.as_deref() {
+                Some(SiblingOptions::Percentiles { percents, keyed }) => {
+                    (percents.as_slice(), *keyed)
+                }
+                _ => (DEFAULT_PERCENTS.as_slice(), true),
+            };
+            values.sort_by(f64::total_cmp);
+            write_percentiles(out, &values, percents, keyed)
+        }
     }
+}
+
+/// `InternalPercentilesBucket.doXContentBody` over `sorted`: for each percent
+/// the value at `Math.round(p / 100 * (n - 1))`, `null` with no values.
+fn write_percentiles(
+    out: &mut dyn Write,
+    sorted: &[f64],
+    percents: &[f64],
+    keyed: bool,
+) -> io::Result<()> {
+    out.write_all(if keyed {
+        b"\"values\":{"
+    } else {
+        b"\"values\":["
+    })?;
+    for (i, percent) in percents.iter().enumerate() {
+        if i > 0 {
+            out.write_all(b",")?;
+        }
+        let value = percentile(sorted, *percent);
+        if keyed {
+            out.write_all(b"\"")?;
+            write_java_double(out, *percent)?;
+            out.write_all(b"\":")?;
+        } else {
+            out.write_all(b"{\"key\":")?;
+            write_java_double(out, *percent)?;
+            out.write_all(b",\"value\":")?;
+        }
+        match value {
+            Some(v) if v.is_finite() => write_java_double(out, v)?,
+            _ => out.write_all(b"null")?,
+        }
+        if !keyed {
+            out.write_all(b"}")?;
+        }
+    }
+    out.write_all(if keyed { b"}" } else { b"]" })
+}
+
+/// The value at `Math.round(percent / 100 * (n - 1))` of `sorted`, `None`
+/// when it is empty.
+fn percentile(sorted: &[f64], percent: f64) -> Option<f64> {
+    let last = sorted.len().checked_sub(1)?;
+    // ARITH: none; a bucket count is far below 2^53, so the conversion is exact.
+    #[allow(clippy::cast_precision_loss)]
+    let at = (percent / 100.0) * last as f64;
+    // `Math.round`, which for a value not below 0 is `f64::round`; a NaN
+    // rounds to 0, as Java's does, and a percent is at most 100, so the index
+    // is at most `last`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let index = at.round().max(0.0) as usize;
+    sorted.get(index.min(last)).copied()
 }
 
 /// `"key":` then `value`, or `null` when it is not a finite number.

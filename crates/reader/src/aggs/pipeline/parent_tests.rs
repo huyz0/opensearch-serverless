@@ -93,6 +93,7 @@ pub(super) fn parent(name: &str, kind: PipelineKind, path: &str, zeros: bool) ->
         lag: 1,
         sort: None,
         script: None,
+        options: None,
     }
 }
 

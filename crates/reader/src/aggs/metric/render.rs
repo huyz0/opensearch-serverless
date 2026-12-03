@@ -331,7 +331,7 @@ fn variance_sampling(count: f64, sum: f64, squares: f64) -> f64 {
 
 /// `InternalExtendedStats.doXContentBody`.
 #[allow(clippy::too_many_arguments)]
-fn write_extended(
+pub(crate) fn write_extended(
     out: &mut dyn Write,
     dated: bool,
     count: u64,
