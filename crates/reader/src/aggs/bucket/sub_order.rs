@@ -192,18 +192,20 @@ fn validate_end(
     }
     match sub.metric {
         Metric::Terms => Err(wrap(buckets)),
-        Metric::Stats => match key {
-            None => Err(wrap(
-                "When ordering on a multi-value metrics aggregation a metric name must be \
+        Metric::Stats | Metric::ExtendedStats | Metric::Percentiles | Metric::PercentileRanks => {
+            match key {
+                None => Err(wrap(
+                    "When ordering on a multi-value metrics aggregation a metric name must be \
                  specified.",
-            )),
-            // ALLOC: error path; one message.
-            Some(k) if !STATS_KEYS.contains(&k) => Err(wrap(&format!(
-                "Unknown metric name [{k}] on multi-value metrics aggregation [{}]",
-                sub.name
-            ))),
-            Some(_) => Ok(()),
-        },
+                )),
+                // ALLOC: error path; one message.
+                Some(k) if !has_metric(sub, k) => Err(wrap(&format!(
+                    "Unknown metric name [{k}] on multi-value metrics aggregation [{}]",
+                    sub.name
+                ))),
+                Some(_) => Ok(()),
+            }
+        }
         _ => match key {
             None | Some("value") => Ok(()),
             // ALLOC: error path; one message.
@@ -213,6 +215,22 @@ fn validate_end(
                 sub.name
             ))),
         },
+    }
+}
+
+/// `NumericMetricsAggregator.MultiValue.hasMetric`: a `stats` or
+/// `extended_stats` metric by name (`InternalExtendedStats.Metrics`), or one
+/// of the percents or values a `percentiles` or `percentile_ranks` asked for.
+fn has_metric(sub: &MetricAgg, key: &str) -> bool {
+    match sub.metric {
+        Metric::Stats => STATS_KEYS.contains(&key),
+        Metric::ExtendedStats => {
+            crate::aggs::metric::render::extended_value(key, 1, 0.0, [0.0; 2], 0.0, 0.0).is_some()
+        }
+        // `indexOfKey(keys, Double.parseDouble(name)) >= 0`.
+        _ => key
+            .parse::<f64>()
+            .is_ok_and(|k| sub.percentiles.keys.contains(&k)),
     }
 }
 
@@ -238,6 +256,40 @@ pub fn sort_value(value: &Value, key: Option<&str>) -> f64 {
             Some("min") => min,
             Some("max") => max,
             _ => avg(sum, n),
+        },
+        Value::ExtendedStats {
+            count: n,
+            sum,
+            min,
+            max,
+            sum_of_squares,
+            sigma,
+        } => crate::aggs::metric::render::extended_value(
+            key.unwrap_or(""),
+            n,
+            sum,
+            [min, max],
+            sum_of_squares,
+            sigma,
+        )
+        .unwrap_or(f64::NAN),
+        // `InternalCardinality.value()`: 0 when no value was seen.
+        Value::Cardinality(ref sketch) => sketch.as_ref().map_or(0.0, |s| count(s.cardinality())),
+        Value::MedianAbsoluteDeviation { ref digest, .. } => {
+            digest.as_ref().filter(|d| d.size() > 0).map_or(
+                f64::NAN,
+                crate::aggs::metric::mad::median_absolute_deviation,
+            )
+        }
+        // `value(name)`: the percentile or rank of the key; NaN with no value.
+        Value::Percentiles {
+            ranks, ref digest, ..
+        } => match (
+            digest.as_ref().filter(|d| d.size() > 0),
+            key.map(str::parse::<f64>),
+        ) {
+            (Some(d), Some(Ok(k))) => crate::aggs::metric::percentiles::value_of(d, ranks, k),
+            _ => f64::NAN,
         },
         _ => f64::NAN,
     }

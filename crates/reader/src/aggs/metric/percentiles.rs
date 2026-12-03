@@ -463,7 +463,7 @@ pub fn write_percentiles(
 
 /// `InternalTDigestPercentiles.percentile` or
 /// `InternalTDigestPercentileRanks.percentileRank` of `key`.
-fn value_of(digest: &Digest, ranks: bool, key: f64) -> f64 {
+pub(crate) fn value_of(digest: &Digest, ranks: bool, key: f64) -> f64 {
     if !ranks {
         return digest.quantile(key / 100.0);
     }

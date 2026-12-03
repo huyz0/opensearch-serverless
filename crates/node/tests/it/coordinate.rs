@@ -296,6 +296,41 @@ fn a_cardinality_and_percentiles_under_a_bucket_merge_across_the_shards() {
     }
 }
 
+// docs/specs/order-by-metric-keys AC-3: a numeric `terms` ordered by a
+// percentile across two shards lists its buckets by the reduced value.
+#[test]
+fn a_terms_ordered_by_a_percentile_ranks_by_the_reduced_value() {
+    let node = two("compat-paging-sort", "compat-paging-sort-uuid", "sketches");
+    for (order, ascending) in [("p.50", false), ("c", true)] {
+        let dir = if ascending { "asc" } else { "desc" };
+        let body = run(
+            &node,
+            "sketches",
+            2,
+            &format!(
+                r#"{{"size":0,"aggs":{{"y":{{"terms":{{"field":"year","size":3,"order":{{"{order}":"{dir}"}}}},"aggs":{{"c":{{"cardinality":{{"field":"year"}}}},"p":{{"percentiles":{{"field":"year","percents":[50]}}}}}}}}}}}}"#
+            ),
+            &grant,
+        )
+        .expect("searches");
+        let v: serde_json::Value = serde_json::from_str(&body).expect("json");
+        let keys: Vec<f64> = v["aggregations"]["y"]["buckets"]
+            .as_array()
+            .expect("buckets")
+            .iter()
+            .map(|b| b["key"].as_f64().expect("key"))
+            .collect();
+        assert_eq!(keys.len(), 3, "{body}");
+        // A bucket's median is its year; every cardinality is 1, so ties list by key.
+        let mut sorted = keys.clone();
+        sorted.sort_by(f64::total_cmp);
+        if !ascending {
+            sorted.reverse();
+        }
+        assert_eq!(keys, sorted, "{order}: {body}");
+    }
+}
+
 // docs/specs/async-search AC-6: a search told to stop gives up before it
 // queries a shard, and one that is not told to answers as it always did.
 #[test]

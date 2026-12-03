@@ -336,6 +336,42 @@ fn variance_sampling(count: f64, sum: f64, squares: f64) -> f64 {
     if variance < 0.0 { 0.0 } else { variance }
 }
 
+/// `InternalExtendedStats.value(name)`: the metric `name` of an
+/// `extended_stats` over `count` values; `None` for a name it does not have.
+pub(crate) fn extended_value(
+    name: &str,
+    count: u64,
+    sum: f64,
+    [min, max]: [f64; 2],
+    squares: f64,
+    sigma: f64,
+) -> Option<f64> {
+    // ARITH: none; a count is far below 2^53, so the conversion is exact.
+    #[allow(clippy::cast_precision_loss)]
+    let n = count as f64;
+    let avg = sum / n;
+    let population = variance_population(n, sum, squares);
+    let sampling = variance_sampling(n, sum, squares);
+    let (deviation, deviation_sampling) = (population.sqrt(), sampling.sqrt());
+    Some(match name {
+        "count" => n,
+        "sum" => sum,
+        "min" => min,
+        "max" => max,
+        "avg" => avg,
+        "sum_of_squares" => squares,
+        "variance" | "variance_population" => population,
+        "variance_sampling" => sampling,
+        "std_deviation" | "std_deviation_population" => deviation,
+        "std_deviation_sampling" => deviation_sampling,
+        "std_upper" | "std_upper_population" => avg + deviation * sigma,
+        "std_lower" | "std_lower_population" => avg - deviation * sigma,
+        "std_upper_sampling" => avg + deviation_sampling * sigma,
+        "std_lower_sampling" => avg - deviation_sampling * sigma,
+        _ => return None,
+    })
+}
+
 /// `InternalExtendedStats.doXContentBody`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_extended(
