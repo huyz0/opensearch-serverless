@@ -206,6 +206,19 @@ fn reads_over(
     gets(cluster) - before
 }
 
+/// The fewest reads of three windows of ten rounds each.
+fn quietest(
+    cluster: &Cluster,
+    index: &str,
+    at: &mut u32,
+    write: &dyn Fn(std::ops::Range<u32>),
+) -> u64 {
+    (0..3)
+        .map(|_| reads_over(cluster, index, at, 10, write))
+        .min()
+        .unwrap_or(0)
+}
+
 #[test]
 fn a_unit_under_one_routing_value_is_not_split_and_its_try_is_not_repeated() {
     let cluster = one_node();
@@ -215,14 +228,26 @@ fn a_unit_under_one_routing_value_is_not_split_and_its_try_is_not_repeated() {
     put_settings(&cluster, 0, r#"{"serverless.split.max_unit_bytes":"4096"}"#);
     std::thread::sleep(Duration::from_millis(500));
     let mut at = 1_000;
-    // What the writes alone read, with no split tried.
-    let alone = reads_over(&cluster, "one", &mut at, 10, &write);
+    // What the writes alone read, with no split tried: the least of three
+    // windows, as the node's own lease and membership reads land in some
+    // windows and not others.
+    let alone = quietest(&cluster, "one", &mut at, &write);
     put_settings(&cluster, 0, r#"{"serverless.split.enabled":"true"}"#);
     std::thread::sleep(Duration::from_millis(500));
-    // The first publish past the size tries a split: its build restores
-    // the unit, then declines it.
-    let tried = reads_over(&cluster, "one", &mut at, 10, &write);
-    let again = reads_over(&cluster, "one", &mut at, 10, &write);
+    // A publish past the size once the switch is seen tries a split: its
+    // build restores the unit, then declines it. The switch reaches the
+    // writer after the settings refresh, so the try is waited for, a window
+    // at a time, rather than expected in the first.
+    let mut tried = 0;
+    for _ in 0..6 {
+        tried = reads_over(&cluster, "one", &mut at, 10, &write);
+        if tried >= alone + 2 {
+            break;
+        }
+    }
+    // A split tried again would add its build's reads to every window, so
+    // the quietest one would still show them.
+    let again = quietest(&cluster, "one", &mut at, &write);
     assert!(
         tried >= alone + 2,
         "no build read the unit: {tried} reads against {alone} with no split"
