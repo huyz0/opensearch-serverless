@@ -110,3 +110,22 @@ pub fn check(text: &str, options: Options, want: &str) {
 pub const BUILD: &str =
     "x_content_parse_exception: Failed to build [geojson] after last required field arrived";
 pub const COORDS: &str = "x_content_parse_exception: [geojson] failed to parse field [coordinates]";
+
+/// The query's legacy reading of `value`: its dump, `null`, or its error chain.
+pub fn legacy_value(value: &json::Json) -> String {
+    match geometry::parse_legacy(value) {
+        Ok(Some(g)) => dump(&g),
+        Ok(None) => "null".to_owned(),
+        Err(e) => chain(&e),
+    }
+}
+
+/// The legacy reading of the JSON `text`.
+pub fn legacy(text: &str) -> String {
+    legacy_value(&json::parse(text.as_bytes()).expect("test JSON parses"))
+}
+
+/// The legacy reading of the WKT string `wkt`.
+pub fn legacy_wkt(wkt: &str) -> String {
+    legacy_value(&json::Json::Str(wkt.to_owned()))
+}
