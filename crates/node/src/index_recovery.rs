@@ -57,7 +57,7 @@ impl CatService {
     }
 }
 
-/// Registers the four paths.
+/// Registers the four paths, and the [`crate::index_segments`] ones.
 ///
 /// # Errors
 ///
@@ -80,5 +80,5 @@ pub(crate) fn routes(router: Router, service: &Arc<CatService>) -> Result<Router
             },
         )?;
     }
-    Ok(router)
+    crate::index_segments::routes(router, service)
 }

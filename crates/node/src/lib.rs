@@ -128,6 +128,8 @@ mod index_recovery;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_route;
 #[cfg(feature = "writer")]
+mod index_segments;
+#[cfg(feature = "writer")]
 mod index_stats;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_templates;

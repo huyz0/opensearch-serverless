@@ -269,3 +269,17 @@ fn recovery_shard_stores_and_fielddata_rules() {
         );
     }
 }
+
+// docs/specs/index-segments: an index's segments is its monitor action, and
+// the index-less form needs all_access.
+#[test]
+fn index_segments_is_its_index_monitor_action() {
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/{index}/_segments"),
+        Rule::Index("indices:monitor/segments")
+    );
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/_segments"),
+        Rule::AllAccess
+    );
+}
