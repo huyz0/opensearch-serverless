@@ -22,6 +22,95 @@ pub const LEAVE_ACTION: &str = "internal:serverless/lease/leave";
 /// handler" reads the store instead.
 pub const VIEW_ACTION: &str = "internal:serverless/lease/view";
 
+/// `internal:serverless/lease/heartbeat`: a watcher pings a node it watches
+/// and the node answers with its own fresh fields. Rust nodes send this to
+/// each other only; a node with no handler is alive by its lease and is
+/// never pinged.
+pub const HEARTBEAT_ACTION: &str = "internal:serverless/lease/heartbeat";
+
+/// A watcher's ping: who asks, and which process it believes it is asking.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HeartbeatRequest {
+    /// The watcher's node id.
+    pub from: String,
+    /// The ephemeral id of the process the watcher pings; a restarted node
+    /// answers that it is not that process.
+    pub ephemeral_id: String,
+}
+
+impl HeartbeatRequest {
+    /// Writes the ping.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] past the writer's limit.
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        out.string(&self.from)?;
+        out.string(&self.ephemeral_id)
+    }
+
+    /// Reads the ping.
+    ///
+    /// # Errors
+    ///
+    /// As the read it makes.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        Ok(Self {
+            from: input.string("a heartbeat")?,
+            ephemeral_id: input.string("a heartbeat")?,
+        })
+    }
+}
+
+/// The watched node's answer: whether it is the process pinged, and the
+/// fields that change faster than a lease is renewed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HeartbeatAck {
+    /// Whether the answering process is the one the ping named.
+    pub same_process: bool,
+    /// Shards held.
+    pub held: i32,
+    /// The most shards it takes.
+    pub cap: i32,
+    /// Shards in use.
+    pub in_use: i32,
+    /// Placements refused.
+    pub refused: i32,
+    /// Whether the node is draining.
+    pub draining: bool,
+}
+
+impl HeartbeatAck {
+    /// Writes the answer.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] past the writer's limit.
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        out.bool(self.same_process)?;
+        for v in [self.held, self.cap, self.in_use, self.refused] {
+            out.int(v)?;
+        }
+        out.bool(self.draining)
+    }
+
+    /// Reads the answer.
+    ///
+    /// # Errors
+    ///
+    /// As the read it makes.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        Ok(Self {
+            same_process: input.bool("a heartbeat answer")?,
+            held: input.int("a heartbeat answer")?,
+            cap: input.int("a heartbeat answer")?,
+            in_use: input.int("a heartbeat answer")?,
+            refused: input.int("a heartbeat answer")?,
+            draining: input.bool("a heartbeat answer")?,
+        })
+    }
+}
+
 /// The most leases a view answer carries, either list.
 pub const MAX_VIEW_LEASES: usize = 4096;
 
@@ -221,5 +310,36 @@ mod tests {
             long.write(&mut Output::new(&mut Vec::new(), 1 << 20))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_heartbeat_and_its_answer_round_trip_and_a_truncated_one_is_refused() {
+        let ping = HeartbeatRequest {
+            from: "n1".to_owned(),
+            ephemeral_id: "e-9".to_owned(),
+        };
+        let mut bytes = Vec::new();
+        ping.write(&mut Output::new(&mut bytes, 64)).expect("write");
+        assert_eq!(
+            HeartbeatRequest::read(&mut Input::new(&bytes)).expect("read"),
+            ping
+        );
+        assert!(HeartbeatRequest::read(&mut Input::new(&bytes[..bytes.len() - 1])).is_err());
+        let ack = HeartbeatAck {
+            same_process: true,
+            held: 3,
+            cap: 100,
+            in_use: 7,
+            refused: -1,
+            draining: true,
+        };
+        let mut bytes = Vec::new();
+        ack.write(&mut Output::new(&mut bytes, 64)).expect("write");
+        assert_eq!(
+            HeartbeatAck::read(&mut Input::new(&bytes)).expect("read"),
+            ack
+        );
+        assert!(HeartbeatAck::read(&mut Input::new(&bytes[..bytes.len() - 1])).is_err());
+        assert!(HeartbeatAck::read(&mut Input::new(&[])).is_err());
     }
 }
