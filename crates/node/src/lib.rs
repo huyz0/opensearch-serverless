@@ -133,6 +133,8 @@ pub mod ism_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ism_run;
 pub mod ism_setting;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod ism_threshold;
 pub mod job_loop;
 #[cfg(feature = "reader")]
 pub mod jobs;

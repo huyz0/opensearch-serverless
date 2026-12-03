@@ -696,3 +696,5 @@ src/nodes_stats.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cl
 src/proc_stats.rs	new		the process's and host's figures read from /proc for the stats routes, where stock reads them from the JVM
 src/cat_node_route.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestThreadPoolAction.java@3.10.0	_cat/thread_pool with the standard pools of the answering node at zero, and RestCatRecoveryAction's columns for _cat/recovery with no rows, as no shard copy is recovered
 src/ism_run/schedule/history.rs	new		the history document a runner step leaves, through the doc sink
+src/ism_run/schedule/count.rs	new		which document count a managed index waits on in its current state
+src/ism_threshold.rs	new		what the owner of a managed index does when a shard writer says its count reached the threshold: verify, then evaluate or raise the threshold
