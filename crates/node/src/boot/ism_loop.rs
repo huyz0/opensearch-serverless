@@ -87,6 +87,7 @@ pub(super) fn run_policies(
         node_config.pit_buffer_bytes,
     )
     .ok()?;
+    scheduler = scheduler.with_budget(assembled.budget.clone());
     if boot.plugins.ism_history {
         scheduler = scheduler.with_history(Arc::clone(&assembled.bulk) as _);
     }
@@ -159,6 +160,12 @@ pub(super) fn run_policies(
         }
         telling.pass(clock.now_millis(), &members.current());
         let _ = scheduler.tick(clock.now_millis(), &refs);
+        let skipped = scheduler.skipped();
+        if skipped > 0 {
+            eprintln!(
+                "ism: {skipped} step(s) skipped for want of memory; listed again at the next pass"
+            );
+        }
     })
     .ok()
 }

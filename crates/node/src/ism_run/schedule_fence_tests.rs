@@ -89,3 +89,49 @@ fn an_outcome_written_over_a_record_that_changed_meanwhile_is_dropped() {
         "no outcome written over it: {kept}"
     );
 }
+
+#[test]
+fn a_step_whose_memory_does_not_fit_is_skipped_counted_and_run_once_it_fits() {
+    use oss_mem::{BudgetConfig, MemoryBudget, Pool};
+    let s = store();
+    super::schedule_tests::attach(&s, "logs", 1_000);
+    let tight = MemoryBudget::new(
+        &BudgetConfig::new(64)
+            .with_pool(Pool::OpenIndexes, 64)
+            .unwrap(),
+    );
+    let n = Scheduler::new(
+        &dynstore(&s),
+        "",
+        Arc::new(super::backend::Unsupported),
+        "a",
+        60_000,
+        BUF,
+    )
+    .unwrap()
+    .with_budget(tight);
+    let report = n.tick(1_000, &["a"]).unwrap();
+    assert!(report.evaluated.is_empty(), "nothing runs without memory");
+    assert_eq!(n.skipped(), 1, "the skipped step is counted");
+    assert!(
+        record(&s, "logs")["info"].is_null(),
+        "and the record is untouched"
+    );
+    let roomy = MemoryBudget::new(
+        &BudgetConfig::new(1 << 30)
+            .with_pool(Pool::OpenIndexes, 1 << 30)
+            .unwrap(),
+    );
+    let n = Scheduler::new(
+        &dynstore(&s),
+        "",
+        Arc::new(super::backend::Unsupported),
+        "a",
+        60_000,
+        BUF,
+    )
+    .unwrap()
+    .with_budget(roomy);
+    assert_eq!(n.tick(1_001, &["a"]).unwrap().evaluated, ["logs"]);
+    assert_eq!(n.skipped(), 0);
+}
