@@ -190,3 +190,38 @@ fn a_core_setting_that_would_change_behaviour_is_still_refused() {
     );
     assert!(record(&r, "x").is_none());
 }
+
+// docs/specs/core-index-settings AC-5
+#[test]
+fn auto_expand_replicas_is_checked_and_stored_as_dashboards_sets_it() {
+    let r = rig();
+    // Dashboards' saved-objects index, as its migration creates it.
+    let body = r#"{"mappings":{"dynamic":"strict","properties":{"type":{"type":"keyword"},"updated_at":{"type":"date"}}},"settings":{"number_of_shards":1,"auto_expand_replicas":"0-1"}}"#;
+    let reply = call(&r, "PUT", "/.osd_1", Some(body));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert!(
+        settings_text(&r, ".osd_1").contains(r#""index.auto_expand_replicas":"0-1""#),
+        "{}",
+        settings_text(&r, ".osd_1")
+    );
+    for (i, value) in ["0-all", "false"].iter().enumerate() {
+        let body = format!(r#"{{"settings":{{"index.auto_expand_replicas":"{value}"}}}}"#);
+        let reply = call(&r, "PUT", &format!("/ae{i}"), Some(&body));
+        assert_eq!(reply.status, 200, "{value}: {}", reply.text());
+    }
+    let reply = call(
+        &r,
+        "PUT",
+        "/ae-bad",
+        Some(r#"{"settings":{"index.auto_expand_replicas":"two"}}"#),
+    );
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    assert!(
+        reply
+            .text()
+            .contains("failed to parse [index.auto_expand_replicas] from value: [two] at index -1"),
+        "{}",
+        reply.text()
+    );
+    assert!(record(&r, "ae-bad").is_none());
+}
