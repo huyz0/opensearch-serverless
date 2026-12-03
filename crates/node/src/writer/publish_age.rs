@@ -51,3 +51,15 @@ pub fn publish_age_of(settings: &[u8]) -> PublishAge {
     }
     time_millis(KEY, value).map_or(PublishAge::Node, PublishAge::Millis)
 }
+
+impl super::WriterRole {
+    /// Sets how long a write to `shard` of the index `uuid` may wait to be
+    /// published: its index's `refresh_interval`. Nothing is recorded for a
+    /// role that does not publish.
+    pub fn set_publish_age(&self, uuid: &str, shard: u32, age: PublishAge) {
+        if let Some(publishing) = &self.publishing {
+            // ALLOC: one key, once a shard opened.
+            publishing.set_age(&(uuid.to_owned(), shard), age);
+        }
+    }
+}

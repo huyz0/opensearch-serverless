@@ -108,6 +108,12 @@ impl ThresholdHandler {
     }
 }
 
+impl crate::ism_watch::LocalAnswer for ThresholdHandler {
+    fn answer(&self, request: &ThresholdRequest, now_ms: i64) -> ThresholdResponse {
+        ThresholdHandler::answer(self, request, now_ms)
+    }
+}
+
 impl Handler for ThresholdHandler {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
         let asked = ThresholdRequest::read(&mut Input::new(request.message))

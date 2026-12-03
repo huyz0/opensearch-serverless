@@ -704,3 +704,9 @@ src/ism_watch.rs	new		what a shard writer remembers of the owner's count watch: 
 src/ism_watch/tests.rs	new		the watch table tests
 src/ism_watch/count.rs	new		the node's count watch: its table, its reports, and what a commit, a watch, an opened shard and an answer do to them
 src/ism_watch/count_tests.rs	new		the count watch tests
+src/ism_watch/handler.rs	new		the writer's answer to the owner's count watch
+src/ism_watch/handler_tests.rs	new		the watch handler tests
+src/ism_watch/link.rs	new		the queue and thread that carry a node's count reports to the owner of the index
+src/ism_watch/link_tests.rs	new		the report link tests
+src/writer/count_watch.rs	new		the writer role tells the owner's count watch of each staged commit and each opened shard
+src/boot/push_wiring/count_wiring.rs	new		starts the count watch at boot: its handler, the report thread and the writer role hooks
