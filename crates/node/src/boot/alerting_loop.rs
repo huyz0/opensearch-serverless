@@ -56,7 +56,11 @@ pub(super) fn run_monitors(
         },
     )
     .ok()?
-    .with_backup_grace(i64::try_from(boot.plugins.alerting_backup_grace_millis).unwrap_or(10_000));
+    .with_backup_grace(i64::try_from(boot.plugins.alerting_backup_grace_millis).unwrap_or(10_000))
+    .with_policy(
+        boot.plugins.job_placement.by_shard(),
+        usize::try_from(boot.plugins.job_claimers).unwrap_or(2),
+    );
     let (members, clock, hint) = (Arc::clone(membership), Arc::clone(clock), Arc::clone(hint));
     let mut seen = 0;
     let live_nodes = move || -> Vec<String> {

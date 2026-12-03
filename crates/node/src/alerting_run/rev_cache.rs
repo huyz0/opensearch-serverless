@@ -30,18 +30,41 @@ pub(super) struct RevCache {
 
 impl RevCache {
     /// The tenants to visit and whether each must be read again.
+    #[cfg(test)]
     pub(super) fn plan(
         &mut self,
         registry: &ScheduleRegistry,
     ) -> Result<Vec<(String, bool)>, MetaError> {
+        Ok(self
+            .plan_with(registry, &|_| true)?
+            .into_iter()
+            .map(|(tenant, changed, _)| (tenant, changed))
+            .collect())
+    }
+
+    /// `plan` over the shards `keep` accepts only, each tenant with the shard
+    /// that holds it: a shard a node does not read costs it no request.
+    pub(super) fn plan_with(
+        &mut self,
+        registry: &ScheduleRegistry,
+        keep: &dyn Fn(usize) -> bool,
+    ) -> Result<Vec<(String, bool, usize)>, MetaError> {
         self.visits = self.visits.wrapping_add(1);
         let full = self.visits.is_multiple_of(FULL_EVERY);
         let keeps = registry.keeps_revs();
         // ALLOC: one entry a tenant, once a refresh.
-        let mut plan: Vec<(String, bool)> = Vec::new();
+        let mut plan: Vec<(String, bool, usize)> = Vec::new();
         for shard in registry.visit_shards()? {
+            if !keep(shard) {
+                continue;
+            }
             if !keeps {
-                plan.extend(registry.tenants(shard)?.into_iter().map(|t| (t, true)));
+                plan.extend(
+                    registry
+                        .tenants(shard)?
+                        .into_iter()
+                        .map(|t| (t, true, shard)),
+                );
                 continue;
             }
             // The shard first, then its counters: a counter is never older
@@ -49,7 +72,7 @@ impl RevCache {
             let (tenants, generation) = registry.tenants_at(shard)?;
             let before = self.shards.get(&shard);
             if !full && before.is_some_and(|s| s.generation == generation) {
-                plan.extend(tenants.into_iter().map(|t| (t, false)));
+                plan.extend(tenants.into_iter().map(|t| (t, false, shard)));
                 continue;
             }
             let revs = registry.revs(shard)?.map(|(revs, _)| revs);
@@ -59,12 +82,13 @@ impl RevCache {
                     .and_then(|s| s.revs.as_ref())
                     .and_then(|r| r.rev(&tenant));
                 // A tenant with no counter is unknown, so it is read.
-                plan.push((tenant, full || now.is_none() || now != was));
+                plan.push((tenant, full || now.is_none() || now != was, shard));
             }
             self.shards.insert(shard, Seen { generation, revs });
         }
         // ALLOC: the names kept, at most the tenants planned.
-        let names: std::collections::HashSet<&str> = plan.iter().map(|(t, _)| t.as_str()).collect();
+        let names: std::collections::HashSet<&str> =
+            plan.iter().map(|(t, _, _)| t.as_str()).collect();
         self.indexes.retain(|t, _| names.contains(t.as_str()));
         Ok(plan)
     }

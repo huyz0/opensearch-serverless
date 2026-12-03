@@ -255,3 +255,53 @@ fn a_listed_slot_is_not_listed_again_and_claims_only_when_it_runs() {
         "the slot is claimed and run"
     );
 }
+
+// docs/specs/job-framework slice 9: in `shard` placement only the claimers of
+// the monitor's registry shard read it, and the monitor still runs once a slot.
+#[test]
+fn shard_placement_has_only_the_shards_claimers_read_the_registry_and_run_the_slot_once() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    let names: Vec<String> = (0..6).map(|i| format!("n{i}")).collect();
+    let live: Vec<&str> = names.iter().map(String::as_str).collect();
+    let refreshes = |by_shard: Option<bool>| {
+        let r = rig();
+        let (status, made) = call(&r, "POST", BASE, Some(&monitor("run", true)));
+        assert_eq!(status, 201, "{made}");
+        let searches = Arc::new(AtomicUsize::new(0));
+        let nodes: Vec<Scheduler> = live
+            .iter()
+            .map(|n| node(&r, n, &searches).with_policy(by_shard, 2))
+            .collect();
+        let meter = r.store.meter();
+        let total = || S3Op::ALL.iter().map(|op| meter.count(*op)).sum::<u64>();
+        let reads: Vec<u64> = nodes
+            .iter()
+            .map(|n| {
+                let before = total();
+                n.tick(PERIOD + 6_999, &live).expect("tick");
+                total() - before
+            })
+            .collect();
+        let now = PERIOD + Timing::DEFAULT.max_skew_ms + Timing::DEFAULT.visibility_lag_ms;
+        let reports: Vec<_> = nodes
+            .iter()
+            .map(|n| n.tick(now, &live).expect("tick"))
+            .collect();
+        let ran: Vec<usize> = reports
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.ran.is_empty())
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(ran.len(), 1, "{reports:?}");
+        assert_eq!(searches.load(Ordering::SeqCst), 1);
+        (reads, ran[0])
+    };
+    let (every, _) = refreshes(None);
+    let (sharded, _) = refreshes(Some(true));
+    let (all, mine): (u64, u64) = (every.iter().sum(), sharded.iter().sum());
+    // Two claimers of six nodes read each shard: a third of the reads, plus the
+    // monitor's own body for its claimers.
+    assert!(mine * 5 < all * 2, "{sharded:?} against {every:?}");
+}
