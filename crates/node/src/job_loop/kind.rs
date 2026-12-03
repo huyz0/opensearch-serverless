@@ -41,8 +41,14 @@ pub trait RunTasks: Send + Sync {
 
     /// Registers a task under the whole `action` name rather than a scheduled
     /// kind; `None` when the node cannot hold another, or when this registry
-    /// takes only scheduled runs.
-    fn begin_action(&self, _action: &str, _description: &str) -> Option<RunTask> {
+    /// takes only scheduled runs. A task with an `owner` is listed and
+    /// cancelled only for that user.
+    fn begin_action(
+        &self,
+        _action: &str,
+        _description: &str,
+        _owner: Option<&str>,
+    ) -> Option<RunTask> {
         None
     }
 }

@@ -1,7 +1,9 @@
 //! The registry's bounds, with the clock passed in.
 
 use super::*;
+use crate::forward::ForwardError;
 use oss_mem::BudgetConfig;
+use oss_transport::actions::tasks::{TaskRequest, TaskResponse};
 
 fn budget(request_bodies: usize) -> MemoryBudget {
     let config = BudgetConfig::new(64 << 20)
@@ -178,8 +180,8 @@ fn a_running_task_shows_its_counts_so_far_and_a_listing_shows_them_only_when_det
     assert!(!t.running_json(None, 1).contains("status"));
     assert!(!t.cancel(id, 1).expect("cancel").contains(r#""status""#));
     assert!(t.listing(None, true, 1).contains(r#""total":40"#));
-    assert!(t.list_all(None, true, 1).contains(r#""total":40"#));
-    assert!(!t.list_all(None, false, 1).contains(r#""total":40"#));
+    assert!(t.list_all(None, true, None, 1).contains(r#""total":40"#));
+    assert!(!t.list_all(None, false, None, 1).contains(r#""total":40"#));
     assert!(!t.listing(None, false, 1).contains(r#""total":40"#));
     // Once a cancel was asked for the status says so; once it ends the read
     // still shows the counts.
@@ -196,7 +198,7 @@ fn a_running_task_shows_its_counts_so_far_and_a_listing_shows_them_only_when_det
     );
     // A scheduled run has no walk and shows no status.
     let (run, _) = t
-        .start_scheduled("cluster:scheduled/x", "s", 0)
+        .start_scheduled("cluster:scheduled/x", "s", None, 0)
         .expect("room");
     assert!(
         !t.listing(Some("cluster:scheduled/*"), true, 1)
@@ -269,6 +271,7 @@ fn a_call_answers_with_the_rest_status_and_body() {
             cancel: false,
             number: id,
             actions: None,
+            viewer: None,
         },
         1,
     );
@@ -279,6 +282,7 @@ fn a_call_answers_with_the_rest_status_and_body() {
             cancel: true,
             number: id,
             actions: None,
+            viewer: None,
         },
         1,
     );
@@ -289,6 +293,7 @@ fn a_call_answers_with_the_rest_status_and_body() {
             cancel: false,
             number: 7,
             actions: None,
+            viewer: None,
         },
         1,
     );
@@ -347,7 +352,7 @@ fn an_async_search_job_is_listed_as_a_search_task_and_a_task_cancel_stops_it() {
         Limits::default(),
         Arc::new(crate::by_query::now_millis),
     );
-    jobs.set_run_tasks(Arc::new(Arc::clone(&t)));
+    jobs.set_run_tasks(Arc::new(Arc::clone(&t)), true);
     let who = Who {
         tenant: "t".into(),
         user: "u".into(),
@@ -368,14 +373,12 @@ fn an_async_search_job_is_listed_as_a_search_task_and_a_task_cancel_stops_it() {
         )
         .expect("room");
     let now = crate::by_query::now_millis();
-    let listing = t.running_json(Some("cluster:search/job"), now);
+    let mine = |actions| t.listing_as(actions, false, Some("u"), now);
+    let listing = mine(Some("cluster:search/job"));
     assert!(listing.contains("cluster:search/job"), "{listing}");
     assert!(listing.contains(&jobs.id(num)), "{listing}");
     // The action filter keeps the search job apart from by-query tasks.
-    assert!(
-        !t.running_json(Some("indices:*"), now)
-            .contains("search/job")
-    );
+    assert!(!mine(Some("indices:*")).contains("search/job"));
     let id = t
         .lock()
         .running
@@ -383,13 +386,22 @@ fn an_async_search_job_is_listed_as_a_search_task_and_a_task_cancel_stops_it() {
         .find(|e| e.scheduled)
         .map(|e| e.id)
         .expect("listed");
-    t.cancel(id, now).expect("cancel");
+    // Another user and a peer neither list, read nor cancel it.
+    for viewer in [Some("v"), Some(""), None] {
+        let other = t.listing_as(None, false, viewer, now);
+        assert!(!other.contains("search/job"), "{viewer:?}: {other}");
+        assert!(t.get_as(id, viewer, now).is_err(), "{viewer:?}");
+        assert!(t.cancel_as(id, viewer, now).is_err(), "{viewer:?}");
+    }
+    assert!(t.cancel(id, now).is_err(), "an unscoped cancel is a peer's");
+    assert!(mine(None).contains(r#""cancelled":false"#));
+    t.cancel_as(id, Some("u"), now).expect("cancel");
     let view = jobs.get(&who, num, 5_000).expect("job");
     assert_eq!(view.state, State::Failed);
     assert_eq!(view.error.map(|e| e.0), Some("task_cancelled"));
     // Once the thread ends the task is gone.
     let until = std::time::Instant::now() + Duration::from_secs(5);
-    while t.running_json(None, now).contains("search/job") {
+    while mine(None).contains("search/job") {
         assert!(std::time::Instant::now() < until, "the task never ended");
         std::thread::sleep(Duration::from_millis(5));
     }

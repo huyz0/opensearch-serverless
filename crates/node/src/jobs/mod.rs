@@ -73,7 +73,9 @@ pub struct Jobs {
     inner: Mutex<Inner>,
     changed: Condvar,
     /// Where each running job also registers as a task, once wired.
-    tasks: OnceLock<Arc<dyn RunTasks>>,
+    /// Where a job's task is registered, and whether it belongs to the user
+    /// who submitted the job.
+    tasks: OnceLock<(Arc<dyn RunTasks>, bool)>,
 }
 
 /// Whose a job id is.
@@ -135,8 +137,12 @@ impl Jobs {
 
     /// Lets every job started from now on register as a `cluster:search/job`
     /// task, listed and cancelled through `/_tasks`; once.
-    pub fn set_run_tasks(&self, tasks: Arc<dyn RunTasks>) {
-        self.tasks.set(tasks).ok();
+    ///
+    /// With `owned`, a job's task is listed and cancelled only for the user
+    /// who submitted it; a registry whose users are not callers of `/_tasks`
+    /// (the plugins') leaves its tasks unowned.
+    pub fn set_run_tasks(&self, tasks: Arc<dyn RunTasks>, owned: bool) {
+        self.tasks.set((tasks, owned)).ok();
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -237,10 +243,11 @@ impl Jobs {
         // The job's task, when the node lists tasks: a cancel of the task is
         // the job's own cancel flag. A node that cannot hold another task
         // runs the job without one.
-        let task = self.tasks.get().and_then(|tasks| {
+        let task = self.tasks.get().and_then(|(tasks, owned)| {
             tasks.begin_action(
                 "cluster:search/job",
                 &format!("asynchronous search [{}]", self.id(num)),
+                owned.then_some(who.user.as_str()),
             )
         });
         let cancel = task

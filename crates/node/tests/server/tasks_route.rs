@@ -6,9 +6,10 @@
 
 use std::time::{Duration, Instant};
 
-use super::by_query_rig::{QUERY, Rig, call, put, requests, rig, source_of};
+use super::by_query_rig::{QUERY, Rig, call, call_as, put, requests, rig, source_of};
 use crate::support;
 use oss_coordinator::docs::by_query::Hit;
+use oss_node::job_loop::RunTasks;
 
 fn task_id(reply: &support::Reply) -> String {
     let text = reply.text();
@@ -331,4 +332,50 @@ fn a_running_task_has_a_status_that_the_finished_read_keeps() {
         done.contains(r#""status":{"total":2,"updated":0,"created":0,"deleted":2"#),
         "{done}"
     );
+}
+
+// docs/specs/job-framework AC-23: a task that belongs to a user is listed, read
+// and cancelled over HTTP only for that user, with the principal the guard
+// admitted.
+#[test]
+fn an_owned_task_is_listed_read_and_cancelled_only_for_its_owner() {
+    let r = rig();
+    let task = std::sync::Arc::clone(&r.tasks)
+        .begin_action(
+            "cluster:search/job",
+            "asynchronous search [x]",
+            Some("alice"),
+        )
+        .expect("room");
+    let listing = |who: Option<&str>, target: &str| match who {
+        Some(name) => call_as(&r, name, "GET", target),
+        None => call(&r, "GET", target, None),
+    };
+    for target in ["/_tasks", "/_tasks?nodes=_all"] {
+        assert!(
+            listing(Some("alice"), target).text().contains("search/job"),
+            "{target}"
+        );
+        for who in [Some("bob"), None] {
+            let text = listing(who, target).text();
+            assert!(!text.contains("search/job"), "{who:?} {target}: {text}");
+        }
+    }
+    // The task's id is the first key of the `tasks` object.
+    let text = listing(Some("alice"), "/_tasks").text();
+    let at = text.find(r#""tasks":{""#).expect("tasks") + 10;
+    let full = text[at..].split('"').next().expect("id").to_owned();
+    let path = format!("/_tasks/{full}");
+    for who in [Some("bob"), None] {
+        assert_eq!(listing(who, &path).status, 404, "{who:?}");
+        let cancel = match who {
+            Some(name) => call_as(&r, name, "POST", &format!("{path}/_cancel")),
+            None => call(&r, "POST", &format!("{path}/_cancel"), None),
+        };
+        assert_eq!(cancel.status, 404, "{who:?}");
+    }
+    assert_eq!(listing(Some("alice"), &path).status, 200);
+    let cancel = call_as(&r, "alice", "POST", &format!("{path}/_cancel"));
+    assert_eq!(cancel.status, 200, "{}", cancel.text());
+    drop(task);
 }

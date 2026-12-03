@@ -22,11 +22,13 @@ fn a_request_is_a_flag_and_a_number_and_refuses_every_cut() {
             cancel: false,
             number: 1_700_000_000_123,
             actions: None,
+            viewer: None,
         },
         TaskRequest {
             cancel: true,
             number: 0,
             actions: None,
+            viewer: None,
         },
     ] {
         let bytes = encode(|o| request.write(o));
@@ -43,6 +45,7 @@ fn a_request_is_a_flag_and_a_number_and_refuses_every_cut() {
         cancel: false,
         number: u64::MAX,
         actions: None,
+        viewer: None,
     };
     assert!(
         too_big
@@ -104,6 +107,39 @@ fn a_listing_request_carries_its_action_filter_and_a_task_request_does_not() {
         cancel: false,
         number: 5,
         actions: None,
+        viewer: None,
     };
     assert_eq!(encode(|o| one.write(o)).len(), 2);
+}
+
+// docs/specs/job-framework AC-23
+#[test]
+fn a_viewer_is_one_trailing_string_and_a_cut_inside_it_is_refused() {
+    let ask = TaskRequest::list(Some("cluster:*")).for_viewer(Some("alice"));
+    let bytes = encode(|o| ask.write(o));
+    assert_eq!(TaskRequest::read(&mut Input::new(&bytes)).unwrap(), ask);
+    let without = encode(|o| TaskRequest::list(Some("cluster:*")).write(o));
+    assert!(bytes.starts_with(&without) && bytes.len() > without.len());
+    // Cut inside the viewer: refused. Cut where it begins: the request without one.
+    for cut in without.len() + 1..bytes.len() {
+        assert!(
+            TaskRequest::read(&mut Input::new(&bytes[..cut])).is_err(),
+            "cut {cut}"
+        );
+    }
+    let read = TaskRequest::read(&mut Input::new(&bytes[..without.len()])).unwrap();
+    assert_eq!(read.viewer, None);
+    // A read of one task for a viewer is its two bytes and the name.
+    let one = TaskRequest {
+        cancel: true,
+        number: 5,
+        actions: None,
+        viewer: None,
+    }
+    .for_viewer(Some(""));
+    assert_eq!(encode(|o| one.write(o)).len(), 3);
+    assert_eq!(
+        TaskRequest::read(&mut Input::new(&encode(|o| one.write(o)))).unwrap(),
+        one
+    );
 }

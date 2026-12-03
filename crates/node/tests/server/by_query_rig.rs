@@ -17,7 +17,7 @@ use oss_mem::MemoryBudget;
 use oss_node::by_query::{ByQueryService, ShardMatches, Tasks};
 use oss_node::doc_route::{self, DocService};
 use oss_node::writer::{Routes, WriterRole};
-use oss_rest::{RestError, Router, Server};
+use oss_rest::{Admission, Guard, Identity, RestError, Router, Server, Verdict};
 use oss_writer::bulk::BulkBudget;
 use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned};
 use oss_writer::log::{
@@ -202,7 +202,8 @@ fn build(node: &str, scripts: Option<Arc<dyn oss_reader::stored_scripts::StoredS
         service = service.with_scripts(scripts);
     }
     let by_query = Arc::new(service);
-    let router = doc_route::routes(Router::new(), docs).expect("routes");
+    let router =
+        doc_route::routes(Router::new().with_guard(Arc::new(NamedGuard)), docs).expect("routes");
     let router = oss_node::get_route::routes(router, gets).expect("routes");
     let router = oss_node::by_query::routes(router, by_query).expect("routes");
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
@@ -265,4 +266,29 @@ pub(crate) fn source_of(r: &Rig, id: &str) -> String {
 /// Every blob request the store has seen.
 pub(crate) fn requests(r: &Rig) -> u64 {
     S3Op::ALL.iter().map(|op| r.store.meter().count(*op)).sum()
+}
+
+/// Admits every request; one sent with `authorization: X-User <name>` acts as
+/// that user, one without acts as nobody.
+struct NamedGuard;
+
+impl Guard for NamedGuard {
+    fn admit(&self, req: &Admission<'_>) -> Verdict {
+        Verdict::Allow(
+            req.authorization()
+                .and_then(|a| a.strip_prefix("X-User "))
+                .map(|name| Identity::stored(Arc::from(name))),
+        )
+    }
+}
+
+/// [`call`] as the user `name`.
+pub(crate) fn call_as(r: &Rig, name: &str, method: &str, target: &str) -> support::Reply {
+    support::request_as(
+        r.server.local_addr(),
+        method,
+        target,
+        None,
+        Some(&format!("raw:X-User {name}")),
+    )
 }

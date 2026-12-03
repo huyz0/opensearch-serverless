@@ -24,6 +24,7 @@ fn answer(
     let text = req
         .path_param("task_id")
         .ok_or_else(|| RestError::illegal_argument("a task id is required"))?;
+    let user = req.principal().unwrap_or_default();
     let target = service.tasks.route(&text)?;
     let read = || -> Result<(u16, String), RestError> {
         let (number, remote) = match &target {
@@ -34,9 +35,11 @@ fn answer(
             cancel,
             number,
             actions: None,
-        };
+            viewer: None,
+        }
+        .for_viewer(Some(user));
         let TaskResponse { status, body } = match remote {
-            None => service.tasks.call(request, now_millis()),
+            None => service.tasks.call_as(request, Some(user), now_millis()),
             Some(node) => service.tasks.remote(node, request)?,
         };
         Ok((status, body))
@@ -97,14 +100,15 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
                         )));
                     }
                 };
+                let user = req.principal().unwrap_or_default();
                 let body = if all {
                     listing
                         .tasks
-                        .list_all(actions.as_deref(), detailed, now_millis())
+                        .list_all(actions.as_deref(), detailed, Some(user), now_millis())
                 } else {
                     listing
                         .tasks
-                        .listing(actions.as_deref(), detailed, now_millis())
+                        .listing_as(actions.as_deref(), detailed, Some(user), now_millis())
                 };
                 resp.send(200, JSON, body.as_bytes())
             },

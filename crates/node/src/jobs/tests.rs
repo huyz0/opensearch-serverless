@@ -390,7 +390,7 @@ impl RunTasks for Registry {
         None
     }
 
-    fn begin_action(&self, action: &str, description: &str) -> Option<RunTask> {
+    fn begin_action(&self, action: &str, description: &str, _: Option<&str>) -> Option<RunTask> {
         if self.refuse.load(Ordering::Relaxed) {
             return None;
         }
@@ -424,7 +424,7 @@ fn until_stopped() -> Work {
 fn a_running_job_is_a_search_task_whose_cancel_stops_it_and_which_ends_with_it() {
     let (jobs, budget, _) = rig(Limits::default());
     let tasks = Arc::new(Registry::default());
-    jobs.set_run_tasks(Arc::clone(&tasks) as Arc<dyn RunTasks>);
+    jobs.set_run_tasks(Arc::clone(&tasks) as Arc<dyn RunTasks>, false);
     let n = sub(&jobs, &who("t"), until_stopped(), None).expect("room");
     let (action, description, cancel, ended) = tasks.begun.lock().expect("begun")[0].clone();
     assert_eq!(action, "cluster:search/job");
@@ -450,7 +450,7 @@ fn a_running_job_is_a_search_task_whose_cancel_stops_it_and_which_ends_with_it()
 fn a_job_runs_without_a_task_when_the_registry_refuses_and_the_api_cancel_ends_the_task() {
     let (jobs, budget, _) = rig(Limits::default());
     let tasks = Arc::new(Registry::default());
-    jobs.set_run_tasks(Arc::clone(&tasks) as Arc<dyn RunTasks>);
+    jobs.set_run_tasks(Arc::clone(&tasks) as Arc<dyn RunTasks>, false);
     tasks.refuse.store(true, Ordering::Relaxed);
     let n = sub(&jobs, &who("t"), instant("{}"), None).expect("room");
     assert_eq!(

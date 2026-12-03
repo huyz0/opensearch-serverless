@@ -26,8 +26,14 @@ impl Tasks {
     /// The body of `GET /_tasks?nodes=_all`: this node's tasks and each peer's,
     /// those of `actions` when given, and `node_failures` naming each peer that
     /// did not answer in time or answered badly.
-    pub(super) fn list_all(&self, actions: Option<&str>, detailed: bool, now: u64) -> String {
-        let local = self.listing(actions, detailed, now);
+    pub(super) fn list_all(
+        &self,
+        actions: Option<&str>,
+        detailed: bool,
+        viewer: Option<&str>,
+        now: u64,
+    ) -> String {
+        let local = self.listing_as(actions, detailed, viewer, now);
         let Some(forward) = self.forwarder() else {
             return local;
         };
@@ -51,7 +57,7 @@ impl Tasks {
                 let asked: Vec<_> = chunk
                     .iter()
                     .map(|id| {
-                        let request = TaskRequest::list(actions);
+                        let request = TaskRequest::list(actions).for_viewer(viewer);
                         scope.spawn(move || forward.call_within(id, request, PER_NODE))
                     })
                     .collect();
