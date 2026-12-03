@@ -30,7 +30,7 @@
 
 ## Tests
 
-Unit: `crates/reader/src/dsl/collapse_tests.rs`. Integration: `crates/node/tests/it/collapse.rs`.
+Unit: `crates/reader/src/dsl/collapse_tests.rs`, `crates/reader/src/search_collapse_inner_tests.rs`. Integration: `crates/node/tests/it/collapse.rs`, `crates/node/tests/collapse_written.rs`.
 
 ## S3 request budget
 
