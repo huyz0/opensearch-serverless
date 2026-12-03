@@ -123,6 +123,27 @@ impl AliasService {
         .map_err(named)
     }
 
+    /// The index `alias` writes to, for a caller that holds no request: one
+    /// register read. `None` when the alias is absent or names no single
+    /// write index.
+    ///
+    /// # Errors
+    ///
+    /// The reason the alias could not be read.
+    pub fn write_index(&self, alias: &str) -> Result<Option<String>, String> {
+        parse::check_literal(alias).map_err(|_| format!("[{alias}] is not a plain alias name"))?;
+        // ALLOC: one buffer a read, buffer_bytes; the step's memory reserve covers it.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        let held = self
+            .descriptors
+            .resolve(alias, &mut buf)
+            .map_err(|e| e.to_string())?;
+        Ok(match held.target {
+            Target::Alias(record) => record.write_index().map(str::to_owned),
+            Target::Index(_) | Target::Absent => None,
+        })
+    }
+
     /// `PUT|POST /{index}/_alias/{name}`.
     pub fn put(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let (index, alias) = names(req)?;
