@@ -189,6 +189,8 @@ pub struct NodeConfig {
     pub page_cache: Option<page_cache::DiskCache>,
     /// `OSS_RESIDENT_PAGE_BYTES`: most demand-filled page bytes kept resident; 0 is the default.
     pub resident_page_bytes: u64,
+    /// `OSS_PAGE_CACHE_EVICTION_CHANCES`: eviction passes a re-read disk-tier page survives; 1 is the plain CLOCK.
+    pub page_cache_eviction_chances: u8,
     /// `OSS_ROLES`: the lease's roles, `ingest` and `search`; none is coordinating-only.
     pub roles: Vec<&'static str>,
     /// How often the one sweeping node removes expired tombstones; 0 is off.
@@ -353,6 +355,7 @@ impl NodeConfig {
         let search_slots = search_slots::read(&bounded)?;
         let page_cache = page_cache::read(&or("OSS_PAGE_CACHE_DIR", ""), &bounded, &flag)?;
         let resident_page_bytes = page_cache::read_resident(&bounded)?;
+        let page_cache_eviction_chances = page_cache::read_chances(&bounded)?;
         let roles = roles::read(get("OSS_ROLES"))?;
         let proactive_rust_reapers_only = flag("OSS_PROACTIVE_RUST_REAPERS_ONLY", "true")?;
         let proactive_reapers = bounded("OSS_PROACTIVE_REAPERS", "2", 1, 16)?;
@@ -406,6 +409,7 @@ impl NodeConfig {
             edge: edge::read(&get, &bounded)?,
             page_cache,
             resident_page_bytes,
+            page_cache_eviction_chances,
             roles,
             orphan_slice_budget: usize::try_from(orphan_slice_budget).unwrap_or(0),
             orphan_slice_millis: u64::try_from(orphan_slice_millis).unwrap_or(u64::MAX),

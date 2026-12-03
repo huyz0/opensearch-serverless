@@ -174,6 +174,9 @@ pub struct Config {
     /// The most bytes of demand-filled pages kept resident; 0 leaves the
     /// engine's default.
     pub resident_page_bytes: u64,
+    /// Eviction passes a page read more than once survives in the disk
+    /// tier; 1 is the plain CLOCK.
+    pub page_cache_eviction_chances: u8,
     /// How long a cached index is trusted before it is confirmed: a split
     /// here re-plans the retired unit's writes for this and a margin.
     pub index_confirm_millis: u64,
@@ -275,6 +278,7 @@ impl Config {
             janitor_max_views: 10_000,
             page_cache_disk: None,
             resident_page_bytes: 0,
+            page_cache_eviction_chances: 1,
             index_confirm_millis: 5_000,
         }
     }
