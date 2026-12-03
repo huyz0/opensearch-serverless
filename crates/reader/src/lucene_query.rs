@@ -321,6 +321,7 @@ pub(crate) fn term(cx: &QueryContext<'_>, field: &str, value: &Value) -> Result<
             let s = lucene_util::half_float::half_float_to_sortable_short(v);
             point(decimal::half_points(field, s, s))?
         }
+        FieldType::Ip => crate::ip_query::term(field, value)?,
         FieldType::GeoPoint | FieldType::Unsupported(_) => {
             return Err(unsupported("this field type"));
         }

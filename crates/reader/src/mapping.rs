@@ -54,6 +54,9 @@ pub enum FieldType {
     Scaled(u64),
     /// `geo_point`: `LatLonPoint`s and sorted numeric doc values of the packed point.
     GeoPoint,
+    /// `ip`: 16-byte `InetAddressPoint`s and sorted-set doc values of the same
+    /// bytes (`oss_doc::ip`).
+    Ip,
     /// A type, or an option, this reader does not search yet.
     Unsupported(String),
 }

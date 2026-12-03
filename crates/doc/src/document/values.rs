@@ -9,61 +9,10 @@ use lucene_util::half_float::{half_float_to_sortable_short, sortable_short_to_ha
 
 use super::reader::{At, Tok};
 
-/// One value a field indexes.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FieldValue {
-    /// A `text` field's text, to be analyzed.
-    Text(String),
-    /// A `keyword` field's term.
-    Keyword(String),
-    /// A number, of the field's type.
-    Number(Num),
-    /// A `date`, in milliseconds since the epoch.
-    Date(i64),
-    /// A `boolean`.
-    Bool(bool),
-    /// A `knn_vector`'s components.
-    Vector(Vec<f32>),
-    /// A `rank_feature`'s value, as `FeatureField` takes it.
-    Feature(f32),
-    /// A term of a `join` field or of one of its parent-id fields: one
-    /// untokenized term with sorted doc values.
-    JoinKey(String),
-    /// A term of a percolator field's `extraction_result` sub-field
-    /// (`PercolatorFieldMapper.processQuery`): untokenized, docs only.
-    Extraction(&'static str),
-    /// An `ip`'s 16 bytes (`InetAddressPoint.encode`).
-    Ip(crate::ip::Encoded),
-    /// A `geo_point`'s latitude and longitude.
-    GeoPoint {
-        /// Degrees north.
-        lat: f64,
-        /// Degrees east.
-        lon: f64,
-    },
-    /// A `geo_shape` value: its `LatLonShape` triangles, packed, and the
-    /// shape doc value's bytes when the field has doc values.
-    GeoShape {
-        /// `ShapeField.Triangle`'s packed points.
-        triangles: Vec<[u8; 28]>,
-        /// `LatLonShape.createDocValueField`'s binary value.
-        doc_value: Option<Vec<u8>>,
-    },
-}
+pub use super::field_value::{FieldValue, Taken};
 
 /// 2^63, `(double) Long.MAX_VALUE`.
 const LONG_BOUND: f64 = 9_223_372_036_854_775_808.0;
-
-/// What a field takes from one value.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Taken {
-    /// A value to index.
-    Value(FieldValue),
-    /// Nothing: a `null` with no `null_value`, or a keyword over its
-    /// `ignore_above`, which `KeywordFieldMapper` drops without adding the
-    /// field to `_ignored`.
-    Nothing,
-}
 
 /// `Location` as Jackson's coercion messages end.
 fn jackson_at(at: At) -> String {

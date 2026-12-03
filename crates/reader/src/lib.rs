@@ -22,6 +22,7 @@ pub mod failure;
 pub mod fetch;
 mod frozen;
 pub mod hits_total;
+mod ip_query;
 pub mod knn;
 pub mod ltr;
 pub mod lucene_query;

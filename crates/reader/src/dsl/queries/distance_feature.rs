@@ -166,6 +166,7 @@ pub(super) fn type_name(ty: &FieldType) -> &'static str {
         FieldType::Scaled(_) => "scaled_float",
         FieldType::Date => "date",
         FieldType::GeoPoint => "geo_point",
+        FieldType::Ip => "ip",
         FieldType::Unsupported(_) => "unsupported",
     }
 }

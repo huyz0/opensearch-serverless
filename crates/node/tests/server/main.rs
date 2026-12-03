@@ -46,6 +46,7 @@ mod boot_grpc;
 mod boot_grpc_cost;
 mod boot_h2_cost;
 mod boot_h3_cost;
+mod boot_ip_search;
 mod boot_knn_model_fields;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_lease_load;

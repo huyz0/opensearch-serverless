@@ -327,6 +327,7 @@ fn terms(cx: &QueryContext<'_>, field: &str, values: &[Value]) -> Result<Clause,
         FieldType::Double | FieldType::Float | FieldType::HalfFloat | FieldType::Scaled(_) => {
             set(decimal::decimal_set(ty, field, values)?)
         }
+        FieldType::Ip => crate::ip_query::terms(field, values),
         FieldType::GeoPoint | FieldType::Unsupported(_) => Err(unsupported("this field type")),
     }
 }
