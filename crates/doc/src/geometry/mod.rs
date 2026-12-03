@@ -9,8 +9,14 @@
 
 mod coordinates;
 mod geojson;
+mod line_split;
+mod normalize;
+mod polygon_split;
+mod prepare;
 mod validate;
 mod wkt;
+
+pub use prepare::prepare;
 
 use crate::mapping::MappingError;
 use crate::mapping::json::{Json, java_double};
@@ -404,6 +410,21 @@ impl Geometry {
         Self::collection(&shapes, Geometry::has_z)?;
         Ok(Geometry::Collection(shapes))
     }
+}
+
+/// `Double.compare`: numeric order, `-0.0` below `0.0`, every NaN equal and
+/// above everything.
+pub(crate) fn java_compare(a: f64, b: f64) -> std::cmp::Ordering {
+    let bits = |v: f64| {
+        if v.is_nan() {
+            0x7ff8_0000_0000_0000_i64
+        } else {
+            v.to_bits().cast_signed()
+        }
+    };
+    a.partial_cmp(&b)
+        .filter(|o| o.is_ne())
+        .unwrap_or_else(|| bits(a).cmp(&bits(b)))
 }
 
 /// How a `geo_shape` field reads its values: `orientation` (true for
