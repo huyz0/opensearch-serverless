@@ -745,3 +745,4 @@ src/descriptor_routes/doc_alias.rs	port	server/src/main/java/org/opensearch/clus
 src/cluster_owner/wire.rs	new		the forwarded group's items as BulkOperations and their outcomes back, split from cluster_owner.rs
 src/template_route/legacy.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestTemplatesAction.java@3.10.0	the cat table of templates over the composable index templates, and RestGetIndexTemplateAction's answer with no legacy template stored
 src/boot/heartbeat.rs	new		a node answers a watcher's heartbeat with the process it is and its fresh fields (ADR 0113 stage 2); the Java has no heartbeat
+src/boot/heartbeat/ping.rs	new		a watcher pings the nodes it watches every 5 s and names the ones silent for 15 s, sending nothing while the setting is off (ADR 0113 stage 2); the Java has no heartbeat

@@ -165,6 +165,10 @@ name = "it"
 path = "tests/it/main.rs"
 
 [[test]]
+name = "heartbeat_ping"
+required-features = ["reader", "writer"]
+
+[[test]]
 name = "handlers"
 required-features = ["writer"]
 

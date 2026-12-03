@@ -60,15 +60,22 @@ pub fn answers_heartbeats(lease: &NodeLease) -> bool {
     lease.roles().iter().any(|r| r == HEARTBEAT_ROLE)
 }
 
-/// FNV-1a over the candidate and the watched node, so every node ranks the
-/// same candidates the same way with no coordination.
+/// FNV-1a over the candidate and the watched node, finished with a 64-bit
+/// avalanche (murmur3's `fmix64`), so every node ranks the same candidates
+/// the same way with no coordination. FNV-1a alone leaves the ids that differ
+/// in their last bytes ranked alike for every watched node, so one candidate
+/// would watch nearly everyone and most would watch no one.
 fn score(candidate: &str, watched: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in candidate.bytes().chain([0]).chain(watched.bytes()) {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    hash
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    hash ^= hash >> 33;
+    hash = hash.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    hash ^ (hash >> 33)
 }
 
 /// The ids of the up to [`WATCHERS`] nodes that watch `node`, chosen by
@@ -215,10 +222,28 @@ mod tests {
     }
 
     #[test]
-    fn the_rank_is_the_fnv_1a_of_the_candidate_a_zero_byte_and_the_watched_node() {
-        assert_eq!(score("a", "b"), 0xe5d2_9919_0426_66b2);
-        assert_eq!(score("b", "a"), 0xffcf_4719_12de_ca5a);
-        assert_eq!(score("", ""), 0xaf63_bd4c_8601_b7df);
+    fn the_rank_is_the_finished_fnv_1a_of_the_candidate_a_zero_byte_and_the_watched_node() {
+        assert_eq!(score("a", "b"), 0xab78_f5ec_a36d_0e2b);
+        assert_eq!(score("b", "a"), 0x127b_e539_c305_0e0c);
+        assert_eq!(score("", ""), 0xb903_4ad3_7056_f5fb);
+    }
+
+    #[test]
+    fn the_watching_is_spread_so_no_node_watches_a_large_share_of_a_fleet() {
+        let live = fleet(100);
+        let mut watched_by = vec![0_usize; 100];
+        for node in &live {
+            for w in watchers(node, &live) {
+                watched_by[w[1..].parse::<usize>().unwrap()] += 1;
+            }
+        }
+        // 100 nodes x 3 watchers: 3 each on average. Bounds are the measured
+        // spread with room, far from the 89 and 0 of FNV-1a alone.
+        assert!(watched_by.iter().all(|&c| c <= 12), "{watched_by:?}");
+        assert!(
+            watched_by.iter().filter(|&&c| c == 0).count() <= 10,
+            "{watched_by:?}"
+        );
     }
 
     #[test]
