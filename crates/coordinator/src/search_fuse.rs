@@ -85,3 +85,44 @@ pub(crate) fn cap_total<P>(merged: &mut crate::reduce::hits::Merged<P>, up_to: O
         merged.relation = Relation::AtLeast;
     }
 }
+
+/// With a `collapse`, the (shard, hit) of the best fused hit of each group
+/// over every shard, ties by shard and then hit; `None` without one.
+pub(crate) fn group_winners<T: Shards>(
+    t: &T,
+    queries: &[Option<T::Query>],
+    fused: &[Option<Vec<(usize, f32)>>],
+) -> Option<std::collections::HashSet<(usize, usize)>> {
+    // ALLOC: one entry a fused hit, at most five times the pagination depth a shard.
+    let mut all: Vec<(f32, usize, usize)> = Vec::new();
+    let mut any = false;
+    for (shard, query) in queries.iter().enumerate() {
+        let (Some(query), Some(order)) = (query, fused.get(shard).and_then(Option::as_ref)) else {
+            continue;
+        };
+        any |= t
+            .hits(query)
+            .parts
+            .as_ref()
+            .is_some_and(|p| p.keys.is_some());
+        all.extend(order.iter().map(|&(at, score)| (score, shard, at)));
+    }
+    if !any {
+        return None;
+    }
+    all.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let mut seen = std::collections::HashSet::new();
+    // ALLOC: one entry a group, at most the fused hits.
+    let mut winners = std::collections::HashSet::new();
+    for (_, shard, at) in all {
+        let key = queries
+            .get(shard)
+            .and_then(Option::as_ref)
+            .and_then(|q| t.hits(q).parts.as_ref()?.keys.as_ref()?.get(at).cloned())
+            .flatten();
+        if seen.insert(key) {
+            winners.insert((shard, at));
+        }
+    }
+    Some(winners)
+}

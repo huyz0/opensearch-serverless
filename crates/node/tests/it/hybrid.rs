@@ -161,6 +161,14 @@ fn what_is_not_fused_is_refused_by_name() {
             r#","search_after":[1]"#,
         ),
         ("explain", r#","explain":true"#),
+        (
+            "collapse with a sort",
+            r#","collapse":{"field":"tag"},"sort":[{"year":"asc"}]"#,
+        ),
+        (
+            "collapse with inner_hits",
+            r#","collapse":{"field":"tag","inner_hits":{"name":"g"}}"#,
+        ),
     ] {
         let body = format!(r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}}{extra}}}"#);
         let (s, refused) = search(&node, "fuse", &body);
@@ -446,4 +454,33 @@ fn a_sorted_hybrid_search_pages_by_search_after() {
         "a page past the cursor still counts every match: {rest}"
     );
     assert!(!ids(&rest).contains(&ids(&one)[0]), "{rest}");
+}
+
+// AC-1
+#[test]
+fn a_collapse_keeps_the_best_fused_hit_of_each_group_and_the_total_counts_every_match() {
+    let node = node();
+    let plain = hybrid("");
+    let (_, all) = search(&node, "fuse", &plain);
+    let body = plain.replace(r#""size":10"#, r#""collapse":{"field":"tag"},"size":10"#);
+    let (s, grouped) = search(&node, "fuse", &body);
+    assert_eq!(s, 200, "{grouped}");
+    assert_eq!(total(&grouped), total(&all), "{grouped}");
+    assert!(ids(&grouped).len() < ids(&all).len(), "{grouped}");
+    // The best hit overall leads its group, and each hit carries the key.
+    assert_eq!(ids(&grouped).first(), ids(&all).first(), "{grouped}");
+    assert_eq!(
+        grouped.matches(r#""fields":{"tag":["#).count(),
+        ids(&grouped).len(),
+        "{grouped}"
+    );
+    let tags: Vec<&str> = grouped
+        .split(r#""tag":[""#)
+        .skip(1)
+        .filter_map(|r| r.split('"').next())
+        .collect();
+    let mut once = tags.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), tags.len(), "one hit a group: {tags:?}");
 }

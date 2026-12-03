@@ -1,0 +1,2228 @@
+{
+  "name": "hybrid query, collapse, one shard",
+  "description": "A collapse keeps the best fused hit of each group; the total and the aggregations still cover every match.",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "cleanup": [
+    {
+      "method": "DELETE",
+      "path": "/compat-hybrid-collapse-one",
+      "query": {
+        "ignore_unavailable": "true"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-collapse-one-mm"
+    }
+  ],
+  "steps": [
+    {
+      "name": "create compat-hybrid-collapse-one",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-hybrid-collapse-one",
+        "body": {
+          "mappings": {
+            "properties": {
+              "n": {
+                "type": "integer"
+              },
+              "t": {
+                "type": "text"
+              },
+              "tag": {
+                "type": "keyword"
+              },
+              "v": {
+                "dimension": 2,
+                "method": {
+                  "engine": "lucene",
+                  "name": "hnsw",
+                  "space_type": "l2"
+                },
+                "type": "knn_vector"
+              }
+            }
+          },
+          "settings": {
+            "index.knn": true,
+            "number_of_replicas": 0,
+            "number_of_shards": 1
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": "compat-hybrid-collapse-one"
+        }
+      }
+    },
+    {
+      "name": "bulk",
+      "request": {
+        "method": "POST",
+        "path": "/_bulk",
+        "ndjson": [
+          {
+            "index": {
+              "_id": "1",
+              "_index": "compat-hybrid-collapse-one"
+            }
+          },
+          {
+            "n": 1,
+            "t": "banana",
+            "tag": "odd",
+            "v": [
+              0.5,
+              4.0
+            ]
+          },
+          {
+            "index": {
+              "_id": "2",
+              "_index": "compat-hybrid-collapse-one"
+            }
+          },
+          {
+            "n": 2,
+            "t": "cherry",
+            "tag": "even",
+            "v": [
+              1.0,
+              3.6666666666666665
+            ]
+          },
+          {
+            "index": {
+              "_id": "3",
+              "_index": "compat-hybrid-collapse-one"
+            }
+          },
+          {
+            "n": 3,
+            "t": "apple apple",
+            "tag": "odd",
+            "v": [
+              1.5,
+              3.3333333333333335
+            ]
+          },
+          {
+            "index": {
+              "_id": "4",
+              "_index": "compat-hybrid-collapse-one"
+            }
+          },
+          {
+            "n": 4,
+            "t": "banana cherry",
+            "tag": "even",
+            "v": [
+              2.0,
+              3.0
+            ]
+          },
+          {
+            "index": {
+              "_id": "5",
+              "_index": "compat-hybrid-collapse-one"
+            }
+          },
+          {
+            "n": 5,
+            "t": "apple cherry banana",
+            "tag": "odd",
+            "v": [
+              2.5,
+              2.6666666666666665
+            ]
+          },
+          {
+            "index": {
+              "_id": "6",
+              "_index": "compat-hybrid-collapse-one"
+            }
+          },
+          {
+            "n": 6,
+            "t": "apple",
+            "tag": "even",
+            "v": [
+              3.0,
+              2.3333333333333335
+            ]
+          }
+        ],
+        "query": {
+          "refresh": "true"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 15,
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 0,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 1,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 2,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "4",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 3,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "5",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 4,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "6",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 5,
+                "_primary_term": 1,
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "put compat-hybrid-collapse-one-mm",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-collapse-one-mm",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "normalization": {
+                  "technique": "min_max"
+                },
+                "combination": {
+                  "technique": "arithmetic_mean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "name": "collapse by a keyword",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-collapse-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 8
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 3
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 6
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 5
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 1
+                      }
+                    ]
+                  }
+                },
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 7
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 2
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 1
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 9
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 4
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "collapse": {
+            "field": "tag"
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-collapse-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 4,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 0.7222222,
+            "hits": [
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "3",
+                "_score": 0.7222222,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "odd"
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "4",
+                "_score": 0.6666667,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "even"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "collapse by a number",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-collapse-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 8
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 3
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 6
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 5
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 1
+                      }
+                    ]
+                  }
+                },
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 7
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 2
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 1
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 9
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 4
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "collapse": {
+            "field": "n"
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-collapse-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 4,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 0.7222222,
+            "hits": [
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "3",
+                "_score": 0.7222222,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                },
+                "fields": {
+                  "n": [
+                    3
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "4",
+                "_score": 0.6666667,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                },
+                "fields": {
+                  "n": [
+                    4
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "5",
+                "_score": 0.6111111,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                },
+                "fields": {
+                  "n": [
+                    5
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "1",
+                "_score": 0.5555556,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                },
+                "fields": {
+                  "n": [
+                    1
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "2",
+                "_score": 0.27827778,
+                "_source": {
+                  "n": 2,
+                  "t": "cherry",
+                  "tag": "even",
+                  "v": [
+                    1.0,
+                    3.6666667
+                  ]
+                },
+                "fields": {
+                  "n": [
+                    2
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "6",
+                "_score": 0.16716667,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                },
+                "fields": {
+                  "n": [
+                    6
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "collapse and a depth",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-collapse-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 8
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 3
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 6
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 5
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 1
+                      }
+                    ]
+                  }
+                },
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 7
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 2
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 1
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 9
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 4
+                      }
+                    ]
+                  }
+                }
+              ],
+              "pagination_depth": 3
+            }
+          },
+          "collapse": {
+            "field": "tag"
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-collapse-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "odd"
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "4",
+                "_score": 0.33333334,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "even"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "collapse and a page",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-collapse-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 8
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 3
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 6
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 5
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 1
+                      }
+                    ]
+                  }
+                },
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 7
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 2
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 1
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 9
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 4
+                      }
+                    ]
+                  }
+                }
+              ],
+              "pagination_depth": 6
+            }
+          },
+          "collapse": {
+            "field": "n"
+          },
+          "from": 1,
+          "size": 2
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-collapse-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 4,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 0.7222222,
+            "hits": [
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "4",
+                "_score": 0.6666667,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                },
+                "fields": {
+                  "n": [
+                    4
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "5",
+                "_score": 0.6111111,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                },
+                "fields": {
+                  "n": [
+                    5
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "collapse and a post filter",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-collapse-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 8
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 3
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 6
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 5
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 1
+                      }
+                    ]
+                  }
+                },
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 7
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 2
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 1
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 9
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 4
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "collapse": {
+            "field": "tag"
+          },
+          "post_filter": {
+            "range": {
+              "n": {
+                "gte": 4
+              }
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-collapse-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 3,
+              "relation": "eq"
+            },
+            "max_score": 0.9166666,
+            "hits": [
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "4",
+                "_score": 0.9166666,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "even"
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "5",
+                "_score": 0.75,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "odd"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "collapse and a min score",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-collapse-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 8
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 3
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 6
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 5
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 1
+                      }
+                    ]
+                  }
+                },
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 7
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 2
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 1
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 9
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 4
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "collapse": {
+            "field": "tag"
+          },
+          "min_score": 0.65
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-collapse-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 5,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 0.7222222,
+            "hits": [
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "3",
+                "_score": 0.7222222,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "odd"
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "4",
+                "_score": 0.6666667,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "even"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "collapse and aggregations",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-collapse-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 8
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 3
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 6
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 5
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 1
+                      }
+                    ]
+                  }
+                },
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 7
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 2
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 1
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 9
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 4
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "collapse": {
+            "field": "tag"
+          },
+          "aggs": {
+            "t": {
+              "terms": {
+                "field": "tag"
+              }
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-collapse-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 4,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 6,
+              "relation": "eq"
+            },
+            "max_score": 0.7222222,
+            "hits": [
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "3",
+                "_score": 0.7222222,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "odd"
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "4",
+                "_score": 0.6666667,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "even"
+                  ]
+                }
+              }
+            ]
+          },
+          "aggregations": {
+            "t": {
+              "doc_count_error_upper_bound": 0,
+              "sum_other_doc_count": 0,
+              "buckets": [
+                {
+                  "key": "even",
+                  "doc_count": 3
+                },
+                {
+                  "key": "odd",
+                  "doc_count": 3
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "collapse and a hybrid filter",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-collapse-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 8
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 3
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 6
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 5
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 1
+                      }
+                    ]
+                  }
+                },
+                {
+                  "function_score": {
+                    "query": {
+                      "terms": {
+                        "n": [
+                          1,
+                          2,
+                          3,
+                          4,
+                          5,
+                          6
+                        ]
+                      }
+                    },
+                    "boost_mode": "replace",
+                    "score_mode": "first",
+                    "functions": [
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 5
+                          }
+                        },
+                        "weight": 10
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 3
+                          }
+                        },
+                        "weight": 7
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 1
+                          }
+                        },
+                        "weight": 2
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 2
+                          }
+                        },
+                        "weight": 1
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 4
+                          }
+                        },
+                        "weight": 9
+                      },
+                      {
+                        "filter": {
+                          "term": {
+                            "n": 6
+                          }
+                        },
+                        "weight": 4
+                      }
+                    ]
+                  }
+                }
+              ],
+              "filter": {
+                "term": {
+                  "tag": "even"
+                }
+              }
+            }
+          },
+          "collapse": {
+            "field": "tag"
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-collapse-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 7,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 3,
+              "relation": "eq"
+            },
+            "max_score": 0.9,
+            "hits": [
+              {
+                "_index": "compat-hybrid-collapse-one",
+                "_id": "4",
+                "_score": 0.9,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                },
+                "fields": {
+                  "tag": [
+                    "even"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
