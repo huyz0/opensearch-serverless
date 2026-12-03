@@ -252,6 +252,9 @@ pub(crate) fn string_query(
 
 /// `MappedFieldType.termsQuery` for each type.
 fn terms(cx: &QueryContext<'_>, field: &str, values: &[Value]) -> Result<Clause, Failure> {
+    values
+        .first()
+        .map_or(Ok(()), |_| crate::unmapped::refuse_source(field))?;
     let Some(ty) = field_type(cx, field)? else {
         return Ok(match_none());
     };
@@ -452,11 +455,11 @@ pub(crate) fn exists(cx: &QueryContext<'_>, pattern: &str) -> Result<Clause, Fai
         let under = cx.mapping.names().filter(|n| is_under(pattern, n));
         // ALLOC: one name a field under the object, at most MAX_FIELDS.
         fields = under.collect();
-        if fields.is_empty() {
+        if fields.is_empty() && !cx.mapping.is_object(pattern) {
             // `getMappedField` reads `fieldMapper` for a single name that is
-            // no object: the field mode's refusal. Read as text, the field
-            // has no values to exist.
-            cx.field(pattern)?;
+            // no object: `_source`'s refusal, else the field mode's. Read as
+            // text, the field has no values to exist.
+            crate::unmapped::refuse_source(pattern).and_then(|()| cx.field(pattern))?;
             return Ok(match_none());
         }
         return several(cx, &fields);

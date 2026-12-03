@@ -263,9 +263,9 @@ impl Mapping {
         self.fields.len()
     }
 
-    /// Whether there are none.
+    /// Whether it maps nothing, neither a field nor an object.
     pub fn is_empty(&self) -> bool {
-        self.fields.is_empty()
+        self.fields.is_empty() && self.objects.is_empty()
     }
 
     /// The body of a mapping or object field: on its start, reads to its end.
@@ -418,8 +418,8 @@ impl Mapping {
             self.objects.insert(name.to_owned());
             return Ok(());
         }
-        let Some(ty) = ty else {
-            // An object field: its sub-fields are already in.
+        let Some(ty) = ty.filter(|t| *t != "object") else {
+            // An object field, typed or not: its sub-fields are already in.
             if self.objects.len() < MAX_FIELDS {
                 // ALLOC: one path an object, at most MAX_FIELDS.
                 self.objects.insert(name.to_owned());

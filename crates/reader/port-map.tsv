@@ -90,7 +90,7 @@ src/ip_query.rs	port	server/src/main/java/org/opensearch/index/mapper/IpFieldMap
 src/ip_query_tests.rs	new		tests of ip_query.rs
 src/lucene_query.rs	port	server/src/main/java/org/opensearch/index/search/MatchQuery.java@3.10.0	each builder's doToQuery, AbstractQueryBuilder.toQuery's boost, Queries.calculateMinShouldMatch, applyMinimumShouldMatch and fixNegativeQueryIfNeeded, and the field types' termQuery and rangeQuery
 src/lucene_query_tests.rs	new		tests of lucene_query.rs
-src/mapping.rs	port	server/src/main/java/org/opensearch/index/mapper/MapperService.java@3.10.0	field types and dotted names from the descriptor's mapping, for the subset's types only; the Java builds full mappers
+src/mapping.rs	port	server/src/main/java/org/opensearch/index/mapper/MapperService.java@3.10.0	field types and dotted names from the descriptor's mapping, for the subset's types only; the Java builds full mappers; an object, typed or not, as ObjectMapper.TypeParser (server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@3.10.0) reads it
 src/numbers.rs	port	server/src/main/java/org/opensearch/index/mapper/NumberFieldMapper.java@3.10.0	INTEGER and LONG parse, termQuery and rangeQuery bounds, objectToDouble, hasDecimalPart and signum; Numbers.toLong
 src/response.rs	port	server/src/main/java/org/opensearch/search/SearchHit.java@3.10.0	SearchResponse, SearchHits and SearchHit toXContent with FetchPhase's _id and _source; Uid.decodeId; Float.toString
 src/response_hits_tests.rs	new		tests of response.rs's hits over a real index
@@ -540,7 +540,7 @@ src/dsl/queries/hybrid.rs	port	neural-search/src/main/java/org/opensearch/neural
 src/dsl/queries/hybrid_tests.rs	new		tests of hybrid.rs
 src/search_pipeline_phase.rs	port	neural-search/src/main/java/org/opensearch/neuralsearch/factory/NormalizationProcessorFactory.java@3.10.0	the normalization-processor configuration and ScoreCombinationUtil weights checks
 src/search_window.rs	new		the bytes a window of hits holds, split from search.rs
-src/unmapped.rs	port	server/src/main/java/org/opensearch/index/query/QueryShardContext.java@3.10.0	failIfFieldMappingNotFound: a missing field lenient for a search, refused, or a text field under index.percolator.map_unmapped_fields_as_text (PercolatorFieldMapper.INDEX_MAP_UNMAPPED_FIELDS_AS_TEXT_SETTING)
+src/unmapped.rs	port	server/src/main/java/org/opensearch/index/query/QueryShardContext.java@3.10.0	failIfFieldMappingNotFound: a missing field lenient for a search, refused, or a text field under index.percolator.map_unmapped_fields_as_text (PercolatorFieldMapper.INDEX_MAP_UNMAPPED_FIELDS_AS_TEXT_SETTING); refuse_source after SourceFieldMapper.SourceFieldType (termQuery, existsQuery) at server/src/main/java/org/opensearch/index/mapper/SourceFieldMapper.java@3.10.0
 src/unmapped_tests.rs	new		tests of the field mode over the builders that resolve one field
 src/search_explain.rs	new		the refusal of an explain the node cannot answer, moved out of search.rs
 src/aggs/pipeline/derivative_unit_tests.rs	new		tests of a derivative's unit: the units read as the builder reads them, and normalized_value as InternalDerivative writes it
