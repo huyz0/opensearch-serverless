@@ -700,3 +700,7 @@ src/ism_run/schedule/count.rs	new		which document count a managed index waits on
 src/ism_threshold.rs	new		what the owner of a managed index does when a shard writer says its count reached the threshold: verify, then evaluate or raise the threshold
 src/ism_counts.rs	new		the whole-index document count from the shards commit registers, for a threshold request
 src/ism_counts/tests.rs	new		the count tests over an emulator
+src/ism_watch.rs	new		what a shard writer remembers of the owner's count watch: the shard count at which to report, in memory only
+src/ism_watch/tests.rs	new		the watch table tests
+src/ism_watch/count.rs	new		the node's count watch: its table, its reports, and what a commit, a watch, an opened shard and an answer do to them
+src/ism_watch/count_tests.rs	new		the count watch tests

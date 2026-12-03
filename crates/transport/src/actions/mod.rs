@@ -13,4 +13,5 @@ pub mod tail;
 pub mod tasks;
 pub mod threshold;
 pub mod warm;
+pub mod watch;
 pub mod write;
