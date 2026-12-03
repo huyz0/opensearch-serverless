@@ -424,6 +424,11 @@ impl Membership {
             .unwrap_or_default())
     }
 
+    /// This node's own lease as last written, while it is enrolled.
+    pub fn own(&self) -> Option<NodeLease> {
+        lock(&self.own_lease).clone()
+    }
+
     /// The members as last refreshed, and this node itself while its own
     /// lease is unexpired, even before a refresh has seen it.
     pub fn current(&self) -> Arc<[NodeLease]> {

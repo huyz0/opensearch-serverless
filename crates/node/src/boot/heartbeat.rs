@@ -1,0 +1,136 @@
+//! A node answers a watcher's ping (`internal:serverless/lease/heartbeat`)
+//! with the process it is and the fields that change faster than a lease
+//! renews (spec `docs/specs/lease-heartbeat`).
+//!
+//! The answer is advisory like the fleet view: it decides who is silent, and
+//! a verdict is written down by `Membership::revoke_dead`, never by this.
+
+use std::sync::Arc;
+
+use oss_cluster::lease::Membership;
+use oss_transport::actions::lease::{HEARTBEAT_ACTION, HeartbeatAck, HeartbeatRequest};
+use oss_transport::exception::RemoteException;
+use oss_transport::server::{Handler, Request};
+use oss_transport::stream::{Input, Output};
+
+/// Answers a watcher's ping for this node.
+pub struct HeartbeatHandler(pub Arc<Membership>);
+
+impl HeartbeatHandler {
+    /// The action it answers.
+    pub const ACTION: &'static str = HEARTBEAT_ACTION;
+}
+
+impl Handler for HeartbeatHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let ping = HeartbeatRequest::read(&mut Input::new(request.message))
+            .map_err(|_| RemoteException::status("a heartbeat", "BAD_REQUEST"))?;
+        let own = self
+            .0
+            .own()
+            .ok_or_else(|| RemoteException::status("not enrolled", "SERVICE_UNAVAILABLE"))?;
+        HeartbeatAck {
+            same_process: own.ephemeral_id == ping.ephemeral_id,
+            held: own.held,
+            cap: own.cap,
+            in_use: own.in_use,
+            refused: own.refused,
+            draining: false,
+        }
+        .write(out)
+        .map_err(|_| RemoteException::status("a heartbeat answer", "INTERNAL_SERVER_ERROR"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oss_blob::{BlobStore, Emulator};
+    use oss_cluster::lease::{LeaseConfig, SystemClock};
+    use oss_format::NodeLease;
+    use oss_transport::frame::VariableHeader;
+    use oss_transport::stream::Input;
+    use oss_transport::version::WireVersion;
+
+    fn membership() -> Arc<Membership> {
+        let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+        Arc::new(
+            Membership::new(
+                store,
+                "d/",
+                Arc::new(SystemClock),
+                LeaseConfig {
+                    ttl_millis: 60_000,
+                    max_members: 8,
+                    conditional_deletes: false,
+                },
+            )
+            .expect("membership"),
+        )
+    }
+
+    fn answer(handler: &HeartbeatHandler, ping: &HeartbeatRequest) -> Result<HeartbeatAck, ()> {
+        let mut message = Vec::new();
+        ping.write(&mut Output::new(&mut message, 256))
+            .expect("write");
+        let variable = VariableHeader::default();
+        let request = Request {
+            action: HeartbeatHandler::ACTION,
+            variable: &variable,
+            message: &message,
+            version: WireVersion::SHELL,
+        };
+        let mut sink = Vec::new();
+        handler
+            .handle(&request, &mut Output::new(&mut sink, 1 << 10))
+            .map_err(|_| ())?;
+        Ok(HeartbeatAck::read(&mut Input::new(&sink)).expect("answer"))
+    }
+
+    #[test]
+    fn a_node_answers_whether_it_is_the_process_pinged_and_refuses_before_it_is_enrolled() {
+        let membership = membership();
+        let handler = HeartbeatHandler(Arc::clone(&membership));
+        let ping = |ephemeral: &str| HeartbeatRequest {
+            from: "w".to_owned(),
+            ephemeral_id: ephemeral.to_owned(),
+        };
+        assert!(answer(&handler, &ping("en1")).is_err(), "not enrolled");
+        let mut lease = NodeLease::new("n1", "en1", "127.0.0.1:9300", 0);
+        lease.held = 3;
+        lease.cap = 100;
+        lease.in_use = 7;
+        lease.refused = 1;
+        membership.renew(&lease).expect("renew");
+        let same = answer(&handler, &ping("en1")).expect("answers");
+        assert!(same.same_process);
+        assert_eq!(
+            (same.held, same.cap, same.in_use, same.refused),
+            (3, 100, 7, 1)
+        );
+        assert!(!same.draining);
+        assert!(
+            !answer(&handler, &ping("an-earlier-process"))
+                .expect("answers")
+                .same_process,
+            "a restarted node says it is not the process pinged"
+        );
+    }
+
+    #[test]
+    fn a_malformed_ping_is_refused() {
+        let handler = HeartbeatHandler(membership());
+        let variable = VariableHeader::default();
+        let request = Request {
+            action: HeartbeatHandler::ACTION,
+            variable: &variable,
+            message: &[9, b'a'],
+            version: WireVersion::SHELL,
+        };
+        assert!(
+            handler
+                .handle(&request, &mut Output::new(&mut Vec::new(), 64))
+                .is_err()
+        );
+    }
+}

@@ -52,6 +52,12 @@ pub(super) fn register(
             crate::lease_view::ViewHandler(Arc::clone(membership)),
         )
         .map_err(cluster)?;
+    registry
+        .add(
+            super::heartbeat::HeartbeatHandler::ACTION,
+            super::heartbeat::HeartbeatHandler(Arc::clone(membership)),
+        )
+        .map_err(cluster)?;
     Ok((clock, departed))
 }
 
