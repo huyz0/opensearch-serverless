@@ -40,6 +40,7 @@ mod boot_alias_search;
 mod boot_boolean_search;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_buckets;
+mod boot_composite_date;
 mod boot_follow_search;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_give_back;
