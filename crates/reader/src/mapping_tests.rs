@@ -431,4 +431,12 @@ fn an_object_typed_explicitly_is_an_object_not_a_field() {
         assert_eq!(ty(&m, name), None, "{name}");
     }
     assert_eq!(ty(&m, "o.a"), Some(FieldType::Keyword));
+    // A mapping of objects alone is a mapping, as `documentMapper` is.
+    let objects = Mapping::from_json(r#"{"properties":{"e":{"type":"object"}}}"#).expect("m");
+    assert!(!objects.is_empty());
+    assert!(
+        Mapping::from_json(r#"{"properties":{}}"#)
+            .expect("m")
+            .is_empty()
+    );
 }

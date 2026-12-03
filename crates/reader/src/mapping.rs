@@ -263,9 +263,9 @@ impl Mapping {
         self.fields.len()
     }
 
-    /// Whether there are none.
+    /// Whether it maps nothing, neither a field nor an object.
     pub fn is_empty(&self) -> bool {
-        self.fields.is_empty()
+        self.fields.is_empty() && self.objects.is_empty()
     }
 
     /// The body of a mapping or object field: on its start, reads to its end.
