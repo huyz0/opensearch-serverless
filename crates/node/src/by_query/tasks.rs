@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use oss_doc::mapping::json::write_str;
 use oss_mem::{MemoryBudget, Pool, Reservation};
-use oss_rest::{Exception, RestError};
+use oss_rest::RestError;
 
 use super::task_forward::TaskSend;
 
@@ -67,6 +67,7 @@ pub struct Tasks {
     budget: MemoryBudget,
     state: Mutex<State>,
     forward: OnceLock<Arc<dyn TaskSend>>,
+    per_owner: limit::Cap,
 }
 
 /// Whose a task id is.
@@ -82,21 +83,6 @@ pub(super) enum Target {
     },
 }
 
-fn rejected(reason: &str) -> RestError {
-    RestError::exception(
-        429,
-        Exception::new("es_rejected_execution_exception", reason.to_owned()), // ALLOC: error path.
-    )
-}
-
-fn truncate(text: &str) -> String {
-    let mut end = text.len().min(TEXT_MAX);
-    while !text.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
-    text[..end].to_owned() // ALLOC: at most TEXT_MAX bytes.
-}
-
 impl Tasks {
     /// An empty registry for node `node`; ids count up from `now_millis`, so
     /// one never names a task of an earlier process. Each task holds
@@ -108,6 +94,7 @@ impl Tasks {
             budget: budget.clone(),
             state: Mutex::new(State::default()),
             forward: OnceLock::new(),
+            per_owner: limit::Cap::new(),
         }
     }
 
@@ -162,6 +149,11 @@ impl Tasks {
         Self::expire(&mut state, now);
         if state.running.iter().filter(|e| !e.scheduled).count() >= MAX_RUNNING {
             return Err(rejected("too many tasks are running on this node"));
+        }
+        if self.per_owner.reached(&state.running, owner) {
+            return Err(rejected(
+                "this user already has the most background tasks allowed on this node (serverless.tasks.per_owner.max)",
+            ));
         }
         let held = self
             .budget
@@ -480,11 +472,14 @@ impl Tasks {
 }
 
 #[cfg(test)]
+mod limit_tests;
+#[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
 mod tests;
 
 mod answer;
+mod limit;
 mod progress;
 mod slot;
 mod text;
@@ -492,4 +487,4 @@ mod text;
 use answer::visible;
 pub(in crate::by_query) use progress::Progress;
 pub(in crate::by_query) use slot::Slot;
-use text::{fit_response, matches_actions, not_found};
+use text::{fit_response, matches_actions, not_found, rejected, truncate};

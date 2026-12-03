@@ -39,9 +39,23 @@ pub const TASKS_WAIT_MAX: IntSetting = IntSetting::new(
     "The longest, in seconds, that a wait for a task to end is held.",
 );
 
+/// `serverless.tasks.per_owner.max` (`OSS_TASKS_PER_OWNER_MAX`): the most
+/// background by-query and reindex tasks (`wait_for_completion=false`) one
+/// user may have running on a node, by user name. The node holds 32, so 4
+/// leaves room for eight users at once; 32 is no cap.
+pub const TASKS_PER_OWNER_MAX: IntSetting = IntSetting::new(
+    "serverless.tasks.per_owner.max",
+    4,
+    1,
+    32,
+    Scope::Node,
+    "The most background by-query and reindex tasks one user name may have running on a node.",
+);
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     JOBS_PLACEMENT.setting(),
     JOBS_CLAIMERS.setting(),
     TASKS_WAIT_MAX.setting(),
+    TASKS_PER_OWNER_MAX.setting(),
 ];

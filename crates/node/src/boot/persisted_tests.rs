@@ -268,3 +268,19 @@ fn the_commit_switches_are_read_from_the_register_and_their_variables_ignored() 
         "{derived:?}"
     );
 }
+
+// docs/specs/job-framework slice 10
+#[test]
+fn the_per_user_task_cap_comes_from_the_register_and_defaults_to_four() {
+    let none = held(&[]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &none)).expect("valid");
+    assert_eq!(c.plugins.tasks_per_owner_max, 4);
+    let set = held(&[("serverless.tasks.per_owner.max", "3")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &set)).expect("valid");
+    assert_eq!(c.plugins.tasks_per_owner_max, 3);
+    for text in ["0", "33"] {
+        let out = [("serverless.tasks.per_owner.max", text)];
+        let c = NodeConfig::from_lookup(over(env(&[]), &held(&out))).expect("valid");
+        assert_eq!(c.plugins.tasks_per_owner_max, 4, "{text}");
+    }
+}

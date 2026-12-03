@@ -4,7 +4,7 @@ use oss_rest::{Exception, RestError};
 
 use oss_doc::mapping::json::write_str;
 
-use super::{RESPONSE_MAX, Tasks};
+use super::{RESPONSE_MAX, TEXT_MAX, Tasks};
 
 pub(super) fn matches_actions(filter: Option<&str>, action: &str) -> bool {
     filter.is_none_or(|list| {
@@ -18,6 +18,21 @@ pub(super) fn matches_actions(filter: Option<&str>, action: &str) -> bool {
 
 pub(super) fn not_found(reason: String) -> RestError {
     RestError::exception(404, Exception::new("resource_not_found_exception", reason))
+}
+
+pub(super) fn rejected(reason: &str) -> RestError {
+    RestError::exception(
+        429,
+        Exception::new("es_rejected_execution_exception", reason.to_owned()), // ALLOC: error path.
+    )
+}
+
+pub(super) fn truncate(text: &str) -> String {
+    let mut end = text.len().min(TEXT_MAX);
+    while !text.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    text[..end].to_owned() // ALLOC: at most TEXT_MAX bytes.
 }
 
 /// `body` when it fits an entry, else with its failures dropped.

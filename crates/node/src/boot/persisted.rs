@@ -69,6 +69,10 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             crate::jobs_setting::TASKS_WAIT_MAX.setting(),
         ),
         (
+            "OSS_TASKS_PER_OWNER_MAX",
+            crate::jobs_setting::TASKS_PER_OWNER_MAX.setting(),
+        ),
+        (
             "OSS_LEASE_TTL_MS",
             oss_cluster::early_revoke::LEASE_TTL.setting(),
         ),

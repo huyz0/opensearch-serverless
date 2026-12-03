@@ -108,8 +108,6 @@ pub struct Node {
 /// A [`BootError`] naming what could not be set up.
 pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     config.plugins.apply_registry_defaults();
-    #[cfg(feature = "coordinator")]
-    crate::by_query::set_wait_max_secs(config.plugins.tasks_wait_max_secs);
     let (store, usage) = usage_of(store_of(&config.store)?, config);
     let ramp_ledger = usage.clone();
     let budget = MemoryBudget::new(
@@ -377,6 +375,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let get = GetHandler::new(Arc::clone(&assembled.role), &config.node_id);
     late_get_slot.set(Arc::new(get)).ok();
     tasks::wire(&assembled, &late_tasks_slot, &client, &auth, &membership);
+    tasks::limits(&assembled, config);
     placement::wire(&assembled, &placement_slots, &config.node_id);
     async_search::wire(&assembled, &late_search, &client, &auth, &membership);
     search_shard::wire_layouts(&assembled.search, descriptor_routes()?);
