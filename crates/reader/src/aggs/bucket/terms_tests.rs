@@ -191,7 +191,6 @@ fn unserved_options_are_refused_as_not_supported_yet() {
         r#""value_type":"long""#,
         r#""format":"yyyy""#,
         r#""execution_hint":"map""#,
-        r#""collect_mode":"depth_first""#,
         r#""order":[{"_count":"asc"},{"_key":"asc"}]"#,
     ] {
         let r = reason(&format!(r#"{{"field":"n",{key}}}"#));

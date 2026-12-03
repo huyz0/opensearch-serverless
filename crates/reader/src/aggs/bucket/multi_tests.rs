@@ -124,8 +124,8 @@ fn bad_and_unserved_options_fail_as_java_fails() {
             "not supported by this node yet",
         ),
         (
-            format!(r#"{two},"collect_mode":"breadth_first""#),
-            "not supported by this node yet",
+            format!(r#"{two},"collect_mode":"sideways""#),
+            "no [collect_mode] found for value [sideways]",
         ),
         (
             format!(r#"{two},"order":{{"sub":"desc"}}"#),

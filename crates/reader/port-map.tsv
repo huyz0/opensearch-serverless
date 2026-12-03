@@ -126,6 +126,7 @@ src/response_selected_tests.rs	new		tests of response_selected.rs over a real in
 src/aggs/bucket/mod.rs	new		bucket aggregations module; the bucket limit is search.max_buckets's default
 src/aggs/bucket/terms.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/InternalTerms.java@3.10.0	TermsAggregationBuilder defaults, LongTerms' state, InternalTerms.reduce (final reduce) and getDocCountError
 src/aggs/bucket/terms_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/TermsAggregationBuilder.java@3.10.0	the ObjectParser keys, the setters' checks, TermsAggregatorFactory's shard size and InternalOrder's criterion
+src/aggs/bucket/terms_collect_mode_tests.rs	new		collect_mode of terms and multi_terms, read and checked
 src/aggs/bucket/terms_collect.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/NumericTermsAggregator.java@3.10.0	the numeric terms node over lucene-aggs and MultiBucketConsumerService's TooManyBucketsException
 src/aggs/bucket/terms_render.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/LongTerms.java@3.10.0	LongTerms.Bucket.keyToXContent and InternalTerms.doXContentCommon
 src/aggs/bucket/count_order.rs	port	server/src/main/java/org/opensearch/search/aggregations/InternalOrder.java@3.10.0	comparingCounts under CollectionUtil.introSort
