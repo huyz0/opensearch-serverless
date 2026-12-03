@@ -358,6 +358,17 @@ impl Cluster {
         head.owner_node_id.map(|id| id.to_string())
     }
 
+    /// The slot of the live node that owns `index`'s managed-index runs: the
+    /// rendezvous winner on its name among the nodes that run.
+    #[allow(dead_code)]
+    pub fn ism_owner_slot(&self, index: &str) -> Option<usize> {
+        let live = self.live();
+        let ids: Vec<&str> = live.iter().map(|s| self.ids[*s].as_str()).collect();
+        let key = oss_cluster::placement::ShardKey::new(index, 0);
+        let winner = oss_cluster::placement::owner(key, ids.iter().copied())?;
+        self.ids.iter().position(|id| id == winner)
+    }
+
     /// The `held` shards a node's lease reports, from the emulated store;
     /// -1 when it says none or has no lease.
     pub fn held_of(&self, slot: usize) -> i32 {
