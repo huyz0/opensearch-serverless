@@ -32,6 +32,7 @@ fn size_from_and_sort_in_the_body() {
             field: "year".into(),
             ascending: true,
             nested: None,
+            options: Default::default(),
         }]
     );
     assert!(s.query.is_some());

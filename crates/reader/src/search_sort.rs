@@ -1,18 +1,16 @@
 //! The sort of a search: `SortBuilder.buildSort` and `FieldSortBuilder.build`
 //! at OpenSearch 3.10.0, turning the body's sort keys into the engine's.
 
-use std::sync::Arc;
-
-use lucene_search::top_field::{HalfFloatSort, ScaledFloatSort, Selector, SortField, SortType};
-use lucene_util::numeric_utils::{double_to_sortable_long, float_to_sortable_int};
+use lucene_search::top_field::SortField;
 use oss_blob::BlobStore;
 
 use crate::OpenShard;
 use crate::dsl::SortKey;
-use crate::failure::{Failure, Meta};
+use crate::dsl::sort::FieldSortOptions;
+use crate::failure::Failure;
 use crate::lucene_query::QueryContext;
-use crate::mapping::FieldType;
 use crate::search::ShardError;
+use crate::search_sort_field::field_sort_with;
 use crate::search_sort_nested::nested_field_sort;
 
 /// How a key orders, and how its values read back.
@@ -63,12 +61,22 @@ pub(crate) fn sort_fields<S: BlobStore + 'static>(
                 field,
                 ascending,
                 nested: None,
-            } => field_sort(field, !*ascending, shard, index)?,
+                options,
+            } => field_sort_with(field, !*ascending, options, shard, index)?,
             SortKey::Field {
                 field,
                 ascending,
                 nested: Some(nested),
-            } => nested_field_sort(field, !*ascending, nested, shard, index, cx)?,
+                options,
+            } => {
+                if !options.is_default() {
+                    return Err(ShardError::bad_request(Failure::plain(
+                        "illegal_argument_exception",
+                        "[missing], [mode], [unmapped_type] or [numeric_type] on a nested sort is not supported by this node yet",
+                    )));
+                }
+                nested_field_sort(field, !*ascending, nested, shard, index, cx)?
+            }
             SortKey::GeoDistance(sort) => crate::search_sort_geo::geo_sort(sort, shard)?,
             SortKey::Script { script, ascending } => {
                 let Some(cx) = cx else {
@@ -91,149 +99,15 @@ pub(crate) fn sort_fields<S: BlobStore + 'static>(
     Ok(Some((fields, kinds)))
 }
 
-/// `FieldSortBuilder.build`: missing values last, whichever the order.
+/// `FieldSortBuilder.build` with no option but the order: missing values
+/// last, whichever the order.
 pub(crate) fn field_sort<S: BlobStore + 'static>(
     name: &str,
     reverse: bool,
     shard: &OpenShard<S>,
     index: &str,
 ) -> Result<(SortField, KeyKind), ShardError> {
-    if name == "_doc" {
-        let mut f = SortField::doc();
-        f.reverse = reverse;
-        return Ok((f, KeyKind::Numeric));
-    }
-    if name == "_seq_no" {
-        let mut f = SortField::numeric(name, SortType::Long, reverse);
-        f.missing = if reverse { i64::MIN } else { i64::MAX };
-        return Ok((f, KeyKind::Numeric));
-    }
-    let Some(field) = shard.meta.mapping.get(name) else {
-        return Err(ShardError::bad_request(
-            Failure::opensearch(
-                "query_shard_exception",
-                // ALLOC: error path; one message.
-                format!("No mapping found for [{name}] in order to sort on"),
-            )
-            // ALLOC: error path; the index name.
-            .with_meta("index", Meta::Str(index.to_owned()))
-            // ALLOC: error path; the index uuid.
-            .with_meta("index_uuid", Meta::Str(shard.meta.uuid.clone())),
-        ));
-    };
-    let unsupported = |what: &str| {
-        ShardError::bad_request(Failure::plain(
-            "illegal_argument_exception",
-            // ALLOC: error path; one message.
-            format!("sorting on {what} is not supported by this node yet"),
-        ))
-    };
-    if matches!(field.ty, FieldType::Text) {
-        return Err(ShardError::bad_request(Failure::plain(
-            "illegal_argument_exception",
-            // ALLOC: error path; one message.
-            format!(
-                "Text fields are not optimised for operations that require per-document field \
-                 data like aggregations and sorting, so these operations are disabled by default. \
-                 Please use a keyword field instead. Alternatively, set fielddata=true on [{name}] \
-                 in order to load field data by uninverting the inverted index. Note that this can \
-                 use significant memory."
-            ),
-        )));
-    }
-    if !field.doc_values {
-        // ALLOC: error path; one message.
-        return Err(unsupported(&format!(
-            "the field [{name}] without doc values"
-        )));
-    }
-    let (ty, min, max) = match &field.ty {
-        FieldType::Keyword => {
-            let mut f = SortField::string(name, reverse);
-            f.missing = i64::from(!reverse);
-            return Ok((f, KeyKind::Term));
-        }
-        FieldType::Int { .. } => (SortType::Int, i64::from(i32::MIN), i64::from(i32::MAX)),
-        FieldType::Long | FieldType::Date => (SortType::Long, i64::MIN, i64::MAX),
-        // ALLOC: error path; one message.
-        FieldType::Double => {
-            let mut f = SortField::numeric(name, SortType::Double, reverse);
-            f.missing = double_to_sortable_long(if reverse {
-                f64::NEG_INFINITY
-            } else {
-                f64::INFINITY
-            });
-            return Ok((f, KeyKind::Double));
-        }
-        FieldType::Float => {
-            let mut f = SortField::numeric(name, SortType::Float, reverse);
-            f.missing = i64::from(float_to_sortable_int(if reverse {
-                f32::NEG_INFINITY
-            } else {
-                f32::INFINITY
-            }));
-            return Ok((f, KeyKind::Float));
-        }
-        FieldType::Scaled(bits) => {
-            // `ScaledFloatFieldMapper`'s comparator: the scaled values as doubles.
-            let selector = if reverse {
-                Selector::Max
-            } else {
-                Selector::Min
-            };
-            let missing = if reverse {
-                f64::NEG_INFINITY
-            } else {
-                f64::INFINITY
-            };
-            let inverse = 1.0 / f64::from_bits(*bits);
-            let source = ScaledFloatSort {
-                selector,
-                missing,
-                inverse,
-            };
-            return Ok((
-                SortField::with_source(name, Arc::new(source), reverse),
-                KeyKind::Double,
-            ));
-        }
-        FieldType::HalfFloat => {
-            // `HalfFloatValuesComparatorSource`: the default mode picks the smallest value
-            // ascending and the largest descending, and a hit's key is a float.
-            let selector = if reverse {
-                Selector::Max
-            } else {
-                Selector::Min
-            };
-            let missing = if reverse {
-                f32::NEG_INFINITY
-            } else {
-                f32::INFINITY
-            };
-            let f = SortField::with_source(
-                name,
-                Arc::new(HalfFloatSort { selector, missing }),
-                reverse,
-            );
-            return Ok((f, KeyKind::Float));
-        }
-        // ALLOC: error path; one message.
-        FieldType::GeoPoint => {
-            return Err(ShardError::bad_request(Failure::plain(
-                "illegal_argument_exception",
-                "can't sort on geo_point field without using specific sorting feature, like \
-                 geo_distance",
-            )));
-        }
-        other @ FieldType::Unsupported(_) => {
-            // ALLOC: error path; one message.
-            return Err(unsupported(&format!("{} [{name}]", other.refusal_name())));
-        }
-        FieldType::Text => return Err(unsupported("a text field")),
-    };
-    let mut f = SortField::numeric(name, ty, reverse);
-    f.missing = if reverse { min } else { max };
-    Ok((f, KeyKind::Numeric))
+    field_sort_with(name, reverse, &FieldSortOptions::default(), shard, index)
 }
 
 #[cfg(test)]
