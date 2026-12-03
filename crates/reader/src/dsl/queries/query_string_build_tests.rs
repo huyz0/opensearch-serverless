@@ -336,18 +336,6 @@ fn a_comparison_needs_a_field_and_a_word_after_the_sign() {
 }
 
 #[test]
-fn a_range_of_strings_is_refused() {
-    let f = fails(r#"{"query":"title:[a TO b]"}"#);
-    assert!(
-        f.reason.contains("is not supported by this node yet"),
-        "{}",
-        f.reason
-    );
-    let f = fails(r#"{"query":"title:>fox"}"#);
-    assert!(f.reason.contains("range query"), "{}", f.reason);
-}
-
-#[test]
 fn a_bad_number_fails_unless_lenient() {
     assert_eq!(ok(r#"{"query":"year:abc"}"#), "none");
     assert_eq!(ok(r#"{"query":"year:[a TO b]"}"#), "none");
@@ -469,3 +457,6 @@ fn a_bad_regexp_on_a_number_field_fails_on_the_type() {
         f.reason
     );
 }
+
+#[path = "query_string_range_tests.rs"]
+mod range_tests;

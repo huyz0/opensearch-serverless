@@ -48,6 +48,9 @@ pub struct QueryString {
     pub analyze_wildcard: bool,
     /// `time_zone`: the zone a date range in the text is read in.
     pub time_zone: Option<crate::date_zone::TimeZone>,
+    /// `analyzer: standard`, which normalizes every field's terms in place
+    /// of the field's own search analyzer.
+    pub forced_analyzer: bool,
 }
 
 fn refused(param: &str) -> DslError {
@@ -78,8 +81,8 @@ pub fn parse_query_string(p: &mut Parser<'_>) -> Result<More, DslError> {
         escape: false,
         analyze_wildcard: false,
         time_zone: None,
+        forced_analyzer: false,
     };
-    let mut analyzer = false;
     let mut text: Option<String> = None;
     let mut boost = 1.0;
     let mut current = "";
@@ -165,7 +168,7 @@ pub fn parse_query_string(p: &mut Parser<'_>) -> Result<More, DslError> {
                     bool_value(p)?;
                 }
                 "fuzzy_transpositions" => q.fuzzy_transpositions = bool_value(p)?,
-                "analyzer" if p.text() == "standard" => analyzer = true,
+                "analyzer" if p.text() == "standard" => q.forced_analyzer = true,
                 "quote_field_suffix" | "rewrite" | "fuzzy_rewrite" => {
                     if text_or_null(p).is_some() {
                         return Err(refused(current));
@@ -206,7 +209,7 @@ pub fn parse_query_string(p: &mut Parser<'_>) -> Result<More, DslError> {
             "a [query_string] with a negative boost",
         ));
     }
-    if q.analyze_wildcard && analyzer {
+    if q.analyze_wildcard && q.forced_analyzer {
         // With an `analyzer`, Java analyses wildcard terms too.
         return Err(refused("analyze_wildcard"));
     }

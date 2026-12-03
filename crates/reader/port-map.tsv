@@ -64,6 +64,7 @@ src/dsl/queries/build_tests.rs	new		tests of build.rs
 src/dsl/queries/full_text_tests.rs	new		tests of full_text.rs and full_text_build.rs
 src/dsl/queries/query_string_tests.rs	new		tests of query_string.rs, against messages recorded from OpenSearch
 src/dsl/queries/query_string_build_tests.rs	new		tests of query_string_build.rs, against queries OpenSearch built
+src/dsl/queries/query_string_range_tests.rs	new		tests of query_string ranges over text and keyword fields
 src/dsl/queries/query_string_zone.rs	port	server/src/main/java/org/opensearch/index/search/QueryStringQueryParser.java@3.10.0	getPossiblyAnalyzedPrefixQuery (analyze_wildcard), getRangeQuerySingle's timeZone, getFieldQuery's EXISTS_FIELD, its date word under a time zone and its comparisons
 src/dsl/queries/query_string_zone_tests.rs	new		tests of analyze_wildcard, time_zone and _exists_ in query_string
 src/dsl/queries/function_score_tests.rs	new		tests of function_score.rs, against messages recorded from OpenSearch
@@ -338,7 +339,7 @@ src/aggs/bucket/missing.rs	port	server/src/main/java/org/opensearch/search/aggre
 src/aggs/bucket/missing_collect_tests.rs	new		tests of missing on a real index
 src/aggs/bucket/missing_tests.rs	new		tests of missing parsing
 src/hits_total.rs	port	server/src/main/java/org/opensearch/search/SearchHits.java@3.10.0	rest_total_hits_as_int: the total of a hits object as a number, for the response's, each top_hits and each inner_hits
-src/lucene_range.rs	port	server/src/main/java/org/opensearch/index/query/RangeQueryBuilder.java@3.10.0	a range on a numeric or date field, its bounds read in the format and zone the query names
+src/lucene_range.rs	port	server/src/main/java/org/opensearch/index/query/RangeQueryBuilder.java@3.10.0	a range on a numeric or date field, its bounds read in the format and zone the query names; StringFieldType.rangeQuery for text and keyword fields
 src/aggs/bucket/histogram_sub_order.rs	new		the order of histogram buckets by a metric sub-aggregation, as InternalOrder.Aggregation lists them
 src/aggs/bucket/histogram_sub_order_tests.rs	new		tests of histogram and date_histogram ordered by a sub-aggregation
 src/aggs/bucket/date_range_tests.rs	new		tests of date_range parsing and running
@@ -487,7 +488,7 @@ src/dsl/queries/spans_build.rs	port	server/src/main/java/org/opensearch/index/qu
 src/dsl/queries/spans_tests.rs	new		tests of the span queries: their parameters and refusals
 src/dsl/queries/spans_build_tests.rs	new		tests of the span queries: built trees, refusals, the clause limit and highlighting
 src/dsl/queries/spans_search_tests.rs	new		tests of the span queries: searches of a shard and span term scores
-src/dsl/queries/span_multi.rs	port	server/src/main/java/org/opensearch/index/query/SpanMultiTermQueryBuilder.java@3.10.0	fromXContent and doToQuery, with TextFieldMapper.spanPrefixQuery and MappedFieldType.spanPrefixQuery's refusal
+src/dsl/queries/span_multi.rs	port	server/src/main/java/org/opensearch/index/query/SpanMultiTermQueryBuilder.java@3.10.0	fromXContent and doToQuery, with TextFieldMapper.spanPrefixQuery and MappedFieldType.spanPrefixQuery's refusal; a TextFieldType range wrapped
 src/dsl/queries/span_multi_tests.rs	new		tests of span_multi: parameters, refusals, built trees and searches of a shard
 src/dsl/queries/intervals_tests.rs	new		tests of intervals: its parameters, refusals and built trees
 src/dsl/queries/intervals_limit_tests.rs	new		tests of intervals: the clause limit, checked before a tree is built
