@@ -723,3 +723,4 @@ src/search_mtermvectors.rs	port	server/src/main/java/org/opensearch/rest/action/
 src/ism_run/timed.rs	new		bounds every runner action by a limit so an action never outlives its claim
 src/ism_run/timed_tests.rs	new		the timed backend tests
 src/cat_segments.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestSegmentsAction.java@3.10.0	_cat/segments: a row a segment of each live shard's commit, from its commit manifest at a register GET a shard, capped at 100 shards; docs and version columns only when named
+src/index_stats.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestIndicesStatsAction.java@3.10.0	/_stats and /{index}/_stats: docs and store from each live shard's commit manifest only when named, capped at 100 shards; other metrics as stock-typed zeros

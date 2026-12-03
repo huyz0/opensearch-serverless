@@ -1,5 +1,6 @@
 //! The index maintenance routes (`_refresh`, `_flush`, `_forcemerge`,
-//! `_cache/clear`) and the actions stock's security plugin names for them.
+//! `_cache/clear`), an index's `_stats`, and the actions stock's security
+//! plugin names for them.
 
 use oss_rest::Method;
 
@@ -25,5 +26,15 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
         &[Method::Post],
         "/{index}/_cache/clear",
         Rule::Index("indices:admin/cache/clear"),
+    ),
+    (
+        &[Method::Get],
+        "/{index}/_stats",
+        Rule::Index("indices:monitor/stats"),
+    ),
+    (
+        &[Method::Get],
+        "/{index}/_stats/{metric}",
+        Rule::Index("indices:monitor/stats"),
     ),
 ];

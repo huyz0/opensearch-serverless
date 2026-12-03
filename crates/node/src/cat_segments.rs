@@ -174,7 +174,7 @@ impl CatService {
             ));
         }
         for ((index, _, _, shard), commit) in shards.iter().zip(read) {
-            let Some(CommitSegments { segments, docs }) = commit else {
+            let Some(CommitSegments { segments, docs, .. }) = commit else {
                 continue;
             };
             let one = segments.len() == 1;
