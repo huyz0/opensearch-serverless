@@ -167,24 +167,35 @@ fn two_nodes_that_each_think_they_own_every_index_run_each_step_once() {
             report.evaluated
         })
     };
-    let mut ran: Vec<String> = Vec::new();
+    // A step is the record it started from: an index's first step starts
+    // from the attached record, its next from what the first left. Each one
+    // is reported once, by one node, over all the passes.
+    let records = |s: &Arc<Emulator>| -> Vec<String> {
+        (0..200)
+            .map(|k| record(s, &format!("i{k:03}")).to_string())
+            .collect()
+    };
+    let started = |s: &Arc<Emulator>| {
+        (0..200)
+            .filter(|k| record(s, &format!("i{k:03}"))["info"]["message"].is_string())
+            .count()
+    };
+    let mut seen = std::collections::HashSet::new();
     let mut now = 1_000;
     for _ in 0..40 {
+        let before = records(&s);
         let (ra, rb) = (pass(&a, "a", now), pass(&b, "b", now));
-        ran.extend(ra.join().unwrap());
-        ran.extend(rb.join().unwrap());
-        if ran.len() >= 200 {
+        for index in ra.join().unwrap().into_iter().chain(rb.join().unwrap()) {
+            let k: usize = index[1..].parse().unwrap();
+            assert!(
+                seen.insert((index.clone(), before[k].clone())),
+                "{index} ran the same step twice"
+            );
+        }
+        if started(&s) == 200 {
             break;
         }
         now += super::schedule::STEP_TIMEOUT_MS;
     }
-    let mut won = ran.clone();
-    won.sort();
-    won.dedup();
-    assert_eq!(ran.len(), 200, "every index's step ran");
-    assert_eq!(won.len(), 200, "on exactly one node, once");
-    for k in [0, 99, 199] {
-        let r = record(&s, &format!("i{k:03}"));
-        assert_eq!(r["info"]["message"], "Successfully initialized policy: p");
-    }
+    assert_eq!(started(&s), 200, "every index ran its first step");
 }
