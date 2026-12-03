@@ -21,6 +21,7 @@ Parity plan R7.6, node assembly: `GET|HEAD /{index}/_doc/{id}`, `GET|HEAD /{inde
 - AC-6: `_refresh` of an index makes every shard's writes visible to a non-realtime get and answers `{"_shards":{"total":N,"successful":N,"failed":0}}`; of an unknown index it is 404.
 - AC-7: a shard another node owns is asked of its owner, as [read routing](../node-read-routing/SPEC.md) says; with a route that cannot name an owner's answer it answers a get 503 and counts one failed in `_refresh`'s `_shards`.
 - AC-8: `Shard::get` and the lookup it uses: the shard-level cases of AC-1 and AC-2, over a shard that was refreshed, one that never was, and one whose newest write is a delete.
+- AC-9: a get, a multi-get or an `_update` of a shard this node owns but has not opened since it started (as after a restart) opens the shard as a write does, replaying its log tail, and answers the document; a shard a live node holds, or this node handed on, is asked of that node, whose name is then remembered as a write remembers it; before, it answered 503 "not open on this node" until a write opened the shard. Cost: the shard's open (the requests a first write after a restart already makes), once, on the first read, and no request on the next; a shard held elsewhere costs the open's head read once, then none; an index nobody reads or writes still makes none.
 
 ## Test plan
 

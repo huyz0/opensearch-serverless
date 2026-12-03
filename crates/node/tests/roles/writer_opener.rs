@@ -107,6 +107,7 @@ pub(super) fn rig_with(opener: bool, modules: Option<Arc<dyn ModuleLoader>>) -> 
         ),
         sent: Mutex::new(Vec::new()),
         refreshed: Mutex::new(Vec::new()),
+        gets: Mutex::new(Vec::new()),
         fail: AtomicBool::new(false),
     });
     let routes = Arc::clone(&forwards);
@@ -493,4 +494,5 @@ fn an_indexs_refresh_interval_sets_how_long_its_shards_wait_to_publish() {
     }
 }
 
+mod cold_get;
 mod held;

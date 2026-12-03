@@ -1,0 +1,94 @@
+//! The shard side of a `hybrid` search: what its aggregations cover and what it
+//! refuses, over a plain index of four segments.
+
+use std::sync::Arc;
+
+use lucene_analysis::Analyzer;
+use lucene_store::page_cache::{PageCache, PageCacheConfig};
+use oss_blob::{Emulator, PooledStore, SliceSource};
+use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
+use oss_reader::dsl::parse_chunks;
+use oss_reader::search::{Hits, search};
+use oss_reader::{OpenShard, open_shard};
+use oss_testkit::index::{Spec, blobs};
+
+/// Documents `i` with tag `t<i % 16>`, numbered `n = i`.
+fn shard() -> OpenShard<Emulator> {
+    let spec = Spec::new("hybrid", 100).segments_of(25).with_texts(1);
+    let config = BudgetConfig::new(4 << 20)
+        .with_pool(Pool::Transport, 4 << 20)
+        .expect("fits");
+    let budget = MemoryBudget::new(&config);
+    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
+    let store = Arc::new(PooledStore::new(Emulator::new(64 << 20, 1), buffers));
+    for (key, bytes) in blobs("", &spec) {
+        store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
+    }
+    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
+    open_shard(store, cache, "", &spec.name, 0).expect("opens")
+}
+
+const SUBS: &str = r#"{"term":{"tag":"t2"}},{"term":{"tag":"t3"}}"#;
+const AGGS: &str = r#""aggs":{"n":{"stats":{"field":"n"}},"tags":{"terms":{"field":"tag"}}}"#;
+
+fn run(shard: &OpenShard<Emulator>, query: &str, rest: &str) -> Hits {
+    let body = format!(r#"{{{query},{rest}}}"#);
+    let source = parse_chunks([body.as_bytes()]).expect("parses");
+    search(shard, "idx", &source, &Analyzer::standard(None)).expect("searches")
+}
+
+fn hybrid(extra: &str) -> String {
+    format!(r#""query":{{"hybrid":{{"queries":[{SUBS}]{extra}}}}}"#)
+}
+
+#[test]
+fn aggregations_cover_the_union_of_the_sub_queries_whatever_the_page_and_the_total() {
+    let shard = shard();
+    let plain = run(
+        &shard,
+        &format!(r#""query":{{"bool":{{"should":[{SUBS}],"minimum_should_match":"1"}}}}"#),
+        &format!(r#""size":0,{AGGS}"#),
+    );
+    assert_eq!(plain.aggregations.len(), 2);
+    for (track, rest_total) in [("true", true), ("false", false)] {
+        let got = run(
+            &shard,
+            &hybrid(r#","pagination_depth":1"#),
+            &format!(r#""size":1,"track_total_hits":{track},{AGGS}"#),
+        );
+        assert_eq!(got.aggregations, plain.aggregations, "track {track}");
+        assert_eq!(got.hits.len(), 2, "one hit from each sub-query");
+        if rest_total {
+            assert_eq!(got.total, plain.total);
+        } else {
+            assert_eq!(got.total, 0);
+        }
+    }
+    let none = run(&shard, &hybrid(""), r#""size":5,"track_total_hits":false"#);
+    assert!(none.aggregations.is_empty());
+}
+
+#[test]
+fn what_is_not_fused_is_refused_by_name_with_a_501() {
+    for (name, rest) in [
+        ("sort", r#""sort":[{"n":"asc"}]"#),
+        ("post_filter", r#""post_filter":{"term":{"tag":"t2"}}"#),
+        ("explain", r#""explain":true"#),
+        ("min_score", r#""min_score":0.1"#),
+        ("highlight", r#""highlight":{"fields":{"tag":{}}}"#),
+    ] {
+        let body = format!(r#"{{{},{rest}}}"#, hybrid(""));
+        let source = parse_chunks([body.as_bytes()]).expect("parses");
+        let refused = oss_reader::hybrid::refusal(&source).expect_err(name);
+        assert_eq!(refused.status, 501, "{name}");
+        assert!(
+            format!("{:?}", refused.failure).contains(&format!("[{name}]")),
+            "{name}"
+        );
+    }
+    let ok = parse_chunks([format!("{{{}}}", hybrid("")).as_bytes()]).expect("parses");
+    assert!(oss_reader::hybrid::refusal(&ok).is_ok());
+    let with_aggs =
+        parse_chunks([format!("{{{},{AGGS}}}", hybrid("")).as_bytes()]).expect("parses");
+    assert!(oss_reader::hybrid::refusal(&with_aggs).is_ok());
+}

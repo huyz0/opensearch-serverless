@@ -15,7 +15,7 @@ use crate::dsl::error::DslError;
 use crate::dsl::queries::function_score_script::{Lang, ScriptScore, object_with};
 use crate::dsl::tokens::{Kind, Parser};
 use crate::failure::Failure;
-use crate::mapping::Mapping;
+use crate::mapping::{FieldType, Mapping};
 use crate::search::ShardError;
 
 /// The most a script's source is, as core's `script.max_size_in_bytes`.
@@ -78,18 +78,32 @@ pub(crate) fn values(
 }
 
 /// Gives `node`, the engine's node for the metric or numeric `terms` `agg`, the values of
-/// `agg`'s script over `mapping`, at the top level or under a bucket alike.
+/// `agg`'s script over `mapping`, at the top level or under a bucket alike; a
+/// `value_count` of a keyword or `ip` field, the field's ordinals.
 pub(crate) fn fill(
     node: &mut AggNode,
     agg: &MetricAgg,
     mapping: &Mapping,
 ) -> Result<(), ShardError> {
-    if let (
-        Some(script),
-        AggNode::Metric { script: slot, .. } | AggNode::NumericTerms { script: slot, .. },
-    ) = (agg.script.as_deref(), node)
-    {
+    let (AggNode::Metric { script: slot, .. } | AggNode::NumericTerms { script: slot, .. }) = node
+    else {
+        return Ok(());
+    };
+    if let Some(script) = agg.script.as_deref() {
         *slot = Some(values(mapping, script)?);
+    } else if counts_ordinals(agg, mapping) {
+        *slot = Some(Arc::new(super::ordinal_values::OrdinalValues::new(
+            &agg.field,
+        )));
     }
     Ok(())
+}
+
+/// Whether `agg` is a `value_count` of a keyword or `ip` field in `mapping`.
+pub(crate) fn counts_ordinals(agg: &MetricAgg, mapping: &Mapping) -> bool {
+    agg.metric == Metric::ValueCount
+        && matches!(
+            mapping.get(&agg.field).map(|f| &f.ty),
+            Some(FieldType::Keyword | FieldType::Ip)
+        )
 }

@@ -267,6 +267,81 @@ fn an_ip_field_is_bucketed_and_counted_by_address() {
 }
 
 #[test]
+fn an_ip_and_a_keyword_field_count_their_values() {
+    let dir = TempDir::new("boot-ip-value-count");
+    let node = boot(dir.path());
+    // Two shards: each count is summed across them.
+    written_into(&node, "hosts", 2);
+    let r = search(
+        &node,
+        r#"{"size":0,"aggs":{"v":{"value_count":{"field":"ip"}},"k":{"value_count":{"field":"zone"}},"z":{"terms":{"field":"zone","order":{"_key":"asc"}},"aggs":{"c":{"value_count":{"field":"ip"}}}},"h":{"histogram":{"field":"n","interval":3},"aggs":{"c":{"value_count":{"field":"zone"}}}}}}"#,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let text = r.text();
+    // The sixth document has a zone and no address.
+    assert!(text.contains(r#""v":{"value":5}"#), "{text}");
+    assert!(text.contains(r#""k":{"value":6}"#), "{text}");
+    for bucket in [
+        r#"{"key":"dc","doc_count":2,"c":{"value":2}}"#,
+        r#"{"key":"lan","doc_count":3,"c":{"value":2}}"#,
+        r#"{"key":"v6","doc_count":1,"c":{"value":1}}"#,
+        r#"{"key":0.0,"doc_count":2,"c":{"value":2}}"#,
+        r#"{"key":3.0,"doc_count":3,"c":{"value":3}}"#,
+        r#"{"key":6.0,"doc_count":1,"c":{"value":1}}"#,
+    ] {
+        assert!(text.contains(bucket), "{bucket}: {text}");
+    }
+}
+
+#[test]
+fn a_value_count_counts_each_documents_distinct_values() {
+    let dir = TempDir::new("boot-ip-value-count-multi");
+    let node = boot(dir.path());
+    let made = call(
+        &node,
+        "PUT",
+        "/multi",
+        Some(
+            r#"{"mappings":{"properties":{"ip":{"type":"ip"},"zone":{"type":"keyword"},"g":{"type":"keyword"}}}}"#,
+        ),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    let body = concat!(
+        "{\"index\":{\"_id\":\"1\"}}\n",
+        "{\"g\":\"a\",\"zone\":[\"x\",\"x\",\"y\"],\"ip\":[\"10.0.0.1\",\"10.0.0.2\",\"10.0.0.1\"]}\n",
+        "{\"index\":{\"_id\":\"2\"}}\n",
+        "{\"g\":\"a\"}\n",
+        "{\"index\":{\"_id\":\"3\"}}\n",
+        "{\"g\":\"b\",\"zone\":\"z\",\"ip\":\"::1\"}\n",
+    );
+    let r = call(&node, "POST", "/multi/_bulk?refresh=true", Some(body));
+    assert!(r.text().contains("\"errors\":false"), "{}", r.text());
+    let r = call(
+        &node,
+        "POST",
+        "/multi/_search",
+        Some(
+            r#"{"size":0,"aggs":{"z":{"value_count":{"field":"zone"}},"i":{"value_count":{"field":"ip"}},"g":{"terms":{"field":"g","order":{"_key":"asc"}},"aggs":{"z":{"value_count":{"field":"zone"}},"i":{"value_count":{"field":"ip"}}}}}}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let text = r.text();
+    // A repeated value counts once, as a sorted set holds it once.
+    assert!(text.contains(r#""z":{"value":3}"#), "{text}");
+    assert!(text.contains(r#""i":{"value":3}"#), "{text}");
+    assert!(
+        text.contains(r#"{"key":"a","doc_count":2,"i":{"value":2},"z":{"value":2}}"#)
+            || text.contains(r#"{"key":"a","doc_count":2,"z":{"value":2},"i":{"value":2}}"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"{"key":"b","doc_count":1,"i":{"value":1},"z":{"value":1}}"#)
+            || text.contains(r#"{"key":"b","doc_count":1,"z":{"value":1},"i":{"value":1}}"#),
+        "{text}"
+    );
+}
+
+#[test]
 fn an_ip_range_counts_addresses_in_ranges_and_blocks() {
     let dir = TempDir::new("boot-ip-range");
     let node = boot(dir.path());

@@ -23,7 +23,7 @@ pub(crate) fn source(body: &str) -> crate::dsl::SearchSource {
     parse_chunks([body.as_bytes()]).expect("parses")
 }
 
-pub(super) const DOCS: usize = 200;
+pub(crate) const DOCS: usize = 200;
 
 fn shard(name: &str) -> OpenShard<Emulator> {
     shard_of(Spec::new(name, DOCS).segments_of(50).with_texts(1))
@@ -174,8 +174,9 @@ fn fields_a_metric_cannot_read_fail_the_shard() {
              significant memory.",
         ),
         (
-            r#"{"aggs":{"a":{"value_count":{"field":"tag"}}}}"#,
-            "[value_count] of the keyword field [tag] is not supported by this node yet",
+            r#"{"aggs":{"a":{"value_count":{"field":"tag","missing":"x"}}}}"#,
+            "the [missing] of a [value_count] aggregation over the keyword field [tag] is not \
+             supported by this node yet",
         ),
     ] {
         let e = run(&shard, body).expect_err("refused");
@@ -342,10 +343,6 @@ fn cardinality_options_the_shard_refuses_fail_it_in_opensearch_order() {
              use a keyword field instead. Alternatively, set fielddata=true on [x0] in order to \
              load field data by uninverting the inverted index. Note that this can use \
              significant memory.",
-        ),
-        (
-            r#"{"aggs":{"c":{"value_count":{"field":"tag"}}}}"#,
-            "[value_count] of the keyword field [tag] is not supported by this node yet",
         ),
     ] {
         let e = run(&shard, body).expect_err("refused");

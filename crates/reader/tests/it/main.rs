@@ -11,6 +11,7 @@ mod commit_push;
 mod common;
 mod frozen;
 mod frozen_bucket;
+mod hybrid;
 mod inner_hits;
 mod knn_requests;
 mod named;
