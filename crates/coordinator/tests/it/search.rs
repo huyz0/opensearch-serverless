@@ -346,6 +346,7 @@ fn a_sibling_pipeline_aggregation_is_computed_over_the_reduced_buckets() {
         host: None,
         sort: None,
         script: None,
+        options: None,
         lag: 1,
     };
     let f = fake(vec![
@@ -405,6 +406,7 @@ fn a_script_pipeline_that_fails_fails_the_search() {
             shift: 0,
         })),
         lag: 1,
+        options: None,
     };
     let f = fake(vec![Ok(hits(1, &[1.0], vec![terms]))]);
     let mut p = params(0, 10);

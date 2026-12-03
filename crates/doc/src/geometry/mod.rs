@@ -9,6 +9,7 @@
 
 mod coordinates;
 mod geojson;
+mod legacy;
 mod line_split;
 mod normalize;
 mod polygon_split;
@@ -16,6 +17,7 @@ mod prepare;
 mod validate;
 mod wkt;
 
+pub use legacy::parse as parse_legacy;
 pub use prepare::prepare;
 
 use crate::mapping::MappingError;
