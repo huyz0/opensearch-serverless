@@ -8,3 +8,4 @@
 - AC-6: `an_unknown_index_is_not_found_and_a_pattern_is_refused` in crates/node/tests/it/field_caps.rs
 - AC-7: `an_index_of_two_shards_answers_as_one_of_one` in crates/node/tests/it/field_caps.rs
 - AC-8: `get_and_post_answer_alike_and_a_warm_call_makes_no_request` in crates/node/tests/it/field_caps.rs
+- AC-9: `include_unmapped_lists_the_indices_lacking_a_field_as_unmapped` in crates/node/src/search_field_caps.rs and `include_unmapped_names_the_indices_lacking_a_field` in crates/node/tests/it/field_caps.rs, run 2026-12-03; seen failing with the unmapped entries switched off
