@@ -69,6 +69,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
             // ALLOC: one number a shard of the index, at most the search's shard cap.
             None => (0..plan.0).filter_map(|n| u32::try_from(n).ok()).collect(),
         };
+        if source.dfs_over(shards.len()) {
+            return Err(RestError::illegal_argument(
+                oss_reader::dsl::url_params::DFS_OVER_SHARDS,
+            ));
+        }
         // ALLOC: one pair a shard visited.
         let members: Vec<(&str, u32)> = shards.iter().map(|n| (index, *n)).collect();
         let skip = self.pruned(&members, source, reads);

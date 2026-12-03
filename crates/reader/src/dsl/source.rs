@@ -151,6 +151,8 @@ pub struct SearchSource {
     pub total_as_int: bool,
     /// `typed_keys`: each aggregation's key in the response carries its type, `min#name`.
     pub typed_keys: bool,
+    /// `search_type=dfs_query_then_fetch`: served only over one shard, where stock runs it as `query_then_fetch`.
+    pub dfs: bool,
 }
 
 impl SearchSource {
@@ -213,6 +215,7 @@ impl Default for SearchSource {
             now_millis: None,
             total_as_int: false,
             typed_keys: false,
+            dfs: false,
         }
     }
 }

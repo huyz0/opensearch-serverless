@@ -10,6 +10,11 @@ use crate::dsl::sort::{SortKey, push};
 use crate::dsl::source::{DEFAULT_TRACK_TOTAL_HITS, SearchSource};
 use crate::dsl::values::parse_int;
 
+/// The refusal of `dfs_query_then_fetch` over several shards: stock gathers
+/// every shard's term statistics first, a round this node does not make.
+pub const DFS_OVER_SHARDS: &str =
+    "the search type [dfs_query_then_fetch] over several shards is not supported by this node yet";
+
 /// The URL parameters of a search that set a source setting; `None` for one the URL does not carry.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UrlParams<'a> {
@@ -33,7 +38,7 @@ pub struct UrlParams<'a> {
     pub source_excludes: Option<&'a str>,
     /// `sort`: a list of `field` or `field:asc` or `field:desc`.
     pub sort: Option<&'a str>,
-    /// `search_type`: only `query_then_fetch` is served.
+    /// `search_type`: `query_then_fetch`, and `dfs_query_then_fetch` over one shard.
     pub search_type: Option<&'a str>,
     /// `rest_total_hits_as_int`.
     pub rest_total_hits_as_int: Option<&'a str>,
@@ -44,19 +49,26 @@ pub struct UrlParams<'a> {
 }
 
 impl SearchSource {
+    /// Whether this source asks for `dfs_query_then_fetch` over `shards`
+    /// shards in a way this node refuses: stock runs a search of one shard,
+    /// or of only suggestions, as `query_then_fetch` (`TransportSearchAction`).
+    #[must_use]
+    pub fn dfs_over(&self, shards: usize) -> bool {
+        let suggest_only = self.suggest.is_some() && self.query.is_none() && self.aggs.is_empty();
+        self.dfs && shards > 1 && !suggest_only
+    }
+
     /// Sets from `params` what each names, over the body's value.
     ///
     /// # Errors
     ///
-    /// [`DslError`] for a value OpenSearch refuses, or a `search_type` this node does not serve.
+    /// [`DslError`] for a value OpenSearch refuses.
     pub fn apply_url(&mut self, params: &UrlParams<'_>) -> Result<(), DslError> {
         match params.search_type {
             None | Some("query_then_fetch") => {}
-            Some("dfs_query_then_fetch") => {
-                return Err(DslError::unsupported(
-                    "the search type [dfs_query_then_fetch]",
-                ));
-            }
+            // `TransportSearchAction` runs a search of one shard as
+            // `query_then_fetch`; the caller refuses one of several.
+            Some("dfs_query_then_fetch") => self.dfs = true,
             Some(other) => {
                 return Err(DslError::illegal(
                     // ALLOC: error path; one message.
@@ -386,17 +398,42 @@ mod tests {
     }
 
     #[test]
-    fn only_the_query_then_fetch_search_type_is_served() {
+    fn query_then_fetch_is_served_and_dfs_is_marked_for_the_caller() {
         let kind = |text| {
             applied(UrlParams {
                 search_type: Some(text),
                 ..UrlParams::default()
             })
         };
-        assert!(kind("query_then_fetch").is_ok());
-        assert!(
-            format!("{:?}", kind("dfs_query_then_fetch").unwrap_err()).contains("not supported")
-        );
+        assert!(!kind("query_then_fetch").expect("served").dfs);
+        assert!(kind("dfs_query_then_fetch").expect("served").dfs);
         assert!(format!("{:?}", kind("scan").unwrap_err()).contains("No search type for [scan]"));
+    }
+
+    #[test]
+    fn dfs_is_refused_over_several_shards_unless_only_suggestions_are_asked() {
+        let over = |body: &str, shards: usize| {
+            let mut source = crate::dsl::parse_chunks([body.as_bytes()]).expect("parses");
+            source
+                .apply_url(&UrlParams {
+                    search_type: Some("dfs_query_then_fetch"),
+                    ..UrlParams::default()
+                })
+                .expect("served");
+            source.dfs_over(shards)
+        };
+        let suggest = r#""suggest":{"s":{"text":"x","term":{"field":"f"}}}"#;
+        assert!(!over("{}", 1));
+        assert!(over("{}", 2));
+        assert!(!over(&format!("{{{suggest}}}"), 2));
+        assert!(over(
+            &format!(r#"{{"query":{{"match_all":{{}}}},{suggest}}}"#),
+            2
+        ));
+        assert!(over(
+            &format!(r#"{{"aggs":{{"m":{{"max":{{"field":"n"}}}}}},{suggest}}}"#),
+            2
+        ));
+        assert!(!SearchSource::default().dfs_over(2));
     }
 }

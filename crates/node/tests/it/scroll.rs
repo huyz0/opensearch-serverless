@@ -408,3 +408,33 @@ fn every_page_is_scoped_against_the_view_index_by_document_level_security() {
     }
     assert_eq!(seen.len(), 2, "{seen:?}");
 }
+
+#[test]
+fn dfs_runs_over_a_scroll_of_one_shard_and_is_refused_over_several() {
+    let one = scroll_rig(1);
+    let path = "/compat-term/_search?scroll=1m&search_type=dfs_query_then_fetch";
+    let served = one.call("POST", path, Some(QUERY));
+    assert_eq!(served.status, 200, "{}", served.text());
+    assert_eq!(json(&served)["hits"]["total"]["value"], 2);
+    let unknown = one.call(
+        "POST",
+        "/compat-term/_search?scroll=1m&search_type=scan",
+        Some(QUERY),
+    );
+    assert_eq!(unknown.status, 400, "{}", unknown.text());
+    assert!(
+        unknown.text().contains("No search type for [scan]"),
+        "{}",
+        unknown.text()
+    );
+    let two = scroll_rig(2);
+    let refused = two.call("POST", path, Some(QUERY));
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(
+        refused
+            .text()
+            .contains("over several shards is not supported"),
+        "{}",
+        refused.text()
+    );
+}
