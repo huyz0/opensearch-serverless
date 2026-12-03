@@ -43,6 +43,8 @@ There is no setting. The feature is new behaviour that only an index with a `per
 
 Slice 1 accepts a stored query that names an unmapped field and builds it as a search builds it, matching nothing. Refusing it needs a strict field lookup in the reader's query builder, which reads the mapping at about thirty sites. The `QueryAnalyzer` port in slice 2 walks every field of the built query, so the refusal and `index.percolator.map_unmapped_fields_as_text` come with it. Until then the difference is listed in the specification. A query accepted early is not wrong data: it is verified from `_source` like any other, and it matches once the field is mapped.
 
+Corrected when it landed: the refusal is a field mode of the reader's query builder (`QueryContext::unmapped`: lenient for a search, refused or read as text for a stored query), not a walk of the built query, because the built query no longer names a field the builder dropped.
+
 ## Consequences
 
 - **Request cost.** No new requests. Extracted terms are ordinary postings in immutable segments, so idle indices stay at zero requests. A percolate request reads candidate documents' `_source` from segments the reader already fetches. With the analyser, its CPU scales with the candidates, not with the number of stored queries.

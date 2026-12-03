@@ -55,6 +55,8 @@ pub(super) struct Opening<'a> {
     pub(super) mapping: Arc<Mapping>,
     /// The modules its index pins, when it does.
     pub(super) modules: Option<&'a dyn PinnedModules>,
+    /// Its `index.percolator.map_unmapped_fields_as_text`.
+    pub(super) unmapped_as_text: bool,
 }
 
 /// Puts a set of modules back to live writes when a replay ends, however it
@@ -99,6 +101,7 @@ impl WriterRole {
             Opening {
                 mapping: mapping.into(),
                 modules: None,
+                unmapped_as_text: false,
             },
             |_| Ok(()),
             |_| Ok(None),
@@ -147,7 +150,7 @@ impl WriterRole {
         let mut slot = ShardSlot::open(
             key,
             term,
-            opening.mapping,
+            (opening.mapping, opening.unmapped_as_text),
             (opening.modules, models),
             now_millis,
             self.merging_for_open(),

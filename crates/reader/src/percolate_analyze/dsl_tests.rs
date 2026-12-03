@@ -31,6 +31,7 @@ fn analysed(query: &str) -> Analysis {
         now_millis: Some(1_700_000_000_000),
         shard: None,
         volatile: Some(&volatile),
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let source = parse_chunks([format!(r#"{{"query":{query}}}"#).as_bytes()]).expect("parses");
     let built = to_lucene(source.query.as_ref().expect("a query"), &cx).expect("builds");
@@ -193,6 +194,7 @@ fn pinned(query: &str) -> Analysis {
         now_millis: None,
         shard: None,
         volatile: Some(&volatile),
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let source = parse_chunks([format!(r#"{{"query":{query}}}"#).as_bytes()]).expect("parses");
     let built = to_lucene(source.query.as_ref().expect("a query"), &cx).expect("builds");

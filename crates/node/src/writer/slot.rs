@@ -49,11 +49,13 @@ pub(super) struct ShardSlot {
 impl ShardSlot {
     /// Opens a shard of `key` under `term`, its documents read against
     /// `mapping`, over the files `fill` puts in its directory first: none
-    /// for an empty shard, a commit's for a shard taken over.
+    /// for an empty shard, a commit's for a shard taken over. A stored
+    /// percolator query over a field the mapping lacks is refused, or read
+    /// as text when `unmapped_as_text`.
     pub(super) fn open(
         key: ShardKey,
         term: i64,
-        mapping: Arc<Mapping>,
+        (mapping, unmapped_as_text): (Arc<Mapping>, bool),
         (modules, models): (
             Option<&dyn super::takeover::PinnedModules>,
             Option<Arc<dyn oss_doc::lucene::ModelLookup>>,
@@ -65,6 +67,8 @@ impl ShardSlot {
         )>,
         fill: impl FnOnce(&ByteBuffersDirectory) -> Result<(), String>,
     ) -> Result<Self, String> {
+        #[cfg(not(feature = "reader"))]
+        let _ = unmapped_as_text;
         let owner = ByteBuffersDirectory::new();
         fill(&owner)?;
         let cell = Cell::try_new(owner, |dir| {
@@ -78,7 +82,11 @@ impl ShardSlot {
                 // a build without it refuses one.
                 #[cfg(feature = "reader")]
                 {
-                    s = s.with_percolator(Arc::new(super::percolator_check::QueryCheck::default()));
+                    s = s.with_percolator(Arc::new(
+                        super::percolator_check::QueryCheck::mapping_unmapped_as_text(
+                            unmapped_as_text,
+                        ),
+                    ));
                 }
                 if let Some((settings, gate)) = merging {
                     s = s.with_merging(settings, gate);

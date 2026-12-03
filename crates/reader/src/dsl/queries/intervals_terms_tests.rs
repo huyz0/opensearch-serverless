@@ -67,6 +67,7 @@ fn built(body: &str) -> Result<Clause, Failure> {
         now_millis: None,
         shard: None,
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let q = parsed(body).expect("parses");
     super::super::intervals_build::build(&cx, &q)

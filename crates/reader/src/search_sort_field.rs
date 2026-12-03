@@ -194,7 +194,7 @@ fn typed_sort<S: BlobStore + 'static>(
             "the field [{name}] without doc values"
         )));
     }
-    if let FieldType::Unsupported(_) = &field.ty {
+    if matches!(field.ty, FieldType::Unsupported(_)) {
         // ALLOC: error path; one message.
         return Err(unsupported(&format!(
             "{} [{name}]",
@@ -274,7 +274,7 @@ fn numeric_sort(
     let missing = options.missing.as_ref();
     let integral = matches!(
         ty,
-        FieldType::Int { .. } | FieldType::Long | FieldType::Date
+        FieldType::Int { .. } | FieldType::Long | FieldType::Date | FieldType::Boolean
     );
     let cast = |target: NumericType| {
         // ALLOC: error path; one message.
@@ -317,7 +317,8 @@ fn numeric_sort(
             }
             Ok((f, KeyKind::Numeric))
         }
-        FieldType::Long | FieldType::Date => {
+        // `BooleanFieldType.fielddataBuilder`: the doc values 1 and 0 as longs.
+        FieldType::Long | FieldType::Date | FieldType::Boolean => {
             let mut f = SortField::numeric(name, SortType::Long, reverse);
             f.selector = selector;
             f.missing = missing_long(missing, reverse)?;

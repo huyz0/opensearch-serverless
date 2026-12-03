@@ -405,7 +405,8 @@ fn lat_lon_errors(q: &GeoBoundingBox) -> Vec<String> {
 
 /// `GeoBoundingBoxQueryBuilder.doToQuery`.
 pub fn build(cx: &QueryContext<'_>, q: &GeoBoundingBox) -> Result<Clause, Failure> {
-    let Some(field) = cx.mapping.get(&q.field) else {
+    // `fieldMapper` is read before `ignore_unmapped`, as in Java.
+    let Some(field) = cx.field(&q.field)? else {
         if q.ignore_unmapped {
             return Ok(match_none());
         }

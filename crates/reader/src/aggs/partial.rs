@@ -28,6 +28,9 @@ pub enum Format {
     /// A `double` or `float` field's `terms`: each key is the sortable long
     /// the engine counts by, written as the double it encodes.
     Double,
+    /// `DocValueFormat.BOOLEAN`: each value also as `true` when it is not 0,
+    /// `false` when it is.
+    Boolean,
 }
 
 /// What one shard computed for one aggregation.

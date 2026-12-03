@@ -17,6 +17,7 @@ mod collapse;
 #[cfg(feature = "coordinator")]
 mod coordinate;
 mod count;
+mod default_pipeline_budget;
 mod field_caps;
 mod frozen_search;
 mod function_score_random;
@@ -27,6 +28,7 @@ mod ltr_log;
 mod ltr_rescore;
 mod msearch;
 mod msearch_template;
+mod msearch_url_params;
 mod never_written;
 mod open_prefetch;
 mod open_prefetch_layout;

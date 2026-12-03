@@ -145,7 +145,7 @@ fn function(cx: &QueryContext<'_>, f: &Function) -> Result<Engine, Failure> {
             params,
             mode,
         } => {
-            let Some(ty) = cx.mapping.get(field).map(|f| &f.ty) else {
+            let Some(ty) = cx.field(field)?.map(|f| &f.ty) else {
                 return Err(parsing_failure(
                     Location { line: 1, column: 0 },
                     // ALLOC: error path; one message.

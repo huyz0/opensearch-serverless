@@ -24,6 +24,7 @@ fn built_at(body: &str, now_millis: Option<i64>) -> Result<BooleanQuery, Failure
         now_millis,
         shard: None,
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let source = parse_chunks([body.as_bytes()]).expect("parses");
     to_lucene(source.query.as_ref().expect("a query"), &cx)

@@ -52,6 +52,8 @@ pub struct QueryContext<'a> {
     /// is run again: the time, or a field an extension analyses. A stored
     /// percolator query built so is never narrowed by its terms.
     pub volatile: Option<&'a std::sync::atomic::AtomicBool>,
+    /// What the build does with a field the mapping lacks.
+    pub unmapped: crate::unmapped::Unmapped,
 }
 
 impl QueryContext<'_> {
@@ -229,7 +231,7 @@ pub(crate) fn field_type<'m>(
     cx: &QueryContext<'m>,
     field: &str,
 ) -> Result<Option<&'m FieldType>, Failure> {
-    let Some(f) = cx.mapping.get(field) else {
+    let Some(f) = cx.field(field)? else {
         return Ok(None);
     };
     if f.ty == FieldType::GeoPoint {
@@ -322,6 +324,7 @@ pub(crate) fn term(cx: &QueryContext<'_>, field: &str, value: &Value) -> Result<
             point(decimal::half_points(field, s, s))?
         }
         FieldType::Ip => crate::ip_query::term(field, value)?,
+        FieldType::Boolean => crate::boolean_query::term(field, value)?,
         FieldType::GeoPoint | FieldType::Unsupported(_) => {
             return Err(unsupported("this field type"));
         }

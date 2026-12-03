@@ -8,12 +8,12 @@ use oss_blob::BlobStore;
 
 use crate::OpenShard;
 use crate::aggs::bucket::BUCKET_LIMIT;
-use crate::aggs::bucket::composite::KeyPart;
+use crate::aggs::bucket::composite::{KeyPart, SourceKind};
 use crate::aggs::bucket::composite_collect;
 use crate::aggs::bucket::multi::{MultiKey, MultiPart, MultiResult};
 use crate::aggs::bucket::terms::TermsSpec;
 use crate::aggs::bucket::terms_collect::too_many_buckets;
-use crate::aggs::metric::MetricAgg;
+use crate::aggs::metric::{Metric, MetricAgg};
 use crate::aggs::partial::Value;
 use crate::failure::Failure;
 use crate::mapping::FieldType;
@@ -31,8 +31,11 @@ fn engine_error(reason: &str) -> ShardError {
     }
 }
 
-/// The refusal of a term the node does not serve yet: a date, whose key
-/// the response writes as text in its format.
+/// The refusal of a source the node does not serve yet over a date field:
+/// any term of a `multi_terms`, whose key the response writes as text in
+/// the field's format, and a `composite`'s `histogram` source, whose key is
+/// the formatted double. A `composite`'s `terms` and `date_histogram`
+/// sources key a date by its milliseconds, as a long field's.
 pub fn check<S: BlobStore + 'static>(
     agg: &MetricAgg,
     shard: &OpenShard<S>,
@@ -40,25 +43,35 @@ pub fn check<S: BlobStore + 'static>(
     let Some(composite) = agg.composite.as_deref() else {
         return Ok(());
     };
+    let multi = agg.metric == Metric::MultiTerms;
     for source in &composite.sources {
         let date = shard
             .meta
             .mapping
             .get(&source.field)
             .is_some_and(|f| f.ty == FieldType::Date);
-        if date {
-            return Err(ShardError {
-                status: 400,
-                failure: Failure::plain(
-                    "illegal_argument_exception",
-                    // ALLOC: error path; one message.
-                    format!(
-                        "aggregating date [{}] is not supported by this node yet",
-                        source.field
-                    ),
-                ),
-            });
+        if !date {
+            continue;
         }
+        let reason = if multi {
+            // ALLOC: error path; one message.
+            format!(
+                "aggregating date [{}] is not supported by this node yet",
+                source.field
+            )
+        } else if matches!(source.kind, SourceKind::Histogram { .. }) {
+            // ALLOC: error path; one message.
+            format!(
+                "a [histogram] source over the date field [{}] is not supported by this node yet",
+                source.field
+            )
+        } else {
+            continue;
+        };
+        return Err(ShardError {
+            status: 400,
+            failure: Failure::plain("illegal_argument_exception", reason),
+        });
     }
     Ok(())
 }

@@ -10,11 +10,13 @@ URL parameters OpenSearch Dashboards sends that were refused as unrecognized: cr
 
 - `_field_caps` takes `allow_no_indices` and `expand_wildcards`. `allow_no_indices=false` answers 404 `index_not_found_exception` "no such index [null]" when `ignore_unavailable` leaves no index, as `IndexNameExpressionResolver` does. A value other than `true` or `false` is refused. `expand_wildcards` changes nothing, since a pattern is refused.
 - `_msearch` takes `ignore_throttled`, `allow_no_indices` and `expand_wildcards` without effect: no index is throttled, and an item's pattern is refused.
+- An `_msearch` header (`MultiSearchRequest.readMultiLineFormat`) reads `preference`, `routing` and `search_type` with `nodeStringValue`, so a number or a boolean is its text, and `index` with `nodeStringArrayValue`, so an array of names is their list. Dashboards' legacy search sends `"preference": <session number>`.
 
 ## Acceptance criteria
 
 - AC-1: `_field_caps` with `allow_no_indices=false` answers as before while an index remains, 404 once none does, and refuses a value that is not a boolean.
 - AC-2: `_msearch` answers with `ignore_throttled`, `allow_no_indices` and `expand_wildcards` as without them.
+- AC-3: an `_msearch` header's `preference`, `routing` and `search_type` may be any scalar, read as its text (`nodeStringValue`), as Dashboards sends its session's `preference` as a number, and its `index` an array of names, read as their comma list (`nodeStringArrayValue`); an object, or an array holding one, is still refused as not supported.
 
 ## Test plan
 

@@ -118,7 +118,7 @@ fn unsupported_headers_answer_a_refused_item() {
     let node = start();
     for header in [
         r#"{"index":"compat-term","search_type":"dfs_query_then_fetch"}"#,
-        r#"{"index":["compat-term"]}"#,
+        r#"{"index":[["compat-term"]]}"#,
         r#"{"index":"comp*"}"#,
         r#"{"index":"_all"}"#,
         "{}",

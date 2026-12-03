@@ -255,17 +255,16 @@ pub fn search_with<S: BlobStore + 'static>(
         now_millis: source.now_millis,
         shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let (knn, early) = crate::knn::prepare(shard, source.query.as_ref(), &cx)
         .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
         .unzip();
     let early = early.flatten();
     cx.knn = knn.as_ref();
-    let query = match &source.query {
-        Some(q) => to_lucene(q, &cx),
-        None => to_lucene(&crate::dsl::Query::MatchAll { boost: 1.0 }, &cx),
-    }
-    .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
+    let all = crate::dsl::Query::MatchAll { boost: 1.0 };
+    let query = to_lucene(source.query.as_ref().unwrap_or(&all), &cx)
+        .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
     let window = source.from.saturating_add(source.size);
     search_options::check_window(window, meta.max_result_window())?;
     let knn_explained = source.explain && crate::knn::explain::serves(source.query.as_ref(), &cx);

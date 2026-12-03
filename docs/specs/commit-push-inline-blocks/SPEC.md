@@ -45,3 +45,15 @@ PUT, LIST, HEAD: none. GET: down by the opening read on the first search after a
 
 - Does the reader's answer carry free-cache space? The Java's does not; the free-cache cap needs a field or a node-local estimate.
 - Where does the writer hold the bytes after upload: kept in memory, or read back from its local copy?
+
+
+## Amendment: the push carries files, not page blocks
+
+Findings after the reader side merged (#1491), measured on the emulator at 20 ms a request (`crates/reader/tests/prefetch_costs.rs`, provisional): a cold open is 43 requests at depth 7 with the disk tier at a page, and its first search 10 requests at depth 2, 42 ms. The page-keyed design above cannot be built: a page's cache key carries the store version, the reader's page size and codec, none of which a writer knows.
+
+What a reopen after a push reads is the open prefetch's round (`crates/reader/src/prefetch`): every small or pinned file of the commit, merged per blob, straight from the store, not through the page cache. Pushing only the new segment's bytes leaves the old segments' ranges in that round, so its depth does not change. The round is gone only when every picked file is held locally. So:
+
+- **Writer:** the push carries `(file name, offset, bytes)` for the new files the open prefetch would pick (files of at most a page, and pinned extensions), under `serverless.search.commit_push.inline_bytes` (default 0), read from the writer's local directory (no object-store request). It also carries the head and tail 256 KiB of the larger new files for the engine's staged ranges (lucene-rust `CachedBlobDirectory::stage_range`, #689), which serve the opening page fetches.
+- **Reader:** keeps the files its last open primed, keyed by blob key, offset and length (a blob is immutable, so that identity is exact), for the reopen after a push, charged to `open_indexes` and dropped with the pushed commit's ten-second wait; the new files come from the push. An open whose picked files are all held skips the prefetch round: descriptor GET, then the search's page round.
+- **Budget:** the cold rows stay; a new `search.refresh.round_trips` row (exact) pins the reopen at two rounds with the switch on and three with it off.
+- **Cost to weigh:** up to 8 MiB retained per shard that was just pushed (bounded by the open-prefetch cap, charged to `open_indexes`), and up to `inline_bytes` of transport per push per reader that holds the shard. Default 0 until the measured gain is in VERIFIED.md.

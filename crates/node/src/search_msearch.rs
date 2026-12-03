@@ -437,7 +437,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         #[cfg(not(feature = "coordinator"))]
         {
             let _ = route;
-            super::hybrid_alone::refuse(source)?;
+            super::search_pipeline_run::refuse_hybrid(source)?;
         }
         if stop.is_some_and(|stop| stop()) {
             return Err(Answer::Search(super::cancelled()));

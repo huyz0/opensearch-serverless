@@ -179,11 +179,18 @@ fn number(out: &mut dyn Write, key: &str, value: f64, present: bool) -> io::Resu
     }
 }
 
-/// `,"key":"<date>"` for a date-formatted value.
-fn as_string(out: &mut dyn Write, key: &str, value: f64) -> io::Result<()> {
-    write!(out, ",\"{key}\":\"")?;
-    write_date_of_double(out, value)?;
-    out.write_all(b"\"")
+/// `,"key":"<text>"` for a value `format` also writes as text: a date, or
+/// a boolean; nothing for another format.
+fn as_string(out: &mut dyn Write, format: Format, key: &str, value: f64) -> io::Result<()> {
+    match format {
+        Format::Date => {
+            write!(out, ",\"{key}\":\"")?;
+            write_date_of_double(out, value)?;
+            out.write_all(b"\"")
+        }
+        Format::Boolean => write!(out, ",\"{key}\":\"{}\"", value != 0.0),
+        Format::Raw | Format::Double => Ok(()),
+    }
 }
 
 /// `,"<key>_as_string":"<date>"` for a date-formatted value.
@@ -209,23 +216,21 @@ pub(crate) fn write_body(out: &mut dyn Write, format: Format, value: &Value) -> 
             // `InternalMin`/`InternalMax`: no value is an infinity.
             let present = !v.is_infinite();
             number(out, "value", v, present)?;
-            if present && dated {
-                as_string(out, "value_as_string", v)?;
+            if present {
+                as_string(out, format, "value_as_string", v)?;
             }
             Ok(())
         }
         Value::Sum(v) => {
             number(out, "value", v, true)?;
-            if dated {
-                as_string(out, "value_as_string", v)?;
-            }
+            as_string(out, format, "value_as_string", v)?;
             Ok(())
         }
         Value::Avg { sum, count } => {
             let avg = avg(sum, count);
             number(out, "value", avg, count != 0)?;
-            if count != 0 && dated {
-                as_string(out, "value_as_string", avg)?;
+            if count != 0 {
+                as_string(out, format, "value_as_string", avg)?;
             }
             Ok(())
         }
@@ -247,12 +252,10 @@ pub(crate) fn write_body(out: &mut dyn Write, format: Format, value: &Value) -> 
             number(out, "avg", avg, true)?;
             out.write_all(b",")?;
             number(out, "sum", sum, true)?;
-            if dated {
-                as_string(out, "min_as_string", min)?;
-                as_string(out, "max_as_string", max)?;
-                as_string(out, "avg_as_string", avg)?;
-                as_string(out, "sum_as_string", sum)?;
-            }
+            as_string(out, format, "min_as_string", min)?;
+            as_string(out, format, "max_as_string", max)?;
+            as_string(out, format, "avg_as_string", avg)?;
+            as_string(out, format, "sum_as_string", sum)?;
             Ok(())
         }
         Value::ExtendedStats {

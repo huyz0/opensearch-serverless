@@ -8,6 +8,7 @@
 //! (docs/roadmap.md).
 
 pub mod aggs;
+mod boolean_query;
 pub mod commit_push;
 pub mod date;
 pub mod date_math;
@@ -86,6 +87,7 @@ pub mod shard_ref;
 mod shared_mapping;
 pub mod template;
 pub mod termvectors_api;
+pub mod unmapped;
 pub mod vector_warm;
 
 use std::sync::Arc;

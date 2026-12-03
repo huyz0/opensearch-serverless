@@ -207,6 +207,7 @@ fn built(body: &str) -> Result<Clause, Failure> {
         now_millis: Some(NOW),
         shard: None,
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let (q, _) = df(body);
     build(&cx, &q)

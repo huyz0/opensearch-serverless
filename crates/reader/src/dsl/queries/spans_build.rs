@@ -28,7 +28,7 @@ pub fn build(cx: &QueryContext<'_>, s: &Span) -> Result<Clause, Failure> {
 /// `SpanTermQueryBuilder.doToQuery`: the field type's term, or the value's
 /// bytes on an unmapped field.
 fn span_term(cx: &QueryContext<'_>, field: &str, value: &Value) -> Result<SpanNode, Failure> {
-    if cx.mapping.get(field).is_none() {
+    if cx.field(field)?.is_none() {
         // ALLOC: the field and the term, once a span term.
         return Ok(SpanNode::term(field, value.text().as_bytes().to_vec()));
     }
@@ -81,6 +81,8 @@ fn node(cx: &QueryContext<'_>, s: &Span) -> Result<SpanNode, Failure> {
             SpanNode::within(node(cx, big)?, node(cx, little)?).map_err(engine)
         }
         Span::Masking(inner, field) => {
+            // `context.fieldMapper`, as `FieldMaskingSpanQueryBuilder` reads it.
+            cx.field(field)?;
             // ALLOC: the masked field's name, once a masking clause.
             Ok(SpanNode::field_masking(node(cx, inner)?, field.as_str()))
         }
@@ -111,6 +113,7 @@ fn near(
             Span::Gap(f, width) => {
                 // `queryFieldName`: a mapped field's name is the name as written.
                 let gap_field = f.as_str();
+                cx.field(gap_field)?;
                 if field.as_deref().is_some_and(|near| near != gap_field) {
                     return Err(illegal(
                         // ALLOC: error path; one message.

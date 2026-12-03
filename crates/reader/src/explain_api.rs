@@ -50,6 +50,7 @@ pub fn explain_id<S: BlobStore + 'static>(
         now_millis: source.now_millis,
         shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let refused = |what: &str| {
         ShardError::bad_request(Failure::plain(
