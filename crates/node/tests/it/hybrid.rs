@@ -24,7 +24,10 @@ fn node() -> Node {
         ("filtered", WITH_FILTER),
         ("plain", crate::search_pipeline::CUT),
     ]));
-    assert!(node.service.set_search_pipelines(Arc::new(held)));
+    assert!(node.service.set_search_pipelines(
+        Arc::new(held),
+        Arc::new(std::sync::atomic::AtomicBool::new(true))
+    ));
     node
 }
 

@@ -42,7 +42,7 @@ Each AC has a test written first and seen red: AC-1 to AC-3 in `crates/reader/te
 
 ## Switch
 
-`Config::search_pipelines` (`OSS_SEARCH_PIPELINES`), default off, as ingest pipelines are: a stored pipeline is configuration this node runs only on request, so there is no cost when unused, but the allowlist is narrower than OpenSearch's, and turning it on is the owner's statement that a refusal by name is acceptable. Flip when the processors cover what the first tenants store.
+The cluster setting `serverless.search.pipelines.enabled` (a live switch on `PluginGates`; the old `OSS_SEARCH_PIPELINES` is ignored with a warning), default off: a stored pipeline is configuration this node runs only on request, so there is no cost when unused, but the allowlist is narrower than OpenSearch's, and turning it on is the owner's statement that a refusal by name is acceptable. Flip when the processors cover what the first tenants store.
 
 ## Risks
 

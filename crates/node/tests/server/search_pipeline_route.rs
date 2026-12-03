@@ -153,11 +153,8 @@ fn a_read_of_an_unchanged_set_is_one_get_and_nothing_is_listed() {
 #[test]
 fn a_search_resolves_its_pipeline_with_one_marker_get_and_no_list() {
     use crate::assemble::{call, config, start_with};
-    use oss_node::assemble::Config;
-    let on = Config {
-        search_pipelines: true,
-        ..config()
-    };
+    let on = config();
+    oss_node::plugin_gates::PluginGates::set(&on.live.search_pipelines, true);
     let (r, store) = start_with(on, 256 << 20);
     let total = || -> u64 { S3Op::ALL.iter().map(|op| store.meter().count(*op)).sum() };
     let spent = |target: &str| {
@@ -200,11 +197,8 @@ fn resolving_reads_the_marker_and_reports_a_missing_pipeline() {
 #[test]
 fn a_search_naming_no_pipeline_makes_no_request_for_the_set() {
     use crate::assemble::{call, config, start_with};
-    use oss_node::assemble::Config;
-    let on = Config {
-        search_pipelines: true,
-        ..config()
-    };
+    let on = config();
+    oss_node::plugin_gates::PluginGates::set(&on.live.search_pipelines, true);
     let (r, store) = start_with(on, 256 << 20);
     let total = || -> u64 { S3Op::ALL.iter().map(|op| store.meter().count(*op)).sum() };
     let spent = |target: &str| {
@@ -227,7 +221,6 @@ fn a_search_naming_no_pipeline_makes_no_request_for_the_set() {
 #[test]
 fn the_routes_and_the_parameter_exist_only_when_search_pipelines_are_on() {
     use crate::assemble::{call, config, start, start_with};
-    use oss_node::assemble::Config;
     let (off, _) = start(256 << 20);
     assert_ne!(call(&off, "GET", "/_search/pipeline", None).status, 200);
     let refused = call(&off, "POST", "/docs/_search?search_pipeline=p", Some("{}"));
@@ -242,10 +235,8 @@ fn the_routes_and_the_parameter_exist_only_when_search_pipelines_are_on() {
         .status,
         404
     );
-    let on = Config {
-        search_pipelines: true,
-        ..config()
-    };
+    let on = config();
+    oss_node::plugin_gates::PluginGates::set(&on.live.search_pipelines, true);
     let (r, _) = start_with(on, 256 << 20);
     let missing = call(&r, "POST", "/docs/_search?search_pipeline=p", Some("{}"));
     assert_eq!(missing.status, 400, "{}", missing.text());
@@ -262,6 +253,29 @@ fn the_routes_and_the_parameter_exist_only_when_search_pipelines_are_on() {
     let found = call(&r, "POST", "/docs/_search?search_pipeline=p", Some("{}"));
     assert_eq!(found.status, 404, "{}", found.text());
     assert!(found.text().contains("index_not_found"), "{}", found.text());
+}
+
+// docs/specs/search-pipelines AC-5: the switch is live
+#[test]
+fn the_cluster_setting_turns_search_pipelines_off_and_on_while_the_node_runs() {
+    use crate::assemble::{call, config, start_with};
+    use oss_node::plugin_gates::PluginGates;
+    let on = config();
+    let live = on.live.clone();
+    PluginGates::set(&live.search_pipelines, true);
+    let (r, _) = start_with(on, 256 << 20);
+    assert_eq!(
+        call(&r, "PUT", "/_search/pipeline/p", Some(PAIR)).status,
+        200
+    );
+    let named = || call(&r, "POST", "/docs/_search?search_pipeline=p", Some("{}"));
+    assert_eq!(named().status, 404, "on: the pipeline resolves");
+    PluginGates::set(&live.search_pipelines, false);
+    assert_ne!(call(&r, "GET", "/_search/pipeline/p", None).status, 200);
+    assert_eq!(named().status, 501, "{}", named().text());
+    PluginGates::set(&live.search_pipelines, true);
+    assert_eq!(call(&r, "GET", "/_search/pipeline/p", None).status, 200);
+    assert_eq!(named().status, 404);
 }
 
 // docs/specs/search-pipeline-cache AC-1, AC-2
@@ -326,11 +340,8 @@ fn a_large_pipeline_is_not_kept_and_the_cache_is_bounded() {
 #[test]
 fn an_msearch_pays_one_marker_get_for_each_item_that_names_a_pipeline() {
     use crate::assemble::{call, config, start_with};
-    use oss_node::assemble::Config;
-    let on = Config {
-        search_pipelines: true,
-        ..config()
-    };
+    let on = config();
+    oss_node::plugin_gates::PluginGates::set(&on.live.search_pipelines, true);
     let (r, store) = start_with(on, 256 << 20);
     let total = || -> u64 { S3Op::ALL.iter().map(|op| store.meter().count(*op)).sum() };
     let spent = |body: &str| {

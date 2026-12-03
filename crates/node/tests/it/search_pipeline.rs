@@ -30,6 +30,11 @@ const FILTER: &str =
     r#"{"request_processors":[{"filter_query":{"query":{"term":{"title":"sugar"}}}}]}"#;
 
 fn node() -> Node {
+    node_gated(true)
+}
+
+/// A node with the pipelines installed and its switch at `on`.
+fn node_gated(on: bool) -> Node {
     let node = start();
     let held = Held(HashMap::from([
         ("pair", PAIR),
@@ -38,7 +43,8 @@ fn node() -> Node {
         ("bare", BARE),
         ("filter", FILTER),
     ]));
-    assert!(node.service.set_search_pipelines(Arc::new(held)));
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(on));
+    assert!(node.service.set_search_pipelines(Arc::new(held), gate));
     node
 }
 
@@ -257,7 +263,7 @@ fn an_index_with_no_default_makes_no_request_with_the_source_installed() {
 #[test]
 fn a_default_is_ignored_when_search_pipelines_are_off() {
     use crate::support::counts;
-    let node = start();
+    let node = node_gated(false);
     with_default(&node, "cutting", "cut");
     let all = r#"{"size":10,"query":{"match_all":{}}}"#;
     let (s, plain) = search(&node, "cutting", "", all);
@@ -396,7 +402,7 @@ fn a_count_runs_the_index_default() {
 #[test]
 fn a_count_ignores_a_default_when_search_pipelines_are_off() {
     use crate::support::counts;
-    let node = start();
+    let node = node_gated(false);
     with_default(&node, "filtering", "filter");
     let (s, all) = count(&node, "filtering");
     assert_eq!(s, 200, "{all}");

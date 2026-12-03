@@ -36,10 +36,10 @@ fn start(store: &Store) -> (oss_rest::Server, Box<dyn std::any::Any>) {
         &memory,
     )
     .expect("starts");
-    assert!(service.set_search_pipelines(Arc::new(Held(HashMap::from([(
-        "cut",
-        crate::search_pipeline::CUT
-    )])))));
+    assert!(service.set_search_pipelines(
+        Arc::new(Held(HashMap::from([("cut", crate::search_pipeline::CUT)]))),
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    ));
     (server, Box::new(service))
 }
 

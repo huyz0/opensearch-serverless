@@ -413,9 +413,10 @@ fn a_view_of_two_shards_does_not_read_the_live_commits() {
 fn a_search_of_a_view_takes_a_search_pipeline() {
     use crate::search_pipeline::{CUT, Held};
     let rig = rig(1, u64::MAX / 2);
-    assert!(rig.node.service.set_search_pipelines(Arc::new(Held(
-        std::collections::HashMap::from([("cut", CUT)])
-    ))));
+    assert!(rig.node.service.set_search_pipelines(
+        Arc::new(Held(std::collections::HashMap::from([("cut", CUT)]))),
+        Arc::new(std::sync::atomic::AtomicBool::new(true))
+    ));
     let body = format!(r#"{{"pit":{{"id":"{ID}"}},"query":{{"match_all":{{}}}},"size":10}}"#);
     let all = request(rig.node.addr(), "POST", "/_search", Some(body.as_bytes()));
     let cut = request(
