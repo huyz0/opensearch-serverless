@@ -29,6 +29,7 @@ mod ltr_rescore;
 mod msearch;
 mod msearch_template;
 mod msearch_url_params;
+mod multi_match_prefix;
 mod never_written;
 mod open_prefetch;
 mod open_prefetch_layout;

@@ -25,14 +25,22 @@ pub enum MultiType {
     Phrase,
     /// `cross_fields`: the fields that share an analyser, blended as one.
     CrossFields,
+    /// `phrase_prefix`: each field's `match_phrase_prefix`, as `best_fields`
+    /// combines them.
+    PhrasePrefix,
+    /// `bool_prefix`: each field's `match_bool_prefix`, summed (a tie breaker of 1).
+    BoolPrefix,
 }
 
 impl MultiType {
     /// `Type.tieBreaker()`.
     pub fn tie_breaker(self) -> f32 {
         match self {
-            MultiType::MostFields => 1.0,
-            MultiType::BestFields | MultiType::Phrase | MultiType::CrossFields => 0.0,
+            MultiType::MostFields | MultiType::BoolPrefix => 1.0,
+            MultiType::BestFields
+            | MultiType::Phrase
+            | MultiType::CrossFields
+            | MultiType::PhrasePrefix => 0.0,
         }
     }
 }
@@ -137,12 +145,8 @@ pub(crate) fn multi_type(text: &str) -> Result<MultiType, DslError> {
         "most_fields" => Ok(MultiType::MostFields),
         "phrase" => Ok(MultiType::Phrase),
         "cross_fields" => Ok(MultiType::CrossFields),
-        "phrase_prefix" | "bool_prefix" => {
-            // ALLOC: error path; one message.
-            Err(DslError::unsupported(&format!(
-                "[multi_match] type [{text}]"
-            )))
-        }
+        "phrase_prefix" => Ok(MultiType::PhrasePrefix),
+        "bool_prefix" => Ok(MultiType::BoolPrefix),
         other => Err(DslError::Failure(crate::failure::Failure::opensearch(
             "parse_exception",
             // ALLOC: error path; one message.
@@ -195,6 +199,8 @@ pub struct MultiMatch {
     pub zero_terms_all: bool,
     /// `lenient`: a field whose type cannot take the text matches nothing.
     pub lenient: Option<bool>,
+    /// `max_expansions` of a `phrase_prefix`: the terms its last prefix expands to.
+    pub max_expansions: i32,
 }
 
 /// `MultiMatchQueryBuilder.fromXContent`.
@@ -210,9 +216,11 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
         slop: 0,
         zero_terms_all: false,
         lenient: None,
+        max_expansions: super::phrase_prefix::DEFAULT_MAX_EXPANSIONS,
     };
     let mut value = None;
     let mut slop = 0;
+    let mut fuzziness = false;
     let mut boost = 1.0;
     let mut current = "";
     loop {
@@ -235,6 +243,17 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
                 "type" => m.kind = multi_type(p.text())?,
                 "boost" => boost = float_value(p)?,
                 "slop" => slop = int_value(p)?,
+                // Read by `phrase_prefix`; the other types read it only with
+                // a `fuzziness`, which is refused.
+                "max_expansions" => {
+                    m.max_expansions = int_value(p)?;
+                    if m.max_expansions <= 0 {
+                        return Err(DslError::illegal(
+                            "Max expansions must be strictly great than zero.",
+                        ));
+                    }
+                }
+                "fuzziness" => fuzziness = true,
                 "operator" => m.operator = crate::dsl::query::parse_operator(p.text())?,
                 // ALLOC: one string a clause, bounded by the body's recording.
                 "minimum_should_match" => {
@@ -247,8 +266,9 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
                 "auto_generate_synonyms_phrase_query" | "fuzzy_transpositions" => {
                     bool_value(p)?;
                 }
-                "analyzer" | "fuzziness" | "prefix_length" | "max_expansions" | "fuzzy_rewrite"
-                | "cutoff_frequency" => return Err(unsupported("multi_match", current)),
+                "analyzer" | "prefix_length" | "fuzzy_rewrite" | "cutoff_frequency" => {
+                    return Err(unsupported("multi_match", current));
+                }
                 "_name" => crate::dsl::values::name_value(p)?,
                 _ => return Err(does_not_support(p, "multi_match", current)),
             },
@@ -270,6 +290,35 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
             "No text specified for multi_match query",
         ));
     };
+    let type_name = match m.kind {
+        MultiType::Phrase => "phrase",
+        MultiType::PhrasePrefix => "phrase_prefix",
+        MultiType::CrossFields => "cross_fields",
+        MultiType::BoolPrefix => "bool_prefix",
+        // Not named: fuzziness is not refused for these types by stock.
+        MultiType::BestFields | MultiType::MostFields => "",
+    };
+    if fuzziness
+        && !matches!(
+            m.kind,
+            MultiType::BestFields | MultiType::MostFields | MultiType::BoolPrefix
+        )
+    {
+        return Err(DslError::parsing(
+            p.location(),
+            // ALLOC: error path; one message.
+            format!("Fuzziness not allowed for type [{type_name}]"),
+        ));
+    }
+    if slop != 0 && m.kind == MultiType::BoolPrefix {
+        return Err(DslError::parsing(
+            p.location(),
+            "[slop] not allowed for type [bool_prefix]",
+        ));
+    }
+    if fuzziness {
+        return Err(unsupported("multi_match", "fuzziness"));
+    }
     if m.fields.is_empty() {
         // `context.defaultFields()`: this node does not read the
         // `index.query.default_field` setting, so it is always its default,

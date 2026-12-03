@@ -12,7 +12,7 @@ use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, to_lucene};
 use crate::mapping::Mapping;
 
-const MAPPING: &str = r#"{"properties":{"title":{"type":"text"},"tag":{"type":"keyword"},
+const MAPPING: &str = r#"{"properties":{"title":{"type":"text"},"body":{"type":"text"},"tag":{"type":"keyword"},
     "year":{"type":"integer"},"geo":{"type":"geo_point"}}}"#;
 
 fn more(body: &str) -> More {
@@ -177,6 +177,7 @@ fn multi_match_reads_its_parameters() {
             slop: 1,
             zero_terms_all: true,
             lenient: Some(true),
+            max_expansions: 50,
         }
     );
     let More::MultiMatch(m, _) =
@@ -250,7 +251,6 @@ fn multi_match_refuses_what_opensearch_refuses() {
             .ends_with("is not supported by this node yet")
     );
     for unsupported in [
-        r#"{"multi_match":{"query":"a","fields":["title"],"type":"phrase_prefix"}}"#,
         r#"{"multi_match":{"query":"a","fields":["title"],"fuzziness":"AUTO"}}"#,
         r#"{"multi_match":{"query":"a","fields":["title"],"analyzer":"simple"}}"#,
     ] {
@@ -351,4 +351,133 @@ fn multi_match_is_lenient_when_asked_or_over_every_field() {
         one(r#"{"multi_match":{"query":"  ","fields":["title"]}}"#),
         none()
     );
+}
+
+// docs/specs/query-multi-match-prefix AC-1
+#[test]
+fn multi_match_prefix_types_combine_each_field_s_single_field_query() {
+    let Clause::DisjunctionMax(d) = one(
+        r#"{"multi_match":{"query":"quick bro","fields":["title^2","body"],"type":"phrase_prefix","slop":1,"max_expansions":7}}"#,
+    ) else {
+        panic!("not dis_max");
+    };
+    assert_eq!(d.tie_breaker, 0.0);
+    let title = one(
+        r#"{"match_phrase_prefix":{"title":{"query":"quick bro","slop":1,"max_expansions":7}}}"#,
+    );
+    let body = one(
+        r#"{"match_phrase_prefix":{"body":{"query":"quick bro","slop":1,"max_expansions":7}}}"#,
+    );
+    assert_eq!(
+        d.disjuncts,
+        vec![Clause::Boost(Box::new(BoostQuery::new(title, 2.0))), body]
+    );
+    assert_eq!(
+        one(
+            r#"{"multi_match":{"query":"quick bro","fields":["title","tag"],"type":"bool_prefix","operator":"and"}}"#
+        ),
+        one(
+            r#"{"dis_max":{"tie_breaker":1.0,"queries":[{"match_bool_prefix":{"title":{"query":"quick bro","operator":"and"}}},{"match_bool_prefix":{"tag":{"query":"quick bro","operator":"and"}}}]}}"#
+        )
+    );
+    // A text that analyses to nothing is every document with `zero_terms_query: all`.
+    assert_eq!(
+        one(
+            r#"{"multi_match":{"query":"!!","fields":["title"],"type":"bool_prefix","zero_terms_query":"all"}}"#
+        ),
+        one(r#"{"match_all":{}}"#)
+    );
+    // A text ending in whitespace has no prefix: its terms, as `match` makes them.
+    assert_eq!(
+        one(r#"{"multi_match":{"query":"bro ","fields":["title"],"type":"bool_prefix"}}"#),
+        Clause::Term(TermQuery::new("title", b"bro".to_vec()))
+    );
+    // A tie breaker given wins over the type's.
+    let Clause::DisjunctionMax(d) = one(
+        r#"{"multi_match":{"query":"bro","fields":["title","tag"],"type":"bool_prefix","tie_breaker":0.3}}"#,
+    ) else {
+        panic!("not dis_max");
+    };
+    assert_eq!(d.tie_breaker, 0.3);
+    // Over every field, a field that cannot take a phrase prefix matches nothing.
+    let Clause::DisjunctionMax(d) =
+        one(r#"{"multi_match":{"query":"quick bro","type":"phrase_prefix"}}"#)
+    else {
+        panic!("not dis_max");
+    };
+    assert_eq!(
+        d.disjuncts
+            .iter()
+            .filter(|c| matches!(c, Clause::MatchNoDocs(_)))
+            .count(),
+        2
+    );
+    assert!(
+        built(r#"{"multi_match":{"query":"quick bro","fields":["tag"],"type":"phrase_prefix"}}"#)
+            .expect_err("refused")
+            .reason
+            .starts_with("Can only use phrase prefix queries on text fields")
+    );
+    // One field is its own query.
+    assert_eq!(
+        one(r#"{"multi_match":{"query":"bro","fields":["title"],"type":"bool_prefix"}}"#),
+        one(r#"{"match_bool_prefix":{"title":"bro"}}"#)
+    );
+}
+
+// docs/specs/query-multi-match-prefix AC-2
+#[test]
+fn multi_match_prefix_types_refuse_what_opensearch_refuses() {
+    assert_eq!(
+        reason(r#"{"multi_match":{"query":"a","fields":["title"],"type":"bool_prefix","slop":1}}"#),
+        "[slop] not allowed for type [bool_prefix]"
+    );
+    for ty in ["phrase_prefix", "best_fields"] {
+        assert_eq!(
+            reason(&format!(
+                r#"{{"multi_match":{{"query":"a","fields":["title"],"type":"{ty}","max_expansions":0}}}}"#
+            )),
+            "Max expansions must be strictly great than zero."
+        );
+    }
+    // A slop of 0 is no slop.
+    assert!(matches!(
+        more(r#"{"multi_match":{"query":"a","fields":["title"],"type":"bool_prefix","slop":0}}"#),
+        More::MultiMatch(..)
+    ));
+    // `max_expansions` without `fuzziness` reads and changes nothing.
+    assert!(matches!(
+        more(
+            r#"{"multi_match":{"query":"a","fields":["title"],"type":"bool_prefix","max_expansions":9}}"#
+        ),
+        More::MultiMatch(..)
+    ));
+    let refused =
+        r#"{"multi_match":{"query":"a","fields":["title"],"type":"bool_prefix","fuzziness":1}}"#;
+    assert!(
+        reason(refused).ends_with("is not supported by this node yet"),
+        "{refused}"
+    );
+    // A text the prefix query is not served for is refused over every field,
+    // lenient or not, rather than matching nothing.
+    for body in [
+        r#"{"multi_match":{"query":"quick bro.","type":"bool_prefix"}}"#,
+        r#"{"multi_match":{"query":"quick bro.","fields":["title"],"type":"bool_prefix","lenient":true}}"#,
+    ] {
+        let failure = built(body).expect_err("refused");
+        assert!(
+            failure
+                .reason
+                .ends_with("is not supported by this node yet"),
+            "{body}: {failure:?}"
+        );
+    }
+    for ty in ["phrase", "phrase_prefix", "cross_fields"] {
+        assert_eq!(
+            reason(&format!(
+                r#"{{"multi_match":{{"query":"a","fields":["title"],"type":"{ty}","fuzziness":1}}}}"#
+            )),
+            format!("Fuzziness not allowed for type [{ty}]")
+        );
+    }
 }
