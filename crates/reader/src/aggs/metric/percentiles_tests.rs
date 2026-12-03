@@ -292,10 +292,6 @@ fn options_the_node_does_not_serve_are_refused() {
             "the [percentiles] aggregation's [format]",
         ),
         (
-            r#""field":"n","missing":1"#,
-            "the [percentiles] aggregation's [missing]",
-        ),
-        (
             r#""field":"n","script":"x""#,
             "the [percentiles] aggregation's [script]",
         ),
@@ -322,6 +318,11 @@ fn options_the_node_does_not_serve_are_refused() {
             "{inner}"
         );
     }
+    // `missing` is read as a value, so an object is refused as one.
+    assert_eq!(
+        refused("percentiles", r#""field":"n","missing":{}"#),
+        ["[1:52] [percentiles] missing doesn't support values of type: START_OBJECT"]
+    );
     // The largest compression served.
     assert_eq!(
         options("percentiles", r#","tdigest":{"compression":1e4}"#).compression,

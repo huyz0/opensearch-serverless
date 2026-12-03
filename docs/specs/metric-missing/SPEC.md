@@ -2,7 +2,7 @@
 
 ## Serves
 
-`missing` on `min`, `max`, `sum`, `avg`, `stats`, `extended_stats`, `value_count` and `median_absolute_deviation`, which this node refused by name. Stock reads it as the value a document without one has (`ValuesSourceConfig.resolve`, `CoreValuesSourceType.NUMERIC.replaceMissing`, `MissingValues.replaceMissing`). Dashboards visualisations send it, so a refusal breaks a chart that stock draws.
+`missing` on `min`, `max`, `sum`, `avg`, `stats`, `extended_stats`, `value_count`, `median_absolute_deviation`, `percentiles` and `percentile_ranks`, which this node refused by name. Stock reads it as the value a document without one has (`ValuesSourceConfig.resolve`, `CoreValuesSourceType.NUMERIC.replaceMissing`, `MissingValues.replaceMissing`). Dashboards visualisations send it, so a refusal breaks a chart that stock draws.
 
 ## Change
 
@@ -23,17 +23,20 @@ The engine takes the value in the column's encoding (the sortable long or int), 
 - a `date` field, whose `missing` is a date in the field's format: ` over the date field [f]`;
 - an unmapped field or a script, where stock gives every document the value: ` without a mapped field`, or ` over a script`. Text that does not parse fails with `number_format_exception` first, as stock parses it on those values sources too.
 
-**Not changed:** `percentiles`, `percentile_ranks` and `cardinality` still refuse `missing`; the bucket aggregations keep their own rules.
+`percentiles` and `percentile_ranks` take it as the others do (their own parser, the same check and encoding), added after the first eight.
+
+**Not changed:** `cardinality` still refuses `missing`; the bucket aggregations keep their own rules.
 
 ## Acceptance criteria
 
 - AC-1: over a mapped field no document holds, `avg`, `sum`, `min`, `max`, `value_count`, `stats`, `extended_stats` and `median_absolute_deviation` answer as if every document held the `missing` value: an integral value on a `long` field, negative and positive values on `double` and `float` fields, numeric text, and a fraction under `value_count` of a `long` field. Over a field every document holds, the answer is unchanged.
 - AC-2: unparseable text and a boolean fail with `number_format_exception`, over an unmapped field too. A fraction, NaN or 1e19 over a `long` field, a float field with a value that is not a float, a `half_float`, `scaled_float` or `date` field, an unmapped field and a script are refused with the messages above. A field the aggregation does not read still fails with its own message.
 - AC-3: an object `missing` fails at parse with the "doesn't support values of type" message; `format` and `value_type` are still refused by name.
+- AC-4: `percentiles` and `percentile_ranks` over a field no document holds collect the `missing` value for every document; a fraction over a `long` field is refused as for the others; an object `missing` fails at parse.
 
 ## Test plan
 
-`oss-reader` unit tests in `metric/missing_tests.rs` (AC-1, AC-2) and `metric/tests.rs`, `extended_stats_tests.rs` and `mad_tests.rs` (AC-3).
+`oss-reader` unit tests in `metric/missing_tests.rs` (AC-1, AC-2, AC-4), `metric/percentiles_tests.rs` (AC-4) and `metric/tests.rs`, `extended_stats_tests.rs` and `mad_tests.rs` (AC-3).
 
 ## S3 request budget
 

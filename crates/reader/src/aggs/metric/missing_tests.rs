@@ -195,3 +195,28 @@ fn what_this_node_cannot_encode_or_parse_is_refused() {
             .contains("Field [tag] of type [keyword] is not supported for aggregation [avg]")
     );
 }
+
+// AC-4
+#[test]
+fn percentiles_and_percentile_ranks_read_the_missing_value() {
+    let shard = shard();
+    for agg in [
+        r#"{"percentiles":{"field":"gd","missing":-3,"percents":[50]}}"#,
+        r#"{"percentile_ranks":{"field":"gd","missing":-3,"values":[-3]}}"#,
+    ] {
+        match one(&shard, agg) {
+            Value::Percentiles {
+                digest: Some(digest),
+                ..
+            } => {
+                assert_eq!(digest.size(), 200, "{agg}");
+                assert_eq!(digest.quantile(0.5), -3.0, "{agg}");
+            }
+            other => panic!("{agg}: {other:?}"),
+        }
+    }
+    assert!(
+        refused(&shard, r#"{"percentiles":{"field":"gone","missing":0.5}}"#)
+            .contains("the [missing] of a [percentiles] aggregation over the long field [gone]")
+    );
+}

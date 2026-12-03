@@ -4,7 +4,8 @@
 //! that double (a `value_count` only counts it).
 //!
 //! Served on `min`, `max`, `sum`, `avg`, `stats`, `extended_stats`,
-//! `value_count` and `median_absolute_deviation` of an integer, `long`,
+//! `value_count`, `median_absolute_deviation`, `percentiles` and
+//! `percentile_ranks` of an integer, `long`,
 //! `double` or `float` field. The engine takes the value in the column's
 //! encoding, so an integer or `long` field takes one only when the double is
 //! a long, and a `float` field only when it is a float.
@@ -58,6 +59,8 @@ pub(crate) fn check(agg: &MetricAgg, over: Over<'_>) -> Result<(), ShardError> {
             | Metric::ExtendedStats
             | Metric::ValueCount
             | Metric::MedianAbsoluteDeviation
+            | Metric::Percentiles
+            | Metric::PercentileRanks
     ) {
         return refuse("");
     }
