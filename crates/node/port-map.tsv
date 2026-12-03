@@ -692,3 +692,5 @@ src/search_route.rs	port	server/src/main/java/org/opensearch/cluster/routing/Ope
 src/by_query/tasks/progress.rs	new		a running by-query task's counts for core's task status
 src/by_query/tasks/text.rs	new		task registry helpers: action filter, 404, kept-answer bound, node description
 src/search_shards_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterSearchShardsAction.java@3.10.0	_search_shards: each shard a search of the indices visits, a started primary on no node, as ClusterSearchShardsResponse#toXContent writes it
+src/nodes_stats.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesStatsAction.java@3.10.0	_nodes/stats for the asking node alone and _cluster/stats from the leases, in the shape of NodesStatsResponse and ClusterStatsResponse, with what is not measured as zeros of stock's types
+src/proc_stats.rs	new		the process's and host's figures read from /proc for the stats routes, where stock reads them from the JVM

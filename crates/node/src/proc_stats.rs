@@ -112,27 +112,22 @@ fn read_small(path: &str) -> String {
     String::from_utf8_lossy(buf.get(..filled).unwrap_or_default()).into_owned()
 }
 
-/// The process's and the host's CPU percent between two readings. The
-/// process's is against wall time, as stock's process percent is: the host's
-/// ticks over its CPUs give the elapsed ticks of one.
+/// The process's and the host's CPU percent between two readings, each
+/// against every CPU of the host, as the JVM's process and system loads
+/// that stock reports are.
 fn percents(before: Ticks, now: Ticks) -> (u64, u64) {
     let total = now.total.saturating_sub(before.total);
-    let busy = now.busy.saturating_sub(before.busy);
-    let os = busy
-        .saturating_mul(100)
-        .checked_div(total)
-        .unwrap_or(0)
-        .min(100);
-    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
-    let elapsed = total.checked_div(cpus).unwrap_or(0);
-    let process = now
-        .process
-        .saturating_sub(before.process)
-        .saturating_mul(100)
-        .checked_div(elapsed)
-        .unwrap_or(0)
-        .min(100);
-    (process, os)
+    let share = |ticks: u64| {
+        ticks
+            .saturating_mul(100)
+            .checked_div(total)
+            .unwrap_or(0)
+            .min(100)
+    };
+    (
+        share(now.process.saturating_sub(before.process)),
+        share(now.busy.saturating_sub(before.busy)),
+    )
 }
 
 /// A `Name:   1234 kB` line of a `/proc` status file, in bytes.
@@ -150,11 +145,14 @@ fn host_ticks(text: &str) -> (u64, u64) {
     let Some(line) = text.lines().find(|l| l.starts_with("cpu ")) else {
         return (0, 0);
     };
+    // Guest time is counted in user and nice already, so the last two of
+    // the ten counters are left out.
     let fields: Vec<u64> = line
         .split_whitespace()
         .skip(1)
+        .take(8)
         .map(|f| f.parse().unwrap_or(0))
-        // ALLOC: the ten counters of one line.
+        // ALLOC: the eight counters of one line.
         .collect();
     let total = fields.iter().fold(0u64, |sum, n| sum.saturating_add(*n));
     let idle = fields
@@ -208,8 +206,8 @@ mod tests {
         assert_eq!(kib_field(status, "VmRSS:"), 512 * 1024);
         assert_eq!(kib_field(status, "VmSize:"), 2048 * 1024);
         assert_eq!(kib_field(status, "VmSwap:"), 0);
-        let stat = "cpu  10 0 10 70 10 0 0 0 0 0\ncpu0 1 2 3 4 5\n";
-        assert_eq!(host_ticks(stat), (20, 100));
+        let stat = "cpu  10 0 10 70 10 0 0 0 5 5\ncpu0 1 2 3 4 5\n";
+        assert_eq!(host_ticks(stat), (20, 100), "guest time counted once");
         assert_eq!(host_ticks("intr 1"), (0, 0));
         let mine = "42 (a b) S 1 1 1 0 -1 0 0 0 0 0 300 200 0 0 20 0";
         assert_eq!(process_ticks(mine), 500);
@@ -230,9 +228,9 @@ mod tests {
         let now = Ticks {
             busy: 600,
             total: 2_000,
-            process: 10,
+            process: 260,
         };
-        assert_eq!(percents(before, now).1, 50);
+        assert_eq!(percents(before, now), (25, 50), "both against every CPU");
         assert_eq!(percents(before, before), (0, 0));
         assert_eq!(percents(now, before), (0, 0), "a counter that went back");
     }

@@ -9,9 +9,11 @@
 use std::io::Write;
 
 use oss_format::NodeLease;
-use oss_rest::{JSON, Request, Response, RestError, write_json_str};
+use std::sync::Arc;
 
-use super::{NodesService, host_of};
+use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
+
+use super::{INFO_PARAMS, NodesService, host_of};
 use crate::info_route::STOCK_VERSION;
 use crate::proc_stats::Sample;
 use crate::route_util::refuse;
@@ -64,6 +66,7 @@ const INDICES: &str = "{\"docs\":{\"count\":0,\"deleted\":0},\"store\":{\"size_i
 \"flush\":{\"total\":0,\"periodic\":0,\"total_time_in_millis\":0},\
 \"query_cache\":{\"memory_size_in_bytes\":0,\"total_count\":0,\"hit_count\":0,\"miss_count\":0,\"cache_size\":0,\"cache_count\":0,\"evictions\":0},\
 \"fielddata\":{\"memory_size_in_bytes\":0,\"evictions\":0},\
+\"request_cache\":{\"memory_size_in_bytes\":0,\"evictions\":0,\"hit_count\":0,\"miss_count\":0},\
 \"segments\":{\"count\":0,\"memory_in_bytes\":0,\"terms_memory_in_bytes\":0,\"stored_fields_memory_in_bytes\":0,\"term_vectors_memory_in_bytes\":0,\"norms_memory_in_bytes\":0,\"points_memory_in_bytes\":0,\"doc_values_memory_in_bytes\":0,\"index_writer_memory_in_bytes\":0,\"version_map_memory_in_bytes\":0,\"fixed_bit_set_memory_in_bytes\":0},\
 \"translog\":{\"operations\":0,\"size_in_bytes\":0,\"uncommitted_operations\":0,\"uncommitted_size_in_bytes\":0}}";
 
@@ -74,8 +77,10 @@ const POOL: &str =
 /// A zero collector.
 const COLLECTOR: &str = "{\"collection_count\":0,\"collection_time_in_millis\":0}";
 
-/// The zeros of stock's search thread pool.
-const THREAD_POOL: &str = "{\"search\":{\"threads\":0,\"queue\":0,\"active\":0,\"rejected\":0,\"largest\":0,\"completed\":0}}";
+/// The zeros of stock's search, get and write thread pools.
+const THREAD_POOL: &str = "{\"search\":{\"threads\":0,\"queue\":0,\"active\":0,\"rejected\":0,\"largest\":0,\"completed\":0},\
+\"get\":{\"threads\":0,\"queue\":0,\"active\":0,\"rejected\":0,\"largest\":0,\"completed\":0},\
+\"write\":{\"threads\":0,\"queue\":0,\"active\":0,\"rejected\":0,\"largest\":0,\"completed\":0}}";
 
 /// The zeros of stock's `fs`, `transport` and `http` sections.
 const FS: &str = "{\"total\":{\"total_in_bytes\":0,\"free_in_bytes\":0,\"available_in_bytes\":0}}";
@@ -364,4 +369,38 @@ fn epoch_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Registers `GET /_nodes/{node_id}/stats/{metric}`, `GET /_cluster/stats`
+/// and `GET /_cluster/stats/nodes/{node_id}`; the shorter stats paths are the
+/// nodes info routes'.
+///
+/// # Errors
+///
+/// A route registered twice.
+pub(super) fn routes(router: Router, service: &Arc<NodesService>) -> Result<Router, RouteError> {
+    let mut router = router;
+    {
+        let service = Arc::clone(service);
+        router = router.route(
+            Method::Get,
+            "/_nodes/{node_id}/stats/{metric}",
+            INFO_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                let nodes = req.path_param("node_id").map(|n| n.into_owned());
+                let metrics = req.path_param("metric").map(|m| m.into_owned());
+                service.stats(resp, req.raw_path(), nodes.as_deref(), metrics.as_deref())
+            },
+        )?;
+    }
+    for path in ["/_cluster/stats", "/_cluster/stats/nodes/{node_id}"] {
+        let service = Arc::clone(service);
+        router = router.route(
+            Method::Get,
+            path,
+            INFO_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.cluster_stats(req, resp),
+        )?;
+    }
+    Ok(router)
 }
