@@ -53,6 +53,10 @@ name = "shared"
 required-features = ["emulator"]
 
 [[test]]
+name = "hedge_get_rustfs"
+required-features = ["emulator"]
+
+[[test]]
 name = "rounds"
 required-features = ["emulator"]
 
