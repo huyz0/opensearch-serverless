@@ -240,3 +240,32 @@ fn nodeattrs_and_pending_tasks_are_cluster_monitor_actions() {
         );
     }
 }
+
+// docs/specs/recovery-shard-stores AC-4: an index's recovery and shard stores
+// are its monitor actions, the index-less forms need all_access, and the field
+// data table is the nodes stats action.
+#[test]
+fn recovery_shard_stores_and_fielddata_rules() {
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/{index}/_recovery"),
+        Rule::Index("indices:monitor/recovery")
+    );
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/{index}/_shard_stores"),
+        Rule::Index("indices:monitor/shard_stores")
+    );
+    for path in ["/_recovery", "/_shard_stores"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), path),
+            Rule::AllAccess,
+            "{path}"
+        );
+    }
+    for path in ["/_cat/fielddata", "/_cat/fielddata/{fields}"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), path),
+            NODES_STATS,
+            "{path}"
+        );
+    }
+}
