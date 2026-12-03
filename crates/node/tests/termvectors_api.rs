@@ -214,3 +214,136 @@ fn a_call_on_an_open_shard_makes_no_store_request() {
         "{sent:?}"
     );
 }
+
+// docs/specs/mtermvectors AC-1 to AC-4
+#[test]
+fn a_multi_term_vectors_answers_each_item_as_term_vectors_answers_it() {
+    let cluster = cluster();
+    let call =
+        |method: &str, target: &str, body: Option<&str>| cluster.call(0, method, target, body);
+    let one =
+        |id: &str| json_of(&call("GET", &format!("/docs/_termvectors/{id}?fields=t"), None).text());
+    let got = call(
+        "POST",
+        "/docs/_mtermvectors",
+        Some(
+            r#"{"docs":[{"_id":"a","fields":["t"]},{"_index":"docs","_id":"b","fields":["t"]},{"doc":{"t":"Brown fox"},"fields":["t"]}]}"#,
+        ),
+    );
+    assert_eq!(got.status, 200, "{}", got.text());
+    let v = json_of(&got.text());
+    let docs = v["docs"].as_array().expect("docs");
+    assert_eq!(docs.len(), 3, "{v}");
+    for (item, id) in docs.iter().zip(["a", "b"]) {
+        let single = one(id);
+        assert_eq!(item["_id"], id, "{v}");
+        assert_eq!(item["_index"], "docs", "{v}");
+        assert_eq!(item["found"], true, "{v}");
+        assert_eq!(item["term_vectors"], single["term_vectors"], "{v}");
+    }
+    let terms: Vec<&String> = docs[2]["term_vectors"]["t"]["terms"]
+        .as_object()
+        .expect("terms")
+        .keys()
+        .collect();
+    assert_eq!(terms, ["brown", "fox"], "{v}");
+
+    // AC-2: ids, from the body or the URL, with shared options.
+    for (target, body) in [
+        (
+            "/docs/_mtermvectors",
+            Some(r#"{"ids":["a","c"],"parameters":{"fields":["t"],"positions":false}}"#),
+        ),
+        ("/docs/_mtermvectors?ids=a,c&fields=t&positions=false", None),
+    ] {
+        let got = call("POST", target, body);
+        assert_eq!(got.status, 200, "{target}: {}", got.text());
+        let v = json_of(&got.text());
+        let ids: Vec<&str> = v["docs"]
+            .as_array()
+            .expect("docs")
+            .iter()
+            .map(|d| d["_id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(ids, ["a", "c"], "{v}");
+        assert_eq!(
+            v["docs"][1]["term_vectors"]["t"]["terms"]["quick"]["tokens"],
+            json!([{"start_offset": 0, "end_offset": 5}]),
+            "{target}: {v}"
+        );
+        assert!(
+            v["docs"][0]["term_vectors"].get("k").is_none(),
+            "{target}: {v}"
+        );
+    }
+
+    // AC-3: one item's failure is its own.
+    let mixed = call(
+        "POST",
+        "/_mtermvectors",
+        Some(
+            r#"{"docs":[{"_index":"nosuch","_id":"a"},{"_index":"docs","_id":"zz"},{"_index":"docs","_id":"c"}]}"#,
+        ),
+    );
+    assert_eq!(mixed.status, 200, "{}", mixed.text());
+    let m = json_of(&mixed.text());
+    assert_eq!(
+        (
+            m["docs"][0]["_index"].as_str(),
+            m["docs"][0]["_id"].as_str()
+        ),
+        (Some("nosuch"), Some("a")),
+        "{m}"
+    );
+    assert_eq!(
+        m["docs"][0]["error"]["type"], "index_not_found_exception",
+        "{m}"
+    );
+    assert_eq!(m["docs"][1]["found"], false, "{m}");
+    assert_eq!(m["docs"][2]["found"], true, "{m}");
+
+    // AC-4: what stock's validation refuses, and the cap.
+    let many = format!(
+        r#"{{"ids":[{}]}}"#,
+        (0..101)
+            .map(|i| format!("\"{i}\""))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    for (target, body) in [
+        ("/docs/_mtermvectors", "{}"),
+        ("/_mtermvectors", r#"{"docs":[{"_id":"a"}]}"#),
+        ("/docs/_mtermvectors", r#"{"docs":[{"fields":["t"]}]}"#),
+        ("/docs/_mtermvectors", r#"{"docs":[{"_id":"a"}],"other":1}"#),
+        ("/docs/_mtermvectors", many.as_str()),
+    ] {
+        let refused = call("POST", target, Some(body));
+        assert_eq!(refused.status, 400, "{target} {body}: {}", refused.text());
+    }
+}
+
+// docs/specs/mtermvectors AC-5
+#[test]
+fn a_multi_term_vectors_on_open_shards_makes_no_store_request() {
+    let cluster = cluster();
+    let body = r#"{"ids":["a","b","c"]}"#;
+    let r = cluster.call(0, "POST", "/docs/_mtermvectors", Some(body));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let before = S3Op::ALL.map(|op| cluster.sent(op));
+    for _ in 0..20 {
+        let r = cluster.call(0, "POST", "/docs/_mtermvectors", Some(body));
+        assert_eq!(r.status, 200, "{}", r.text());
+        assert_eq!(json_of(&r.text())["docs"][2]["found"], true);
+    }
+    let sent: Vec<(S3Op, u64)> = S3Op::ALL
+        .iter()
+        .zip(before)
+        .map(|(op, b)| (*op, cluster.sent(*op).saturating_sub(b)))
+        .collect();
+    let total: u64 = sent.iter().map(|(_, n)| n).sum();
+    assert!(total < 20, "20 calls sent {sent:?}");
+    assert!(
+        sent.iter().all(|(op, n)| *op != S3Op::List || *n == 0),
+        "{sent:?}"
+    );
+}

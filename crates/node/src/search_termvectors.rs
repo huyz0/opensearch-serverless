@@ -22,8 +22,12 @@ use oss_rest::{
 };
 use serde_json::Value;
 
+use crate::search::scope::ReadView;
 use crate::search::scroll_request::read_body;
 use crate::search::{Answer, SearchService, send};
+
+#[path = "search_mtermvectors.rs"]
+mod multi;
 
 /// The URL parameters the routes take.
 const PARAMS: &[&str] = &[
@@ -42,6 +46,7 @@ const PARAMS: &[&str] = &[
 const MAX_BODY: usize = 1 << 20;
 
 /// What the request asks for.
+#[derive(Clone)]
 struct Ask {
     fields: Option<Vec<String>>,
     want: Want,
@@ -75,7 +80,7 @@ pub(in crate::search) fn routes<S: BlobStore + 'static>(
             )?;
         }
     }
-    Ok(router)
+    multi::routes(router, service)
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
@@ -87,7 +92,44 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .map(|i| i.into_owned())
             .unwrap_or_default();
         let id = req.path_param("id").map(|i| i.into_owned());
-        let doc = match (&id, &ask.doc) {
+        if id.is_none() && ask.doc.is_none() {
+            return Err(Answer::Rest(RestError::illegal_argument(
+                "a term vectors request names a document by id or gives one as [doc]",
+            )));
+        }
+        let targets = self.resolve_targets(req).map_err(Answer::Rest)?;
+        if !matches!(targets, crate::search::multi::Targets::One) {
+            return Err(Answer::Rest(RestError::illegal_argument(
+                "a term vectors request names one index, and this names several or none",
+            )));
+        }
+        let view = self.security_view(req)?;
+        let found = self.vectors_of(view.as_ref(), &index, id.as_deref(), &ask)?;
+        let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let mut out = resp
+            .start(200, Some(JSON), Length::Chunked, &[])
+            .map_err(Answer::Rest)?;
+        write_doc(
+            &mut out,
+            (&index, id.as_deref()),
+            found.as_ref(),
+            (&ask, took),
+        )
+        .map_err(|e| Answer::Rest(e.into()))?;
+        out.flush().map_err(|e| Answer::Rest(e.into()))?;
+        out.finish().map_err(Answer::Rest)
+    }
+
+    /// One document's vectors on its routed shard, under the caller's
+    /// `view`: none when the document is not found.
+    fn vectors_of(
+        &self,
+        view: Option<&ReadView>,
+        index: &str,
+        id: Option<&str>,
+        ask: &Ask,
+    ) -> Result<Option<Found>, Answer> {
+        let doc = match (id, &ask.doc) {
             (_, Some(doc)) => Doc::Given(doc),
             (Some(id), None) => Doc::Id(id),
             (None, None) => {
@@ -96,17 +138,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 )));
             }
         };
-        let targets = self.resolve_targets(req).map_err(Answer::Rest)?;
-        if !matches!(targets, crate::search::multi::Targets::One) {
-            return Err(Answer::Rest(RestError::illegal_argument(
-                "a term vectors request names one index, and this names several or none",
-            )));
-        }
-        let view = self.security_view(req)?;
-        if view
-            .as_ref()
-            .is_some_and(|v| !v.hidden.is_empty() || !v.masked.is_empty())
-        {
+        if view.is_some_and(|v| !v.hidden.is_empty() || !v.masked.is_empty()) {
             return Err(Answer::Rest(RestError::exception(
                 403,
                 oss_rest::Exception::new(
@@ -118,15 +150,15 @@ impl<S: BlobStore + 'static> SearchService<S> {
         // What document-level security lets the caller see: a document it
         // hides is not found.
         let mut visible = SearchSource::default();
-        crate::search::scope::narrow(&mut visible, view.as_ref())?;
-        let _admitted = self.slots.get().and_then(|slots| slots.admit(&index));
-        let routed_id = id.as_deref().unwrap_or("_artificial");
-        let (shard, held) = self.held_for(&index, routed_id, ask.routing.as_deref())?;
+        crate::search::scope::narrow(&mut visible, view)?;
+        let _admitted = self.slots.get().and_then(|slots| slots.admit(index));
+        let routed_id = id.unwrap_or("_artificial");
+        let (shard, held) = self.held_for(index, routed_id, ask.routing.as_deref())?;
         let (held, fresh) = self.fresh_held(held.0, held.1)?;
         let open = fresh.as_deref().unwrap_or(&held.shard);
-        let found = shard_term_vectors(
+        shard_term_vectors(
             open,
-            &index,
+            index,
             (doc, visible.query.as_ref()),
             ask.fields.as_deref(),
             ask.want,
@@ -138,16 +170,13 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 e.failure,
                 ShardFailure {
                     // ALLOC: error path; the index name.
-                    index: index.clone(),
+                    index: index.to_owned(),
                     shard,
                     // ALLOC: error path; the node id.
                     node: self.node_id.clone(),
                 },
             )))
-        })?;
-        let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        write_answer(resp, (&index, id.as_deref()), found.as_ref(), (&ask, took))
-            .map_err(Answer::Rest)
+        })
     }
 }
 
@@ -160,7 +189,23 @@ fn flag(req: &Request<'_>, name: &str, default: bool) -> bool {
 
 /// The request's parameters, then its body's keys over them.
 fn ask(req: &mut Request<'_>) -> Result<Ask, RestError> {
-    let mut ask = Ask {
+    let mut ask = ask_params(req);
+    let body = read_body(req, MAX_BODY, "a term vectors body is at most 1 MiB")?;
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(ask);
+    }
+    let Value::Object(keys) = serde_json::from_slice::<Value>(&body)
+        .map_err(|e| RestError::illegal_argument(format!("the body is not JSON: {e}")))?
+    else {
+        return Err(RestError::illegal_argument("the body is not a JSON object"));
+    };
+    apply_keys(&mut ask, keys)?;
+    Ok(ask)
+}
+
+/// What the request's URL parameters ask for.
+fn ask_params(req: &Request<'_>) -> Ask {
+    Ask {
         fields: req.param("fields").map(|f| {
             f.split(',')
                 .map(str::trim)
@@ -177,16 +222,11 @@ fn ask(req: &mut Request<'_>) -> Result<Ask, RestError> {
         offsets: flag(req, "offsets", true),
         doc: None,
         routing: req.param("routing").map(|r| r.into_owned()),
-    };
-    let body = read_body(req, MAX_BODY, "a term vectors body is at most 1 MiB")?;
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(ask);
     }
-    let Value::Object(keys) = serde_json::from_slice::<Value>(&body)
-        .map_err(|e| RestError::illegal_argument(format!("the body is not JSON: {e}")))?
-    else {
-        return Err(RestError::illegal_argument("the body is not a JSON object"));
-    };
+}
+
+/// A term vectors body's keys over what `ask` already holds.
+fn apply_keys(ask: &mut Ask, keys: serde_json::Map<String, Value>) -> Result<(), RestError> {
     let boolean = |key: &str, v: &Value| {
         v.as_bool()
             .ok_or_else(|| RestError::illegal_argument(format!("[{key}] takes true or false")))
@@ -241,22 +281,21 @@ fn ask(req: &mut Request<'_>) -> Result<Ask, RestError> {
             }
         }
     }
-    Ok(ask)
+    Ok(())
 }
 
-/// Writes the answer as `TermVectorsResponse#toXContent` does.
-fn write_answer(
-    resp: &mut Response<'_>,
+/// Writes one document's answer as `TermVectorsResponse#toXContent` does.
+fn write_doc(
+    out: &mut dyn Write,
     (index, id): (&str, Option<&str>),
     found: Option<&Found>,
     (ask, took): (&Ask, u64),
-) -> Result<(), RestError> {
-    let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
+) -> std::io::Result<()> {
     out.write_all(b"{\"_index\":")?;
-    write_json_str(&mut out, index)?;
+    write_json_str(&mut *out, index)?;
     if let Some(id) = id {
         out.write_all(b",\"_id\":")?;
-        write_json_str(&mut out, id)?;
+        write_json_str(&mut *out, id)?;
     }
     write!(
         out,
@@ -270,13 +309,11 @@ fn write_answer(
             if i > 0 {
                 out.write_all(b",")?;
             }
-            write_field(&mut out, field, ask)?;
+            write_field(&mut *out, field, ask)?;
         }
         out.write_all(b"}")?;
     }
-    out.write_all(b"}")?;
-    out.flush()?;
-    out.finish()
+    out.write_all(b"}")
 }
 
 fn write_field(out: &mut dyn Write, field: &FieldAnswer, ask: &Ask) -> std::io::Result<()> {
