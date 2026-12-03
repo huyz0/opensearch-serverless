@@ -11,7 +11,7 @@ impl Spec {
         self
     }
 
-    /// Adds the `geo_point` field `g` ([`doc_geo`]).
+    /// Adds the `geo_point` field `g` ([`doc_geo`](super::doc_geo)).
     pub fn with_geo(mut self) -> Self {
         self.geo = true;
         self
@@ -48,7 +48,7 @@ impl Spec {
     }
 
     /// Gives the vector field `dimension` components, drawn from a fixed
-    /// generator ([`spec_vector`]), for a test that needs a realistic size.
+    /// generator ([`spec_vector`](super::spec_vector)), for a test that needs a realistic size.
     pub fn with_vector_dimension(mut self, dimension: usize) -> Self {
         self.vector_dimension = dimension;
         self
