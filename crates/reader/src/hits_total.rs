@@ -41,9 +41,37 @@ pub fn write_exact(out: &mut dyn Write, total: u64) -> io::Result<()> {
     }
 }
 
+/// As [`write_exact`], for a `total` that is a lower bound (`gte`) unless `exact`.
+///
+/// # Errors
+///
+/// Any error of `out`.
+pub fn write_bounded(out: &mut dyn Write, total: u64, exact: bool) -> io::Result<()> {
+    if exact || ON.with(Cell::get) {
+        write_exact(out, total)
+    } else {
+        write!(out, "\"total\":{{\"value\":{total},\"relation\":\"gte\"}},")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bounded_total_is_gte_outside_a_scope_and_a_number_inside_one() {
+        let bounded = |exact| {
+            let mut out = Vec::new();
+            write_bounded(&mut out, 10_000, exact).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(
+            bounded(false),
+            r#""total":{"value":10000,"relation":"gte"},"#
+        );
+        assert_eq!(bounded(true), r#""total":{"value":10000,"relation":"eq"},"#);
+        assert_eq!(scoped(true, || bounded(false)), r#""total":10000,"#);
+    }
 
     fn written(total: u64) -> String {
         let mut out = Vec::new();
