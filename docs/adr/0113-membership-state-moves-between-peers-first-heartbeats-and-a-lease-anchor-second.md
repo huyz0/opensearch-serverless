@@ -4,7 +4,7 @@
 
 ## Context
 
-Node leases are the one large steady cost of the metadata tier. Measured on the emulator with a simulated clock, one idle hour at the shipped timing (lifetime 60 s, renewal and refresh every 20 s), by `crates/cluster/tests/leases/idle_measure.rs` (`cargo test -p oss-cluster --test leases measure_idle -- --ignored --nocapture`; provisional):
+Node leases are the one large steady cost of the metadata tier. Measured on the emulator with a simulated clock, one idle hour at the shipped timing (lifetime 60 s, renewal and refresh every 20 s), by a scratch test over `oss-cluster`'s lease test fleet (3, 100 and 400 `Membership`s on one emulator, 180 ticks of 20 s, the digest writer and the others counted apart; it lands as an ignored measurement with slice 1; provisional):
 
 | Fleet N | PUT / node / min | GET / node / min, non-writer | Digest writer GET / min | Fleet PUT / GET per s |
 |---|---|---|---|---|
