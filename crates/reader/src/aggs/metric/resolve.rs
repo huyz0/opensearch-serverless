@@ -156,7 +156,12 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
     }
     if agg.script.is_some() || agg.scripted.is_some() {
         super::missing::check(agg, super::missing::Over::Script)?;
-        return Ok(Resolved::Numeric(Format::Raw));
+        // A script's `terms` is `DoubleTerms`, its keys written as doubles.
+        return Ok(Resolved::Numeric(if agg.metric == Metric::Terms {
+            Format::Double
+        } else {
+            Format::Raw
+        }));
     }
     let Some(field) = shard.meta.mapping.get(&agg.field) else {
         super::missing::check(agg, super::missing::Over::Unmapped)?;

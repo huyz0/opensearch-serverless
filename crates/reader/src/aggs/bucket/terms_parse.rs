@@ -7,7 +7,9 @@ use crate::aggs::bucket::keyword_options::{KeywordOptions, parse_filter};
 use crate::aggs::bucket::sub_order::{EMPTY_PATH, SubOrder, parse_path};
 use crate::aggs::bucket::terms::{TermsOrder, TermsSpec, suggested_shard_size};
 use crate::aggs::metric::parse::long_value;
+use crate::aggs::metric::script_values;
 use crate::dsl::error::DslError;
+use crate::dsl::queries::function_score_script::ScriptScore;
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::{bool_value, int_value, suggest};
 use crate::failure::Failure;
@@ -31,9 +33,14 @@ const KEYS: &[&str] = &[
     "collect_mode",
 ];
 
-/// The field and options of a `terms` body, the parser on its start.
-pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<(String, TermsSpec), DslError> {
+/// A `terms` body's field (empty for a script), options and script.
+type Parsed = (String, TermsSpec, Option<Box<ScriptScore>>);
+
+/// The field, options and script of a `terms` body, the parser on its start.
+pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<Parsed, DslError> {
     let mut field: Option<String> = None;
+    let mut script: Option<Box<ScriptScore>> = None;
+    let mut value_type: Option<String> = None;
     let mut size = 10usize;
     let mut shard_size: Option<usize> = None;
     let mut min_doc_count = 1u64;
@@ -54,6 +61,16 @@ pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<(String, Terms
             }
             Some(kind) => kind,
         };
+        if key == "script" && crate::painless_switch::native_compile() {
+            // ALLOC: one box a script, bounded by the source's size.
+            script = Some(Box::new(script_values::parse(p, kind)?));
+            continue;
+        }
+        if key == "value_type" && kind == Kind::String {
+            // ALLOC: one name, bounded by the body's recording.
+            value_type = Some(p.text().to_owned());
+            continue;
+        }
         if !KEYS.contains(&key) {
             return Err(DslError::xcontent(
                 key_at,
@@ -193,9 +210,7 @@ pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<(String, Terms
             }
         }
     }
-    let field = field.ok_or_else(|| {
-        DslError::illegal("Required one of fields [field, script], but none were specified. ")
-    })?;
+    let field = script_or_field(field, script.is_some(), value_type.as_deref(), &keyword)?;
     let key_ordered =
         sub_order.is_none() && matches!(order, TermsOrder::KeyAsc | TermsOrder::KeyDesc);
     // `TermsAggregatorFactory`: no shard size asked for is suggested from
@@ -230,7 +245,47 @@ pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<(String, Terms
             sub_order,
             show_error,
         },
+        script,
     ))
+}
+
+/// The field a `terms` reads, or none (empty) for a script. A script is
+/// served as `DoubleTerms`, the answer of a `value_type` of `float` or
+/// `double`, which Dashboards sends for a number scripted field; any other
+/// script, and a `value_type` beside a field, are refused.
+fn script_or_field(
+    field: Option<String>,
+    script: bool,
+    value_type: Option<&str>,
+    keyword: &KeywordOptions,
+) -> Result<String, DslError> {
+    match (field, script) {
+        (Some(_), true) => Err(DslError::unsupported(
+            "the [terms] aggregation's [script] with a [field]",
+        )),
+        (Some(field), false) if value_type.is_none() => Ok(field),
+        (_, false) if value_type.is_some() => Err(DslError::unsupported(
+            "the [terms] aggregation's [value_type]",
+        )),
+        (None, true) if !matches!(value_type, Some("float" | "double")) => {
+            Err(DslError::unsupported(
+                "a [terms] aggregation's [script] without a [value_type] of [float] or [double]",
+            ))
+        }
+        (None, true) if keyword.include.is_some() || keyword.exclude.is_some() => {
+            Err(DslError::unsupported(
+                "the [terms] aggregation's [include] or [exclude] with a [script]",
+            ))
+        }
+        (None, true) if keyword.missing.is_some() => Err(DslError::unsupported(
+            "the [terms] aggregation's [missing] with a [script]",
+        )),
+        // ALLOC: empty; a script reads no field.
+        (None, true) => Ok(String::new()),
+        _ => Err(DslError::illegal(
+            "Required one of fields [field, script], but none were specified. ",
+        )),
+    }
 }
 
 /// `SubAggCollectionMode.parse`: `depth_first` or `breadth_first`. Either
