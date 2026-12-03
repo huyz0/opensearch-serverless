@@ -338,6 +338,9 @@ fn build<S: BlobStore + 'static>(
     if crate::aggs::metric::sketch_subs::is_sketch(agg.metric) {
         return crate::aggs::metric::sketch_subs::values(agg, result, owners);
     }
+    if agg.metric == Metric::SignificantTerms {
+        return super::significant_collect::owned(agg, shard, result, owners);
+    }
     if agg.metric == Metric::WeightedAvg {
         let sums = match result {
             Some(AggResult::Weighted(sums)) => sums,

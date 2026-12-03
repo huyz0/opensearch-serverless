@@ -8,7 +8,7 @@ Roadmap R10.2: OpenSearch's `significant_terms` bucket aggregation over a keywor
 
 `oss-reader` parses `significant_terms` (`SignificantTermsAggregationBuilder` at OpenSearch 3.10.0): `field`, `size` (10), `shard_size`, `min_doc_count` (3), `shard_min_doc_count` and the `jlh` (default) and `percentage` heuristics, each an empty object. It runs the engine's `SignificantTerms` node (`terms: true`, keys as terms) for each term's foreground count and the shard's matching documents (`subsetSize`), then reads each candidate's background count from the terms dictionaries (`LeafReader.docFreq` summed over the segments, `SignificanceLookup`) and the background size (`IndexReader.maxDoc()`), scores it with the heuristic, and keeps the best `size` with at least `min_doc_count` documents (the shard's `LocalBucketCountThresholds`). The reduce sums the shards' sizes and counts, rescores with the global sizes, keeps the buckets with `doc_count >= min_doc_count` and a score above 0, best score first, ties by term, and the answer is `{"doc_count", "bg_count", "buckets": [{"key", "doc_count", "score", "bg_count"}]}`.
 
-Not in this change, each refused as "not supported by this node yet": `background_filter`, `include`, `exclude`, `execution_hint`, `missing`, the `mutual_information`, `chi_square`, `gnd` and `script_heuristic` heuristics, a numeric field, sub-aggregations, and a `significant_terms` under another aggregation.
+Not in this change, each refused as "not supported by this node yet": `background_filter`, `include`, `exclude`, `execution_hint`, `missing`, the `mutual_information`, `chi_square`, `gnd` and `script_heuristic` heuristics, a numeric field, sub-aggregations, and a `significant_terms` under another aggregation other than a top-level `sampler`, `filter`, `global` or `missing` (AC-6).
 
 ## Acceptance criteria
 
@@ -17,6 +17,7 @@ Not in this change, each refused as "not supported by this node yet": `backgroun
 - AC-3: a shard's buckets are the best `size` by score among terms with `min_doc_count` documents; the reduce sums sizes and counts across shards, rescores and drops scores of 0 or less.
 - AC-4: over an index, the foreground is the query's matches, the background every document of the shard, and the answer carries both sizes and each bucket's counts.
 - AC-5: a keyword field the shard does not map answers no bucket; a numeric field, a sub-aggregation and a nested `significant_terms` are refused.
+- AC-6: under a top-level aggregation of one bucket (`sampler`, `filter`, `global`, `missing`), the foreground is that bucket's documents and the background the shard's, so `filter` of a query, or `sampler` over a query's matches with a large enough `shard_size`, gives the answer the top-level `significant_terms` gives under that query; its candidates are reserved as at the top level. Deeper, or under an aggregation of several buckets, it stays refused. Requests: none more, the background counts are read from the segment dictionaries the shard holds open. CPU: as the top-level one, over the bucket's documents.
 
 ## Test plan
 
