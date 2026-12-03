@@ -124,10 +124,15 @@ impl Leaf {
         // Which parameters the mapping set: at most 17, one bit each.
         let mut set: u32 = 0;
         let mut unknown: Vec<(String, Json)> = Vec::new();
-        for (key, value) in node {
+        // ALLOC: mapping parse path; one reference a parameter of the field.
+        let mut ordered: Vec<&(String, Json)> = node.iter().collect();
+        ordered.sort_by_key(|(key, _)| super::geo::pass(ty, key));
+        for (key, value) in ordered {
             if key == "type" {
                 continue;
             }
+            super::geo::legacy_shape(ty, name, key)?;
+            super::geo::check_null(ty, key, value)?;
             if key == "fields" {
                 leaf.parse_multi_fields(name, value, multi)?;
                 continue;
@@ -140,7 +145,7 @@ impl Leaf {
                 if DEPRECATED_PARAMS.contains(&key.as_str()) {
                     continue;
                 }
-                if ty == FieldType::GeoPoint {
+                if matches!(ty, FieldType::GeoPoint | FieldType::GeoShape) {
                     // ALLOC: mapping parse path; bounded by the mapping text (MAX_MAPPING_BYTES).
                     unknown.push((key.clone(), value.clone()));
                     continue;
@@ -388,6 +393,9 @@ impl Leaf {
                     self.write_param(i, out);
                 }
             }
+        } else if self.ty == FieldType::GeoShape {
+            self.write_shape_body(out);
+            return;
         } else {
             for i in 0..defs.len() {
                 self.write_param(i, out);
@@ -398,7 +406,7 @@ impl Leaf {
         out.push('}');
     }
 
-    fn write_multi_fields(&self, out: &mut String) {
+    pub(super) fn write_multi_fields(&self, out: &mut String) {
         if self.fields.is_empty() {
             return;
         }
@@ -414,7 +422,7 @@ impl Leaf {
         out.push('}');
     }
 
-    fn write_param(&self, i: usize, out: &mut String) {
+    pub(super) fn write_param(&self, i: usize, out: &mut String) {
         let defs = self.ty.defs();
         let (Some(def), Some(value)) = (defs.get(i), self.values.get(i)) else {
             return;
@@ -429,8 +437,10 @@ impl Leaf {
             (FieldType::Text, "search_analyzer") => {
                 self.configured(i) || Some(value) != self.get("search_quote_analyzer")
             }
-            // `index` has no effect on a geo_point and is not written back.
-            (FieldType::GeoPoint, "index") => false,
+            // `index` has no effect on a geometry field and is not written
+            // back: the geometry builder's own `indexed` shadows the one
+            // `index` sets.
+            (FieldType::GeoPoint | FieldType::GeoShape, "index") => false,
             (FieldType::Join, _) => true,
             _ => self.configured(i),
         };
@@ -440,6 +450,11 @@ impl Leaf {
         out.push(',');
         write_str(out, def.name);
         out.push(':');
+        if (self.ty, def.name) == (FieldType::GeoShape, "orientation") {
+            // The enum's name, as `XContentBuilder` writes an enum.
+            write_str(out, if value.flag() { "RIGHT" } else { "LEFT" });
+            return;
+        }
         value.write_json(out);
     }
 }

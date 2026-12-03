@@ -48,6 +48,9 @@ pub enum Shape {
     Vector,
     /// A `geo_point`: a two-dimension point and a packed doc value.
     GeoPoint,
+    /// A `geo_shape`: seven-dimension triangle points, four indexed, and a
+    /// binary shape doc value.
+    Triangles,
     /// A `rank_feature`: a term of `_feature`, not a field of its own.
     Feature,
     /// A `join` field's or a parent-id field's term: untokenized, with
@@ -203,6 +206,8 @@ impl Spec {
             FieldType::Knn => (Shape::Vector, IndexOptions::None, false, false),
             // A geo_point's `index` parameter has no effect: it is always indexed.
             FieldType::GeoPoint => (Shape::GeoPoint, IndexOptions::None, true, false),
+            // As a geo_point's, a geo_shape's `index` has no effect.
+            FieldType::GeoShape => (Shape::Triangles, IndexOptions::None, true, false),
             FieldType::RankFeature => (Shape::Feature, IndexOptions::None, false, false),
             // Its values are join terms (`Spec::join_term`), never the leaf's own.
             FieldType::Join => (Shape::Join, IndexOptions::None, false, false),
@@ -224,7 +229,8 @@ impl Spec {
             points,
             norms,
             doc_values,
-            store,
+            // A geo_shape is never stored: `addStoredFields` is a no-op.
+            store: store && leaf.ty() != FieldType::GeoShape,
             vector: (leaf.ty() == FieldType::Knn).then(|| VectorSpec::of(leaf)),
         }
     }
@@ -285,6 +291,7 @@ impl Spec {
             let ty = match self.shape {
                 Shape::Keyword => DocValuesType::SortedSet,
                 Shape::Join => DocValuesType::Sorted,
+                Shape::Triangles => DocValuesType::Binary,
                 _ => DocValuesType::SortedNumeric,
             };
             let skip = if self.shape == Shape::Date && name == TIMESTAMP_FIELD {
@@ -303,10 +310,10 @@ impl Spec {
                 Shape::Int | Shape::Float => 4,
                 _ => 8,
             };
-            info = if self.shape == Shape::GeoPoint {
-                info.with_points(2, 2, 4)
-            } else {
-                info.with_points(1, 1, bytes)
+            info = match self.shape {
+                Shape::GeoPoint => info.with_points(2, 2, 4),
+                Shape::Triangles => info.with_points(7, 4, 4),
+                _ => info.with_points(1, 1, bytes),
             };
         }
         info

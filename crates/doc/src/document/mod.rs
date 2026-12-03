@@ -15,6 +15,7 @@ mod lookup;
 mod nested;
 mod preview;
 mod reader;
+mod shape;
 mod values;
 mod vector;
 mod walk;

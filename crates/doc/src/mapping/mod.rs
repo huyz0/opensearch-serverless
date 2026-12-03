@@ -102,7 +102,7 @@ pub struct ParseOptions {
     /// Whether `nested` objects are indexed (`serverless.nested.enabled`);
     /// off, a mapping with one is unsupported.
     pub nested: bool,
-    /// Whether `geo_point` fields are indexed (`serverless.geospatial.index_fields`);
+    /// Whether `geo_point` and `geo_shape` fields are indexed (`serverless.geospatial.index_fields`);
     /// off, a mapping with one is unsupported.
     pub geo: bool,
 }
