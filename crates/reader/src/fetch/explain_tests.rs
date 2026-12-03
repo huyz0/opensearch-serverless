@@ -196,3 +196,20 @@ fn explanations_name_the_queries_as_opensearch_names_them() {
     let text = explained(r#"{"match":{"pad":"a"}}"#);
     assert!(!text.contains("[BM25Similarity]"), "{text}");
 }
+
+#[test]
+fn a_filter_clause_that_does_not_match_is_named_by_its_term_query() {
+    let mut clause = Explanation::no_match("no match on required clause (ConstantScore(tag:odd))");
+    clause.details = vec![Explanation::no_match(
+        "ConstantScore(tag:odd) doesn't match id 3",
+    )];
+    let named = as_opensearch_names_it(&clause);
+    assert_eq!(named.description, "no match on required clause (tag:odd)");
+    assert_eq!(named.details[0].description, "tag:odd doesn't match id 3");
+    // A clause that is not a filter's keeps its name.
+    let other = Explanation::no_match("no match on required clause (t:apple)");
+    assert_eq!(
+        as_opensearch_names_it(&other).description,
+        "no match on required clause (t:apple)"
+    );
+}

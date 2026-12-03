@@ -159,6 +159,18 @@ pub(super) fn page_source(
     Ok(source)
 }
 
+/// Whether a scroll asks for `dfs_query_then_fetch`: it runs as
+/// `query_then_fetch` over one shard, as stock runs it, and is refused over
+/// several once the view says how many.
+pub(super) fn asks_dfs(req: &Request<'_>) -> Result<bool, Answer> {
+    match req.param("search_type").as_deref() {
+        None | Some("query_then_fetch") => Ok(false),
+        Some("dfs_query_then_fetch") => Ok(true),
+        // ALLOC: error path; one message.
+        Some(other) => Err(illegal(format!("No search type for [{other}]"))),
+    }
+}
+
 /// Refuses what a scroll does not read the same way page after page.
 fn refuse_unscrollable(source: &SearchSource) -> Result<(), Answer> {
     let refused = if source.from != 0 {

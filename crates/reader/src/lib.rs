@@ -25,6 +25,7 @@ mod frozen;
 pub mod fusion;
 pub mod hits_total;
 pub mod hybrid;
+mod hybrid_explain;
 mod ip_query;
 pub mod knn;
 pub mod ltr;

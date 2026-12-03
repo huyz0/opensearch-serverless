@@ -116,16 +116,18 @@ fn tuning_parameters_change_nothing() {
         "ccs_minimize_roundtrips=true",
         "max_concurrent_shard_requests=5",
         "search_type=query_then_fetch",
+        // One shard: stock runs it as `query_then_fetch`.
+        "search_type=dfs_query_then_fetch",
     ] {
         assert_eq!(ok(&format!("size=3&{query}")), plain, "{query}");
     }
 }
 
 #[test]
-fn what_is_not_served_is_still_refused() {
-    let (status, text) = get("search_type=dfs_query_then_fetch");
+fn an_unknown_search_type_is_refused() {
+    let (status, text) = get("search_type=scan");
     assert_eq!(status, 400, "{text}");
-    assert!(text.contains("not supported by this node yet"), "{text}");
+    assert!(text.contains("No search type for [scan]"), "{text}");
 }
 
 #[test]

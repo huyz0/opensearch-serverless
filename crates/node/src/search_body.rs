@@ -54,12 +54,21 @@ pub(super) fn read_source(
         body: req.body(),
         docs,
         refused: None,
+        status: None,
     });
     let parsed = SearchSource::parse_hosted(&rec, &host);
-    if let Some(refused) = host.into_inner().refused {
+    let host = host.into_inner();
+    if let Some(refused) = host.refused {
         return Err(Answer::Rest(refused));
     }
-    let mut source = parsed.map_err(bad_request)?;
+    let mut source = parsed.map_err(|e| match host.status {
+        // ALLOC: error path; one box.
+        Some(status) => Answer::Search(Box::new(oss_reader::failure::SearchError::request(
+            status,
+            e.into_failure(),
+        ))),
+        None => bad_request(e),
+    })?;
     let from = req.param("from");
     let size = req.param("size");
     source
@@ -82,6 +91,24 @@ pub trait DocSource: Send + Sync {
         id: &str,
         routing: Option<&str>,
     ) -> Result<Option<Vec<u8>>, RestError>;
+
+    /// [`DocSource::source`] with the document's version, for an indexed
+    /// `percolate` document. A source that has no versions refuses.
+    ///
+    /// # Errors
+    ///
+    /// As [`DocSource::source`].
+    fn document(
+        &self,
+        index: &str,
+        id: &str,
+        routing: Option<&str>,
+    ) -> Result<Option<(Vec<u8>, i64)>, RestError> {
+        let _ = (index, id, routing);
+        Err(RestError::illegal_argument(
+            "percolating an indexed document is not supported here",
+        ))
+    }
 }
 
 /// What a request's `terms` lookups read from.
@@ -122,6 +149,8 @@ struct SearchHost<'a, 'b> {
     body: &'a mut Body<'b>,
     docs: Docs<'a>,
     refused: Option<RestError>,
+    /// The status a refusal the parse words is answered with.
+    status: Option<u16>,
 }
 
 impl ParseHost for SearchHost<'_, '_> {
@@ -156,5 +185,33 @@ impl ParseHost for SearchHost<'_, '_> {
                 "the [terms] lookup's get failed",
             ))
         })
+    }
+
+    fn fetch_document(
+        &mut self,
+        index: &str,
+        id: &str,
+        routing: Option<&str>,
+    ) -> Result<Option<(Vec<u8>, i64)>, DslError> {
+        let docs = match self.docs {
+            Docs::Read(docs) => docs,
+            Docs::Refused(_) => {
+                return Err(DslError::unsupported(
+                    "percolating an indexed document here",
+                ));
+            }
+        };
+        docs.document(index, id, routing).map_err(|e| {
+            self.refused = Some(e);
+            DslError::Failure(Failure::plain(
+                "illegal_state_exception",
+                "the indexed [percolate] document's get failed",
+            ))
+        })
+    }
+
+    fn refuse(&mut self, status: u16, failure: Failure) -> DslError {
+        self.status = Some(status);
+        DslError::Failure(failure)
     }
 }

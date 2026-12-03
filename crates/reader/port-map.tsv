@@ -11,6 +11,7 @@ src/error.rs	new		reader failures as one enum; the Java throws IOException subcl
 src/date.rs	port	server/src/main/java/org/opensearch/common/time/DateFormatters.java@3.10.0	STRICT_DATE_OPTIONAL_TIME, EpochTime's millisecond parser, JavaDateMathParser's round-up and DateFieldMapper.DateFieldType's range bounds; date math is in date_math.rs
 src/dsl/mod.rs	new		module root: the DSL subset's types and parse_chunks
 src/dsl/tokens.rs	port	libs/x-content/src/main/java/org/opensearch/core/xcontent/XContentParser.java@3.10.0	a pull parser over recorded tokens with Jackson's token names and locations; no JSON tree
+src/dsl/parse_host.rs	new		what a request lends the parse of its body: its reservation, the document reads of terms lookups and indexed percolate documents, and refusals with a status
 src/dsl/uri_query.rs	port	server/src/main/java/org/opensearch/rest/action/RestActions.java@3.10.0	urlParamsToQueryBuilder: the q URL parameter and its companions as one query_string query
 src/dsl/uri_query_tests.rs	new		tests of uri_query.rs
 src/dsl/error.rs	port	libs/core/src/main/java/org/opensearch/core/common/ParsingException.java@3.10.0	ParsingException and XContentParseException messages and locations, as Failures
@@ -512,8 +513,9 @@ src/dsl/queries/has_join_tests.rs	new		tests of the has_child and has_parent par
 src/dsl/sort_options.rs	port	server/src/main/java/org/opensearch/search/sort/FieldSortBuilder.java@3.10.0	PARSER's missing, mode, unmapped_type and numeric_type; SortMode.fromString, setNumericType, SortOrder.fromString
 src/dsl/sort_options_tests.rs	new		tests of sort_options.rs
 src/search_sort_field.rs	port	server/src/main/java/org/opensearch/search/sort/FieldSortBuilder.java@3.10.0	build, resolveUnmappedType and localSortMode; IndexFieldData.XFieldComparatorSource.missingObject and IndexNumericFieldData.sortField
-src/dsl/queries/percolate.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolateQueryBuilder.java@3.10.0	PARSER (field, document, documents, name, boost, _name; the indexed document refused); the matches are found by crate::percolate
+src/dsl/queries/percolate.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolateQueryBuilder.java@3.10.0	PARSER (field, document, documents, index, id, routing, preference, version, name, boost, _name) and doRewrite's get of an indexed document, read through the request's host; the matches are found by crate::percolate
 src/dsl/queries/percolate_tests.rs	new		tests of the percolate query parser
+src/dsl/queries/percolate_indexed_tests.rs	new		an indexed percolate document read through the request's host: once a document, Java's refusals
 src/percolate.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolateQuery.java@3.10.0	doToQuery checks, the given documents indexed in one in-memory segment, every candidate verified against it and scored by its best score, nested documents left out; with no scores (a filter, must_not or constant_score) and one document without nested ones, a complete candidate matches unverified with score 0 (PercolatorFieldMapper.percolateQuery verifiedMatchesQuery); a search sorted without _score still verifies
 src/percolate_tests.rs	new		tests of the stored query lookup in a source
 src/percolate_candidates.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorFieldMapper.java@3.10.0	createCandidateQuery's matches as per-stored-query term counts against the minimum doc value, ORed with failed; every live document under a Java range field; the candidates holding complete split off for the verification shortcut
@@ -544,3 +546,4 @@ src/suggest_term.rs	port	server/src/main/java/org/opensearch/search/suggest/term
 src/suggest_term_tests.rs	new		tests of suggest_term.rs
 src/suggest_reduce.rs	port	server/src/main/java/org/opensearch/search/suggest/Suggest.java@3.10.0	the shards' term suggestions merged by term, ordered, cut to size and written
 src/suggest_reduce_tests.rs	new		tests of suggest_reduce.rs
+src/hybrid_explain.rs	new		the explanation of every sub-query for each kept hit of a hybrid search, under a combined score

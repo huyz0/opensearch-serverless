@@ -87,7 +87,14 @@ fn what_is_not_fused_is_refused_by_name_with_a_501() {
             "search_after without a sort by fields",
             r#""search_after":[1]"#,
         ),
-        ("explain", r#""explain":true"#),
+        (
+            "collapse with a sort",
+            r#""collapse":{"field":"tag"},"sort":[{"n":"asc"}]"#,
+        ),
+        (
+            "collapse with inner_hits",
+            r#""collapse":{"field":"tag","inner_hits":{"name":"g"}}"#,
+        ),
     ] {
         let body = format!(r#"{{{},{rest}}}"#, hybrid(""));
         let source = parse_chunks([body.as_bytes()]).expect("parses");
@@ -193,4 +200,49 @@ fn a_sub_query_with_no_hit_adds_no_clause_to_the_highlight_plan() {
         panic!("{:?}", plan.query)
     };
     assert_eq!(joined.should.len(), 1, "{joined:?}");
+}
+
+#[test]
+fn a_collapse_leaves_the_sub_queries_ungrouped_and_keys_each_hit_by_its_group() {
+    let shard = shard();
+    let rest = r#""size":50,"collapse":{"field":"tag"}"#;
+    let plain = run(&shard, &hybrid(""), r#""size":50"#);
+    let grouped = run(&shard, &hybrid(""), rest);
+    // Every sub-query keeps all its hits; the merge takes one a group.
+    assert_eq!(grouped.hits.len(), plain.hits.len());
+    assert_eq!(grouped.parts.as_ref().map(|p| p.lists.len()), Some(2));
+    let keys = grouped
+        .parts
+        .as_ref()
+        .and_then(|p| p.keys.as_ref())
+        .expect("keys");
+    assert_eq!(keys.len(), grouped.hits.len());
+    assert!(keys.iter().all(Option::is_some));
+    assert!(plain.parts.expect("parts").keys.is_none());
+    // A field that cannot group is refused as for any search.
+    let bad = parse_chunks([
+        format!("{{{},\"collapse\":{{\"field\":\"nope\"}}}}", hybrid("")).as_bytes(),
+    ])
+    .expect("parses");
+    assert!(
+        search(&shard, "idx", &bad, &Analyzer::standard(None)).is_err(),
+        "an unmapped collapse field"
+    );
+}
+
+#[test]
+fn an_explain_is_given_once_over_the_union_with_one_detail_a_sub_query() {
+    let shard = shard();
+    let plain = run(&shard, &hybrid(""), r#""size":50"#);
+    let explained = run(&shard, &hybrid(""), r#""size":50,"explain":true"#);
+    assert_eq!(explained.hits.len(), plain.hits.len());
+    assert_eq!(explained.explanations.len(), explained.hits.len());
+    assert!(plain.explanations.is_empty());
+    for e in &explained.explanations {
+        assert_eq!(e.description, "combined score of:");
+        assert_eq!(e.details.len(), 2);
+        // The root holds the best of the sub-queries' values.
+        let best = e.details.iter().map(|d| d.value).fold(0.0_f32, f32::max);
+        assert!((f64::from(best) - f64::from(e.value)).abs() < 1e-9);
+    }
 }

@@ -29,6 +29,9 @@ use crate::search_error::ShardError;
 pub struct Parts {
     /// One list a sub-query.
     pub lists: Vec<Vec<(usize, f32)>>,
+    /// With a `collapse`, each hit's group: its field's value, or `None` for
+    /// a document without one. `None` without a `collapse`.
+    pub keys: Option<Vec<Option<Vec<u8>>>>,
 }
 
 /// The `hybrid` query a search's own query is, if it is one.
@@ -77,8 +80,14 @@ pub fn refusal(source: &SearchSource) -> Result<(), ShardError> {
         ),
         ("track_scores with a sort", sorted && source.track_scores),
         ("rescore", !source.rescore.is_empty()),
-        ("collapse", source.collapse.is_some()),
-        ("explain", source.explain),
+        ("collapse with a sort", sorted && source.collapse.is_some()),
+        (
+            "collapse with inner_hits",
+            source
+                .collapse
+                .as_ref()
+                .is_some_and(|c| !c.inner_hits.is_empty()),
+        ),
         (
             "search_after without a sort by fields",
             !sorted && !source.search_after.is_empty(),
@@ -198,6 +207,19 @@ pub fn search<S: BlobStore + 'static>(
         pinned,
     )?;
     let subs = should_len(&count_query);
+    // Refused before any pass runs, and built once, only for an explain.
+    let explained = if source.explain {
+        let subs = match &count_query {
+            // ALLOC: one sub-query a clone, at most five, only for an explain.
+            Query::Bool(b) => b.should.clone(),
+            // ALLOC: empty, no allocation.
+            _ => Vec::new(),
+        };
+        crate::hybrid_explain::prepare(shard, index, &subs, source.now_millis, analyzer, pinned)?
+    } else {
+        // ALLOC: empty, no allocation.
+        Vec::new()
+    };
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
     let mut union: Vec<Hit> = Vec::new();
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
@@ -216,6 +238,10 @@ pub fn search<S: BlobStore + 'static>(
         own.fusion = None;
         // A `min_score` cuts the fused scores, not a sub-query's own.
         own.min_score = None;
+        // The groups are taken from the fused hits, not from a sub-query's.
+        own.collapse = None;
+        // The explanations are given once, over the union.
+        own.explain = false;
         // The aggregations run once, over the documents any sub-query matches.
         own.aggs = Vec::new(); // ALLOC: empty, no allocation
         own.pipelines = Vec::new(); // ALLOC: empty, no allocation
@@ -244,13 +270,18 @@ pub fn search<S: BlobStore + 'static>(
             "[hybrid] requires 'queries' field with at least one clause",
         )));
     };
+    let keys = collapse_keys(shard, source, &union)?;
     hits.hits = union;
     hits.highlight = joined_highlight(plans);
     hits.max_score = None;
     // ALLOC: empty, no allocation.
     hits.aggregations = Vec::new();
-    // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
-    hits.explanations = Vec::new();
+    hits.explanations = if source.explain && !hits.hits.is_empty() {
+        crate::hybrid_explain::explain_hits(shard, &explained, &hits.hits)?
+    } else {
+        // ALLOC: empty, no allocation.
+        Vec::new()
+    };
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
     hits.matched = Vec::new();
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
@@ -270,6 +301,8 @@ pub fn search<S: BlobStore + 'static>(
         count.size = 0;
         count.fusion = None;
         count.min_score = None;
+        count.collapse = None;
+        count.explain = false;
         // The aggregations and the total cover every match, whatever the sort.
         count.sort = Vec::new(); // ALLOC: empty, no allocation
         count.search_after = Vec::new(); // ALLOC: empty, no allocation
@@ -289,8 +322,40 @@ pub fn search<S: BlobStore + 'static>(
         hits.total = 0;
         hits.exact = true;
     }
-    hits.parts = Some(Parts { lists });
+    hits.parts = Some(Parts { lists, keys });
     Ok(hits)
+}
+
+/// The group of each of `hits` under the search's `collapse`, or `None`
+/// without one.
+fn collapse_keys<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    source: &SearchSource,
+    hits: &[Hit],
+) -> Result<Option<Vec<Option<Vec<u8>>>>, ShardError> {
+    use crate::fetch::docvalue_fields::Value;
+    let Some(plan) = crate::search_collapse::plan(source, &shard.meta.mapping)? else {
+        return Ok(None);
+    };
+    // ALLOC: one reader a segment.
+    let readers: Vec<&_> = shard.reader.segment_readers().iter().collect();
+    // ALLOC: one key a union hit, at most five times the pagination depth.
+    let mut keys = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let key = match plan.value(&readers, hit.doc).map_err(ShardError::engine)? {
+            None => None,
+            // ALLOC: one key a union hit.
+            Some(Value::Long(n)) => Some(n.to_be_bytes().to_vec()),
+            Some(Value::Term(t)) => Some(t),
+            Some(_) => {
+                return Err(ShardError::engine(std::io::Error::other(
+                    "a collapse value of another kind",
+                )));
+            }
+        };
+        keys.push(key); // ALLOC: bounded by the union.
+    }
+    Ok(Some(keys))
 }
 
 /// The `knn` answers of every sub-query of `tree`, found once, or none when

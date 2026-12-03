@@ -100,7 +100,18 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if !looks_like_an_id(&pit.id) {
             return Err(missing(&pit.id));
         }
-        let view = self.read_view(req, &pit.id, keep_alive, false)?;
+        // A search that may be refused for its shards reads the view before
+        // moving its deadline, so a refusal changes nothing.
+        let first_keep = if source.dfs { None } else { keep_alive };
+        let mut view = self.read_view(req, &pit.id, first_keep, false)?;
+        if source.dfs_over(view.shards.len()) {
+            return Err(Answer::Rest(RestError::illegal_argument(
+                oss_reader::dsl::url_params::DFS_OVER_SHARDS,
+            )));
+        }
+        if source.dfs && keep_alive.is_some() {
+            view = self.read_view(req, &pit.id, keep_alive, false)?;
+        }
         let [frozen] = view.shards.as_slice() else {
             #[cfg(feature = "coordinator")]
             return match self.handle_view(resp, &view, &pit.id, source, started) {

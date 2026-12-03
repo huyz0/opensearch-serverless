@@ -42,7 +42,7 @@ pub fn refusal(query: &BooleanQuery) -> Option<&'static str> {
 /// `query` as Lucene's `rewrite` leaves it where that shows in an
 /// explanation: a `DisjunctionMaxQuery` with a tie breaker of 1 is a
 /// `BooleanQuery` of its disjuncts.
-fn rewritten(query: &BooleanQuery) -> BooleanQuery {
+pub(crate) fn rewritten(query: &BooleanQuery) -> BooleanQuery {
     fn clause(c: &Clause) -> Clause {
         match c {
             Clause::DisjunctionMax(d) if d.tie_breaker == 1.0 => {
@@ -81,6 +81,23 @@ pub fn explain_doc(
 ) -> Result<Explanation, String> {
     searcher
         .explain(&rewritten(query), doc)
+        .map(|e| as_opensearch_names_it(&e))
+        // ALLOC: error path; one message.
+        .map_err(|e| e.to_string())
+}
+
+/// The explanation of document `doc` for `query` already passed through
+/// [`rewritten`].
+///
+/// # Errors
+/// The engine's message when the document cannot be explained.
+pub(crate) fn explain_rewritten(
+    searcher: &IndexSearcher<'_, '_>,
+    query: &BooleanQuery,
+    doc: i32,
+) -> Result<Explanation, String> {
+    searcher
+        .explain(query, doc)
         .map(|e| as_opensearch_names_it(&e))
         // ALLOC: error path; one message.
         .map_err(|e| e.to_string())
@@ -133,6 +150,26 @@ fn as_opensearch_names_it(e: &Explanation) -> Explanation {
     {
         // ALLOC: one name, the description's own length.
         clause.description = inner.to_owned();
+    }
+    // A filter clause that does not match: the clause and the reason it gives
+    // name the unwrapped term query too.
+    let failed = out
+        .description
+        .strip_prefix("no match on required clause (ConstantScore(")
+        .and_then(|d| d.strip_suffix("))"))
+        .map(str::to_owned);
+    if let Some(inner) = failed {
+        // ALLOC: one name, the description's own length.
+        out.description = format!("no match on required clause ({inner})");
+        if let Some(reason) = out.details.first_mut()
+            && let Some(rest) = reason
+                .description
+                .strip_prefix("ConstantScore(")
+                .and_then(|d| d.split_once(") doesn't match id "))
+        {
+            // ALLOC: one name, the description's own length.
+            reason.description = format!("{} doesn't match id {}", rest.0, rest.1);
+        }
     }
     out
 }

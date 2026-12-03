@@ -256,38 +256,9 @@ impl TokenSink for Recorder {
     }
 }
 
-/// What a request lends its parse: its memory reservation, charged for
-/// what a query decodes or reads while it is parsed (a `wrapper` query's
-/// held source, a `terms` lookup's document), and the document reads a
-/// `terms` lookup makes.
-pub trait ParseHost {
-    /// Reserves `bytes` more, or refuses with the failure to answer.
-    ///
-    /// # Errors
-    ///
-    /// The reservation's refusal, as the request answers it.
-    fn reserve(&mut self, bytes: usize) -> Result<(), DslError>;
-
-    /// Gives back `bytes` of what [`ParseHost::reserve`] took.
-    fn release(&mut self, bytes: usize);
-
-    /// The `_source` of document `id` of `index`, read as a realtime get
-    /// with `routing` reads it; `None` when there is no such document. A
-    /// host that reads no documents refuses.
-    ///
-    /// # Errors
-    ///
-    /// The get's failure, or the refusal of a host that reads none.
-    fn fetch_source(
-        &mut self,
-        index: &str,
-        id: &str,
-        routing: Option<&str>,
-    ) -> Result<Option<Vec<u8>>, DslError> {
-        let _ = (index, id, routing);
-        Err(DslError::unsupported("the [terms] lookup here"))
-    }
-}
+#[path = "parse_host.rs"]
+mod parse_host;
+pub use parse_host::ParseHost;
 
 /// A parser's [`ParseHost`] and the `terms` lookups of its parse, shared
 /// by the parsers of the bodies decoded from its recording.
