@@ -157,6 +157,9 @@ pub enum ValueKind {
     Source,
     /// The feature values `ext.ltr_log` logged, written as `_ltrlog`.
     LtrLog,
+    /// The given documents a `percolate` query's hit matches, written as
+    /// `_percolator_document_slot`.
+    PercolatorSlots,
 }
 
 /// A resolved field: its name, how it reads, and how many times the request
@@ -175,6 +178,8 @@ pub struct HitField {
     pub source: Option<crate::fetch::source_fields::SourceFetch>,
     /// The logged feature values, for `_ltrlog`.
     pub ltr: Option<std::sync::Arc<crate::search_ltr_log::LtrLogged>>,
+    /// The matched slots of each hit, for `_percolator_document_slot`.
+    pub slots: Option<std::sync::Arc<crate::percolate_slots::Slots>>,
 }
 
 fn bad_request(reason: String) -> ShardError {
@@ -242,6 +247,7 @@ pub fn resolve(fields: &[DocValueField], mapping: &Mapping) -> Result<Vec<HitFie
                     script: None,
                     source: None,
                     ltr: None,
+                    slots: None,
                 }),
             }
         }
@@ -331,6 +337,15 @@ pub fn write_fields(
                     out.write_all(if opened { b"," } else { b",\"fields\":{" })?;
                     opened = true;
                     crate::search_ltr_log::write(out, logged, global)?;
+                }
+                continue;
+            }
+            ValueKind::PercolatorSlots => {
+                let global = segment.doc_base.saturating_add(doc);
+                if let Some(slots) = field.slots.as_ref().and_then(|s| s.of(global)) {
+                    out.write_all(if opened { b"," } else { b",\"fields\":{" })?;
+                    opened = true;
+                    crate::percolate_slots::write(out, &field.name, slots)?;
                 }
                 continue;
             }

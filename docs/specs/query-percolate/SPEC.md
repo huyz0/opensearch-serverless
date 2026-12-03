@@ -78,7 +78,7 @@ Differs from OpenSearch:
 - A percolate request costs a parse, a build and an in-memory search per stored query until terms are extracted (slice 2).
 - An empty `documents` is refused with Java's `illegal_state_exception` message, as a 400 where Java answers 500.
 - `_search` with `explain` refuses the query as `a range or other points query`, the message of the fixed set it is built as.
-- Hits carry no `fields._percolator_document_slot`, and `name` is read but unused; ADR 0112 adds them in slice 5.
+- Hits carry `fields._percolator_document_slot` and `name` names it ([query-percolate-slots](../query-percolate-slots/SPEC.md)); highlighting the given documents is the rest of ADR 0112's slice 5.
 - No terms are extracted, so every stored query is a candidate of a percolate query. Extracting them is the next slice of ADR 0112.
 - `query_builder_field` is not written, so a Java reader does not percolate documents that the Rust writer indexed (ADR 0112).
 - A query on an unmapped field is refused at index time with Java's message, or read as text under `index.percolator.map_unmapped_fields_as_text`, as in Java ([query-percolate-extract](../query-percolate-extract/SPEC.md) part D). With the setting off, verification at search time stays lenient, so a stored query an earlier version accepted still runs, matching nothing on that field; Java is strict there too.

@@ -201,7 +201,11 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
         .saturating_add(crate::search_nested_bytes::bytes(source, shard))
         .saturating_add(crate::search_nested_bytes::list_bytes(source, shard))
         .saturating_add(crate::search_join::reserved(source, shard))
-        .saturating_add(crate::percolate::reserved(source.query.as_ref(), docs))
+        .saturating_add(crate::percolate::reserved(
+            source.query.as_ref(),
+            docs,
+            source.from.saturating_add(source.size),
+        ))
         .saturating_add(crate::search_collapse_inner::reserved(source, shard))
         .saturating_add(crate::suggest_term::reserved(
             source.suggest.as_deref().unwrap_or_default(),
@@ -449,6 +453,7 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     if !hits.hits.is_empty() {
         hits.fields = crate::fetch::script_fields::all(source, &meta.mapping)?;
         ltr_log.attach(shard, &segments, &mut hits)?;
+        crate::percolate_slots::attach(shard, source.query.as_ref(), &cx, &mut hits)?;
     }
     if let Some(spec) = source.highlight.as_ref().filter(|_| !hits.hits.is_empty()) {
         hits.highlight = highlight::plan(spec, &meta.mapping, &query)?;
