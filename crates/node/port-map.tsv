@@ -435,6 +435,7 @@ src/notifications_route/notifier.rs	new		the in-process sender alerting and ISM 
 src/security_jwt.rs	new		the signature check of a JSON Web Token against the configured key
 src/ism_run/schedule.rs	new		the runner schedule: the indices this node owns and evaluates, found by registry and rendezvous, claimed by slot
 src/ism_run/schedule_tests.rs	new		the schedule over an emulator
+src/ism_run/schedule_fence_tests.rs	new		the runner's record write is dropped over a record that changed meanwhile
 src/ism_run/tests.rs	new		the decision tests over a fake backend
 src/lifecycle_bus.rs	new		the fill-once handle index and node events are published through
 src/security_setting/jwt.rs	new		the JSON Web Token domain settings read from the variables

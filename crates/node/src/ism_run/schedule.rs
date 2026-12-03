@@ -352,6 +352,8 @@ impl Scheduler {
         else {
             return Ok(None);
         };
+        // What is stored now: the outcome is written only over this.
+        let stored = fresh.clone();
         // The count the owner verified since the record was written.
         if let Some(docs) = owned.record["docs_seen"].as_u64() {
             fresh["docs_seen"] = Value::from(docs);
@@ -375,8 +377,24 @@ impl Scheduler {
         }
         // ALLOC: the document's text, a few hundred bytes.
         let bytes = next.to_string().into_bytes();
+        // Fenced: the record is replaced only while it is still the one this
+        // evaluation read. A node whose claim lapsed during a slow action, or
+        // a change recorded meanwhile (a retry, a new policy), leaves the
+        // record as it is and the next evaluation starts from it.
+        let mut landed = false;
+        let mut body = vec![0u8; DocKind::IsmManaged.max_doc_bytes()];
         self.managed
-            .put_counted(&owned.index, &bytes, false, marker)?;
+            .update(&owned.index, marker, &mut body, &mut |old| {
+                landed = false;
+                let same = old
+                    .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+                    .is_some_and(|now| now == stored);
+                landed = same;
+                Ok(same.then(|| bytes.clone()))
+            })?;
+        if !landed {
+            return Ok(None);
+        }
         self.leave_history(&fresh, &next, now_ms);
         Ok(Some(next))
     }

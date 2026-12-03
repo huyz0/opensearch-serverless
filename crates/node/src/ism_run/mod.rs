@@ -275,6 +275,8 @@ pub fn evaluate(record: &Value, policy: &Value, now: i64, backend: &dyn Backend)
 #[cfg(test)]
 mod action_tests;
 #[cfg(test)]
+mod schedule_fence_tests;
+#[cfg(test)]
 mod schedule_tests;
 #[cfg(test)]
 mod tests;

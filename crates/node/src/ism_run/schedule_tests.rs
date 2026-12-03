@@ -9,13 +9,13 @@ use super::backend::Unsupported;
 use super::schedule::{NAMESPACE, Scheduler, TENANT};
 
 const DAY: i64 = 86_400_000;
-const BUF: usize = 1 << 16;
+pub(super) const BUF: usize = 1 << 16;
 
-fn store() -> Arc<Emulator> {
+pub(super) fn store() -> Arc<Emulator> {
     Arc::new(Emulator::new(1 << 30, 3))
 }
 
-fn dynstore(s: &Arc<Emulator>) -> Arc<dyn BlobStore> {
+pub(super) fn dynstore(s: &Arc<Emulator>) -> Arc<dyn BlobStore> {
     Arc::clone(s) as Arc<dyn BlobStore>
 }
 
@@ -50,7 +50,7 @@ fn attach_on(s: &Arc<Emulator>, index: &str, created: i64, conditions: Value) {
         .unwrap();
 }
 
-fn record(s: &Arc<Emulator>, index: &str) -> Value {
+pub(super) fn record(s: &Arc<Emulator>, index: &str) -> Value {
     let mut marker = vec![0u8; BUF];
     let mut doc = vec![0u8; DocKind::IsmManaged.max_doc_bytes()];
     let n = DocSet::new(dynstore(s), "", DocKind::IsmManaged)
@@ -182,9 +182,10 @@ fn two_hundred_indices_due_in_one_slot_all_complete_at_a_bounded_cost_each() {
     assert_eq!(done.evaluated.len(), 200, "every index runs its step");
     assert!(done.lost.is_empty());
     let spent = requests(&s) - before;
-    // the refresh reads each record once, then a claim and a record update
-    // each: linear in the indices, ten an index in the emulator
-    assert!(spent <= 200 * 11, "{spent} requests for 200 steps");
+    // the refresh reads each record once, then a claim and a fenced record
+    // update (a read and a write) each: linear in the indices, eleven an
+    // index in the emulator
+    assert!(spent <= 200 * 12, "{spent} requests for 200 steps");
     for k in [0, 99, 199] {
         let r = record(&s, &format!("i{k:03}"));
         assert_eq!(r["info"]["message"], "Successfully initialized policy: p");
