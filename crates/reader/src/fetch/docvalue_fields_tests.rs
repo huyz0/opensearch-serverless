@@ -340,3 +340,40 @@ fn the_sequence_number_and_primary_term_resolve_as_longs() {
         ]
     );
 }
+
+// A date format whose printer is the default one: Discover's `date_time`.
+#[test]
+fn a_date_format_that_prints_as_the_default_reads_as_the_field_mapping() {
+    let with = |field: &str, format: &str| {
+        resolve(
+            &[DocValueField {
+                field: field.to_owned(),
+                format: Some(format.to_owned()),
+            }],
+            &mapping(),
+        )
+    };
+    for format in [
+        "date_time",
+        "strict_date_time",
+        "date_optional_time",
+        "strict_date_optional_time",
+    ] {
+        let got = with("published", format).expect("resolves");
+        assert_eq!(got.len(), 1, "{format}");
+        assert_eq!(got[0].kind, ValueKind::Date, "{format}");
+    }
+    for (field, format) in [
+        ("published", "yyyy"),
+        ("published", "epoch_second"),
+        ("n", "date_time"),
+        ("publ*", "date_time"),
+    ] {
+        let (status, why) = reason(with(field, format));
+        assert_eq!(status, 400, "{field} {format}");
+        assert!(
+            why.ends_with("is not supported by this node yet"),
+            "{field} {format}: {why}"
+        );
+    }
+}
