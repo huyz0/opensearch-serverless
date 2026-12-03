@@ -30,6 +30,7 @@ pub fn is_nested(agg: &MetricAgg) -> bool {
             | Metric::DateRange
             | Metric::GeoDistance
             | Metric::Filters
+            | Metric::IpRange
             | Metric::Filter
             | Metric::Missing
             | Metric::Nested
@@ -79,6 +80,7 @@ pub fn build<S: BlobStore + 'static>(
         | Metric::DateRange
         | Metric::GeoDistance
         | Metric::Filters
+        | Metric::IpRange
         | Metric::Filter
         | Metric::Missing
         | Metric::Global
@@ -233,6 +235,7 @@ pub fn reserved<S: BlobStore + 'static>(
         | Metric::DateRange
         | Metric::GeoDistance
         | Metric::Filters
+        | Metric::IpRange
         | Metric::Filter
         | Metric::Missing
         | Metric::Global

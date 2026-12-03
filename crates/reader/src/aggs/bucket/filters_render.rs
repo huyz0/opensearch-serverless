@@ -1,5 +1,6 @@
 //! A `filters` result written as `InternalFilters.doXContentBody` writes it
-//! (a `filter` as `InternalFilter.doXContentBody` does),
+//! (a `filter` as `InternalFilter.doXContentBody` does, an `ip_range` as
+//! `InternalBinaryRange.doXContentBody` does),
 //! at OpenSearch 3.10.0.
 
 use std::io::{self, Write};
@@ -38,7 +39,9 @@ pub fn write_filters(out: &mut dyn Write, result: &FiltersResult) -> io::Result<
             write_json_str(out, key)?;
             out.write_all(b":")?;
         }
-        if skip_empty {
+        if result.kind == FilterKind::IpRange {
+            write_ip_range(out, result, i, key, *count)?;
+        } else if skip_empty {
             out.write_all(b"{\"key\":")?;
             write_json_str(out, key)?;
             write!(out, ",\"doc_count\":{count}")?;
@@ -49,4 +52,34 @@ pub fn write_filters(out: &mut dyn Write, result: &FiltersResult) -> io::Result<
         out.write_all(b"}")?;
     }
     out.write_all(if result.keyed { b"}" } else { b"]" })
+}
+
+/// `InternalBinaryRange.Bucket.toXContent`'s opening: the key unless keyed,
+/// then the bounds there are and the count.
+fn write_ip_range(
+    out: &mut dyn Write,
+    result: &FiltersResult,
+    i: usize,
+    key: &str,
+    count: u64,
+) -> io::Result<()> {
+    out.write_all(b"{")?;
+    if !result.keyed {
+        out.write_all(b"\"key\":")?;
+        write_json_str(out, key)?;
+        out.write_all(b",")?;
+    }
+    if let Some((from, to)) = result.bounds.get(i) {
+        if let Some(from) = from {
+            out.write_all(b"\"from\":")?;
+            write_json_str(out, from)?;
+            out.write_all(b",")?;
+        }
+        if let Some(to) = to {
+            out.write_all(b"\"to\":")?;
+            write_json_str(out, to)?;
+            out.write_all(b",")?;
+        }
+    }
+    write!(out, "\"doc_count\":{count}")
 }

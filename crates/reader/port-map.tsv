@@ -150,6 +150,8 @@ src/aggs/bucket/collect_tests.rs	new		tests of terms on a real index
 src/aggs/bucket/terms_tests.rs	new		tests of terms parsing, reduce and writing
 src/aggs/bucket/keyword_terms.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/StringTerms.java@3.10.0	StringTerms' state, InternalTerms.reduce over terms and StringTerms.Bucket.keyToXContent
 src/aggs/bucket/ip_keys.rs	port	server/src/main/java/org/opensearch/search/DocValueFormat.java@3.10.0	DocValueFormat.IP.format of a terms key over an ip field; keys travel as hex, which orders as BytesRef does
+src/aggs/bucket/ip_range_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/IpRangeAggregationBuilder.java@3.10.0	parseRange, Range's constructors, BinaryRangeAggregator.RANGE_COMPARATOR and InternalBinaryRange.Bucket.generateKey; each range counted as a range filter
+src/aggs/bucket/ip_range_parse_tests.rs	new		tests of ip_range_parse.rs
 src/aggs/bucket/keyword_collect.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/GlobalOrdinalsStringTermsAggregator.java@3.10.0	the keyword terms node over lucene-aggs' global ordinals and the memory they take
 src/aggs/bucket/keyword_options.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/IncludeExclude.java@3.10.0	parseInclude, parseExclude and merge's checks, for a regular expression or a set
 src/aggs/bucket/keyword_options_tests.rs	new		tests of the keyword-only options of terms parsed
@@ -247,6 +249,7 @@ src/aggs/bucket/composite_collect_tests.rs	new		tests of composite on a real ind
 src/aggs/bucket/composite_tests.rs	new		tests of the composite parser, reduce and writer
 src/aggs/metric/resolve.rs	port	server/src/main/java/org/opensearch/search/aggregations/support/ValuesSourceConfig.java@3.10.0	resolve and ValuesSourceRegistry.getAggregator field checks, moved out of collect.rs
 src/aggs/metric/script_values.rs	new		a metric script as the engine values source Painless runs; the Java compiles the script in core
+src/aggs/metric/state_bytes.rs	new		the memory an aggregation request holds, split out of aggs/metric/mod.rs
 src/aggs/metric/sub_rules.rs	new		which bucket aggregations may hold which sub-aggregations, moved out of parse.rs
 src/aggs/bucket/terms_sub_order.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/BucketSelectionStrategy.java@3.10.0	the shard and reduce ordering of a numeric terms by a sub-aggregation: every bucket kept, ordered by the value, cut to the size
 src/aggs/bucket/keyword_partition_tests.rs	new		tests of a partition-based include of a keyword terms against the reference hash

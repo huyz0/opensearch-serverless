@@ -108,6 +108,7 @@ pub(crate) fn value_of(agg: &MetricAgg, state: &MetricState) -> Value {
         | Metric::AdjacencyMatrix
         | Metric::Filter
         | Metric::Missing
+        | Metric::IpRange
         | Metric::Global
         | Metric::Nested
         | Metric::ReverseNested => filters_collect::value(agg, &[]),

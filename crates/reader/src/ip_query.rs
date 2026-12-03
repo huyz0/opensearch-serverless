@@ -35,7 +35,7 @@ fn is_v4(bytes: &Encoded) -> bool {
 /// corners: the bits after the prefix cleared, then set.
 // ARITH: none; the bit index is below 128.
 #[allow(clippy::arithmetic_side_effects)]
-fn cidr(text: &str) -> Result<(Encoded, Encoded), Failure> {
+pub(crate) fn cidr(text: &str) -> Result<(Encoded, Encoded), Failure> {
     // `String.split("/")` drops trailing empty parts.
     // ALLOC: one entry a part of one value's text.
     let mut fields: Vec<&str> = text.split('/').collect();
@@ -166,7 +166,7 @@ pub(crate) fn terms(field: &str, values: &[Value]) -> Result<Clause, Failure> {
 /// `InetAddressPoint.nextUp` or `nextDown` of an address not at the end it moves to.
 // ARITH: none; a byte is incremented only below 0xff and decremented only above 0.
 #[allow(clippy::arithmetic_side_effects)]
-fn step(mut bytes: Encoded, up: bool) -> Encoded {
+pub(crate) fn step(mut bytes: Encoded, up: bool) -> Encoded {
     for b in bytes.iter_mut().rev() {
         if up && *b == 0xff {
             *b = 0;

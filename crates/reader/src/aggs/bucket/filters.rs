@@ -27,6 +27,9 @@ pub struct FiltersSpec {
     /// `(key, filter)`: sorted by key when keyed (as the builder sorts
     /// them), in request order, keyed `0`, `1`, ..., otherwise.
     pub filters: Vec<(String, Query)>,
+    /// An `ip_range`'s ranges: each filter's `from` and `to` as text, `None`
+    /// for an open end; empty for every other aggregation.
+    pub bounds: Vec<(Option<String>, Option<String>)>,
 }
 
 /// `String.compareTo`: by UTF-16 code unit.
@@ -51,6 +54,8 @@ pub enum FilterKind {
     Nested,
     /// `reverse_nested`.
     ReverseNested,
+    /// `ip_range`: each bucket also writes its range's bounds.
+    IpRange,
 }
 
 impl FilterKind {
@@ -62,6 +67,7 @@ impl FilterKind {
             Metric::Missing => Self::Missing,
             Metric::Nested => Self::Nested,
             Metric::ReverseNested => Self::ReverseNested,
+            Metric::IpRange => Self::IpRange,
             _ => Self::Filters,
         }
     }
@@ -75,6 +81,7 @@ impl FilterKind {
             Self::Missing => "missing",
             Self::Nested => "nested",
             Self::ReverseNested => "reverse_nested",
+            Self::IpRange => "ip_range",
         }
     }
 }
@@ -90,6 +97,8 @@ pub struct FiltersResult {
     pub keyed: bool,
     /// `(key, doc count)`: one a filter, then the other bucket if asked.
     pub buckets: Vec<(String, u64)>,
+    /// An `ip_range`'s bounds, one a bucket ([`FiltersSpec::bounds`]).
+    pub bounds: Vec<(Option<String>, Option<String>)>,
     /// The name and format of each sub-aggregation, in request order.
     pub sub_meta: Vec<(String, Format)>,
     /// Each bucket's sub-aggregation values, one list a bucket in the order
