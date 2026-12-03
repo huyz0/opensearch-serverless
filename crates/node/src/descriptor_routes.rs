@@ -6,13 +6,16 @@
 
 use std::sync::Arc;
 
+use oss_format::IndexRecord;
 use oss_meta::{DescriptorStore, Target};
 use oss_rest::Exception;
-use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, WriteBlock};
+use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, Purpose, WriteBlock};
 use oss_writer::mapping::Mapping;
 use oss_writer::mapping::json::{Json, parse};
 
 use crate::index_cache::{IndexCache, Lookup};
+
+mod doc_alias;
 use crate::writer::Routes;
 
 /// Routes whose indexes are the descriptors' and whose shards are all this
@@ -131,18 +134,49 @@ fn nested<'a>(settings: &'a [(String, Json)], key: &str) -> Option<&'a Json> {
     None
 }
 
-impl Routes for DescriptorRoutes {
-    fn index(&self, name: &str) -> Option<IndexInfo> {
+impl DescriptorRoutes {
+    /// What `name` stands for, in one register read when no cache holds
+    /// it: an index, or with a `purpose`, the member of an alias it picks.
+    fn lookup(&self, name: &str, purpose: Option<Purpose>) -> Result<Option<IndexInfo>, Exception> {
         let stamp = match self.cache.as_deref().map(|c| c.lookup(name)) {
-            Some(Lookup::Hit(info)) => return Some(info),
+            Some(Lookup::Hit(info)) => return Ok(Some(info)),
             Some(Lookup::Miss(stamp)) => Some(stamp),
             Some(Lookup::Uncached) | None => None,
         };
-        let info = self.read(name)?;
-        if let (Some(cache), Some(stamp)) = (&self.cache, stamp) {
-            cache.keep(name, &info, stamp);
+        // ALLOC: one buffer a lookup, buffer_bytes.
+        let mut buf = vec![0u8; self.buffer_bytes];
+        let Ok(held) = self.descriptors.resolve(name, &mut buf) else {
+            return Ok(None);
+        };
+        match held.target {
+            Target::Index(record) => {
+                let info = info(&record);
+                if let (Some(cache), Some(stamp), Some(info)) = (&self.cache, stamp, &info) {
+                    cache.keep(name, info, stamp);
+                }
+                Ok(info)
+            }
+            // The alias is read again on every request and never kept; its
+            // member is looked up, and fenced, as an index named directly.
+            Target::Alias(alias) if !alias.data_stream => {
+                let Some(purpose) = purpose else {
+                    return Ok(None);
+                };
+                let member = doc_alias::member(&alias, purpose)?;
+                Ok(Routes::index(self, member))
+            }
+            Target::Alias(_) | Target::Absent => Ok(None),
         }
-        Some(info)
+    }
+}
+
+impl Routes for DescriptorRoutes {
+    fn index(&self, name: &str) -> Option<IndexInfo> {
+        self.lookup(name, None).ok().flatten()
+    }
+
+    fn resolve(&self, name: &str, purpose: Purpose) -> Result<Option<IndexInfo>, Exception> {
+        self.lookup(name, Some(purpose))
     }
 
     fn cached(&self, name: &str) -> Option<IndexInfo> {
@@ -165,51 +199,44 @@ impl Routes for DescriptorRoutes {
     }
 }
 
-impl DescriptorRoutes {
-    /// The index `name` as its descriptor says: one register read.
-    fn read(&self, name: &str) -> Option<IndexInfo> {
-        // ALLOC: one buffer a lookup, buffer_bytes.
-        let mut buf = vec![0u8; self.buffer_bytes];
-        let held = self.descriptors.resolve(name, &mut buf).ok()?;
-        let Target::Index(record) = held.target else {
-            return None;
-        };
-        // An index a restore has not finished takes no write.
-        if oss_format::is_restoring(record.settings) {
-            return None;
-        }
-        let settings = match parse(record.settings) {
-            Ok(Json::Obj(members)) => members,
-            _ => Vec::new(),
-        };
-        let shards = record.number_of_shards;
-        let routing_required = record
-            .mapping
-            .as_deref()
-            .and_then(|text| Mapping::from_descriptor(Some(text)).ok())
-            .is_some_and(|m| m.routing_required());
-        Some(IndexInfo {
-            // ALLOC: two names a lookup.
-            name: record.name.to_string(),
-            uuid: record.uuid.to_string(),
-            shards,
-            // A layout that does not read routes nothing: the index is
-            // treated as unknown rather than routed by core's function.
-            layout: match record.unit_layout {
-                Some(bytes) => Some(std::sync::Arc::new(
-                    oss_cluster::routing::UnitLayout::parse(bytes).ok()?,
-                )),
-                None => None,
-            },
-            partition_size: number(&settings, "index.routing_partition_size").unwrap_or(1),
-            routing_shards: number(&settings, "index.number_of_routing_shards").unwrap_or(shards),
-            routing_required,
-            write_block: write_block(&settings),
-            split_max_bytes: split_max_bytes(&settings),
-            default_pipeline: text(&settings, "index.default_pipeline"),
-            final_pipeline: text(&settings, "index.final_pipeline"),
-        })
+/// The index a descriptor describes; none for one a restore has not
+/// finished, or whose layout does not read.
+fn info(record: &IndexRecord<'_>) -> Option<IndexInfo> {
+    // An index a restore has not finished takes no write.
+    if oss_format::is_restoring(record.settings) {
+        return None;
     }
+    let settings = match parse(record.settings) {
+        Ok(Json::Obj(members)) => members,
+        _ => Vec::new(),
+    };
+    let shards = record.number_of_shards;
+    let routing_required = record
+        .mapping
+        .as_deref()
+        .and_then(|text| Mapping::from_descriptor(Some(text)).ok())
+        .is_some_and(|m| m.routing_required());
+    Some(IndexInfo {
+        // ALLOC: two names a lookup.
+        name: record.name.to_string(),
+        uuid: record.uuid.to_string(),
+        shards,
+        // A layout that does not read routes nothing: the index is
+        // treated as unknown rather than routed by core's function.
+        layout: match record.unit_layout {
+            Some(bytes) => Some(std::sync::Arc::new(
+                oss_cluster::routing::UnitLayout::parse(bytes).ok()?,
+            )),
+            None => None,
+        },
+        partition_size: number(&settings, "index.routing_partition_size").unwrap_or(1),
+        routing_shards: number(&settings, "index.number_of_routing_shards").unwrap_or(shards),
+        routing_required,
+        write_block: write_block(&settings),
+        split_max_bytes: split_max_bytes(&settings),
+        default_pipeline: text(&settings, "index.default_pipeline"),
+        final_pipeline: text(&settings, "index.final_pipeline"),
+    })
 }
 
 #[cfg(all(feature = "reader", feature = "coordinator"))]

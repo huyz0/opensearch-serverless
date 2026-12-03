@@ -8,13 +8,14 @@
 //! owner, as a get of it alone would be, so the request costs what its
 //! gets cost and nothing more.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::Arc;
 
 use oss_rest::{
     JSON, Length, Method, Request, Response, RestError, RouteError, Router, write_json_str,
 };
+use oss_writer::bulk::IndexInfo;
 use serde_json::Value;
 
 use crate::bulk_route::refresh;
@@ -172,6 +173,8 @@ fn handle(
     let items = items(&body, default.as_deref())?;
     // ALLOC: one entry a shard refreshed, bounded by the items.
     let mut refreshed = HashSet::new();
+    // ALLOC: one entry a distinct index name the items give, bounded by the items.
+    let mut resolved: HashMap<&str, Result<IndexInfo, RestError>> = HashMap::new();
     let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
     out.write_all(b"{\"docs\":[")?;
     for (i, item) in items.iter().enumerate() {
@@ -183,10 +186,14 @@ fn handle(
             Some((f, inc, exc)) => SourceAsk::new(*f, inc, exc),
             None => SourceAsk::new(fetch, &includes, &excludes),
         };
+        let index = resolved
+            .entry(item.index.as_str())
+            .or_insert_with(|| service.resolve(&item.index))
+            .clone();
         let got = source.and_then(|s| {
             service
                 .fetch_refreshing(
-                    &item.index,
+                    index?,
                     &item.id,
                     routing,
                     realtime,

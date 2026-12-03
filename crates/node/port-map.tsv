@@ -741,3 +741,5 @@ src/assemble_reader_store.rs	new		the reader's hedged store and its buffer count
 src/coordinate_hybrid.rs	new		the hybrid search gate and its one-shard route, split from coordinate.rs
 src/coordinate_sorts.rs	new		the merge order and top_hits lookup, split from coordinate.rs
 src/search_pipelines_setting.rs	new		serverless.search.pipelines.enabled, the live switch for search pipelines
+src/descriptor_routes/doc_alias.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexNameExpressionResolver.java@3.10.0	the member a document API acts on: the write index or only index for a write, the only index for a get, with core's two refusals
+src/cluster_owner/wire.rs	new		the forwarded group's items as BulkOperations and their outcomes back, split from cluster_owner.rs

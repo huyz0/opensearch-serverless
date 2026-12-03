@@ -9,7 +9,7 @@ use oss_coordinator::docs::update::{self, UNASSIGNED_SEQ_NO};
 use oss_rest::{
     JSON, Length, Method, Request, Response, RestError, RouteError, Router, write_json_str,
 };
-use oss_writer::bulk::{Action, Bulk, Item, Kind, Op, Resolved, doc_status, write_doc};
+use oss_writer::bulk::{Action, Bulk, Item, Kind, Op, Purpose, Resolved, doc_status, write_doc};
 use oss_writer::index::{Expect, MATCH_ANY, VersionType};
 
 use crate::bulk_route::refresh;
@@ -72,10 +72,13 @@ impl UpdateService {
         let body = read(&bytes, self.scripts.as_deref()).map_err(rest)?;
         let retry = i32::try_from(retry).unwrap_or(i32::MAX);
         check(&body, retry, require_alias).map_err(rest)?;
-        let index = self
-            .role
-            .index_info(&name)
-            .ok_or_else(|| index_not_found(&name))?;
+        // An alias resolves here, once: the read and the write below both
+        // act on the index it stands for, whatever the alias says meanwhile.
+        let index = match self.role.resolve_index(&name, Purpose::Write) {
+            Ok(Some(index)) => index,
+            Ok(None) => return Err(index_not_found(&name)),
+            Err(e) => return Err(RestError::exception(400, e)),
+        };
         let shard = crate::get_route::shard_of(&index, &id, routing.as_deref())?;
         let mut last = None;
         for _ in 0..update::attempts(retry) {
@@ -97,7 +100,7 @@ impl UpdateService {
                 } => {
                     let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
                     out.write_all(b"{\"_index\":")?;
-                    write_json_str(&mut out, &name)?;
+                    write_json_str(&mut out, &index.name)?;
                     out.write_all(b",\"_id\":")?;
                     write_json_str(&mut out, &id)?;
                     write!(
@@ -120,7 +123,7 @@ impl UpdateService {
             };
             let action = Action {
                 kind,
-                index: Some(name.clone()),
+                index: Some(index.name.clone()),
                 id: Some(id.clone()),
                 routing: routing.clone(),
                 create,

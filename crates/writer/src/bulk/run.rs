@@ -19,6 +19,7 @@ use super::target::{GroupJob, Owner, Planned, Target};
 use super::update::Updates;
 use super::validate;
 
+mod lookup;
 mod update_item;
 
 pub use super::info::IndexInfo;
@@ -36,7 +37,7 @@ pub struct Bulk<'t, T: Target> {
     items: Vec<Item>,
     /// The heap bytes the items hold beyond the list itself.
     items_held: usize,
-    indexes: HashMap<String, Option<IndexInfo>>,
+    indexes: HashMap<String, Result<Option<IndexInfo>, Exception>>,
     /// The heap bytes the remembered indexes hold beyond the map itself.
     indexes_held: usize,
     written: Vec<(String, u32)>,
@@ -143,7 +144,7 @@ impl<'t, T: Target> Bulk<'t, T> {
         let mut prepared: Vec<(String, u32, IndexInfo, Owner, Vec<Planned<'_>>)> =
             Vec::with_capacity(groups.len());
         for ((name, shard), members) in groups {
-            let Some(Some(info)) = self.indexes.get(&name).cloned() else {
+            let Some(Ok(Some(info))) = self.indexes.get(&name).cloned() else {
                 continue;
             };
             // ALLOC: one entry an item of the group.
@@ -253,7 +254,7 @@ impl<'t, T: Target> Bulk<'t, T> {
         }
         if self.refresh {
             for (name, shard) in &self.written {
-                if let Some(Some(info)) = self.indexes.get(name) {
+                if let Some(Ok(Some(info))) = self.indexes.get(name) {
                     self.target.refresh(info, *shard).map_err(|e| {
                         RestError::exception(
                             500,
@@ -331,55 +332,23 @@ impl<'t, T: Target> Bulk<'t, T> {
             );
             return (item, None);
         }
-        let info = match self.indexes.get(&item.index) {
-            Some(known) => known.clone(),
-            None => {
-                let found = self.target.index(&item.index);
-                let info = found.as_ref().map_or(0, IndexInfo::held_bytes);
-                self.indexes_held = self
-                    .indexes_held
-                    .saturating_add(item.index.len())
-                    .saturating_add(info);
-                self.indexes.insert(item.index.clone(), found.clone());
-                found
+        let (info, via_alias) = match self.known(&item.index) {
+            Ok(Some(found)) => found,
+            Ok(None) => {
+                item.result = fail(404, lookup::missing(&item.index, a.require_alias));
+                return (item, None);
+            }
+            Err(e) => {
+                item.result = fail(400, e);
+                return (item, None);
             }
         };
-        let Some(info) = info else {
-            let reason = if a.require_alias {
-                // ALLOC: error path; one message.
-                format!(
-                    "no such index [{0}] and [require_alias] request flag is [true] and [{0}] is not an alias",
-                    item.index
-                )
-            } else {
-                // ALLOC: error path; one message.
-                format!("no such index [{}]", item.index)
-            };
-            let mut e = Exception::new("index_not_found_exception", reason)
-                .with_meta("index", Meta::Str(item.index.clone()));
-            if !a.require_alias {
-                e = e
-                    .with_meta("resource.id", Meta::Str(item.index.clone()))
-                    .with_meta("resource.type", Meta::Str("index_expression".into()));
-            }
-            item.result = fail(404, e.with_meta("index_uuid", Meta::Str("_na_".into())));
+        if a.require_alias && !via_alias {
+            item.result = fail(404, lookup::not_alias(&item.index));
             return (item, None);
-        };
-        if a.require_alias {
-            item.result = fail(
-                404,
-                Exception::new(
-                    "index_not_found_exception",
-                    // ALLOC: error path; one message.
-                    format!(
-                        "no such index [{0}] and [require_alias] request flag is [true] and [{0}] is not an alias",
-                        item.index
-                    ),
-                )
-                .with_meta("index", Meta::Str(item.index.clone()))
-                .with_meta("index_uuid", Meta::Str("_na_".into())),
-            );
-            return (item, None);
+        }
+        if via_alias {
+            item.index.clone_from(&info.name);
         }
         if let Some(e) = info.write_block.refusal(&a.kind, &info.name) {
             item.result = fail(403, e);

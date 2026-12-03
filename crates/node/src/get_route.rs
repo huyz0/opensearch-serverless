@@ -11,7 +11,7 @@ use oss_rest::{
     Exception, JSON, Length, Meta, Method, Request, Response, RestError, RouteError, Router,
     write_json_str,
 };
-use oss_writer::bulk::IndexInfo;
+use oss_writer::bulk::{IndexInfo, Purpose};
 use oss_writer::index::Fetched;
 
 use crate::bulk_route::refresh;
@@ -221,8 +221,8 @@ impl GetService {
         Self { role }
     }
 
-    /// The index `name` and the live document `id` in it, from the shard's
-    /// owner; refreshed first when asked.
+    /// The index `name` stands for and the live document `id` in it, from
+    /// the shard's owner; refreshed first when asked.
     pub(crate) fn fetch(
         &self,
         name: &str,
@@ -231,9 +231,24 @@ impl GetService {
         realtime: bool,
         refresh: bool,
     ) -> Result<(IndexInfo, Option<Fetched>), RestError> {
+        let index = self.resolve(name)?;
         // ALLOC: none; an empty set.
         let mut once = HashSet::new();
-        self.fetch_refreshing(name, id, routing, realtime, refresh.then_some(&mut once))
+        self.fetch_refreshing(index, id, routing, realtime, refresh.then_some(&mut once))
+    }
+
+    /// The index a get naming `name` reads: the index, or the only index
+    /// of an alias.
+    ///
+    /// # Errors
+    ///
+    /// 404 for no index or alias; 400 for an alias of several indexes.
+    pub(crate) fn resolve(&self, name: &str) -> Result<IndexInfo, RestError> {
+        match self.role.resolve_index(name, Purpose::Read) {
+            Ok(Some(index)) => Ok(index),
+            Ok(None) => Err(index_not_found(name)),
+            Err(e) => Err(RestError::exception(400, e)),
+        }
     }
 
     /// [`Self::fetch`], refreshing the shard first only when `refreshed` is
@@ -241,16 +256,12 @@ impl GetService {
     /// each shard once.
     pub(crate) fn fetch_refreshing(
         &self,
-        name: &str,
+        index: IndexInfo,
         id: &str,
         routing: Option<&str>,
         realtime: bool,
         refreshed: Option<&mut HashSet<(String, u32)>>,
     ) -> Result<(IndexInfo, Option<Fetched>), RestError> {
-        let index = self
-            .role
-            .index_info(name)
-            .ok_or_else(|| index_not_found(name))?;
         let shard = shard_of(&index, id, routing)?;
         // ALLOC: one entry a shard refreshed, bounded by the gets of the request.
         if let Some(seen) = refreshed

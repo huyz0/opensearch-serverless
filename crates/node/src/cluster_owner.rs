@@ -10,22 +10,25 @@ use std::sync::Arc;
 
 use oss_cluster::placement::{ROLE_INGEST, ShardKey, has_role, owner};
 use oss_format::NodeLease;
-use oss_rest::{Exception, Meta};
+use oss_rest::Exception;
 use oss_transport::actions::placement::{
     HandedRequest, HandedResponse, PrepareRequest, PrepareResponse,
 };
 use oss_transport::actions::read::GetRequest;
 use oss_transport::actions::tail::ShardRef;
-use oss_transport::actions::write::{BulkOperation, BulkOutcome, BulkRequest, BulkResponse};
+use oss_transport::actions::write::{BulkRequest, BulkResponse};
 use oss_transport::client::CallError;
-use oss_writer::bulk::{IndexInfo, ItemResult, Kind, Owner, Planned};
-use oss_writer::index::{Fetched, Outcome, Written};
+use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, Purpose};
+use oss_writer::index::Fetched;
 
 use crate::departed::Departed;
+
+mod wire;
 use crate::forward::{BulkForwarder, ForwardError};
 use crate::push_link::Leases;
 use crate::read_forward::GetSend;
 use crate::writer::{PrepareOutcome, Routes};
+use wire::{operation, result_of};
 
 /// Which indexes exist.
 pub trait IndexSource: Send + Sync {
@@ -36,6 +39,15 @@ pub trait IndexSource: Send + Sync {
     /// request; none when nothing holds it.
     fn cached(&self, _name: &str) -> Option<IndexInfo> {
         None
+    }
+
+    /// As [`Routes::resolve`]: an alias's member for `purpose`.
+    ///
+    /// # Errors
+    ///
+    /// Core's refusal of an alias with no member for `purpose`.
+    fn resolve(&self, name: &str, _purpose: Purpose) -> Result<Option<IndexInfo>, Exception> {
+        Ok(self.index(name))
     }
 }
 
@@ -187,71 +199,6 @@ fn failed_all(
 /// marker its message ends with.
 pub(crate) const NOT_OWNER_MARK: &str = "[serverless:not_owner]";
 
-/// The wire form of one item, or why it cannot be sent.
-fn operation<'i>(item: &'i Planned<'_>) -> Result<BulkOperation<'i>, &'static str> {
-    let a = &item.op.action;
-    let deletion = match a.kind {
-        Kind::Update => return Err("an update cannot be forwarded"),
-        Kind::Delete => true,
-        Kind::Index | Kind::Create => false,
-    };
-    // Borrowed from the parsed item: the request is encoded before the
-    // item is dropped, so the source is held once.
-    let source = if deletion {
-        std::borrow::Cow::Borrowed("")
-    } else {
-        std::borrow::Cow::Borrowed(
-            std::str::from_utf8(&item.op.source)
-                .map_err(|_| "the document source is not valid UTF-8")?,
-        )
-    };
-    Ok(BulkOperation {
-        // ALLOC: one id an item.
-        id: item.id.to_owned(),
-        source,
-        deletion,
-        if_seq_no: a.expect.if_seq_no,
-        if_primary_term: a.expect.if_primary_term,
-        require_absent: a.kind == Kind::Create || a.create,
-        routing: a.routing.clone(),
-    })
-}
-
-fn result_of(outcome: &BulkOutcome, index: &IndexInfo, shard: u32) -> ItemResult {
-    if let Some(reason) = &outcome.failure {
-        let (status, kind) = if outcome.conflict {
-            (409, "version_conflict_engine_exception")
-        } else if outcome.retryable {
-            (429, "es_rejected_execution_exception")
-        } else {
-            (500, "forwarded_write_exception")
-        };
-        return ItemResult::Failed {
-            status,
-            error: Exception::new(kind, reason.clone())
-                // ALLOC: three short fields an item that failed.
-                .with_meta("index", Meta::Str(index.name.clone()))
-                .with_meta("shard", Meta::Str(shard.to_string()))
-                .with_meta("index_uuid", Meta::Str(index.uuid.clone())),
-        };
-    }
-    let kind = match (outcome.deletion, outcome.found, outcome.created) {
-        (true, true, _) => Outcome::Deleted,
-        (true, false, _) => Outcome::NotFound,
-        (false, _, true) => Outcome::Created,
-        (false, _, false) => Outcome::Updated,
-    };
-    ItemResult::Written {
-        written: Written {
-            outcome: kind,
-            version: outcome.version,
-            seq_no: outcome.seq_no,
-            primary_term: outcome.primary_term,
-        },
-        forced_refresh: false,
-    }
-}
-
 impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
     fn index(&self, name: &str) -> Option<IndexInfo> {
         self.indexes.index(name)
@@ -259,6 +206,10 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
 
     fn cached(&self, name: &str) -> Option<IndexInfo> {
         self.indexes.cached(name)
+    }
+
+    fn resolve(&self, name: &str, purpose: Purpose) -> Result<Option<IndexInfo>, Exception> {
+        self.indexes.resolve(name, purpose)
     }
 
     fn owner(&self, index: &IndexInfo, shard: u32) -> Owner {

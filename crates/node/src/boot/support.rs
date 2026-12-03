@@ -170,6 +170,14 @@ impl IndexSource for DescriptorRoutes {
     fn cached(&self, name: &str) -> Option<oss_writer::bulk::IndexInfo> {
         Routes::cached(self, name)
     }
+
+    fn resolve(
+        &self,
+        name: &str,
+        purpose: oss_writer::bulk::Purpose,
+    ) -> Result<Option<oss_writer::bulk::IndexInfo>, oss_rest::Exception> {
+        Routes::resolve(self, name, purpose)
+    }
 }
 
 /// How long a bucket member stays a candidate before the sweep takes it out:
