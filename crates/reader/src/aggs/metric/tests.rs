@@ -76,7 +76,7 @@ fn every_served_metric_parses_in_request_order() {
     for m in Metric::ALL {
         assert_eq!(Metric::from_name(m.name()), Some(m));
     }
-    assert_eq!(Metric::from_name("sampler"), None);
+    assert_eq!(Metric::from_name("diversified_sampler"), None);
 }
 
 #[test]
@@ -121,8 +121,8 @@ fn malformed_aggregations_fail_as_opensearch_fails_them() {
             "Unknown aggregation type [nope]",
         ),
         (
-            r#"{"aggs":{"a":{"sampler":{"filters":{}}}}}"#,
-            "the [sampler] aggregation is not supported by this node yet",
+            r#"{"aggs":{"a":{"diversified_sampler":{"filters":{}}}}}"#,
+            "the [diversified_sampler] aggregation is not supported by this node yet",
         ),
         (
             r#"{"aggs":{"h":{"histogram":{"field":"n","interval":1},"aggs":{"s":{"sum":{"field":"n"}},"d":{"derivative":{"buckets_path":"s"},"meta":{}}}}}}"#,

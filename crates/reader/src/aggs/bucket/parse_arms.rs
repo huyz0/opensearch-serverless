@@ -110,6 +110,12 @@ pub fn parse_bucket(p: &mut Parser<'_>, agg: &mut MetricAgg) -> Result<bool, Dsl
             // ALLOC: one box an `ip_range`, bounded by the body's recording.
             (agg.field, agg.filters) = (field, Some(Box::new(spec)));
         }
+        Metric::Sampler => {
+            // ALLOC: one box a `sampler`, bounded by the body's recording.
+            agg.filters = Some(Box::new(crate::aggs::bucket::sampler::parse_sampler_body(
+                p, &name,
+            )?));
+        }
         Metric::Missing => {
             let (field, spec) = parse_missing_body(p)?;
             // ALLOC: one box a `missing`, bounded by the body's recording.

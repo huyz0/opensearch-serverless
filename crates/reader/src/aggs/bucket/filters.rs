@@ -30,6 +30,9 @@ pub struct FiltersSpec {
     /// An `ip_range`'s ranges: each filter's `from` and `to` as text, `None`
     /// for an open end; empty for every other aggregation.
     pub bounds: Vec<(Option<String>, Option<String>)>,
+    /// A `sampler`'s `shard_size`: its one filter is the shard's top that
+    /// many documents by score; `None` for every other aggregation.
+    pub sample: Option<usize>,
 }
 
 /// `String.compareTo`: by UTF-16 code unit.
@@ -56,6 +59,8 @@ pub enum FilterKind {
     ReverseNested,
     /// `ip_range`: each bucket also writes its range's bounds.
     IpRange,
+    /// `sampler`.
+    Sampler,
 }
 
 impl FilterKind {
@@ -68,6 +73,7 @@ impl FilterKind {
             Metric::Nested => Self::Nested,
             Metric::ReverseNested => Self::ReverseNested,
             Metric::IpRange => Self::IpRange,
+            Metric::Sampler => Self::Sampler,
             _ => Self::Filters,
         }
     }
@@ -82,6 +88,7 @@ impl FilterKind {
             Self::Nested => "nested",
             Self::ReverseNested => "reverse_nested",
             Self::IpRange => "ip_range",
+            Self::Sampler => "sampler",
         }
     }
 }
