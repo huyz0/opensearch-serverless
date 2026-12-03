@@ -118,3 +118,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0109](0109-a-search-skips-cold-shards-its-digest-rules-out.md) | A search skips the cold shards a pruning digest rules out, and caps the cold shards it opens | Accepted |
 | [0110](0110-adaptive-shards-split-online-from-the-published-commit.md) | Adaptive shards split online from the published commit | Accepted |
 | [0111](0111-a-commit-manifest-carries-its-live-document-count.md) | A commit manifest carries its live document count | Accepted |
+| [0112](0112-percolator-queries-are-analysed-at-index-time-through-an-injected-analyser.md) | Percolator queries are analysed at index time through an injected analyser | Accepted |
