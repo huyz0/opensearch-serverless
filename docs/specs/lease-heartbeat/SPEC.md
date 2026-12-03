@@ -54,9 +54,10 @@ Two independent reviews, briefed with this document and the ADR, not the author'
 
 ## Build record
 
-The verdict slice (probe action, judge, per-observer cap) was reviewed by two independent code reviewers. Open items they found that stay open, so `verdict` stays off until they land:
+The verdict slice (probe action, judge, per-observer cap) was reviewed by two independent code reviewers. Open items they found that stay open, so `verdict` stays off until they land (the cap item below has landed and is kept for the record):
 
-- The cap of `max(2, N/50)` is held per observer today, not in total. AC-4's cluster bound needs a count shared through the members index CAS; until then a correlated crash can be revoked in one round by each victim's own watchers.
+- The cap of `max(2, N/50)` a minute is now counted across the cluster in its own register, `cluster/members/members-verdicts` (the times of the last minute's verdicts, taken by compare-and-swap, 1 GET and 1 PUT a verdict, budget row `lease.heartbeat.verdict.slot_requests`). It is a register of its own and not a field of the members index, so no existing record changes. An observer also keeps its own count first, which costs no request.
 - The stand-down sample is the deterministic top 20 by rendezvous rank, not a random sample.
 - A revoke whose index step fails leaves the lease revoked and the index entry; nothing in the judge retries it (AC-13's peer finish covers the crash case only).
 - A co-watcher's `silent` answer is one fresh ping of its own, not 15 s without an ack; the three probes outside the ring carry the protection.
+- The cluster register, from two more independent reviews: the watchers of one dead node share one slot (a line is the verdict time and `node#ephemeral`); a slot taken for a verdict that then finds the node renewed, or loses the revoke swap, is kept for the minute, which errs toward fewer revokes; a time more than a minute from an observer's clock is ignored, so a fast clock cannot hold slots; a register that cannot be decoded blocks verdicts (fail closed) until an operator deletes it; each observer computes its own cap from its own view of the fleet, so views that differ widely admit slightly different counts. Someone should confirm the Java shell never lists `cluster/members/`.

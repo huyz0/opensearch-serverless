@@ -61,7 +61,7 @@ pub fn check_node_id(node_id: &str) -> Result<(), FormatError> {
     Ok(())
 }
 
-fn check_base(base: &str) -> Result<(), FormatError> {
+pub(crate) fn check_base(base: &str) -> Result<(), FormatError> {
     if base.is_empty() || base.ends_with('/') {
         Ok(())
     } else {

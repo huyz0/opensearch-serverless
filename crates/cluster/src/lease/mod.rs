@@ -25,6 +25,7 @@
 mod dead;
 pub mod early_revoke;
 pub mod heartbeat;
+mod ledger;
 mod membership;
 mod oracle;
 mod peer_view;
