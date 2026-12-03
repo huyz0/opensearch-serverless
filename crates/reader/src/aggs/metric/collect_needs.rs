@@ -46,6 +46,7 @@ pub(super) fn needs(metric: Metric) -> u8 {
         | Metric::Filter
         | Metric::Missing
         | Metric::IpRange
+        | Metric::Sampler
         | Metric::Global
         | Metric::Composite
         | Metric::MultiTerms

@@ -60,6 +60,7 @@ pub mod rare;
 pub mod rare_collect;
 pub mod rare_parse;
 pub mod running;
+pub mod sampler;
 pub mod significant;
 pub mod significant_collect;
 pub mod significant_parse;

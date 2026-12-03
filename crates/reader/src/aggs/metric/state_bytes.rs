@@ -55,6 +55,7 @@ pub fn state_bytes(aggs: &[MetricAgg]) -> usize {
             | Metric::Filter
             | Metric::Missing
             | Metric::IpRange
+            | Metric::Sampler
             | Metric::Global
             | Metric::AdjacencyMatrix => agg
                 .filters

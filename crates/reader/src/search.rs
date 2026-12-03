@@ -324,7 +324,7 @@ pub fn search_with<S: BlobStore + 'static>(
         crate::aggs::bucket::check_limits(agg)?;
     }
     crate::aggs::bucket::nested_agg::check_placement(&source.aggs)?;
-    let filter_plans = filters_collect::plan(&source.aggs, &cx)
+    let mut filter_plans = filters_collect::plan(&source.aggs, &cx)
         .map_err(|f| ShardError::of_plan(shard_failure(f, index, &meta.uuid)))?;
     let numeric_sort = sort
         .as_ref()
@@ -344,6 +344,14 @@ pub fn search_with<S: BlobStore + 'static>(
     }
     let segments = opened.as_open_segments();
     let query = crate::search_join::resolve(shard, &segments, &norms, query)?;
+    crate::aggs::bucket::sampler::resolve(
+        &source.aggs,
+        &mut filter_plans,
+        &segments,
+        &norms,
+        &query,
+        cx.max_doc,
+    )?;
     let match_all = to_lucene(&crate::dsl::Query::MatchAll { boost: 1.0 }, &cx)
         .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
     let mut aggregations = metric::collect_with_auto(

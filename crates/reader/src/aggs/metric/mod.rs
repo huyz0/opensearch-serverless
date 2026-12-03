@@ -159,6 +159,8 @@ pub enum Metric {
     /// `ip_range`: the documents counted in each of given ranges or CIDR
     /// blocks of an `ip` field.
     IpRange,
+    /// `sampler`: the sub-aggregations over the shard's top documents by score.
+    Sampler,
     /// `geohash_grid`.
     GeohashGrid,
     /// `geotile_grid`.
@@ -169,7 +171,7 @@ pub enum Metric {
 
 impl Metric {
     /// Every metric served, by its aggregation type name.
-    pub const ALL: [Metric; 38] = [
+    pub const ALL: [Metric; 39] = [
         Metric::Min,
         Metric::Max,
         Metric::Sum,
@@ -208,6 +210,7 @@ impl Metric {
         Metric::GeoBounds,
         Metric::GeoDistance,
         Metric::IpRange,
+        Metric::Sampler,
     ];
 
     /// The aggregation type name.
@@ -251,6 +254,7 @@ impl Metric {
             Metric::GeotileGrid => "geotile_grid",
             Metric::GeohexGrid => "geohex_grid",
             Metric::IpRange => "ip_range",
+            Metric::Sampler => "sampler",
         }
     }
 
