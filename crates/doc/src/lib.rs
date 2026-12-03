@@ -8,5 +8,6 @@
 pub mod document;
 pub mod fast;
 pub mod geometry;
+pub mod ip;
 pub mod lucene;
 pub mod mapping;

@@ -455,6 +455,23 @@ impl Indexer {
                     });
                 }
             }
+            // `IpFieldMapper.parseCreateField`: the point and the doc value
+            // (one `InetAddressField` when both), and the stored bytes.
+            (Shape::Ip, FieldValue::Ip(bytes)) => {
+                if spec.points {
+                    out.point(number, bytes.to_vec());
+                }
+                if spec.doc_values {
+                    // ALLOC: one doc value, 16 bytes.
+                    out.doc_values.push(StoredField {
+                        field_number: number,
+                        value: Stored::Binary(bytes.to_vec()),
+                    });
+                }
+                if spec.store {
+                    out.stored(number, Stored::Binary(bytes.to_vec()));
+                }
+            }
             (Shape::Bool, FieldValue::Bool(b)) => {
                 let text = if *b { "T" } else { "F" };
                 if spec.inverted() {

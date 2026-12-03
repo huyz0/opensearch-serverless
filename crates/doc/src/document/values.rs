@@ -32,6 +32,8 @@ pub enum FieldValue {
     /// A term of a percolator field's `extraction_result` sub-field
     /// (`PercolatorFieldMapper.processQuery`): untokenized, docs only.
     Extraction(&'static str),
+    /// An `ip`'s 16 bytes (`InetAddressPoint.encode`).
+    Ip(crate::ip::Encoded),
     /// A `geo_point`'s latitude and longitude.
     GeoPoint {
         /// Degrees north.
@@ -113,6 +115,7 @@ pub fn take(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
         FieldType::Boolean => boolean(leaf, tok, at),
         FieldType::Date => date(leaf, tok, at),
         FieldType::Number(ty) => number(leaf, ty, tok, at),
+        FieldType::Ip => ip(leaf, tok, at),
         FieldType::RankFeature => super::feature::read(tok, at),
         // Read by the walker, which holds the array's tokens.
         FieldType::Knn => Err(MappingError::unsupported("knn_vector values")),
@@ -144,6 +147,26 @@ fn keyword(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
         return Ok(Taken::Nothing);
     }
     Ok(Taken::Value(FieldValue::Keyword(value)))
+}
+
+/// `IpFieldMapper.getFieldValue`: `textOrNull`, else `null_value`, read by
+/// `InetAddresses.forString`.
+fn ip(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
+    let text = match text_or_null(tok, at)? {
+        Some(t) => t,
+        None => match leaf.get("null_value").and_then(Value::text) {
+            // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
+            Some(n) => n.to_owned(),
+            None => return Ok(Taken::Nothing),
+        },
+    };
+    match crate::ip::parse(&text) {
+        Some(bytes) => Ok(Taken::Value(FieldValue::Ip(bytes))),
+        // ALLOC: document parse or error path; bounded by the document's bytes (the HTTP body bound).
+        None => Err(MappingError::illegal_argument(&format!(
+            "'{text}' is not an IP string literal."
+        ))),
+    }
 }
 
 fn boolean(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
