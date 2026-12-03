@@ -280,17 +280,8 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
         {
             Format::Raw
         }
-        FieldType::Keyword if agg.metric == Metric::ValueCount => {
-            return Err(bad_request(Failure::plain(
-                "illegal_argument_exception",
-                // ALLOC: error path; one message.
-                format!(
-                    "[{}] of the keyword field [{}] is not supported by this node yet",
-                    agg.metric.name(),
-                    agg.field
-                ),
-            )));
-        }
+        // Counted by the field's ordinals (`ordinal_values`).
+        FieldType::Keyword | FieldType::Ip if agg.metric == Metric::ValueCount => Format::Raw,
         FieldType::Keyword => {
             return Err(bad_request(Failure::plain(
                 "illegal_argument_exception",
@@ -331,12 +322,7 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
             }
             Format::Raw
         }
-        FieldType::Ip
-            if !matches!(
-                agg.metric,
-                Metric::ValueCount | Metric::SignificantTerms | Metric::RareTerms
-            ) =>
-        {
+        FieldType::Ip if !matches!(agg.metric, Metric::SignificantTerms | Metric::RareTerms) => {
             return Err(bad_request(Failure::plain(
                 "illegal_argument_exception",
                 // ALLOC: error path; one message.
@@ -392,7 +378,9 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
     // Once the field is one the aggregation reads, as Java replaces missing
     // values after resolving the values source.
     super::missing::check(agg, super::missing::Over::Field(&field.ty))?;
-    if matches!(field.ty, FieldType::Keyword | FieldType::Ip) || agg.metric == Metric::RareTerms {
+    if (matches!(field.ty, FieldType::Keyword | FieldType::Ip) && agg.metric != Metric::ValueCount)
+        || agg.metric == Metric::RareTerms
+    {
         return Ok(Resolved::Keyword);
     }
     if let Some(option) = agg.terms.as_ref().and_then(|t| t.keyword.first_set()) {

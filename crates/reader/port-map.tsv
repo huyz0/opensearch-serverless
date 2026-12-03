@@ -101,6 +101,8 @@ src/aggs/mod.rs	new		module root: aggregations on one shard
 src/aggs/metric/mod.rs	new		module root: the served metrics and the state each holds
 src/aggs/metric/long_value.rs	port	libs/core/src/main/java/org/opensearch/core/xcontent/AbstractXContentParser.java@3.10.0	longValue with coercion (Numbers.toLong)
 src/aggs/metric/mad.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalMedianAbsoluteDeviation.java@3.10.0	computeMedianAbsoluteDeviation over a settled digest; the reduce is in partial.rs
+src/aggs/metric/ordinal_values.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/ValueCountAggregator.java@3.10.0	the Bytes values source counted by docValueCount: a keyword or ip field's segment ordinals, one a distinct value
+src/aggs/metric/ordinal_values_tests.rs	new		tests of ordinal_values.rs
 src/aggs/metric/parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/AggregatorFactories.java@3.10.0	parseAggregators, and the ObjectParser of ValuesSourceAggregationBuilder.declareFields for the served metrics; SearchModule's registered aggregation names
 src/aggs/metric/collect.rs	port	server/src/main/java/org/opensearch/search/aggregations/support/ValuesSourceConfig.java@3.10.0	the values come from lucene-aggs' port of the metric aggregators
 src/aggs/metric/partial.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/InternalStats.java@3.10.0	the shard-level state of InternalMin, InternalMax, InternalSum, InternalAvg, InternalStats, InternalExtendedStats and InternalValueCount, each reduce, and CompensatedSum.add
