@@ -348,13 +348,17 @@ fn measure_filtered() {
             "50% b2=b0",
             "b2",
             "b0",
-            (0..n).filter(|i| group[*i].is_multiple_of(2)).collect::<Vec<_>>(),
+            (0..n)
+                .filter(|i| group[*i].is_multiple_of(2))
+                .collect::<Vec<_>>(),
         ),
         (
             "10% b10=b0",
             "b10",
             "b0",
-            (0..n).filter(|i| group[*i].is_multiple_of(10)).collect::<Vec<_>>(),
+            (0..n)
+                .filter(|i| group[*i].is_multiple_of(10))
+                .collect::<Vec<_>>(),
         ),
         (
             "1% g=g0",
