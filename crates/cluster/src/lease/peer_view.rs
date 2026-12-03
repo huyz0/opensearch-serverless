@@ -109,7 +109,7 @@ impl Membership {
     ) -> Result<(Refreshed, Origin), ClusterError> {
         let writing = {
             let view = lock(&self.view);
-            self.writes_digest(&view, self.clock.now_millis())
+            self.writes_digest(&view, self.clock.now_millis(), None)
         };
         if !writing {
             for _ in 0..PULL_ATTEMPTS {
