@@ -13,6 +13,7 @@ mod early;
 mod early_bounds;
 mod head_registers;
 mod heads;
+mod idle_measure;
 mod java;
 mod provider;
 mod refresh;
