@@ -9,10 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use oss_doc::mapping::json::write_str;
 use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_rest::{Exception, RestError};
-use oss_transport::actions::tasks::{TaskRequest, TaskResponse};
 
 use super::task_forward::TaskSend;
-use crate::forward::ForwardError;
 
 /// The most tasks running at once; each has a thread.
 pub(super) const MAX_RUNNING: usize = 32;
@@ -48,10 +46,21 @@ struct Entry {
     start: u64,
     end: u64,
     cancel: Arc<AtomicBool>,
+    /// The user a search job runs for; only they see and cancel it, here.
+    owner: Option<String>,
     outcome: Option<Outcome>,
     /// A by-query walk's counts; none for a scheduled run.
     progress: Option<Arc<Progress>>,
     _held: Reservation,
+}
+
+/// Whether `viewer` may see `entry`: any task without an owner, and an owned
+/// one only for its owner.
+fn visible(entry: &Entry, viewer: Option<&str>) -> bool {
+    match &entry.owner {
+        None => true,
+        Some(owner) => viewer == Some(owner.as_str()),
+    }
 }
 
 #[derive(Default)]
@@ -167,6 +176,7 @@ impl Tasks {
             start: now,
             end: now,
             cancel: Arc::clone(&cancel),
+            owner: None,
             outcome: None,
             progress: Some(Arc::default()),
             _held: held,
@@ -185,6 +195,7 @@ impl Tasks {
         &self,
         action: &str,
         description: &str,
+        owner: Option<&str>,
         now: u64,
     ) -> Result<(u64, Arc<AtomicBool>), RestError> {
         let mut state = self.lock();
@@ -206,6 +217,7 @@ impl Tasks {
             start: now,
             end: now,
             cancel: Arc::clone(&cancel),
+            owner: owner.map(str::to_owned), // ALLOC: one user name a run.
             outcome: None,
             progress: None,
             _held: held,
@@ -275,78 +287,30 @@ impl Tasks {
         })
     }
 
-    /// This node's answer to `request`: what `GET /_tasks/{id}` or the
-    /// cancel would send.
-    pub fn call(&self, request: TaskRequest, now: u64) -> TaskResponse {
-        if !request.cancel && request.number == oss_transport::actions::tasks::LIST {
-            return TaskResponse {
-                status: 200,
-                body: self.running_json(request.actions.as_deref(), now),
-            };
-        }
-        let result = if request.cancel {
-            self.cancel(request.number, now)
-        } else {
-            self.get(request.number, now)
-        };
-        match result {
-            Ok(body) => TaskResponse { status: 200, body },
-            Err(error) => {
-                let mut out = Vec::new();
-                let _ = error.write_body(&mut out);
-                TaskResponse {
-                    status: error.status(),
-                    body: String::from_utf8(out).unwrap_or_default(),
-                }
-            }
-        }
-    }
-
-    /// Asks node `node` to answer `request`, for a task id that names it.
-    ///
-    /// # Errors
-    ///
-    /// 404 when no forwarding is wired or no live node holds the id's node,
-    /// 503 when the call failed.
-    pub(super) fn remote(
-        &self,
-        node: &str,
-        request: TaskRequest,
-    ) -> Result<TaskResponse, RestError> {
-        let number = request.number;
-        let gone = || {
-            // ALLOC: error path; one message.
-            not_found(format!(
-                "task [{node}:{number}] belongs to node [{node}], which this node cannot reach"
-            ))
-        };
-        let Some(forward) = self.forward.get() else {
-            return Err(gone());
-        };
-        match forward.call(node, request) {
-            Ok(answer) => Ok(answer),
-            Err(ForwardError::NoPeer | ForwardError::Gone) => Err(gone()),
-            Err(error) => Err(RestError::simple(
-                503,
-                // ALLOC: error path; one message.
-                format!("the node holding the task did not answer: {error}"),
-            )),
-        }
-    }
-
     /// `GET /_tasks/{id}`'s body.
     ///
     /// # Errors
     ///
     /// 404 for a task that is not here (never ran, restarted away, expired).
+    #[cfg(test)]
     pub(super) fn get(&self, id: u64, now: u64) -> Result<String, RestError> {
+        self.get_as(id, None, now)
+    }
+
+    /// `get` for the user `viewer`; a task owned by another user is not found.
+    pub(super) fn get_as(
+        &self,
+        id: u64,
+        viewer: Option<&str>,
+        now: u64,
+    ) -> Result<String, RestError> {
         let mut state = self.lock();
         Self::expire(&mut state, now);
         let entry = state
             .running
             .iter()
             .chain(state.kept.iter())
-            .find(|e| e.id == id)
+            .find(|e| e.id == id && visible(e, viewer))
             .ok_or_else(|| not_found(format!("task [{}:{id}] isn't found", self.node)))?;
         let mut out = String::new();
         let _ = write!(
@@ -374,12 +338,25 @@ impl Tasks {
     }
 
     /// `GET /_tasks`'s body: the running tasks, those of `actions` when given.
+    #[cfg(test)]
     pub(super) fn running_json(&self, actions: Option<&str>, now: u64) -> String {
         self.listing(actions, false, now)
     }
 
     /// `running_json`, with each task's `status` when `detailed`.
+    #[cfg(test)]
     pub(super) fn listing(&self, actions: Option<&str>, detailed: bool, now: u64) -> String {
+        self.listing_as(actions, detailed, None, now)
+    }
+
+    /// `listing` of the tasks `viewer` may see.
+    pub(super) fn listing_as(
+        &self,
+        actions: Option<&str>,
+        detailed: bool,
+        viewer: Option<&str>,
+        now: u64,
+    ) -> String {
         let mut state = self.lock();
         Self::expire(&mut state, now);
         let mut out = String::new();
@@ -390,7 +367,7 @@ impl Tasks {
         out.push_str(r#","tasks":{"#);
         let mut first = true;
         for entry in &state.running {
-            if !matches_actions(actions, &entry.action) {
+            if !matches_actions(actions, &entry.action) || !visible(entry, viewer) {
                 continue;
             }
             if !first {
@@ -414,13 +391,24 @@ impl Tasks {
     /// # Errors
     ///
     /// 404 for a task that is not running.
+    #[cfg(test)]
     pub(super) fn cancel(&self, id: u64, now: u64) -> Result<String, RestError> {
+        self.cancel_as(id, None, now)
+    }
+
+    /// `cancel` for the user `viewer`; a task owned by another user is not found.
+    pub(super) fn cancel_as(
+        &self,
+        id: u64,
+        viewer: Option<&str>,
+        now: u64,
+    ) -> Result<String, RestError> {
         let mut state = self.lock();
         Self::expire(&mut state, now);
         let entry = state
             .running
             .iter()
-            .find(|e| e.id == id)
+            .find(|e| e.id == id && visible(e, viewer))
             .ok_or_else(|| not_found(format!("task [{}:{id}] isn't running", self.node)))?;
         entry.cancel.store(true, Ordering::Relaxed);
         let mut out = String::from(r#"{"nodes":{"#);
@@ -481,6 +469,7 @@ impl Tasks {
 #[cfg(test)]
 mod tests;
 
+mod answer;
 mod progress;
 mod slot;
 mod text;

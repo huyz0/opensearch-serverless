@@ -390,7 +390,7 @@ impl RunTasks for Registry {
         None
     }
 
-    fn begin_action(&self, action: &str, description: &str) -> Option<RunTask> {
+    fn begin_action(&self, action: &str, description: &str, _: Option<&str>) -> Option<RunTask> {
         if self.refuse.load(Ordering::Relaxed) {
             return None;
         }

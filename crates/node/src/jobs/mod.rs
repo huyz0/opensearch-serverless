@@ -241,6 +241,7 @@ impl Jobs {
             tasks.begin_action(
                 "cluster:search/job",
                 &format!("asynchronous search [{}]", self.id(num)),
+                Some(&who.user),
             )
         });
         let cancel = task
