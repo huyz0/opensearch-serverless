@@ -57,6 +57,10 @@ impl<'a> ReindexChange<'a> {
 impl Change for ReindexChange<'_> {
     type Error = RestError;
 
+    fn split(&self, _: u64) -> (u64, u64, u64) {
+        (self.updated, self.created, self.deleted)
+    }
+
     fn apply(&mut self, hit: &Hit, refresh: bool) -> Result<Applied, RestError> {
         let shard = crate::get_route::shard_of(self.source, &hit.id, None)?;
         let found = self

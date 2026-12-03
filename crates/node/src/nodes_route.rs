@@ -324,6 +324,37 @@ fn split(
     Ok((nodes, metrics))
 }
 
+/// A node's description as a task listing writes it, core's
+/// `DiscoveryNode` fields: `"name":..,"transport_address":..,"host":..,
+/// "ip":..,"roles":[..]` and `"attributes":{..}` when the node has any.
+pub(crate) fn task_node_fields(lease: &NodeLease) -> String {
+    use oss_doc::mapping::json::write_str;
+    let host = host_of(&lease.address);
+    // ALLOC: one short fragment a listing, a node's description.
+    let mut out = String::from(r#""name":"#);
+    write_str(&mut out, lease.display_name());
+    out.push_str(r#","transport_address":"#);
+    write_str(&mut out, &lease.address);
+    out.push_str(r#","host":"#);
+    write_str(&mut out, host);
+    out.push_str(r#","ip":"#);
+    write_str(&mut out, host);
+    out.push_str(r#","roles":["#);
+    for (i, role) in lease.roles().iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_str(&mut out, role);
+    }
+    out.push(']');
+    if let Some(zone) = lease.zone() {
+        out.push_str(r#","attributes":{"zone":"#);
+        write_str(&mut out, zone);
+        out.push('}');
+    }
+    out
+}
+
 /// The host part of a `host:port` or `[v6]:port` address.
 fn host_of(address: &str) -> &str {
     let host = address.rsplit_once(':').map_or(address, |(h, _)| h);
