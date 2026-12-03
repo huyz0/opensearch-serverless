@@ -207,7 +207,7 @@ fn sub_aggregations_are_refused_as_not_supported_yet() {
     // A metric sub-aggregation parses (the shard refuses it under a numeric
     // field); one of another kind is refused here.
     let body =
-        r#"{"aggs":{"t":{"terms":{"field":"n"},"aggs":{"m":{"percentiles":{"field":"n"}}}}}}"#;
+        r#"{"aggs":{"t":{"terms":{"field":"n"},"aggs":{"m":{"rare_terms":{"field":"tag"}}}}}}"#;
     let r = parse_chunks([body.as_bytes()])
         .expect_err("refused")
         .into_failure()

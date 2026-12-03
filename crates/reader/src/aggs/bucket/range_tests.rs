@@ -145,14 +145,14 @@ fn unserved_options_are_refused_as_not_supported_yet() {
     }
     assert!(reason(r#"{"field":"n","ranges":[{"from":"2020-01-01"}]}"#).contains("given as text"));
     assert!(reason(r#"{"field":"n","ranges":[{"to":"5"}]}"#).contains("[range]'s [to]"));
-    let sub = r#"{"aggs":{"r":{"range":{"field":"n","ranges":[{"to":1}]},"aggs":{"h":{"percentiles":{"field":"n"}}}}}}"#;
+    let sub = r#"{"aggs":{"r":{"range":{"field":"n","ranges":[{"to":1}]},"aggs":{"h":{"rare_terms":{"field":"tag"}}}}}}"#;
     let failure = parse_chunks([sub.as_bytes()])
         .expect_err("refused")
         .into_failure();
     assert!(
         failure
             .reason
-            .contains("[percentiles] sub-aggregation of a [range]"),
+            .contains("[rare_terms] sub-aggregation of a [range]"),
         "{}",
         failure.reason
     );

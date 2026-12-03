@@ -149,13 +149,13 @@ fn unserved_keys_and_orders_are_refused_as_not_supported_yet() {
             "{body}"
         );
     }
-    let body = br#"{"aggs":{"h":{"histogram":{"field":"n","interval":1},"aggs":{"m":{"percentiles":{"field":"n"}}}}}}"#;
+    let body = br#"{"aggs":{"h":{"histogram":{"field":"n","interval":1},"aggs":{"m":{"rare_terms":{"field":"tag"}}}}}}"#;
     let e = parse_chunks([&body[..]])
         .expect_err("refused")
         .into_failure();
     assert!(
         e.reason
-            .contains("[percentiles] sub-aggregation of a [histogram]"),
+            .contains("[rare_terms] sub-aggregation of a [histogram]"),
         "{e:?}"
     );
 }

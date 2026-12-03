@@ -206,7 +206,26 @@ fn a_median_absolute_deviation_answers_over_a_numeric_field() {
         text.contains("[compression] must be greater than 0. Found [0.0] in [spread]"),
         "{text}"
     );
+    // Under a bucket, each bucket answers its own: one year has no spread.
     let nested = r#"{"size":0,"aggs":{"by":{"terms":{"field":"year"},"aggs":{"spread":{"median_absolute_deviation":{"field":"year"}}}}}}"#;
     let (status, text) = post("", nested);
-    assert_eq!(status, 400, "{text}");
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(r#""spread":{"value":0.0}"#), "{text}");
+}
+
+// docs/specs/sketch-sub-aggs AC-5: sketches whose buckets' worst case does
+// not fit the query pool are refused before the search; the same request at
+// the default precision is served.
+#[test]
+fn sketches_under_buckets_that_do_not_fit_are_refused() {
+    // The index holds five years: at the largest compression each bucket's
+    // digests take about 4 MB, past the test node's 16 MB.
+    let big = r#"{"size":0,"aggs":{"by":{"terms":{"field":"year"},"aggs":{"c":{"percentiles":{"field":"year","percents":[50],"tdigest":{"compression":10000}}}}}}}"#;
+    let (status, text) = post("", big);
+    assert_eq!(status, 429, "{text}");
+    assert!(text.contains("circuit_breaking_exception"), "{text}");
+    let small = big.replace(r#","tdigest":{"compression":10000}"#, "");
+    let (status, text) = post("", &small);
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(r#""c":{"values":{"50.0":2002.0}}"#), "{text}");
 }

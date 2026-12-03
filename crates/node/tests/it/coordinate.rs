@@ -262,6 +262,40 @@ fn a_top_hits_under_a_bucket_is_merged_across_the_shards() {
     assert!(hits > 0);
 }
 
+// docs/specs/sketch-sub-aggs AC-4: each bucket's sketches are merged across
+// the shards. Both shards hold the same documents, so a bucket's year has
+// one distinct value and is its own median.
+#[test]
+fn a_cardinality_and_percentiles_under_a_bucket_merge_across_the_shards() {
+    let node = two("compat-paging-sort", "compat-paging-sort-uuid", "sketches");
+    let body = run(
+        &node,
+        "sketches",
+        2,
+        r#"{"size":0,"aggs":{"y":{"terms":{"field":"year","size":100},"aggs":{"c":{"cardinality":{"field":"year"}},"p":{"percentiles":{"field":"year","percents":[50]}}}}}}"#,
+        &grant,
+    )
+    .expect("searches");
+    let v: serde_json::Value = serde_json::from_str(&body).expect("json");
+    let buckets = v["aggregations"]["y"]["buckets"]
+        .as_array()
+        .expect("buckets");
+    assert!(!buckets.is_empty(), "{body}");
+    for bucket in buckets {
+        assert_eq!(bucket["c"]["value"].as_u64(), Some(1), "{bucket}");
+        assert_eq!(
+            bucket["p"]["values"]["50.0"].as_f64(),
+            bucket["key"].as_f64(),
+            "{bucket}"
+        );
+        assert_eq!(
+            bucket["doc_count"].as_u64().map(|n| n % 2),
+            Some(0),
+            "{bucket}"
+        );
+    }
+}
+
 // docs/specs/async-search AC-6: a search told to stop gives up before it
 // queries a shard, and one that is not told to answers as it always did.
 #[test]

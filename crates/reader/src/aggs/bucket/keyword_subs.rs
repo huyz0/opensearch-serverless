@@ -181,6 +181,10 @@ pub fn reserved<S: BlobStore + 'static>(
         .saturating_sub(joins.clone().count());
     let own = keyword_collect::reserved_bytes(shard, &agg.field, &spec, scalars, parent);
     let (terms, _, _) = keyword_collect::dictionary(shard, &agg.field);
+    // A sketch for every (owner, term) cell the engine sees.
+    let own = own.saturating_add(parent.cells(terms).saturating_mul(
+        crate::aggs::metric::sketch_subs::subs_bucket_bytes(shard, &agg.subs),
+    ));
     let under = Parent {
         cells: parent.cells(terms),
         kept: parent
@@ -273,6 +277,9 @@ fn build<S: BlobStore + 'static>(
             })
             // ALLOC: one value an owning bucket, bounded by the kept buckets.
             .collect());
+    }
+    if crate::aggs::metric::sketch_subs::is_sketch(agg.metric) {
+        return crate::aggs::metric::sketch_subs::values(agg, result, owners);
     }
     if agg.metric != Metric::Terms {
         let states = match result {
