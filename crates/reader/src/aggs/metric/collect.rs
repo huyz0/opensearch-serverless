@@ -196,16 +196,16 @@ pub(crate) fn node(agg: &MetricAgg, precision: u32, values: ValueKind) -> AggNod
         },
         Metric::Percentiles | Metric::PercentileRanks | Metric::MedianAbsoluteDeviation => {
             AggNode::Percentiles {
+                missing: super::missing::encoded(agg, values),
                 field,
-                missing: None,
                 kind: values,
                 compression: agg.percentiles.compression,
                 hdr: false,
             }
         }
         metric => AggNode::Metric {
+            missing: super::missing::encoded(agg, values),
             field,
-            missing: None,
             kind: values,
             source: Source::DocValues,
             needs: needs(metric),
@@ -475,7 +475,7 @@ pub fn collect<S: BlobStore + 'static>(
 
 #[cfg(test)]
 #[path = "collect_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "collect_decimal_tests.rs"]

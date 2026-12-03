@@ -11,7 +11,7 @@
 - `field`.
 - `compression`: a number or numeric text, default 1000. NaN, infinity or more than 10,000 is refused as not supported, the bound `percentiles` has. One of 0 or less fails as `[median_absolute_deviation] failed to parse field [compression]`, caused by the setter's message `[compression] must be greater than 0. Found [<n>] in [<name>]`.
 - An unknown key fails with the "unknown field" message.
-- `missing`, `format`, `value_type` and `script` are refused by name, as for the other metrics.
+- `missing`, read as for the other numeric metrics ([metric-missing](../metric-missing/SPEC.md)); `format`, `value_type` and `script` are refused by name.
 
 The shard collects the field's values into a digest of that compression, as `MedianAbsoluteDeviationAggregator` does. The reduce adds each shard's digest into a new one, in shard order (`InternalMedianAbsoluteDeviation.reduce`). Each is compressed before it is added, as Java's is: Java computes a shard's value when the result is made, and `centroids()` compresses its digest in place. One shard's result is not reduced at all, as `InternalAggregations.reduce` passes a lone metric result through. On one node that is the reader's own answer, and the coordinator passes it through too.
 

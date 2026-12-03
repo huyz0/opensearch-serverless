@@ -27,6 +27,7 @@ pub mod keyword_cardinality;
 pub mod long_value;
 pub mod mad;
 pub mod meta;
+pub(crate) mod missing;
 pub mod parse;
 mod parse_body;
 pub mod partial;
@@ -299,6 +300,9 @@ pub struct MetricAgg {
     pub scripted: Option<Box<scripted_metric::ScriptedMetricSpec>>,
     /// A `geo_bounds`' `wrap_longitude`; true for every other aggregation.
     pub wrap_longitude: bool,
+    /// `missing`, as written: the value a document without one reads, on the
+    /// numeric metrics that serve it; `None` when not set.
+    pub missing: Option<String>,
 }
 
 impl MetricAgg {
@@ -328,6 +332,7 @@ impl MetricAgg {
             scripted: None,
             script: None,
             wrap_longitude: true,
+            missing: None,
             // ALLOC: empty.
             subs: Vec::new(),
         }
@@ -469,6 +474,8 @@ mod collect_kind_tests;
 mod extended_stats_tests;
 #[cfg(test)]
 mod mad_tests;
+#[cfg(test)]
+mod missing_tests;
 
 #[cfg(test)]
 mod resolve_geo_tests;

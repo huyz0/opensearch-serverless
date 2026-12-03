@@ -40,6 +40,7 @@ fn agg(name: &str, metric: Metric, field: &str) -> MetricAgg {
         scripted: None,
         script: None,
         wrap_longitude: true,
+        missing: None,
         name: name.to_owned(),
         metric,
         field: field.to_owned(),
@@ -151,8 +152,8 @@ fn malformed_aggregations_fail_as_opensearch_fails_them() {
             "[1:30] [min] field doesn't support values of type: VALUE_NUMBER",
         ),
         (
-            r#"{"aggs":{"a":{"min":{"field":"n","missing":0}}}}"#,
-            "the [min] aggregation's [missing] is not supported by this node yet",
+            r#"{"aggs":{"a":{"min":{"field":"n","missing":{}}}}}"#,
+            "[1:44] [min] missing doesn't support values of type: START_OBJECT",
         ),
         (
             r#"{"aggs":{"a":{"sum":{"script":"1"}}}}"#,

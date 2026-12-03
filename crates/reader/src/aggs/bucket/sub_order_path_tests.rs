@@ -33,6 +33,7 @@ fn agg(name: &str, metric: Metric, subs: Vec<MetricAgg>) -> MetricAgg {
         scripted: None,
         script: None,
         wrap_longitude: true,
+        missing: None,
     }
 }
 

@@ -19,7 +19,7 @@ use crate::dsl::parse_chunks;
 use crate::search::{ShardError, search};
 use crate::{OpenShard, open_shard};
 
-pub(super) fn source(body: &str) -> crate::dsl::SearchSource {
+pub(crate) fn source(body: &str) -> crate::dsl::SearchSource {
     parse_chunks([body.as_bytes()]).expect("parses")
 }
 
@@ -29,7 +29,7 @@ fn shard(name: &str) -> OpenShard<Emulator> {
     shard_of(Spec::new(name, DOCS).segments_of(50).with_texts(1))
 }
 
-pub(super) fn shard_of(spec: Spec) -> OpenShard<Emulator> {
+pub(crate) fn shard_of(spec: Spec) -> OpenShard<Emulator> {
     let name = spec.name.clone();
     let config = BudgetConfig::new(4 << 20)
         .with_pool(Pool::Transport, 4 << 20)
@@ -45,12 +45,12 @@ pub(super) fn shard_of(spec: Spec) -> OpenShard<Emulator> {
     open_shard(Arc::new(store), cache, "", &name, 0).expect("opens")
 }
 
-pub(super) fn run(shard: &OpenShard<Emulator>, body: &str) -> Result<Vec<Partial>, ShardError> {
+pub(crate) fn run(shard: &OpenShard<Emulator>, body: &str) -> Result<Vec<Partial>, ShardError> {
     let source = source(body);
     search(shard, "idx", &source, &Analyzer::standard(None)).map(|h| h.aggregations)
 }
 
-pub(super) fn values(shard: &OpenShard<Emulator>, body: &str) -> Vec<Value> {
+pub(crate) fn values(shard: &OpenShard<Emulator>, body: &str) -> Vec<Value> {
     run(shard, body)
         .expect("searches")
         .into_iter()

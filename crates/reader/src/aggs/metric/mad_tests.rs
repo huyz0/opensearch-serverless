@@ -179,7 +179,7 @@ fn compression_is_read_defaulted_and_refused_as_java_does() {
         reason(r#"{"field":"n","nope":1}"#)
             .contains("[median_absolute_deviation] unknown field [nope]")
     );
-    for key in ["missing", "format", "value_type"] {
+    for key in ["format", "value_type"] {
         let got = reason(&format!(r#"{{"field":"n","{key}":"x"}}"#));
         assert!(
             got.contains(&format!(

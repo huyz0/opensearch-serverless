@@ -39,7 +39,7 @@ fn written(format: Format, value: &Value) -> String {
 // AC-4
 #[test]
 fn options_this_node_does_not_serve_are_refused_by_name() {
-    for key in ["missing", "format", "value_type"] {
+    for key in ["format", "value_type"] {
         let got = reason(&format!(r#"{{"field":"n","{key}":"x"}}"#));
         assert!(
             got.contains(&format!("the [extended_stats] aggregation's [{key}]")),
