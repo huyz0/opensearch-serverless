@@ -26,7 +26,8 @@ fn write_bound(
     #[allow(clippy::cast_possible_truncation)]
     let millis = value as i64;
     match (format, pattern, zone) {
-        (Format::Raw | Format::Double, _, _) => write_java_double(out, value),
+        // A `range` over a boolean field is refused when resolved.
+        (Format::Raw | Format::Double | Format::Boolean, _, _) => write_java_double(out, value),
         (Format::Date, Some(p), _) => p.write(out, millis, offset_ms(zone, millis)),
         (Format::Date, None, None) => write_date_of_double(out, value),
         (Format::Date, None, Some(_)) => {

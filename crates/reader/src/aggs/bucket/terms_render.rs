@@ -33,6 +33,8 @@ pub fn write_terms(out: &mut dyn Write, format: Format, result: &TermsResult) ->
             out.write_all(b",\"key_as_string\":\"")?;
             write_date(out, *key)?;
             out.write_all(b"\"")?;
+        } else if format == Format::Boolean {
+            write!(out, ",\"key_as_string\":\"{}\"", *key != 0)?;
         }
         write!(out, ",\"doc_count\":{count}")?;
         if reduced.spec.show_error {

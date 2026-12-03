@@ -158,3 +158,82 @@ fn a_boolean_field_is_fetched_as_true_or_false() {
         assert!(r.text().contains(reason), "{body}: {}", r.text());
     }
 }
+
+// AC-4
+#[test]
+fn a_boolean_field_sorts_as_zero_and_one() {
+    let dir = TempDir::new("boot-boolean-sort");
+    let node = boot(dir.path());
+    written(&node);
+    let r = search(
+        &node,
+        r#"{"size":10,"_source":false,"sort":[{"on":"asc"},"n"]}"#,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let text = r.text();
+    let order: Vec<&str> = text
+        .split("\"_id\":\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+        .collect();
+    assert_eq!(order, ["2", "4", "1", "3", "5"], "{text}");
+    assert!(text.contains(r#""sort":[0,2]"#), "{text}");
+    assert!(text.contains(r#""sort":[1,1]"#), "{text}");
+    let r = search(
+        &node,
+        r#"{"size":1,"_source":false,"sort":[{"on":"desc"},"n"]}"#,
+    );
+    assert!(r.text().contains(r#""_id":"1""#), "{}", r.text());
+}
+
+// AC-5
+#[test]
+fn a_boolean_field_aggregates_with_its_values_as_true_or_false() {
+    let dir = TempDir::new("boot-boolean-aggs");
+    let node = boot(dir.path());
+    written(&node);
+    let r = search(
+        &node,
+        r#"{"size":0,"aggs":{"t":{"terms":{"field":"on"}},"lo":{"min":{"field":"on"}},"hi":{"max":{"field":"on"}},"s":{"sum":{"field":"on"}},"a":{"avg":{"field":"on"}},"st":{"stats":{"field":"on"}},"c":{"value_count":{"field":"on"}},"u":{"cardinality":{"field":"on"}}}}"#,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let text = r.text();
+    for want in [
+        r#""t":{"doc_count_error_upper_bound":0,"sum_other_doc_count":0,"buckets":[{"key":0,"key_as_string":"false","doc_count":2},{"key":1,"key_as_string":"true","doc_count":2}]}"#,
+        r#""lo":{"value":0.0,"value_as_string":"false"}"#,
+        r#""hi":{"value":1.0,"value_as_string":"true"}"#,
+        r#""s":{"value":2.0,"value_as_string":"true"}"#,
+        r#""a":{"value":0.5,"value_as_string":"true"}"#,
+        r#""st":{"count":4,"min":0.0,"max":1.0,"avg":0.5,"sum":2.0,"min_as_string":"false","max_as_string":"true","avg_as_string":"true","sum_as_string":"true"}"#,
+        r#""c":{"value":4}"#,
+        r#""u":{"value":2}"#,
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    let r = search(
+        &node,
+        r#"{"size":0,"aggs":{"h":{"histogram":{"field":"on","interval":1}},"k":{"histogram":{"field":"on","interval":1,"keyed":true}}}}"#,
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+    let text = r.text();
+    for want in [
+        r#""h":{"buckets":[{"key_as_string":"false","key":0.0,"doc_count":2},{"key_as_string":"true","key":1.0,"doc_count":2}]}"#,
+        r#""k":{"buckets":{"false":{"key_as_string":"false","key":0.0,"doc_count":2},"true":{"key_as_string":"true","key":1.0,"doc_count":2}}}"#,
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    for (body, reason) in [
+        (
+            r#"{"aggs":{"r":{"range":{"field":"on","ranges":[{"to":1}]}}}}"#,
+            "aggregating a [boolean] field [on] is not supported by this node yet",
+        ),
+        (
+            r#"{"aggs":{"m":{"max":{"field":"on","missing":"true"}}}}"#,
+            "the [missing] of a [max] aggregation over a boolean field is not supported by this node yet",
+        ),
+    ] {
+        let r = search(&node, body);
+        assert_eq!(r.status, 400, "{body}: {}", r.text());
+        assert!(r.text().contains(reason), "{body}: {}", r.text());
+    }
+}

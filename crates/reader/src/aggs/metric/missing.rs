@@ -65,6 +65,10 @@ pub(crate) fn check(agg: &MetricAgg, over: Over<'_>) -> Result<(), ShardError> {
     ) {
         return refuse("");
     }
+    // Stock parses a boolean field's as `true` or `false`.
+    if let Over::Field(FieldType::Boolean) = over {
+        return refuse(" over a boolean field");
+    }
     // Stock parses the value on every values source, an empty or a script
     // one too, so a value it cannot parse fails first.
     let Some(value) = java_parse_double(text) else {

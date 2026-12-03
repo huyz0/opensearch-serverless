@@ -342,6 +342,24 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                 ),
             )));
         }
+        // `BooleanFieldType.docValueFormat`: the doc values 1 and 0, also as
+        // `true` and `false`.
+        FieldType::Boolean
+            if matches!(
+                agg.metric,
+                Metric::Terms
+                    | Metric::Min
+                    | Metric::Max
+                    | Metric::Sum
+                    | Metric::Avg
+                    | Metric::Stats
+                    | Metric::ValueCount
+                    | Metric::Cardinality
+                    | Metric::Histogram
+            ) =>
+        {
+            Format::Boolean
+        }
         other @ (FieldType::Unsupported(_) | FieldType::Ip | FieldType::Boolean) => {
             let what = other.refusal_name();
             return Err(bad_request(Failure::plain(

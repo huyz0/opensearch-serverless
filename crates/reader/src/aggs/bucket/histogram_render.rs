@@ -38,9 +38,9 @@ pub fn write_histogram(
             out.write_all(b"\":")?;
         }
         out.write_all(b"{")?;
-        if format == Format::Date {
+        if matches!(format, Format::Date | Format::Boolean) {
             out.write_all(b"\"key_as_string\":\"")?;
-            write_date_of_double(out, *key)?;
+            write_text(out, format, *key)?;
             out.write_all(b"\",")?;
         }
         out.write_all(b"\"key\":")?;
@@ -57,5 +57,6 @@ fn write_text(out: &mut dyn Write, format: Format, key: f64) -> io::Result<()> {
     match format {
         Format::Raw | Format::Double => write_java_double(out, key),
         Format::Date => write_date_of_double(out, key),
+        Format::Boolean => write!(out, "{}", key != 0.0),
     }
 }
