@@ -142,7 +142,7 @@ pub(crate) fn resolve<'a>(
                     add(field, boost);
                 }
             }
-        } else if cx.mapping.get(name).is_some() {
+        } else if cx.field(name)?.is_some() {
             add(name, boost);
         }
     }

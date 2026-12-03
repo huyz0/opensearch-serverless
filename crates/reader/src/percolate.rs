@@ -272,6 +272,13 @@ pub(crate) fn run<S: BlobStore + 'static>(
     // ALLOC: one entry a segment.
     let bases: Vec<i32> = segments.iter().map(|s| s.doc_base).collect();
     let readers = shard.reader.segment_readers();
+    // With the setting off a stored query verifies leniently, so one an
+    // earlier version accepted over a missing field still runs.
+    let unmapped = if crate::unmapped::maps_unmapped_as_text(&shard.meta.settings) {
+        crate::unmapped::Unmapped::AsText
+    } else {
+        crate::unmapped::Unmapped::Lenient
+    };
     for node in nodes {
         if node.documents.is_empty() {
             return Err(Failure::plain(
@@ -290,6 +297,7 @@ pub(crate) fn run<S: BlobStore + 'static>(
             now_millis: cx.now_millis,
             shard: None,
             volatile: None,
+            unmapped,
         };
         let Some(own) = overlay.reader() else {
             return Err(engine("the given documents built no segment"));

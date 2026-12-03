@@ -29,11 +29,17 @@ pub(crate) const KNN: &str = "index.knn";
 /// unit of an adaptive index splits, read by the writer's split trigger.
 pub(crate) const SPLIT_MAX_UNIT_BYTES: &str = "index.serverless.split.max_unit_bytes";
 
+/// `index.percolator.map_unmapped_fields_as_text`: whether a stored
+/// percolator query reads a field the mapping lacks as text, read when a
+/// shard opens.
+pub(crate) const PERCOLATOR_UNMAPPED_AS_TEXT: &str = "index.percolator.map_unmapped_fields_as_text";
+
 /// The least [`SPLIT_MAX_UNIT_BYTES`] takes.
 const SPLIT_MIN_UNIT_BYTES: u64 = 1 << 10;
 
-const READ: [&str; 8] = [
+const READ: [&str; 9] = [
     KNN,
+    PERCOLATOR_UNMAPPED_AS_TEXT,
     REFRESH_INTERVAL,
     PARTITION_SIZE,
     ROUTING_SHARDS,
@@ -55,6 +61,7 @@ pub(crate) fn is_static(key: &str) -> bool {
         key,
         KNN | PARTITION_SIZE
             | ROUTING_SHARDS
+            | PERCOLATOR_UNMAPPED_AS_TEXT
             | "index.codec"
             | "index.queries.cache.enabled"
             | "index.shard.check_on_startup"
@@ -107,7 +114,7 @@ pub(crate) fn checked(
     pipelines: bool,
     search: bool,
 ) -> Result<Vec<(String, String)>, RestError> {
-    // ALLOC: at most three entries.
+    // ALLOC: one entry a setting given, bounded by the body.
     let mut out: Vec<(String, String)> = Vec::new();
     for (key, value) in settings {
         let Some(value) = value.as_deref().map(str::trim) else {
@@ -143,6 +150,13 @@ pub(crate) fn checked(
             }
             KNN => {
                 knn_flag(value)?;
+            }
+            PERCOLATOR_UNMAPPED_AS_TEXT => {
+                if !matches!(value, "true" | "false") {
+                    return Err(bad(format!(
+                        "Failed to parse value [{value}] as only [true] or [false] are allowed."
+                    )));
+                }
             }
             SPLIT_MAX_UNIT_BYTES => {
                 if !value
@@ -282,6 +296,29 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn the_percolator_text_mode_is_true_or_false_and_static() {
+        for v in ["true", "false"] {
+            let got = checked(&given(&[(PERCOLATOR_UNMAPPED_AS_TEXT, v)]), 1, false, false);
+            assert_eq!(got.expect("kept").len(), 1, "{v}");
+        }
+        assert!(
+            checked(
+                &given(&[(PERCOLATOR_UNMAPPED_AS_TEXT, "yes")]),
+                1,
+                false,
+                false
+            )
+            .is_err()
+        );
+        assert!(is_known(PERCOLATOR_UNMAPPED_AS_TEXT) && is_static(PERCOLATOR_UNMAPPED_AS_TEXT));
+        #[cfg(feature = "reader")]
+        assert_eq!(
+            PERCOLATOR_UNMAPPED_AS_TEXT,
+            oss_reader::unmapped::MAP_UNMAPPED_AS_TEXT
+        );
     }
 
     #[test]

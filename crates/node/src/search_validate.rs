@@ -114,6 +114,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         now_millis: None,
                         shard: None,
                         volatile: None,
+                        unmapped: oss_reader::unmapped::Unmapped::Lenient,
                     };
                     let query = source.query.unwrap_or(Query::MatchAll { boost: 1.0 });
                     match to_lucene(&query, &cx) {

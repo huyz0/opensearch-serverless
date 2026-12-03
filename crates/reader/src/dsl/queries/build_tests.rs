@@ -34,6 +34,7 @@ fn context<'a>(mapping: &'a Mapping, analyzer: &'a Analyzer) -> QueryContext<'a>
         now_millis: None,
         shard: None,
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     }
 }
 
@@ -108,16 +109,10 @@ fn terms_follows_the_field_type() {
     );
     let day = |v: &str| {
         crate::lucene_query::term(
-            &QueryContext {
-                mapping: &Mapping::from_json(MAPPING).expect("mapping"),
-                analyzer: &Analyzer::standard(None),
-                max_doc: 5,
-                knn: None,
-                pinned: None,
-                now_millis: None,
-                shard: None,
-                volatile: None,
-            },
+            &context(
+                &Mapping::from_json(MAPPING).expect("mapping"),
+                &Analyzer::standard(None),
+            ),
             "published",
             &crate::dsl::Value::Str(v.into()),
         )

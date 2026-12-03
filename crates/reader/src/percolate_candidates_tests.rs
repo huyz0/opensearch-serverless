@@ -423,6 +423,7 @@ fn written(query: &str) -> String {
         now_millis: Some(1_700_000_000_000),
         shard: None,
         volatile: Some(&volatile),
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let parsed = crate::percolate::parse_stored(query).expect("parses");
     let built = to_lucene(&parsed, &cx).expect("builds");
@@ -473,6 +474,7 @@ fn verified(queries: &[String], docs: &[String]) -> BTreeSet<i32> {
         now_millis: Some(1_700_000_000_000),
         shard: None,
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let mut out = BTreeSet::new();
     for (i, q) in (0_i32..).zip(queries) {

@@ -236,7 +236,7 @@ pub fn build(cx: &QueryContext<'_>, q: &MoreLikeThis) -> Result<Clause, Failure>
     let mut names = Vec::with_capacity(fields.len());
     for field in fields {
         // `SUPPORTED_FIELD_TYPES`: only the mapped type is compared.
-        if let Some(f) = cx.mapping.get(field)
+        if let Some(f) = cx.field(field)?
             && !matches!(f.ty, FieldType::Text | FieldType::Keyword)
         {
             if q.fail_on_unsupported_field {

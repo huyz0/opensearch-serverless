@@ -174,7 +174,7 @@ pub(super) fn type_name(ty: &FieldType) -> &'static str {
 
 /// `doToQuery`: the field type's distance feature query.
 pub fn build(cx: &QueryContext<'_>, q: &DistanceFeature) -> Result<Clause, Failure> {
-    let Some(f) = cx.mapping.get(&q.field) else {
+    let Some(f) = cx.field(&q.field)? else {
         return Ok(match_none());
     };
     let (key, query) = match &f.ty {

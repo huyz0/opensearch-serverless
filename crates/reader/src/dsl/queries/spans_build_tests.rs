@@ -25,6 +25,7 @@ fn built(query: &str) -> Result<Clause, Failure> {
         now_millis: None,
         shard: None,
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let body = format!(r#"{{"query":{query}}}"#);
     let s = parse_chunks([body.as_bytes()]).expect("parses");

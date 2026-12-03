@@ -428,6 +428,8 @@ fn threshold(mode: Mode, space: Space) -> Result<f32, Failure> {
 /// least the threshold, found segment by segment, `filter` applied while the
 /// graph is walked.
 pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
+    // `context.fieldMapper` is read before `ignore_unmapped`.
+    cx.field(&knn.field)?;
     if ignored(knn, cx) {
         return Ok(nothing(&[]));
     }

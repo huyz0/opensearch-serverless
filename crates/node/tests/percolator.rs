@@ -1,6 +1,8 @@
 //! docs/specs/query-percolate AC-2, end to end: a stored query is checked by
 //! the writer as `PercolatorFieldMapper.parse` checks it, so a bad one fails
-//! the index request.
+//! the index request; and docs/specs/query-percolate-extract AC-7: a field
+//! the mapping lacks is refused unless the index maps it as text, and a
+//! stored script by id is refused.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 
@@ -11,12 +13,101 @@ use suite_rig::{Cluster, wait_for};
 const MAPPING: &str = r#"{"settings":{"index":{"number_of_shards":1}},"mappings":{"properties":{"query":{"type":"percolator"},"k":{"type":"keyword"},"n":{"type":"long"}}}}"#;
 
 fn cluster() -> Cluster {
+    cluster_with(MAPPING)
+}
+
+fn cluster_with(body: &str) -> Cluster {
     let mut cluster = Cluster::new(3_000, 4, false).expect("emulated");
     cluster.add("n1");
     wait_for("the node sees itself", 30, || cluster.nodes_seen(0) == 1);
-    let made = cluster.call(0, "PUT", "/queries", Some(MAPPING));
+    let made = cluster.call(0, "PUT", "/queries", Some(body));
     assert_eq!(made.status, 200, "{}", made.text());
     cluster
+}
+
+/// The error of a refused index request.
+fn refused(cluster: &Cluster, id: &str, body: &str) -> serde_json::Value {
+    let r = cluster.call(0, "PUT", &format!("/queries/_doc/{id}"), Some(body));
+    assert_eq!(r.status, 400, "{body}: {}", r.text());
+    let v: serde_json::Value = serde_json::from_str(&r.text()).expect("json");
+    v["error"].clone()
+}
+
+fn put(cluster: &Cluster, id: &str, body: &str) {
+    let r = cluster.call(
+        0,
+        "PUT",
+        &format!("/queries/_doc/{id}?refresh=true"),
+        Some(body),
+    );
+    assert_eq!(r.status, 201, "{body}: {}", r.text());
+}
+
+/// The ids of the stored queries `document` matches.
+fn percolate(cluster: &Cluster, document: &str) -> Vec<String> {
+    let body = format!(r#"{{"query":{{"percolate":{{"field":"query","document":{document}}}}}}}"#);
+    let r = cluster.call(0, "POST", "/queries/_search", Some(&body));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let v: serde_json::Value = serde_json::from_str(&r.text()).expect("json");
+    let mut ids: Vec<String> = v["hits"]["hits"]
+        .as_array()
+        .expect("hits")
+        .iter()
+        .map(|h| h["_id"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn a_field_the_mapping_lacks_and_a_stored_script_are_refused() {
+    let cluster = cluster();
+    let e = refused(&cluster, "1", r#"{"query":{"term":{"missing":"x"}}}"#);
+    assert_eq!(e["type"], "mapper_parsing_exception", "{e}");
+    assert_eq!(e["caused_by"]["type"], "query_shard_exception", "{e}");
+    assert_eq!(
+        e["caused_by"]["reason"], "No field mapping can be found for the field with name [missing]",
+        "{e}"
+    );
+    let e = refused(
+        &cluster,
+        "2",
+        r#"{"query":{"script":{"script":{"id":"s"}}}}"#,
+    );
+    assert_eq!(e["caused_by"]["type"], "illegal_argument_exception", "{e}");
+    assert!(e.to_string().contains("stored script [s]"), "{e}");
+    // `exists` on a missing field is refused too; a pattern is Java's
+    // lenient lookup.
+    let e = refused(&cluster, "5", r#"{"query":{"exists":{"field":"missing"}}}"#);
+    assert_eq!(e["caused_by"]["type"], "query_shard_exception", "{e}");
+    put(&cluster, "3", r#"{"query":{"exists":{"field":"mi*"}}}"#);
+    put(&cluster, "4", r#"{"query":{"term":{"k":"x"}}}"#);
+    assert_eq!(percolate(&cluster, r#"{"k":"x"}"#), ["4"]);
+}
+
+#[test]
+fn a_missing_field_is_read_as_text_under_the_setting() {
+    let cluster = cluster_with(
+        r#"{"settings":{"index":{"number_of_shards":1,"percolator":{"map_unmapped_fields_as_text":true}}},"mappings":{"properties":{"query":{"type":"percolator"},"k":{"type":"keyword"}}}}"#,
+    );
+    put(
+        &cluster,
+        "words",
+        r#"{"query":{"match":{"msg":"Brown Fox"}}}"#,
+    );
+    put(&cluster, "late", r#"{"query":{"match":{"late":"x"}}}"#);
+    assert_eq!(percolate(&cluster, r#"{"msg":"the brown dog"}"#), ["words"]);
+    assert!(percolate(&cluster, r#"{"msg":"a red dog"}"#).is_empty());
+    // A later mapping makes the field a keyword; the stored query still
+    // matches the value.
+    let mapped = cluster.call(
+        0,
+        "PUT",
+        "/queries/_mapping",
+        Some(r#"{"properties":{"late":{"type":"keyword"}}}"#),
+    );
+    assert_eq!(mapped.status, 200, "{}", mapped.text());
+    assert_eq!(percolate(&cluster, r#"{"late":"x"}"#), ["late"]);
 }
 
 #[test]

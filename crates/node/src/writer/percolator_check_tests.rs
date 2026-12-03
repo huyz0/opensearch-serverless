@@ -24,8 +24,10 @@ fn a_query_the_reader_builds_is_accepted() {
         r#"{"bool":{"must":[{"match":{"k":"x"}}],"filter":{"range":{"n":{"gte":3}}}}}"#,
         r#"{"range":{"d":{"gte":"now-1d"}}}"#,
         r#"{"match_all":{}}"#,
-        // An unmapped field is searched as nothing, as a search builds it.
-        r#"{"term":{"missing":"x"}}"#,
+        // Java resolves these lookups without failing.
+        r#"{"exists":{"field":"mi*"}}"#,
+        r#"{"multi_match":{"query":"x","fields":["mi*"]}}"#,
+        r#"{"term":{"_id":"1"}}"#,
     ] {
         assert_eq!(check(q), Ok(()), "{q}");
     }
@@ -117,4 +119,78 @@ fn has_child_and_has_parent_are_refused_wherever_java_looks() {
             );
         }
     }
+}
+
+#[test]
+fn a_field_the_mapping_lacks_is_refused_unless_mapped_as_text() {
+    for q in [
+        r#"{"term":{"missing":"x"}}"#,
+        r#"{"match":{"missing":"x"}}"#,
+        r#"{"range":{"missing":{"gte":3}}}"#,
+        r#"{"bool":{"filter":[{"term":{"k":"x"}},{"terms":{"missing":["x"]}}]}}"#,
+        r#"{"exists":{"field":"missing"}}"#,
+    ] {
+        assert_eq!(
+            refusal(q),
+            (
+                "query_shard_exception",
+                "No field mapping can be found for the field with name [missing]".to_owned()
+            ),
+            "{q}"
+        );
+        let m = Mapping::from_descriptor(Some(MAPPING)).expect("mapping");
+        let as_text = QueryCheck::mapping_unmapped_as_text(true).analyze(&m, "query", q);
+        if q.contains("range") {
+            // A text field's range, which this reader does not serve yet.
+            assert!(as_text.is_err_and(|e| e.reason.contains("string field [missing]")));
+        } else {
+            assert_eq!(as_text, Ok(()), "{q}");
+        }
+    }
+}
+
+#[test]
+fn a_stored_script_by_id_is_refused_wherever_it_appears() {
+    for q in [
+        r#"{"script":{"script":{"id":"s"}}}"#,
+        r#"{"script_score":{"query":{"match_all":{}},"script":{"id":"s"}}}"#,
+        r#"{"function_score":{"functions":[{"script_score":{"script":{"id":"s"}}}]}}"#,
+        r#"{"terms_set":{"k":{"terms":["x"],"minimum_should_match_script":{"id":"s"}}}}"#,
+        r#"{"bool":{"filter":{"script":{"script":{"id":"s"}}}}}"#,
+    ] {
+        let (ty, reason) = refusal(q);
+        assert_eq!(ty, "illegal_argument_exception", "{q}");
+        assert!(reason.contains("stored script [s]"), "{q}: {reason}");
+    }
+    // A param named `id` is not a stored script's.
+    let q = r#"{"script_score":{"query":{"match_all":{}},"script":{"source":"1","lang":"expression","params":{"id":1}}}}"#;
+    assert_eq!(check(q), Ok(()));
+    // A field named `script` is not a script.
+    let m = Mapping::from_descriptor(Some(
+        r#"{"properties":{"query":{"type":"percolator"},"script":{"type":"keyword"}}}"#,
+    ))
+    .expect("mapping");
+    assert_eq!(
+        QueryCheck::default().analyze(&m, "query", r#"{"term":{"script":{"value":"x"}}}"#),
+        Ok(())
+    );
+}
+
+#[test]
+fn the_text_mode_is_read_from_flat_or_nested_settings() {
+    use super::maps_unmapped_as_text as reads;
+    assert!(reads(
+        br#"{"index.percolator.map_unmapped_fields_as_text":"true"}"#
+    ));
+    assert!(reads(
+        br#"{"index":{"percolator":{"map_unmapped_fields_as_text":true}}}"#
+    ));
+    assert!(!reads(
+        br#"{"index.percolator.map_unmapped_fields_as_text":"false"}"#
+    ));
+    assert!(!reads(
+        br#"{"index":{"percolator":{"map_unmapped_fields_as_text":false}}}"#
+    ));
+    assert!(!reads(br#"{"index.number_of_shards":"1"}"#));
+    assert!(!reads(b"not json"));
 }

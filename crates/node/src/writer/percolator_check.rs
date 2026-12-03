@@ -3,7 +3,10 @@
 //! makes it: the query is parsed and built against the index mapping with the
 //! reader's query parser, and a refusal fails the index request. A query that
 //! reads another document (a `terms` lookup, a `wrapper`) is refused by the
-//! parse, so verifying it from `_source` never reads one.
+//! parse, so verifying it from `_source` never reads one; so is a stored
+//! script named by `id`, a documented difference from Java. A field the
+//! mapping lacks is refused with Java's message, or read as `text` under
+//! `index.percolator.map_unmapped_fields_as_text`.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -12,11 +15,13 @@ use oss_doc::document::PercolatorAnalyzer;
 use oss_doc::mapping::{Mapping, MappingError};
 use oss_ext::analyzer::Token;
 use oss_reader::dsl::queries::More;
+use oss_reader::dsl::tokens::Kind;
 use oss_reader::dsl::{Query, Recorder, SearchSource};
 use oss_reader::failure::Failure;
 use oss_reader::lucene_query::{QueryContext, to_lucene};
 use oss_reader::mapping::Mapping as ReaderMapping;
 use oss_reader::pinned::PinnedTokens;
+use oss_reader::unmapped::Unmapped;
 use oss_rest::json::{Limits, Tokenizer};
 
 /// The most bytes a stored query's recorded tokens may take: a document's
@@ -28,6 +33,9 @@ const MAX_QUERY_RECORDED_BYTES: usize = 4 << 20;
 #[derive(Default)]
 pub(crate) struct QueryCheck {
     last: Mutex<Option<(String, Arc<ReaderMapping>)>>,
+    /// The index's `index.percolator.map_unmapped_fields_as_text`, which is
+    /// not dynamic, so a shard reads it once.
+    as_text: bool,
 }
 
 /// A reader refusal as the writer reports it, its causes kept.
@@ -40,6 +48,15 @@ fn refusal(f: &Failure) -> MappingError {
 }
 
 impl QueryCheck {
+    /// The check of an index whose setting maps a missing field as text, or
+    /// refuses it.
+    pub(crate) fn mapping_unmapped_as_text(as_text: bool) -> Self {
+        Self {
+            last: Mutex::default(),
+            as_text,
+        }
+    }
+
     /// The reader's form of `mapping`.
     fn reader_mapping(&self, mapping: &Mapping) -> Result<Arc<ReaderMapping>, MappingError> {
         let json = mapping.to_json();
@@ -60,6 +77,23 @@ impl QueryCheck {
     }
 }
 
+/// Whether an index with these descriptor settings (JSON, flat or nested)
+/// reads a stored query's missing field as text: its
+/// `index.percolator.map_unmapped_fields_as_text`, and the default when it
+/// sets none or one that does not parse.
+pub(super) fn maps_unmapped_as_text(settings: &[u8]) -> bool {
+    use oss_reader::unmapped::MAP_UNMAPPED_AS_TEXT;
+    use oss_writer::mapping::json::{Json, parse};
+    let Ok(Json::Obj(members)) = parse(settings) else {
+        return false;
+    };
+    match super::publish_age::find(&members, MAP_UNMAPPED_AS_TEXT) {
+        Some(Json::Bool(v)) => *v,
+        Some(Json::Str(v)) => v == "true",
+        _ => false,
+    }
+}
+
 /// `query` read as a search body's `query`.
 fn parse(query: &str) -> Result<Query, Failure> {
     // ALLOC: one body a stored query, bounded by the document's bytes.
@@ -69,8 +103,54 @@ fn parse(query: &str) -> Result<Query, Failure> {
     t.feed(body.as_bytes(), &mut rec)
         .and_then(|()| t.finish(&mut rec))
         .map_err(|e| e.into_failure())?;
+    refuse_stored_script(&rec)?;
     let source = SearchSource::parse(&rec).map_err(|e| e.into_failure())?;
     Ok(source.query.unwrap_or(Query::MatchAll { boost: 1.0 }))
+}
+
+/// Refuses a script named by `id`: the object under `script` in a `script`
+/// or `script_score` object (the `script` query, the `script_score` query
+/// and function), and `minimum_should_match_script`. Verifying from
+/// `_source` would read the script again at every search, and it can
+/// change or go after the query is indexed.
+fn refuse_stored_script(rec: &Recorder) -> Result<(), Failure> {
+    let mut p = rec.parser();
+    // The key each open container is the value of; none in an array.
+    // ALLOC: one entry an open container, within the tokenizer's depth limit.
+    let mut open: Vec<Option<&str>> = Vec::new();
+    while let Some(kind) = p.next_token() {
+        match kind {
+            Kind::StartObject | Kind::StartArray => {
+                open.push(p.current_name());
+            }
+            Kind::EndObject | Kind::EndArray => {
+                open.pop();
+            }
+            Kind::FieldName if p.text() == "id" && names_a_script(&open) => {
+                p.next_token();
+                return Err(Failure::plain(
+                    "illegal_argument_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "the stored script [{}] is unsupported inside a percolator query: \
+                         send the script as [source]",
+                        p.text()
+                    ),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether the innermost open object is a script object.
+fn names_a_script(open: &[Option<&str>]) -> bool {
+    matches!(
+        open,
+        [.., Some("minimum_should_match_script")]
+            | [.., Some("script" | "script_score"), Some("script")]
+    )
 }
 
 /// `PercolatorFieldMapper.verifyQuery`: `has_child` and `has_parent` are
@@ -139,6 +219,11 @@ impl PercolatorAnalyzer for QueryCheck {
             now_millis: Some(super::now_millis().try_into().unwrap_or(i64::MAX)),
             shard: None,
             volatile: None,
+            unmapped: if self.as_text {
+                Unmapped::AsText
+            } else {
+                Unmapped::Refuse
+            },
         };
         to_lucene(&query, &cx).map(|_| ()).map_err(|f| refusal(&f))
     }

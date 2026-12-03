@@ -182,7 +182,7 @@ fn minimum(cx: &QueryContext<'_>, q: &TermsSet) -> Result<Arc<dyn LongValuesSour
 /// date. OpenSearch also reads a decimal field's values cast to a long;
 /// that is refused here until the engine reads them.
 fn field_minimum(cx: &QueryContext<'_>, field: &str) -> Result<Arc<dyn LongValuesSource>, Failure> {
-    let Some(f) = cx.mapping.get(field) else {
+    let Some(f) = cx.field(field)? else {
         return Err(Failure::opensearch(
             "query_shard_exception",
             // ALLOC: error path; one message.

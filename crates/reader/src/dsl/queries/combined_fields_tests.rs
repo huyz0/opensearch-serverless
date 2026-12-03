@@ -206,6 +206,7 @@ fn built(body: &str) -> Result<Clause, Failure> {
         now_millis: None,
         shard: None,
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let (q, _) = cf(body);
     build(&cx, &q)

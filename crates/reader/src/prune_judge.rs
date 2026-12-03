@@ -44,6 +44,7 @@ pub fn excludes(
         now_millis,
         shard: None,
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     match to_lucene(query, &cx) {
         Ok(lowered) => boolean_excludes(&lowered, digest),

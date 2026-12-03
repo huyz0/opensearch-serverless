@@ -81,9 +81,9 @@ Differs from OpenSearch:
 - Hits carry no `fields._percolator_document_slot`, and `name` is read but unused; ADR 0112 adds them in slice 5.
 - No terms are extracted, so every stored query is a candidate of a percolate query. Extracting them is the next slice of ADR 0112.
 - `query_builder_field` is not written, so a Java reader does not percolate documents that the Rust writer indexed (ADR 0112).
-- A query on an unmapped field is built as a search builds it, matching nothing. Java refuses it at index time unless `index.percolator.map_unmapped_fields_as_text` is set, and that setting is not read. ADR 0112's amendment moves the refusal to slice 2.
+- A query on an unmapped field is refused at index time with Java's message, or read as text under `index.percolator.map_unmapped_fields_as_text`, as in Java ([query-percolate-extract](../query-percolate-extract/SPEC.md) part D). With the setting off, verification at search time stays lenient, so a stored query an earlier version accepted still runs, matching nothing on that field; Java is strict there too.
 - A query the reader does not serve is refused at index time, where Java accepts it.
 - A query that reads another document is refused (`terms` lookup, `wrapper`; an indexed shape is refused as unsupported by the reader). Java fetches it once at index time and stores the rewritten query.
-- A stored script named by `id` is resolved when the query is checked, and will be again when it is verified, so a later change to the stored script changes what the stored query matches. Java stores the query rewritten at index time. ADR 0112 refuses scripts by id; the refusal comes with slice 2, whose analyser walks every query of a stored one.
+- A stored script named by `id` is refused at index time (`illegal_argument_exception`), wherever the stored query names one. Java stores the query rewritten at index time; verifying from `_source` would read the script again at every search (ADR 0112).
 - `_termvectors` of an artificial document reads a percolator value unchecked: nothing is indexed from it.
 - The refusal body has no `line` and `col` for a `parsing_exception`, because the writer's error carries a type, a reason and a cause only.
