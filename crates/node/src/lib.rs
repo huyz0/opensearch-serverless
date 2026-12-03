@@ -43,6 +43,8 @@ pub mod by_query;
 #[cfg(feature = "writer")]
 pub mod cat_node_route;
 #[cfg(feature = "writer")]
+mod cat_nodeattrs;
+#[cfg(feature = "writer")]
 pub mod cat_route;
 #[cfg(feature = "writer")]
 mod cat_segments;

@@ -223,3 +223,20 @@ fn index_stats_is_its_index_monitor_action() {
         );
     }
 }
+
+// docs/specs/cat-nodeattrs-pending: the node attributes table is the nodes
+// info action, and the pending tasks are stock's cluster task action.
+#[test]
+fn nodeattrs_and_pending_tasks_are_cluster_monitor_actions() {
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/_cat/nodeattrs"),
+        NODES_INFO
+    );
+    for path in ["/_cat/pending_tasks", "/_cluster/pending_tasks"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), path),
+            Rule::Cluster("cluster:monitor/task"),
+            "{path}"
+        );
+    }
+}
