@@ -29,6 +29,7 @@ pub(super) struct Forwarding {
     pub(super) inner: DescriptorRoutes,
     pub(super) sent: Mutex<Vec<String>>,
     pub(super) refreshed: Mutex<Vec<String>>,
+    pub(super) gets: Mutex<Vec<String>>,
     pub(super) fail: AtomicBool,
 }
 
@@ -44,6 +45,17 @@ impl Routes for Forwarding {
     fn refresh_remote(&self, node: &str, _: &IndexInfo, _: u32) -> Result<(), String> {
         self.refreshed.lock().expect("lock").push(node.to_owned());
         Ok(())
+    }
+
+    fn get_remote(
+        &self,
+        node: &str,
+        _: &IndexInfo,
+        _: u32,
+        _: &str,
+    ) -> Result<Option<oss_writer::index::Fetched>, String> {
+        self.gets.lock().expect("lock").push(node.to_owned());
+        Ok(None)
     }
 
     fn forward(&self, node: &str, _: &IndexInfo, _: u32, group: &[Planned<'_>]) -> Vec<ItemResult> {
