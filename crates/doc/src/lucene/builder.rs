@@ -136,6 +136,42 @@ impl Builder {
         Ok(())
     }
 
+    /// A `geo_shape` value: each triangle a point, and the shape doc value.
+    /// A second value with a doc value is Lucene's refusal of a second
+    /// binary doc value in one document, as `GeoShapeFieldMapper` adds one a
+    /// value.
+    pub(super) fn geo_shape(
+        &mut self,
+        number: i32,
+        name: &str,
+        value: &FieldValue,
+    ) -> Result<(), MappingError> {
+        let FieldValue::GeoShape {
+            triangles,
+            doc_value,
+        } = value
+        else {
+            return Ok(());
+        };
+        for t in triangles {
+            self.point(number, t.to_vec());
+        }
+        if let Some(bytes) = doc_value {
+            if self.doc_values.iter().any(|d| d.field_number == number) {
+                // ALLOC: error path; one message.
+                return Err(MappingError::illegal_argument(&format!(
+                    "DocValuesField \"{name}\" appears more than once in this document (only one value is allowed per field)"
+                )));
+            }
+            // ALLOC: one doc value, bounded by the document's points.
+            self.doc_values.push(StoredField {
+                field_number: number,
+                value: Stored::Binary(bytes.to_vec()),
+            });
+        }
+        Ok(())
+    }
+
     /// A `half_float`: its sortable short in a 2-byte point and as the doc value.
     pub(super) fn half_float(&mut self, number: i32, spec: &Spec, f: f32) {
         let s = half_float_to_sortable_short(f);

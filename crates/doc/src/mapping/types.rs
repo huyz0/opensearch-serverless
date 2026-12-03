@@ -26,6 +26,8 @@ pub enum FieldType {
     Knn,
     /// `geo_point`: a latitude and longitude, as `LatLonPoint`s and doc values.
     GeoPoint,
+    /// `geo_shape`: a geometry, as `LatLonShape` triangles and a shape doc value.
+    GeoShape,
     /// `rank_feature`: one positive float, as a term of the `_feature` field.
     RankFeature,
     /// `join`: a relation name, and the id a parent and its children join on.
@@ -50,6 +52,7 @@ impl FieldType {
             "boolean" => FieldType::Boolean,
             "knn_vector" => FieldType::Knn,
             "geo_point" => FieldType::GeoPoint,
+            "geo_shape" => FieldType::GeoShape,
             "rank_feature" => FieldType::RankFeature,
             "join" => FieldType::Join,
             _ => return None,
@@ -66,6 +69,7 @@ impl FieldType {
             FieldType::Boolean => "boolean",
             FieldType::Knn => "knn_vector",
             FieldType::GeoPoint => "geo_point",
+            FieldType::GeoShape => "geo_shape",
             FieldType::RankFeature => "rank_feature",
             FieldType::Join => "join",
         }
@@ -82,6 +86,7 @@ impl FieldType {
             FieldType::Boolean => BOOLEAN,
             FieldType::Knn => KNN,
             FieldType::GeoPoint => GEO_POINT,
+            FieldType::GeoShape => GEO_SHAPE,
             FieldType::RankFeature => RANK_FEATURE,
             FieldType::Join => JOIN,
         }
@@ -96,7 +101,6 @@ pub(crate) const OTHER_TYPES: &[&str] = &[
     "unsigned_long",
     "date_nanos",
     "ip",
-    "geo_shape",
     "completion",
     "search_as_you_type",
     "token_count",
@@ -329,6 +333,20 @@ pub(crate) const GEO_POINT: &[Def] = &[
     p("ignore_malformed", Kind::Explicit, Upd, D::Bool(false)),
     p("ignore_z_value", Kind::Explicit, Upd, D::Bool(true)),
     p("null_value", Kind::NullGeo, Upd, D::Null),
+];
+
+/// `GeoShapeFieldMapper`'s parameters, in the order `doXContentBody` writes
+/// them: `FieldMapper`'s, then `AbstractGeometryFieldMapper`'s flags, then
+/// `AbstractShapeGeometryFieldMapper`'s. `orientation` is true for `RIGHT`.
+pub(crate) const GEO_SHAPE: &[Def] = &[
+    p("index", Kind::Bool, Fixed, D::Bool(true)),
+    p("doc_values", Kind::Bool, Fixed, D::Bool(true)),
+    p("store", Kind::Bool, Fixed, D::Bool(false)),
+    p("meta", Kind::Meta, Upd, D::Empty),
+    p("ignore_malformed", Kind::Explicit, Upd, D::Bool(false)),
+    p("ignore_z_value", Kind::Explicit, Upd, D::Bool(true)),
+    p("coerce", Kind::Explicit, Upd, D::Bool(false)),
+    p("orientation", Kind::Explicit, Upd, D::Bool(true)),
 ];
 
 /// `RankFeatureFieldMapper.Builder.getParameters`

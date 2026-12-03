@@ -428,6 +428,7 @@ impl Indexer {
             (Shape::GeoPoint, FieldValue::GeoPoint { lat, lon }) => {
                 out.geo_point(number, spec, *lat, *lon)?;
             }
+            (Shape::Triangles, v) => out.geo_shape(number, name, v)?,
             (Shape::Text { gap }, FieldValue::Text(text)) => {
                 if spec.inverted() {
                     out.inverted(number, spec)

@@ -324,6 +324,7 @@ impl<'m, 'a> Parser<'m, 'a> {
         match leaf.ty() {
             FieldType::Knn => return self.vector_value(leaf, full, tok),
             FieldType::GeoPoint => return self.geo_value(leaf, full, tok),
+            FieldType::GeoShape => return self.shape_value(leaf, full, tok),
             FieldType::Join => return self.join_value(leaf, full, tok),
             _ => {}
         }

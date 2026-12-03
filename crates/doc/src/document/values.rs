@@ -36,6 +36,14 @@ pub enum FieldValue {
         /// Degrees east.
         lon: f64,
     },
+    /// A `geo_shape` value: its `LatLonShape` triangles, packed, and the
+    /// shape doc value's bytes when the field has doc values.
+    GeoShape {
+        /// `ShapeField.Triangle`'s packed points.
+        triangles: Vec<[u8; 28]>,
+        /// `LatLonShape.createDocValueField`'s binary value.
+        doc_value: Option<Vec<u8>>,
+    },
 }
 
 /// 2^63, `(double) Long.MAX_VALUE`.
@@ -107,6 +115,7 @@ pub fn take(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
         FieldType::Knn => Err(MappingError::unsupported("knn_vector values")),
         // Read by the walker, which holds the value's tokens.
         FieldType::GeoPoint => Err(MappingError::unsupported("geo_point values")),
+        FieldType::GeoShape => Err(MappingError::unsupported("geo_shape values")),
         // Read by the walker, which adds the fields the relation joins on.
         FieldType::Join => Err(MappingError::unsupported("join values")),
     }

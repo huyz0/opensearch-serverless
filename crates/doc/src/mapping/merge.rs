@@ -44,7 +44,7 @@ impl Leaf {
         let mut conflicts = String::new();
         // The geometry mapper's own merge: what the update leaves unset stays,
         // and a conflict is `mapper [x] has different [p] values`.
-        let geo = self.ty == FieldType::GeoPoint;
+        let geo = matches!(self.ty, FieldType::GeoPoint | FieldType::GeoShape);
         let mut legacy = String::new();
         for (i, def) in self.ty.defs().iter().enumerate() {
             let (Some(current), Some(next)) = (self.values.get(i), incoming.values.get(i)) else {

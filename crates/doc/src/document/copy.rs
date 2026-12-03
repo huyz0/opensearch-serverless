@@ -44,8 +44,10 @@ impl<'m> Parser<'m, '_> {
         full: &str,
         tok: Tok,
     ) -> Result<(), MappingError> {
-        if leaf.ty() == FieldType::GeoPoint {
-            return self.geo_value(leaf, full, tok);
+        match leaf.ty() {
+            FieldType::GeoPoint => return self.geo_value(leaf, full, tok),
+            FieldType::GeoShape => return self.shape_value(leaf, full, tok),
+            _ => {}
         }
         let targets = self.copy_targets(leaf, full)?;
         if matches!(tok, Tok::BeginObject | Tok::BeginArray) {
@@ -53,6 +55,13 @@ impl<'m> Parser<'m, '_> {
         }
         self.index_field(leaf, full, tok.clone())?;
         for (name, target) in targets {
+            if target.ty() == FieldType::GeoShape {
+                // Inside a copy nothing copies on: the target's own
+                // `copy_to` is not followed.
+                let json = self.reader.read_value(tok.clone())?;
+                self.shape_json(target, name, &json)?;
+                continue;
+            }
             self.index_field(target, name, tok.clone())?;
         }
         Ok(())
@@ -74,6 +83,26 @@ impl<'m> Parser<'m, '_> {
                 )));
             }
             self.geo_json(target, name, json)?;
+        }
+        Ok(())
+    }
+
+    /// A `geo_shape` value, already read, indexed in each `copy_to` target
+    /// of `leaf`.
+    pub(super) fn copy_shape(
+        &mut self,
+        leaf: &Leaf,
+        full: &str,
+        json: &Json,
+    ) -> Result<(), MappingError> {
+        for (name, target) in self.copy_targets(leaf, full)? {
+            if target.ty() != FieldType::GeoShape {
+                // ALLOC: error path; one message.
+                return Err(MappingError::unsupported(&format!(
+                    "a [copy_to] from the geo_shape [{full}] into [{name}], which is not a geo_shape"
+                )));
+            }
+            self.shape_json(target, name, json)?;
         }
         Ok(())
     }
