@@ -122,3 +122,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0113](0113-membership-state-moves-between-peers-first-heartbeats-and-a-lease-anchor-second.md) | Membership state moves between peers first; heartbeats and a lease anchor come second, behind stated guards | Accepted (stage 1) |
 | [0114](0114-ranged-gets-that-miss-the-page-cache-are-hedged-behind-a-setting.md) | Ranged GETs that miss the page cache are hedged behind a setting | Accepted |
 | [0115](0115-a-hybrid-query-is-fused-at-the-coordinator-over-one-shard-open.md) | A hybrid query is fused at the coordinator, over one shard open | Accepted |
+| [0116](0116-the-index-default-search-pipeline-is-read-from-the-plan.md) | The index default search pipeline is read from the plan | Accepted |
