@@ -65,7 +65,7 @@ pub fn field_sorted(source: &SearchSource) -> bool {
 /// A 501 naming the first option that is set.
 pub fn refusal(source: &SearchSource) -> Result<(), ShardError> {
     let sorted = field_sorted(source);
-    let named: [(&str, bool); 10] = [
+    let named: [(&str, bool); 9] = [
         (
             "sort by score alone, ascending",
             !sorted
@@ -88,7 +88,6 @@ pub fn refusal(source: &SearchSource) -> Result<(), ShardError> {
                 .as_ref()
                 .is_some_and(|c| !c.inner_hits.is_empty()),
         ),
-        ("explain", source.explain),
         (
             "search_after without a sort by fields",
             !sorted && !source.search_after.is_empty(),
@@ -208,6 +207,19 @@ pub fn search<S: BlobStore + 'static>(
         pinned,
     )?;
     let subs = should_len(&count_query);
+    // Refused before any pass runs, and built once, only for an explain.
+    let explained = if source.explain {
+        let subs = match &count_query {
+            // ALLOC: one sub-query a clone, at most five, only for an explain.
+            Query::Bool(b) => b.should.clone(),
+            // ALLOC: empty, no allocation.
+            _ => Vec::new(),
+        };
+        crate::hybrid_explain::prepare(shard, index, &subs, source.now_millis, analyzer, pinned)?
+    } else {
+        // ALLOC: empty, no allocation.
+        Vec::new()
+    };
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
     let mut union: Vec<Hit> = Vec::new();
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
@@ -228,6 +240,8 @@ pub fn search<S: BlobStore + 'static>(
         own.min_score = None;
         // The groups are taken from the fused hits, not from a sub-query's.
         own.collapse = None;
+        // The explanations are given once, over the union.
+        own.explain = false;
         // The aggregations run once, over the documents any sub-query matches.
         own.aggs = Vec::new(); // ALLOC: empty, no allocation
         own.pipelines = Vec::new(); // ALLOC: empty, no allocation
@@ -262,8 +276,12 @@ pub fn search<S: BlobStore + 'static>(
     hits.max_score = None;
     // ALLOC: empty, no allocation.
     hits.aggregations = Vec::new();
-    // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
-    hits.explanations = Vec::new();
+    hits.explanations = if source.explain && !hits.hits.is_empty() {
+        crate::hybrid_explain::explain_hits(shard, &explained, &hits.hits)?
+    } else {
+        // ALLOC: empty, no allocation.
+        Vec::new()
+    };
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
     hits.matched = Vec::new();
     // ALLOC: one entry a sub-query (at most five) or a hit of its pagination depth.
@@ -284,6 +302,7 @@ pub fn search<S: BlobStore + 'static>(
         count.fusion = None;
         count.min_score = None;
         count.collapse = None;
+        count.explain = false;
         // The aggregations and the total cover every match, whatever the sort.
         count.sort = Vec::new(); // ALLOC: empty, no allocation
         count.search_after = Vec::new(); // ALLOC: empty, no allocation

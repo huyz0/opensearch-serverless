@@ -143,16 +143,7 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
         .saturating_add(source.size)
         .min(MAX_RESULT_WINDOW)
         .min(docs);
-    // A hybrid shard holds a pagination depth of hits for each sub-query, plus the template and the one found.
-    let window = match crate::hybrid::of(source) {
-        Some(h) => h
-            .pagination_depth
-            .unwrap_or(source.size)
-            .min(MAX_RESULT_WINDOW)
-            .min(docs)
-            .saturating_mul(h.queries.len().max(1).saturating_add(2)),
-        None => window,
-    };
+    let window = crate::search_window::held_window(source, docs, window);
     // Each `top_hits` collects its own window, in its own sort.
     let inner = source
         .aggs
@@ -166,7 +157,9 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
                 .min(docs);
             total.saturating_add(window_bytes(window, &spec.sort, shard))
         });
-    let inner = inner.saturating_add(top_hits_sub::reserved(&source.aggs, shard, docs));
+    let inner = inner
+        .saturating_add(top_hits_sub::reserved(&source.aggs, shard, docs))
+        .saturating_add(crate::search_window::explained_bytes(source, window));
     let ranges = query_ranges::QueryRanges::of(source.query.as_ref(), source.now_millis);
     // A numeric `terms` counts each distinct value its matches hold, at most one a document; a
     // keyword one counts into its field's global ordinals, whose size the segments state.

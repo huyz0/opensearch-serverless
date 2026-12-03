@@ -24,6 +24,7 @@ mod function_score_random;
 mod function_score_script;
 mod hybrid;
 mod hybrid_budget;
+mod hybrid_page;
 mod ltr_log;
 mod ltr_rescore;
 mod msearch;

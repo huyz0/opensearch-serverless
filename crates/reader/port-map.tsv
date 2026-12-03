@@ -544,3 +544,4 @@ src/suggest_term.rs	port	server/src/main/java/org/opensearch/search/suggest/term
 src/suggest_term_tests.rs	new		tests of suggest_term.rs
 src/suggest_reduce.rs	port	server/src/main/java/org/opensearch/search/suggest/Suggest.java@3.10.0	the shards' term suggestions merged by term, ordered, cut to size and written
 src/suggest_reduce_tests.rs	new		tests of suggest_reduce.rs
+src/hybrid_explain.rs	new		the explanation of every sub-query for each kept hit of a hybrid search, under a combined score
