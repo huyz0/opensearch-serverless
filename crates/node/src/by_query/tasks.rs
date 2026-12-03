@@ -8,9 +8,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use oss_doc::mapping::json::write_str;
 use oss_mem::{MemoryBudget, Pool, Reservation};
-use oss_rest::{Exception, RestError};
+use oss_rest::RestError;
 
 use super::task_forward::TaskSend;
+
+pub use limit::set_per_owner_max;
 
 /// The most tasks running at once; each has a thread.
 pub(super) const MAX_RUNNING: usize = 32;
@@ -82,21 +84,6 @@ pub(super) enum Target {
     },
 }
 
-fn rejected(reason: &str) -> RestError {
-    RestError::exception(
-        429,
-        Exception::new("es_rejected_execution_exception", reason.to_owned()), // ALLOC: error path.
-    )
-}
-
-fn truncate(text: &str) -> String {
-    let mut end = text.len().min(TEXT_MAX);
-    while !text.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
-    text[..end].to_owned() // ALLOC: at most TEXT_MAX bytes.
-}
-
 impl Tasks {
     /// An empty registry for node `node`; ids count up from `now_millis`, so
     /// one never names a task of an earlier process. Each task holds
@@ -162,6 +149,11 @@ impl Tasks {
         Self::expire(&mut state, now);
         if state.running.iter().filter(|e| !e.scheduled).count() >= MAX_RUNNING {
             return Err(rejected("too many tasks are running on this node"));
+        }
+        if limit::over_cap(&state.running, owner) {
+            return Err(rejected(
+                "this user already has too many tasks running on this node",
+            ));
         }
         let held = self
             .budget
@@ -480,11 +472,14 @@ impl Tasks {
 }
 
 #[cfg(test)]
+mod limit_tests;
+#[cfg(test)]
 mod owner_tests;
 #[cfg(test)]
 mod tests;
 
 mod answer;
+mod limit;
 mod progress;
 mod slot;
 mod text;
@@ -492,4 +487,4 @@ mod text;
 use answer::visible;
 pub(in crate::by_query) use progress::Progress;
 pub(in crate::by_query) use slot::Slot;
-use text::{fit_response, matches_actions, not_found};
+use text::{fit_response, matches_actions, not_found, rejected, truncate};

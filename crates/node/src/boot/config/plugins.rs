@@ -34,6 +34,8 @@ pub struct Switches {
     pub job_claimers: u64,
     /// `serverless.tasks.wait.max` (`OSS_TASKS_WAIT_MAX_SECS`): the longest `GET /_tasks/{id}?wait_for_completion=true` may wait, in seconds.
     pub tasks_wait_max_secs: u64,
+    /// `serverless.tasks.per_owner.max` (`OSS_TASKS_PER_OWNER_MAX`): the most by-query tasks one user may have running on a node, 1 to 32.
+    pub tasks_per_owner_max: u64,
     /// `OSS_REGISTRY_REVS`: registries keep a change counter a tenant, bumped before its shard moves, so a scheduler re-reads only tenants that changed. Off: a change costs two requests more and a refresh reads every tenant.
     pub registry_revs: bool,
     /// `OSS_REGISTRY_ACTIVE_SHARDS`: registries keep a bitmap of the shards that hold a tenant.
@@ -112,6 +114,7 @@ pub(super) fn read(
         ))?,
         job_claimers: bounded("OSS_JOBS_CLAIMERS", "2", 1, 4)?,
         tasks_wait_max_secs: bounded("OSS_TASKS_WAIT_MAX_SECS", "300", 1, 86_400)?,
+        tasks_per_owner_max: bounded("OSS_TASKS_PER_OWNER_MAX", "8", 1, 32)?,
         registry_revs: flag("OSS_REGISTRY_REVS", "false")?,
         registry_active_shards: flag("OSS_REGISTRY_ACTIVE_SHARDS", "true")?,
         ml: flag("OSS_ML", "true")?,
@@ -126,9 +129,11 @@ pub(super) fn read(
 
 impl Switches {
     /// Sets what registries made from now on keep: the active-shard bitmap and
-    /// the per-tenant change counters.
+    /// the per-tenant change counters, and the task limits.
     pub fn apply_registry_defaults(&self) {
         oss_meta::set_active_shards_default(self.registry_active_shards);
         oss_meta::set_revs_default(self.registry_revs);
+        #[cfg(feature = "coordinator")]
+        crate::by_query::tune(self.tasks_wait_max_secs, self.tasks_per_owner_max);
     }
 }
