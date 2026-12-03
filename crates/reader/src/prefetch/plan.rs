@@ -48,6 +48,18 @@ pub fn plan(
     page_size: u64,
     config: &OpenPrefetch,
 ) -> Vec<Range> {
+    plan_skipping(files, pinned, &|_| false, page_size, config)
+}
+
+/// [`plan`] without the files `resident` accepts: they are already held
+/// locally, so fetching them again would be a request for nothing.
+pub fn plan_skipping(
+    files: &ShardFiles,
+    pinned: &dyn Fn(&str) -> bool,
+    resident: &dyn Fn(&str) -> bool,
+    page_size: u64,
+    config: &OpenPrefetch,
+) -> Vec<Range> {
     // ALLOC: one entry a picked file, at most the manifest's file limit.
     let mut by_blob: BTreeMap<&str, Vec<(u64, u64, &str)>> = BTreeMap::new();
     let mut picked = 0u64;
@@ -58,6 +70,7 @@ pub fn plan(
         if file.length == 0
             || file.key == crate::empty_commit::INLINE_KEY
             || !(pinned(name) || file.length <= page_size)
+            || resident(name)
         {
             continue;
         }
