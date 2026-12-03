@@ -329,6 +329,7 @@ fn terms(cx: &QueryContext<'_>, field: &str, values: &[Value]) -> Result<Clause,
             set(decimal::decimal_set(ty, field, values)?)
         }
         FieldType::Ip => crate::ip_query::terms(field, values),
+        FieldType::Boolean => crate::boolean_query::terms(field, values),
         FieldType::GeoPoint | FieldType::Unsupported(_) => Err(unsupported("this field type")),
     }
 }

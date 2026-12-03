@@ -57,6 +57,8 @@ pub enum FieldType {
     /// `ip`: 16-byte `InetAddressPoint`s and sorted-set doc values of the same
     /// bytes (`oss_doc::ip`).
     Ip,
+    /// `boolean`: the terms `T` and `F`, and sorted numeric doc values of 1 and 0.
+    Boolean,
     /// A type, or an option, this reader does not search yet.
     Unsupported(String),
 }
