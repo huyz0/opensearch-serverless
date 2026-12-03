@@ -217,6 +217,7 @@ fn search_scoped<T: Shards>(
         // ALLOC: empty, nothing is reserved until a hit is pushed.
         None => Vec::new(),
     };
+    let winners = crate::search_fuse::group_winners(t, &queries, &fused);
     let mut merger: Merger<(usize, usize)> = Merger::new(p.from, p.size, p.sorts.clone());
     for (shard, query) in queries.iter().enumerate() {
         let Some(query) = query else { continue };
@@ -224,6 +225,7 @@ fn search_scoped<T: Shards>(
         let hits = match fused.get(shard).and_then(Option::as_ref) {
             Some(order) => order
                 .iter()
+                .filter(|&&(at, _)| winners.as_ref().is_none_or(|w| w.contains(&(shard, at))))
                 .map(|&(at, score)| ShardHit {
                     score: Some(score),
                     // ALLOC: one entry a hit the shards kept, at most five times the pagination depth.

@@ -25,7 +25,7 @@ fn shard(docs: &[i32], lists: Vec<Vec<(usize, f32)>>) -> Hits {
             .collect(),
         aggregations: Vec::new(),
         tracked: true,
-        parts: Some(Parts { lists }),
+        parts: Some(Parts { lists, keys: None }),
         total_as_int: false,
         typed_keys: false,
         metas: Vec::new(),
@@ -275,4 +275,48 @@ fn a_field_sorted_hybrid_search_skips_the_fusion_and_keeps_the_merge_order() {
     assert!(b.contains(r#""s":3"#), "{b}");
     let fused = body(&make(), &params(Some(Fusion::default()), 10));
     assert!(!fused.contains(r#""s":3"#), "{fused}");
+}
+
+#[test]
+fn a_collapse_keeps_the_first_hit_of_each_group_in_the_fused_order_and_the_total_stays() {
+    // Hits 0 and 2 share a group, hit 1 has another, hits 3 and 4 have none.
+    let make = || {
+        let mut one = shard(
+            &[10, 11, 12, 13, 14],
+            vec![vec![(0, 5.0), (1, 4.0), (2, 3.0), (3, 2.0), (4, 1.0)]],
+        );
+        one.parts.as_mut().expect("parts").keys = Some(vec![
+            Some(b"a".to_vec()),
+            Some(b"b".to_vec()),
+            Some(b"a".to_vec()),
+            None,
+            None,
+        ]);
+        Fake(vec![Some(one)])
+    };
+    let b = body(&make(), &params(Some(Fusion::default()), 10));
+    assert!(
+        b.contains("s0d10") && b.contains("s0d11") && b.contains("s0d13"),
+        "{b}"
+    );
+    assert!(!b.contains("s0d12") && !b.contains("s0d14"), "{b}");
+    assert!(b.contains(r#""total":{"value":5,"#), "{b}");
+}
+
+#[test]
+fn a_collapse_over_shards_keeps_the_best_fused_hit_of_a_group_whichever_shard_holds_it() {
+    let keyed = |docs: &[i32], list: Vec<(usize, f32)>, keys: Vec<&[u8]>| {
+        let mut one = shard(docs, vec![list]);
+        one.parts.as_mut().expect("parts").keys =
+            Some(keys.into_iter().map(|k| Some(k.to_vec())).collect());
+        one
+    };
+    // Fused: s0d1 1.0, s1d2 0.5, s0d3 0.25; groups: s0d1 a, s0d3 b, s1d2 a.
+    let f = Fake(vec![
+        Some(keyed(&[1, 3], vec![(0, 4.0), (1, 1.0)], vec![b"a", b"b"])),
+        Some(keyed(&[2], vec![(0, 2.0)], vec![b"a"])),
+    ]);
+    let b = body(&f, &params(Some(Fusion::default()), 10));
+    assert!(b.contains("s0d1") && b.contains("s0d3"), "{b}");
+    assert!(!b.contains("s1d2"), "{b}");
 }
