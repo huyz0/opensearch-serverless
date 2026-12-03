@@ -50,9 +50,8 @@ pub fn of(source: &SearchSource) -> Option<&Hybrid> {
 ///
 /// A 501 naming the first option that is set.
 pub fn refusal(source: &SearchSource) -> Result<(), ShardError> {
-    let named: [(&str, bool); 8] = [
+    let named: [(&str, bool); 7] = [
         ("sort", !source.sort.is_empty()),
-        ("highlight", source.highlight.is_some()),
         ("rescore", !source.rescore.is_empty()),
         ("collapse", source.collapse.is_some()),
         ("explain", source.explain),
@@ -179,6 +178,8 @@ pub fn search<S: BlobStore + 'static>(
     // ALLOC: one list a sub-query, at most five, of at most the pagination depth.
     let mut lists: Vec<Vec<(usize, f32)>> = Vec::with_capacity(subs);
     let mut template: Option<Hits> = None;
+    // ALLOC: one plan a sub-query, at most five.
+    let mut plans: Vec<crate::fetch::highlight::Plan> = Vec::new();
     for i in 0..subs {
         let mut own = source.clone();
         own.query = Some(take_sub(&mut count_query, i));
@@ -195,6 +196,9 @@ pub fn search<S: BlobStore + 'static>(
             crate::search::search_shared(shard, index, &own, analyzer, pinned, shared.as_ref());
         put_sub(&mut count_query, i, own.query.take());
         let found = found?;
+        if let Some(plan) = &found.highlight {
+            plans.push(plan.clone()); // ALLOC: one plan a sub-query, bounded by the request body.
+        }
         // ALLOC: one entry a hit the sub-query kept, at most the pagination depth.
         let mut list = Vec::with_capacity(found.hits.len());
         for hit in &found.hits {
@@ -214,6 +218,7 @@ pub fn search<S: BlobStore + 'static>(
         )));
     };
     hits.hits = union;
+    hits.highlight = joined_highlight(plans);
     hits.max_score = None;
     // ALLOC: empty, no allocation.
     hits.aggregations = Vec::new();
@@ -308,4 +313,21 @@ fn put_sub(tree: &mut Query, i: usize, sub: Option<Query>) {
     if let (Query::Bool(b), Some(sub)) = (tree, sub) {
         b.should[i] = sub;
     }
+}
+
+/// One highlight plan for the whole hybrid query: the fields of the first
+/// sub-query's plan, matched against any sub-query's query.
+fn joined_highlight(
+    plans: Vec<crate::fetch::highlight::Plan>,
+) -> Option<crate::fetch::highlight::Plan> {
+    use lucene_search::{BooleanQuery, Clause};
+    let fields = plans.first()?.fields.clone(); // ALLOC: one entry a highlighted field.
+    let should: Vec<Clause> = plans.into_iter().map(|p| p.query).collect(); // ALLOC: one clause a sub-query, at most five.
+    Some(crate::fetch::highlight::Plan {
+        query: Clause::Boolean(Box::new(BooleanQuery {
+            should,
+            ..BooleanQuery::default()
+        })),
+        fields,
+    })
 }
