@@ -54,8 +54,8 @@ pub(super) fn register(
         .map_err(cluster)?;
     registry
         .add(
-            crate::heartbeat::HeartbeatHandler::ACTION,
-            crate::heartbeat::HeartbeatHandler(Arc::clone(membership)),
+            super::heartbeat::HeartbeatHandler::ACTION,
+            super::heartbeat::HeartbeatHandler(Arc::clone(membership)),
         )
         .map_err(cluster)?;
     Ok((clock, departed))

@@ -113,8 +113,6 @@ pub mod handlers;
 #[cfg(feature = "writer")]
 pub mod health_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
-pub mod heartbeat;
-#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod held_announce;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod held_elsewhere;

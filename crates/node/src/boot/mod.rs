@@ -12,6 +12,7 @@ mod config;
 mod edge;
 mod error;
 mod follow;
+mod heartbeat;
 mod hints;
 mod ip2geo_loop;
 mod ism_loop;
