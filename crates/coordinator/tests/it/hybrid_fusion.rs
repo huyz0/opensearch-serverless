@@ -188,3 +188,74 @@ fn reciprocal_rank_fusion_ranks_over_the_shards_and_the_merge_takes_its_order() 
     );
     assert!(first < second && second < third, "{b}");
 }
+
+fn min_score_body(min: f32) -> String {
+    // One sub-query: shard 0 holds 4.0 and 2.0, shard 1 holds 1.0, so the
+    // fused scores are 1.0, one third and 0.001.
+    let f = Fake(vec![
+        Some(shard(&[7, 3], vec![vec![(0, 4.0), (1, 2.0)]])),
+        Some(shard(&[5], vec![vec![(0, 1.0)]])),
+    ]);
+    let fusion = Fusion {
+        min_score: Some(min),
+        ..Fusion::default()
+    };
+    body(&f, &params(Some(fusion), 10))
+}
+
+#[test]
+fn a_min_score_cuts_the_fused_scores_and_the_total_counts_what_passes() {
+    let b = min_score_body(0.3);
+    assert!(
+        b.contains("s0d7") && b.contains("s0d3") && !b.contains("s1d5"),
+        "{b}"
+    );
+    assert!(b.contains(r#""total":{"value":2,"#), "{b}");
+    // A score equal to the minimum passes; the best of nothing is 0.
+    let exact = min_score_body(1.0);
+    assert!(exact.contains("s0d7") && !exact.contains("s0d3"), "{exact}");
+    assert!(exact.contains(r#""total":{"value":1,"#), "{exact}");
+    let none = min_score_body(5.0);
+    assert!(!none.contains("s0d7"), "{none}");
+    assert!(
+        none.contains(r#""total":{"value":0,"#) && none.contains(r#""max_score":0.0"#),
+        "{none}"
+    );
+}
+
+#[test]
+fn a_min_score_total_is_held_to_the_tracked_bound_and_a_shard_with_no_hits_adds_nothing() {
+    let run = |up_to: Option<i64>| {
+        let f = Fake(vec![
+            Some(shard(&[7, 3], vec![vec![(0, 4.0), (1, 2.0)]])),
+            Some(shard(&[], vec![vec![]])),
+            Some(shard(&[5], vec![vec![(0, 1.0)]])),
+        ]);
+        let fusion = Fusion {
+            min_score: Some(0.3),
+            ..Fusion::default()
+        };
+        let mut p = params(Some(fusion), 10);
+        p.track_total_hits_up_to = up_to;
+        body(&f, &p)
+    };
+    // Two hits pass; the empty shard and the cut one add none.
+    let all = run(Some(10_000));
+    assert!(
+        all.contains(r#""total":{"value":2,"relation":"eq"}"#),
+        "{all}"
+    );
+    let at = run(Some(2));
+    assert!(
+        at.contains(r#""total":{"value":2,"relation":"eq"}"#),
+        "{at}"
+    );
+    let capped = run(Some(1));
+    assert!(
+        capped.contains(r#""total":{"value":1,"relation":"gte"}"#),
+        "{capped}"
+    );
+    // A bound of zero or below counts every hit.
+    let exact = run(Some(-1));
+    assert!(exact.contains(r#""value":2,"relation":"eq""#), "{exact}");
+}

@@ -73,7 +73,6 @@ fn what_is_not_fused_is_refused_by_name_with_a_501() {
     for (name, rest) in [
         ("sort", r#""sort":[{"n":"asc"}]"#),
         ("explain", r#""explain":true"#),
-        ("min_score", r#""min_score":0.1"#),
         ("highlight", r#""highlight":{"fields":{"tag":{}}}"#),
     ] {
         let body = format!(r#"{{{},{rest}}}"#, hybrid(""));
@@ -121,4 +120,17 @@ fn a_post_filter_narrows_the_hits_and_the_total_but_not_the_aggregations() {
     );
     assert_eq!(filtered.parts.as_ref().map(|p| p.lists.len()), Some(2));
     assert_eq!(filtered.aggregations, both.aggregations);
+}
+
+#[test]
+fn a_min_score_is_left_to_the_fused_scores_not_the_sub_queries_or_the_aggregations() {
+    let shard = shard();
+    let rest = format!(r#""size":50,"track_total_hits":true,{AGGS}"#);
+    let plain = run(&shard, &hybrid(""), &rest);
+    // A minimum no raw score reaches would empty every sub-query's own pass.
+    let cut = run(&shard, &hybrid(""), &format!(r#""min_score":100,{rest}"#));
+    assert_eq!(cut.hits, plain.hits);
+    assert_eq!(cut.total, plain.total);
+    assert_eq!(cut.aggregations, plain.aggregations);
+    assert_eq!(cut.parts, plain.parts);
 }

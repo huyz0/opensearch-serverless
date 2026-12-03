@@ -56,6 +56,10 @@ pub struct Fusion {
     /// ranks in the sub-queries (reciprocal rank fusion), and the
     /// normalisation and combination above are not used.
     pub rank_constant: Option<i32>,
+    /// The search's `min_score`: a hit whose fused score is below it is
+    /// dropped after the fusion, and the total counts the hits that remain.
+    /// Set from the request, not by a processor.
+    pub min_score: Option<f32>,
 }
 
 impl Default for Fusion {
@@ -66,6 +70,7 @@ impl Default for Fusion {
             // ALLOC: one entry a sub-query or hit of the shards' windows, at most five times the pagination depth.
             weights: Vec::new(),
             rank_constant: None,
+            min_score: None,
         }
     }
 }

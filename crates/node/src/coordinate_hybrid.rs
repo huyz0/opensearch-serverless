@@ -58,7 +58,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if let Err(e) = oss_reader::hybrid::refusal(source) {
             return Err(refused(Box::new(SearchError::request(e.status, e.failure))));
         }
-        let Some(fusion) = source.fusion.clone() else {
+        let Some(mut fusion) = source.fusion.clone() else {
             return Err(refused(Box::new(SearchError::request(
                 400,
                 Failure::plain(
@@ -86,6 +86,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         fusion
             .check(h.queries.len())
             .map_err(SearchFailure::Fusion)?;
+        fusion.min_score = source.min_score;
         Ok(Some(fusion))
     }
 }
