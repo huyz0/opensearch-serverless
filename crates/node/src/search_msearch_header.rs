@@ -63,9 +63,15 @@ pub(super) fn header_index(
                 }
                 continue;
             }
-            if token != Some(Kind::String) {
+            // `nodeStringArrayValue`: the names of an array, joined as a list.
+            if key == "index" && token == Some(Kind::StartArray) {
+                named = Some(index_array(&mut p)?);
+                continue;
+            }
+            // `nodeStringValue`: any scalar, as its text.
+            if !matches!(token, Some(Kind::String | Kind::Number | Kind::Bool)) {
                 return Err(not_supported(&format!(
-                    "an _msearch [{key}] that is not one string"
+                    "an _msearch [{key}] that is not one value"
                 )));
             }
             match key.as_str() {
@@ -101,6 +107,28 @@ pub(super) fn header_index(
         shards,
         ignore_unavailable,
     })
+}
+
+/// The names of a header's `index` array, read to its end, joined by commas.
+fn index_array(p: &mut oss_reader::dsl::tokens::Parser<'_>) -> Result<String, Vec<u8>> {
+    // ALLOC: one list of names, bounded by the header line.
+    let mut names = String::new();
+    loop {
+        match p.next_token() {
+            Some(Kind::EndArray) | None => return Ok(names),
+            Some(Kind::String | Kind::Number | Kind::Bool) => {
+                if !names.is_empty() {
+                    names.push(',');
+                }
+                names.push_str(p.text());
+            }
+            Some(_) => {
+                return Err(not_supported(
+                    "an _msearch [index] array of other than names",
+                ));
+            }
+        }
+    }
 }
 
 /// `search_type`: only the default is served.

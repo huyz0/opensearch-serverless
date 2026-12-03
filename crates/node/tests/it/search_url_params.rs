@@ -221,6 +221,25 @@ fn msearch_header_keys_that_tune_a_search_are_accepted_without_effect() {
 }
 
 #[test]
+fn msearch_header_values_are_read_as_text_as_stock_reads_them() {
+    // Dashboards sends its session's `preference` as a number.
+    for header in [
+        r#"{"preference":1764750000000}"#,
+        r#"{"preference":true,"routing":7}"#,
+        r#"{"index":["compat-paging-sort"]}"#,
+        r#"{"index":"compat-paging-sort","preference":"abc"}"#,
+    ] {
+        let (status, text) = msearch("", header);
+        assert_eq!(status, 200, "{header}: {text}");
+        assert!(text.contains(r#""status":200"#), "{header}: {text}");
+    }
+    let (_, text) = msearch("", r#"{"preference":{"a":1}}"#);
+    assert!(text.contains("not supported by this node yet"), "{text}");
+    let (_, text) = msearch("", r#"{"index":[["x"]]}"#);
+    assert!(text.contains("not supported by this node yet"), "{text}");
+}
+
+#[test]
 fn msearch_url_parameters_that_tune_are_accepted_and_the_total_can_be_a_number() {
     for query in [
         "?max_concurrent_searches=2",
