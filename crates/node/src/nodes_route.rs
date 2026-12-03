@@ -22,6 +22,9 @@ use crate::health_route::HealthSource;
 use crate::info_route::STOCK_VERSION;
 use crate::route_util::{flag, refuse, send_table};
 
+pub(crate) mod roles;
+use roles::{abbreviations, shown_roles};
+
 #[path = "nodes_stats.rs"]
 mod stats;
 
@@ -206,7 +209,7 @@ impl NodesService {
         )?;
         write_json_str(&mut *out, lease.version.as_deref().unwrap_or("unknown"))?;
         out.write_all(b",\"roles\":[")?;
-        for (i, role) in lease.roles().iter().enumerate() {
+        for (i, role) in shown_roles(lease).iter().enumerate() {
             if i > 0 {
                 out.push(b',');
             }
@@ -250,8 +253,8 @@ impl NodesService {
                 None,
                 None,
                 None,
-                Some(abbreviations(lease.roles())),
-                Some(lease.roles().join(",")),
+                Some(abbreviations(&shown_roles(lease))),
+                Some(shown_roles(lease).join(",")),
                 Some("-".to_owned()),
                 Some(lease.display_name().to_owned()),
             ]);
@@ -367,7 +370,7 @@ pub(crate) fn task_node_fields(lease: &NodeLease) -> String {
     out.push_str(r#","ip":"#);
     write_str(&mut out, host);
     out.push_str(r#","roles":["#);
-    for (i, role) in lease.roles().iter().enumerate() {
+    for (i, role) in shown_roles(lease).iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
@@ -396,29 +399,6 @@ fn publish_address(bound: SocketAddr, host: &str) -> String {
         format!("{host}:{}", bound.port())
     } else {
         bound.to_string()
-    }
-}
-
-/// Stock's one-letter role abbreviations, `-` for none.
-fn abbreviations(roles: &[String]) -> String {
-    // ALLOC: one letter a role.
-    let letters: String = roles
-        .iter()
-        .map(|r| match r.as_str() {
-            "cluster_manager" | "master" => 'm',
-            "data" => 'd',
-            "ingest" => 'i',
-            "remote_cluster_client" => 'r',
-            "search" => 's',
-            "warm" => 'w',
-            "ml" => 'l',
-            _ => '-',
-        })
-        .collect();
-    if letters.is_empty() {
-        "-".to_owned()
-    } else {
-        letters
     }
 }
 

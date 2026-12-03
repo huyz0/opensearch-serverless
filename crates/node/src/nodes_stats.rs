@@ -181,7 +181,8 @@ impl NodesService {
         out.write_all(b",\"ip\":")?;
         write_json_str(&mut *out, host)?;
         out.write_all(b",\"roles\":[")?;
-        for (i, role) in own.map_or(&[][..], NodeLease::roles).iter().enumerate() {
+        let roles = own.map_or_else(Vec::new, crate::nodes_route::roles::shown_roles);
+        for (i, role) in roles.iter().enumerate() {
             if i > 0 {
                 out.push(b',');
             }
