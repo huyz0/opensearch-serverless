@@ -2,8 +2,10 @@
 //! holds across the cluster and not once for every observer.
 //!
 //! New in the Rust node; the Java shell never reads it. The key is under the
-//! members prefix (`cluster/members/members-verdicts`) and holds the time of
-//! each recent verdict as epoch milliseconds, oldest first, one a line.
+//! members prefix (`cluster/members/members-verdicts`) and holds each recent
+//! verdict as a line, oldest first: its time in epoch milliseconds, a space,
+//! and who it was about (`node#ephemeral`), so the several watchers of one
+//! dead node share a slot.
 
 use crate::error::{FormatError, corrupt, len64};
 use crate::members::{MEMBERS_PREFIX, check_base};
@@ -26,50 +28,84 @@ pub fn verdicts_key(base: &str) -> Result<String, FormatError> {
     Ok([base, MEMBERS_PREFIX, "members-verdicts"].concat())
 }
 
-/// Reads the verdict times, oldest first.
+/// One recorded verdict: when, and about whom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verdict {
+    /// Epoch milliseconds.
+    pub at: u64,
+    /// The node and process it was about, with no space or newline.
+    pub who: String,
+}
+
+fn check_who(who: &str) -> Result<(), FormatError> {
+    if who.is_empty() || who.len() > MAX_WHO_BYTES || who.bytes().any(|b| b <= b' ') {
+        return Err(corrupt(
+            RECORD,
+            "who is short, with no space or control byte",
+        ));
+    }
+    Ok(())
+}
+
+/// The longest `who`: a node id, a `#` and an ephemeral id.
+pub const MAX_WHO_BYTES: usize = 160;
+
+/// Reads the verdicts, oldest first.
 ///
 /// # Errors
 ///
 /// [`FormatError::Corrupt`] for bytes that are not UTF-8, a line that is not
-/// a number, times out of order, or more than [`MAX_VERDICTS`].
-pub fn decode_verdicts(value: &[u8]) -> Result<Vec<u64>, FormatError> {
+/// a time and a name, times out of order, or more than [`MAX_VERDICTS`].
+pub fn decode_verdicts(value: &[u8]) -> Result<Vec<Verdict>, FormatError> {
     let text = std::str::from_utf8(value).map_err(|_| corrupt(RECORD, "not UTF-8"))?;
-    // ALLOC: one time a recent verdict, at most MAX_VERDICTS.
-    let mut times: Vec<u64> = Vec::new();
+    // ALLOC: one entry a recent verdict, at most MAX_VERDICTS.
+    let mut out: Vec<Verdict> = Vec::new();
     for line in text.split('\n').filter(|l| !l.is_empty()) {
-        let at = line
+        let (time, who) = line
+            .split_once(' ')
+            .ok_or_else(|| corrupt(RECORD, "a line is a time, a space and a name"))?;
+        let at = time
             .parse::<u64>()
-            .map_err(|_| corrupt(RECORD, "a line is not a number"))?;
-        if times.last().is_some_and(|prev| *prev > at) {
+            .map_err(|_| corrupt(RECORD, "a time is a number"))?;
+        check_who(who)?;
+        if out.last().is_some_and(|prev| prev.at > at) {
             return Err(corrupt(RECORD, "times are oldest first"));
         }
-        if times.len() == MAX_VERDICTS {
+        if out.len() == MAX_VERDICTS {
             return Err(corrupt(RECORD, "more than the most verdicts"));
         }
-        times.push(at); // ALLOC: as above.
+        out.push(Verdict {
+            at,
+            who: who.to_owned(), // ALLOC: one name a verdict, at most MAX_WHO_BYTES.
+        });
     }
-    Ok(times)
+    Ok(out)
 }
 
-/// Writes `times` (oldest first) into the front of `buf`; returns its length.
+/// Writes `verdicts` (oldest first) into the front of `buf`; returns its
+/// length.
 ///
 /// # Errors
 ///
-/// [`FormatError::Corrupt`] for times out of order or more than
+/// [`FormatError::Corrupt`] for times out of order, a bad name or more than
 /// [`MAX_VERDICTS`]; [`FormatError::TooLarge`] when `buf` is short.
-pub fn encode_verdicts(times: &[u64], buf: &mut [u8]) -> Result<usize, FormatError> {
-    if times.len() > MAX_VERDICTS {
+pub fn encode_verdicts(verdicts: &[Verdict], buf: &mut [u8]) -> Result<usize, FormatError> {
+    if verdicts.len() > MAX_VERDICTS {
         return Err(corrupt(RECORD, "more than the most verdicts"));
     }
-    if times.windows(2).any(|w| w[0] > w[1]) {
+    if verdicts.windows(2).any(|w| w[0].at > w[1].at) {
         return Err(corrupt(RECORD, "times are oldest first"));
     }
-    // ALLOC: the text of at most MAX_VERDICTS times, written once.
-    let text = times
-        .iter()
-        .map(u64::to_string)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut text = String::new(); // ALLOC: the text of at most MAX_VERDICTS lines, written once.
+    for (i, v) in verdicts.iter().enumerate() {
+        check_who(&v.who)?;
+        if i > 0 {
+            text.push('\n');
+        }
+        text.push_str(&v.at.to_string());
+        text.push(' ');
+        text.push_str(&v.who);
+    }
     let bytes = text.as_bytes();
     let Some(room) = buf.get_mut(..bytes.len()) else {
         return Err(FormatError::TooLarge {
@@ -86,6 +122,13 @@ pub fn encode_verdicts(times: &[u64], buf: &mut [u8]) -> Result<usize, FormatErr
 mod tests {
     use super::*;
 
+    fn v(at: u64, who: &str) -> Verdict {
+        Verdict {
+            at,
+            who: who.to_owned(),
+        }
+    }
+
     #[test]
     fn the_key_sits_beside_the_members_index_and_a_bad_base_is_refused() {
         assert_eq!(
@@ -100,40 +143,43 @@ mod tests {
     }
 
     #[test]
-    fn times_round_trip_oldest_first_and_an_empty_register_is_no_verdicts() {
-        let mut buf = [0u8; 64];
-        let n = encode_verdicts(&[5, 5, 1_700_000_000_000], &mut buf).unwrap();
-        assert_eq!(&buf[..n], b"5\n5\n1700000000000");
-        assert_eq!(
-            decode_verdicts(&buf[..n]).unwrap(),
-            [5, 5, 1_700_000_000_000]
-        );
+    fn verdicts_round_trip_oldest_first_and_an_empty_register_is_none() {
+        let mut buf = [0u8; 128];
+        let all = [v(5, "n1#e1"), v(5, "n2#e2"), v(1_700_000_000_000, "n1#e9")];
+        let n = encode_verdicts(&all, &mut buf).unwrap();
+        assert_eq!(&buf[..n], b"5 n1#e1\n5 n2#e2\n1700000000000 n1#e9");
+        assert_eq!(decode_verdicts(&buf[..n]).unwrap(), all);
         assert_eq!(encode_verdicts(&[], &mut buf).unwrap(), 0);
         assert!(decode_verdicts(b"").unwrap().is_empty());
         assert_eq!(
-            decode_verdicts(b"1\n\n2\n").unwrap(),
-            [1, 2],
+            decode_verdicts(b"1 a\n\n2 b\n").unwrap().len(),
+            2,
             "blank lines skipped"
         );
     }
 
     #[test]
     fn disorder_garbage_a_short_buffer_and_too_many_are_refused() {
-        let mut buf = [0u8; 4];
-        assert!(encode_verdicts(&[2, 1], &mut buf).is_err());
+        let mut buf = [0u8; 12];
+        assert!(encode_verdicts(&[v(2, "a"), v(1, "b")], &mut buf).is_err());
         assert!(matches!(
-            encode_verdicts(&[1_000_000_000], &mut buf),
+            encode_verdicts(&[v(1_000_000_000, "node#eph")], &mut buf),
             Err(FormatError::TooLarge { .. })
         ));
-        assert!(decode_verdicts(b"2\n1").is_err());
-        assert!(decode_verdicts(b"soon").is_err());
-        assert!(decode_verdicts(b"-1").is_err());
-        assert!(decode_verdicts(&[0xff]).is_err());
-        let many: Vec<u64> = (0..=MAX_VERDICTS as u64).collect();
-        assert!(encode_verdicts(&many, &mut [0u8; 8192]).is_err());
+        assert!(encode_verdicts(&[v(1, "")], &mut buf).is_err(), "no name");
+        assert!(
+            encode_verdicts(&[v(1, "a b")], &mut buf).is_err(),
+            "a space in a name"
+        );
+        assert!(encode_verdicts(&[v(1, &"x".repeat(MAX_WHO_BYTES + 1))], &mut [0u8; 512]).is_err());
+        for bad in [&b"2 a\n1 b"[..], b"soon", b"-1 a", b"7", b"7 ", &[0xff]] {
+            assert!(decode_verdicts(bad).is_err(), "{bad:?}");
+        }
+        let many: Vec<Verdict> = (0..=MAX_VERDICTS as u64).map(|i| v(i, "n#e")).collect();
+        assert!(encode_verdicts(&many, &mut [0u8; 16384]).is_err());
         let text = many
             .iter()
-            .map(u64::to_string)
+            .map(|x| format!("{} {}", x.at, x.who))
             .collect::<Vec<_>>()
             .join("\n");
         assert!(decode_verdicts(text.as_bytes()).is_err());

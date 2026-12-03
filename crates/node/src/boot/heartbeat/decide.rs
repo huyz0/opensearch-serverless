@@ -140,7 +140,10 @@ impl Judge {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(now, cap)
-                || !self.membership.take_verdict_slot(cap).unwrap_or(false)
+                || !self
+                    .membership
+                    .take_verdict_slot(&format!("{id}#{}", suspect.ephemeral_id), cap)
+                    .unwrap_or(false)
             {
                 break;
             }
