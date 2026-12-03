@@ -24,7 +24,7 @@ fn requests(s: &Emulator) -> u64 {
 }
 
 /// A policy `p` that moves `hot` to `ro` after a day, and one managed index.
-fn attach(s: &Arc<Emulator>, index: &str, created: i64) {
+pub(super) fn attach(s: &Arc<Emulator>, index: &str, created: i64) {
     attach_on(s, index, created, json!({"min_index_age":"1d"}));
 }
 
