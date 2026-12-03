@@ -425,7 +425,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let mut cadence = Cadence::new(config.renew_every(), config.refresh_every(), Instant::now());
     let renewal = Renewal::spawn(cadence.tick_every(), move || {
         let now = Instant::now();
-        if cadence.renew_due(now, renewing.take_renewal_request()) {
+        if renew::due(&mut cadence, now, &renewing) {
             fleet.renewing();
             let _ = keeper.renew(&committer).map(|_| shard_action.age.mark());
         }

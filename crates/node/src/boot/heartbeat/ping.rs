@@ -156,7 +156,9 @@ pub(in crate::boot) fn start(
     let named = Arc::clone(&suspects);
     let thread =
         |e: std::io::Error| crate::boot::BootError::Cluster(format!("lease heartbeat thread: {e}"));
+    let stamping = Arc::clone(membership);
     let pinging = Renewal::spawn_named("lease-heartbeat", PING_EVERY, move || {
+        super::anchor::apply(&stamping, mode.get());
         let found = pinger.round(mode.get());
         *named.lock().unwrap_or_else(PoisonError::into_inner) = found;
     })

@@ -1,0 +1,32 @@
+//! The lifetime a node stamps on its own lease (spec
+//! `docs/specs/lease-heartbeat` AC-6 and AC-7). It is the lease time unless
+//! the anchor is in force, when it is longer. Peers read the stamped expiry
+//! from the lease itself, so a longer stamp needs nothing of them.
+
+use std::sync::atomic::Ordering;
+
+use super::membership::Membership;
+
+impl Membership {
+    /// The lifetime the next renewal stamps: the lease time, or the longer
+    /// one set by [`Membership::set_stamp_lifetime`].
+    pub fn stamp_lifetime_millis(&self) -> i64 {
+        match self.stamp_millis.load(Ordering::Acquire) {
+            0 => self.config.ttl_millis,
+            longer => longer,
+        }
+    }
+
+    /// Stamps `longer` milliseconds from the next renewal, or the lease time
+    /// for `None` (and for a value that is not longer than it). Going back to
+    /// a shorter stamp asks for a renewal at the next tick, since the lease
+    /// in the store is stamped for the longer time; going longer waits for
+    /// the next renewal.
+    pub fn set_stamp_lifetime(&self, longer: Option<i64>) {
+        let wanted = longer.filter(|m| *m > self.config.ttl_millis).unwrap_or(0);
+        let before = self.stamp_millis.swap(wanted, Ordering::AcqRel);
+        if wanted < before {
+            self.request_renewal();
+        }
+    }
+}

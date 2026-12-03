@@ -48,6 +48,11 @@ impl Cadence {
         due
     }
 
+    /// Renews every `every` from now on (a third of the lifetime stamped).
+    pub(super) fn set_renew_every(&mut self, every: Duration) {
+        self.renew_every = every;
+    }
+
     /// Whether the fleet is due to be read again at `now`.
     pub(super) fn refresh_due(&self, now: Instant) -> bool {
         now.duration_since(self.refreshed) >= self.refresh_every
@@ -126,6 +131,19 @@ impl Drop for Renewal {
             let _ = thread.join();
         }
     }
+}
+
+/// Whether the lease is due for renewal at `now`: a third of the lifetime
+/// the next renewal stamps after the last (the anchor's, when it is in
+/// force), or at once when a renewal was asked for.
+pub(super) fn due(
+    cadence: &mut Cadence,
+    now: Instant,
+    membership: &oss_cluster::lease::Membership,
+) -> bool {
+    let third = u64::try_from(membership.stamp_lifetime_millis() / 3).unwrap_or(1);
+    cadence.set_renew_every(Duration::from_millis(third.max(1)));
+    cadence.renew_due(now, membership.take_renewal_request())
 }
 
 /// With `serverless.lease.peer_view` on, where a refresh asks a peer for its
@@ -300,6 +318,69 @@ mod tests {
             "the period counts from the asked renewal"
         );
         assert!(cadence.renew_due(start + ms(1010), false));
+    }
+
+    #[test]
+    fn the_renewal_period_is_a_third_of_the_lifetime_stamped_and_follows_a_change() {
+        use oss_blob::{BlobStore, Emulator};
+        use oss_cluster::lease::{LeaseConfig, Membership, SystemClock};
+        let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+        let membership = Membership::new(
+            store,
+            "d/",
+            Arc::new(SystemClock),
+            LeaseConfig {
+                ttl_millis: 60_000,
+                max_members: 8,
+                conditional_deletes: false,
+            },
+        )
+        .expect("membership");
+        let start = Instant::now();
+        let mut cadence = Cadence::new(ms(20_000), ms(20_000), start);
+        assert!(!due(&mut cadence, start + ms(19_999), &membership));
+        assert!(due(&mut cadence, start + ms(20_000), &membership));
+        membership.set_stamp_lifetime(Some(300_000));
+        assert!(
+            !due(&mut cadence, start + ms(119_999), &membership),
+            "100 s under the anchor"
+        );
+        assert!(due(&mut cadence, start + ms(120_000), &membership));
+        membership.set_stamp_lifetime(None);
+        assert!(
+            due(&mut cadence, start + ms(120_001), &membership),
+            "cut back at once"
+        );
+    }
+
+    #[test]
+    fn an_hour_of_ticks_renews_180_times_at_the_lease_time_and_36_under_the_anchor_80_percent_fewer()
+     {
+        use oss_blob::{BlobStore, Emulator};
+        use oss_cluster::lease::{LeaseConfig, Membership, SystemClock};
+        let hour = |stamp: Option<i64>| {
+            let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+            let membership = Membership::new(
+                store,
+                "d/",
+                Arc::new(SystemClock),
+                LeaseConfig {
+                    ttl_millis: 60_000,
+                    max_members: 8,
+                    conditional_deletes: false,
+                },
+            )
+            .expect("membership");
+            membership.set_stamp_lifetime(stamp);
+            let start = Instant::now();
+            let mut cadence = Cadence::new(ms(20_000), ms(20_000), start);
+            let every = cadence.tick_every();
+            (1..=720_u32)
+                .filter(|n| due(&mut cadence, start + every * *n, &membership))
+                .count()
+        };
+        assert_eq!(hour(None), 180);
+        assert_eq!(hour(Some(300_000)), 36);
     }
 
     #[test]

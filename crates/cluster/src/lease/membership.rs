@@ -56,6 +56,8 @@ pub struct Membership {
     own_expires: AtomicI64,
     /// Set when this node should renew its lease at the next tick.
     pub(super) renew_soon: AtomicBool,
+    /// The lifetime stamped on this node's lease when longer than the lease time, else 0.
+    pub(super) stamp_millis: AtomicI64,
     pub(super) view: Mutex<View>,
     pub(super) observed: Mutex<Arc<[NodeLease]>>,
     /// What a peer is handed: the view as of the last store read or adoption,
@@ -114,6 +116,7 @@ impl Membership {
             own_lease: Mutex::new(None),
             own_expires: AtomicI64::new(0),
             renew_soon: AtomicBool::new(false),
+            stamp_millis: AtomicI64::new(0),
             view: Mutex::new(View::new(&config)),
             observed: Mutex::new(Arc::from([])),
             snapshot: Mutex::new(None),
@@ -232,7 +235,7 @@ impl Membership {
         let mut own = lock(&self.own);
         let own = &mut *own;
         let now = self.clock.now_millis();
-        let renewed = renewed_until(lease, now.saturating_add(self.config.ttl_millis));
+        let renewed = renewed_until(lease, now.saturating_add(self.stamp_lifetime_millis()));
         let key = self.lease_key(&lease.node_id)?;
         let len = renewed.write(&mut own.write)?;
         let value = own.write.get(..len).unwrap_or_default();

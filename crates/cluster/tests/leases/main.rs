@@ -23,6 +23,7 @@ mod refresh;
 mod renew;
 mod revoke;
 mod secret;
+mod stamp;
 mod view;
 mod zone;
 
