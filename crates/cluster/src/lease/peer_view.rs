@@ -190,7 +190,9 @@ impl Membership {
             live.insert(own.node_id.clone(), own.clone());
         }
         dead.retain(|id, _| !live.contains_key(id));
+        // ALLOC: the live members, at most max_members.
         let live: Vec<NodeLease> = live.into_values().collect();
+        // ALLOC: the dead members that name epochs, at most max_members.
         let dead: Vec<NodeLease> = dead.into_values().collect();
         view.last_read.clear();
         for lease in &live {

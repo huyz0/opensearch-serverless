@@ -73,6 +73,7 @@ impl ViewResponse {
     pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
         let age_millis = input.long("a lease view")?;
         let index_generation = u64::from_ne_bytes(input.long("a lease view")?.to_ne_bytes());
+        // ALLOC: two lists of at most MAX_VIEW_LEASES leases, each bounded by the bytes present.
         let mut lists: [Vec<Vec<u8>>; 2] = [Vec::new(), Vec::new()];
         for list in &mut lists {
             let count = input.count(1, "a lease view")?;
