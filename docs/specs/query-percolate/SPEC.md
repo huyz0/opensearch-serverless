@@ -34,7 +34,7 @@ The reader serves the `percolate` query (`crates/reader/src/dsl/queries/percolat
 ## Acceptance criteria
 
 - AC-1: a mapping with a percolator field is accepted and written back as Java writes it, `meta` included. An unknown parameter is refused with Java's message. A node without the reader refuses the mapping as unsupported, a stored one loads, and `_source` disabled is refused.
-- AC-2: a document with a query that the reader builds is indexed. Its query is in `_source`, and `failed` is the one term of `<field>.extraction_result`, docs only, without doc values, and nothing goes in `_field_names`. Each of these is refused with `mapper_parsing_exception` `failed to parse`, caused by the reader's exception:
+- AC-2: a document with a query that the reader builds is indexed. Its query is in `_source`. A query nothing is extracted from has `failed` as the one term of `<field>.extraction_result`, docs only, without doc values, and nothing goes in `_field_names`; what an extracted query indexes is [query-percolate-extract](../query-percolate-extract/SPEC.md) AC-5. Each of these is refused with `mapper_parsing_exception` `failed to parse`, caused by the reader's exception:
   - an unknown query, or a value that is not a query object;
   - a value the field cannot take, such as a word for a `long`;
   - a `terms` lookup;

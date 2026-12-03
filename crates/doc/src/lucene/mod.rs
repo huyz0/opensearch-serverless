@@ -401,14 +401,7 @@ impl Indexer {
                 module.as_ref().map(|m| m as _),
             )?;
             if spec.field_names() {
-                let n = self.meta(numbers, MetaField::FieldNames)?;
-                let mut end = 0;
-                while let Some(dot) = name.get(end..).and_then(|rest| rest.find('.')) {
-                    end = end.saturating_add(dot);
-                    out.term(n, name.get(..end).unwrap_or(name).as_bytes());
-                    end = end.saturating_add(1);
-                }
-                out.term(n, name.as_bytes());
+                self.field_names(numbers, out, name)?;
             }
         }
         Ok(())

@@ -83,13 +83,18 @@ impl Shard<'_> {
             let parsed = match fast {
                 Some(_) => None,
                 None => Some(
-                    // A logged write was checked when it was accepted.
+                    // A logged write was checked when it was accepted: its
+                    // percolator value is analysed again where the node can,
+                    // and indexed as `failed` where it cannot.
                     document::parse_checked(
                         &self.mapping,
                         id,
                         routing,
                         source,
-                        document::PercolatorPolicy::Trusted,
+                        match &self.percolator {
+                            Some(a) => document::PercolatorPolicy::Replayed(a.as_ref()),
+                            None => document::PercolatorPolicy::Trusted,
+                        },
                     )
                     .map_err(Refused::Mapping)?,
                 ),
