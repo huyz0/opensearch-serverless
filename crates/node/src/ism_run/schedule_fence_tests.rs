@@ -152,25 +152,37 @@ fn two_nodes_that_each_think_they_own_every_index_run_each_step_once() {
     // each node's view of the live nodes is only itself, so both own all 200
     let a = Arc::new(super::schedule_tests::node(&s, "a"));
     let b = Arc::new(super::schedule_tests::node(&s, "b"));
-    let run = |n: Arc<Scheduler>, me: &'static str| {
-        std::thread::spawn(move || n.tick(1_000, &[me]).unwrap())
+    // One pass on each node at `now`, the nodes on their own threads. A step
+    // whose record write keeps losing the marker swap to the other node is
+    // left, and is claimed again as the next slot once the step timeout has
+    // passed, so the passes go on at later times until every step is done.
+    let pass = |n: &Arc<Scheduler>, me: &'static str, now: i64| {
+        let n = Arc::clone(n);
+        std::thread::spawn(move || {
+            let mut report = super::schedule::TickReport::default();
+            let (_, due) = n.collect(now, &[me]).unwrap();
+            for c in &due {
+                n.execute(c, now, &mut report);
+            }
+            report.evaluated
+        })
     };
-    let (ra, rb) = (run(Arc::clone(&a), "a"), run(Arc::clone(&b), "b"));
-    let (ra, rb) = (ra.join().unwrap(), rb.join().unwrap());
-    let mut won: Vec<String> = ra.evaluated.iter().chain(&rb.evaluated).cloned().collect();
+    let mut ran: Vec<String> = Vec::new();
+    let mut now = 1_000;
+    for _ in 0..40 {
+        let (ra, rb) = (pass(&a, "a", now), pass(&b, "b", now));
+        ran.extend(ra.join().unwrap());
+        ran.extend(rb.join().unwrap());
+        if ran.len() >= 200 {
+            break;
+        }
+        now += super::schedule::STEP_TIMEOUT_MS;
+    }
+    let mut won = ran.clone();
     won.sort();
     won.dedup();
-    assert_eq!(
-        ra.evaluated.len() + rb.evaluated.len(),
-        200,
-        "every index's step ran on exactly one node"
-    );
-    assert_eq!(won.len(), 200, "and none on both");
-    assert_eq!(
-        ra.lost.len() + rb.lost.len(),
-        200,
-        "the other node lost each claim"
-    );
+    assert_eq!(ran.len(), 200, "every index's step ran");
+    assert_eq!(won.len(), 200, "on exactly one node, once");
     for k in [0, 99, 199] {
         let r = record(&s, &format!("i{k:03}"));
         assert_eq!(r["info"]["message"], "Successfully initialized policy: p");
