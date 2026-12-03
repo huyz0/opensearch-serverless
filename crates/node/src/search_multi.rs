@@ -297,6 +297,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 Err(Answer::Rest(e)) => return Err(e),
                 Err(Answer::Search(e)) => return send(resp, &e),
             };
+            if source.dfs_over(members.len()) {
+                return Err(RestError::illegal_argument(
+                    oss_reader::dsl::url_params::DFS_OVER_SHARDS,
+                ));
+            }
             let partial = super::cold_cap::allow_partial(req)?;
             let (members, skipped) = match self.prune_members(members, &source, partial, &mut reads)
             {

@@ -25,7 +25,7 @@ use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, R
 
 use super::scope::ReadView;
 use super::scroll_id::{MAX_BODY_BYTES, ScrollState};
-use super::scroll_request::{cannot_parse, flag, page_source, read_body, scroll_request};
+use super::scroll_request::{asks_dfs, cannot_parse, flag, page_source, read_body, scroll_request};
 use super::uri_query::route::preferred;
 use super::{Answer, SearchService, frozen, send};
 use crate::time_value::{MAX_KEEP_ALIVE_MILLIS, time_millis};
@@ -158,6 +158,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 "[{name}] cannot be used with scroll as a URL parameter here; put it in the body"
             )));
         }
+        let dfs = asks_dfs(req)?;
         let size = match req.param("size") {
             Some(v) => Some(
                 v.parse::<u32>()
@@ -201,8 +202,13 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .capture(req, &index, keep_alive, only.as_deref())
             .map_err(Answer::Rest)?;
         state.view.clone_from(&pit.id);
-        let first = self
-            .count(&pit, &source, &mut state)
+        let first = if dfs && pit.shards.len() > 1 {
+            Err(illegal(oss_reader::dsl::url_params::DFS_OVER_SHARDS))
+        } else {
+            Ok(())
+        };
+        let first = first
+            .and_then(|()| self.count(&pit, &source, &mut state))
             .and_then(|()| self.page(req, resp, &pit, &source, state, started));
         if first.is_err() {
             // The view is released: no id names it. Best effort, as the answer
