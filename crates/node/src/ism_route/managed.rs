@@ -408,6 +408,20 @@ impl IsmService {
                     // What the runner recorded, as the plugin's metadata shows it:
                     // nothing until its first step has written a message.
                     if !m["info"].is_null() {
+                        // As the plugin shows them once it has run a step: the
+                        // policy's version it was attached under and the index's
+                        // creation date.
+                        for (key, from) in [
+                            ("policy_seq_no", "policy_seq_no"),
+                            ("index_creation_date", "index_creation_date"),
+                        ] {
+                            if !m[from].is_null() {
+                                entry[key] = m[from].clone();
+                            }
+                        }
+                        if !m["policy_seq_no"].is_null() {
+                            entry["policy_primary_term"] = json!(1);
+                        }
                         for key in ["state", "action", "step", "retry_info", "info"] {
                             if !m[key].is_null() {
                                 entry[key] = m[key].clone();

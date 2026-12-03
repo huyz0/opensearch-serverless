@@ -230,6 +230,7 @@ mod snapshot_route;
 mod snapshot_take;
 mod snapshot_take_size;
 mod sql_names;
+mod stock_diff;
 mod stock_export;
 mod stock_export_budget;
 mod stock_export_refusals;
