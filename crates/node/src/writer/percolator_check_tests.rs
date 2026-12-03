@@ -142,13 +142,9 @@ fn a_field_the_mapping_lacks_is_refused_unless_mapped_as_text() {
         );
         let m = Mapping::from_descriptor(Some(MAPPING)).expect("mapping");
         let as_text = QueryCheck::mapping_unmapped_as_text(true).analyze(&m, "query", q);
-        if q.contains("range") {
-            // A text field's range, which this reader does not serve yet.
-            assert!(as_text.is_err_and(|e| e.reason.contains("string field [missing]")));
-        } else {
-            // Built over a field the mapping may map otherwise later.
-            assert_eq!(as_text, Ok(Extracted::Unknown), "{q}");
-        }
+        // Built over a field the mapping may map otherwise later; a range
+        // is a text field's term range.
+        assert_eq!(as_text, Ok(Extracted::Unknown), "{q}");
     }
 }
 
