@@ -22,6 +22,7 @@
 //! missing index is created naming the enrolling node, and every Java node
 //! at the ported revision writes the index when it joins.
 
+mod dead;
 pub mod early_revoke;
 pub mod heartbeat;
 mod membership;
@@ -35,6 +36,7 @@ use std::time::Duration;
 
 use oss_format::NodeLease;
 
+pub use dead::DeadOutcome;
 pub use early_revoke::{ConnectProbe, EarlyRevoke, PEER_VIEW, TcpProbe, Verdict};
 pub use membership::Membership;
 pub use oracle::LivenessOracle;
