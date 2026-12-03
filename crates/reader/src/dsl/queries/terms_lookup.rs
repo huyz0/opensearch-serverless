@@ -22,6 +22,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use crate::dsl::error::DslError;
+use crate::dsl::queries::percolate::Indexed;
 use crate::dsl::source::SearchSource;
 use crate::dsl::tokens::{Host, Kind, ParseHost, Parser, Recorder};
 use crate::dsl::values::{Value, suggest};
@@ -63,7 +64,26 @@ pub struct Lookups {
     asked: Vec<Spec>,
     distinct: usize,
     answers: VecDeque<Vec<Value>>,
-    answering: bool,
+    pub(crate) answering: bool,
+    /// The documents indexed `percolate` queries name, in parse order.
+    indexed: Vec<Indexed>,
+    /// Their sources, for the second parse.
+    pub(crate) documents: VecDeque<String>,
+}
+
+impl Lookups {
+    /// Notes an indexed `percolate` document, within [`MAX_LOOKUPS`] reads.
+    pub(crate) fn note_indexed(&mut self, spec: Indexed) -> Result<(), DslError> {
+        if self.indexed.len() >= MAX_LOOKUPS {
+            // ALLOC: error path; one message.
+            return Err(DslError::unsupported(&format!(
+                "more than [{MAX_LOOKUPS}] indexed [percolate] documents in one request"
+            )));
+        }
+        // ALLOC: one entry an indexed percolate, at most MAX_LOOKUPS.
+        self.indexed.push(spec);
+        Ok(())
+    }
 }
 
 /// [`SearchSource::parse_hosted`]: parsed once, and when it holds lookups,
@@ -79,7 +99,8 @@ pub(crate) fn parse_hosted<'r>(
     };
     let first = SearchSource::parse_from(rec, rec.parser_hosted(hosted()))?;
     let asked = std::mem::take(&mut lookups.borrow_mut().asked);
-    if asked.is_empty() {
+    let indexed = std::mem::take(&mut lookups.borrow_mut().indexed);
+    if asked.is_empty() && indexed.is_empty() {
         return Ok(first);
     }
     drop(first);
@@ -97,14 +118,33 @@ pub(crate) fn parse_hosted<'r>(
         };
         answers.push_back(values);
     }
+    // ALLOC: one entry an indexed percolate, at most MAX_LOOKUPS.
+    let mut documents: VecDeque<String> = VecDeque::with_capacity(indexed.len());
+    for (i, spec) in indexed.iter().enumerate() {
+        // The same document is read once; its copy is charged.
+        let earlier = indexed.iter().take(i).position(|s| s == spec);
+        let document = match earlier.and_then(|at| documents.get(at)) {
+            Some(same) => {
+                host.borrow_mut().reserve(same.len())?;
+                // ALLOC: a copy of an earlier document, charged above.
+                same.clone()
+            }
+            None => crate::dsl::queries::percolate::fetch(host, spec)?,
+        };
+        documents.push_back(document);
+    }
     {
         let mut l = lookups.borrow_mut();
         l.answers = answers;
+        l.documents = documents;
         l.answering = true;
     }
     let second = SearchSource::parse_from(rec, rec.parser_hosted(hosted()));
     // The second parse walks the same tokens, so it takes every answer.
-    debug_assert!(second.is_err() || lookups.borrow().answers.is_empty());
+    debug_assert!(
+        second.is_err()
+            || (lookups.borrow().answers.is_empty() && lookups.borrow().documents.is_empty())
+    );
     second
 }
 
