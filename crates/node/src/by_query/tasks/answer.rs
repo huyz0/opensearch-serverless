@@ -4,7 +4,7 @@
 use oss_rest::RestError;
 use oss_transport::actions::tasks::{TaskRequest, TaskResponse};
 
-use super::{Tasks, not_found};
+use super::{Entry, Tasks, not_found};
 use crate::forward::ForwardError;
 
 impl Tasks {
@@ -71,5 +71,14 @@ impl Tasks {
                 format!("the node holding the task did not answer: {error}"),
             )),
         }
+    }
+}
+
+/// Whether `viewer` may see `entry`: any task without an owner, and an owned
+/// one only for its owner.
+pub(super) fn visible(entry: &Entry, viewer: Option<&str>) -> bool {
+    match &entry.owner {
+        None => true,
+        Some(owner) => viewer == Some(owner.as_str()),
     }
 }

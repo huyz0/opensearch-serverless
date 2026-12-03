@@ -348,7 +348,7 @@ fn an_owned_task_is_listed_read_and_cancelled_only_for_its_owner() {
         )
         .expect("room");
     let listing = |who: Option<&str>, target: &str| match who {
-        Some(name) => call_as(&r, name, "GET", target),
+        Some(name) => call_as(&r, name, "GET", target, None),
         None => call(&r, "GET", target, None),
     };
     for target in ["/_tasks", "/_tasks?nodes=_all"] {
@@ -369,13 +369,61 @@ fn an_owned_task_is_listed_read_and_cancelled_only_for_its_owner() {
     for who in [Some("bob"), None] {
         assert_eq!(listing(who, &path).status, 404, "{who:?}");
         let cancel = match who {
-            Some(name) => call_as(&r, name, "POST", &format!("{path}/_cancel")),
+            Some(name) => call_as(&r, name, "POST", &format!("{path}/_cancel"), None),
             None => call(&r, "POST", &format!("{path}/_cancel"), None),
         };
         assert_eq!(cancel.status, 404, "{who:?}");
     }
     assert_eq!(listing(Some("alice"), &path).status, 200);
-    let cancel = call_as(&r, "alice", "POST", &format!("{path}/_cancel"));
+    let cancel = call_as(&r, "alice", "POST", &format!("{path}/_cancel"), None);
     assert_eq!(cancel.status, 200, "{}", cancel.text());
     drop(task);
+}
+
+// docs/specs/job-framework AC-23: a by-query task, running and finished, is
+// the submitter's alone.
+#[test]
+fn a_by_query_task_is_its_submitters_while_running_and_when_finished() {
+    let r = rig();
+    hold_hits(&r);
+    r.matches.close();
+    let id = task_id(&call_as(
+        &r,
+        "alice",
+        "POST",
+        "/docs/_delete_by_query?wait_for_completion=false",
+        Some(QUERY),
+    ));
+    let path = format!("/_tasks/{id}");
+    let seen_by = |who: Option<&str>, method: &str, target: &str| match who {
+        Some(name) => call_as(&r, name, method, target, None),
+        None => call(&r, method, target, None),
+    };
+    for who in [Some("bob"), None] {
+        assert_eq!(seen_by(who, "GET", &path).status, 404, "{who:?}");
+        assert_eq!(
+            seen_by(who, "POST", &format!("{path}/_cancel")).status,
+            404,
+            "{who:?}"
+        );
+        assert!(!seen_by(who, "GET", "/_tasks").text().contains(&id));
+    }
+    assert!(
+        seen_by(Some("alice"), "GET", "/_tasks")
+            .text()
+            .contains(&id)
+    );
+    r.matches.open();
+    let until = Instant::now() + Duration::from_secs(10);
+    while !seen_by(Some("alice"), "GET", &path)
+        .text()
+        .contains(r#""completed":true"#)
+    {
+        assert!(Instant::now() < until, "never finished");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // The kept result is private too.
+    for who in [Some("bob"), None] {
+        assert_eq!(seen_by(who, "GET", &path).status, 404, "{who:?}");
+    }
 }
