@@ -93,6 +93,74 @@ fn a_snapshot_action_reaches_the_take_route_and_returns_its_refusal() {
 }
 
 #[test]
+fn a_snapshot_action_completes_once_the_shard_has_published_a_commit() {
+    use oss_blob::BlobStore;
+    use oss_format::{FileLocation, ManifestEntry, ShardRef, encode_manifest};
+    let on = Config {
+        snapshots: true,
+        snapshots_take: true,
+        ..config()
+    };
+    let (node, store, budget) = assembled_with(&on, 256 << 20);
+    let backend = node.ism_backend();
+    let running = node
+        .start(
+            TcpListener::bind("127.0.0.1:0").expect("binds"),
+            support::server_config(),
+            &budget,
+        )
+        .expect("starts");
+    let repo = call(
+        &running,
+        "PUT",
+        "/_snapshot/backups",
+        Some(r#"{"type":"fs","settings":{"location":"x","remote_store_index_shallow_copy":true}}"#),
+    );
+    assert_eq!(repo.status, 200, "{}", repo.text());
+    assert_eq!(
+        call(
+            &running,
+            "PUT",
+            "/logs",
+            Some(r#"{"settings":{"index.number_of_shards":1}}"#)
+        )
+        .status,
+        200
+    );
+    let settings = call(&running, "GET", "/logs/_settings", None);
+    let uuid = serde_json::from_str::<serde_json::Value>(&settings.text()).expect("json")["logs"]
+        ["settings"]["index"]["uuid"]
+        .as_str()
+        .expect("the index uuid")
+        .to_owned();
+    // the shard's register holds a commit, as a refresh that published leaves it
+    let at = ShardRef {
+        index: "logs",
+        uuid: &uuid,
+        shard: 0,
+    };
+    let entries = [ManifestEntry {
+        name: "_0.si",
+        location: FileLocation::Whole { term_dir: "t=1" }.encode(),
+        length: 7,
+    }];
+    let value = encode_manifest(1, Some("n1"), &entries, -1, -1).expect("encodes");
+    store
+        .create_register(&at.manifest_key("").expect("key"), &value)
+        .expect("publishes");
+    backend
+        .snapshot("logs", "backups", "daily-1")
+        .expect("the step succeeds");
+    let read = call(&running, "GET", "/_snapshot/backups/daily-1", None);
+    assert_eq!(read.status, 200, "{}", read.text());
+    assert!(read.text().contains("daily-1"), "{}", read.text());
+    // taken again under the same name is a success, not a failed step
+    backend
+        .snapshot("logs", "backups", "daily-1")
+        .expect("a repeat is a success");
+}
+
+#[test]
 fn with_ism_off_its_paths_answer_no_handler_found() {
     let off = config();
     oss_node::plugin_gates::PluginGates::set(&off.live.ism, false);
