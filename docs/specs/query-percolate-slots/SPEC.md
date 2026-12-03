@@ -22,10 +22,12 @@ Each hit a `percolate` query matches carries, under `fields`, the places in the 
 - AC-1: a percolate of one document gives each hit it matched `_percolator_document_slot: [0]`; with several percolates, each field carries its `name`, or its field without one, and a hit only another clause matched carries none; a percolate under `must_not` is not counted; two of one name write one field a hit.
 - AC-2: a percolate of several documents gives each hit the ascending slots of the documents its stored query matches, counted over roots when a document has nested objects, over every segment and on a later page.
 - AC-3: the slots cost no request: a cold percolate of three documents sends as many requests in as many round trips as the candidates' verification alone. The search reserves the slots' bytes.
+- AC-4: a hit's slots and the fields API's values share one `fields` object, as `SearchHit` writes its document fields.
 
 ## Test plan
 
 - `crates/node/tests/percolate_slots.rs`: end to end, for AC-1 and AC-2.
+- `crates/node/tests/percolate_highlight.rs`: one `fields` object with the fields API, for AC-4.
 - `crates/node/tests/percolate_budget.rs`: the request rows `percolate.cold.slots.*`, for AC-3.
 - `crates/reader/src/percolate_tests.rs` and `crates/reader/src/percolate_slots_tests.rs`: the reservation, the field's name and how it is written.
 

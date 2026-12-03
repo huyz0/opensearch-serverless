@@ -416,20 +416,18 @@ fn write_hit_list<S: BlobStore + 'static>(
                 source_filter::write_filtered(out, view.source, &stored.source)?;
             }
         }
-        docvalue_fields::write_fields(
-            out,
-            view.fields,
-            segment,
-            hit.doc.saturating_sub(segment.doc_base),
-        )?;
+        let local = (segment, hit.doc.saturating_sub(segment.doc_base));
+        let mut opened = false;
+        docvalue_fields::write_fields(out, view.fields, local, &mut opened)?;
         if view.fields.iter().any(|f| f.source.is_some()) {
             let need = source_filter::scratch_bytes(stored.source.len());
             if let Some(more) = need.checked_sub(*scratch).filter(|n| *n > 0) {
                 (stored.reserve)(more)?;
                 *scratch = need;
             }
-            source_fields::write_fields(out, view.fields, &stored.source)?;
+            source_fields::write_fields(out, view.fields, &stored.source, &mut opened)?;
         }
+        docvalue_fields::close_fields(out, opened)?;
         if let (Some(h), Some(plan)) = (highlighters.as_mut(), view.highlight) {
             let need = highlight::scratch_for(stored.source.len(), plan);
             if need > *scratch {

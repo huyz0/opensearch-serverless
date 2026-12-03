@@ -233,6 +233,25 @@ fn each_matched_slot_is_highlighted_with_the_hits_stored_query() {
         );
     }
 
+    // The slots and the fields API share one `fields` object a hit.
+    let body = r#"{"query":{"percolate":{"field":"query","document":{"msg":"brown fox"}}},"fields":["msg"]}"#;
+    let r = cluster.call(0, "POST", "/one/_search", Some(body));
+    assert_eq!(r.status, 200, "{}", r.text());
+    let raw = r.text();
+    assert_eq!(raw.matches("\"fields\":{").count(), 2, "{raw}");
+    let v: Value = serde_json::from_str(&raw).expect("json");
+    let brown = v["hits"]["hits"]
+        .as_array()
+        .expect("hits")
+        .iter()
+        .find(|h| h["_id"] == "brown")
+        .expect("the brown hit");
+    assert_eq!(
+        brown["fields"],
+        json!({"_percolator_document_slot":[0],"msg":["brown note"]}),
+        "{raw}"
+    );
+
     // A matched stored query the highlighter cannot read is refused before
     // the response starts; without highlighting the search is served.
     let made = cluster.call(
