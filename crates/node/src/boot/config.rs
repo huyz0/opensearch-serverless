@@ -284,7 +284,7 @@ impl NodeConfig {
             other => Err(format!("{key} is [{other}], not true or false")),
         };
         let janitor_every_millis = bounded("OSS_JANITOR_EVERY_MS", "60000", 1, u64::MAX)?;
-        let lease_peer_view = flag("OSS_LEASE_PEER_VIEW", "false")?;
+        let lease_peer_view = flag("OSS_LEASE_PEER_VIEW", "true")?;
         let janitor_dry_run = flag("OSS_JANITOR_DRY_RUN", "false")?;
         let buckets_enabled = flag("OSS_BUCKETS_ENABLED", "false")?;
         let snapshots = snapshots::read(&flag, &or)?;

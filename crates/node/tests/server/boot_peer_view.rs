@@ -21,7 +21,13 @@ fn boot(root: &str, id: &str, peer_view: bool) -> Node {
                 "OSS_FS_ROOT" => root,
                 "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
                 "OSS_LEASE_TTL_MS" => "900",
-                "OSS_LEASE_PEER_VIEW" if peer_view => "true",
+                "OSS_LEASE_PEER_VIEW" => {
+                    if peer_view {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                }
                 _ => return None,
             }
             .to_owned(),
