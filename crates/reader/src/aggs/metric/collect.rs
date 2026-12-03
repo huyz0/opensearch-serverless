@@ -450,7 +450,7 @@ pub fn collect<S: BlobStore + 'static>(
 
 #[cfg(test)]
 #[path = "collect_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "collect_decimal_tests.rs"]

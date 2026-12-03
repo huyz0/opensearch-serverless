@@ -161,7 +161,11 @@ fn a_search_reserves_for_a_nested_numeric_terms() {
                 "aggs":{{"i":{inner}}}}}}}}}"#
         );
         let aggs = parse_chunks([body.as_bytes()]).expect("parses").aggs;
-        super::fixed_subs::reserved(&shard, &aggs)
+        super::fixed_subs::reserved(
+            &shard,
+            &aggs,
+            crate::aggs::bucket::query_ranges::QueryRanges::NONE,
+        )
     };
     let scalar = reserved(r#"{"sum":{"field":"n"}}"#);
     let terms = reserved(r#"{"terms":{"field":"n"}}"#);
@@ -183,7 +187,11 @@ fn a_single_valued_level_reserves_for_the_fields_values_not_their_product_with_i
     // 200 values: each is in one range bucket, one terms bucket and one
     // date bucket, so no level can hold more than a few hundred buckets,
     // not the bucket limit.
-    let bytes = super::fixed_subs::reserved(&shard, &aggs);
+    let bytes = super::fixed_subs::reserved(
+        &shard,
+        &aggs,
+        crate::aggs::bucket::query_ranges::QueryRanges::NONE,
+    );
     assert!(bytes < 1 << 20, "{bytes}");
 }
 
@@ -196,7 +204,11 @@ fn a_range_parent_multiplies_a_data_keyed_levels_buckets_by_its_width() {
                 "aggs":{{"t":{{"terms":{{"field":"n"}}}}}}}}}}}}"#
         );
         let aggs = parse_chunks([body.as_bytes()]).expect("parses").aggs;
-        super::fixed_subs::reserved(&shard, &aggs)
+        super::fixed_subs::reserved(
+            &shard,
+            &aggs,
+            crate::aggs::bucket::query_ranges::QueryRanges::NONE,
+        )
     };
     // Overlapping ranges put a document in each, so more ranges, more buckets.
     let two = reserved(r#"[{"to":100},{"to":150}]"#);

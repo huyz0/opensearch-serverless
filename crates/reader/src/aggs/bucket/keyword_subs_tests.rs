@@ -8,6 +8,7 @@
 
 use super::keyword_collect_tests::{keys, shard, terms};
 use crate::aggs::bucket::keyword_terms::KeywordTermsResult;
+use crate::aggs::bucket::query_ranges::QueryRanges;
 use crate::aggs::partial::Value;
 
 pub(super) const DOCS: usize = 200;
@@ -274,7 +275,8 @@ fn an_inner_terms_reserves_its_pairs_and_buckets() {
         r#"{"aggs":{"t":{"terms":{"field":"tag","size":2},"aggs":{"k":{"terms":{"field":"k0"}}}}}}"#,
     );
     let top = Parent::TOP;
-    let extra = reserved(&shard, &nested, top) - reserved(&shard, &flat, top);
+    let extra = reserved(&shard, &nested, top, QueryRanges::NONE)
+        - reserved(&shard, &flat, top, QueryRanges::NONE);
     // The outer field has 64 dictionary terms of four segments and keeps
     // 13 buckets; the inner has 28 terms of two bytes, `shard_size` 25 and
     // a cell for each of the 64 outer terms: 28 * 64 pairs.

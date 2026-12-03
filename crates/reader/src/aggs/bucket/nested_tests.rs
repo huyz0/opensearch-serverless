@@ -236,7 +236,11 @@ fn a_search_reserves_for_the_buckets_of_each_nested_level() {
     let shard = shard("nested-reserved");
     let reserved = |body: &str| {
         let aggs = parse_chunks([body.as_bytes()]).expect("parses").aggs;
-        super::fixed_subs::reserved(&shard, &aggs)
+        super::fixed_subs::reserved(
+            &shard,
+            &aggs,
+            crate::aggs::bucket::query_ranges::QueryRanges::NONE,
+        )
     };
     let range_under = |inner: &str| {
         format!(
@@ -347,7 +351,11 @@ fn a_histogram_parent_reserves_for_its_nested_levels_too() {
             r#"{{"aggs":{{"h":{{"histogram":{{"field":"n","interval":100}},"aggs":{{"i":{inner}}}}}}}}}"#
         );
         let aggs = parse_chunks([body.as_bytes()]).expect("parses").aggs;
-        super::keyed_subs::reserved(&shard, &aggs)
+        super::keyed_subs::reserved(
+            &shard,
+            &aggs,
+            crate::aggs::bucket::query_ranges::QueryRanges::NONE,
+        )
     };
     let scalar = reserved(r#"{"sum":{"field":"n"}}"#);
     let range = reserved(r#"{"range":{"field":"n","ranges":[{"to":50},{"from":50}]}}"#);

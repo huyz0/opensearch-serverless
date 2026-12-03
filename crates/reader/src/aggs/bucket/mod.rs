@@ -48,6 +48,7 @@ pub mod multi_parse;
 pub mod nested_agg;
 pub mod nested_subs;
 pub mod parse_arms;
+pub mod query_ranges;
 pub mod range;
 pub mod range_collect;
 pub mod range_parse;
@@ -155,6 +156,8 @@ mod keyword_partition_tests;
 mod keyword_subs_tests;
 #[cfg(test)]
 mod keyword_terms_tests;
+#[cfg(test)]
+mod query_ranges_tests;
 #[cfg(test)]
 mod sketch_subs_tests;
 

@@ -14,6 +14,7 @@ use crate::OpenShard;
 use crate::aggs::bucket::filters_collect::{self, Queries};
 use crate::aggs::bucket::keyword_collect::{self, Parent};
 use crate::aggs::bucket::keyword_terms::KeywordTermsResult;
+use crate::aggs::bucket::query_ranges::QueryRanges;
 use crate::aggs::bucket::sub_order;
 use crate::aggs::bucket::sub_values::SubValues;
 use crate::aggs::bucket::terms::TermsSpec;
@@ -170,6 +171,7 @@ pub fn reserved<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     agg: &MetricAgg,
     parent: Parent,
+    ranges: QueryRanges<'_>,
 ) -> usize {
     let spec = spec_of(agg);
     let nested = agg.subs.iter().filter(|s| s.metric == Metric::Terms);
@@ -193,11 +195,13 @@ pub fn reserved<S: BlobStore + 'static>(
             .min(crate::aggs::bucket::BUCKET_LIMIT),
     };
     let total = nested.fold(own, |total, sub| {
-        total.saturating_add(reserved(shard, sub, under))
+        total.saturating_add(reserved(shard, sub, under, ranges))
     });
     // A document can be in every bucket a multi-valued field gives it.
     joins.fold(total, |total, sub| {
-        total.saturating_add(nested_subs::reserved(shard, sub, under.kept, under.kept))
+        total.saturating_add(nested_subs::reserved(
+            shard, sub, under.kept, under.kept, ranges,
+        ))
     })
 }
 

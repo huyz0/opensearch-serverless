@@ -7,6 +7,7 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
+use crate::aggs::bucket::query_ranges::QueryRanges;
 use std::sync::Arc;
 
 use lucene_analysis::Analyzer;
@@ -249,26 +250,35 @@ fn a_histograms_sub_aggregations_reserve_for_the_fields_values() {
     // `n` holds 0 to 199, which its doc values store in 8 bits: the span
     // they state is 0 to 255, which intervals of 5 cross 51 times, and the
     // partial intervals at both ends make 53 buckets.
-    assert_eq!(keyed_subs::reserved(&shard, &with), 53 * per_bucket);
+    assert_eq!(
+        keyed_subs::reserved(&shard, &with, QueryRanges::NONE),
+        53 * per_bucket
+    );
     // An interval of 1 crosses more intervals than `n` has values: one
     // value in each of the 200 documents bounds it.
     let fine = aggs(
         r#"{"aggs":{"h":{"histogram":{"field":"n","interval":1},
             "aggs":{"m":{"min":{"field":"n"}}}}}}"#,
     );
-    assert_eq!(keyed_subs::reserved(&shard, &fine), DOCS * per_bucket);
+    assert_eq!(
+        keyed_subs::reserved(&shard, &fine, QueryRanges::NONE),
+        DOCS * per_bucket
+    );
     let plain = aggs(r#"{"aggs":{"h":{"histogram":{"field":"n","interval":5}}}}"#);
-    assert_eq!(keyed_subs::reserved(&shard, &plain), 0);
+    assert_eq!(keyed_subs::reserved(&shard, &plain, QueryRanges::NONE), 0);
     let unmapped = aggs(
         r#"{"aggs":{"h":{"histogram":{"field":"nope","interval":5},
             "aggs":{"m":{"min":{"field":"n"}}}}}}"#,
     );
-    assert_eq!(keyed_subs::reserved(&shard, &unmapped), 0);
+    assert_eq!(
+        keyed_subs::reserved(&shard, &unmapped, QueryRanges::NONE),
+        0
+    );
     let fixed = aggs(
         r#"{"aggs":{"r":{"range":{"field":"n","ranges":[{"to":5}]},
             "aggs":{"m":{"min":{"field":"n"}}}}}}"#,
     );
-    assert_eq!(keyed_subs::reserved(&shard, &fixed), 0);
+    assert_eq!(keyed_subs::reserved(&shard, &fixed, QueryRanges::NONE), 0);
 }
 
 #[test]

@@ -12,6 +12,7 @@ use oss_blob::BlobStore;
 use crate::OpenShard;
 use crate::aggs::bucket::filters_collect::Queries;
 use crate::aggs::bucket::keyword_collect::{Parent, SUB_COPIES};
+use crate::aggs::bucket::query_ranges::QueryRanges;
 use crate::aggs::bucket::{filters_collect, keyed_subs, keyword_subs, nested_subs, range_collect};
 use crate::aggs::metric::{Metric, MetricAgg};
 use crate::aggs::partial::Value;
@@ -113,11 +114,15 @@ pub fn value<S: BlobStore + 'static>(
 
 /// The most bytes the sub-aggregations of the fixed buckets of every
 /// aggregation in `aggs` hold on `shard`: see [`subs_bytes`].
-pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, aggs: &[MetricAgg]) -> usize {
+pub fn reserved<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    aggs: &[MetricAgg],
+    ranges: QueryRanges<'_>,
+) -> usize {
     aggs.iter()
         .filter(|a| is_fixed(a) && !a.subs.is_empty())
         .fold(0usize, |total, agg| {
-            total.saturating_add(subs_bytes(shard, agg, width(agg), 1))
+            total.saturating_add(subs_bytes(shard, agg, width(agg), 1, ranges))
         })
 }
 
@@ -146,8 +151,15 @@ pub fn subs_bytes<S: BlobStore + 'static>(
     agg: &MetricAgg,
     buckets: usize,
     fanout: usize,
+    ranges: QueryRanges<'_>,
 ) -> usize {
     let buckets = buckets.min(crate::aggs::bucket::BUCKET_LIMIT);
+    // A `global` sees every document, whatever the query.
+    let ranges = if agg.metric == Metric::Global {
+        QueryRanges::NONE
+    } else {
+        ranges
+    };
     let parent = Parent {
         cells: buckets,
         kept: buckets,
@@ -159,13 +171,14 @@ pub fn subs_bytes<S: BlobStore + 'static>(
         let numeric_terms =
             sub.metric == Metric::Terms && keyed_subs::values(shard, &sub.field) > 0;
         total.saturating_add(if sub.metric == Metric::Terms && !numeric_terms {
-            keyword_subs::reserved(shard, sub, parent)
+            keyword_subs::reserved(shard, sub, parent, ranges)
         } else if nested_subs::is_nested(sub) || numeric_terms {
             nested_subs::reserved(
                 shard,
                 sub,
                 buckets,
                 fanout.saturating_mul(own_fanout(shard, agg)),
+                ranges,
             )
         } else {
             buckets.saturating_mul(

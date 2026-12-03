@@ -179,7 +179,12 @@ fn a_nested_bucket_under_a_keyword_terms_adds_to_the_terms_reservation() {
     let shard = shard();
     let held = |body: &str| {
         let source = parse_chunks([body.as_bytes()]).expect("parses");
-        keyword_subs::reserved(&shard, &source.aggs[0], Parent::TOP)
+        keyword_subs::reserved(
+            &shard,
+            &source.aggs[0],
+            Parent::TOP,
+            crate::aggs::bucket::query_ranges::QueryRanges::NONE,
+        )
     };
     let bare = held(r#"{"aggs":{"t":{"terms":{"field":"tag"}}}}"#);
     let with =

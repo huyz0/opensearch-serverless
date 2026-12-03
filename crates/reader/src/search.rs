@@ -23,7 +23,7 @@ use oss_blob::BlobStore;
 use crate::OpenShard;
 use crate::aggs::bucket::composite_collect;
 use crate::aggs::bucket::filters_collect;
-use crate::aggs::bucket::{fixed_subs, keyed_subs, keyword_collect, keyword_subs};
+use crate::aggs::bucket::{fixed_subs, keyed_subs, keyword_collect, keyword_subs, query_ranges};
 use crate::aggs::metric::{self, Partial, state_bytes};
 use crate::aggs::metric::{top_hits, top_hits_sub};
 use crate::dsl::{SearchSource, SortKey};
@@ -170,9 +170,9 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
             total.saturating_add(window_bytes(window, &spec.sort, shard))
         });
     let inner = inner.saturating_add(top_hits_sub::reserved(&source.aggs, shard, docs));
-    // A numeric `terms` counts each distinct value its matches hold: at most
-    // one per document of the shard. A keyword one counts into the global
-    // ordinals of its field, whose size the segments state.
+    let ranges = query_ranges::QueryRanges::of(source.query.as_ref(), source.now_millis);
+    // A numeric `terms` counts each distinct value its matches hold, at most one a document; a
+    // keyword one counts into its field's global ordinals, whose size the segments state.
     let counted = source
         .aggs
         .iter()
@@ -184,7 +184,7 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
                 .get(&agg.field)
                 .is_some_and(|f| f.ty == FieldType::Keyword);
             total.saturating_add(if keyword {
-                keyword_subs::reserved(shard, agg, keyword_collect::Parent::TOP)
+                keyword_subs::reserved(shard, agg, keyword_collect::Parent::TOP, ranges)
             } else {
                 docs.saturating_mul(TERMS_BYTES_PER_VALUE)
             })
@@ -204,8 +204,8 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
             &source.aggs,
             shard,
         ))
-        .saturating_add(fixed_subs::reserved(shard, &source.aggs))
-        .saturating_add(keyed_subs::reserved(shard, &source.aggs))
+        .saturating_add(fixed_subs::reserved(shard, &source.aggs, ranges))
+        .saturating_add(keyed_subs::reserved(shard, &source.aggs, ranges))
         .saturating_add(composite_collect::reserved_all(shard, &source.aggs))
         .saturating_add(state_bytes(&source.aggs))
         .saturating_add(crate::search_nested_bytes::bytes(source, shard))

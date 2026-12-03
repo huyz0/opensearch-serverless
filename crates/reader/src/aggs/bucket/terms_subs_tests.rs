@@ -188,11 +188,25 @@ fn a_numeric_terms_reserves_for_the_fields_values_and_a_keyword_one_here_nothing
         aggs(r#"{"aggs":{"t":{"terms":{"field":"n"},"aggs":{"m":{"min":{"field":"n"}}}}}}"#);
     let per_bucket = std::mem::size_of::<lucene_aggs::metric_aggs::MetricState>()
         + 3 * std::mem::size_of::<Value>();
-    assert_eq!(keyed_subs::reserved(&shard, &numeric), DOCS * per_bucket);
+    assert_eq!(
+        keyed_subs::reserved(
+            &shard,
+            &numeric,
+            crate::aggs::bucket::query_ranges::QueryRanges::NONE
+        ),
+        DOCS * per_bucket
+    );
     // A keyword `terms` reserves in `keyword_subs`.
     let keyword =
         aggs(r#"{"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"u":{"terms":{"field":"tag"}}}}}}"#);
-    assert_eq!(keyed_subs::reserved(&shard, &keyword), 0);
+    assert_eq!(
+        keyed_subs::reserved(
+            &shard,
+            &keyword,
+            crate::aggs::bucket::query_ranges::QueryRanges::NONE
+        ),
+        0
+    );
 }
 
 fn keys_of(r: &TermsResult) -> Vec<(i64, u64)> {

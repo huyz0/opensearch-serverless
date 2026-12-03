@@ -7,6 +7,7 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
+use crate::aggs::bucket::query_ranges::QueryRanges;
 use std::sync::Arc;
 
 use lucene_analysis::Analyzer;
@@ -187,8 +188,11 @@ fn the_sub_aggregations_of_a_bucket_reserve_their_states() {
         r#"{"aggs":{"f":{"filters":{"filters":[{"match_all":{}}]},
             "aggs":{"m":{"min":{"field":"n"}}}}}}"#,
     );
-    assert_eq!(super::fixed_subs::reserved(&shard, &plain), 0);
-    assert!(super::fixed_subs::reserved(&shard, &with) > 0);
+    assert_eq!(
+        super::fixed_subs::reserved(&shard, &plain, QueryRanges::NONE),
+        0
+    );
+    assert!(super::fixed_subs::reserved(&shard, &with, QueryRanges::NONE) > 0);
 }
 
 #[test]
@@ -202,7 +206,10 @@ fn a_scalar_sub_reserves_a_state_and_three_values_a_bucket() {
     .aggs;
     let per_bucket = std::mem::size_of::<lucene_aggs::metric_aggs::MetricState>()
         + 3 * std::mem::size_of::<Value>();
-    assert_eq!(super::fixed_subs::reserved(&shard, &aggs), 3 * per_bucket);
+    assert_eq!(
+        super::fixed_subs::reserved(&shard, &aggs, QueryRanges::NONE),
+        3 * per_bucket
+    );
 }
 
 fn ranges_with(count: usize, sub: &str) -> Vec<crate::aggs::metric::MetricAgg> {
@@ -220,8 +227,9 @@ fn ranges_with(count: usize, sub: &str) -> Vec<crate::aggs::metric::MetricAgg> {
 fn a_nested_terms_reserves_more_with_more_buckets_and_stops_at_the_bucket_limit() {
     let shard = shard("fixed-reserved-terms");
     let terms = r#"{"terms":{"field":"tag"}}"#;
-    let reserved =
-        |count: usize, sub: &str| super::fixed_subs::reserved(&shard, &ranges_with(count, sub));
+    let reserved = |count: usize, sub: &str| {
+        super::fixed_subs::reserved(&shard, &ranges_with(count, sub), QueryRanges::NONE)
+    };
     let scalar = r#"{"min":{"field":"n"}}"#;
     assert!(reserved(10, terms) > reserved(10, scalar));
     assert!(reserved(10, terms) > reserved(1, terms));
@@ -238,5 +246,8 @@ fn only_fixed_buckets_reserve_here() {
         .as_slice()])
     .expect("parses")
     .aggs;
-    assert_eq!(super::fixed_subs::reserved(&shard, &aggs), 0);
+    assert_eq!(
+        super::fixed_subs::reserved(&shard, &aggs, QueryRanges::NONE),
+        0
+    );
 }
