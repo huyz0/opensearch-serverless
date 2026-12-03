@@ -95,16 +95,52 @@ pub fn value<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     result: Option<AggResult>,
 ) -> Result<Value, ShardError> {
-    let spec = spec_of(agg);
-    let (subset_size, keys) = match result {
-        Some(AggResult::Significant { buckets, .. }) => {
-            buckets.into_iter().next().unwrap_or_default()
-        }
+    let (subset_size, keys) = owners_of(result)?.into_iter().next().unwrap_or_default();
+    select(agg, shard, subset_size, keys)
+}
+
+/// One value an owning bucket for `agg` from the engine's `result`, which
+/// holds `owners` owning buckets: a `significant_terms` under a top-level
+/// aggregation of one bucket, whose documents are its foreground.
+pub fn owned<S: BlobStore + 'static>(
+    agg: &MetricAgg,
+    shard: &OpenShard<S>,
+    result: Option<AggResult>,
+    owners: usize,
+) -> Result<Vec<Value>, ShardError> {
+    let mut lists = owners_of(result)?.into_iter();
+    // ALLOC: one value an owning bucket, bounded by the parent's buckets.
+    let mut out = Vec::with_capacity(owners);
+    for _ in 0..owners {
+        let (subset_size, keys) = lists.next().unwrap_or_default();
+        out.push(select(agg, shard, subset_size, keys)?);
+    }
+    Ok(out)
+}
+
+/// One owning bucket's matches and candidate terms with their counts.
+type Owner = (u64, Vec<(SignificantKey, u64)>);
+
+/// Each owning bucket's matches and candidate terms in the engine's `result`.
+fn owners_of(result: Option<AggResult>) -> Result<Vec<Owner>, ShardError> {
+    match result {
+        Some(AggResult::Significant { buckets, .. }) => Ok(buckets),
         // ALLOC: empty.
-        None => (0, Vec::new()),
-        Some(AggResult::Refused(why)) => return Err(engine_error(&why)),
-        Some(_) => return Err(engine_error("an aggregation result of another kind")),
-    };
+        None => Ok(Vec::new()),
+        Some(AggResult::Refused(why)) => Err(engine_error(&why)),
+        Some(_) => Err(engine_error("an aggregation result of another kind")),
+    }
+}
+
+/// The value of one owning bucket of `agg`: its `subset_size` matches and
+/// candidate `keys` with their foreground counts.
+fn select<S: BlobStore + 'static>(
+    agg: &MetricAgg,
+    shard: &OpenShard<S>,
+    subset_size: u64,
+    keys: Vec<(SignificantKey, u64)>,
+) -> Result<Value, ShardError> {
+    let spec = spec_of(agg);
     let superset_size = u64::try_from(shard.reader.max_doc()).unwrap_or(0);
     // ALLOC: one bucket a candidate term, bounded by the field's terms.
     let mut buckets = Vec::new();

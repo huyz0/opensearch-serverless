@@ -124,3 +124,16 @@ pub(super) fn grid_under(sub: Metric, parent: Metric, level: usize) -> bool {
         )
         && matches!(parent, Metric::Filter | Metric::Global | Metric::Missing)
 }
+
+/// Whether `sub` is a `significant_terms` under a `parent` of one bucket at
+/// the top level (`level` 0), as a `sampler` or `filter` around it: its
+/// foreground is that bucket's documents, its background the shard's, as at
+/// the top level.
+pub(super) fn significant_under(sub: Metric, parent: Metric, level: usize) -> bool {
+    level == 0
+        && sub == Metric::SignificantTerms
+        && matches!(
+            parent,
+            Metric::Sampler | Metric::Filter | Metric::Global | Metric::Missing
+        )
+}
