@@ -350,3 +350,61 @@ fn cluster_stats_count_the_live_nodes_from_their_leases() {
     let down = get(&r, "/_cluster/stats");
     assert_eq!(down.status, 503, "{}", down.text());
 }
+
+fn text(r: &Rig, target: &str) -> String {
+    let (reply, requests) = sent(r, || get(r, target));
+    assert_eq!(reply.status, 200, "{target}: {}", reply.text());
+    assert!(requests.is_empty(), "{target}: {requests:?}");
+    reply.text()
+}
+
+// docs/specs/cat-thread-pool-recovery AC-1, AC-2
+#[test]
+fn cat_thread_pool_draws_the_asking_nodes_pools_with_stock_columns() {
+    let r = two_nodes();
+    let plain = text(&r, "/_cat/thread_pool?v");
+    let mut lines = plain.lines();
+    let header: Vec<&str> = lines.next().expect("header").split_whitespace().collect();
+    assert_eq!(header, ["node_name", "name", "active", "queue", "rejected"]);
+    let rows: Vec<Vec<&str>> = lines.map(|l| l.split_whitespace().collect()).collect();
+    assert!(
+        rows.iter().all(|row| row[0] == "n1"),
+        "the asking node alone: {plain}"
+    );
+    for pool in ["generic", "get", "management", "search", "write"] {
+        assert!(rows.iter().any(|row| row[1] == pool), "{pool} in {plain}");
+    }
+    let search = text(
+        &r,
+        "/_cat/thread_pool/search,wri*?h=name,type,size,queue_size&format=json",
+    );
+    let v: serde_json::Value = serde_json::from_str(&search).expect("json");
+    let names: Vec<&str> = v
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| row["name"].as_str().expect("name"))
+        .collect();
+    assert_eq!(names, ["search", "write"], "{search}");
+    assert_eq!(v[0]["type"], "fixed", "{search}");
+    let none = text(&r, "/_cat/thread_pool/nosuch");
+    assert!(none.trim().is_empty(), "{none}");
+}
+
+// docs/specs/cat-thread-pool-recovery AC-3
+#[test]
+fn cat_recovery_answers_no_recoveries_with_stock_columns() {
+    let r = two_nodes();
+    let plain = text(&r, "/_cat/recovery?v");
+    let header: Vec<&str> = plain
+        .lines()
+        .next()
+        .expect("header")
+        .split_whitespace()
+        .collect();
+    assert_eq!(header[..4], ["index", "shard", "time", "type"], "{plain}");
+    assert!(header.contains(&"bytes_percent"), "{plain}");
+    assert_eq!(plain.lines().count(), 1, "no rows: {plain}");
+    let one = text(&r, "/_cat/recovery/logs?format=json");
+    assert_eq!(one.trim(), "[]");
+}

@@ -58,6 +58,8 @@ fn the_discovery_routes_are_cluster_monitor_actions_and_a_multi_get_needs_all_ac
         "/_nodes/{node_id}/{metric}",
         "/_cat/nodes",
         "/_cat/plugins",
+        "/_cat/thread_pool",
+        "/_cat/thread_pool/{thread_pool_patterns}",
     ] {
         assert_eq!(rule_of(false, Some(Method::Get), pattern), NODES_INFO);
     }
