@@ -283,12 +283,18 @@ impl Guard for NamedGuard {
 }
 
 /// [`call`] as the user `name`.
-pub(crate) fn call_as(r: &Rig, name: &str, method: &str, target: &str) -> support::Reply {
+pub(crate) fn call_as(
+    r: &Rig,
+    name: &str,
+    method: &str,
+    target: &str,
+    body: Option<&str>,
+) -> support::Reply {
     support::request_as(
         r.server.local_addr(),
         method,
         target,
-        None,
+        body.map(str::as_bytes),
         Some(&format!("raw:X-User {name}")),
     )
 }

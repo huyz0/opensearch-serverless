@@ -157,21 +157,24 @@ pub fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Router, Ro
             params::PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let plan = service.plan_delete(req)?;
-                service.serve(plan, resp)
+                let owner = req.principal().unwrap_or_default().to_owned(); // ALLOC: one name a request.
+                service.serve(plan, &owner, resp)
             },
         )?
         .route(Method::Post, "/{index}/_update_by_query", params::PARAMS, {
             let service = Arc::clone(&updates);
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let plan = service.plan_update(req)?;
-                service.serve(plan, resp)
+                let owner = req.principal().unwrap_or_default().to_owned(); // ALLOC: one name a request.
+                service.serve(plan, &owner, resp)
             }
         })?
         .route(Method::Post, "/_reindex", params::PARAMS, {
             let service = Arc::clone(&reindexes);
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 let plan = service.plan_reindex(req)?;
-                service.serve(plan, resp)
+                let owner = req.principal().unwrap_or_default().to_owned(); // ALLOC: one name a request.
+                service.serve(plan, &owner, resp)
             }
         })?;
     tasks_route::routes(router, updates)

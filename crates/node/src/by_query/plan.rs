@@ -204,15 +204,16 @@ impl ByQueryService {
     pub(super) fn serve(
         self: &Arc<Self>,
         plan: Plan,
+        owner: &str,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         if !plan.background {
             let (status, body) = (plan.job)(&AtomicBool::new(false), &Progress::default())?;
             return resp.send(status, JSON, body.as_bytes());
         }
-        let (id, cancel) = self
-            .tasks
-            .start(plan.action, &plan.description, now_millis())?;
+        let (id, cancel) =
+            self.tasks
+                .start_owned(plan.action, &plan.description, owner, now_millis())?;
         let slot = Slot::new(Arc::clone(&self.tasks), id, now_millis);
         let job = plan.job;
         let progress = self.tasks.progress_of(id).unwrap_or_default();

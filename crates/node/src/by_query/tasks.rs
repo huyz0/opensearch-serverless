@@ -54,15 +54,6 @@ struct Entry {
     _held: Reservation,
 }
 
-/// Whether `viewer` may see `entry`: any task without an owner, and an owned
-/// one only for its owner.
-fn visible(entry: &Entry, viewer: Option<&str>) -> bool {
-    match &entry.owner {
-        None => true,
-        Some(owner) => viewer == Some(owner.as_str()),
-    }
-}
-
 #[derive(Default)]
 struct State {
     running: Vec<Entry>,
@@ -150,10 +141,21 @@ impl Tasks {
     /// # Errors
     ///
     /// 429 at [`MAX_RUNNING`] or when the budget cannot hold the entry.
-    pub(super) fn start(
+    pub(super) fn start_owned(
         &self,
         action: &'static str,
         description: &str,
+        owner: &str,
+        now: u64,
+    ) -> Result<(u64, Arc<AtomicBool>), RestError> {
+        self.start_as(action, description, Some(owner), now)
+    }
+
+    fn start_as(
+        &self,
+        action: &'static str,
+        description: &str,
+        owner: Option<&str>,
         now: u64,
     ) -> Result<(u64, Arc<AtomicBool>), RestError> {
         let mut state = self.lock();
@@ -176,12 +178,23 @@ impl Tasks {
             start: now,
             end: now,
             cancel: Arc::clone(&cancel),
-            owner: None,
+            owner: owner.map(str::to_owned), // ALLOC: one user name a task.
             outcome: None,
             progress: Some(Arc::default()),
             _held: held,
         });
         Ok((id, cancel))
+    }
+
+    /// A task nobody owns, as most tests start one.
+    #[cfg(test)]
+    pub(super) fn start(
+        &self,
+        action: &'static str,
+        description: &str,
+        now: u64,
+    ) -> Result<(u64, Arc<AtomicBool>), RestError> {
+        self.start_as(action, description, None, now)
     }
 
     /// Registers a scheduled run, queued or running. Counted apart from the
@@ -476,6 +489,7 @@ mod progress;
 mod slot;
 mod text;
 
+use answer::visible;
 pub(in crate::by_query) use progress::Progress;
 pub(in crate::by_query) use slot::Slot;
 use text::{fit_response, matches_actions, not_found};
