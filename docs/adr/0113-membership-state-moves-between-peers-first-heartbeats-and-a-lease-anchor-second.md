@@ -1,6 +1,6 @@
 # 0113: Membership state moves between peers first; peer heartbeats and a lease anchor come second, behind stated guards
 
-**Status:** Accepted for stage 1 after two independent reviews, 2026-12-03. Stage 1 built behind `serverless.lease.peer_view` (default on since 2026-12-03, on the switch rule; off is the store-only refresh), [spec](../specs/peer-view/SPEC.md) (both returned "accept with changes"; their changes are applied below). Stage 2 (sections 3 and 4) is **accepted as a direction only**: its guards are acceptance conditions, and its spec gets a fresh independent review before any code. Stage 2 is the "stage two" that [ADR 0105](0105-discovery-is-a-provider-with-s3-leases-and-kubernetes-built-in-and-a-plugin-point.md) section 6 left open.
+**Status:** Accepted for stage 1 after two independent reviews, 2026-12-03. Stage 1 built behind `serverless.lease.peer_view` (default off), [spec](../specs/peer-view/SPEC.md) (both returned "accept with changes"; their changes are applied below). Stage 2 (sections 3 and 4) is **accepted as a direction only**: its guards are acceptance conditions, and its spec gets a fresh independent review before any code. Stage 2 is the "stage two" that [ADR 0105](0105-discovery-is-a-provider-with-s3-leases-and-kubernetes-built-in-and-a-plugin-point.md) section 6 left open.
 
 ## Context
 
@@ -38,7 +38,7 @@ The lease, its renewal, its expiry and every liveness rule stay exactly as they 
 - A Java peer answers "no handler"; the sender treats that as "no answer" (a distinct error class) and tries another peer, so a mixed fleet only loses the saving.
 - Trust: the action runs inside the signed transport domain like `announce` and `leave`; a pulled view is advisory exactly as the refreshed view is (nothing that decides ownership consults it: takeover reads the lease itself).
 - Memory and CPU: one answer is at most `max_members × MAX_LEASE_BYTES` bytes, built from the already shared `Arc<[NodeLease]>` snapshot and encoded into a pooled buffer; at 400 nodes about 100 to 200 KB once a period a node, which is about 10 KB/s a node. Cross-AZ transfer is billed, so this is stated, not waved off: 10,000 nodes pulling about 150 KB each 20 s is about 75 MB/s fleet-wide, which at cross-AZ prices is more than the S3 GETs it replaces **unless the pull is zone-local**: a node asks a peer of its own zone first (the lease carries `zone`), and falls back across zones only after that. This is a condition of the slice, and the spec's acceptance criterion reports bytes and requests side by side.
-- Setting: `serverless.lease.peer_view` (bool, cluster setting read at node start, default **on** since 2026-12-03), with `serverless.lease.peer_view.max_age_millis` derived from the refresh period.
+- Setting: `serverless.lease.peer_view` (bool, cluster setting read at node start, default **off** until measured), with `serverless.lease.peer_view.max_age_millis` derived from the refresh period.
 
 Expected effect on the steady table (to be measured in slice 1): non-writer GET from 6 to about 0.5 a minute; writer burst from `3N` to about `N / 10 s` only when it has to read, and amortized across the fleet; renewal PUTs unchanged at 3.
 
@@ -66,16 +66,12 @@ From the two reviews, none of which the earlier text met:
 
 ### Stage 1 as built, and measured (emulator and real nodes, provisional)
 
-- The accepted age is the refresh period (20 s at the shipped timing), not half of it: with half, a third of the ticks still read the store; with the period, about 15%. The setting is on by default (below).
+- The accepted age is the refresh period (20 s at the shipped timing), not half of it: with half, a third of the ticks still read the store; with the period, about 15%. The setting stays off until a fleet run.
 - A node asks at most two peers, then reads the store. The digest writer always reads the store, so **its reads stay `3 × (N + 2)` a minute**: stage 1 removes the others' reads, not the writer's. At 10,000 nodes in clusters of 400 that cuts about 1,000 of the 1,500 GET/s and leaves about 500 GET/s of writer reads. Removing those needs the digest to be written from what the writer is told, which belongs with stage 2.
 - Idle hour, 20 nodes (rows `lease.peer_view.idle.*`): with every node ticking at one instant the others make 876 GETs together (-87% against about 6,800 without the setting), a best case; **with the nodes ticking one second apart, as real ones spread over a period do, 2,697 (-60%)**, which is the figure to plan on. The writer's 3,960 are unchanged; 0 LIST; renewal PUTs unchanged.
 - Real nodes over the real transport (`boot_peer_view.rs`, three runs): two nodes made 88, 94 and 91 GETs in 6 s without the setting and 30, 28 and 43 with it (-63%, at a 300 ms refresh period).
 - What the review of the first build changed (two independent reviewers agreed): an adopted view always carries this node's own lease and never reports it as having left; a lease that expired or was revoked while naming write-log epochs is a dead member (`dead_with_epochs`), not a missing one; a view not newer than the one held is refused; a clock that goes back withholds the exported view; repeated or malformed ids are dropped; the exported snapshot has a lock of its own so a peer is not kept waiting on a refresh; a pull's deadline is an eighth of the renewal period (at most 500 ms) because it runs on the thread that renews. Not done: nodes that adopt a view do not prune long-dead leases (the digest writer, which always reads the store, does), and every node answers the view action whether or not its own setting is on.
 - Cost on the other side: one 500 ms-bounded transport call a refresh period a node whose pull succeeds, the answer about 300 bytes a member (about 120 KB at 400 members), zone-local first. No extra CPU was profiled; the encode is one pass over an already shared snapshot.
-
-### Default on (2026-12-03, Huy's switch rule)
-
-No extra store request (rows above); no write-latency change in a three-node A/B over a shared fs store at a 900 ms lifetime, where lease activity is frequent (three passes each, 1,500 sequential writes through one node: p99 130, 113, 110 ms with the setting off and 110, 112, 111 ms on; p50 104 to 105 ms in all, the 100 ms log window; provisional); all 952 node integration tests pass with it on, including takeover and retire. The downside is a view up to about two refresh periods old, advisory as before. Not measured: a fleet run, and write p99 on a real object store. `OSS_LEASE_PEER_VIEW` is one of the knobs that moved to persisted cluster settings, so a node ignores the variable and reads the setting.
 
 ## Alternatives considered
 

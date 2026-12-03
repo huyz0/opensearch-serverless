@@ -216,17 +216,14 @@ fn a_plugin_provider_is_named_plugin_colon_its_id() {
 }
 
 #[test]
-fn the_lease_peer_view_is_on_by_default_follows_its_setting_and_refuses_a_bad_value() {
-    let peer_view = |extra: &[(&str, &str)]| {
-        NodeConfig::from_lookup(lookup(&with(extra)))
+fn the_lease_peer_view_is_off_unless_set_and_a_bad_value_is_refused() {
+    assert!(
+        !NodeConfig::from_lookup(lookup(FS))
             .expect("valid")
             .lease_peer_view
-    };
-    assert!(peer_view(&[]), "on unless set");
-    assert!(peer_view(&[("OSS_LEASE_PEER_VIEW", "true")]));
-    assert!(
-        !peer_view(&[("OSS_LEASE_PEER_VIEW", "false")]),
-        "off keeps the store-only refresh"
     );
+    let on =
+        NodeConfig::from_lookup(lookup(&with(&[("OSS_LEASE_PEER_VIEW", "true")]))).expect("valid");
+    assert!(on.lease_peer_view);
     assert!(NodeConfig::from_lookup(lookup(&with(&[("OSS_LEASE_PEER_VIEW", "maybe")]))).is_err());
 }

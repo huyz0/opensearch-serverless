@@ -10,7 +10,7 @@
 - AC-8: `a_view_round_trips_and_a_truncated_or_oversized_one_is_refused` (transport).
 - AC-9: `a_peer_of_the_own_zone_is_chosen_first_and_never_this_node_or_a_revoked_one` and `the_handler_answers_the_view_it_holds_and_refuses_before_it_has_one` (node).
 - AC-10: `a_node_taking_its_view_from_a_peer_reads_the_store_less` (node, `tests/server/boot_peer_view.rs`).
-- AC-11: `the_lease_peer_view_is_on_by_default_follows_its_setting_and_refuses_a_bad_value` (node config).
+- AC-11: `the_lease_peer_view_is_off_unless_set_and_a_bad_value_is_refused` (node config).
 - AC-12: `this_nodes_own_lease_is_in_the_adopted_view_and_it_is_not_reported_as_having_left` (cluster).
 - AC-13: `a_member_that_died_naming_epochs_is_dead_in_the_adopted_view_not_missing` (cluster).
 - AC-14: `a_view_that_is_not_newer_than_the_one_held_is_refused` and `a_clock_that_went_back_withholds_the_view_until_it_is_replaced` (cluster).
