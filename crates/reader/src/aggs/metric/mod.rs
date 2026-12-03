@@ -1,6 +1,7 @@
 //! Metric aggregations on one shard: `min`, `max`, `sum`, `avg`, `stats`,
 //! `value_count`, `cardinality`, `percentiles` and `percentile_ranks` of a
-//! numeric or date field, and `top_hits`, at the top level of a search.
+//! numeric or date field, `median_absolute_deviation` of a numeric one, and
+//! `top_hits`, at the top level of a search.
 //!
 //! A request's aggregations are parsed with its body ([`parse`]), computed
 //! over the query's live matches in one pass of lucene-aggs, the engine's
@@ -24,6 +25,7 @@ pub mod hash_order;
 pub mod hll;
 pub mod keyword_cardinality;
 pub mod long_value;
+pub mod mad;
 pub mod meta;
 pub mod parse;
 mod parse_body;
@@ -76,6 +78,9 @@ pub enum Metric {
     ExtendedStats,
     /// `value_count`: how many values.
     ValueCount,
+    /// `median_absolute_deviation`: the median of the values' distances from
+    /// their median, both read from a t-digest.
+    MedianAbsoluteDeviation,
     /// `cardinality`: an estimate of how many distinct values, from a
     /// HyperLogLog++ sketch.
     Cardinality,
@@ -153,7 +158,7 @@ pub enum Metric {
 
 impl Metric {
     /// Every metric served, by its aggregation type name.
-    pub const ALL: [Metric; 35] = [
+    pub const ALL: [Metric; 36] = [
         Metric::Min,
         Metric::Max,
         Metric::Sum,
@@ -164,6 +169,7 @@ impl Metric {
         Metric::Cardinality,
         Metric::Percentiles,
         Metric::PercentileRanks,
+        Metric::MedianAbsoluteDeviation,
         Metric::TopHits,
         Metric::Terms,
         Metric::Histogram,
@@ -204,6 +210,7 @@ impl Metric {
             Metric::Cardinality => "cardinality",
             Metric::Percentiles => "percentiles",
             Metric::PercentileRanks => "percentile_ranks",
+            Metric::MedianAbsoluteDeviation => "median_absolute_deviation",
             Metric::TopHits => "top_hits",
             Metric::Terms => "terms",
             Metric::Histogram => "histogram",
@@ -411,6 +418,11 @@ pub fn state_bytes(aggs: &[MetricAgg]) -> usize {
             Metric::Nested | Metric::ReverseNested => {
                 crate::aggs::bucket::nested_agg::state_bytes()
             }
+            Metric::MedianAbsoluteDeviation => {
+                // The values' digest, its compressed copy and the deviations'
+                // digest made from it.
+                tdigest::digest_bytes(agg.percentiles.compression).saturating_mul(3)
+            }
             Metric::Percentiles | Metric::PercentileRanks => {
                 tdigest::digest_bytes(agg.percentiles.compression).saturating_add(
                     agg.percentiles
@@ -455,6 +467,8 @@ mod collect_kind_tests;
 
 #[cfg(test)]
 mod extended_stats_tests;
+#[cfg(test)]
+mod mad_tests;
 
 #[cfg(test)]
 mod resolve_geo_tests;

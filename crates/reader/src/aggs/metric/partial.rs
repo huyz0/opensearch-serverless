@@ -180,3 +180,34 @@ pub(crate) fn reduce_percentiles(parts: &[Value]) -> Option<Value> {
         digest: reduced,
     })
 }
+
+/// `InternalMedianAbsoluteDeviation.reduce`: every digest added, in shard
+/// order, into an empty one of the first's compression; no digest when no
+/// shard had one. Each shard's result computed its value first, whose
+/// `centroids()` compressed its digest in place, so each is compressed
+/// before it is added (which compresses it again).
+pub(crate) fn reduce_mad(parts: &[Value]) -> Option<Value> {
+    let Some(Value::MedianAbsoluteDeviation { compression, .. }) = parts.first() else {
+        return None;
+    };
+    let mut reduced: Option<Digest> = None;
+    for part in parts {
+        let Value::MedianAbsoluteDeviation { digest, .. } = part else {
+            return None;
+        };
+        if let Some(d) = digest {
+            let mut computed = d.clone();
+            computed.compress();
+            reduced
+                .get_or_insert_with(|| Digest::new(*compression))
+                .add_digest(&computed);
+        }
+    }
+    if let Some(d) = reduced.as_mut() {
+        d.settle();
+    }
+    Some(Value::MedianAbsoluteDeviation {
+        compression: *compression,
+        digest: reduced,
+    })
+}

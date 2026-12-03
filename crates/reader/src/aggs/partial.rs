@@ -90,6 +90,13 @@ pub enum Value {
         /// `None` when no document matched.
         digest: Option<Digest>,
     },
+    /// `InternalMedianAbsoluteDeviation`: the values' digest, settled.
+    MedianAbsoluteDeviation {
+        /// The compression asked for: what a reduce's digest is made with.
+        compression: f64,
+        /// `None` when no document matched.
+        digest: Option<Digest>,
+    },
     /// `InternalGeoCentroid`: the centroid and how many points made it;
     /// `lat` and `lon` mean nothing at a count of 0.
     GeoCentroid {
@@ -186,6 +193,7 @@ fn reduce_one(parts: &[Value]) -> Option<Value> {
     match parts.first()? {
         Value::Cardinality(_) => reduce_cardinality(parts),
         Value::Percentiles { .. } => reduce_percentiles(parts),
+        Value::MedianAbsoluteDeviation { .. } => crate::aggs::metric::partial::reduce_mad(parts),
         Value::GeoCentroid { .. } => crate::aggs::metric::geo::reduce_centroid(parts),
         Value::GeoBounds { .. } => crate::aggs::metric::geo::reduce_bounds(parts),
         Value::Terms(_) => terms::reduce(parts),

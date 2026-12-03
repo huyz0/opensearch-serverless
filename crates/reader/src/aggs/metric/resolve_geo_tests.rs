@@ -29,13 +29,16 @@ fn shard() -> OpenShard<Emulator> {
 }
 
 fn resolved(agg: &str) -> Result<Resolved, String> {
+    resolved_in(
+        r#"{"properties":{"loc":{"type":"geo_point"},"tag":{"type":"keyword"}}}"#,
+        agg,
+    )
+}
+
+/// `resolve` of the aggregation `agg` on a shard of `mapping`; the failure's reason.
+pub(super) fn resolved_in(mapping: &str, agg: &str) -> Result<Resolved, String> {
     let mut shard = shard();
-    shard.meta.mapping = Arc::new(
-        SharedMapping::from_json(
-            r#"{"properties":{"loc":{"type":"geo_point"},"tag":{"type":"keyword"}}}"#,
-        )
-        .expect("mapping"),
-    );
+    shard.meta.mapping = Arc::new(SharedMapping::from_json(mapping).expect("mapping"));
     let body = format!(r#"{{"aggs":{{"a":{agg}}}}}"#);
     let aggs = parse_chunks([body.as_bytes()]).expect("parses").aggs;
     resolve(&aggs[0], &shard).map_err(|e| e.failure.reason)

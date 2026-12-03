@@ -73,7 +73,9 @@ pub(crate) fn value_of(agg: &MetricAgg, state: &MetricState) -> Value {
         },
         Metric::ValueCount => Value::ValueCount(state.count),
         Metric::Cardinality => Value::Cardinality(None),
-        Metric::Percentiles | Metric::PercentileRanks => percentiles_of(agg, None),
+        Metric::Percentiles | Metric::PercentileRanks | Metric::MedianAbsoluteDeviation => {
+            percentiles_of(agg, None)
+        }
         Metric::GeoCentroid => geo::centroid_of(&GeoState::default()),
         Metric::GeoBounds => geo::bounds_of(&GeoState::default(), agg.wrap_longitude),
         // ALLOC: one box a `terms`, bounded by the request's.
@@ -136,6 +138,15 @@ pub(crate) fn value_of(agg: &MetricAgg, state: &MetricState) -> Value {
 /// `agg`'s percentiles over `digest`, settled here once so the response
 /// and a reduce read it without changing it.
 fn percentiles_of(agg: &MetricAgg, digest: Option<Digest>) -> Value {
+    if agg.metric == Metric::MedianAbsoluteDeviation {
+        return Value::MedianAbsoluteDeviation {
+            compression: agg.percentiles.compression,
+            digest: digest.map(|mut d| {
+                d.settle();
+                d
+            }),
+        };
+    }
     Value::Percentiles {
         ranks: agg.metric == Metric::PercentileRanks,
         // ALLOC: one key an asked-for percent, bounded by the request's.
@@ -183,13 +194,15 @@ pub(crate) fn node(agg: &MetricAgg, precision: u32, values: ValueKind) -> AggNod
             kind: CardinalityKind::Numeric(values),
             precision: Some(precision),
         },
-        Metric::Percentiles | Metric::PercentileRanks => AggNode::Percentiles {
-            field,
-            missing: None,
-            kind: values,
-            compression: agg.percentiles.compression,
-            hdr: false,
-        },
+        Metric::Percentiles | Metric::PercentileRanks | Metric::MedianAbsoluteDeviation => {
+            AggNode::Percentiles {
+                field,
+                missing: None,
+                kind: values,
+                compression: agg.percentiles.compression,
+                hdr: false,
+            }
+        }
         metric => AggNode::Metric {
             field,
             missing: None,

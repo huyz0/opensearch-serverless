@@ -26,6 +26,7 @@ pub(super) fn needs(metric: Metric) -> u8 {
         | Metric::Cardinality
         | Metric::Percentiles
         | Metric::PercentileRanks
+        | Metric::MedianAbsoluteDeviation
         | Metric::TopHits
         | Metric::Terms
         | Metric::SignificantTerms

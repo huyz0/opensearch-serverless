@@ -1,0 +1,18 @@
+empty {"m":{"value":null}}
+one {"m":{"value":0.0}}
+ten {"m":{"value":3.0}}
+skewed {"m":{"value":1.0}}
+negative {"m":{"value":2.5}}
+spread.1000 {"m":{"value":249.87374999999997}}
+spread.20000 {"m":{"value":247.9945066180093}}
+spread.20000.c100 {"m":{"value":256.9193991673746}}
+spread.5000.c1 {"m":{"value":215.33288969854527}}
+date {"m":{"value":8.64E7}}
+ten.reduced {"m":{"value":3.0}}
+spread.20000.reduced {"m":{"value":247.98998957137238}}
+spread.20000.c100.reduced {"m":{"value":256.6311792620955}}
+spread.5000.c1.reduced {"m":{"value":214.32083014845549}}
+reduced {"m":{"value":246.70045138595688}}
+reduced.empty {"m":{"value":null}}
+fail.compression [compression] must be greater than 0. Found [0.0] in [m]
+fail.compression_negative [compression] must be greater than 0. Found [-2.5] in [m]
