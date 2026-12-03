@@ -7,7 +7,7 @@ use lucene_store::page_cache::{PageCache, PageCacheConfig};
 use oss_blob::{Emulator, PooledStore};
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::search::SearchService;
-use oss_node::search::open_prefetch::OPEN_PREFETCH_ENABLED;
+use oss_node::search::open_prefetch::{OPEN_PREFETCH_ENABLED, OPEN_PREFETCH_SKIP_RESIDENT};
 use oss_reader::{IndexMeta, ShardFiles};
 use oss_types::settings::{Live, Snapshot};
 
@@ -92,6 +92,43 @@ fn the_setting_resolves_index_then_cluster_then_node_then_on() {
         values: BTreeMap::new(),
     });
     assert!(service.prefetch_enabled(&plain), "a newer register is read");
+}
+
+// docs/specs/open-prefetch-resident AC-3
+#[test]
+fn skipping_resident_files_is_on_and_follows_the_cluster_then_the_node() {
+    let store = store();
+    let (files, meta) = located(&store, "compat-term");
+    let (service, _, _) = service(&store, 64 << 20);
+    assert!(
+        service.open_prefetch(&files, &meta).0.skip_resident,
+        "on before any layer"
+    );
+    let (service, _, _) = self::service(&store, 64 << 20);
+    let node_off = BTreeMap::from([(
+        OPEN_PREFETCH_SKIP_RESIDENT.key().to_owned(),
+        "false".to_owned(),
+    )]);
+    service.set_settings(cluster(&[]), node_off);
+    assert!(
+        !service.open_prefetch(&files, &meta).0.skip_resident,
+        "the node's value"
+    );
+    let (service, _, _) = self::service(&store, 64 << 20);
+    let live = cluster(&[(OPEN_PREFETCH_SKIP_RESIDENT.key(), "false")]);
+    service.set_settings(Arc::clone(&live), BTreeMap::new());
+    assert!(
+        !service.open_prefetch(&files, &meta).0.skip_resident,
+        "the cluster's value"
+    );
+    live.replace(Snapshot {
+        generation: 2,
+        values: BTreeMap::new(),
+    });
+    assert!(
+        service.open_prefetch(&files, &meta).0.skip_resident,
+        "a newer register is read"
+    );
 }
 
 #[test]

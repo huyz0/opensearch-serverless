@@ -210,18 +210,27 @@ pub fn open_located_with<S: BlobStore + 'static>(
     meta: IndexMeta,
     prefetch: &OpenPrefetch,
 ) -> Result<OpenShard<S>, ReaderError> {
-    let primed = prefetch.enabled.then(|| {
-        let page = u64::try_from(cache.config().page_size).unwrap_or(u64::MAX);
-        let ranges = prefetch::plan(&files, &|n| cache.is_pinned_name(n), page, prefetch);
-        prefetch::Primed::fetch(&store, &ranges)
-    });
     // ALLOC: one namespace per open shard.
     let namespace = format!("{base}/{index}/{shard}/t={}", files.term);
+    let fetch_store = Arc::clone(&store);
     let engine = EngineStore::new(store, files);
-    if let Some(primed) = primed {
-        engine.prime(primed);
-    }
     let directory = Arc::new(CachedBlobDirectory::new(engine, cache, &namespace));
+    if prefetch.enabled {
+        let page = u64::try_from(directory.cache().config().page_size).unwrap_or(u64::MAX);
+        // A file the disk tier holds is read from it, not fetched again.
+        let resident =
+            |n: &str| prefetch.skip_resident && directory.is_resident(n).unwrap_or(false);
+        let ranges = prefetch::plan_skipping(
+            directory.store().files(),
+            &|n| directory.cache().is_pinned_name(n),
+            &resident,
+            page,
+            prefetch,
+        );
+        directory
+            .store()
+            .prime(prefetch::Primed::fetch(&fetch_store, &ranges));
+    }
     // What the writer replaced or deleted stays in the segment as a soft
     // delete; searches and counts do not see it.
     let opened = DirectoryReader::open(directory.as_ref())

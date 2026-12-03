@@ -170,3 +170,69 @@ fn the_reads_of_the_prefetch_threads_count_in_the_request_that_asked() {
     let _ = Primed::fetch(&store, &[range(0)]);
     assert_eq!(other.requests(oss_blob::S3Op::GetRange), 0);
 }
+
+/// Opens `index` over `cache`, counting the requests it makes.
+fn open_over(
+    store: &Store,
+    cache: &Arc<PageCache>,
+    index: &str,
+    prefetch: &OpenPrefetch,
+) -> (u64, OpenShard<Rounds<Emulator>>) {
+    let rounds = store.store();
+    rounds.reset(Duration::from_millis(100));
+    let before = rounds.meter().total();
+    let (files, meta) = ShardFiles::open_with_meta(store, "", index, 0).expect("locates");
+    let shard = open_located_with(
+        store.clone(),
+        cache.clone(),
+        "",
+        index,
+        0,
+        files,
+        meta,
+        prefetch,
+    )
+    .expect("opens");
+    (rounds.meter().total() - before, shard)
+}
+
+// docs/specs/open-prefetch-resident AC-1, AC-2
+#[test]
+fn a_reopen_over_a_warm_disk_tier_skips_the_files_it_holds_when_asked() {
+    let spec = Spec::new("warm", 40).segments_of(10);
+    let tmp = oss_testkit::TempDir::new("prefetch-resident");
+    let cache = |dir: &str| {
+        Arc::new(
+            PageCache::new(PageCacheConfig {
+                disk_dir: Some(tmp.path().join(dir)),
+                disk_budget: 64 << 20,
+                ..PageCacheConfig::default()
+            })
+            .expect("page cache"),
+        )
+    };
+    let skipping = OpenPrefetch {
+        skip_resident: true,
+        ..OpenPrefetch::default()
+    };
+    let mut requests = Vec::new();
+    for (dir, prefetch) in [("a", OpenPrefetch::default()), ("b", skipping)] {
+        let store = store_of(&spec);
+        let cache = cache(dir);
+        let (_, first) = open_over(&store, &cache, "warm", &prefetch);
+        drop(first);
+        let (again, shard) = open_over(&store, &cache, "warm", &prefetch);
+        assert_eq!(shard.reader.num_docs(), 40);
+        requests.push(again);
+    }
+    eprintln!(
+        "warm reopen requests: default {}, skipping {}",
+        requests[0], requests[1]
+    );
+    assert!(
+        requests[1] < requests[0],
+        "reopen requests: default {} against skipping {}",
+        requests[0],
+        requests[1]
+    );
+}

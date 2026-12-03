@@ -38,10 +38,26 @@ pub const INDEX_OPEN_PREFETCH_ENABLED: BoolSetting = BoolSetting::new(
      whole in one round, whatever the cluster says.",
 );
 
+/// `serverless.reader.open_prefetch.skip_resident`: whether an open's
+/// prefetch leaves out the files the page cache's disk tier already holds.
+/// Default `true`: a reopen after a push re-read every small and pinned file
+/// of the commit from the object store, held locally or not; skipping the
+/// held ones cut a warm reopen of a four-segment index from 15 requests to
+/// 2 (emulator, provisional), and a node without a disk tier holds nothing,
+/// so it is unchanged. The cost: a file evicted between the plan and the
+/// engine's read is fetched then, one more round.
+pub const OPEN_PREFETCH_SKIP_RESIDENT: BoolSetting = BoolSetting::new(
+    "serverless.reader.open_prefetch.skip_resident",
+    true,
+    Scope::Node,
+    "On an open, do not prefetch files the disk tier already holds.",
+);
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     OPEN_PREFETCH_ENABLED.setting(),
     INDEX_OPEN_PREFETCH_ENABLED.setting(),
+    OPEN_PREFETCH_SKIP_RESIDENT.setting(),
 ];
 
 /// The layers above an index's own settings.
@@ -125,6 +141,28 @@ impl<S: BlobStore + 'static> SearchService<S> {
             .map_or(OPEN_PREFETCH_ENABLED.default(), |resolved| resolved.value)
     }
 
+    /// [`OPEN_PREFETCH_SKIP_RESIDENT`] resolved outside any index: the
+    /// cluster register's value, else the node's, else on.
+    fn skip_resident(&self) -> bool {
+        let none = BTreeMap::new();
+        let (cluster, node) = match self.layers.get() {
+            Some(layers) => (layers.cluster.current(), &layers.node),
+            None => (Arc::default(), &none),
+        };
+        OPEN_PREFETCH_SKIP_RESIDENT
+            .resolve(
+                &OPEN_PREFETCH_SKIP_RESIDENT,
+                &Layers {
+                    index: None,
+                    cluster: cluster.as_ref(),
+                    node,
+                },
+            )
+            .map_or(OPEN_PREFETCH_SKIP_RESIDENT.default(), |resolved| {
+                resolved.value
+            })
+    }
+
     /// How the open of `files` prefetches, and the `open_indexes` bytes
     /// that hold while it does, held until the guard drops; off, with
     /// nothing held, when the setting is off or the pool has no room.
@@ -136,7 +174,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if !self.prefetch_enabled(meta) {
             return (OpenPrefetch::off(), None);
         }
-        let config = OpenPrefetch::default();
+        let config = OpenPrefetch {
+            skip_resident: self.skip_resident(),
+            ..OpenPrefetch::default()
+        };
         let page = u64::try_from(self.cache.config().page_size).unwrap_or(u64::MAX);
         let ranges = prefetch::plan(files, &|n| self.cache.is_pinned_name(n), page, &config);
         let bytes = usize::try_from(prefetch::planned_bytes(&ranges)).unwrap_or(usize::MAX);
