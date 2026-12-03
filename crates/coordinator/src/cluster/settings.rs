@@ -323,12 +323,24 @@ fn check_checkpoint(value: &str, period: u64) -> Result<(), Refusal> {
 /// transient block and, when defaults were asked for, an empty defaults one.
 #[must_use]
 pub fn settings_body(persistent: &[(String, Shown)], flat: bool, defaults: bool) -> String {
+    settings_body_with(persistent, flat, defaults.then_some(&[]))
+}
+
+/// As [`settings_body`], the defaults block (when there is one) holding
+/// `defaults`, written as the persistent settings are.
+#[must_use]
+pub fn settings_body_with(
+    persistent: &[(String, Shown)],
+    flat: bool,
+    defaults: Option<&[(String, Shown)]>,
+) -> String {
     // ALLOC: the body, bounded by the register's size limit.
     let mut out = String::from("{\"persistent\":");
     write_settings(&mut out, persistent, flat);
     out.push_str(",\"transient\":{}");
-    if defaults {
-        out.push_str(",\"defaults\":{}");
+    if let Some(defaults) = defaults {
+        out.push_str(",\"defaults\":");
+        write_settings(&mut out, defaults, flat);
     }
     out.push('}');
     out
