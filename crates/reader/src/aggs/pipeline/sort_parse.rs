@@ -6,7 +6,6 @@ use crate::aggs::pipeline::{BucketValue, PipelineAgg, PipelineKind, SortSpec};
 use crate::dsl::error::DslError;
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::{int_value, suggest};
-use crate::failure::Failure;
 use oss_rest::json::Location;
 
 /// A request path as written.
@@ -195,7 +194,8 @@ fn read_sorts(
     }
 }
 
-/// An object of sort fields, each with its order as text.
+/// An object of sort fields, each with its order as text or a field sort
+/// object (`SortBuilder.parseCompoundSortField`).
 fn read_sort_object(p: &mut Parser<'_>, sorts: &mut Vec<(Path, bool)>) -> Result<(), DslError> {
     let mut field = String::new(); // ALLOC: one name a sort.
     loop {
@@ -203,34 +203,108 @@ fn read_sort_object(p: &mut Parser<'_>, sorts: &mut Vec<(Path, bool)>) -> Result
             Some(Kind::EndObject) | None => return Ok(()),
             Some(Kind::FieldName) => p.text().clone_into(&mut field),
             Some(Kind::String) => {
-                let desc = match p.text().to_ascii_lowercase().as_str() {
-                    "asc" => false,
-                    "desc" => true,
-                    _ => {
-                        return Err(DslError::xcontent(
-                            p.location(),
-                            SORT_FAILED,
-                            // ALLOC: one entry or message bounded by the request's pipelines and names.
-                            Some(DslError::illegal(format!(
-                                // ALLOC: error path; one message.
-                                "No enum constant org.opensearch.search.sort.SortOrder.{}",
-                                p.text().to_ascii_uppercase()
-                            ))),
-                        ));
-                    }
-                };
+                let desc = order(p)
+                    .map_err(|cause| DslError::xcontent(p.location(), SORT_FAILED, Some(cause)))?;
                 sorts.push((field.clone(), desc)); // ALLOC: one sort.
             }
-            Some(_) => {
+            Some(Kind::StartObject) => {
+                let desc = read_field_sort(p)
+                    .map_err(|cause| DslError::xcontent(p.location(), SORT_FAILED, Some(cause)))?;
+                sorts.push((field.clone(), desc)); // ALLOC: one sort.
+            }
+            Some(other) => {
                 return Err(DslError::xcontent(
                     p.location(),
                     SORT_FAILED,
-                    Some(DslError::Failure(Failure::plain(
-                        "x_content_parse_exception",
-                        "named objects are not supported for this parser",
-                    ))),
+                    Some(unsupported_field_sort(p, "sort", other)),
                 ));
             }
+        }
+    }
+}
+
+/// `SortOrder.fromString` of the current text: whether it is descending.
+fn order(p: &Parser<'_>) -> Result<bool, DslError> {
+    // ALLOC: one lower-cased copy of an order, bounded by the body's recording.
+    match p.text().to_ascii_lowercase().as_str() {
+        "asc" => Ok(false),
+        "desc" => Ok(true),
+        // ALLOC: error path; one message.
+        _ => Err(DslError::illegal(format!(
+            "No enum constant org.opensearch.search.sort.SortOrder.{}",
+            p.text().to_ascii_uppercase()
+        ))),
+    }
+}
+
+fn unsupported_field_sort(p: &Parser<'_>, key: &str, token: Kind) -> DslError {
+    DslError::xcontent(
+        p.location(),
+        // ALLOC: error path; one message.
+        &format!(
+            "[field_sort] {key} doesn't support values of type: {}",
+            token.name()
+        ),
+        None,
+    )
+}
+
+/// `FieldSortBuilder.PARSER`, the parser on the object's start: whether the
+/// field sorts descending. `bucket_sort` reads only the order; the other
+/// keys are read as stock reads them and change nothing.
+fn read_field_sort(p: &mut Parser<'_>) -> Result<bool, DslError> {
+    const KEYS: &[&str] = &[
+        "missing",
+        "nested_path",
+        "unmapped_type",
+        "order",
+        "mode",
+        "nested_filter",
+        "nested",
+        "numeric_type",
+    ];
+    let mut desc = false;
+    let mut key = "";
+    loop {
+        let token = match p.next_token() {
+            Some(Kind::EndObject) | None => return Ok(desc),
+            Some(Kind::FieldName) => {
+                key = p.text();
+                continue;
+            }
+            Some(token) => token,
+        };
+        let scalar = matches!(token, Kind::String | Kind::Number | Kind::Bool);
+        let accepted = match key {
+            "missing" => scalar,
+            "nested_path" | "unmapped_type" | "order" | "mode" | "numeric_type" => {
+                token == Kind::String
+            }
+            "nested_filter" | "nested" => token == Kind::StartObject,
+            _ => {
+                return Err(DslError::xcontent(
+                    p.location(),
+                    // ALLOC: error path; one message.
+                    &format!("[field_sort] unknown field [{key}]{}", suggest(key, KEYS)),
+                    None,
+                ));
+            }
+        };
+        if !accepted {
+            return Err(unsupported_field_sort(p, key, token));
+        }
+        match key {
+            "order" => {
+                desc = order(p).map_err(|cause| {
+                    DslError::xcontent(
+                        p.location(),
+                        "[field_sort] failed to parse field [order]",
+                        Some(cause),
+                    )
+                })?;
+            }
+            "nested_filter" | "nested" => p.skip_children(),
+            _ => {}
         }
     }
 }
