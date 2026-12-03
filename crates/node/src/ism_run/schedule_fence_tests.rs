@@ -156,11 +156,14 @@ fn two_nodes_that_each_think_they_own_every_index_run_each_step_once() {
     // whose record write keeps losing the marker swap to the other node is
     // left, and is claimed again as the next slot once the step timeout has
     // passed, so the passes go on at later times until every step is done.
-    let pass = |n: &Arc<Scheduler>, me: &'static str, now: i64| {
+    // Both nodes list before either runs a step, so both list from the records
+    // as they were when the pass began.
+    let pass = |n: &Arc<Scheduler>, me: &'static str, now: i64, gate: Arc<std::sync::Barrier>| {
         let n = Arc::clone(n);
         std::thread::spawn(move || {
             let mut report = super::schedule::TickReport::default();
             let (_, due) = n.collect(now, &[me]).unwrap();
+            gate.wait();
             for c in &due {
                 n.execute(c, now, &mut report);
             }
@@ -184,7 +187,11 @@ fn two_nodes_that_each_think_they_own_every_index_run_each_step_once() {
     let mut now = 1_000;
     for _ in 0..40 {
         let before = records(&s);
-        let (ra, rb) = (pass(&a, "a", now), pass(&b, "b", now));
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let (ra, rb) = (
+            pass(&a, "a", now, Arc::clone(&gate)),
+            pass(&b, "b", now, gate),
+        );
         for index in ra.join().unwrap().into_iter().chain(rb.join().unwrap()) {
             let k: usize = index[1..].parse().unwrap();
             assert!(
