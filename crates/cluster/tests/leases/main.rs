@@ -24,6 +24,7 @@ mod renew;
 mod revoke;
 mod secret;
 mod stamp;
+mod takeover;
 mod view;
 mod zone;
 
