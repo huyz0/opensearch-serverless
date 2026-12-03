@@ -46,6 +46,7 @@ pub(crate) fn build(
         })?);
         settings.disk_dir = Some(dir.clone());
         settings.disk_budget = *bytes;
+        settings.eviction_chances = config.page_cache_eviction_chances;
     }
     set_resident_bound(config.resident_page_bytes, budget)?;
     let cache = PageCache::new(settings).map_err(|e| AssembleError::Memory(e.to_string()))?;
@@ -116,6 +117,19 @@ mod tests {
         );
         let (none, held) = build(&Config::new("", "n1", [0; 6]), &tight).expect("built");
         assert!(!none.has_disk() && held.is_none());
+    }
+
+    // docs/specs/disk-tier-eviction-chances AC-2
+    #[test]
+    fn the_eviction_chances_reach_the_page_cache_and_default_to_the_plain_clock() {
+        let dir = oss_testkit::TempDir::new("page-cache-disk-chances");
+        let b = budget(1 << 20);
+        let mut c = config(&dir.path().join("t"), 64 << 20);
+        let (plain, _held) = build(&c, &b).expect("built");
+        assert_eq!(plain.config().eviction_chances, 1);
+        c.page_cache_eviction_chances = 4;
+        let (more, _held) = build(&c, &b).expect("built");
+        assert_eq!(more.config().eviction_chances, 4);
     }
 
     // AC-1

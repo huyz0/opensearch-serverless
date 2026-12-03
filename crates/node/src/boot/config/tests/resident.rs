@@ -107,3 +107,22 @@ fn the_stored_script_ttl_defaults_to_ten_seconds_and_is_bounded() {
         assert!(err.contains("OSS_SCRIPT_CACHE_TTL"), "{bad}: {err}");
     }
 }
+
+// docs/specs/disk-tier-eviction-chances AC-1
+#[test]
+fn the_disk_tier_eviction_chances_default_to_the_plain_clock_and_are_bounded() {
+    let default = NodeConfig::from_lookup(lookup(FS)).expect("valid");
+    assert_eq!(default.page_cache_eviction_chances, 1);
+    let set = NodeConfig::from_lookup(lookup(&with(&[("OSS_PAGE_CACHE_EVICTION_CHANCES", "3")])))
+        .expect("valid");
+    assert_eq!(set.page_cache_eviction_chances, 3);
+    for bad in ["0", "8", "abc", "-1"] {
+        let err =
+            NodeConfig::from_lookup(lookup(&with(&[("OSS_PAGE_CACHE_EVICTION_CHANCES", bad)])))
+                .expect_err(bad);
+        assert!(
+            err.contains("OSS_PAGE_CACHE_EVICTION_CHANCES"),
+            "{bad}: {err}"
+        );
+    }
+}

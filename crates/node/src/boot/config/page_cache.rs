@@ -108,6 +108,14 @@ pub(in crate::boot) fn read(
     }))
 }
 
+/// Reads `OSS_PAGE_CACHE_EVICTION_CHANCES`: how many eviction passes a page
+/// read more than once survives in the disk tier, 1 (the default) being the
+/// plain CLOCK, at most 7.
+pub(in crate::boot) fn read_chances(bounded: Bounded<'_>) -> Result<u8, String> {
+    let chances = bounded("OSS_PAGE_CACHE_EVICTION_CHANCES", "1", 1, 7)?;
+    Ok(u8::try_from(chances).unwrap_or(1))
+}
+
 /// The least a resident bound may be: below it the pager's eviction batches
 /// outweigh the bound.
 const MIN_RESIDENT_BYTES: u64 = 1 << 20;
