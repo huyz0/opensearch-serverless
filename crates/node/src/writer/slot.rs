@@ -74,6 +74,12 @@ impl ShardSlot {
                 if let Some(models) = models {
                     s = s.with_models(models);
                 }
+                // A stored percolator query is checked by the reader's parser;
+                // a build without it refuses one.
+                #[cfg(feature = "reader")]
+                {
+                    s = s.with_percolator(Arc::new(super::percolator_check::QueryCheck::default()));
+                }
                 if let Some((settings, gate)) = merging {
                     s = s.with_merging(settings, gate);
                 }

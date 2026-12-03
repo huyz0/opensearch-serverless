@@ -32,6 +32,9 @@ pub enum FieldType {
     RankFeature,
     /// `join`: a relation name, and the id a parent and its children join on.
     Join,
+    /// `percolator`: a stored query, checked at index time and indexed as
+    /// its extraction fields.
+    Percolator,
 }
 
 impl FieldType {
@@ -55,6 +58,7 @@ impl FieldType {
             "geo_shape" => FieldType::GeoShape,
             "rank_feature" => FieldType::RankFeature,
             "join" => FieldType::Join,
+            "percolator" => FieldType::Percolator,
             _ => return None,
         })
     }
@@ -72,6 +76,7 @@ impl FieldType {
             FieldType::GeoShape => "geo_shape",
             FieldType::RankFeature => "rank_feature",
             FieldType::Join => "join",
+            FieldType::Percolator => "percolator",
         }
     }
 
@@ -89,6 +94,7 @@ impl FieldType {
             FieldType::GeoShape => GEO_SHAPE,
             FieldType::RankFeature => RANK_FEATURE,
             FieldType::Join => JOIN,
+            FieldType::Percolator => PERCOLATOR,
         }
     }
 }
@@ -115,7 +121,6 @@ pub(crate) const OTHER_TYPES: &[&str] = &[
     "date_range",
     "ip_range",
     "rank_features",
-    "percolator",
     "derived",
     "star_tree",
     "semantic",
@@ -362,6 +367,9 @@ pub(crate) const JOIN: &[Def] = &[
     p("eager_global_ordinals", Kind::Bool, Upd, D::Bool(true)),
     p("relations", Kind::Relations, Upd, D::Empty),
 ];
+
+/// `PercolatorFieldMapper.Builder.getParameters` (modules/percolator): `meta` alone.
+pub(crate) const PERCOLATOR: &[Def] = &[p("meta", Kind::Meta, Upd, D::Empty)];
 
 /// `KNNVectorFieldMapper.Builder.getParameters`, in its order. The stored,
 /// doc-values, mode, compression and engine parameters are read and

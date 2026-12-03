@@ -28,6 +28,7 @@ const ON: ParseOptions = ParseOptions {
     knn_models: false,
     nested: false,
     geo: true,
+    percolator: false,
 };
 
 fn mapping(params: &str) -> Result<Mapping, MappingError> {

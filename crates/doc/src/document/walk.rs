@@ -7,7 +7,9 @@ use crate::mapping::{
     Dynamic, FieldType, Leaf, Mapper, Mapping, MappingError, NumType, Object, Value,
 };
 
+pub(super) use super::lookup::Scope;
 use super::lookup::{contains_disabled, get_mapper};
+use super::percolator::PercolatorPolicy;
 use super::preview::preview;
 use super::reader::{Reader, Tok};
 use super::values::{FieldValue, Taken, take};
@@ -34,19 +36,6 @@ const METADATA_FIELDS: [&str; 11] = [
 /// The metadata field a document may set: `DocCountFieldMapper`.
 const DOC_COUNT: &str = "_doc_count";
 
-/// The object a key is read in.
-#[derive(Clone, Copy)]
-pub(super) struct Scope<'m> {
-    /// The object's mapping; `None` for one dynamic mapping is adding.
-    pub(super) obj: Option<&'m Object>,
-    /// Its own `dynamic`, as `ObjectMapper.dynamic()` returns it.
-    pub(super) explicit: Option<Dynamic>,
-    /// Its `dynamic` with the parents' applied (`dynamicOrDefault`).
-    pub(super) dynamic: Dynamic,
-    /// The root's scope, whose full path is `_doc`.
-    pub(super) root: bool,
-}
-
 /// One document's parse.
 pub struct Parser<'m, 'a> {
     pub(super) mapping: &'m Mapping,
@@ -64,6 +53,8 @@ pub struct Parser<'m, 'a> {
     pub(super) conflict: Option<MappingError>,
     /// Whether the document has a routing value, where the caller knows (`parse_routed`).
     pub(super) routed: Option<bool>,
+    /// What a percolator value gets: refused unless the caller says otherwise.
+    pub(super) percolator: PercolatorPolicy<'m>,
 }
 
 impl<'m, 'a> Parser<'m, 'a> {
@@ -83,6 +74,7 @@ impl<'m, 'a> Parser<'m, 'a> {
             added: 0,
             conflict: None,
             routed: None,
+            percolator: PercolatorPolicy::Refused,
         }
     }
 
@@ -326,6 +318,7 @@ impl<'m, 'a> Parser<'m, 'a> {
             FieldType::GeoPoint => return self.geo_value(leaf, full, tok),
             FieldType::GeoShape => return self.shape_value(leaf, full, tok),
             FieldType::Join => return self.join_value(leaf, full, tok),
+            FieldType::Percolator => return self.percolator_value(full, tok),
             _ => {}
         }
         let at = self.reader.at();

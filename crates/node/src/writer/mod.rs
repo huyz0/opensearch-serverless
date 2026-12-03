@@ -28,6 +28,8 @@ mod lease;
 mod limit;
 mod logged;
 mod merging;
+#[cfg(feature = "reader")]
+mod percolator_check;
 mod prepare;
 pub(crate) use limit::now_millis;
 use limit::unavailable;

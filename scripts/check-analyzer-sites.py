@@ -29,6 +29,9 @@ SITES = {
     "crates/node/src/search_scroll.rs",
     "crates/node/src/search_shard.rs",
     "crates/node/src/search_validate.rs",
+    # Only checks that a stored percolator query builds; a pinned field's
+    # text is read as no tokens, and the reader verifies with its module.
+    "crates/node/src/writer/percolator_check.rs",
     "crates/reader/src/dsl/queries/query_string_build.rs",
     "crates/reader/src/fetch/highlight.rs",
     "crates/reader/src/pinned.rs",

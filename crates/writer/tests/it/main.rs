@@ -78,6 +78,7 @@ mod shard_docs;
 mod shard_get;
 mod shard_growth;
 mod shard_knn;
+mod shard_percolator;
 mod shard_replay;
 mod split_build;
 mod takeover;

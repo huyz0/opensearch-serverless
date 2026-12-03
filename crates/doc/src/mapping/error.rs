@@ -34,6 +34,12 @@ impl MappingError {
         }
     }
 
+    /// An exception of the type `ty`, as another layer of this node reports
+    /// it: the reader's refusal of a stored percolator query.
+    pub fn of_kind(ty: &'static str, reason: &str) -> Self {
+        Self::new(ty, reason)
+    }
+
     /// `MapperParsingException`.
     pub fn mapper_parsing(reason: &str) -> Self {
         Self::new("mapper_parsing_exception", reason)

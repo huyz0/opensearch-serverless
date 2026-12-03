@@ -9,6 +9,7 @@ const ON: ParseOptions = ParseOptions {
     knn_models: false,
     nested: false,
     geo: true,
+    percolator: false,
 };
 
 fn fields(mapping: &str, source: &str) -> Result<Vec<String>, String> {

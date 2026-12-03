@@ -20,6 +20,7 @@ const MODELS: ParseOptions = ParseOptions {
     knn_models: true,
     nested: false,
     geo: false,
+    percolator: false,
 };
 
 fn model(id: &str, similarity: Similarity) -> Arc<SharedModel> {

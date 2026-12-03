@@ -28,6 +28,7 @@ mod merge;
 mod nested;
 mod numbers;
 mod object;
+mod options;
 mod params;
 mod read;
 mod root_options;
@@ -41,6 +42,7 @@ pub use intern::{MappingInterner, TextInterner};
 pub use join::relations_of;
 pub use numbers::{Num, NumType, java_parse_double};
 pub use object::{Dynamic, Mapper, Object};
+pub use options::ParseOptions;
 pub use params::Value;
 pub use templates::{DynType, Template};
 pub use types::{
@@ -91,22 +93,6 @@ impl Default for Mapping {
 /// The parameters that name an analyzer.
 const ANALYZER_KEYS: [&str; 3] = ["analyzer", "search_analyzer", "search_quote_analyzer"];
 
-/// What a caller of [`Mapping::parse_with`] indexes beyond the default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ParseOptions {
-    /// `None`: `knn_vector` is unsupported (default); `Some(flag)`: indexed, `index.knn` is `flag`.
-    pub knn: Option<bool>,
-    /// Whether a `knn_vector` that names a `model_id` is indexed: the caller
-    /// holds the models. Off, such a mapping is unsupported.
-    pub knn_models: bool,
-    /// Whether `nested` objects are indexed (`serverless.nested.enabled`);
-    /// off, a mapping with one is unsupported.
-    pub nested: bool,
-    /// Whether `geo_point` and `geo_shape` fields are indexed (`serverless.geospatial.index_fields`);
-    /// off, a mapping with one is unsupported.
-    pub geo: bool,
-}
-
 impl Mapping {
     /// Reads a mapping as a create-index or put-mapping request gives it,
     /// or a descriptor stores it: `{"properties": ...}`, or the same
@@ -147,6 +133,7 @@ impl Mapping {
         mapping.check_knn(options)?;
         mapping.check_nested(options)?;
         mapping.check_geo(options)?;
+        mapping.check_percolator(options)?;
         if !pinned {
             mapping.check_ext_analyzers()?;
         }
@@ -249,16 +236,7 @@ impl Mapping {
     pub fn from_descriptor(text: Option<&str>) -> Result<Self, MappingError> {
         match text {
             None => Ok(Mapping::default()),
-            Some(t) => Self::parse_with(
-                t.as_bytes(),
-                ParseOptions {
-                    knn: Some(true),
-                    // A stored mapping loads whatever the node serves.
-                    knn_models: true,
-                    nested: true,
-                    geo: true,
-                },
-            ),
+            Some(t) => Self::parse_with(t.as_bytes(), ParseOptions::STORED),
         }
     }
 
@@ -272,16 +250,7 @@ impl Mapping {
     pub fn from_descriptor_pinned(text: Option<&str>) -> Result<Self, MappingError> {
         match text {
             None => Ok(Mapping::default()),
-            Some(t) => Self::parse_pinned(
-                t.as_bytes(),
-                ParseOptions {
-                    knn: Some(true),
-                    // A stored mapping loads whatever the node serves.
-                    knn_models: true,
-                    nested: true,
-                    geo: true,
-                },
-            ),
+            Some(t) => Self::parse_pinned(t.as_bytes(), ParseOptions::STORED),
         }
     }
 
