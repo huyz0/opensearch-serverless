@@ -1,7 +1,8 @@
 //! The role as a bulk target: items bound for a shard held here are applied
 //! and staged as a group, the rest are forwarded to their owner.
 
-use oss_writer::bulk::{GroupJob, IndexInfo, ItemResult, Owner, Planned, Target};
+use oss_rest::Exception;
+use oss_writer::bulk::{GroupJob, IndexInfo, ItemResult, Owner, Planned, Purpose, Target};
 use oss_writer::index::{Refused, Written};
 
 use super::{Failure, WriterRole, fanout};
@@ -21,6 +22,10 @@ impl<'r> RoleTarget<'r> {
 impl Target for RoleTarget<'_> {
     fn index(&mut self, name: &str) -> Option<IndexInfo> {
         self.role.routes.index(name)
+    }
+
+    fn resolve(&mut self, name: &str) -> Result<Option<IndexInfo>, Exception> {
+        self.role.routes.resolve(name, Purpose::Write)
     }
 
     fn owner(&mut self, index: &IndexInfo, shard: u32) -> Owner {
