@@ -1,5 +1,6 @@
 //! Extending, deleting and counting jobs.
 
+#[cfg(all(feature = "writer", feature = "coordinator"))]
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -70,7 +71,7 @@ impl Jobs {
 /// Makes each running search job of the plugins' registry and of the async
 /// search routes' also a `cluster:search/job` task of `tasks`, listed and
 /// cancelled through `/_tasks`.
-#[cfg(feature = "coordinator")]
+#[cfg(all(feature = "writer", feature = "coordinator"))]
 pub fn list_as_tasks(
     plugins: &Arc<Jobs>,
     service: Option<&Arc<crate::async_search::Service>>,
