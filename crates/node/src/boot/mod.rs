@@ -394,6 +394,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     membership.renew(&lease_for_enrolment).map_err(cluster)?;
     shard_action.age.mark();
     let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
+    let view = renew::view_source(config, &client, &auth, &membership);
     let farewell = join::announce(&membership, client, &auth, &config.node_id, &ephemeral)?;
     let listener = TcpListener::bind(config.http)
         .map_err(|e| BootError::Bind(format!("{}: {e}", config.http)))?;
@@ -426,9 +427,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
             fleet.renewing();
             let _ = keeper.renew(&committer).map(|_| shard_action.age.mark());
         }
-        if cadence.refresh_due(now)
-            && let Ok(refreshed) = renewing.refresh()
-        {
+        if let Some(refreshed) = renew::refresh(&renewing, &view, cadence.refresh_due(now)) {
             cadence.refreshed(now);
             proactive.on_refresh(&refreshed, taking_clock.now_millis());
             fleet.refreshed(&renewing);

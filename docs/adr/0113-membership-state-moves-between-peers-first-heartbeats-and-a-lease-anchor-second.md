@@ -1,6 +1,6 @@
 # 0113: Membership state moves between peers first; peer heartbeats and a lease anchor come second, behind stated guards
 
-**Status:** Accepted for stage 1 after two independent reviews, 2026-12-03 (both returned "accept with changes"; their changes are applied below). Stage 2 (sections 3 and 4) is **accepted as a direction only**: its guards are acceptance conditions, and its spec gets a fresh independent review before any code. Stage 2 is the "stage two" that [ADR 0105](0105-discovery-is-a-provider-with-s3-leases-and-kubernetes-built-in-and-a-plugin-point.md) section 6 left open.
+**Status:** Accepted for stage 1 after two independent reviews, 2026-12-03. Stage 1 built behind `serverless.lease.peer_view` (default off), [spec](../specs/peer-view/SPEC.md) (both returned "accept with changes"; their changes are applied below). Stage 2 (sections 3 and 4) is **accepted as a direction only**: its guards are acceptance conditions, and its spec gets a fresh independent review before any code. Stage 2 is the "stage two" that [ADR 0105](0105-discovery-is-a-provider-with-s3-leases-and-kubernetes-built-in-and-a-plugin-point.md) section 6 left open.
 
 ## Context
 
@@ -63,6 +63,14 @@ From the two reviews, none of which the earlier text met:
 7. **Fresh fields.** Held, cap, drain, ramp, roles and `search_since` ride the heartbeat or the announce; a test of their visibility latency.
 8. **Mixed and rolling fleets.** A cluster-scope gate (a cluster setting every node reads, not a node-start flag) plus a rule that a node with no heartbeat handler (Java, or off) is alive-by-lease, never suspect, and outside the ring; a rollout order (verdicts on everywhere, then the anchor); a rollback procedure.
 9. **Costs measured.** Heartbeat messages, bytes, CPU and the tracker's memory next to S3 requests, provisional; the CPU figure is measured, not stated.
+
+### Stage 1 as built, and measured (emulator and real nodes, provisional)
+
+- The accepted age is the refresh period (20 s at the shipped timing), not half of it: with half, a third of the ticks still read the store; with the period, about 15%. The setting stays off until a fleet run.
+- A node asks at most two peers, then reads the store. The digest writer always reads the store, so **its reads stay `3 × (N + 2)` a minute**: stage 1 removes the others' reads, not the writer's. At 10,000 nodes in clusters of 400 that cuts about 1,000 of the 1,500 GET/s and leaves about 500 GET/s of writer reads. Removing those needs the digest to be written from what the writer is told, which belongs with stage 2.
+- Idle hour, 20 nodes (rows `lease.peer_view.idle.*`): the others make 876 GETs together (0.77 a node a minute) against about 6,800 without the setting (-87%); the writer's 3,960 are unchanged; 0 LIST; renewal PUTs unchanged. 100 nodes: others 0.93 a node a minute.
+- Real nodes over the real transport (`boot_peer_view.rs`, three runs): two nodes made 88, 94 and 91 GETs in 6 s without the setting and 30, 28 and 43 with it (-63%, at a 300 ms refresh period).
+- Cost on the other side: one 500 ms-bounded transport call a refresh period a node whose pull succeeds, the answer about 300 bytes a member (about 120 KB at 400 members), zone-local first. No extra CPU was profiled; the encode is one pass over an already shared snapshot.
 
 ## Alternatives considered
 

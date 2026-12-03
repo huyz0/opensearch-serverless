@@ -46,6 +46,12 @@ pub(super) fn register(
     registry
         .add(LeaveHandler::ACTION, LeaveHandler(Arc::clone(&departed)))
         .map_err(cluster)?;
+    registry
+        .add(
+            crate::lease_view::ViewHandler::ACTION,
+            crate::lease_view::ViewHandler(Arc::clone(membership)),
+        )
+        .map_err(cluster)?;
     Ok((clock, departed))
 }
 

@@ -16,6 +16,84 @@ pub const ANNOUNCE_ACTION: &str = "internal:serverless/lease/announce";
 /// shards on it; nothing is read from the store.
 pub const LEAVE_ACTION: &str = "internal:serverless/lease/leave";
 
+/// `internal:serverless/lease/view`: a node asks a peer for the fleet view it
+/// holds and the age of the store read it derives from. The request has no
+/// body. Rust nodes send this to each other only; a node that gets "no
+/// handler" reads the store instead.
+pub const VIEW_ACTION: &str = "internal:serverless/lease/view";
+
+/// The most leases a view answer carries, either list.
+pub const MAX_VIEW_LEASES: usize = 4096;
+
+/// A peer's fleet view: leases as their own bytes, which the receiver parses.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ViewResponse {
+    /// How long ago the store read behind the view was, by the giver's clock.
+    pub age_millis: i64,
+    /// The members index's generation at that read.
+    pub index_generation: u64,
+    /// The live members' leases.
+    pub live: Vec<Vec<u8>>,
+    /// The dead members' leases that name write-log epochs.
+    pub dead: Vec<Vec<u8>>,
+}
+
+impl ViewResponse {
+    /// Writes the answer.
+    ///
+    /// # Errors
+    ///
+    /// [`WireError::TooLarge`] past the writer's limit or [`MAX_VIEW_LEASES`].
+    pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
+        for list in [&self.live, &self.dead] {
+            if list.len() > MAX_VIEW_LEASES {
+                return Err(WireError::too_large(
+                    "a lease view",
+                    MAX_VIEW_LEASES,
+                    list.len(),
+                ));
+            }
+        }
+        out.long(self.age_millis)?;
+        out.long(i64::from_ne_bytes(self.index_generation.to_ne_bytes()))?;
+        for list in [&self.live, &self.dead] {
+            out.count(list.len())?;
+            for lease in list {
+                out.bytes_reference(lease)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the answer.
+    ///
+    /// # Errors
+    ///
+    /// As the read it makes.
+    pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
+        let age_millis = input.long("a lease view")?;
+        let index_generation = u64::from_ne_bytes(input.long("a lease view")?.to_ne_bytes());
+        let mut lists: [Vec<Vec<u8>>; 2] = [Vec::new(), Vec::new()];
+        for list in &mut lists {
+            let count = input.count(1, "a lease view")?;
+            if count > MAX_VIEW_LEASES {
+                return Err(WireError::too_large("a lease view", MAX_VIEW_LEASES, count));
+            }
+            for _ in 0..count {
+                // ALLOC: one lease a member, at most MAX_VIEW_LEASES.
+                list.push(input.bytes_reference("a lease view")?.to_vec());
+            }
+        }
+        let [live, dead] = lists;
+        Ok(Self {
+            age_millis,
+            index_generation,
+            live,
+            dead,
+        })
+    }
+}
+
 /// A joined or leaving node naming itself.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AnnounceRequest {
@@ -115,5 +193,32 @@ mod tests {
         // The node id alone is not enough.
         assert!(AnnounceRequest::read(&mut Input::new(&[1, b'a'])).is_err());
         assert!(AnnounceResponse::read(&mut Input::new(&[])).is_err());
+    }
+
+    #[test]
+    fn a_view_round_trips_and_a_truncated_or_oversized_one_is_refused() {
+        let view = ViewResponse {
+            age_millis: 4_321,
+            index_generation: u64::MAX - 2,
+            live: vec![b"lease-a".to_vec(), b"lease-b".to_vec()],
+            dead: vec![b"lease-c".to_vec()],
+        };
+        let mut bytes = Vec::new();
+        view.write(&mut Output::new(&mut bytes, 1024))
+            .expect("write");
+        assert_eq!(
+            ViewResponse::read(&mut Input::new(&bytes)).expect("read"),
+            view
+        );
+        assert!(ViewResponse::read(&mut Input::new(&bytes[..bytes.len() - 3])).is_err());
+        assert!(ViewResponse::read(&mut Input::new(&[])).is_err());
+        let long = ViewResponse {
+            live: vec![Vec::new(); MAX_VIEW_LEASES + 1],
+            ..ViewResponse::default()
+        };
+        assert!(
+            long.write(&mut Output::new(&mut Vec::new(), 1 << 20))
+                .is_err()
+        );
     }
 }

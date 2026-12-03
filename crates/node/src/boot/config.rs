@@ -59,6 +59,8 @@ pub struct NodeConfig {
     pub lease_ttl_millis: i64,
     /// How often the node reads the fleet's leases again; unset, as often as a lease is renewed (a third of its lifetime).
     pub lease_refresh_millis: Option<u64>,
+    /// `serverless.lease.peer_view`: take the fleet view from a peer that read the store lately. Off by default.
+    pub lease_peer_view: bool,
     /// How long a writer trusts an index it read before confirming it by the change stripes; zero reads every lookup.
     pub index_confirm_millis: u64,
     /// How often the janitor sweeps and the dead-log pass runs; also the first wait before a dead node's log is tried again.
@@ -280,6 +282,7 @@ impl NodeConfig {
             other => Err(format!("{key} is [{other}], not true or false")),
         };
         let janitor_every_millis = bounded("OSS_JANITOR_EVERY_MS", "60000", 1, u64::MAX)?;
+        let lease_peer_view = flag("OSS_LEASE_PEER_VIEW", "false")?;
         let janitor_dry_run = flag("OSS_JANITOR_DRY_RUN", "false")?;
         let buckets_enabled = flag("OSS_BUCKETS_ENABLED", "false")?;
         let snapshots = snapshots::read(&flag, &or)?;
@@ -397,6 +400,7 @@ impl NodeConfig {
             memory_bytes,
             lease_ttl_millis,
             lease_refresh_millis,
+            lease_peer_view,
             index_confirm_millis,
             janitor_every_millis,
             tombstone_sweep_millis,

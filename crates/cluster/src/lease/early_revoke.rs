@@ -70,7 +70,11 @@ pub const LEASE_TTL: LongSetting = LongSetting::new(
 );
 
 /// Every setting this crate defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[EARLY_REVOKE.setting(), LEASE_TTL.setting()];
+pub static SETTINGS: &[&Setting] = &[
+    EARLY_REVOKE.setting(),
+    LEASE_TTL.setting(),
+    super::peer_view::PEER_VIEW.setting(),
+];
 
 /// Whether the process a lease names is gone: its transport port, bound
 /// before its first lease and kept to its last, refuses a connect. A node

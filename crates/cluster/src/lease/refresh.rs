@@ -27,20 +27,25 @@ use crate::error::ClusterError;
 /// What refreshes keep between them, and their buffers.
 pub(crate) struct View {
     /// Each member's lease as last read, while its stamp is in the future.
-    last_read: HashMap<String, NodeLease>,
+    pub(super) last_read: HashMap<String, NodeLease>,
     /// When the last refresh ran, by the lease clock.
-    refreshed_at: Option<i64>,
+    pub(super) refreshed_at: Option<i64>,
     /// The index's generation at the last refresh.
-    index_generation: u64,
+    pub(super) index_generation: u64,
     /// When this node last read the digest, or wrote it.
-    digest_read_at: Option<i64>,
-    digest_written_at: Option<i64>,
+    pub(super) digest_read_at: Option<i64>,
+    pub(super) digest_written_at: Option<i64>,
     /// The live leases the last digest named.
-    digest_ids: Vec<String>,
-    lease: Vec<u8>,
-    write: Vec<u8>,
-    index: Vec<u8>,
-    digest: Vec<u8>,
+    pub(super) digest_ids: Vec<String>,
+    pub(super) lease: Vec<u8>,
+    pub(super) write: Vec<u8>,
+    pub(super) index: Vec<u8>,
+    pub(super) digest: Vec<u8>,
+    /// When the S3 reads this view derives from were made, by the lease
+    /// clock: this refresh's time, or a peer's less the age it reported.
+    pub(super) source_read_at: Option<i64>,
+    /// The dead members naming write-log epochs, as the last refresh found them.
+    pub(super) dead: Vec<NodeLease>,
 }
 
 impl View {
@@ -66,6 +71,9 @@ impl View {
             index: vec![0; index_bytes(config.max_members)],
             // ALLOC: as above.
             digest: vec![0; digest],
+            source_read_at: None,
+            // ALLOC: the dead members that name epochs, at most max_members.
+            dead: Vec::new(),
         }
     }
 }
@@ -217,6 +225,15 @@ impl Membership {
         if writing_digest {
             self.write_digest(view, &live, now);
         }
+        view.source_read_at = Some(now);
+        // ALLOC: the dead members that name epochs, at most max_members.
+        view.dead.clone_from(&dead);
+        Ok(self.publish(live, dead))
+    }
+
+    /// Makes `live` the observed view and reports what changed since the
+    /// last one.
+    pub(super) fn publish(&self, live: Vec<NodeLease>, dead: Vec<NodeLease>) -> Refreshed {
         // ALLOC: the live members, once a refresh.
         let live: Arc<[NodeLease]> = Arc::from(live);
         let previous = std::mem::replace(&mut *lock(&self.observed), Arc::clone(&live));
@@ -234,11 +251,11 @@ impl Membership {
             // ALLOC: the members that left, at most max_members.
             left: left.collect(),
         };
-        Ok(Refreshed {
+        Refreshed {
             live,
             delta,
             dead_with_epochs: dead,
-        })
+        }
     }
 
     /// Whether a held copy of a lease is due to be read again: it has less
@@ -327,7 +344,7 @@ impl Membership {
     /// lease, no member live at the last refresh has a lower id, and a third
     /// of a lifetime has passed since it last wrote. Two nodes that both
     /// think so for a moment each write a correct digest.
-    fn writes_digest(&self, view: &View, now: i64) -> bool {
+    pub(super) fn writes_digest(&self, view: &View, now: i64) -> bool {
         let own = lock(&self.own_lease);
         let Some(own) = own.as_ref() else {
             return false;
