@@ -126,5 +126,12 @@ pub fn validate_search(body: &[u8]) -> Result<(), Refusal> {
         Err(oss_reader::search_pipeline::Refused::Parse(m)) => {
             Err(Refusal::new(400, "parse_exception", m))
         }
+        Err(oss_reader::search_pipeline::Refused::Property {
+            processor,
+            property,
+            reason,
+        }) => Err(Refusal::new(400, "parse_exception", reason)
+            .with_meta("processor_type", processor)
+            .with_meta("property_name", property)),
     }
 }

@@ -53,6 +53,7 @@ fn illegal(reason: String) -> Refusal {
         kind: "illegal_argument_exception",
         reason,
         index: None,
+        meta: Vec::new(), // ALLOC: empty, no allocation
     }
 }
 

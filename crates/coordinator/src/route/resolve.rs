@@ -92,6 +92,9 @@ pub struct Refusal {
     /// The index an `index_not_found_exception` names, which the answer
     /// carries as `index` and `resource.id`, as stock's does.
     pub index: Option<String>,
+    /// Metadata fields the answer carries after the reason, as the plugin's
+    /// parse exceptions do (`processor_type`, `property_name`).
+    pub meta: Vec<(&'static str, String)>,
 }
 
 impl Refusal {
@@ -102,7 +105,16 @@ impl Refusal {
             kind,
             reason: reason.into(),
             index: None,
+            // ALLOC: error path; empty until a refusal carries metadata.
+            meta: Vec::new(),
         }
+    }
+
+    /// Adds a metadata field written after the reason.
+    #[must_use]
+    pub fn with_meta(mut self, key: &'static str, value: impl Into<String>) -> Self {
+        self.meta.push((key, value.into()));
+        self
     }
 
     /// Stock's `IndexNotFoundException` for `index`: 404

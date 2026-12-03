@@ -166,3 +166,25 @@ fn a_shard_without_sub_query_lists_is_not_fused() {
     let b = body(&f, &params(Some(Fusion::default()), 10));
     assert!(b.contains(r#""s":3"#), "{b}");
 }
+
+// docs/specs/hybrid-rrf AC-4
+#[test]
+fn reciprocal_rank_fusion_ranks_over_the_shards_and_the_merge_takes_its_order() {
+    // Shard 0 holds documents 4 and 9, shard 1 document 4, each scored
+    // alike by the one sub-query: the ranks run s0d4, s1d4, s0d9.
+    let f = Fake(vec![
+        Some(shard(&[4, 9], vec![vec![(0, 1.0), (1, 1.0)]])),
+        Some(shard(&[4], vec![vec![(0, 1.0)]])),
+    ]);
+    let ranker = Fusion {
+        rank_constant: Some(60),
+        ..Fusion::default()
+    };
+    let b = body(&f, &params(Some(ranker), 10));
+    let (first, second, third) = (
+        b.find("s0d4").expect("first"),
+        b.find("s1d4").expect("second"),
+        b.find("s0d9").expect("third"),
+    );
+    assert!(first < second && second < third, "{b}");
+}

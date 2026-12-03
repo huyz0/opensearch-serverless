@@ -26,6 +26,11 @@ pub(crate) fn fuse_shards<T: Shards>(
             Some(ShardLists {
                 hits: found.hits.len(),
                 lists: parts.lists.clone(),
+                docs: if fusion.rank_constant.is_some() {
+                    found.hits.iter().map(|h| h.doc).collect() // ALLOC: one doc id a kept hit, at most depth a shard
+                } else {
+                    Vec::new() // ALLOC: empty, no allocation
+                },
             })
         })
         // ALLOC: one entry an answering shard, each at most five lists of the pagination depth.
