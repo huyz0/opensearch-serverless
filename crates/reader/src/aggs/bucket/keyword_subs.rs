@@ -189,9 +189,10 @@ pub fn sub_nodes<S: BlobStore + 'static>(
                 // ALLOC: one field name a sub-aggregation, bounded by the request's.
                 field: sub.field.clone(),
             }),
-            Resolved::Grid => {
-                return Err(engine_error("a geo aggregation under a bucket"));
-            }
+            // Under a top-level single-bucket aggregation only (the parser's rule).
+            Resolved::Grid => subs.push(crate::aggs::bucket::geo_grid_collect::sub_node(
+                sub, shard, ords, queries,
+            )?),
         }
     }
     Ok(subs)
@@ -277,10 +278,7 @@ pub fn sub_values<S: BlobStore + 'static>(
             Resolved::Keyword => (Format::Raw, engine.next()),
             Resolved::Queries | Resolved::Hits => (Format::Raw, engine.next()),
             Resolved::Unmapped | Resolved::Composite(_) => (Format::Raw, None),
-            Resolved::Geo => (Format::Raw, engine.next()),
-            Resolved::Grid => {
-                return Err(engine_error("a geo aggregation under a bucket"));
-            }
+            Resolved::Geo | Resolved::Grid => (Format::Raw, engine.next()),
         };
         let made = if numeric_terms {
             nested_subs::numeric_terms(sub, shard, result, total)?
@@ -311,6 +309,9 @@ fn build<S: BlobStore + 'static>(
     }
     if agg.top_hits.is_some() {
         return top_hits_sub::sub_values(agg, shard, result, owners);
+    }
+    if crate::aggs::bucket::geo_grid_collect::kind_of(agg.metric).is_some() {
+        return crate::aggs::bucket::geo_grid_collect::owned(agg, shard, result, owners);
     }
     if matches!(agg.metric, Metric::GeoCentroid | Metric::GeoBounds) {
         let states = match result {

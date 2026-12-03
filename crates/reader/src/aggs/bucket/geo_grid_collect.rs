@@ -146,3 +146,33 @@ pub fn value<S: BlobStore + 'static>(
         subs: bucket_subs,
     })))
 }
+
+/// The engine's node for the grid `agg` under a single-bucket aggregation,
+/// with its own sub-aggregations under it.
+pub fn sub_node<S: BlobStore + 'static>(
+    agg: &MetricAgg,
+    shard: &OpenShard<S>,
+    ords: &mut std::collections::HashMap<String, Arc<lucene_search::global_ords::GlobalOrds>>,
+    queries: &mut crate::aggs::bucket::filters_collect::Queries<'_>,
+) -> Result<AggNode, ShardError> {
+    let mut made = node(agg);
+    crate::aggs::bucket::with_subs::attach(&mut made, agg, shard, ords, queries)?;
+    Ok(made)
+}
+
+/// The grid `agg`'s value under its one owning bucket, from the engine's
+/// `result`; a parent of several buckets is refused, as the parser refuses it.
+pub fn owned<S: BlobStore + 'static>(
+    agg: &MetricAgg,
+    shard: &OpenShard<S>,
+    result: Option<AggResult>,
+    owners: usize,
+) -> Result<Vec<Value>, ShardError> {
+    if owners != 1 {
+        return Err(engine_error(
+            "a grid under a bucket aggregation of several buckets",
+        ));
+    }
+    // ALLOC: one grid under its one owning bucket.
+    Ok(vec![value(agg, shard, result)?])
+}
