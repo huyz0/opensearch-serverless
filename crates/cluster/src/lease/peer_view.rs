@@ -12,23 +12,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use oss_format::{NodeLease, lease_key};
-use oss_types::settings::{BoolSetting, Scope};
 
 use super::lock;
 use super::membership::Membership;
 use super::refresh::Refreshed;
 use crate::error::ClusterError;
-
-/// `serverless.lease.peer_view`: take the fleet view from a peer when one
-/// holds a young one, and read the store only when none does. Default
-/// `false` until measured on a fleet (the switch rule); read when a node starts.
-pub const PEER_VIEW: BoolSetting = BoolSetting::new(
-    "serverless.lease.peer_view",
-    false,
-    Scope::Node,
-    "Take the fleet's lease view from a peer that read the store within one refresh period, \
-     and read the store only when no peer has one. Read when a node starts.",
-);
 
 /// A node's view of the fleet as a peer hands it over.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
