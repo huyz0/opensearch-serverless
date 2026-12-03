@@ -25,8 +25,13 @@ fn requests(s: &Emulator) -> u64 {
 
 /// A policy `p` that moves `hot` to `ro` after a day, and one managed index.
 fn attach(s: &Arc<Emulator>, index: &str, created: i64) {
+    attach_on(s, index, created, json!({"min_index_age":"1d"}));
+}
+
+/// [`attach`], the transition's conditions being `conditions`.
+fn attach_on(s: &Arc<Emulator>, index: &str, created: i64, conditions: Value) {
     let policy = json!({"seq_no":1,"policy":{"policy_id":"p","default_state":"hot","states":[
-        {"name":"hot","actions":[],"transitions":[{"state_name":"ro","conditions":{"min_index_age":"1d"}}]},
+        {"name":"hot","actions":[],"transitions":[{"state_name":"ro","conditions":conditions}]},
         {"name":"ro","actions":[{"read_only":{}}],"transitions":[]}]}});
     let mut marker = vec![0u8; BUF];
     DocSet::new(dynstore(s), "", DocKind::IsmPolicies)
@@ -156,6 +161,87 @@ fn a_slot_claimed_by_a_node_that_died_is_evaluated_by_a_later_tick() {
     }
     assert!(evaluated, "the abandoned slot is taken again");
     assert_eq!(record(&s, "logs")["state"]["name"], "ro");
+}
+
+#[test]
+fn two_hundred_indices_due_in_one_slot_all_complete_at_a_bounded_cost_each() {
+    let s = store();
+    attach(&s, "i000", 1_000);
+    let mut marker = vec![0u8; BUF];
+    let set = DocSet::new(dynstore(&s), "", DocKind::IsmManaged).unwrap();
+    for k in 1..200 {
+        let name = format!("i{k:03}");
+        let record = json!({"policy_id":"p","index":name,"index_uuid":"u","index_creation_date":1_000,
+            "state":{"name":"hot","start_time":1_000},"enabled":true});
+        set.put(&name, record.to_string().as_bytes(), false, &mut marker)
+            .unwrap();
+    }
+    let n = node(&s, "a");
+    let before = requests(&s);
+    let done = n.tick(1_000, &["a"]).unwrap();
+    assert_eq!(done.evaluated.len(), 200, "every index runs its step");
+    assert!(done.lost.is_empty());
+    let spent = requests(&s) - before;
+    // the refresh reads each record once, then a claim and a record update
+    // each: linear in the indices, ten an index in the emulator
+    assert!(spent <= 200 * 11, "{spent} requests for 200 steps");
+    for k in [0, 99, 199] {
+        let r = record(&s, &format!("i{k:03}"));
+        assert_eq!(r["info"]["message"], "Successfully initialized policy: p");
+    }
+}
+
+#[test]
+fn a_poke_with_the_count_makes_a_waiting_index_due_and_costs_no_request() {
+    let s = store();
+    attach_on(&s, "logs", 1_000, json!({"min_doc_count":100}));
+    let n = node(&s, "a");
+    n.tick(1_000, &["a"]).unwrap();
+    assert_eq!(n.tick(1_001, &["a"]).unwrap().evaluated, ["logs"]);
+    assert_eq!(
+        record(&s, "logs")["step"]["step_status"],
+        "condition_not_met"
+    );
+    // nothing is due, and the index is not asked after
+    let before = requests(&s);
+    assert!(n.tick(1_002, &["a"]).unwrap().evaluated.is_empty());
+    assert_eq!(requests(&s), before);
+    // a count short of the wanted one evaluates and waits again
+    assert!(n.poke("logs", 40, 2_000_000));
+    assert_eq!(n.tick(2_000_000, &["a"]).unwrap().evaluated, ["logs"]);
+    assert_eq!(record(&s, "logs")["state"]["name"], "hot");
+    assert!(n.poke("logs", 100, 3_000_000));
+    assert_eq!(n.tick(3_000_000, &["a"]).unwrap().evaluated, ["logs"]);
+    assert_eq!(record(&s, "logs")["state"]["name"], "ro");
+    assert!(
+        !n.poke("elsewhere", 5, 3_000_001),
+        "an index it does not own"
+    );
+}
+
+#[test]
+fn a_scheduler_names_the_count_an_index_waits_on_and_only_then() {
+    let s = store();
+    attach_on(&s, "counted", 1_000, json!({"min_doc_count":100}));
+    let n = node(&s, "a");
+    assert_eq!(
+        n.wanted_count("counted"),
+        None,
+        "nothing is loaded before a pass"
+    );
+    n.tick(1_000, &["a"]).unwrap();
+    assert_eq!(n.wanted_count("counted"), Some(100));
+    assert_eq!(
+        n.wanted_count("elsewhere"),
+        None,
+        "an index it does not own"
+    );
+
+    let aged = store();
+    attach(&aged, "old", 1_000);
+    let m = node(&aged, "a");
+    m.tick(1_000, &["a"]).unwrap();
+    assert_eq!(m.wanted_count("old"), None, "an age is not a count");
 }
 
 /// A backend that deletes what it is asked to and remembers it.

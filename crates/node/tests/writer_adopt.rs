@@ -405,3 +405,50 @@ fn a_handed_over_shard_tells_its_readers_it_was_taken_over_and_owes_no_publish()
     let _ = two.role.publish_due();
     assert_eq!(spent(&c, &before, S3Op::Put), 0, "nothing owed");
 }
+
+/// Records what the count watch reports to the owner of the index.
+#[derive(Default)]
+struct Reports(std::sync::Mutex<Vec<oss_transport::actions::threshold::ThresholdRequest>>);
+
+impl oss_node::ism_watch::Reporter for Reports {
+    fn report(&self, request: oss_transport::actions::threshold::ThresholdRequest) {
+        self.0.lock().expect("reports").push(request);
+    }
+}
+
+#[test]
+fn an_opened_shard_asks_the_owner_of_its_index_and_a_staged_commit_reports_at_the_threshold() {
+    let pool = budget();
+    let (c, _one, two, info) = rig(Some(&pool));
+    let reports = Arc::new(Reports::default());
+    let watch = Arc::new(oss_node::ism_watch::CountWatch::new(
+        Arc::clone(&reports) as _,
+        || 0,
+    ));
+    assert!(two.role.set_count_watch(Arc::clone(&watch)));
+    let (term, generation) = (head(&c).0.term, register(&c).1);
+    two.role
+        .prepare(("a", "ua"), 0, term, i64::try_from(generation).expect("g"))
+        .expect("prepared");
+    hand(&c, term);
+    two.role.hold(&info, 0).expect("opens");
+    // The hello names the shard and carries its documents.
+    let hello = reports.0.lock().expect("reports").clone();
+    assert_eq!(hello.len(), 1, "{hello:?}");
+    assert_eq!((hello[0].uuid.as_str(), hello[0].shard), ("ua", 0));
+    // The owner's answer starts a watch; the commit the role stages next
+    // reports once its count reaches it.
+    watch.answered(
+        &hello[0],
+        oss_transport::actions::threshold::ThresholdResponse {
+            settled: false,
+            next: 0,
+        },
+    );
+    let manifest = two.role.newest_commit("ua", 0).expect("a commit");
+    assert!(two.role.staged("ua", 0, &manifest));
+    assert!(
+        reports.0.lock().expect("reports").len() >= 2,
+        "the staged commit reported"
+    );
+}

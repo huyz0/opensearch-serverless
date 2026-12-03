@@ -171,6 +171,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
     let placement_slots = placement::register(&mut registry)?;
+    let threshold_slot = ism_loop::register_threshold(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
     let (read_clock, departed) = join::register(&mut registry, &membership)?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
@@ -382,7 +383,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     shard_action.install(&assembled.role, &assembled.search, config, &budget);
     let held_readers = push_wiring::wire_commit_push(
         &assembled,
-        &push_slots,
+        (&push_slots, &threshold_slot),
         (&client, &auth),
         &membership,
         config,
@@ -404,6 +405,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         (&node_config, config, &assembled),
         (&store, &membership, &clock),
         &hints.schedules,
+        &threshold_slot,
     );
     loops.extend(probe);
     loops.extend(held_readers);

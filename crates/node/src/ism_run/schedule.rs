@@ -17,10 +17,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_blob::BlobStore;
 use oss_cluster::placement::{ShardKey, owner};
-use oss_ext::doc_sink::{Doc, DocSink};
+use oss_ext::doc_sink::DocSink;
 use oss_format::DocKind;
 use oss_meta::{DocSet, MetaError, ScheduleRegistry};
 use serde_json::{Value, json};
+
+mod count;
+mod history;
 
 use super::backend::Backend;
 use super::evaluate;
@@ -49,6 +52,12 @@ pub struct TickReport {
     pub lost: Vec<String>,
 }
 
+/// Puts a verified document count in `record` and makes it due at `at`.
+fn apply_poke(record: &mut Value, docs: u64, at: i64) {
+    record["docs_seen"] = Value::from(docs);
+    record["next_eval"] = Value::from(at);
+}
+
 struct Owned {
     index: String,
     record: Value,
@@ -68,6 +77,9 @@ struct State {
     /// The slot of each index that is queued or running, so a pass does not
     /// list it twice.
     inflight: HashMap<String, u64>,
+    /// Per index: the document count its owner verified and when, until an
+    /// evaluation that read it wins its claim; a reload of the records keeps it.
+    pokes: HashMap<String, (u64, i64)>,
 }
 
 /// A managed index slot this node should evaluate: listed by
@@ -168,6 +180,22 @@ impl Scheduler {
             }
         }
         Ok(report)
+    }
+
+    /// Tells the scheduler that `index` holds `docs` live documents, as its
+    /// owner verified, and makes it due at `now_ms`: its next evaluation reads
+    /// the count (`docs_seen`) in its record. Kept in memory only: a node that
+    /// dies before that evaluation hears the count again from the writer.
+    /// Whether this node owns the index.
+    pub fn poke(&self, index: &str, docs: u64, now_ms: i64) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(owned) = state.owned.iter_mut().find(|o| o.index == index) else {
+            return false;
+        };
+        apply_poke(&mut owned.record, docs, now_ms);
+        // ALLOC: one entry an index waiting on a count, at most the tenant's managed indices.
+        state.pokes.insert(index.to_owned(), (docs, now_ms));
+        true
     }
 
     /// Refreshes when due, then lists the managed indices this node should
@@ -273,6 +301,7 @@ impl Scheduler {
             state
                 .held
                 .insert(c.index.clone(), (claim.generation, c.slot));
+            state.pokes.remove(&c.index);
             state
                 .owned
                 .iter()
@@ -319,9 +348,14 @@ impl Scheduler {
         let Some(n) = self.managed.get(&owned.index, marker, &mut doc)? else {
             return Ok(None);
         };
-        let Ok(fresh) = serde_json::from_slice::<Value>(doc.get(..n).unwrap_or_default()) else {
+        let Ok(mut fresh) = serde_json::from_slice::<Value>(doc.get(..n).unwrap_or_default())
+        else {
             return Ok(None);
         };
+        // The count the owner verified since the record was written.
+        if let Some(docs) = owned.record["docs_seen"].as_u64() {
+            fresh["docs_seen"] = Value::from(docs);
+        }
         if fresh["enabled"].as_bool() != Some(true)
             || fresh["policy_id"] != owned.record["policy_id"]
         {
@@ -345,30 +379,6 @@ impl Scheduler {
             .put_counted(&owned.index, &bytes, false, marker)?;
         self.leave_history(&fresh, &next, now_ms);
         Ok(Some(next))
-    }
-
-    /// One history document when what a step did (state, action, step or
-    /// message) is not what the record said before.
-    fn leave_history(&self, before: &Value, after: &Value, now_ms: i64) {
-        let Some(sink) = &self.history else {
-            return;
-        };
-        let same = ["state", "action", "step", "info", "retry_info"]
-            .iter()
-            .all(|k| before[*k] == after[*k]);
-        if same {
-            return;
-        }
-        let doc = json!({"managed_index_meta_data": {
-            "index": after["index"], "index_uuid": after["index_uuid"],
-            "policy_id": after["policy_id"], "state": after["state"],
-            "action": after["action"], "step": after["step"],
-            "retry_info": after["retry_info"], "info": after["info"]},
-            "history_timestamp": now_ms});
-        // ALLOC: one document a changed step, a few hundred bytes.
-        let source = doc.to_string().into_bytes();
-        // Best effort: a history that cannot be written must not hold the step.
-        let _ = sink.index(HISTORY_INDEX, &[Doc { id: None, source }]);
     }
 
     fn refresh(&self, state: &mut State, now_ms: i64, live: &[&str]) -> Result<(), MetaError> {
@@ -429,6 +439,10 @@ impl Scheduler {
             let policy = policies.get(&id).cloned().unwrap_or(Value::Null);
             if policy.is_null() {
                 continue;
+            }
+            let mut record = record;
+            if let Some((docs, at)) = state.pokes.get(&name) {
+                apply_poke(&mut record, *docs, *at);
             }
             state.owned.push(Owned {
                 index: name,

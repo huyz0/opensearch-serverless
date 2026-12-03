@@ -696,3 +696,19 @@ src/nodes_stats.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cl
 src/proc_stats.rs	new		the process's and host's figures read from /proc for the stats routes, where stock reads them from the JVM
 src/by_query/tasks/answer.rs	new		a node's answer to a task call and the forwarding of a call to the node a task id names
 src/by_query/tasks/owner_tests.rs	new		the owner-only reach of a peer's call and of a listing of every node
+src/cat_node_route.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestThreadPoolAction.java@3.10.0	_cat/thread_pool with the standard pools of the answering node at zero, and RestCatRecoveryAction's columns for _cat/recovery with no rows, as no shard copy is recovered
+src/ism_run/schedule/history.rs	new		the history document a runner step leaves, through the doc sink
+src/ism_run/schedule/count.rs	new		which document count a managed index waits on in its current state
+src/ism_threshold.rs	new		what the owner of a managed index does when a shard writer says its count reached the threshold: verify, then evaluate or raise the threshold
+src/ism_counts.rs	new		the whole-index document count from the shards commit registers, for a threshold request
+src/ism_counts/tests.rs	new		the count tests over an emulator
+src/ism_watch.rs	new		what a shard writer remembers of the owner's count watch: the shard count at which to report, in memory only
+src/ism_watch/tests.rs	new		the watch table tests
+src/ism_watch/count.rs	new		the node's count watch: its table, its reports, and what a commit, a watch, an opened shard and an answer do to them
+src/ism_watch/count_tests.rs	new		the count watch tests
+src/ism_watch/handler.rs	new		the writer's answer to the owner's count watch
+src/ism_watch/handler_tests.rs	new		the watch handler tests
+src/ism_watch/link.rs	new		the queue and thread that carry a node's count reports to the owner of the index
+src/ism_watch/link_tests.rs	new		the report link tests
+src/writer/count_watch.rs	new		the writer role tells the owner's count watch of each staged commit and each opened shard
+src/boot/push_wiring/count_wiring.rs	new		starts the count watch at boot: its handler, the report thread and the writer role hooks

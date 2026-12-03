@@ -83,6 +83,7 @@ impl Engine for ShardEngine<'_, '_> {
         // for no change.
         if self.applied || !self.publisher.has_adopted() {
             self.shard.refresh().map_err(PublishError::Directory)?;
+            self.publisher.set_docs(self.shard.live_docs());
         }
         let files = self
             .shard

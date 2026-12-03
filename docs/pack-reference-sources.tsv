@@ -41,3 +41,6 @@ crates/writer/src/takeover/restore.rs	source
 crates/node/src/writer/opener/adopt.rs	source	reads the register manifest of a shard handed here and fetches the files its standby lacks; keeps no reference past the open
 crates/node/src/writer/opener/adopt/tests.rs	format	builds manifests for the plan tests; touches no store
 crates/node/src/writer/prepare/standby.rs	source	reads the register manifest of a prepared shard and copies its files into memory; keeps no reference to a pack
+crates/node/src/ism_counts.rs	source	reads each shard's manifest for its docs count; persists and copies nothing
+crates/node/src/ism_watch/count.rs	source	reads the document count from a published manifest; persists and copies nothing
+crates/node/src/ism_watch/handler.rs	source	reads the document count from the manifest a writer last published; persists and copies nothing

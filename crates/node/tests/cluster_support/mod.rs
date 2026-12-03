@@ -111,6 +111,9 @@ pub fn rig_with(state_bytes: Option<usize>) -> Rig {
         Some("0.0.0.0:9200".parse().expect("addr")),
     );
     let router = nodes_route::routes(router, Arc::new(nodes)).expect("nodes");
+    let router =
+        oss_node::cat_node_route::routes(router, Arc::clone(&fake) as Arc<dyn HealthSource>, "n1")
+            .expect("cat node tables");
     #[cfg(feature = "reader")]
     let router = resolve_route::routes(
         router,

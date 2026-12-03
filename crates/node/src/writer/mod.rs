@@ -32,6 +32,7 @@ mod prepare;
 pub(crate) use limit::now_millis;
 use limit::unavailable;
 pub use merging::{MergeConfig, SETTINGS as MERGE_SETTINGS};
+mod count_watch;
 mod newest_commit;
 mod open_logged;
 mod opener;
@@ -70,7 +71,6 @@ use oss_writer::admission::WriteLimiter;
 use oss_writer::bulk::{IndexInfo, Planned};
 use oss_writer::index::{Refused, Written};
 use oss_writer::log::NodeLogCommitter;
-use oss_writer::publish::lazy::PublishAge;
 
 use incarnation::Fenced;
 use publishing::Key;
@@ -173,6 +173,8 @@ pub struct WriterRole {
     tenant: tenant_hooks::TenantHooks,
     /// Told of every commit a publish stages.
     commits: OnceLock<Arc<dyn CommitSink>>,
+    /// The owner's count watches of the shards held here.
+    count_watch: OnceLock<Arc<crate::ism_watch::CountWatch>>,
     /// Logs each staged commit in the node log, when on.
     logged: OnceLock<oss_writer::log_commit::LoggedCommits>,
     /// How far a refresh is made visible before it returns; the code of a
@@ -230,6 +232,7 @@ impl WriterRole {
             growth: OnceLock::new(),
             tenant: tenant_hooks::TenantHooks::default(),
             commits: OnceLock::new(),
+            count_watch: OnceLock::new(),
             logged: OnceLock::new(),
             visibility: AtomicU8::new(0),
             models: OnceLock::new(),
@@ -282,16 +285,6 @@ impl WriterRole {
     pub fn with_publishing(mut self, publishing: Publishing) -> Self {
         self.publishing = Some(publishing);
         self
-    }
-
-    /// Sets how long a write to `shard` of the index `uuid` may wait to be
-    /// published: its index's `refresh_interval`. Nothing is recorded for a
-    /// role that does not publish.
-    pub fn set_publish_age(&self, uuid: &str, shard: u32, age: PublishAge) {
-        if let Some(publishing) = &self.publishing {
-            // ALLOC: one key, once a shard opened.
-            publishing.set_age(&(uuid.to_owned(), shard), age);
-        }
     }
 
     /// Publishes each held shard the lazy policy finds due, remembering the

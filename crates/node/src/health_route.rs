@@ -474,10 +474,11 @@ impl crate::assemble::Assembled {
             cluster,
             Some(http),
         ));
-        let health = Arc::new(HealthService::new(source, cluster));
+        let health = Arc::new(HealthService::new(Arc::clone(&source), cluster));
         self.router = routes(self.router, health)
             .and_then(|r| crate::info_route::routes(r, info))
             .and_then(|r| crate::nodes_route::routes(r, nodes))
+            .and_then(|r| crate::cat_node_route::routes(r, source, node))
             .and_then(|r| crate::plugins::cat_routes(r, node))
             .map_err(crate::assemble::AssembleError::Route)?;
         Ok(self)

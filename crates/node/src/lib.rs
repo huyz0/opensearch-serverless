@@ -41,6 +41,8 @@ mod bulk_sink;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod by_query;
 #[cfg(feature = "writer")]
+pub mod cat_node_route;
+#[cfg(feature = "writer")]
 pub mod cat_route;
 #[cfg(feature = "writer")]
 mod cat_shards;
@@ -127,10 +129,16 @@ pub mod ip2geo;
 #[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 pub mod ip2geo_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
+pub mod ism_counts;
+#[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ism_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ism_run;
 pub mod ism_setting;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod ism_threshold;
+#[cfg(feature = "writer")]
+pub mod ism_watch;
 pub mod job_loop;
 #[cfg(feature = "reader")]
 pub mod jobs;
