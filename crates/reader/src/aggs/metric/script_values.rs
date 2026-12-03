@@ -77,14 +77,18 @@ pub(crate) fn values(
     Ok(Arc::new(values))
 }
 
-/// Gives `node`, the engine's node for the metric `agg`, the values of
+/// Gives `node`, the engine's node for the metric or numeric `terms` `agg`, the values of
 /// `agg`'s script over `mapping`, at the top level or under a bucket alike.
 pub(crate) fn fill(
     node: &mut AggNode,
     agg: &MetricAgg,
     mapping: &Mapping,
 ) -> Result<(), ShardError> {
-    if let (Some(script), AggNode::Metric { script: slot, .. }) = (agg.script.as_deref(), node) {
+    if let (
+        Some(script),
+        AggNode::Metric { script: slot, .. } | AggNode::NumericTerms { script: slot, .. },
+    ) = (agg.script.as_deref(), node)
+    {
         *slot = Some(values(mapping, script)?);
     }
     Ok(())

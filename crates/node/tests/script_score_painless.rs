@@ -266,6 +266,50 @@ fn a_metric_script_runs_under_every_kind_of_bucket() {
     }
 }
 
+// AC-11
+#[test]
+fn a_terms_over_a_number_script_buckets_its_values_as_doubles() {
+    on();
+    let node = start();
+    // Years 2010, 2002, 2002, 2001, 1999, doubled.
+    let script = r#""script":{"source":"doc['year'].value * 2","lang":"painless"}"#;
+    let (status, text) = aggregate(
+        &node,
+        &format!(
+            r#"{{"t":{{"terms":{{{script},"value_type":"float","size":2}},"aggs":{{"m":{{"max":{{"field":"year"}}}}}}}}}}"#
+        ),
+    );
+    assert_eq!(status, 200, "{text}");
+    assert!(
+        text.contains(
+            r#""sum_other_doc_count":2,"buckets":[{"key":4004.0,"doc_count":2,"m":{"value":2002.0}},{"key":3998.0,"doc_count":1,"m":{"value":1999.0}}]"#
+        ),
+        "{text}"
+    );
+    for (body, why) in [
+        (
+            format!(r#"{{"terms":{{{script}}}}}"#),
+            "without a [value_type]",
+        ),
+        (
+            format!(r#"{{"terms":{{{script},"value_type":"string"}}}}"#),
+            "without a [value_type]",
+        ),
+        (
+            format!(r#"{{"terms":{{{script},"field":"tag","value_type":"float"}}}}"#),
+            "[script] with a [field]",
+        ),
+        (
+            r#"{"terms":{"field":"tag","value_type":"float"}}"#.to_owned(),
+            "[value_type]",
+        ),
+    ] {
+        let (status, text) = aggregate(&node, &format!(r#"{{"t":{body}}}"#));
+        assert_eq!(status, 400, "{body}: {text}");
+        assert!(text.contains(why), "{body}: {text}");
+    }
+}
+
 // AC-9
 #[test]
 fn a_metric_aggregation_reads_a_painless_script() {
