@@ -238,10 +238,15 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Err(Answer::Search(e)) => return send(resp, &e),
         };
         let named = req.path_param("index");
-        match self.run_pipeline(req, &mut source, named.as_deref()) {
-            Ok(()) => {}
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
+        #[cfg(feature = "coordinator")]
+        let mut reads = plan::PlanReads::default();
+        #[cfg(feature = "coordinator")]
+        let planned = match self.plan_first(req, &mut source, named.as_deref(), &mut reads) {
+            Ok(planned) => planned,
+            Err(answer) => return self.answer_failed(resp, answer),
+        };
+        if let Err(answer) = self.run_pipeline(req, &mut source, named.as_deref()) {
+            return self.answer_failed(resp, answer);
         }
         match scope::narrow(&mut source, view.as_ref()) {
             Ok(()) => {}
@@ -261,17 +266,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
             ));
         }
         #[cfg(feature = "coordinator")]
-        let mut reads = plan::PlanReads::default();
-        #[cfg(feature = "coordinator")]
-        match self.asked_plan(&index, req, &mut reads) {
+        match planned.map_or_else(|| self.asked_plan(&index, req, &mut reads), Ok) {
             Ok(plan) if plan.0 > 1 || plan.1.is_some() => {
                 let partial = cold_cap::allow_partial(req)?;
                 return self
                     .handle_planned(resp, &index, &plan, &mut reads, &source, partial, started);
             }
             Ok(_) => {}
-            Err(Answer::Rest(e)) => return Err(e),
-            Err(Answer::Search(e)) => return send(resp, &e),
+            Err(answer) => return self.answer_failed(resp, answer),
         }
         if let Some(done) = self.hybrid_route(resp, &index, &source, started) {
             return done;
@@ -460,9 +462,6 @@ pub mod cold_cap;
 #[cfg(feature = "coordinator")]
 #[path = "coordinate.rs"]
 mod coordinate;
-#[cfg(not(feature = "coordinator"))]
-#[path = "search_hybrid_alone.rs"]
-mod hybrid_alone;
 #[cfg(feature = "coordinator")]
 #[path = "search_plan.rs"]
 mod plan;

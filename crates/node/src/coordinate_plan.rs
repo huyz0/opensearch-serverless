@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use oss_blob::BlobStore;
 use oss_reader::dsl::SearchSource;
-use oss_rest::{Response, RestError};
+use oss_rest::{Request, Response, RestError};
 
 use super::super::uri_query::route::{Asked, Route, narrow};
 use super::{Answer, SearchService, Visit};
@@ -146,4 +146,88 @@ fn by_routing(
         .and_then(|l| l.shards_for_search(&values))
         .map(|set| set.into_iter().collect());
     (count, only)
+}
+
+/// What a search visits: its shard count, and the shards routing narrowed it to.
+pub(in super::super) type Plan = (usize, Option<Vec<u32>>);
+
+use super::super::search_pipeline_run::DEFAULT_KEY;
+
+/// A pipeline id that runs nothing.
+const NONE: &str = "_none";
+
+impl<S: BlobStore + 'static> SearchService<S> {
+    /// Whether the search reads its index's default pipeline: pipelines are
+    /// installed and it names no pipeline and no point in time.
+    fn wants_default(&self, req: &Request<'_>, source: &SearchSource) -> bool {
+        self.pipelines.get().is_some()
+            && source.pit.is_none()
+            && source.search_pipeline.is_none()
+            && req.param("search_pipeline").is_none()
+    }
+
+    /// Plans the search of `index` first when it reads the index's default
+    /// pipeline, so the setting comes from what the plan read or opened;
+    /// `None` leaves the plan to the search, after the pipeline steps that
+    /// refuse a request before any read.
+    pub(in super::super) fn plan_first(
+        &self,
+        req: &Request<'_>,
+        source: &mut SearchSource,
+        index: Option<&str>,
+        reads: &mut super::super::plan::PlanReads,
+    ) -> Result<Option<Plan>, Answer> {
+        let Some(name) = index.filter(|_| self.wants_default(req, source)) else {
+            return Ok(None);
+        };
+        let plan = self.asked_plan(name, req, reads)?;
+        self.settle_default(source, name, &plan, reads)?;
+        Ok(Some(plan))
+    }
+
+    /// Names the default pipeline of `index` in `source`, reading its setting
+    /// from, in order: a visited shard open here, shard 0 open here, the
+    /// descriptor the plan read, or, as the lookup always did, shard 0 opened
+    /// now (once, then it stays open). Every shard of an index holds the
+    /// index's settings.
+    fn settle_default(
+        &self,
+        source: &mut SearchSource,
+        index: &str,
+        plan: &Plan,
+        reads: &super::super::plan::PlanReads,
+    ) -> Result<(), Answer> {
+        let first = plan
+            .1
+            .as_ref()
+            .and_then(|only| only.first().copied())
+            .unwrap_or(0);
+        let open = {
+            let set = self.lock();
+            [first, 0].into_iter().find_map(|shard| {
+                set.peek(&super::super::open_shard::set_key(index, shard))
+                    .map(|held| held.shard.meta.settings.get(DEFAULT_KEY).cloned())
+            })
+        };
+        let setting = match open {
+            Some(setting) => setting,
+            None => match reads.meta(index) {
+                Some(meta) => meta.settings.get(DEFAULT_KEY).cloned(),
+                None => self
+                    .open_shard(index, 0, false)?
+                    .shard
+                    .meta
+                    .settings
+                    .get(DEFAULT_KEY)
+                    .cloned(),
+            },
+        };
+        let id = match setting {
+            Some(oss_format::Setting::Value(id)) => id,
+            _ => NONE.to_owned(),
+        };
+        // ALLOC: one id, a pipeline id of the index's settings.
+        source.search_pipeline = Some(id);
+        Ok(())
+    }
 }

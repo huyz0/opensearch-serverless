@@ -14,7 +14,7 @@ use oss_rest::{Exception, Request, RestError};
 use super::{Answer, SearchService};
 
 /// `index.search.default_pipeline`.
-const DEFAULT_KEY: &str = "index.search.default_pipeline";
+pub(super) const DEFAULT_KEY: &str = "index.search.default_pipeline";
 
 /// Why a stored pipeline could not be had.
 #[derive(Debug)]
@@ -47,6 +47,18 @@ fn refuse(status: u16, kind: &'static str, reason: impl Into<String>) -> Answer 
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
+    /// Sends the answer a failed step gave: a search failure as its body, a REST one as an error.
+    pub(super) fn answer_failed(
+        &self,
+        resp: &mut oss_rest::Response<'_>,
+        answer: Answer,
+    ) -> Result<(), oss_rest::RestError> {
+        match answer {
+            Answer::Rest(e) => Err(e),
+            Answer::Search(e) => super::send(resp, &e),
+        }
+    }
+
     /// Installs where `?search_pipeline=` finds its pipelines. False when
     /// one is installed already.
     pub fn set_search_pipelines(&self, source: Arc<dyn PipelineSource>) -> bool {
@@ -165,5 +177,42 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 e.to_string(),
             )
         })
+    }
+}
+
+/// Refuses a hybrid `source` on a node without the coordinator role.
+#[cfg(not(feature = "coordinator"))]
+pub(super) fn refuse_hybrid(source: &SearchSource) -> Result<(), Answer> {
+    if oss_reader::hybrid::of(source).is_none() {
+        return Ok(());
+    }
+    let failure = oss_reader::failure::Failure::plain(
+        "not_implemented",
+        "a [hybrid] query needs the coordinator role on this node",
+    );
+    Err(Answer::Search(Box::new(
+        oss_reader::failure::SearchError::request(501, failure),
+    )))
+}
+
+#[cfg(not(feature = "coordinator"))]
+impl<S: BlobStore + 'static> SearchService<S> {
+    /// A hybrid search is fused by the coordinator role; without it the search is refused.
+    pub(super) fn hybrid_route(
+        &self,
+        resp: &mut oss_rest::Response<'_>,
+        _index: &str,
+        source: &SearchSource,
+        _started: std::time::Instant,
+    ) -> Option<Result<(), RestError>> {
+        oss_reader::hybrid::of(source)?;
+        let failure = oss_reader::failure::Failure::plain(
+            "not_implemented",
+            "a [hybrid] query needs the coordinator role on this node",
+        );
+        Some(super::send(
+            resp,
+            &oss_reader::failure::SearchError::request(501, failure),
+        ))
     }
 }
