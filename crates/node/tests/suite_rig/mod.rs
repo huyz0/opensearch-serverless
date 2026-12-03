@@ -316,6 +316,15 @@ impl Cluster {
         }
     }
 
+    /// How many `op` requests the emulator has counted for keys starting
+    /// with `prefix`.
+    pub fn sent_under(&self, op: S3Op, prefix: &str) -> u64 {
+        match &self._backing {
+            Backing::Emulated(server) => server.store().requests_under(op, prefix),
+            Backing::RustFs(..) => panic!("RustFS has no per-key count"),
+        }
+    }
+
     /// Every request the emulator has counted, and the bytes it has served.
     pub fn sent_total(&self) -> (u64, u64) {
         use oss_blob::BlobStore;

@@ -50,3 +50,4 @@ src/s3/signing.rs	new		the SigV4 signing key derived once a day and reused; the 
 src/hedge_delay.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogHedgeDelay.java@429b4cbc	moved from the writer; the reader's hedged GETs share it
 src/hedge_get.rs	new		a ranged GET sent a second time when the first is slow; the Java hedges only node-log PUTs
 src/hedge_workers.rs	new		the worker threads a hedged GET's legs run on
+src/emulator/keys.rs	new		requests counted by key prefix, so a test can tell one object's reads from the node's other traffic

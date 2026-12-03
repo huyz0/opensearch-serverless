@@ -30,6 +30,7 @@ impl Emulator {
     /// One HEAD's answer as an age in milliseconds.
     pub(super) fn age_of(&self, key: &str) -> BlobResult<Option<u64>> {
         check_key(key)?;
+        self.keys.record(S3Op::Head, key);
         self.attempt(S3Op::Head, || {
             let objects = lock(&self.objects);
             Ok(objects.map.contains_key(key).then(|| {
@@ -43,6 +44,7 @@ impl Emulator {
     /// if it has one.
     pub(crate) fn head_with_writer(&self, key: &str) -> BlobResult<Option<Headed>> {
         check_key(key)?;
+        self.keys.record(S3Op::Head, key);
         self.attempt(S3Op::Head, || {
             let objects = lock(&self.objects);
             Ok(objects.map.get(key).map(|o| {

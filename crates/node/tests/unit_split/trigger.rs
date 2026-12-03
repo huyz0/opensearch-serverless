@@ -5,9 +5,12 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use oss_blob::S3Op;
+
 use super::suite_rig::{Cluster, wait_for};
+
 use super::{
-    Writes, assert_all_once, bulk, bulk_same, create, gets, layout_of, put_settings, shared_store,
+    Writes, assert_all_once, bulk, bulk_same, create, layout_of, put_settings, shared_store,
 };
 
 /// A node that reads the cluster register every 100 ms.
@@ -188,7 +191,18 @@ fn tried_once_then(
     (tried, next_id(&store, index))
 }
 
-/// The reads `rounds` rounds of writes and a refresh of `index` make.
+/// The reads of the index's descriptor so far. The split try restores the
+/// unit from its descriptor, and nothing else in this test reads it while
+/// writes and refreshes run (measured: none in five windows), unlike the
+/// node's settings and lease reads, which land in every window.
+fn index_gets(cluster: &Cluster) -> u64 {
+    [S3Op::Get, S3Op::GetRange, S3Op::Head]
+        .into_iter()
+        .map(|op| cluster.sent_under(op, "indices/one"))
+        .sum()
+}
+
+/// The descriptor reads `rounds` rounds of writes and a refresh of `index` make.
 fn reads_over(
     cluster: &Cluster,
     index: &str,
@@ -196,19 +210,17 @@ fn reads_over(
     rounds: u32,
     write: &dyn Fn(std::ops::Range<u32>),
 ) -> u64 {
-    let before = gets(cluster);
+    let before = index_gets(cluster);
     for _ in 0..rounds {
         write(*at..*at + 50);
         *at += 50;
         refresh(cluster, index);
         std::thread::sleep(Duration::from_millis(100));
     }
-    gets(cluster) - before
+    index_gets(cluster) - before
 }
 
-/// The fewest reads of five windows of ten rounds each. The node's own lease
-/// and membership reads only ever add to a window, so the fewest of more
-/// windows is nearer the reads the writes alone make; a split tried again
+/// The fewest reads of five windows of ten rounds each: a split tried again
 /// adds its build's reads to every window, so it stays visible in the least.
 fn quietest(
     cluster: &Cluster,
@@ -231,33 +243,39 @@ fn a_unit_under_one_routing_value_is_not_split_and_its_try_is_not_repeated() {
     put_settings(&cluster, 0, r#"{"serverless.split.max_unit_bytes":"4096"}"#);
     std::thread::sleep(Duration::from_millis(500));
     let mut at = 1_000;
-    // What the writes alone read, with no split tried: the least of five
-    // windows, as the node's own lease and membership reads land in some
-    // windows and not others.
+    // What the writes alone read of the index, with no split tried: the
+    // least of five windows.
     let alone = quietest(&cluster, "one", &mut at, &write);
+    // Counted from before the switch, as the try can land while the switch
+    // settles, before any window opens.
+    let before_switch = index_gets(&cluster);
     put_settings(&cluster, 0, r#"{"serverless.split.enabled":"true"}"#);
     std::thread::sleep(Duration::from_millis(500));
     // A publish past the size once the switch is seen tries a split: its
     // build restores the unit, then declines it. The switch reaches the
     // writer after the settings refresh, so the try is waited for, a window
-    // at a time, rather than expected in the first.
-    let mut tried = 0;
+    // at a time, rather than expected in the first. The settle counts as one
+    // window of what the writes alone read.
+    let mut windows = 1;
+    let mut since_switch = index_gets(&cluster) - before_switch;
     for _ in 0..6 {
-        tried = reads_over(&cluster, "one", &mut at, 10, &write);
-        if tried >= alone + 2 {
+        if since_switch > alone * windows {
             break;
         }
+        reads_over(&cluster, "one", &mut at, 10, &write);
+        windows += 1;
+        since_switch = index_gets(&cluster) - before_switch;
     }
     // A split tried again would add its build's reads to every window, so
     // the quietest one would still show them.
     let again = quietest(&cluster, "one", &mut at, &write);
     assert!(
-        tried >= alone + 2,
-        "no build read the unit: {tried} reads against {alone} with no split"
+        since_switch > alone * windows,
+        "no build read the unit: {since_switch} descriptor reads in {windows} windows against {alone} a window with no split"
     );
     assert!(
         again <= alone + 1,
-        "the split was tried again: {again} reads against {alone} with no split"
+        "the split was tried again: {again} descriptor reads against {alone} with no split"
     );
     let store = shared_store(&cluster);
     // Declined before the reserve: no unit id taken, nothing pending.

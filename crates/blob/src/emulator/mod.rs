@@ -17,6 +17,7 @@ mod delete;
 pub mod faults;
 pub mod hold;
 pub mod http;
+mod keys;
 mod register;
 
 use std::collections::BTreeMap;
@@ -86,6 +87,7 @@ pub struct Emulator {
     holds: Holds,
     meter: Meter,
     known: KnownVersions,
+    keys: keys::KeyCounts,
 }
 
 /// Locks `m`, recovering the data if a panicking thread poisoned it: the
@@ -112,6 +114,7 @@ impl Emulator {
             holds: Holds::new(),
             meter: Meter::new(),
             known: KnownVersions::default(),
+            keys: keys::KeyCounts::default(),
         }
     }
 
@@ -246,6 +249,7 @@ impl Emulator {
         if let ByteRange::From { len: 0, .. } = range {
             return Err(BlobError::InvalidArgument("range of 0 bytes"));
         }
+        self.keys.record(range.op(), key);
         self.attempt(range.op(), || {
             let (data, tag) = {
                 let objects = lock(&self.objects);
