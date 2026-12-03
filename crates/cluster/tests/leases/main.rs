@@ -12,6 +12,7 @@ mod dead;
 mod descriptor_heads;
 mod early;
 mod early_bounds;
+mod election;
 mod head_registers;
 mod heads;
 mod java;
