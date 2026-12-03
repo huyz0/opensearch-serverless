@@ -73,7 +73,6 @@ fn what_is_not_fused_is_refused_by_name_with_a_501() {
     for (name, rest) in [
         ("sort", r#""sort":[{"n":"asc"}]"#),
         ("explain", r#""explain":true"#),
-        ("highlight", r#""highlight":{"fields":{"tag":{}}}"#),
     ] {
         let body = format!(r#"{{{},{rest}}}"#, hybrid(""));
         let source = parse_chunks([body.as_bytes()]).expect("parses");
@@ -133,4 +132,39 @@ fn a_min_score_is_left_to_the_fused_scores_not_the_sub_queries_or_the_aggregatio
     assert_eq!(cut.total, plain.total);
     assert_eq!(cut.aggregations, plain.aggregations);
     assert_eq!(cut.parts, plain.parts);
+}
+
+#[test]
+fn a_highlight_is_planned_over_every_sub_query_s_query() {
+    use lucene_search::Clause;
+    let shard = shard();
+    let got = run(
+        &shard,
+        &hybrid(""),
+        r#""size":50,"highlight":{"fields":{"tag":{}}}"#,
+    );
+    let plan = got.highlight.expect("a plan");
+    assert_eq!(plan.fields.len(), 1);
+    let Clause::Boolean(joined) = &plan.query else {
+        panic!("{:?}", plan.query)
+    };
+    assert_eq!(joined.should.len(), 2, "one clause a sub-query: {joined:?}");
+}
+
+#[test]
+fn a_sub_query_with_no_hit_adds_no_clause_to_the_highlight_plan() {
+    use lucene_search::Clause;
+    let shard = shard();
+    let none = r#"{"term":{"tag":"nothing"}}"#;
+    let body = format!(
+        r#"{{"query":{{"hybrid":{{"queries":[{none},{{"term":{{"tag":"t2"}}}}]}}}},"size":50,"highlight":{{"fields":{{"tag":{{}}}}}}}}"#
+    );
+    let source = parse_chunks([body.as_bytes()]).expect("parses");
+    let got = search(&shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
+    let plan = got.highlight.expect("a plan");
+    assert_eq!(plan.fields.len(), 1);
+    let Clause::Boolean(joined) = &plan.query else {
+        panic!("{:?}", plan.query)
+    };
+    assert_eq!(joined.should.len(), 1, "{joined:?}");
 }

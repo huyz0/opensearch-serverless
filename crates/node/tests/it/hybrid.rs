@@ -150,7 +150,6 @@ fn what_is_not_fused_is_refused_by_name() {
     for (name, extra) in [
         ("sort", r#","sort":[{"year":"asc"}]"#),
         ("explain", r#","explain":true"#),
-        ("highlight", r#","highlight":{"fields":{"title":{}}}"#),
     ] {
         let body = format!(r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}}{extra}}}"#);
         let (s, refused) = search(&node, "fuse", &body);
@@ -340,4 +339,39 @@ fn a_min_score_cuts_the_fused_scores_and_the_total_counts_what_passes() {
     let (_, some) = search(&node, "fuse", &with(&format!("{best}")));
     assert!(!ids(&some).is_empty() && ids(&some).len() < 3, "{some}");
     assert_eq!(total(&some), Some(ids(&some).len() as u64), "{some}");
+}
+
+// AC-1
+#[test]
+fn a_highlight_marks_the_terms_of_every_sub_query() {
+    let node = node();
+    let body = format!(
+        r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}},"highlight":{{"fields":{{"title":{{}}}}}},"size":10}}"#
+    );
+    let (s, found) = search(&node, "fuse", &body);
+    assert_eq!(s, 200, "{found}");
+    assert_eq!(
+        found.matches(r#""highlight":"#).count(),
+        ids(&found).len(),
+        "{found}"
+    );
+    assert!(
+        found.contains("<em>fox</em>") && found.contains("<em>brown</em>"),
+        "{found}"
+    );
+}
+
+// AC-1
+#[test]
+fn only_the_hits_a_sub_query_s_terms_mark_are_highlighted_with_them() {
+    let node = node();
+    let body = format!(
+        r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}},"highlight":{{"fields":{{"title":{{}}}}}},"size":10}}"#
+    );
+    let (_, found) = search(&node, "fuse", &body);
+    // Every hit one of the sub-queries matched is marked with its own terms.
+    for hit in found.split(r#""_id":""#).skip(1) {
+        let marked = hit.contains("<em>fox</em>") || hit.contains("<em>brown</em>");
+        assert!(marked && hit.contains(r#""highlight":"#), "{hit}");
+    }
 }
