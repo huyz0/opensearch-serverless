@@ -13,7 +13,7 @@ use super::scope::ReadView;
 use super::{Answer, bad_request, read_source};
 
 #[path = "search_route.rs"]
-pub(super) mod route;
+pub(crate) mod route;
 
 /// Sets the source's query from `q` when the request has one. `keep_body_query` leaves a query the
 /// body already gave (a `_count` body wins over `q`); a `_search` `q` replaces it.

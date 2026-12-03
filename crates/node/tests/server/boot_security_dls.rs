@@ -192,6 +192,8 @@ fn a_dls_identity_is_refused_the_routes_that_cannot_carry_the_filter() {
         ("POST", "/_msearch", Some("{}\n{}\n")),
         ("POST", "/docs/_search/template", Some(r#"{"source":{}}"#)),
         ("POST", "/docs/_delete_by_query", Some("{}")),
+        ("GET", "/docs/_search_shards", None),
+        ("GET", "/_search_shards", None),
     ] {
         let r = send(&n, USER, method, target, body);
         assert_eq!(r.0, 403, "{method} {target}: {r:?}");
@@ -214,6 +216,18 @@ fn an_unrestricted_identity_is_unchanged_and_an_include_list_still_grants_nothin
     );
     assert_eq!(total(&r.1), 3, "{r:?}");
     assert_eq!(send(&n, USER, "GET", "/docs/_doc/3", None).0, 200);
+    // The shard listing is its own action, as in stock: `read` lacks it,
+    // and a grant of it holds its indices only.
+    assert_eq!(send(&n, USER, "GET", "/docs/_search_shards", None).0, 403);
+    let listing = r#"{"index_permissions":[{"index_patterns":["docs*"],
+        "allowed_actions":["read","indices:admin/shards/search_shards"]}]}"#;
+    assert_eq!(
+        admin(&n, "PUT", &format!("{API}/roles/r"), Some(listing)).0,
+        200
+    );
+    let shards = send(&n, USER, "GET", "/docs/_search_shards", None);
+    assert_eq!(shards.0, 200, "{shards:?}");
+    assert_eq!(send(&n, USER, "GET", "/other/_search_shards", None).0, 403);
     let fls = r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],
         "dls":"{\"match_all\":{}}","fls":["kind"]}]}"#;
     assert_eq!(
