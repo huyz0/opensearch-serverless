@@ -149,7 +149,6 @@ fn what_is_not_fused_is_refused_by_name() {
     let node = node();
     for (name, extra) in [
         ("sort", r#","sort":[{"year":"asc"}]"#),
-        ("post_filter", r#","post_filter":{"term":{"tag":"animal"}}"#),
         ("explain", r#","explain":true"#),
         ("min_score", r#","min_score":0.1"#),
         ("highlight", r#","highlight":{"fields":{"title":{}}}"#),

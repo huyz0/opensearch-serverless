@@ -50,9 +50,8 @@ pub fn of(source: &SearchSource) -> Option<&Hybrid> {
 ///
 /// A 501 naming the first option that is set.
 pub fn refusal(source: &SearchSource) -> Result<(), ShardError> {
-    let named: [(&str, bool); 10] = [
+    let named: [(&str, bool); 9] = [
         ("sort", !source.sort.is_empty()),
-        ("post_filter", source.post_filter.is_some()),
         ("highlight", source.highlight.is_some()),
         ("rescore", !source.rescore.is_empty()),
         ("collapse", source.collapse.is_some()),
