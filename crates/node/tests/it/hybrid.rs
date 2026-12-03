@@ -148,7 +148,18 @@ fn a_hybrid_search_needs_a_normalization_processor() {
 fn what_is_not_fused_is_refused_by_name() {
     let node = node();
     for (name, extra) in [
-        ("sort", r#","sort":[{"year":"asc"}]"#),
+        (
+            "sort by score alone, ascending",
+            r#","sort":[{"_score":"asc"}]"#,
+        ),
+        (
+            "min_score with a sort",
+            r#","sort":[{"year":"asc"}],"min_score":0.1"#,
+        ),
+        (
+            "search_after without a sort by fields",
+            r#","search_after":[1]"#,
+        ),
         ("explain", r#","explain":true"#),
     ] {
         let body = format!(r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}}{extra}}}"#);
@@ -374,4 +385,65 @@ fn only_the_hits_a_sub_query_s_terms_mark_are_highlighted_with_them() {
         let marked = hit.contains("<em>fox</em>") || hit.contains("<em>brown</em>");
         assert!(marked && hit.contains(r#""highlight":"#), "{hit}");
     }
+}
+
+fn years(body: &str) -> Vec<i64> {
+    body.split(r#""sort":["#)
+        .skip(1)
+        .map(|rest| {
+            rest.chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '-')
+                .collect::<String>()
+                .parse()
+                .expect("a sort value")
+        })
+        .collect()
+}
+
+// AC-1
+#[test]
+fn a_field_sort_orders_the_sub_queries_own_hits_and_fuses_nothing() {
+    let node = node();
+    let body = format!(
+        r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}},"sort":[{{"year":"asc"}}],"size":10}}"#
+    );
+    let (s, found) = search(&node, "fuse", &body);
+    assert_eq!(s, 200, "{found}");
+    assert_eq!(ids(&found).len(), 3, "{found}");
+    assert_eq!(total(&found), Some(3), "{found}");
+    let y = years(&found);
+    assert_eq!(y.len(), 3, "{found}");
+    assert!(y.windows(2).all(|w| w[0] <= w[1]), "{y:?}");
+    assert!(found.contains(r#""_score":null"#), "{found}");
+}
+
+// AC-2
+#[test]
+fn a_sorted_hybrid_search_pages_by_search_after() {
+    let node = node();
+    let first = format!(
+        r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}},"sort":[{{"year":"asc"}}],"size":1}}"#
+    );
+    let (s, one) = search(&node, "fuse", &first);
+    assert_eq!(s, 200, "{one}");
+    assert_eq!(ids(&one).len(), 1, "{one}");
+    assert_eq!(total(&one), Some(3), "{one}");
+    let after = one
+        .split_once(r#""sort":["#)
+        .and_then(|(_, r)| r.split_once(']'))
+        .map(|(v, _)| v.to_owned())
+        .expect("sort values");
+    let next = first.replace(
+        r#""size":1"#,
+        &format!(r#""size":10,"search_after":[{after}]"#),
+    );
+    let (s, rest) = search(&node, "fuse", &next);
+    assert_eq!(s, 200, "{rest}");
+    assert_eq!(ids(&rest).len(), 2, "{rest}");
+    assert_eq!(
+        total(&rest),
+        Some(3),
+        "a page past the cursor still counts every match: {rest}"
+    );
+    assert!(!ids(&rest).contains(&ids(&one)[0]), "{rest}");
 }

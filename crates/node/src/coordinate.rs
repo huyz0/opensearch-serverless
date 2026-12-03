@@ -275,6 +275,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             skipped,
         } = visit;
         let fusion = self.hybrid_gate(index, source)?;
+        let fused = fusion.as_ref().is_some_and(|f| !f.sorted);
         let params = Params {
             fusion,
             from: source.from,
@@ -282,7 +283,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
             size: source
                 .response_size_cap
                 .map_or(source.size, |c| c.min(source.size)),
-            sorts: sorts(&source.sort),
+            // A fused page is ordered by its fused score; a sort by score alone adds nothing the merge could order by.
+            sorts: if fused { None } else { sorts(&source.sort) },
             track_total_hits_up_to: source
                 .track_total_hits
                 .map(|n| i64::try_from(n).unwrap_or(i64::MAX)),

@@ -210,8 +210,11 @@ fn search_scoped<T: Shards>(
         };
     }
     let fused = match &p.fusion {
-        Some(fusion) => fuse_shards(t, &mut queries, fusion)?,
-        // ALLOC: one entry a hit the shards kept, at most five times the pagination depth.
+        Some(fusion) if !fusion.sorted => fuse_shards(t, &mut queries, fusion)?,
+        // A sort by fields orders the sub-queries' own hits, with no fusion.
+        // ALLOC: empty, nothing is reserved until a hit is pushed.
+        Some(_) => Vec::new(),
+        // ALLOC: empty, nothing is reserved until a hit is pushed.
         None => Vec::new(),
     };
     let mut merger: Merger<(usize, usize)> = Merger::new(p.from, p.size, p.sorts.clone());
