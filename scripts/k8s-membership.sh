@@ -18,6 +18,13 @@ for _ in $(seq 1 90); do
   sleep 2
 done
 docker exec "$name" kubectl get nodes | grep -q ' Ready'
+# A Ready node does not mean the controller has made the default service
+# account yet; creating the binding and token before then fails.
+for _ in $(seq 1 60); do
+  docker exec "$name" kubectl get serviceaccount default -n default >/dev/null 2>&1 && break
+  sleep 2
+done
+docker exec "$name" kubectl get serviceaccount default -n default >/dev/null
 
 docker exec "$name" kubectl create clusterrolebinding oss-test \
   --clusterrole=cluster-admin --serviceaccount=default:default >/dev/null
