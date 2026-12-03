@@ -26,6 +26,7 @@ mod stream;
 mod support;
 mod tail;
 mod tasks;
+mod threshold;
 mod warm;
 
 use std::net::IpAddr;
