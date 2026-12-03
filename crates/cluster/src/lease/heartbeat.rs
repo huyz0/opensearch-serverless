@@ -108,6 +108,27 @@ pub fn watchers(node: &NodeLease, live: &[NodeLease]) -> Vec<String> {
     out
 }
 
+/// The ids of up to `n` live nodes that answer heartbeats to probe `target`
+/// through: never `target` or a node in `exclude` (its watchers and the asker),
+/// ranked by the rendezvous hash under its own salt, so every observer picks
+/// the same peers and they are not the watchers.
+pub fn probe_peers(target: &str, live: &[NodeLease], exclude: &[String], n: usize) -> Vec<String> {
+    // ALLOC: the salted watched id, one a verdict.
+    let salted = format!("probe\0{target}");
+    // ALLOC: one entry a live node, at most max_members.
+    let mut ranked: Vec<(u64, &str)> = live
+        .iter()
+        .filter(|l| l.node_id != target && answers_heartbeats(l) && !exclude.contains(&l.node_id))
+        .map(|l| (score(&l.node_id, &salted), l.node_id.as_str()))
+        .collect(); // ALLOC: one entry a live node, at most max_members.
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    ranked
+        .into_iter()
+        .take(n)
+        .map(|(_, id)| id.to_owned()) // ALLOC: at most `n` ids.
+        .collect() // ALLOC: at most `n` ids.
+}
+
 /// When each watched node last answered, on the watcher's monotonic clock.
 #[derive(Debug, Default)]
 pub struct Tracker {
@@ -265,6 +286,23 @@ mod tests {
             let first = live.iter().find(|l| l.node_id == w[0]).unwrap();
             assert_ne!(first.zone(), node.zone(), "{}", node.node_id);
         }
+    }
+
+    #[test]
+    fn probe_peers_skip_the_target_and_the_excluded_and_are_the_same_everywhere() {
+        let live = fleet(12);
+        let exclude = watchers(&live[3], &live);
+        let peers = probe_peers("n3", &live, &exclude, 3);
+        assert_eq!(peers.len(), 3);
+        assert!(peers.iter().all(|p| p != "n3" && !exclude.contains(p)));
+        let mut reversed = live.clone();
+        reversed.reverse();
+        assert_eq!(peers, probe_peers("n3", &reversed, &exclude, 3));
+        assert_eq!(
+            probe_peers("n1", &live[..2], &[], 3).len(),
+            1,
+            "fewer than asked"
+        );
     }
 
     #[test]

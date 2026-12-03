@@ -6,6 +6,7 @@ pub mod held;
 pub mod lease;
 pub mod meta;
 pub mod placement;
+pub mod probe;
 pub mod push;
 pub mod read;
 pub mod search_shard;

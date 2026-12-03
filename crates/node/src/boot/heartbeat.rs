@@ -5,12 +5,15 @@
 //! The answer is advisory like the fleet view: it decides who is silent, and
 //! a verdict is written down by `Membership::revoke_dead`, never by this.
 
+pub mod decide;
 pub mod ping;
+pub(in crate::boot) mod wire;
 
 use std::sync::Arc;
 
 use oss_cluster::lease::Membership;
 use oss_transport::actions::lease::{HEARTBEAT_ACTION, HeartbeatAck, HeartbeatRequest};
+use oss_transport::actions::probe::{PROBE_ACTION, ProbeAnswer, ProbeRequest};
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
@@ -41,6 +44,43 @@ impl Handler for HeartbeatHandler {
         }
         .write(out)
         .map_err(|_| RemoteException::status("a heartbeat answer", "INTERNAL_SERVER_ERROR"))
+    }
+}
+
+/// Pings a node for a watcher that could not hear it and says whether it
+/// answered (`internal:serverless/lease/probe`).
+pub struct ProbeHandler {
+    membership: Arc<Membership>,
+    ping: Arc<dyn ping::Ping>,
+}
+
+impl ProbeHandler {
+    /// The action it answers.
+    pub const ACTION: &'static str = PROBE_ACTION;
+
+    /// A handler pinging through `ping` the nodes `membership` names.
+    pub fn new(membership: Arc<Membership>, ping: Arc<dyn ping::Ping>) -> Self {
+        Self { membership, ping }
+    }
+}
+
+impl Handler for ProbeHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let probe = ProbeRequest::read(&mut Input::new(request.message))
+            .map_err(|_| RemoteException::status("a probe", "BAD_REQUEST"))?;
+        let target = self
+            .membership
+            .current()
+            .iter()
+            .find(|l| {
+                l.node_id == probe.target && l.ephemeral_id == probe.ephemeral_id && !l.revoked
+            })
+            .cloned() // ALLOC: one lease a probe.
+            .ok_or_else(|| RemoteException::status("not a live node here", "NOT_FOUND"))?;
+        let answered = self.ping.ping(&target).is_some_and(|ack| ack.same_process);
+        ProbeAnswer { answered }
+            .write(out)
+            .map_err(|_| RemoteException::status("a probe answer", "INTERNAL_SERVER_ERROR"))
     }
 }
 
