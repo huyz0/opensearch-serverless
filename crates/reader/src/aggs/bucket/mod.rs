@@ -198,6 +198,8 @@ mod running_tests;
 #[cfg(test)]
 mod significant_tests;
 #[cfg(test)]
+mod sub_order_metrics_tests;
+#[cfg(test)]
 mod sub_order_path_tests;
 #[cfg(test)]
 mod sub_order_tests;
