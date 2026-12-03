@@ -41,6 +41,8 @@ mod bulk_sink;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod by_query;
 #[cfg(feature = "writer")]
+pub mod cat_node_route;
+#[cfg(feature = "writer")]
 pub mod cat_route;
 #[cfg(feature = "writer")]
 mod cat_shards;
