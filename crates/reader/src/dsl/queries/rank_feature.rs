@@ -273,7 +273,7 @@ pub(crate) fn exists(field: &str) -> Clause {
 /// `doToQuery`: the function over the field's feature, nothing for an
 /// unmapped field.
 pub fn build(cx: &QueryContext<'_>, q: &RankFeature) -> Result<Clause, Failure> {
-    let Some(f) = cx.mapping.get(&q.field) else {
+    let Some(f) = cx.field(&q.field)? else {
         let parent = q.field.rsplit_once('.').map(|(parent, _)| parent);
         if parent
             .and_then(|p| cx.mapping.get(p))

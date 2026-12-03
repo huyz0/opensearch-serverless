@@ -453,6 +453,10 @@ pub(crate) fn exists(cx: &QueryContext<'_>, pattern: &str) -> Result<Clause, Fai
         // ALLOC: one name a field under the object, at most MAX_FIELDS.
         fields = under.collect();
         if fields.is_empty() {
+            // `getMappedField` reads `fieldMapper` for a single name that is
+            // no object: the field mode's refusal. Read as text, the field
+            // has no values to exist.
+            cx.field(pattern)?;
             return Ok(match_none());
         }
         return several(cx, &fields);

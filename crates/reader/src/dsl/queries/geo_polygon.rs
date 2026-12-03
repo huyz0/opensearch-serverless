@@ -163,7 +163,8 @@ pub fn parse(p: &mut Parser<'_>) -> Result<GeoPolygon, DslError> {
 
 /// `GeoPolygonQueryBuilder.doToQuery`.
 pub fn build(cx: &QueryContext<'_>, q: &GeoPolygon) -> Result<Clause, Failure> {
-    let Some(field) = cx.mapping.get(&q.field) else {
+    // `fieldMapper` is read before `ignore_unmapped`, as in Java.
+    let Some(field) = cx.field(&q.field)? else {
         if q.ignore_unmapped {
             return Ok(match_none());
         }

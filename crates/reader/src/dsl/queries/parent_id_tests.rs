@@ -44,6 +44,7 @@ fn built(mapping: &str, body: &str) -> Result<Clause, Failure> {
             shard: 0,
         }),
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     build(&cx, &pid(body).0)
 }

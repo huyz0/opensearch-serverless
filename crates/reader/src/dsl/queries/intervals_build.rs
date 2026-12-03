@@ -45,14 +45,16 @@ fn use_fields<'a>(rule: &'a Rule, out: &mut Vec<&'a str>) {
 
 /// `doToQuery`.
 pub fn build(cx: &QueryContext<'_>, q: &Intervals) -> Result<Clause, Failure> {
-    if cx.mapping.get(&q.field).is_none() {
+    if cx.field(&q.field)?.is_none() {
         return Ok(match_none());
     }
     // ALLOC: one entry a `use_field`, bounded by the body's recording.
     let mut masked = Vec::new();
     use_fields(&q.rule, &mut masked);
-    if masked.iter().any(|f| cx.mapping.get(f).is_none()) {
-        return Ok(match_none());
+    for f in &masked {
+        if cx.field(f)?.is_none() {
+            return Ok(match_none());
+        }
     }
     let source = source(cx, &q.rule, &q.field)?;
     check(leaves(&source))?;
@@ -88,7 +90,7 @@ fn source(cx: &QueryContext<'_>, rule: &Rule, field: &str) -> Result<IntervalsSo
                     return text_field(cx, f).map(|_| ());
                 }
                 // `checkPositions`: only an indexed text field has positions.
-                match cx.mapping.get(f) {
+                match cx.field(f)? {
                     Some(m) if matches!(m.ty, FieldType::Text) && m.indexed => Ok(()),
                     _ => Err(illegal(
                         // ALLOC: error path; one message.
@@ -195,7 +197,7 @@ fn text_field<'m>(
     cx: &QueryContext<'m>,
     field: &str,
 ) -> Result<&'m crate::mapping::Field, Failure> {
-    let Some(f) = cx.mapping.get(field) else {
+    let Some(f) = cx.field(field)? else {
         // An unmapped `use_field` inside a filter, which `extractFields` does
         // not see: Java fails on its missing field type.
         return Err(illegal(

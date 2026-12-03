@@ -146,7 +146,7 @@ pub fn build(
     // ALLOC: one group an analyser, at most one a resolved field.
     let mut groups: Vec<(Analysis<'_>, Vec<(&str, f32)>)> = Vec::new();
     for (field, boost) in fields {
-        let Some(f) = cx.mapping.get(field) else {
+        let Some(f) = cx.field(field)? else {
             continue;
         };
         let analysis = match f.ty {

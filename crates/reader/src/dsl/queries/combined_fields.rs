@@ -208,7 +208,7 @@ fn illegal(reason: String) -> Failure {
 /// `validateAndGetSharedAnalyzer`.
 fn check_fields(cx: &QueryContext<'_>, fields: &[(&str, f32)]) -> Result<(), Failure> {
     for (name, _) in fields {
-        let Some(f) = cx.mapping.get(name) else {
+        let Some(f) = cx.field(name)? else {
             continue;
         };
         match &f.ty {
@@ -231,7 +231,7 @@ fn check_fields(cx: &QueryContext<'_>, fields: &[(&str, f32)]) -> Result<(), Fai
     }
     let mut shared: Option<Option<&str>> = None;
     for (name, _) in fields {
-        let Some(f) = cx.mapping.get(name) else {
+        let Some(f) = cx.field(name)? else {
             continue;
         };
         let analyzer = f.analyzer.as_deref();

@@ -230,6 +230,8 @@ fn by_count(spec: Option<&str>, terms: usize) -> Result<Option<Vec<usize>>, Fail
 /// `CommonTermsQueryBuilder.doToQuery`.
 pub fn build(cx: &QueryContext<'_>, q: &Common) -> Result<Clause, Failure> {
     let field = q.field.as_str();
+    // `context.fieldMapper`: refused, or read as text, when the mode says so.
+    cx.field(field)?;
     // A field of a type this node does not search, such as a keyword with a
     // normalizer, would be analysed other than Java analyses it.
     if let Some(FieldType::Unsupported(_)) = cx.mapping.get(field).map(|f| &f.ty) {

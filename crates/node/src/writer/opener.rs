@@ -317,9 +317,14 @@ impl HeadOpener {
         if !tenancy.is_empty() {
             role.note_tenancy(&index.name, &tenancy);
         }
+        #[cfg(feature = "reader")]
+        let unmapped_as_text = super::percolator_check::maps_unmapped_as_text(record.settings);
+        #[cfg(not(feature = "reader"))]
+        let unmapped_as_text = false;
         let opening = Opening {
             mapping,
             modules: pinned.as_deref(),
+            unmapped_as_text,
         };
         let adopting = self
             .takeover

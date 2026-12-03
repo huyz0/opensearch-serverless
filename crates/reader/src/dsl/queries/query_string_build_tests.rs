@@ -29,6 +29,7 @@ fn built(body: &str) -> Result<String, Failure> {
         now_millis: None,
         shard: None,
         volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let text = format!(r#"{{"query":{{"query_string":{body}}}}}"#);
     let source = match parse_chunks([text.as_bytes()]) {

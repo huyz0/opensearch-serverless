@@ -356,7 +356,8 @@ pub(super) fn validation_failure(errors: &[String]) -> Failure {
 
 /// `GeoDistanceQueryBuilder.doToQuery`.
 pub fn build(cx: &QueryContext<'_>, q: &GeoDistance) -> Result<Clause, Failure> {
-    let Some(field) = cx.mapping.get(&q.field) else {
+    // `fieldMapper` is read before `ignore_unmapped`, as in Java.
+    let Some(field) = cx.field(&q.field)? else {
         if q.ignore_unmapped {
             return Ok(match_none());
         }
