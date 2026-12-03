@@ -22,6 +22,9 @@ use crate::pit::new_id;
 /// contention, as the Java's.
 const ATTEMPTS: u32 = 10;
 
+mod fenced;
+pub use fenced::Token;
+
 mod update;
 
 /// One set of documents under a deployment's base.
