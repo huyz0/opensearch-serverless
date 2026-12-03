@@ -46,9 +46,12 @@ impl Drop for Slot {
 /// Scheduled runs register here, so `/_tasks` lists and cancels them.
 impl crate::job_loop::RunTasks for Arc<Tasks> {
     fn begin(&self, kind: &str, description: &str) -> Option<crate::job_loop::RunTask> {
-        let action = format!("cluster:scheduled/{kind}");
+        self.begin_action(&format!("cluster:scheduled/{kind}"), description)
+    }
+
+    fn begin_action(&self, action: &str, description: &str) -> Option<crate::job_loop::RunTask> {
         let (id, cancel) = self
-            .start_scheduled(&action, description, crate::by_query::now_millis())
+            .start_scheduled(action, description, crate::by_query::now_millis())
             .ok()?;
         let tasks = Arc::clone(self);
         Some(crate::job_loop::RunTask::new(cancel, move || {

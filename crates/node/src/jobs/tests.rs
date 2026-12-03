@@ -370,3 +370,103 @@ fn a_job_that_is_not_kept_is_dropped_once_read_or_finished() {
         State::Succeeded
     );
 }
+
+/// A task registry that records what it was asked and hands each task's
+/// cancel flag back, as `/_tasks` would set it.
+type Begun = (
+    String,
+    String,
+    Arc<AtomicBool>,
+    Arc<std::sync::atomic::AtomicUsize>,
+);
+
+#[derive(Default)]
+struct Registry {
+    begun: Mutex<Vec<Begun>>,
+    refuse: AtomicBool,
+}
+impl RunTasks for Registry {
+    fn begin(&self, _: &str, _: &str) -> Option<RunTask> {
+        None
+    }
+
+    fn begin_action(&self, action: &str, description: &str) -> Option<RunTask> {
+        if self.refuse.load(Ordering::Relaxed) {
+            return None;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let ended = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        self.begun.lock().expect("begun").push((
+            action.to_owned(),
+            description.to_owned(),
+            Arc::clone(&cancel),
+            Arc::clone(&ended),
+        ));
+        let done = Arc::clone(&ended);
+        Some(RunTask::new(cancel, move || {
+            done.fetch_add(1, Ordering::Relaxed);
+        }))
+    }
+}
+
+/// A search that runs until told to stop.
+fn until_stopped() -> Work {
+    Box::new(|ctx| {
+        while !ctx.should_stop() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Err(Failure::Stopped)
+    })
+}
+
+// docs/specs/job-framework AC-23
+#[test]
+fn a_running_job_is_a_search_task_whose_cancel_stops_it_and_which_ends_with_it() {
+    let (jobs, budget, _) = rig(Limits::default());
+    let tasks = Arc::new(Registry::default());
+    jobs.set_run_tasks(Arc::clone(&tasks) as Arc<dyn RunTasks>);
+    let n = sub(&jobs, &who("t"), until_stopped(), None).expect("room");
+    let (action, description, cancel, ended) = tasks.begun.lock().expect("begun")[0].clone();
+    assert_eq!(action, "cluster:search/job");
+    assert!(description.contains(&jobs.id(n)), "{description}");
+    assert_eq!(ended.load(Ordering::Relaxed), 0, "listed while it runs");
+    // A cancel of the task is the job's cancel: it stops and reads cancelled.
+    cancel.store(true, Ordering::Relaxed);
+    let v = jobs.get(&who("t"), n, 5_000).expect("job");
+    assert_eq!(
+        (v.state, v.error.map(|e| e.0)),
+        (State::Failed, Some("task_cancelled"))
+    );
+    settle(&jobs, &budget);
+    assert_eq!(
+        ended.load(Ordering::Relaxed),
+        1,
+        "the task ended with the job"
+    );
+}
+
+// docs/specs/job-framework AC-23
+#[test]
+fn a_job_runs_without_a_task_when_the_registry_refuses_and_the_api_cancel_ends_the_task() {
+    let (jobs, budget, _) = rig(Limits::default());
+    let tasks = Arc::new(Registry::default());
+    jobs.set_run_tasks(Arc::clone(&tasks) as Arc<dyn RunTasks>);
+    tasks.refuse.store(true, Ordering::Relaxed);
+    let n = sub(&jobs, &who("t"), instant("{}"), None).expect("room");
+    assert_eq!(
+        jobs.get(&who("t"), n, 5_000).expect("job").state,
+        State::Succeeded
+    );
+    assert!(tasks.begun.lock().expect("begun").is_empty());
+    // The async search API's own delete stops a job whose task is listed.
+    tasks.refuse.store(false, Ordering::Relaxed);
+    let m = sub(&jobs, &who("t"), until_stopped(), None).expect("room");
+    let (_, _, cancel, ended) = tasks.begun.lock().expect("begun")[0].clone();
+    jobs.delete(&who("t"), m).expect("delete");
+    assert!(
+        cancel.load(Ordering::Relaxed),
+        "the delete set the shared flag"
+    );
+    settle(&jobs, &budget);
+    assert_eq!(ended.load(Ordering::Relaxed), 1);
+}

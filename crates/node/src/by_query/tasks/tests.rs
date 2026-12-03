@@ -331,3 +331,66 @@ fn a_scheduled_run_is_listed_cancellable_uncounted_and_leaves_nothing() {
         t.finish(id, Ok("{}".into()), 4);
     }
 }
+
+// docs/specs/job-framework AC-23
+#[test]
+fn an_async_search_job_is_listed_as_a_search_task_and_a_task_cancel_stops_it() {
+    use crate::jobs::{Failure, Jobs, Limits, State, Who};
+    use std::time::Duration;
+    let t = Arc::new(Tasks::new("n1", &budget(32 << 20), 1_000));
+    let config = oss_mem::BudgetConfig::new(256 << 20)
+        .with_pool(Pool::Extensions, 128 << 20)
+        .expect("fits");
+    let jobs = Jobs::new(
+        "n1",
+        &MemoryBudget::new(&config),
+        Limits::default(),
+        Arc::new(crate::by_query::now_millis),
+    );
+    jobs.set_run_tasks(Arc::new(Arc::clone(&t)));
+    let who = Who {
+        tenant: "t".into(),
+        user: "u".into(),
+    };
+    let (num, _) = jobs
+        .submit(
+            &who,
+            Box::new(|ctx| {
+                while !ctx.should_stop() {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(Failure::Stopped)
+            }),
+            None,
+            true,
+            String::new(),
+            0,
+        )
+        .expect("room");
+    let now = crate::by_query::now_millis();
+    let listing = t.running_json(Some("cluster:search/job"), now);
+    assert!(listing.contains("cluster:search/job"), "{listing}");
+    assert!(listing.contains(&jobs.id(num)), "{listing}");
+    // The action filter keeps the search job apart from by-query tasks.
+    assert!(
+        !t.running_json(Some("indices:*"), now)
+            .contains("search/job")
+    );
+    let id = t
+        .lock()
+        .running
+        .iter()
+        .find(|e| e.scheduled)
+        .map(|e| e.id)
+        .expect("listed");
+    t.cancel(id, now).expect("cancel");
+    let view = jobs.get(&who, num, 5_000).expect("job");
+    assert_eq!(view.state, State::Failed);
+    assert_eq!(view.error.map(|e| e.0), Some("task_cancelled"));
+    // Once the thread ends the task is gone.
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while t.running_json(None, now).contains("search/job") {
+        assert!(std::time::Instant::now() < until, "the task never ended");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

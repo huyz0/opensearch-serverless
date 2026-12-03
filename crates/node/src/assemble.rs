@@ -425,6 +425,8 @@ pub fn assemble(
             Arc::clone(&search) as _
         )),
     ));
+    #[cfg(all(feature = "writer", feature = "coordinator"))]
+    crate::jobs::list_as_tasks(plugin_jobs.jobs(), async_search.as_ref(), &tasks);
     let state = Arc::new(crate::plugins::StateBackend::new(
         Arc::clone(&store),
         &config.base,

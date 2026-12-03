@@ -38,6 +38,13 @@ pub trait RunTasks: Send + Sync {
     /// Registers a run of `kind` described by `description`; `None` when the
     /// node cannot hold another (the run is then skipped and counted).
     fn begin(&self, kind: &str, description: &str) -> Option<RunTask>;
+
+    /// Registers a task under the whole `action` name rather than a scheduled
+    /// kind; `None` when the node cannot hold another, or when this registry
+    /// takes only scheduled runs.
+    fn begin_action(&self, _action: &str, _description: &str) -> Option<RunTask> {
+        None
+    }
 }
 
 /// A registered run. Dropping it ends the task.
@@ -53,6 +60,12 @@ impl RunTask {
             cancel,
             done: Some(Box::new(done)),
         }
+    }
+
+    /// The flag a cancel of this task sets, for the work to watch.
+    #[must_use]
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
     }
 
     /// Whether a client cancelled the run before it started.

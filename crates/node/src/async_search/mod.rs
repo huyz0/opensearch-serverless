@@ -89,6 +89,12 @@ pub struct Service {
 }
 
 impl Service {
+    /// The registry this service runs its jobs in.
+    #[must_use]
+    pub fn jobs(&self) -> &Arc<Jobs> {
+        &self.jobs
+    }
+
     /// A service over `jobs`, planning with `runner`, answering as node
     /// `node` of cluster `cluster`.
     pub fn new(jobs: Arc<Jobs>, runner: Arc<dyn Runner>, cluster: &str, node: &str) -> Self {

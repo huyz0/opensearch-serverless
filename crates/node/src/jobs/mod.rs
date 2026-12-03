@@ -16,11 +16,15 @@ mod tests;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use oss_mem::{MemoryBudget, Reservation};
 
+use crate::job_loop::{RunTask, RunTasks};
+
+#[cfg(all(feature = "writer", feature = "coordinator"))]
+pub use manage::list_as_tasks;
 pub use types::{
     Clock, Ctx, ENTRY_OVERHEAD, Failure, JobError, Limits, State, Stats, View, Who, Work,
 };
@@ -68,6 +72,8 @@ pub struct Jobs {
     clock: Clock,
     inner: Mutex<Inner>,
     changed: Condvar,
+    /// Where each running job also registers as a task, once wired.
+    tasks: OnceLock<Arc<dyn RunTasks>>,
 }
 
 /// Whose a job id is.
@@ -89,11 +95,14 @@ struct Slot {
     jobs: Arc<Jobs>,
     tenant: String,
     held: Option<Reservation>,
+    /// The job's task, ended with the thread.
+    task: Option<RunTask>,
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
         drop(self.held.take());
+        drop(self.task.take());
         let mut inner = self.jobs.lock();
         inner.threads = inner.threads.saturating_sub(1);
         if let Some(n) = inner.by_tenant.get_mut(&self.tenant) {
@@ -120,7 +129,14 @@ impl Jobs {
             clock,
             inner: Mutex::new(Inner::default()),
             changed: Condvar::new(),
+            tasks: OnceLock::new(),
         })
+    }
+
+    /// Lets every job started from now on register as a `cluster:search/job`
+    /// task, listed and cancelled through `/_tasks`; once.
+    pub fn set_run_tasks(&self, tasks: Arc<dyn RunTasks>) {
+        self.tasks.set(tasks).ok();
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -218,7 +234,18 @@ impl Jobs {
                 JobError::Rejected("this node's memory cannot hold another asynchronous search")
             })?;
         let num = self.next.fetch_add(1, Ordering::Relaxed);
-        let cancel = Arc::new(AtomicBool::new(false));
+        // The job's task, when the node lists tasks: a cancel of the task is
+        // the job's own cancel flag. A node that cannot hold another task
+        // runs the job without one.
+        let task = self.tasks.get().and_then(|tasks| {
+            tasks.begin_action(
+                "cluster:search/job",
+                &format!("asynchronous search [{}]", self.id(num)),
+            )
+        });
+        let cancel = task
+            .as_ref()
+            .map_or_else(|| Arc::new(AtomicBool::new(false)), RunTask::cancel_flag);
         let ctx = Ctx {
             cancel: Arc::clone(&cancel),
             deadline: now.saturating_add(self.limits.max_running_time_ms),
@@ -248,6 +275,7 @@ impl Jobs {
             jobs: Arc::clone(self),
             tenant: who.tenant.clone(),
             held: Some(held),
+            task,
         };
         let spawned = std::thread::Builder::new()
             .name("oss-job".into())
