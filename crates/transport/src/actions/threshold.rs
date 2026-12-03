@@ -80,6 +80,10 @@ pub struct ThresholdResponse {
     /// count moves on: the index is not waiting on a count, or the condition
     /// was met and the index is being evaluated.
     pub settled: bool,
+    /// When not settled: the count of the shard at which to tell the owner
+    /// again, so the writer does not repeat itself at every commit. Zero when
+    /// settled.
+    pub next: u64,
 }
 
 impl ThresholdResponse {
@@ -89,7 +93,11 @@ impl ThresholdResponse {
     ///
     /// [`WireError::TooLarge`] past the writer's limit.
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
-        out.bool(self.settled)
+        let next = i64::try_from(self.next).map_err(|_| {
+            WireError::malformed("a threshold answer", "a count within a signed long")
+        })?;
+        out.bool(self.settled)?;
+        out.vlong(next)
     }
 
     /// Reads an answer.
@@ -98,8 +106,10 @@ impl ThresholdResponse {
     ///
     /// As the read it makes.
     pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
-        Ok(Self {
-            settled: input.bool("a threshold answer")?,
-        })
+        const WHAT: &str = "a threshold answer";
+        let settled = input.bool(WHAT)?;
+        let next = u64::try_from(input.vlong(WHAT)?)
+            .map_err(|_| WireError::malformed(WHAT, "a count of zero or more"))?;
+        Ok(Self { settled, next })
     }
 }

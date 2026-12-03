@@ -219,6 +219,31 @@ fn a_poke_with_the_count_makes_a_waiting_index_due_and_costs_no_request() {
     );
 }
 
+#[test]
+fn a_scheduler_names_the_count_an_index_waits_on_and_only_then() {
+    let s = store();
+    attach_on(&s, "counted", 1_000, json!({"min_doc_count":100}));
+    let n = node(&s, "a");
+    assert_eq!(
+        n.wanted_count("counted"),
+        None,
+        "nothing is loaded before a pass"
+    );
+    n.tick(1_000, &["a"]).unwrap();
+    assert_eq!(n.wanted_count("counted"), Some(100));
+    assert_eq!(
+        n.wanted_count("elsewhere"),
+        None,
+        "an index it does not own"
+    );
+
+    let aged = store();
+    attach(&aged, "old", 1_000);
+    let m = node(&aged, "a");
+    m.tick(1_000, &["a"]).unwrap();
+    assert_eq!(m.wanted_count("old"), None, "an age is not a count");
+}
+
 /// A backend that deletes what it is asked to and remembers it.
 #[derive(Default)]
 struct Deleting(std::sync::Mutex<Vec<String>>);

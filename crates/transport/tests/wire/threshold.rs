@@ -40,8 +40,8 @@ fn a_request_and_its_answer_round_trip() {
     };
     let bytes = encode(|out| request.write(out));
     assert_eq!(read_whole(&bytes, ThresholdRequest::read), request);
-    for settled in [true, false] {
-        let answer = ThresholdResponse { settled };
+    for (settled, next) in [(true, 0), (false, 98_765)] {
+        let answer = ThresholdResponse { settled, next };
         let bytes = encode(|out| answer.write(out));
         assert_eq!(read_whole(&bytes, ThresholdResponse::read), answer);
     }

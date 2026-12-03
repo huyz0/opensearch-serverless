@@ -22,6 +22,7 @@ use oss_format::DocKind;
 use oss_meta::{DocSet, MetaError, ScheduleRegistry};
 use serde_json::{Value, json};
 
+mod count;
 mod history;
 
 use super::backend::Backend;
