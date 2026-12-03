@@ -47,6 +47,7 @@ mod plugin_wasm;
 mod prune;
 #[cfg(feature = "coordinator")]
 mod prune_kept;
+mod query_string_dashboards;
 mod rank_eval;
 mod rescore;
 mod script_fields;

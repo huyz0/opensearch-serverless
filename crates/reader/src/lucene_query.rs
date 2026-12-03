@@ -27,7 +27,7 @@ use crate::mapping::{FieldType, Mapping};
 use crate::numbers;
 use crate::numbers_decimal as decimal;
 
-pub(crate) use crate::lucene_range::{date_range, range, range_in};
+pub(crate) use crate::lucene_range::{date_range, range_in};
 
 /// What a query is built against.
 pub struct QueryContext<'a> {

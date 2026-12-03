@@ -271,9 +271,12 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
         ));
     };
     if m.fields.is_empty() {
-        return Err(DslError::unsupported(
-            "a [multi_match] without [fields] (index.query.default_field)",
-        ));
+        // `context.defaultFields()`: this node does not read the
+        // `index.query.default_field` setting, so it is always its default,
+        // `*`, which the build resolves against the mapping and reads as
+        // lenient unless `lenient` says otherwise.
+        // ALLOC: one entry.
+        m.fields.push(("*".to_owned(), 1.0));
     }
     let Ok(slop) = u32::try_from(slop) else {
         return Err(DslError::illegal("No negative slop allowed."));
