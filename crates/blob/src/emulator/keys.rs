@@ -1,0 +1,72 @@
+//! Requests counted by key, so a test can tell the reads of one object or
+//! prefix from the node's other traffic (its lease and membership reads
+//! land in a window at random, and a total cannot say which were whose).
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use super::{Emulator, lock};
+use crate::op::S3Op;
+
+/// Per kind and key, how many requests named it.
+#[derive(Debug, Default)]
+pub(crate) struct KeyCounts {
+    counts: Mutex<BTreeMap<(usize, String), u64>>,
+}
+
+impl KeyCounts {
+    /// One request of kind `op` named `key`.
+    pub(crate) fn record(&self, op: S3Op, key: &str) {
+        let mut counts = lock(&self.counts);
+        // ALLOC: one entry a key a test store holds, at most its objects.
+        let entry = counts.entry((op.index(), key.to_owned())).or_insert(0); // ALLOC: as above.
+        *entry = entry.saturating_add(1);
+    }
+
+    fn under(&self, op: S3Op, prefix: &str) -> u64 {
+        lock(&self.counts)
+            // ALLOC: the prefix, once, as the range's start.
+            .range((op.index(), prefix.to_owned())..)
+            .take_while(|((index, key), _)| *index == op.index() && key.starts_with(prefix))
+            .fold(0u64, |sum, (_, n)| sum.saturating_add(*n))
+    }
+}
+
+impl Emulator {
+    /// How many requests of kind `op` named a key starting with `prefix`,
+    /// since the store was made.
+    pub fn requests_under(&self, op: S3Op, prefix: &str) -> u64 {
+        self.keys.under(op, prefix)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chunk::SliceSource;
+    use crate::store::{BlobStore, ByteRange};
+
+    #[test]
+    fn requests_are_counted_by_kind_and_key_prefix() {
+        let store = Emulator::new(1 << 20, 1);
+        let mut buf = [0u8; 64];
+        for key in ["a/1", "a/2", "b/1"] {
+            store
+                .put(key, &mut SliceSource::new(b"x"), &mut buf)
+                .expect("put");
+        }
+        for key in ["a/1", "a/1", "a/2", "b/1"] {
+            store
+                .get(key, ByteRange::Full, &mut buf, &mut |_: &[u8]| Ok(()))
+                .expect("get");
+        }
+        store.head("a/2").expect("head");
+        assert_eq!(store.requests_under(S3Op::Get, "a/"), 3);
+        assert_eq!(store.requests_under(S3Op::Get, "a/1"), 2);
+        assert_eq!(store.requests_under(S3Op::Get, "b/"), 1);
+        assert_eq!(store.requests_under(S3Op::Get, "c/"), 0);
+        assert_eq!(store.requests_under(S3Op::Head, "a/"), 1);
+        assert_eq!(store.requests_under(S3Op::Head, "b/"), 0);
+        assert_eq!(store.requests_under(S3Op::Get, ""), 4);
+    }
+}
