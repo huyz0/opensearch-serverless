@@ -74,6 +74,7 @@ pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<(String, Terms
                 | "exclude"
                 | "missing"
                 | "show_term_doc_count_error"
+                | "collect_mode"
         );
         if !served {
             // ALLOC: error path; one message.
@@ -87,6 +88,7 @@ pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<(String, Terms
             "include" | "exclude" => true,
             "missing" => matches!(kind, Kind::String | Kind::Number | Kind::Bool),
             "show_term_doc_count_error" => matches!(kind, Kind::Bool | Kind::String),
+            "collect_mode" => kind == Kind::String,
             _ => matches!(kind, Kind::Number | Kind::String),
         };
         if !accepted {
@@ -160,6 +162,7 @@ pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<(String, Terms
                 })?;
             }
             "show_term_doc_count_error" => show_error = bool_value(p).map_err(|e| failed(p, e))?,
+            "collect_mode" => collect_mode(p.text()).map_err(|e| failed(p, e))?,
             "include" | "exclude" => {
                 let filter = parse_filter(p, kind, key).map_err(|e| failed(p, e))?;
                 keyword
@@ -228,6 +231,21 @@ pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<(String, Terms
             show_error,
         },
     ))
+}
+
+/// `SubAggCollectionMode.parse`: `depth_first` or `breadth_first`. Either
+/// gives the same answer (a shard serves bucket sub-aggregations of a keyword
+/// `terms` breadth first whichever is asked), so the mode is read and
+/// dropped.
+pub(super) fn collect_mode(text: &str) -> Result<(), DslError> {
+    if matches!(text, "depth_first" | "breadth_first") {
+        return Ok(());
+    }
+    Err(DslError::Failure(Failure::opensearch(
+        "parse_exception",
+        // ALLOC: error path; one message.
+        format!("no [collect_mode] found for value [{text}]"),
+    )))
 }
 
 /// `InternalOrder.Parser`'s one criterion over an object, the parser on its
@@ -308,3 +326,7 @@ fn sub_path(path: &str) -> Result<(), DslError> {
         ))
     })
 }
+
+#[cfg(test)]
+#[path = "terms_collect_mode_tests.rs"]
+mod collect_mode_tests;

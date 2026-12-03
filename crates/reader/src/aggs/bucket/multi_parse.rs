@@ -70,13 +70,8 @@ pub fn parse_multi_body(
                 None,
             ));
         }
-        if key == "collect_mode" {
-            // ALLOC: error path; one message.
-            return Err(DslError::unsupported(&format!(
-                "the [multi_terms] aggregation's [{key}]"
-            )));
-        }
         let accepted = match key {
+            "collect_mode" => kind == Kind::String,
             "terms" => kind == Kind::StartArray,
             "order" => kind == Kind::StartObject,
             "show_term_doc_count_error" => matches!(kind, Kind::Bool | Kind::String),
@@ -139,6 +134,9 @@ pub fn parse_multi_body(
             }
             "show_term_doc_count_error" => {
                 show_error = bool_value(p).map_err(|e| failed(p, e))?;
+            }
+            "collect_mode" => {
+                super::terms_parse::collect_mode(p.text()).map_err(|e| failed(p, e))?;
             }
             "min_doc_count" | "shard_min_doc_count" => {
                 let n = long_value(kind, p.text()).map_err(|e| failed(p, e))?;
