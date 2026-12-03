@@ -26,6 +26,24 @@ use crate::mapping::FieldType;
 /// How the reader's mapping names a `geo_shape` field.
 const GEO_SHAPE: &str = "a [geo_shape] field";
 
+/// Whether the reader's mapping holds `ty` as a `geo_shape` field.
+pub(super) fn is_geo_shape(ty: &FieldType) -> bool {
+    matches!(ty, FieldType::Unsupported(what) if what == GEO_SHAPE)
+}
+
+/// `VectorGeoShapeQueryProcessor` of one Lucene geometry under
+/// `intersects`, as `geo_bounding_box` and `geo_distance` call it on a
+/// `geo_shape` field; `key` names the query for the cache.
+pub(super) fn shape_intersects(
+    field: &str,
+    geometry: LatLonGeometry,
+    key: String,
+) -> Result<Clause, Failure> {
+    let query = lat_lon_shape::new_geometry_query(field, QueryRelation::Intersects, &[geometry])
+        .map_err(|e| engine_refusal(&e))?;
+    Ok(document(key, query))
+}
+
 /// A Lucene refusal of a geometry, as the `IllegalArgumentException` it is.
 fn lucene(e: impl std::fmt::Display) -> Failure {
     // ALLOC: error path; one message.
@@ -65,7 +83,7 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoShape) -> Result<Clause, Failure> {
         )));
     };
     let inner = match &field.ty {
-        FieldType::Unsupported(what) if what == GEO_SHAPE => shape_query(q)?,
+        ty if is_geo_shape(ty) => shape_query(q)?,
         FieldType::GeoPoint => point_query(q)?,
         other => return Err(unsupported_type(&q.field, type_name(other))),
     };
