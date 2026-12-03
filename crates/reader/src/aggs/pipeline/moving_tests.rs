@@ -47,6 +47,7 @@ fn moving(path: &str, code: &str, window: usize, shift: i64, zeros: bool) -> Pip
         vars: Vec::new(),
         window,
         shift,
+        lang: crate::dsl::queries::function_score_script::Lang::Painless,
     }));
     agg
 }

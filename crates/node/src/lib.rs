@@ -300,6 +300,7 @@ pub mod search;
 pub mod search_modules;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod search_pipeline_route;
+pub mod search_pipelines_setting;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod search_queue;
 #[cfg(all(feature = "reader", feature = "writer"))]

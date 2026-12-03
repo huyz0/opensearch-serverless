@@ -31,14 +31,19 @@ fn descriptors(store: &Arc<Emulator>) -> DescriptorStore {
 }
 
 fn rig(search_pipelines: bool) -> Rig {
+    rig_gated(&Arc::new(search_pipelines.into()))
+}
+
+fn rig_gated(gate: &Arc<std::sync::atomic::AtomicBool>) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let clock: PitClock = Arc::new(|| 1_234_567);
     let indices = Arc::new(
-        IndexService::new(descriptors(&store), clock, BUF).with_search_pipelines(search_pipelines),
+        IndexService::new(descriptors(&store), clock, BUF)
+            .with_search_pipelines_gate(Arc::clone(gate)),
     );
     let settings = Arc::new(
         SettingsService::new(descriptors(&store), BUF, false)
-            .with_search_pipelines(search_pipelines),
+            .with_search_pipelines_gate(Arc::clone(gate)),
     );
     let router = index_routes(Router::new(), indices).expect("routes");
     let router = routes(router, &settings).expect("routes");
@@ -130,4 +135,17 @@ fn an_update_refuses_the_key_when_off() {
         reply.text()
     );
     assert!(!stored(&r, "a").contains(KEY));
+}
+
+// docs/specs/search-default-pipeline AC-1: the switch is followed live
+#[test]
+fn a_create_follows_the_switch_as_it_is_turned_on_and_off() {
+    use std::sync::atomic::Ordering;
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let r = rig_gated(&gate);
+    assert_ne!(create(&r, "a", r#""p""#).status, 200, "off: refused");
+    gate.store(true, Ordering::Relaxed);
+    assert_eq!(create(&r, "b", r#""p""#).status, 200);
+    gate.store(false, Ordering::Relaxed);
+    assert_ne!(create(&r, "c", r#""p""#).status, 200, "off again: refused");
 }

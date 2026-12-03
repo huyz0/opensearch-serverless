@@ -22,6 +22,9 @@ enum Check {
     Choice(&'static [&'static str]),
     /// Any non-empty text.
     Text,
+    /// `AutoExpandReplicas.parse`: `false`, or `<min>-<max>` with `max` a
+    /// number or `all`.
+    AutoExpand,
 }
 
 /// Keys named in full.
@@ -43,6 +46,8 @@ const KEYS: &[(&str, Check)] = &[
     ),
     ("index.translog.sync_interval", Check::Time),
     ("index.priority", Check::Int),
+    // Replicas are not shard copies here: a blob store holds every segment.
+    ("index.auto_expand_replicas", Check::AutoExpand),
     ("index.unassigned.node_left.delayed_timeout", Check::Time),
     ("index.search.idle.after", Check::Time),
     ("index.gc_deletes", Check::Time),
@@ -138,8 +143,29 @@ pub(crate) fn check(key: &str, value: &str) -> Result<bool, RestError> {
                 return Err(bad("text: it must not be empty"));
             }
         }
+        Check::AutoExpand => auto_expand(key, value)?,
     }
     Ok(true)
+}
+
+/// `AutoExpandReplicas.parse`, with its message: the index of the dash, -1
+/// when there is none.
+fn auto_expand(key: &str, value: &str) -> Result<(), RestError> {
+    if value == "false" {
+        return Ok(());
+    }
+    let dash = value.find('-');
+    let valid = value.split_once('-').is_some_and(|(min, max)| {
+        min.parse::<i32>().is_ok() && (max == "all" || max.parse::<i32>().is_ok())
+    });
+    if valid {
+        return Ok(());
+    }
+    let at = dash.map_or_else(|| "-1".to_owned(), |at| at.to_string());
+    // ALLOC: error path; one message.
+    Err(RestError::illegal_argument(format!(
+        "failed to parse [{key}] from value: [{value}] at index {at}"
+    )))
 }
 
 #[cfg(test)]
@@ -166,6 +192,9 @@ mod tests {
             ("index.search.slowlog.threshold.fetch.info", "10s"),
             ("index.routing.allocation.require.box_type", "hot"),
             ("index.translog.durability", "async"),
+            ("index.auto_expand_replicas", "0-1"),
+            ("index.auto_expand_replicas", "1-all"),
+            ("index.auto_expand_replicas", "false"),
         ];
         for (key, value) in good {
             assert_eq!(check(key, value).ok(), Some(true), "{key}={value}");
@@ -176,6 +205,9 @@ mod tests {
             ("index.queries.cache.enabled", "yes"),
             ("index.gc_deletes", "soon"),
             ("index.routing.allocation.include._zone", ""),
+            ("index.auto_expand_replicas", "two"),
+            ("index.auto_expand_replicas", "a-1"),
+            ("index.auto_expand_replicas", "0-many"),
         ];
         for (key, value) in bad {
             assert!(check(key, value).is_err(), "{key}={value}");

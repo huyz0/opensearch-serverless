@@ -78,7 +78,7 @@ pub struct IndexService {
     geo: bool,
     pins: Option<Arc<dyn PinPolicy>>,
     pipelines: bool,
-    search_pipelines: bool,
+    search_pipelines: Arc<std::sync::atomic::AtomicBool>,
     created: Option<Created>,
     events: Option<Bus>,
     model_refs: Option<ModelRefHooks>,
@@ -100,7 +100,7 @@ impl IndexService {
             geo: false,
             pins: None,
             pipelines: false,
-            search_pipelines: false,
+            search_pipelines: Arc::default(),
             created: None,
             events: None,
             model_refs: None,
@@ -185,11 +185,11 @@ impl IndexService {
         self
     }
 
-    /// Accepts `index.search.default_pipeline` at create when `on`
-    /// (`serverless.search.pipelines.enabled`); off, it is refused.
+    /// Accepts `index.search.default_pipeline` at create while `gate`
+    /// (`serverless.search.pipelines.enabled`) is on; off, it is refused.
     #[must_use]
-    pub fn with_search_pipelines(mut self, on: bool) -> Self {
-        self.search_pipelines = on;
+    pub fn with_search_pipelines_gate(mut self, gate: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.search_pipelines = gate;
         self
     }
 
@@ -294,7 +294,8 @@ impl IndexService {
             &asked.settings,
             asked.shards,
             self.pipelines,
-            self.search_pipelines,
+            self.search_pipelines
+                .load(std::sync::atomic::Ordering::Relaxed),
         )?;
         let (canonical, models) = match asked.mapping.as_deref() {
             Some(text) => {

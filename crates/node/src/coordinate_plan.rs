@@ -160,7 +160,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// Whether the search reads its index's default pipeline: pipelines are
     /// installed and it names no pipeline and no point in time.
     fn wants_default(&self, req: &Request<'_>, source: &SearchSource) -> bool {
-        self.pipelines.get().is_some()
+        self.live_pipelines().is_some()
             && source.pit.is_none()
             && source.search_pipeline.is_none()
             && req.param("search_pipeline").is_none()

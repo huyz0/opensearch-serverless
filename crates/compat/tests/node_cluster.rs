@@ -192,7 +192,6 @@ fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bo
         publish_every: Duration::from_millis(10),
         publish_age_millis: 0,
         geo,
-        search_pipelines: true,
         security,
         security_admin: security.then(|| {
             (
@@ -203,6 +202,7 @@ fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bo
         security_bcrypt_cost: 4,
         ..Config::new("", "node-1", [0; 6])
     };
+    oss_node::plugin_gates::PluginGates::set(&config.live.search_pipelines, true);
     oss_node::plugin_gates::PluginGates::set(&config.live.knn, knn);
     oss_node::plugin_gates::PluginGates::set(&config.live.nested, nested);
     let node = assemble(

@@ -29,6 +29,10 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
         ("OSS_ISM", crate::ism_setting::ISM_ENABLED.setting()),
         ("OSS_ISM_HISTORY", crate::ism_setting::ISM_HISTORY.setting()),
         ("OSS_ML", crate::ml_setting::ML_ENABLED.setting()),
+        (
+            "OSS_SEARCH_PIPELINES",
+            crate::search_pipelines_setting::SEARCH_PIPELINES_ENABLED.setting(),
+        ),
         ("OSS_SQL", crate::sql_setting::SQL_ENABLED.setting()),
         ("OSS_PPL", crate::sql_setting::PPL_ENABLED.setting()),
         ("OSS_LTR", crate::ltr_setting::LTR_ENABLED.setting()),

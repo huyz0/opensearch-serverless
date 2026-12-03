@@ -2,6 +2,7 @@
 //! `_id` and score.
 
 pub mod docvalue_fields;
+mod docvalue_format;
 pub mod explain;
 pub mod highlight;
 pub mod highlight_parse;

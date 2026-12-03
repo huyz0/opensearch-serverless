@@ -406,6 +406,7 @@ fn a_script_pipeline_that_fails_fails_the_search() {
             vars: vec![("n".to_owned(), BucketValue::Count)],
             window: 0,
             shift: 0,
+            lang: oss_reader::dsl::queries::function_score_script::Lang::Painless,
         })),
         lag: 1,
         options: None,

@@ -39,7 +39,7 @@ Unchanged, plus the pipeline resolve every hybrid search needs (one marker GET, 
 
 ## Switch
 
-Search pipelines (`OSS_SEARCH_PIPELINES`) stay off by default, so the hybrid query is off until they are turned on. Turning them on makes every `_search` of a named index look up the index's default pipeline, which opens shard 0; on a multi-shard index that can be an open the search would not otherwise make, and no budget row measures it. Flipping the default needs that lookup to read a shard the search opens anyway, then a budget test with pipelines on. Unused, the hybrid query costs nothing.
+Search pipelines (the cluster setting `serverless.search.pipelines.enabled`) stay off by default, so the hybrid query is off until they are turned on. Turning them on makes every `_search` of a named index look up the index's default pipeline, which opens shard 0; on a multi-shard index that can be an open the search would not otherwise make, and no budget row measures it. Flipping the default needs that lookup to read a shard the search opens anyway, then a budget test with pipelines on. Unused, the hybrid query costs nothing.
 
 ## Risks
 

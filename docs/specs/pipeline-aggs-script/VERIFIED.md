@@ -9,5 +9,6 @@
 - AC-6: `a_parsed_pipeline_keeps_its_script_variables_and_host` in crates/reader/src/aggs/pipeline/script_tests.rs
 - AC-7: `the_switch_gates_both_and_the_top_level_refuses_them` in crates/reader/src/aggs/pipeline/script_tests.rs
 - AC-8: `the_scripts_of_two_pipelines_run_over_the_buckets` in crates/node/tests/script_pipelines.rs
+- AC-9: `an_expression_gives_what_the_same_painless_gives` and `an_expression_refuses_a_param_it_does_not_read_or_that_is_not_a_number` in crates/reader/src/aggs/pipeline/script_expression_tests.rs, `an_expression_runs_as_the_same_painless_does` in crates/node/tests/script_pipelines.rs; the two unit tests failed with the expression left uncompiled.
 
 The recordings (`fixtures/pipeline-script`) are the 3.10.0 builders' parse of 23 bodies for each type and `reduce` over the recorder's four-bucket histogram, run through a test script engine whose scripts are named by their source; the Painless equivalents in the tests are this node's. The Painless runs themselves are not recorded against Java's Painless. The full gate, coverage and mutation are left to CI.

@@ -12,7 +12,7 @@ Roadmap R10.2: the pipeline aggregations that run a script. `bucket_script` adds
 
 `bucket_selector`: keeps the buckets whose script returns `true`. A gap is not skipped: the variable is NaN under `skip` and 0 under `insert_zeros`.
 
-Refused by name: `format` (no `DecimalFormat` port), `lang` other than painless, a `buckets_path` that goes through `>` or reads `_key`, and a `buckets_path` array holding a non-text element. A script object's own errors are worded by the shared script parser, not by Java.
+Refused by name: `format` (no `DecimalFormat` port), `lang` other than painless and expression (refused by the shared script parser), a `buckets_path` that goes through `>` or reads `_key`, and a `buckets_path` array holding a non-text element. A script object's own errors are worded by the shared script parser, not by Java.
 
 Known differences: a script is compiled for each bucket, so a script that does not compile fails the search only when the host has a bucket; a failing script is a 500 `io` error here and a 400 `script_exception` in Java; the forwarded shard wire does not carry these builders (a forwarded search holding one is refused).
 
@@ -26,6 +26,7 @@ Known differences: a script is compiled for each bucket, so a script that does n
 - AC-6: a parsed pipeline keeps its script, params, variables, gap policy and host.
 - AC-7: with the switch off both are refused; at the top level they fail validation as Java does (`must be declared inside of another aggregation`); the refused shapes above answer "not supported by this node yet".
 - AC-8: over a REST search on a node with Painless a `bucket_script` adds a value, a `bucket_selector` keeps or drops buckets, and a bad gap policy is a 400.
+- AC-9: a script in `lang: expression` (TSVB's form) runs as `ExpressionScriptEngine`'s bucket aggregation contexts run it: each param and variable sets the expression variable of its name, a name the expression does not read or a value that is not a number fails it with Java's message, an unset variable is 0, and a selector keeps a bucket whose value is 1. Its results equal the same script's in Painless, and a compile error is a 400 `script_exception` naming the pipeline.
 
 ## Test plan
 

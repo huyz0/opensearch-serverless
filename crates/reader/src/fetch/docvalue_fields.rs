@@ -12,7 +12,8 @@
 //! each in doc-values order. A field asked for twice writes its values
 //! twice. The hit's `fields` object comes out in `java.util.HashMap` order,
 //! as the hit's document fields do. A `format` other than
-//! `use_field_mapping`, a metadata field other than `_seq_no` and `_primary_term`, and a pattern that could match one
+//! `use_field_mapping` and the date formats `docvalue_format` reads as the
+//! default, a metadata field other than `_seq_no` and `_primary_term`, and a pattern that could match one
 //! are not served yet.
 
 use lucene_util::half_float::sortable_short_to_half_float;
@@ -210,22 +211,7 @@ pub fn resolve(fields: &[DocValueField], mapping: &Mapping) -> Result<Vec<HitFie
     let mut out: Vec<HitField> = Vec::new();
     for entry in fields {
         let name = entry.field.as_str();
-        if entry
-            .format
-            .as_deref()
-            .is_some_and(|f| f != "use_field_mapping")
-        {
-            if let Some(ty @ (FieldType::GeoPoint | FieldType::Boolean)) =
-                mapping.get(name).map(|f| &f.ty)
-            {
-                // ALLOC: error path; one message.
-                return Err(bad_request(format!(
-                    "Field [{name}] of type [{}] does not support custom formats",
-                    crate::mapping_types::type_name(ty)
-                )));
-            }
-            return Err(unsupported("a [docvalue_fields] format"));
-        }
+        super::docvalue_format::check(entry, mapping, bad_request)?;
         if name.starts_with(['_', '*']) && !is_sequence_field(name) {
             // ALLOC: error path; one message.
             return Err(unsupported(&format!(
