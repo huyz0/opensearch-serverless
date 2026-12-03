@@ -69,7 +69,9 @@ mod search_sort_geo;
 pub mod stored_scripts;
 pub use search_inner_hits::{InnerResult, ParentInner};
 mod index_layout;
+mod search_sort_missing;
 mod search_sort_nested;
+mod search_sort_value;
 mod search_terminate;
 mod search_top;
 #[cfg(test)]

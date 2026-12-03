@@ -253,6 +253,7 @@ pub(crate) fn sorted_hit(h: &FieldDoc, kinds: &[KeyKind], score_at: Option<usize
                 lucene_util::numeric_utils::sortable_long_to_double(value(i)),
             ),
             KeyKind::Term => SortValue::Term(h.terms.get(i).cloned().flatten()),
+            KeyKind::Ip => SortValue::Ip(h.terms.get(i).cloned().flatten()),
         })
         // ALLOC: inline for two keys, else one allocation, at most MAX_SORT_KEYS values.
         .collect();

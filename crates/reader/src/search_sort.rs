@@ -23,6 +23,8 @@ pub(crate) enum KeyKind {
     /// A `float` field: a sortable int.
     Float,
     Term,
+    /// An `ip` field: its 16 bytes as a term, written as the address.
+    Ip,
     /// A script's number, held as a sortable long.
     Script,
 }
