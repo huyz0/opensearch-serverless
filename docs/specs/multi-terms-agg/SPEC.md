@@ -20,6 +20,7 @@ Not in this change, each refused as "not supported by this node yet": a term's `
 - AC-4: over an index, a shard's buckets are the combinations of the terms' values of the matches, counted once a document; a document without a value for a term is in none; a term on an unmapped field answers no bucket.
 - AC-5: a shard keeps `shard_size` buckets by the order, and the documents of the others, and of those under `shard_min_doc_count`, are in `sum_other_doc_count`.
 - AC-7: `show_term_doc_count_error` writes `doc_count_error_upper_bound` in each bucket as 3.10.0 leaves it: `InternalMultiTerms.createBucket` builds the reduced bucket with its prototype's error, not the sum `reduceBucket` computed, so a key's bound is that of the first shard holding it less that shard's own error, plus the sum of every shard's error (-1 when unbounded). Recorded in `fixtures/multi-terms` (`show_*`).
+- AC-8: a shard reserves memory for a `multi_terms` by the combinations its terms' values can make there (the product of each field's distinct terms or values, from the doc values' metadata), at most `size`, not by the bucket limit: a search for one over a small index under the test node's 16 MiB request budget answers rather than refusing with 429. A field whose values cannot be counted counts as the bucket limit and one.
 - AC-6: every unserved option above is refused by name, and a date term is refused when the shard runs.
 
 ## Test plan
