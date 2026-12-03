@@ -154,6 +154,7 @@ pub(super) fn parse(p: &mut Parser<'_>, name: &str) -> Result<PipelineAgg, DslEr
         vars: Vec::new(),
         window: usize::try_from(window).unwrap_or(1),
         shift: i64::from(shift),
+        lang: Lang::Painless,
     }));
     Ok(agg)
 }

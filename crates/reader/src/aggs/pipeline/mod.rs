@@ -27,6 +27,8 @@ mod parent_parse_tests;
 #[cfg(test)]
 mod parent_tests;
 #[cfg(test)]
+mod script_expression_tests;
+#[cfg(test)]
 mod script_tests;
 #[cfg(test)]
 mod serial_tests;

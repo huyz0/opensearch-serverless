@@ -68,6 +68,40 @@ fn the_scripts_of_two_pipelines_run_over_the_buckets() {
     }
 }
 
+/// AC-9: the same pipelines in `lang: expression`, as TSVB sends them, give
+/// what the Painless ones give.
+#[test]
+fn an_expression_runs_as_the_same_painless_does() {
+    oss_reader::painless_switch::set_native_compile(true);
+    let node = start();
+    let (_, painless) = search(
+        node.addr(),
+        r#","half":{"bucket_script":{"buckets_path":{"t":"s","n":"_count"},"script":"return params.t / params.n"}}"#,
+    );
+    let (status, expression) = search(
+        node.addr(),
+        r#","half":{"bucket_script":{"buckets_path":{"t":"s","n":"_count"},"script":{"source":"t / n","lang":"expression"}}}"#,
+    );
+    assert_eq!(status, 200, "{expression}");
+    let buckets = |t: &str| t[t.find("\"buckets\"").expect("buckets")..].to_owned();
+    assert_eq!(buckets(&expression), buckets(&painless));
+    let (status, none) = search(
+        node.addr(),
+        r#","keep":{"bucket_selector":{"buckets_path":{"n":"_count"},"script":{"source":"n > 1000000","lang":"expression"}}}"#,
+    );
+    assert_eq!(status, 200, "{none}");
+    assert!(none.contains(r#""buckets":[]"#), "{none}");
+    let (status, bad) = search(
+        node.addr(),
+        r#","half":{"bucket_script":{"buckets_path":{"t":"s"},"script":{"source":"t *","lang":"expression"}}}"#,
+    );
+    assert_eq!(status, 400, "{bad}");
+    assert!(
+        bad.contains("script_exception") && bad.contains("[half]"),
+        "{bad}"
+    );
+}
+
 /// docs/specs/pipeline-aggs-moving-fn AC-8: a `moving_fn` adds a windowed
 /// value to each bucket, and a script that throws is a 400.
 #[test]
