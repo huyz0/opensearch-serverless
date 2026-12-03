@@ -51,6 +51,7 @@ pub(super) fn pipeline(
         lag: 1,
         sort: None,
         script: None,
+        options: None,
     }
 }
 

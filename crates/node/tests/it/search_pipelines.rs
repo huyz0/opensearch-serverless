@@ -121,3 +121,35 @@ fn an_adjacency_matrix_counts_each_filter_and_each_pair() {
     );
     assert_eq!(status, 400, "{text}");
 }
+
+const SPREAD: &str = r#"{"size":0,"aggs":{"by":{"terms":{"field":"year"}},"pct":{"percentiles_bucket":{"buckets_path":"by>_count","percents":[50,99]}},"ext":{"extended_stats_bucket":{"buckets_path":"by>_count","sigma":3}}}}"#;
+
+/// docs/specs/pipeline-aggs-bucket-stats AC-5: `percentiles_bucket` and
+/// `extended_stats_bucket` over a REST search, typed or not, and a percent
+/// out of range refused.
+#[test]
+fn percentiles_and_extended_stats_buckets_are_written_beside_the_terms() {
+    let (status, plain) = post("", SPREAD);
+    assert_eq!(status, 200, "{plain}");
+    assert!(plain.contains(r#""pct":{"values":{"50.0":"#), "{plain}");
+    assert!(plain.contains(r#","99.0":"#), "{plain}");
+    assert!(plain.contains(r#""ext":{"count":"#), "{plain}");
+    assert!(
+        plain.contains(r#""std_deviation_bounds":{"upper":"#),
+        "{plain}"
+    );
+    let (status, typed) = post("typed_keys=true", SPREAD);
+    assert_eq!(status, 200, "{typed}");
+    assert!(typed.contains(r#""percentiles_bucket#pct":{"#), "{typed}");
+    assert!(
+        typed.contains(r#""extended_stats_bucket#ext":{"#),
+        "{typed}"
+    );
+    let bad = SPREAD.replace("[50,99]", "[50,101]");
+    let (status, text) = post("", &bad);
+    assert_eq!(status, 400, "{text}");
+    assert!(
+        text.contains("percents must only contain non-null doubles from 0.0-100.0 inclusive"),
+        "{text}"
+    );
+}

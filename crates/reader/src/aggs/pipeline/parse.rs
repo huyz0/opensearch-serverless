@@ -2,8 +2,11 @@
 //! (`BucketMetricsPipelineAggregationBuilder`'s parser) and the checks
 //! `AggregatorFactories.Builder.validate` makes of its `buckets_path`.
 
+use crate::aggs::metric::percentiles::double_value;
 use crate::aggs::metric::{Metric, MetricAgg};
-use crate::aggs::pipeline::{BucketValue, PipelineAgg, PipelineKind};
+use crate::aggs::pipeline::{
+    BucketValue, DEFAULT_PERCENTS, PipelineAgg, PipelineKind, SiblingOptions,
+};
 use crate::dsl::error::DslError;
 use crate::dsl::tokens::{Kind, Parser};
 use crate::failure::Failure;
@@ -17,6 +20,9 @@ pub fn parse_body(
 ) -> Result<PipelineAgg, DslError> {
     let mut path: Option<String> = None;
     let mut insert_zeros = false;
+    let mut percents: Option<Vec<f64>> = None;
+    let mut keyed: Option<bool> = None;
+    let mut sigma: Option<f64> = None;
     let mut key = "";
     loop {
         let token = match p.next_token() {
@@ -71,6 +77,24 @@ pub fn parse_body(
                     kind.name()
                 )));
             }
+            ("percents", Kind::StartArray) if kind == PipelineKind::Percentiles => {
+                // ALLOC: one entry a percent, bounded by the request body.
+                let mut read = Vec::new();
+                loop {
+                    match p.next_token() {
+                        Some(Kind::EndArray) | None => break,
+                        // ALLOC: as above.
+                        Some(token) => read.push(double_value(token, p.text())?),
+                    }
+                }
+                percents = Some(read);
+            }
+            ("keyed", Kind::Bool) if kind == PipelineKind::Percentiles => {
+                keyed = Some(p.text() == "true");
+            }
+            ("sigma", Kind::Number) if kind == PipelineKind::ExtendedStats => {
+                sigma = Some(double_value(token, p.text())?);
+            }
             (_, Kind::StartObject | Kind::StartArray) => {
                 return Err(unexpected(p, token, key, name));
             }
@@ -84,6 +108,7 @@ pub fn parse_body(
             format!("Missing required field [buckets_path] for aggregation [{name}]"),
         ));
     };
+    let options = options(percents, keyed, sigma)?;
     let (agg, value) = split_path(&path, name, kind)?;
     Ok(PipelineAgg {
         // ALLOC: one name a pipeline aggregation, bounded by the body's recording.
@@ -97,7 +122,41 @@ pub fn parse_body(
         lag: 1,
         sort: None,
         script: None,
+        options,
     })
+}
+
+/// The options a body set, checked as the builder's setters check them once
+/// the body is read (`setPercents`, `sigma`).
+fn options(
+    percents: Option<Vec<f64>>,
+    keyed: Option<bool>,
+    sigma: Option<f64>,
+) -> Result<Option<Box<SiblingOptions>>, DslError> {
+    if let Some(sigma) = sigma {
+        if sigma < 0.0 {
+            return Err(DslError::illegal("sigma must be a non-negative double"));
+        }
+        // ALLOC: one a pipeline aggregation, bounded by the request.
+        return Ok(Some(Box::new(SiblingOptions::Sigma(sigma))));
+    }
+    if percents
+        .as_ref()
+        .is_some_and(|p| p.iter().any(|p| *p < 0.0 || *p > 100.0))
+    {
+        return Err(DslError::illegal(
+            "percents must only contain non-null doubles from 0.0-100.0 inclusive",
+        ));
+    }
+    if percents.is_none() && keyed.is_none() {
+        return Ok(None);
+    }
+    // ALLOC: one a pipeline aggregation, bounded by the request.
+    Ok(Some(Box::new(SiblingOptions::Percentiles {
+        // ALLOC: the default percents, seven entries.
+        percents: percents.unwrap_or_else(|| DEFAULT_PERCENTS.to_vec()),
+        keyed: keyed.unwrap_or(true),
+    })))
 }
 
 fn unexpected(p: &Parser<'_>, token: Kind, key: &str, name: &str) -> DslError {
