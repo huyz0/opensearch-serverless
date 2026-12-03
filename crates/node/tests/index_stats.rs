@@ -148,6 +148,19 @@ fn the_plain_call_draws_every_metric_but_docs_and_store_and_reads_no_shard() {
         let (status, body) = json(&r, bad);
         assert_eq!(status, 400, "{bad}: {body}");
     }
+    let (status, body) = json(&r, "/_stats/bogus,nope");
+    assert_eq!(status, 400, "{body}");
+    assert!(
+        body.to_string()
+            .contains("contains unrecognized metrics: [bogus, nope]"),
+        "{body}"
+    );
+    let (status, shards) = json(&r, "/logs/_stats?level=shards");
+    assert_eq!(status, 200, "{shards}");
+    assert!(
+        shards["indices"]["logs"].is_object(),
+        "answered as indices: {shards}"
+    );
     let (_, cluster) = json(&r, "/logs/_stats?level=cluster");
     assert!(cluster.get("indices").is_none(), "{cluster}");
     assert!(cluster.get("_all").is_some(), "{cluster}");
