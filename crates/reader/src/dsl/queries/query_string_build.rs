@@ -28,9 +28,7 @@ use super::query_string::QueryString;
 use crate::dsl::query::Operator;
 use crate::dsl::values::Value;
 use crate::failure::Failure;
-use crate::lucene_query::{
-    QueryContext, apply_min_should_match, field_type, match_none, range_in,
-};
+use crate::lucene_query::{QueryContext, apply_min_should_match, field_type, match_none, range_in};
 use crate::mapping::FieldType;
 
 /// A hook's answer: the query, `None` for the `null` Java returns, or the
@@ -283,40 +281,44 @@ impl Leaves<'_, '_> {
     }
 
     /// The analyzer's `normalize` of a term for a field: a text field's
-    /// lowercasing, a keyword field's none.
-    fn normalized(&self, field: &str, text: &str) -> Result<String, Failure> {
-        match field_type(self.cx, field)? {
-            Some(FieldType::Text)
-                if self
-                    .cx
-                    .mapping
-                    .get(field)
-                    .is_some_and(|f| f.analyzer.is_some()) =>
-            {
+    /// lowercasing, a keyword field's none. The standard analyzer the query
+    /// names (`forceAnalyzer`) lowercases a text field's, and a keyword's
+    /// where Java normalizes a keyword's (`keyword_too`: a range, a fuzzy
+    /// term and a regexp, not a prefix or wildcard).
+    fn normalized(&self, field: &str, text: &str, keyword_too: bool) -> Result<String, Failure> {
+        let pinned = self
+            .cx
+            .mapping
+            .get(field)
+            .is_some_and(|f| f.analyzer.is_some());
+        let standard = lucene_analysis::Analyzer::standard(None);
+        let forced = self.q.forced_analyzer;
+        let analyzer = match field_type(self.cx, field)? {
+            Some(FieldType::Text) if forced => &standard,
+            Some(FieldType::Keyword) if forced && keyword_too => &standard,
+            Some(FieldType::Text) if pinned => {
                 // ALLOC: error path; one message.
-                Err(crate::lucene_query::unsupported(&format!(
+                return Err(crate::lucene_query::unsupported(&format!(
                     "a prefix, wildcard, fuzzy or range term on [{field}], which a pinned analyzer analyses"
-                )))
+                )));
             }
-            Some(FieldType::Text) => {
-                let bytes = self
-                    .cx
-                    .analyzer
-                    .normalize(field, text)
-                    // ALLOC: error path; one message.
-                    .map_err(|e| Failure::plain("illegal_argument_exception", e.to_string()))?;
-                Ok(String::from_utf8_lossy(&bytes).into_owned())
-            }
+            Some(FieldType::Text) => self.cx.analyzer,
             // ALLOC: one string a term, at most the query.
-            _ => Ok(text.to_owned()),
-        }
+            _ => return Ok(text.to_owned()),
+        };
+        let bytes = analyzer
+            .normalize(field, text)
+            // ALLOC: error path; one message.
+            .map_err(|e| Failure::plain("illegal_argument_exception", e.to_string()))?;
+        // ALLOC: one string a term, at most the query.
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// A fuzzy term of `edits` on every field.
     fn fuzzy(&self, field: Option<&str>, term: &str, edits: u8) -> Hooked {
         self.per_field(field, |f| {
             Ok((|| {
-                let term = self.normalized(f, term)?;
+                let term = self.normalized(f, term, true)?;
                 build::fuzzy(
                     self.cx,
                     f,
@@ -373,7 +375,7 @@ impl Overrides for Leaves<'_, '_> {
             // A string field's bounds go through its search analyzer's
             // `normalize`; every other field's is the keyword analyzer's.
             let bound = |part: Option<&str>| match part {
-                Some(s) if string => self.normalized(f, s).map(|s| Some(Value::Str(s))),
+                Some(s) if string => self.normalized(f, s, true).map(|s| Some(Value::Str(s))),
                 // ALLOC: one string a range bound, at most the query.
                 other => Ok(other.map(|s| Value::Str(s.to_owned()))),
             };
@@ -417,7 +419,7 @@ impl Overrides for Leaves<'_, '_> {
                 ));
             }
             Ok((|| {
-                let pattern = self.normalized(f, term)?;
+                let pattern = self.normalized(f, term, false)?;
                 build::wildcard_clause(self.cx, f, &pattern)
             })())
         })
@@ -426,7 +428,7 @@ impl Overrides for Leaves<'_, '_> {
     fn regexp_query(&self, field: Option<&str>, term: &str) -> Hooked {
         self.per_field(field, |f| {
             Ok((|| {
-                let pattern = self.normalized(f, term)?;
+                let pattern = self.normalized(f, term, true)?;
                 // Java builds the automaton here, so a bad expression fails
                 // the query rather than the search.
                 if cx_is_string(self.cx, f) {
@@ -451,7 +453,7 @@ impl Overrides for Leaves<'_, '_> {
                 ));
             }
             Ok((|| {
-                let term = self.normalized(f, term)?;
+                let term = self.normalized(f, term, false)?;
                 build::prefix_clause(self.cx, f, &term)
             })())
         })

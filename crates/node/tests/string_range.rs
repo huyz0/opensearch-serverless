@@ -107,6 +107,9 @@ fn a_range_on_a_string_field_matches_the_terms_in_its_bounds() {
         ids(&cluster, &qs("tag:[apple TO banana]")),
         want(&["a", "b"])
     );
+    // A named analyzer normalizes a keyword's bounds as well.
+    let forced = r#"{"query_string":{"query":"tag:[Apple TO Banana]","analyzer":"standard"}}"#;
+    assert_eq!(ids(&cluster, forced), want(&["a", "b"]));
 
     // AC-4: span_multi over a text range; over a keyword range, refused.
     let span = |inner: &str| format!(r#"{{"span_multi":{{"match":{inner}}}}}"#);

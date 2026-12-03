@@ -10,5 +10,6 @@ Recorded on 2026-12-03.
 Each was seen red:
 - The three unit tests failed against the refusal before the change.
 - The end-to-end test failed with the string arm of `lucene_range::range_in` planted back to a refusal.
+- AC-3's `analyzer: standard` cases, in the unit and end-to-end tests, failed with the named analyzer ignored.
 
-Run locally: `cargo test -p oss-reader --lib`, `cargo test -p oss-node --all-features --test string_range`, and `scripts/gate.sh --no-coverage`. Not run locally: coverage and mutation, which are left to CI. Not compared with a stock OpenSearch 3.10.0 answer: the expectations follow `StringFieldType.rangeQuery`, `QueryStringQueryParser.getRangeQuerySingle` and `SpanMultiTermQueryBuilder.doToQuery` as read.
+Run locally: `cargo test -p oss-reader --lib`, `cargo test -p oss-node --all-features --test string_range`, and `scripts/gate.sh --no-coverage`. Not run locally: coverage and mutation, which are left to CI. Two independent reviews: one MERGE, one FIX FIRST for a keyword's bounds under `analyzer: standard`, which Java lowercases; fixed, with its minor points (comments, the stale refusal message, the spec's list of differences). Not compared with a stock OpenSearch 3.10.0 answer: the expectations follow `StringFieldType.rangeQuery`, `QueryStringQueryParser.getRangeQuerySingle` and `SpanMultiTermQueryBuilder.doToQuery` as read.

@@ -1,8 +1,10 @@
-//! A range query on a numeric or date field.
+//! A range query on a numeric, date, text or keyword field.
 //!
-//! Ported from `RangeQueryBuilder.doToQuery` and `DateFieldType.rangeQuery`
+//! Ported from `RangeQueryBuilder.doToQuery`, `DateFieldType.rangeQuery` and
+//! `StringFieldType.rangeQuery`
 //! (server/src/main/java/org/opensearch/index/query/RangeQueryBuilder.java,
-//! server/src/main/java/org/opensearch/index/mapper/DateFieldMapper.java) at OpenSearch 3.10.0.
+//! server/src/main/java/org/opensearch/index/mapper/DateFieldMapper.java,
+//! server/src/main/java/org/opensearch/index/mapper/StringFieldType.java) at OpenSearch 3.10.0.
 
 use lucene_search::Clause;
 use lucene_search::extended_query::{
@@ -51,7 +53,7 @@ pub(crate) fn date_range(
     point(PointRangeQuery::long_range(field, &[lower], &[upper]))
 }
 
-/// `RangeQueryBuilder.doToQuery` for numeric and date fields, with the `format` and
+/// `RangeQueryBuilder.doToQuery` for numeric, date and string fields, with the `format` and
 /// `time_zone` the query names, which only a date field takes.
 pub(crate) fn range_in(
     cx: &QueryContext<'_>,
@@ -107,11 +109,14 @@ pub(crate) fn range_in(
         FieldType::Boolean => {
             crate::boolean_query::range(field, from, to, include_lower, include_upper)
         }
-        FieldType::Text | FieldType::Keyword => Ok(terms(field, from, to, include_lower, include_upper)),
+        FieldType::Text | FieldType::Keyword => {
+            Ok(terms(field, from, to, include_lower, include_upper))
+        }
+        // `field_type` refuses both first, each with its own message.
         FieldType::GeoPoint | FieldType::Unsupported(_) => {
             // ALLOC: error path; one message.
             Err(unsupported(&format!(
-                "a range query on the string field [{field}]"
+                "a range query on the field [{field}]"
             )))
         }
     }

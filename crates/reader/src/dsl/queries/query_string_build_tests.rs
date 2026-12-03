@@ -363,7 +363,38 @@ fn a_range_of_strings_normalizes_its_bounds_by_the_field() {
         range("tag:{Brown TO Fox]"),
         terms("tag", Some("Brown"), Some("Fox"), false, true)
     );
-    assert_eq!(range("tag:<Fox"), terms("tag", None, Some("Fox"), true, false));
+    assert_eq!(
+        range("tag:<Fox"),
+        terms("tag", None, Some("Fox"), true, false)
+    );
+    // A named analyzer normalizes every field's bounds in place of its own.
+    assert_eq!(
+        ok(r#"{"query":"tag:[Brown TO Fox]","analyzer":"standard"}"#),
+        terms("tag", Some("brown"), Some("fox"), true, true)
+    );
+    // So it does a keyword's regexp and fuzzy terms, not its prefix or
+    // wildcard.
+    let forced = |q: &str| ok(&format!(r#"{{"query":"{q}","analyzer":"standard"}}"#));
+    assert!(
+        forced("tag:/Ab.c/").contains("pattern: \"ab.c\""),
+        "{}",
+        forced("tag:/Ab.c/")
+    );
+    assert!(
+        forced("tag:Abc~1").starts_with("tag:abc~1"),
+        "{}",
+        forced("tag:Abc~1")
+    );
+    assert!(
+        forced("tag:Ab*").contains("tag:Ab*"),
+        "{}",
+        forced("tag:Ab*")
+    );
+    assert!(
+        forced("tag:A?c").contains("[65, 63, 99]"),
+        "{}",
+        forced("tag:A?c")
+    );
 }
 
 #[test]

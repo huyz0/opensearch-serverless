@@ -360,9 +360,13 @@ fn span_multi_finds_the_documents_its_terms_match_in_place() {
     let ranged = multi(r#"{"range":{"x0":{"gte":"u0","lt":"u5"}}}"#);
     let low = |b: &str| ("u0".."u5").contains(&b);
     let ranged_docs = want(|a, b| low(a) || low(b));
-    assert!(ranged_docs.len() > 1 && ranged_docs.len() < DOCS, "{ranged_docs:?}");
+    assert!(
+        ranged_docs.len() > 1 && ranged_docs.len() < DOCS,
+        "{ranged_docs:?}"
+    );
     assert_eq!(q(&ranged), ranged_docs);
-    let after = format!(r#"{{"span_near":{{"clauses":[{w1},{ranged}],"slop":0,"in_order":true}}}}"#);
+    let after =
+        format!(r#"{{"span_near":{{"clauses":[{w1},{ranged}],"slop":0,"in_order":true}}}}"#);
     let after_docs = want(|a, b| a.starts_with("w1") && low(b));
     assert!(!after_docs.is_empty());
     assert_eq!(q(&after), after_docs);

@@ -128,10 +128,10 @@ impl Leaves<'_, '_> {
     fn analyzed_prefix(&self, field: &str, term: &str) -> Result<Option<Clause>, Failure> {
         let plain = |t: &str| build::prefix_clause(self.cx, field, t);
         if field_type(self.cx, field)? != Some(&FieldType::Text) {
-            return plain(&self.normalized(field, term)?).map(Some);
+            return plain(&self.normalized(field, term, false)?).map(Some);
         }
         // A field that pins an analyzer is refused here, as every prefix there is.
-        self.normalized(field, term)?;
+        self.normalized(field, term, false)?;
         let tokens = self.tokens(field, term)?;
         let Some((last, rest)) = tokens.split_last() else {
             return Ok(None);
