@@ -6,11 +6,11 @@
 
 use std::sync::Arc;
 
-use lucene_aggs::bucket_aggs::ScriptValuesSource;
+use lucene_aggs::bucket_aggs::{AggNode, ScriptValuesSource};
 use lucene_engine::painless_score::PainlessAggValues;
 use lucene_engine::query_blob::Cursor;
 
-use super::Metric;
+use super::{Metric, MetricAgg};
 use crate::dsl::error::DslError;
 use crate::dsl::queries::function_score_script::{Lang, ScriptScore, object_with};
 use crate::dsl::tokens::{Kind, Parser};
@@ -75,4 +75,17 @@ pub(crate) fn values(
         ))
     })?;
     Ok(Arc::new(values))
+}
+
+/// Gives `node`, the engine's node for the metric `agg`, the values of
+/// `agg`'s script over `mapping`, at the top level or under a bucket alike.
+pub(crate) fn fill(
+    node: &mut AggNode,
+    agg: &MetricAgg,
+    mapping: &Mapping,
+) -> Result<(), ShardError> {
+    if let (Some(script), AggNode::Metric { script: slot, .. }) = (agg.script.as_deref(), node) {
+        *slot = Some(values(mapping, script)?);
+    }
+    Ok(())
 }

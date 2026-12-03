@@ -172,6 +172,7 @@ pub fn sub_nodes<S: BlobStore + 'static>(
                         crate::aggs::metric::collect::value_kind(sub, shard),
                     )
                 };
+                crate::aggs::metric::script_values::fill(&mut made, sub, &shard.meta.mapping)?;
                 // A bucket aggregation carries its own sub-aggregations.
                 with_subs::attach(&mut made, sub, shard, ords, queries)?;
                 subs.push(made);

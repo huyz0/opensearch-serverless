@@ -228,6 +228,44 @@ fn aggregate(node: &Node, aggs: &str) -> (u16, String) {
     (r.status, r.text())
 }
 
+/// The `value` of the metric `name` in `text`, the first one written.
+fn value_of(text: &str, name: &str) -> f64 {
+    let key = format!(r#""{name}":{{"value":"#);
+    let at = text
+        .find(&key)
+        .unwrap_or_else(|| panic!("{name} in {text}"))
+        + key.len();
+    text[at..]
+        .split('}')
+        .next()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or_else(|| panic!("{name} is not a number in {text}"))
+}
+
+// AC-10
+#[test]
+fn a_metric_script_runs_under_every_kind_of_bucket() {
+    on();
+    let node = start();
+    let metrics =
+        r#"{"s":{"max":{"script":"doc['year'].value * 2"}},"f":{"max":{"field":"year"}}}"#;
+    for bucket in [
+        r#"{"terms":{"field":"tag","size":1}"#,
+        r#"{"terms":{"field":"year","size":1}"#,
+        r#"{"histogram":{"field":"year","interval":1000}"#,
+        r#"{"filter":{"match_all":{}}"#,
+        r#"{"range":{"field":"year","ranges":[{"from":0}]}"#,
+    ] {
+        let (status, text) = aggregate(&node, &format!(r#"{{"b":{bucket},"aggs":{metrics}}}}}"#));
+        assert_eq!(status, 200, "{bucket}: {text}");
+        assert_eq!(
+            value_of(&text, "s"),
+            value_of(&text, "f") * 2.0,
+            "{bucket}: {text}"
+        );
+    }
+}
+
 // AC-9
 #[test]
 fn a_metric_aggregation_reads_a_painless_script() {

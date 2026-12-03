@@ -331,11 +331,7 @@ pub fn collect<S: BlobStore + 'static>(
                 } else {
                     node(agg, precision, value_kind(agg, shard))
                 };
-                if let (Some(script), AggNode::Metric { script: slot, .. }) =
-                    (agg.script.as_deref(), &mut made)
-                {
-                    *slot = Some(script_values::values(&shard.meta.mapping, script)?);
-                }
+                script_values::fill(&mut made, agg, &shard.meta.mapping)?;
                 if let (Some(spec), AggNode::Metric { script: slot, .. }) =
                     (scripted_metric::spec_of(agg), &mut made)
                 {
