@@ -22,9 +22,12 @@ use crate::health_route::HealthSource;
 use crate::info_route::STOCK_VERSION;
 use crate::route_util::{flag, refuse, send_table};
 
+#[path = "nodes_stats.rs"]
+mod stats;
+
 /// The nodes APIs stock serves under the same paths that this does not:
 /// read as a node name they would answer an empty list, so they are refused.
-const NOT_SERVED: &[&str] = &["stats", "usage", "hot_threads", "reload_secure_settings"];
+const NOT_SERVED: &[&str] = &["usage", "hot_threads", "reload_secure_settings"];
 
 /// The metrics stock's nodes info takes.
 const METRICS: &[&str] = &[
@@ -42,8 +45,19 @@ const METRICS: &[&str] = &[
     "search_pipelines",
 ];
 
-/// What the nodes info routes take.
-const INFO_PARAMS: &[&str] = &["flat_settings", "timeout"];
+/// What the nodes info and stats routes take: the stats routes' options
+/// choose detail this node does not draw, so they change nothing.
+const INFO_PARAMS: &[&str] = &[
+    "flat_settings",
+    "timeout",
+    "level",
+    "types",
+    "groups",
+    "fields",
+    "completion_fields",
+    "fielddata_fields",
+    "include_segment_file_sizes",
+];
 
 /// What `_cat/nodes` takes: the cat table's options and the hints stock reads.
 const CAT_PARAMS: &[&str] = &[
@@ -105,6 +119,10 @@ pub struct NodesService {
     local: String,
     cluster: String,
     http: Option<SocketAddr>,
+    /// Reads this process's and host's figures for the stats routes.
+    sampler: crate::proc_stats::Sampler,
+    /// When the service was made, the node's start for its uptime.
+    started: std::time::Instant,
 }
 
 impl NodesService {
@@ -121,10 +139,21 @@ impl NodesService {
             local: local.to_owned(),
             cluster: cluster.to_owned(),
             http,
+            sampler: crate::proc_stats::Sampler::default(),
+            started: std::time::Instant::now(),
         }
     }
 
     fn info(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let first = req.path_param("node_id");
+        let second = req.path_param("metric");
+        match (first.as_deref(), second.as_deref()) {
+            (Some("stats"), metrics) => return self.stats(resp, req.raw_path(), None, metrics),
+            (Some(nodes), Some("stats")) => {
+                return self.stats(resp, req.raw_path(), Some(nodes), None);
+            }
+            _ => {}
+        }
         let (nodes, metrics) = split(
             req.raw_path(),
             req.path_param("node_id").as_deref(),
@@ -396,7 +425,8 @@ fn abbreviations(roles: &[String]) -> String {
 }
 
 /// Registers `GET /_nodes`, `GET /_nodes/{node_id}`, `GET
-/// /_nodes/{node_id}/{metric}`, `GET /_cat/nodes` and `GET
+/// /_nodes/{node_id}/{metric}`, the stats routes under them and `GET
+/// /_cluster/stats`, `GET /_cat/nodes` and `GET
 /// /_cat/cluster_manager` (and stock's older `/_cat/master`).
 ///
 /// # Errors
@@ -411,6 +441,28 @@ pub fn routes(router: Router, service: Arc<NodesService>) -> Result<Router, Rout
             path,
             INFO_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.info(req, resp),
+        )?;
+    }
+    {
+        let service = Arc::clone(&service);
+        router = router.route(
+            Method::Get,
+            "/_nodes/{node_id}/stats/{metric}",
+            INFO_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                let nodes = req.path_param("node_id").map(|n| n.into_owned());
+                let metrics = req.path_param("metric").map(|m| m.into_owned());
+                service.stats(resp, req.raw_path(), nodes.as_deref(), metrics.as_deref())
+            },
+        )?;
+    }
+    for path in ["/_cluster/stats", "/_cluster/stats/nodes/{node_id}"] {
+        let service = Arc::clone(&service);
+        router = router.route(
+            Method::Get,
+            path,
+            INFO_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.cluster_stats(req, resp),
         )?;
     }
     for path in ["/_cat/cluster_manager", "/_cat/master"] {

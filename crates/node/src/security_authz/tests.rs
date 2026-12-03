@@ -67,6 +67,18 @@ fn the_discovery_routes_are_cluster_monitor_actions_and_a_multi_get_needs_all_ac
             Rule::Cluster("cluster:monitor/state")
         );
     }
+    // docs/specs/node-stats AC-6: `/_nodes/stats` and `/_nodes/{id}/stats`
+    // share the nodes info patterns; the stats-only paths are stock's actions.
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/_nodes/{node_id}/stats/{metric}"),
+        Rule::Cluster("cluster:monitor/nodes/stats")
+    );
+    for pattern in ["/_cluster/stats", "/_cluster/stats/nodes/{node_id}"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), pattern),
+            Rule::Cluster("cluster:monitor/stats")
+        );
+    }
     for pattern in ["/_mget", "/{index}/_mget"] {
         assert_eq!(rule_of(false, Some(Method::Post), pattern), Rule::AllAccess);
     }

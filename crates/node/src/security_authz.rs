@@ -85,6 +85,21 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     (GET, "/_nodes", NODES_INFO),
     (GET, "/_nodes/{node_id}", NODES_INFO),
     (GET, "/_nodes/{node_id}/{metric}", NODES_INFO),
+    (
+        GET,
+        "/_nodes/{node_id}/stats/{metric}",
+        Rule::Cluster("cluster:monitor/nodes/stats"),
+    ),
+    (
+        GET,
+        "/_cluster/stats",
+        Rule::Cluster("cluster:monitor/stats"),
+    ),
+    (
+        GET,
+        "/_cluster/stats/nodes/{node_id}",
+        Rule::Cluster("cluster:monitor/stats"),
+    ),
     (GET, "/_cat/nodes", NODES_INFO),
     (GET, "/_cat/plugins", NODES_INFO),
     (GET, "/_cat/cluster_manager", CLUSTER_STATE),

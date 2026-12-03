@@ -90,10 +90,9 @@ fn nodes_info_filters_by_node_and_metric_as_stock_reads_the_path() {
 fn the_nodes_apis_not_served_are_refused_not_read_as_a_node_name() {
     let r = two_nodes();
     for target in [
-        "/_nodes/stats",
         "/_nodes/usage",
         "/_nodes/hot_threads",
-        "/_nodes/n1/stats",
+        "/_nodes/n1/hot_threads",
         "/_nodes/_local/usage",
     ] {
         let reply = get(&r, target);
@@ -216,4 +215,138 @@ fn error_trace_is_taken_on_any_route_and_changes_nothing() {
         assert_eq!(traced.status, plain.status, "{target}: {}", traced.text());
         assert_eq!(traced.text(), plain.text(), "{target}");
     }
+}
+
+// docs/specs/node-stats AC-1, AC-2
+#[test]
+fn node_stats_answer_the_asking_node_alone_with_every_section_and_no_store_request() {
+    let r = two_nodes();
+    for target in [
+        "/_nodes/stats",
+        "/_nodes/_local/stats",
+        "/_nodes/_all/stats",
+        "/_nodes/_master/stats",
+        "/_nodes/n1/stats",
+    ] {
+        let v = json(&r, target);
+        assert_eq!(v["_nodes"]["total"], 1, "{target}: {v}");
+        assert_eq!(v["_nodes"]["successful"], 1, "{target}");
+        assert_eq!(v["cluster_name"], "test-cluster");
+        let nodes = v["nodes"].as_object().expect("nodes");
+        assert_eq!(nodes.len(), 1, "{target}: {v}");
+        let n1 = &v["nodes"]["n1"];
+        assert_eq!(n1["name"], "n1", "{target}");
+        assert_eq!(n1["host"], "10.0.0.1");
+        assert_eq!(n1["roles"], serde_json::json!(["ingest", "search"]));
+        assert!(n1["timestamp"].as_i64().expect("timestamp") > 0);
+        for section in [
+            "indices",
+            "os",
+            "process",
+            "jvm",
+            "thread_pool",
+            "fs",
+            "transport",
+            "http",
+            "breakers",
+        ] {
+            assert!(n1[section].is_object(), "{target}: {section} in {n1}");
+        }
+    }
+    let n1 = &json(&r, "/_nodes/_local/stats")["nodes"]["n1"];
+    // The fields Metricbeat's node_stats schema requires.
+    for path in [
+        "/jvm/mem/heap_used_in_bytes",
+        "/jvm/mem/heap_max_in_bytes",
+        "/jvm/mem/pools/young/used_in_bytes",
+        "/jvm/mem/pools/survivor/used_in_bytes",
+        "/jvm/mem/pools/old/used_in_bytes",
+        "/jvm/gc/collectors/young/collection_count",
+        "/jvm/gc/collectors/old/collection_count",
+        "/indices/docs/count",
+        "/indices/store/size_in_bytes",
+        "/indices/segments/count",
+        "/indices/segments/memory_in_bytes",
+        "/indices/search/query_total",
+        "/thread_pool/search/queue",
+        "/fs/total/total_in_bytes",
+    ] {
+        assert!(
+            n1.pointer(path).is_some_and(serde_json::Value::is_u64),
+            "{path} in {n1}"
+        );
+    }
+    if cfg!(target_os = "linux") {
+        for path in [
+            "/process/open_file_descriptors",
+            "/process/max_file_descriptors",
+            "/process/mem/total_virtual_in_bytes",
+            "/os/mem/total_in_bytes",
+            "/jvm/mem/heap_used_in_bytes",
+        ] {
+            let n = n1.pointer(path).and_then(serde_json::Value::as_u64);
+            assert!(n.is_some_and(|n| n > 0), "{path} in {n1}");
+        }
+        assert!(
+            n1.pointer("/os/cpu/load_average/1m")
+                .is_some_and(serde_json::Value::is_f64),
+            "{n1}"
+        );
+    }
+}
+
+// docs/specs/node-stats AC-3, AC-4
+#[test]
+fn node_stats_filter_by_metric_and_refuse_a_peer() {
+    let r = two_nodes();
+    let two = json(&r, "/_nodes/stats/jvm,os");
+    let n1 = two["nodes"]["n1"].as_object().expect("n1");
+    assert!(n1.contains_key("jvm") && n1.contains_key("os"), "{two}");
+    assert!(
+        !n1.contains_key("indices") && !n1.contains_key("process"),
+        "{two}"
+    );
+    let local = json(&r, "/_nodes/_local/stats/process");
+    assert!(local["nodes"]["n1"]["process"].is_object(), "{local}");
+    assert!(local["nodes"]["n1"].get("jvm").is_none(), "{local}");
+    let bad = get(&r, "/_nodes/_local/stats/nope");
+    assert_eq!(bad.status, 400, "{}", bad.text());
+    assert!(bad.text().contains("unrecognized metric"), "{}", bad.text());
+    let none = json(&r, "/_nodes/nosuch/stats");
+    assert_eq!(none["_nodes"]["total"], 0);
+    assert_eq!(none["nodes"], serde_json::json!({}));
+    let peer = get(&r, "/_nodes/n2/stats");
+    assert_eq!(peer.status, 501, "{}", peer.text());
+    assert!(
+        peer.text().contains("_nodes/_local/stats"),
+        "{}",
+        peer.text()
+    );
+}
+
+// docs/specs/node-stats AC-5
+#[test]
+fn cluster_stats_count_the_live_nodes_from_their_leases() {
+    let r = two_nodes();
+    {
+        let mut members = r.fake.members.lock().expect("lock");
+        members[0].held = 3;
+        members[1].held = 4;
+    }
+    let v = json(&r, "/_cluster/stats");
+    assert_eq!(v["_nodes"]["total"], 2, "{v}");
+    assert_eq!(v["cluster_name"], "test-cluster");
+    assert_eq!(v["status"], "green");
+    assert_eq!(v["nodes"]["count"]["total"], 2, "{v}");
+    assert_eq!(v["nodes"]["count"]["search"], 2, "{v}");
+    assert_eq!(v["nodes"]["count"]["ingest"], 1, "{v}");
+    assert_eq!(v["nodes"]["count"]["data"], 0, "{v}");
+    assert_eq!(v["nodes"]["versions"], serde_json::json!(["3.10.0"]));
+    assert_eq!(v["indices"]["shards"]["total"], 7, "{v}");
+    assert_eq!(v["indices"]["count"], 0, "{v}");
+    assert!(v["indices"]["docs"]["count"].is_u64(), "{v}");
+    assert!(v["indices"]["store"]["size_in_bytes"].is_u64(), "{v}");
+    r.fake.unreadable.store(true, Ordering::SeqCst);
+    let down = get(&r, "/_cluster/stats");
+    assert_eq!(down.status, 503, "{}", down.text());
 }

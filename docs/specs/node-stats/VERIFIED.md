@@ -1,0 +1,10 @@
+# Verified: `_nodes/stats` and `_cluster/stats`
+
+Run on 2026-12-03 in a Linux sandbox: `cargo test -p oss-node --all-features --test nodes_routes` (10 passed), the three new tests seen red before the routes existed (`/_nodes/stats` answered 501, `/_cluster/stats` had no route); `cargo test -p oss-node --all-features --lib proc_stats` (3 passed) and `--lib security_authz` (7 passed).
+
+- AC-1: `node_stats_answer_the_asking_node_alone_with_every_section_and_no_store_request` in crates/node/tests/nodes_routes.rs
+- AC-2: `node_stats_answer_the_asking_node_alone_with_every_section_and_no_store_request` in crates/node/tests/nodes_routes.rs
+- AC-3: `node_stats_filter_by_metric_and_refuse_a_peer` in crates/node/tests/nodes_routes.rs
+- AC-4: `node_stats_filter_by_metric_and_refuse_a_peer` and `the_nodes_apis_not_served_are_refused_not_read_as_a_node_name` in crates/node/tests/nodes_routes.rs
+- AC-5: `cluster_stats_count_the_live_nodes_from_their_leases` in crates/node/tests/nodes_routes.rs
+- AC-6: `the_discovery_routes_are_cluster_monitor_actions_and_a_multi_get_needs_all_access` in crates/node/src/security_authz/tests.rs

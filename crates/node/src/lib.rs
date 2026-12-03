@@ -233,6 +233,8 @@ pub mod plugins_grpc_setting;
 pub mod plugins_native_setting;
 #[cfg(feature = "writer")]
 pub mod prepare_handler;
+#[cfg(feature = "writer")]
+pub(crate) mod proc_stats;
 #[cfg(feature = "reader")]
 pub mod push;
 #[cfg(feature = "writer")]
