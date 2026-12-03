@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 use super::by_query_rig::{QUERY, Rig, call, call_as, put, requests, rig, source_of};
 use crate::support;
 use oss_coordinator::docs::by_query::Hit;
+use oss_node::by_query::TaskSend;
+use oss_node::forward::ForwardError;
 use oss_node::job_loop::RunTasks;
+use oss_transport::actions::tasks::{TaskRequest, TaskResponse};
 
 fn task_id(reply: &support::Reply) -> String {
     let text = reply.text();
@@ -380,8 +383,8 @@ fn an_owned_task_is_listed_read_and_cancelled_only_for_its_owner() {
     drop(task);
 }
 
-// docs/specs/job-framework AC-23: a by-query task, running and finished, is
-// the submitter's alone.
+// docs/specs/node-tasks AC-13: a by-query task, running and finished, is the
+// submitter's alone.
 #[test]
 fn a_by_query_task_is_its_submitters_while_running_and_when_finished() {
     let r = rig();
@@ -426,4 +429,53 @@ fn a_by_query_task_is_its_submitters_while_running_and_when_finished() {
     for who in [Some("bob"), None] {
         assert_eq!(seen_by(who, "GET", &path).status, 404, "{who:?}");
     }
+}
+
+/// A peer that records every request it is sent and answers an empty listing.
+#[derive(Default)]
+struct Recording(std::sync::Mutex<Vec<TaskRequest>>);
+
+impl TaskSend for Recording {
+    fn call(&self, _: &str, request: TaskRequest) -> Result<TaskResponse, ForwardError> {
+        self.0.lock().unwrap().push(request);
+        Ok(TaskResponse {
+            status: 200,
+            body: String::from(r#"{"nodes":{"peer":{"tasks":{}}}}"#),
+        })
+    }
+
+    fn peers(&self) -> Vec<String> {
+        vec![String::from("peer")]
+    }
+}
+
+// docs/specs/node-tasks AC-13: the user travels on every call this node makes
+// to a peer for a caller, so the owner of a task reaches it through any node.
+#[test]
+fn a_call_to_a_peer_names_the_user_who_asked() {
+    let r = rig();
+    let peer = std::sync::Arc::new(Recording::default());
+    r.tasks.set_forward(std::sync::Arc::clone(&peer) as _);
+    for (method, target) in [
+        ("GET", "/_tasks/peer:5"),
+        ("POST", "/_tasks/peer:5/_cancel"),
+        ("GET", "/_tasks?nodes=_all"),
+    ] {
+        call_as(&r, "alice", method, target, None);
+    }
+    call(&r, "GET", "/_tasks/peer:6", None);
+    let sent = peer.0.lock().unwrap();
+    let viewers: Vec<(u64, bool, Option<&str>)> = sent
+        .iter()
+        .map(|q| (q.number, q.cancel, q.viewer.as_deref()))
+        .collect();
+    assert_eq!(
+        viewers,
+        vec![
+            (5, false, Some("alice")),
+            (5, true, Some("alice")),
+            (0, false, Some("alice")),
+            (6, false, Some("")),
+        ]
+    );
 }
