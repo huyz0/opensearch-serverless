@@ -20,6 +20,14 @@ const EVERY: Duration = Duration::from_secs(5);
 /// The room to read one index descriptor into.
 const DESCRIPTOR_BUFFER: usize = 1 << 16;
 
+/// The placement and claimer count the cluster settings give the scheduler.
+fn policy(plugins: &crate::boot::config::plugins::Switches) -> (Option<bool>, usize) {
+    (
+        plugins.job_placement.by_shard(),
+        usize::try_from(plugins.job_claimers).unwrap_or(2),
+    )
+}
+
 /// Starts the loop; `None` when it cannot start.
 pub(super) fn run_monitors(
     boot: &super::NodeConfig,
@@ -44,6 +52,7 @@ pub(super) fn run_monitors(
     if let Some(notifier) = &assembled.notifier {
         service = service.with_sender(Arc::clone(notifier) as _);
     }
+    let policy = policy(&boot.plugins);
     let scheduler = Scheduler::new(
         store,
         &boot.base,
@@ -56,7 +65,8 @@ pub(super) fn run_monitors(
         },
     )
     .ok()?
-    .with_backup_grace(i64::try_from(boot.plugins.alerting_backup_grace_millis).unwrap_or(10_000));
+    .with_backup_grace(i64::try_from(boot.plugins.alerting_backup_grace_millis).unwrap_or(10_000))
+    .with_policy(policy.0, policy.1);
     let (members, clock, hint) = (Arc::clone(membership), Arc::clone(clock), Arc::clone(hint));
     let mut seen = 0;
     let live_nodes = move || -> Vec<String> {
@@ -99,4 +109,22 @@ pub(super) fn run_monitors(
         let _ = scheduler.tick(clock.now_millis(), &refs);
     })
     .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::policy;
+    use crate::boot::config::plugins::{JobPlacement, Switches};
+
+    #[test]
+    fn the_scheduler_gets_the_placement_and_claimers_the_settings_name() {
+        let with = |job_placement, job_claimers| Switches {
+            job_placement,
+            job_claimers,
+            ..Switches::default()
+        };
+        assert_eq!(policy(&with(JobPlacement::Shard, 3)), (Some(true), 3));
+        assert_eq!(policy(&with(JobPlacement::Tenant, 1)), (Some(false), 1));
+        assert_eq!(policy(&with(JobPlacement::Manifest, 4)), (None, 4));
+    }
 }

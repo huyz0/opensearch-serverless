@@ -17,11 +17,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oss_blob::BlobStore;
-use oss_cluster::placement::{ShardKey, owner};
 use oss_format::MAX_MONITOR_BYTES;
 use oss_meta::{MetaError, Monitors, ScheduleRegistry};
 use serde_json::Value;
 
+use super::kinds::{cron_of, period_ms};
+use super::placement::Placement;
 use crate::ad_route::{Timing, latest_due};
 use crate::alerting_route::AlertingService;
 
@@ -113,6 +114,8 @@ pub struct Scheduler {
     /// How long a backup claimer waits after a slot is due before it asks;
     /// 0 asks at once, as the primary does.
     backup_grace_ms: i64,
+    /// Where the monitors are tried: per monitor, or per registry shard.
+    placement: Placement,
     state: Mutex<State>,
 }
 
@@ -144,28 +147,6 @@ impl crate::job_loop::JobKind for Scheduler {
     }
 }
 
-/// A period schedule's length in milliseconds; a cron schedule has none.
-fn period_ms(schedule: &str) -> Option<i64> {
-    let mut parts = schedule.split(':');
-    let (Some("period"), Some(interval), Some(unit)) = (parts.next(), parts.next(), parts.next())
-    else {
-        return None;
-    };
-    let unit = match unit {
-        "MINUTES" => 60_000_i64,
-        "HOURS" => 3_600_000,
-        "DAYS" => 86_400_000,
-        _ => return None,
-    };
-    interval.parse::<i64>().ok()?.checked_mul(unit)
-}
-
-/// A cron schedule's expression and zone; a period schedule has none.
-fn cron_of(schedule: &str) -> Option<(String, String)> {
-    let (zone, expression) = schedule.strip_prefix("cron:")?.split_once(':')?;
-    Some((expression.to_owned(), zone.to_owned()))
-}
-
 impl Scheduler {
     /// A scheduler for node `node` over the monitors under `base`, running
     /// them through `service`.
@@ -191,6 +172,7 @@ impl Scheduler {
             refresh_ms,
             timing,
             backup_grace_ms: 0,
+            placement: Placement::default(),
             state: Mutex::new(State::default()),
         })
     }
@@ -202,6 +184,15 @@ impl Scheduler {
     #[must_use]
     pub fn with_backup_grace(mut self, millis: i64) -> Self {
         self.backup_grace_ms = millis.max(0);
+        self
+    }
+
+    /// Where monitors are tried: `by_shard` places each registry shard on its
+    /// `claimers` nodes, which alone read it (`None` keeps every node reading
+    /// every shard and a monitor's own top `claimers` trying it).
+    #[must_use]
+    pub fn with_policy(mut self, by_shard: Option<bool>, claimers: usize) -> Self {
+        self.placement = Placement::new(by_shard, claimers);
         self
     }
 
@@ -341,6 +332,15 @@ impl Scheduler {
         let ready = now_ms.saturating_sub(self.timing.wait_ms());
         let hint = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            // A monitor this node no longer holds is not claimed: winning the
+            // slot would leave nobody to run it.
+            if !state
+                .owned
+                .iter()
+                .any(|m| m.tenant == c.tenant && m.id == c.id)
+            {
+                return Outcome::Gone;
+            }
             state.claims.get(&c.name).copied()
         };
         // A backup reads the claim first: a blind swap that loses is a billed write.
@@ -397,18 +397,6 @@ impl Scheduler {
         }
     }
 
-    /// Whether this node is the first (`Some(false)`) or second (`Some(true)`)
-    /// of the two live nodes that try `tenant/monitor`, or neither.
-    fn role(&self, name: &str, live: &[&str]) -> Option<bool> {
-        let key = ShardKey::new(name, 0);
-        let first = owner(key, live.iter().copied());
-        if first == Some(self.node.as_str()) {
-            return Some(false);
-        }
-        let rest: Vec<&str> = live.iter().copied().filter(|n| Some(*n) != first).collect();
-        (owner(key, rest.iter().copied()) == Some(self.node.as_str())).then_some(true)
-    }
-
     fn refresh(&self, state: &mut State, now_ms: i64, live: &[&str]) -> Result<(), MetaError> {
         state.refreshed_at = Some(now_ms);
         // ALLOC: one id a live node, once a refresh.
@@ -418,7 +406,9 @@ impl Scheduler {
             state.owned.clear();
             return Ok(());
         }
-        let tenants = state.cache.plan(&self.registry)?;
+        let tenants = state.cache.plan_with(&self.registry, &|shard| {
+            self.placement.reads(&self.node, live, shard)
+        })?;
         let mut held: HashMap<(String, String), Owned> = std::mem::take(&mut state.owned)
             .into_iter()
             .map(|o| ((o.tenant.clone(), o.id.clone()), o))
@@ -426,7 +416,8 @@ impl Scheduler {
         // ALLOC: one body buffer a refresh, MAX_MONITOR_BYTES.
         let mut buf = vec![0u8; MAX_MONITOR_BYTES];
         let mut owned = Vec::new();
-        for (tenant, changed) in tenants {
+        let mut shard_rankings: HashMap<usize, Vec<&str>> = HashMap::new();
+        for (tenant, changed, shard) in tenants {
             let monitors = Monitors::new(&self.store, &self.base, &tenant)?;
             let index = state.cache.index(&monitors, &tenant, changed)?;
             for (id, entry) in index.iter() {
@@ -437,7 +428,18 @@ impl Scheduler {
                 else {
                     continue;
                 };
-                let Some(backup) = self.role(&format!("{tenant}/{id}"), live) else {
+                let ranking = if self.placement.per_shard() {
+                    // ALLOC: one ranking a shard that holds a monitor, at most 256.
+                    shard_rankings
+                        .entry(shard)
+                        .or_insert_with(|| self.placement.ranking("", shard, live))
+                        .clone()
+                } else {
+                    // ALLOC: at most `claimers` ids, once a monitor a refresh.
+                    self.placement
+                        .ranking(&format!("{tenant}/{id}"), shard, live)
+                };
+                let Some(backup) = Placement::role_in(&self.node, &ranking) else {
                     continue;
                 };
                 let kept = held
