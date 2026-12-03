@@ -255,10 +255,11 @@ impl crate::search::ScrollViews for PitService {
         req: &mut Request<'_>,
         index: &str,
         keep_alive: u64,
+        only: Option<&[u32]>,
     ) -> Result<oss_format::PointInTime, RestError> {
         let mut buf = self.buffer(req)?;
         self.pits
-            .capture(&self.descriptors, index, keep_alive, &mut buf)
+            .capture_shards(&self.descriptors, index, keep_alive, only, &mut buf)
             .map_err(|e| capture_refusal(index, e))
     }
 
@@ -294,6 +295,9 @@ fn capture_refusal(index: &str, e: CaptureError) -> RestError {
                 "shard {shard} of {index} has published nothing yet, so there is no commit to freeze"
             ),
         ),
+        CaptureError::NoShardNamed => RestError::illegal_argument(format!(
+            "[preference] names no shard of [{index}], and a scroll here pages over the shards it names"
+        )),
         CaptureError::Replaced => refuse(409, "point_in_time_conflict", e.to_string()),
         CaptureError::Meta(e) => failed(&e),
     }

@@ -285,3 +285,37 @@ fn a_layout_that_cannot_be_read_is_refused_before_anything_is_written() {
         assert_eq!(sent, [(Get, 1)], "{:?}", b.kind);
     }
 }
+
+#[test]
+fn a_narrowed_capture_freezes_and_reads_only_the_shards_it_names() {
+    for b in all() {
+        let (d, p) = setup(&b);
+        index(&d, "logs", "u1", 3);
+        // Shards 0 and 2 have published nothing: reading either would refuse.
+        publish(&*b.store, "logs", "u1", 1, 5);
+        let (view, sent) = counted(b.meter(), || {
+            p.capture_shards(&d, "logs", KEEP_ALIVE, Some(&[1, 7]), &mut buf())
+                .unwrap()
+        });
+        // The constant of a capture and one manifest: the named shard's.
+        let want = b.budget(
+            &[(Get, 4), (Head, 1), (Put, 3)],
+            &[(Get, 4), (GetRange, 1), (Head, 1), (Put, 3)],
+        );
+        assert_eq!(sent, want, "{:?}", b.kind);
+        assert_eq!(
+            view.shards
+                .iter()
+                .map(|s| (s.shard, s.term))
+                .collect::<Vec<_>>(),
+            [(1, 5)]
+        );
+        assert_eq!(p.read(&view.id, &mut buf()).unwrap(), Some(view.clone()));
+        let (got, sent) = counted(b.meter(), || {
+            p.capture_shards(&d, "logs", KEEP_ALIVE, Some(&[7]), &mut buf())
+        });
+        assert!(matches!(got, Err(CaptureError::NoShardNamed)));
+        assert_eq!(sent, [(Get, 1)], "only the descriptor: {:?}", b.kind);
+        assert_eq!(p.live(&mut buf()).unwrap().len(), 1, "only the first view");
+    }
+}

@@ -210,3 +210,96 @@ fn preference_combines_with_routing_and_spans_several_indexes() {
     );
     assert_eq!(asynch.status, 400, "{}", asynch.text());
 }
+
+/// The ids a scroll answers, followed to its empty page, and its first
+/// page's total.
+fn scrolled(cluster: &Cluster, target: &str) -> (BTreeSet<String>, u64) {
+    let first = cluster.call(0, "POST", target, Some("{\"size\":5}"));
+    assert_eq!(first.status, 200, "{}", first.text());
+    let mut page = json_of(&first.text());
+    let total = page["hits"]["total"]["value"].as_u64().expect("total");
+    let mut seen = BTreeSet::new();
+    loop {
+        let mine = ids(&page);
+        if mine.is_empty() {
+            break;
+        }
+        assert!(mine.is_disjoint(&seen), "a page repeats a document: {page}");
+        seen.extend(mine);
+        let id = page["_scroll_id"].as_str().expect("scroll id");
+        let next = cluster.call(
+            0,
+            "POST",
+            "/_search/scroll",
+            Some(&format!("{{\"scroll\":\"1m\",\"scroll_id\":\"{id}\"}}")),
+        );
+        assert_eq!(next.status, 200, "{}", next.text());
+        page = json_of(&next.text());
+    }
+    (seen, total)
+}
+
+#[test]
+fn a_scroll_reads_only_the_shards_its_preference_names() {
+    let cluster = cluster();
+    let mut seen = BTreeSet::new();
+    for shard in 0..3 {
+        let (mine, total) = scrolled(
+            &cluster,
+            &format!("/three/_search?scroll=1m&preference=_shards:{shard}|_local"),
+        );
+        let count = json_of(
+            &cluster
+                .call(
+                    0,
+                    "GET",
+                    &format!("/three/_count?preference=_shards:{shard}"),
+                    None,
+                )
+                .text(),
+        );
+        assert_eq!(
+            total,
+            count["count"].as_u64().expect("count"),
+            "shard {shard}"
+        );
+        assert_eq!(mine.len() as u64, total, "shard {shard}");
+        assert!(mine.is_disjoint(&seen), "shard {shard} repeats a document");
+        seen.extend(mine);
+    }
+    assert_eq!(seen.len(), DOCS);
+    // Any other preference reads every shard.
+    let (all, _) = scrolled(&cluster, "/three/_search?scroll=1m&preference=_local");
+    assert_eq!(all.len(), DOCS);
+    // No shard named: refused, with no view left pinned.
+    let live = |cluster: &Cluster| {
+        json_of(
+            &cluster
+                .call(0, "GET", "/_search/point_in_time/_all", None)
+                .text(),
+        )["pits"]
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    let before = live(&cluster);
+    let none = cluster.call(
+        0,
+        "POST",
+        "/three/_search?scroll=1m&preference=_shards:9",
+        Some("{}"),
+    );
+    assert_eq!(none.status, 400, "{}", none.text());
+    assert_eq!(live(&cluster), before, "a refused scroll pins nothing");
+    let bad = cluster.call(
+        0,
+        "POST",
+        "/three/_search?scroll=1m&preference=_shards:x",
+        Some("{}"),
+    );
+    assert_eq!(bad.status, 400, "{}", bad.text());
+    assert!(
+        bad.text().contains("number_format_exception"),
+        "{}",
+        bad.text()
+    );
+}
