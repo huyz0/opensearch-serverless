@@ -386,7 +386,12 @@ fn cat_thread_pool_draws_the_asking_nodes_pools_with_stock_columns() {
         .map(|row| row["name"].as_str().expect("name"))
         .collect();
     assert_eq!(names, ["search", "write"], "{search}");
-    assert_eq!(v[0]["type"], "fixed", "{search}");
+    assert_eq!(v[0]["type"], "resizable", "{search}");
+    assert_eq!(v[1]["type"], "fixed", "{search}");
+    let waits = text(&r, "/_cat/thread_pool/write?h=name,twt,pl&format=json");
+    let w: serde_json::Value = serde_json::from_str(&waits).expect("json");
+    assert_eq!(w[0]["name"], "write", "{waits}");
+    assert_eq!(w[0]["twt"], "-1", "{waits}");
     let none = text(&r, "/_cat/thread_pool/nosuch");
     assert!(none.trim().is_empty(), "{none}");
 }
@@ -402,8 +407,41 @@ fn cat_recovery_answers_no_recoveries_with_stock_columns() {
         .expect("header")
         .split_whitespace()
         .collect();
-    assert_eq!(header[..4], ["index", "shard", "time", "type"], "{plain}");
-    assert!(header.contains(&"bytes_percent"), "{plain}");
+    assert_eq!(
+        header,
+        [
+            "index",
+            "shard",
+            "time",
+            "type",
+            "stage",
+            "source_host",
+            "source_node",
+            "target_host",
+            "target_node",
+            "repository",
+            "snapshot",
+            "files",
+            "files_recovered",
+            "files_percent",
+            "files_total",
+            "bytes",
+            "bytes_recovered",
+            "bytes_percent",
+            "bytes_total",
+            "translog_ops",
+            "translog_ops_recovered",
+            "translog_ops_percent",
+        ],
+        "{plain}"
+    );
+    let aliased = text(&r, "/_cat/recovery?v&h=i,s,to,tor,top");
+    let aliased: Vec<&str> = aliased.split_whitespace().collect();
+    assert_eq!(
+        aliased,
+        ["i", "s", "to", "tor", "top"],
+        "stock heads a column as asked"
+    );
     assert_eq!(plain.lines().count(), 1, "no rows: {plain}");
     let one = text(&r, "/_cat/recovery/logs?format=json");
     assert_eq!(one.trim(), "[]");

@@ -34,7 +34,7 @@ const PARAMS: &[&str] = &[
 ];
 
 /// `_cat/thread_pool`'s columns.
-const POOL_COLUMNS: [&str; 20] = [
+const POOL_COLUMNS: [&str; 22] = [
     "node_name",
     "node_id",
     "ephemeral_node_id",
@@ -51,10 +51,12 @@ const POOL_COLUMNS: [&str; 20] = [
     "rejected",
     "largest",
     "completed",
+    "total_wait_time",
     "core",
     "max",
     "size",
     "keep_alive",
+    "parallelism",
 ];
 
 /// The columns drawn when `h` names none.
@@ -78,14 +80,16 @@ const POOL_ALIASES: &[(&str, &str)] = &[
     ("r", "rejected"),
     ("l", "largest"),
     ("c", "completed"),
+    ("twt", "total_wait_time"),
     ("cr", "core"),
     ("mx", "max"),
     ("sz", "size"),
     ("ka", "keep_alive"),
+    ("pl", "parallelism"),
 ];
 
-/// Stock's pools, by name and kind, as `ThreadPool.Names` lists the ones
-/// every node has.
+/// Stock's pools, by name and kind, as `ThreadPool.THREAD_POOL_TYPES` types
+/// the ones every node registers.
 const POOLS: &[(&str, &str)] = &[
     ("analyze", "fixed"),
     ("fetch_shard_started", "scaling"),
@@ -94,18 +98,33 @@ const POOLS: &[(&str, &str)] = &[
     ("force_merge", "fixed"),
     ("generic", "scaling"),
     ("get", "fixed"),
+    ("index_searcher", "resizable"),
     ("listener", "fixed"),
     ("management", "scaling"),
+    ("merge", "scaling"),
     ("refresh", "scaling"),
-    ("search", "fixed"),
-    ("search_throttled", "fixed"),
+    ("remote_download", "scaling"),
+    ("remote_purge", "scaling"),
+    ("remote_recovery", "scaling"),
+    ("remote_refresh_retry", "scaling"),
+    ("remote_state_checksum", "fixed"),
+    ("remote_state_read", "fixed"),
+    ("search", "resizable"),
+    ("search_throttled", "resizable"),
     ("snapshot", "scaling"),
+    ("snapshot_deletion", "scaling"),
+    ("stream_search", "resizable"),
+    ("system_read", "fixed"),
+    ("system_write", "fixed"),
+    ("translog_recovery", "fixed"),
+    ("translog_sync", "fixed"),
+    ("translog_transfer", "scaling"),
     ("warmer", "scaling"),
     ("write", "fixed"),
 ];
 
 /// `_cat/recovery`'s columns.
-const RECOVERY_COLUMNS: [&str; 24] = [
+const RECOVERY_COLUMNS: [&str; 26] = [
     "index",
     "shard",
     "start_time",
@@ -129,6 +148,8 @@ const RECOVERY_COLUMNS: [&str; 24] = [
     "bytes_recovered",
     "bytes_percent",
     "bytes_total",
+    "translog_ops",
+    "translog_ops_recovered",
     "translog_ops_percent",
 ];
 
@@ -153,7 +174,42 @@ const RECOVERY_DEFAULTS: &[&str] = &[
     "bytes_recovered",
     "bytes_percent",
     "bytes_total",
+    "translog_ops",
+    "translog_ops_recovered",
     "translog_ops_percent",
+];
+
+/// Stock's other names for the recovery columns.
+const RECOVERY_ALIASES: &[(&str, &str)] = &[
+    ("i", "index"),
+    ("idx", "index"),
+    ("s", "shard"),
+    ("sh", "shard"),
+    ("start", "start_time"),
+    ("start_millis", "start_time_millis"),
+    ("stop", "stop_time"),
+    ("stop_millis", "stop_time_millis"),
+    ("t", "time"),
+    ("ti", "time"),
+    ("ty", "type"),
+    ("st", "stage"),
+    ("shost", "source_host"),
+    ("snode", "source_node"),
+    ("thost", "target_host"),
+    ("tnode", "target_node"),
+    ("rep", "repository"),
+    ("snap", "snapshot"),
+    ("f", "files"),
+    ("fr", "files_recovered"),
+    ("fp", "files_percent"),
+    ("tf", "files_total"),
+    ("b", "bytes"),
+    ("br", "bytes_recovered"),
+    ("bp", "bytes_percent"),
+    ("tb", "bytes_total"),
+    ("to", "translog_ops"),
+    ("tor", "translog_ops_recovered"),
+    ("top", "translog_ops_percent"),
 ];
 
 /// What the tables are drawn from.
@@ -192,7 +248,11 @@ impl CatNode {
             .filter(|(pool, _)| patterns.as_deref().is_none_or(|p| matches_any(p, pool)))
         {
             let zero = || Some("0".to_owned());
-            // ALLOC: twenty short cells a pool, a fixed set.
+            let unset = || Some("-1".to_owned());
+            // ALLOC: twenty-two short cells a pool, a fixed set. A node runs
+            // no such pool, so the counts are zero, the queue bound and wait
+            // time stock's "not set" -1, and the sizes empty, as stock draws
+            // a pool it has no info for.
             table.row_opt([
                 Some(name.to_owned()),
                 Some(self.local.clone()),
@@ -206,13 +266,15 @@ impl CatNode {
                 zero(),
                 zero(),
                 zero(),
+                unset(),
                 zero(),
                 zero(),
                 zero(),
-                zero(),
+                unset(),
                 None,
                 None,
-                zero(),
+                None,
+                None,
                 None,
             ]);
         }
@@ -225,7 +287,9 @@ impl CatNode {
     fn recovery(req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let format = req.param("format");
         let verbose = flag(req, "v", false);
-        let mut table = Table::new(RECOVERY_COLUMNS).with_defaults(RECOVERY_DEFAULTS);
+        let mut table = Table::new(RECOVERY_COLUMNS)
+            .with_defaults(RECOVERY_DEFAULTS)
+            .with_aliases(RECOVERY_ALIASES);
         table
             .shape(req.param("h").as_deref(), req.param("s").as_deref())
             .map_err(RestError::illegal_argument)?;
