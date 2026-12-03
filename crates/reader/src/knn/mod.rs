@@ -252,11 +252,13 @@ fn check_method(knn: &Knn, method: &MethodParameters, engine: Engine) -> Result<
 /// their answers and, when one is a top-k query, the segments, opened once
 /// for the search to reuse. A top-k `knn` query is the best `k` of the whole
 /// shard, so it is computed before the query tree is built; a radial one
-/// only needs the `nested` path around it.
+/// only needs the `nested` path around it. `named_scores`: named queries
+/// are scored on their own, so a `percolate` under one gives its scores.
 pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
     shard: &'s crate::OpenShard<S>,
     query: Option<&Query>,
     cx: &QueryContext<'_>,
+    named_scores: bool,
 ) -> Result<
     Option<(
         KnnResults,
@@ -279,7 +281,9 @@ pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
     if query.is_some_and(any) {
         crate::vector_warm::warm(shard);
     }
-    let percolates = query.map(crate::percolate::nodes).unwrap_or_default();
+    let percolates = query
+        .map(|q| crate::percolate::nodes(q, named_scores))
+        .unwrap_or_default();
     if nodes.is_empty() && percolates.is_empty() {
         return Ok((!scopes.is_empty()).then(|| {
             (

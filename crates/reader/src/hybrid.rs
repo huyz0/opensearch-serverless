@@ -286,7 +286,7 @@ fn shared_knn<S: BlobStore + 'static>(
         volatile: None,
         unmapped: crate::unmapped::Unmapped::Lenient,
     };
-    Ok(crate::knn::prepare(shard, Some(tree), &cx)
+    Ok(crate::knn::prepare(shard, Some(tree), &cx, true)
         .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
         .map(|(answers, _segments)| answers))
 }

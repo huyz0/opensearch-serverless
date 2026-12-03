@@ -272,7 +272,7 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     };
     let (knn, early) = match shared {
         Some(_) => (None, None),
-        None => crate::knn::prepare(shard, source.query.as_ref(), &cx)
+        None => crate::knn::prepare(shard, source.query.as_ref(), &cx, source.named_scores)
             .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
             .unzip(),
     };
