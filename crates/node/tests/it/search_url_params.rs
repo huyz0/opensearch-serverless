@@ -228,6 +228,9 @@ fn msearch_url_parameters_that_tune_are_accepted_and_the_total_can_be_a_number()
         "?pre_filter_shard_size=1",
         "?search_type=query_then_fetch",
         "?ccs_minimize_roundtrips=true",
+        "?ignore_throttled=true",
+        "?allow_no_indices=false",
+        "?expand_wildcards=open",
     ] {
         let (status, text) = msearch(query, "{}");
         assert_eq!(status, 200, "{query}: {text}");
