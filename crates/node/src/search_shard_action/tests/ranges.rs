@@ -49,6 +49,7 @@ fn part(format: Format, buckets: Vec<RangeBucket>, subs: BucketSubs) -> Partial 
         value: Part::Range(Box::new(RangeResult {
             keyed: false,
             format: None,
+            zone: None,
             buckets,
             sub_meta: subs.meta,
             subs: subs.lists,

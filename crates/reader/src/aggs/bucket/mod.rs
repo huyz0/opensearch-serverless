@@ -127,6 +127,8 @@ mod date_range_math_tests;
 #[cfg(test)]
 mod date_range_tests;
 #[cfg(test)]
+mod date_range_zone_tests;
+#[cfg(test)]
 mod filters_collect_tests;
 #[cfg(test)]
 mod filters_tests;
