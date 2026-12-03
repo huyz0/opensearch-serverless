@@ -1,7 +1,13 @@
 //! The vector warm's and the nested objects' variables.
 
+use std::sync::{Mutex, PoisonError};
+
 use super::{FS, lookup, with};
 use crate::boot::config::*;
+
+/// `apply` sets process-wide switches (the vector warm, the ramp), so the
+/// tests that call it take turns.
+static APPLY: Mutex<()> = Mutex::new(());
 
 // docs/specs/reader-vector-warm AC-5
 #[test]
@@ -17,6 +23,7 @@ fn the_vector_warm_is_at_the_first_knn_search_unless_asked_to_be_at_open() {
 // docs/specs/reader-vector-warm AC-5
 #[test]
 fn the_variable_reaches_the_engine() {
+    let _turn = APPLY.lock().unwrap_or_else(PoisonError::into_inner);
     let mut node = crate::assemble::Config::new("", "n1", [0; 6]);
     let on = NodeConfig::from_lookup(lookup(&with(&[("OSS_VECTOR_WARM_AT_OPEN", "true")])))
         .expect("valid");
@@ -118,6 +125,7 @@ fn the_reader_ramp_is_on_by_default_off_at_zero_and_its_bounds_are_checked() {
 // docs/specs/reader-slow-start, Switch
 #[test]
 fn the_ramp_variables_reach_placement() {
+    let _turn = APPLY.lock().unwrap_or_else(PoisonError::into_inner);
     let mut node = crate::assemble::Config::new("", "n1", [0; 6]);
     let on = NodeConfig::from_lookup(lookup(&with(&[]))).expect("valid");
     super::super::apply::apply(&on, &mut node);

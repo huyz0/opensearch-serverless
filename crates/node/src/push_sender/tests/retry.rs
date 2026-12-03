@@ -271,12 +271,14 @@ struct AnswersThen {
 impl PushLink for AnswersThen {
     fn send(&self, _: &str, _: &PushRequest) -> Result<bool, LinkError> {
         self.seen.fetch_add(1, Ordering::SeqCst);
-        let left = self.answers.load(Ordering::SeqCst);
-        if left == 0 {
-            return Err(LinkError);
-        }
-        self.answers.store(left.saturating_sub(1), Ordering::SeqCst);
-        Ok(true)
+        // One atomic step: a wave sends in parallel, and a load then a store
+        // let two sends take the last answer.
+        self.answers
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .map(|_| true)
+            .map_err(|_| LinkError)
     }
 }
 
