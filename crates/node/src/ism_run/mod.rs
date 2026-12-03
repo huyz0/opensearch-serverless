@@ -133,7 +133,7 @@ fn run_action(record: &Value, action: &Value, at: usize, now: i64, backend: &dyn
     let (spent, last) = match retry_at {
         Some(_) => (consumed.saturating_add(1), json!(now)),
         None if resumed => (consumed, record["action"]["last_retry_time"].clone()),
-        None => (consumed, Value::Null),
+        None => (consumed, json!(0)),
     };
     let exhausted = failed && retry_at.is_none();
     out["action"] = json!({"name": name, "start_time": now, "index": at, "failed": exhausted,
@@ -262,7 +262,7 @@ pub fn evaluate(record: &Value, policy: &Value, now: i64, backend: &dyn Backend)
     }
     let started = record["action"]["start_time"].as_i64().unwrap_or(now);
     out["action"] = json!({"name": "transition", "start_time": started, "index": -1,
-        "failed": false, "consumed_retries": 0, "last_retry_time": null});
+        "failed": false, "consumed_retries": 0, "last_retry_time": 0});
     out["step"] = json!({"name": "attempt_transition_step", "start_time": started,
         "step_status": "condition_not_met"});
     out["info"] = json!({"message": format!("Evaluating transition conditions [index={}]", record["index"].as_str().unwrap_or_default())});
