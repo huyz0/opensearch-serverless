@@ -52,7 +52,7 @@ fn a_parent_pipeline_aggregation_works_on_the_buckets_that_hold_it() {
     assert!(plain.contains(r#""c":{"value":"#), "{plain}");
     let (status, typed) = post("typed_keys=true", PARENT);
     assert_eq!(status, 200, "{typed}");
-    assert!(typed.contains(r#""simple_value#d":{"value":"#), "{typed}");
+    assert!(typed.contains(r#""derivative#d":{"value":"#), "{typed}");
     assert!(typed.contains(r#""simple_value#c":{"value":"#), "{typed}");
     let sorted = PARENT.replace(
         r#""c":{"cumulative_sum":{"buckets_path":"_count"}}"#,
@@ -61,6 +61,10 @@ fn a_parent_pipeline_aggregation_works_on_the_buckets_that_hold_it() {
     let (status, text) = post("", &sorted);
     assert_eq!(status, 200, "{text}");
     assert_eq!(text.matches(r#""doc_count":"#).count(), 1, "{text}");
+    let per_second = PARENT.replace(r#""buckets_path":"s""#, r#""buckets_path":"s","unit":"1s""#);
+    let (status, text) = post("", &per_second);
+    assert_eq!(status, 200, "{text}");
+    assert!(text.contains(r#","normalized_value":"#), "{text}");
     let bad = PARENT.replace(r#""buckets_path":"s""#, r#""buckets_path":"nope""#);
     let (status, text) = post("", &bad);
     assert_eq!(status, 400, "{text}");

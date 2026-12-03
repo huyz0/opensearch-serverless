@@ -311,11 +311,16 @@ fn a_parent_pipeline_under_a_nested_aggregation_or_a_sibling_one_in_a_bucket_is_
         "{}",
         f.reason
     );
-    let unit = request(
+    let format = request(
         "h",
-        &pipe("h", "p", "derivative", r#""buckets_path":"s","unit":"1d""#),
+        &pipe(
+            "h",
+            "p",
+            "derivative",
+            r#""buckets_path":"s","format":"0.0""#,
+        ),
     );
-    let f = parse_chunks([unit.as_bytes()])
+    let f = parse_chunks([format.as_bytes()])
         .expect_err("refused")
         .into_failure();
     assert!(
