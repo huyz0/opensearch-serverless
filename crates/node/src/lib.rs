@@ -53,6 +53,8 @@ pub mod cluster_live;
 #[cfg(feature = "writer")]
 pub mod cluster_owner;
 #[cfg(feature = "writer")]
+mod cluster_plugin_keys;
+#[cfg(feature = "writer")]
 pub mod cluster_route;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 mod cluster_state_index;

@@ -110,3 +110,60 @@ fn with_ism_off_its_paths_answer_no_handler_found() {
         assert!(r.text().contains("no handler found"), "{}", r.text());
     }
 }
+
+const INTERVAL: &str = "plugins.index_state_management.job_interval";
+
+#[test]
+fn the_job_interval_is_checked_stored_and_removed_as_the_plugin_does() {
+    let (node, _store, budget) = assembled_with(&config(), 256 << 20);
+    let running = node
+        .start(
+            TcpListener::bind("127.0.0.1:0").expect("binds"),
+            support::server_config(),
+            &budget,
+        )
+        .expect("starts");
+    let put = |value: &str| {
+        call(
+            &running,
+            "PUT",
+            "/_cluster/settings",
+            Some(&format!(r#"{{"persistent":{{"{INTERVAL}":{value}}}}}"#)),
+        )
+    };
+    let set = put("1");
+    assert_eq!(set.status, 200, "{}", set.text());
+    let read = call(
+        &running,
+        "GET",
+        "/_cluster/settings?flat_settings=true",
+        None,
+    );
+    assert!(
+        read.text().contains(&format!(r#""{INTERVAL}":"1""#)),
+        "{}",
+        read.text()
+    );
+    for bad in ["0", "-2", r#""soon""#] {
+        let r = put(bad);
+        assert_eq!(r.status, 400, "{bad}: {}", r.text());
+        assert!(r.text().contains("job_interval"), "{}", r.text());
+    }
+    // a refused value changed nothing
+    let read = call(
+        &running,
+        "GET",
+        "/_cluster/settings?flat_settings=true",
+        None,
+    );
+    assert!(read.text().contains(&format!(r#""{INTERVAL}":"1""#)));
+    let gone = put("null");
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    let read = call(
+        &running,
+        "GET",
+        "/_cluster/settings?flat_settings=true",
+        None,
+    );
+    assert!(!read.text().contains("job_interval"), "{}", read.text());
+}

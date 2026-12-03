@@ -111,7 +111,11 @@ fn an_invalid_policy_is_refused_naming_what_is_wrong() {
             "min_doc_count",
         ),
         (
-            with(POLICY, "\"min_index_age\":\"2d\"", "\"min_doc_count\":\"5\""),
+            with(
+                POLICY,
+                "\"min_index_age\":\"2d\"",
+                "\"min_doc_count\":\"5\"",
+            ),
             "number of documents",
         ),
         (

@@ -77,15 +77,19 @@ fn registry_check(
         // the register is read by Java nodes too, which follow keys this
         // node reads once at boot.
         let refused = match registry.get(key) {
-            Some(setting) => value.as_deref().and_then(|v| setting.check(v).err()),
-            None if key.starts_with(oss_types::settings::INDEX_PREFIX) => {
-                registry.check_update(key, value.as_deref()).err()
-            }
-            None => None,
+            Some(setting) => value
+                .as_deref()
+                .and_then(|v| setting.check(v).err())
+                .map(|e| e.message),
+            None if key.starts_with(oss_types::settings::INDEX_PREFIX) => registry
+                .check_update(key, value.as_deref())
+                .err()
+                .map(|e| e.message),
+            None => crate::cluster_plugin_keys::refusal(key, value.as_deref()),
         };
-        if let Some(e) = refused {
+        if let Some(message) = refused {
             // ALLOC: error path; the refusal's words.
-            return Err(refuse(400, "illegal_argument_exception", e.message));
+            return Err(refuse(400, "illegal_argument_exception", message));
         }
         if registry.get(key).is_some() || key.starts_with(oss_types::settings::INDEX_PREFIX) {
             continue;
