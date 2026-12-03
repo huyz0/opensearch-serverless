@@ -49,6 +49,20 @@ pub(super) fn wire(
         )));
 }
 
+/// Applies the task settings the node starts with: the longest a wait is held
+/// and the most running tasks one user holds.
+#[cfg(feature = "coordinator")]
+pub(super) fn limits(assembled: &crate::assemble::Assembled, config: &super::NodeConfig) {
+    crate::by_query::set_wait_max_secs(config.plugins.tasks_wait_max_secs);
+    assembled.tasks.set_per_owner_max(
+        usize::try_from(config.plugins.tasks_per_owner_max).unwrap_or(usize::MAX),
+    );
+}
+
+/// Without the coordinator role there are no task limits to apply.
+#[cfg(not(feature = "coordinator"))]
+pub(super) fn limits(_: &crate::assemble::Assembled, _: &super::NodeConfig) {}
+
 /// Without the coordinator role a node keeps no tasks, so the slot stays empty.
 #[cfg(not(feature = "coordinator"))]
 pub(super) fn wire(

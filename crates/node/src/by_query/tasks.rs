@@ -12,8 +12,6 @@ use oss_rest::RestError;
 
 use super::task_forward::TaskSend;
 
-pub use limit::set_per_owner_max;
-
 /// The most tasks running at once; each has a thread.
 pub(super) const MAX_RUNNING: usize = 32;
 /// The most finished tasks kept.
@@ -69,6 +67,7 @@ pub struct Tasks {
     budget: MemoryBudget,
     state: Mutex<State>,
     forward: OnceLock<Arc<dyn TaskSend>>,
+    per_owner: limit::Cap,
 }
 
 /// Whose a task id is.
@@ -95,6 +94,7 @@ impl Tasks {
             budget: budget.clone(),
             state: Mutex::new(State::default()),
             forward: OnceLock::new(),
+            per_owner: limit::Cap::new(),
         }
     }
 
@@ -150,9 +150,9 @@ impl Tasks {
         if state.running.iter().filter(|e| !e.scheduled).count() >= MAX_RUNNING {
             return Err(rejected("too many tasks are running on this node"));
         }
-        if limit::over_cap(&state.running, owner) {
+        if self.per_owner.reached(&state.running, owner) {
             return Err(rejected(
-                "this user already has too many tasks running on this node",
+                "this user already has the most background tasks allowed on this node (serverless.tasks.per_owner.max)",
             ));
         }
         let held = self

@@ -16,7 +16,6 @@ mod tasks;
 mod tasks_all;
 mod tasks_route;
 mod tasks_wait;
-use tasks::set_per_owner_max;
 pub use tasks_wait::set_wait_max_secs;
 
 use std::sync::Arc;
@@ -179,11 +178,4 @@ pub fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Router, Ro
             }
         })?;
     tasks_route::routes(router, updates)
-}
-
-/// Applies the task settings the node starts with: the longest a wait is held
-/// and the most running tasks one user holds.
-pub fn tune(wait_max_secs: u64, per_owner_max: u64) {
-    set_wait_max_secs(wait_max_secs);
-    set_per_owner_max(usize::try_from(per_owner_max).unwrap_or(8));
 }
