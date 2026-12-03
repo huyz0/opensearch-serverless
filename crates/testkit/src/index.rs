@@ -31,15 +31,18 @@ use lucene_index::index_writer::{
 use lucene_index::segment_info::LuceneVersion;
 use lucene_store::{ByteBuffersDirectory, Directory};
 
+mod builder;
 mod decimals;
 mod geo;
 mod model;
+mod multi;
 mod nested;
 mod support;
 use support::{encode_id, json_string, register, sortable, term};
 
 pub use decimals::{SCALING_FACTOR, doc_double, doc_float, doc_half, doc_scaled, doc_scaled_long};
 pub use geo::doc_geo;
+pub use multi::doc_multi;
 pub use nested::{NESTED_CHILDREN, nested_deep_word, nested_number, nested_word};
 
 /// The mapping of `spec`'s index.
@@ -56,6 +59,7 @@ pub fn mapping(spec: &Spec) -> String {
         out.push_str(r#","e":{"type":"keyword"}"#);
     }
     geo::mapping(spec, &mut out);
+    multi::mapping(spec, &mut out);
     decimals::mapping(spec, &mut out);
     nested::mapping(spec, &mut out);
     out.push_str("}}");
@@ -137,6 +141,8 @@ pub struct Spec {
     pub decimals: bool,
     /// Whether documents hold a `geo_point` field `g` ([`doc_geo`]).
     pub geo: bool,
+    /// Whether documents hold a multi-valued `long` field `mv` ([`doc_multi`]).
+    pub multi: bool,
     /// Whether the mapping holds a `keyword` field `e` that no document has a value for.
     pub empty_keyword: bool,
 }
@@ -159,75 +165,9 @@ impl Spec {
             nested: 0,
             decimals: false,
             geo: false,
+            multi: false,
             empty_keyword: false,
         }
-    }
-
-    /// Maps a `keyword` field `e` that no document has a value for.
-    pub fn with_empty_keyword(mut self) -> Self {
-        self.empty_keyword = true;
-        self
-    }
-
-    /// Adds the `geo_point` field `g` ([`doc_geo`]).
-    pub fn with_geo(mut self) -> Self {
-        self.geo = true;
-        self
-    }
-
-    /// Adds the `double` field `d` and the `float` field `f`.
-    pub fn with_decimals(mut self) -> Self {
-        self.decimals = true;
-        self
-    }
-
-    /// Commits after every `docs` documents.
-    pub fn segments_of(mut self, docs: usize) -> Self {
-        self.docs_per_segment = docs.max(1);
-        self
-    }
-
-    /// Adds `n` keyword fields, `k0` to `k<n-1>`.
-    pub fn with_keywords(mut self, n: usize) -> Self {
-        self.keywords = n;
-        self
-    }
-
-    /// Adds `n` text fields, `x0` to `x<n-1>`.
-    pub fn with_texts(mut self, n: usize) -> Self {
-        self.texts = n;
-        self
-    }
-
-    /// Adds the 3-dimensional vector field `v`, one document in five without a value.
-    pub fn with_vectors(mut self, similarity: VectorSimilarityFunction) -> Self {
-        self.vectors = Some(similarity);
-        self
-    }
-
-    /// Gives the vector field `dimension` components, drawn from a fixed
-    /// generator ([`spec_vector`]), for a test that needs a realistic size.
-    pub fn with_vector_dimension(mut self, dimension: usize) -> Self {
-        self.vector_dimension = dimension;
-        self
-    }
-
-    /// Gives the index these settings, a JSON object of flat dotted keys.
-    pub fn with_settings(mut self, json: &str) -> Self {
-        json.clone_into(&mut self.settings);
-        self
-    }
-
-    /// Writes each segment as separate files rather than a compound file.
-    pub fn separate_files(mut self) -> Self {
-        self.compound = false;
-        self
-    }
-
-    /// Pads each `_source` with `bytes` bytes.
-    pub fn padded(mut self, bytes: usize) -> Self {
-        self.source_padding = bytes;
-        self
     }
 }
 
@@ -257,6 +197,7 @@ pub fn doc_source(spec: &Spec, i: usize) -> String {
     }
     decimals::source(spec, i, &mut out);
     geo::source(spec, i, &mut out);
+    multi::source(spec, i, &mut out);
     nested::source(spec, i, &mut out);
     out.push_str(&format!(
         r#","pad":"{}"}}"#,
@@ -332,6 +273,7 @@ fn document(spec: &Spec, i: usize) -> ExplicitDocument {
     };
     decimals::fields(spec, i, &mut doc);
     geo::fields(spec, i, &mut doc);
+    multi::fields(spec, i, &mut doc);
     for k in 0..spec.keywords {
         let value = doc_keyword(i, k);
         doc.fields.inverted.push(InvertedField {
@@ -420,6 +362,7 @@ pub fn lucene_files(spec: &Spec) -> Vec<(String, Vec<u8>)> {
         }
         nested::register(&mut w, spec);
         geo::register(&mut w, spec);
+        multi::register(&mut w, spec);
         let mut start = nested::add_blocks(&mut w, spec);
         while start < spec.docs {
             let end = spec.docs.min(start + spec.docs_per_segment);

@@ -26,7 +26,7 @@ Chosen by two independent design reviews, which agreed (2026-12-03): reserve up 
 **Differs:** stock makes each sketch only when its bucket first sees a value, and does not count digests against a breaker. So a request that stock serves can be refused here when its buckets' worst case does not fit. That happens with many buckets over a large field span, or a keyword `terms` over many terms (listed in compatibility.md).
 
 **Follow-ups, not in this change:**
-- Narrow a date histogram's bound by the query's range on its field (Dashboards always sends one).
+- Narrow a date histogram's bound by the query's range on its field (Dashboards always sends one): done in docs/specs/query-range-bound.
 - Enforce the engine's existing `lucene_util::memory` scope with a counting allocator, behind a setting, so the reservation can follow what is actually made.
 
 ## Acceptance criteria

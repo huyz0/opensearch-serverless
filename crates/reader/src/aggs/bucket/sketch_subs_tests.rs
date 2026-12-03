@@ -8,6 +8,7 @@
 // fails it as it should.
 #![allow(clippy::arithmetic_side_effects)]
 
+use crate::aggs::bucket::query_ranges::QueryRanges;
 use std::sync::Arc;
 
 use lucene_analysis::Analyzer;
@@ -132,7 +133,8 @@ fn each_bucket_reserves_its_sketch() {
     // 53 buckets (keyed_subs_tests), each with a sketch at precision 14
     // and a reduce's registers.
     assert_eq!(
-        keyed_subs::reserved(&shard, &sketched) - keyed_subs::reserved(&shard, &plain),
+        keyed_subs::reserved(&shard, &sketched, QueryRanges::NONE)
+            - keyed_subs::reserved(&shard, &plain, QueryRanges::NONE),
         53 * (hll::sketch_bytes(14) + (1 << 14))
     );
     let range = aggs(
@@ -142,7 +144,8 @@ fn each_bucket_reserves_its_sketch() {
         r#"{"aggs":{"r":{"range":{"field":"n","ranges":[{"to":1},{"from":1}]},"aggs":{"p":{"min":{"field":"n"}}}}}}"#,
     );
     assert_eq!(
-        fixed_subs::reserved(&shard, &range) - fixed_subs::reserved(&shard, &range_plain),
+        fixed_subs::reserved(&shard, &range, QueryRanges::NONE)
+            - fixed_subs::reserved(&shard, &range_plain, QueryRanges::NONE),
         // Each range's digest at compression 100: the engine's 210 centroids
         // and 1,050 buffered slots, 16 bytes each, and the buffer's 4-byte
         // order, which the shard's value takes over; a reduce's digest of the
@@ -192,15 +195,21 @@ fn the_span_bound_is_at_least_the_buckets_made() {
         let body = format!(r#"{{"size":0,"aggs":{{"h":{{{agg}}}}}}}"#);
         let made = bucket_count(&shard, &body);
         let aggs = parse_chunks([body.as_bytes()]).expect("parses").aggs;
-        let bound = keyed_subs::span_buckets(&shard, &aggs[0]).expect("bounded");
+        let bound = keyed_subs::span_buckets(&shard, &aggs[0], QueryRanges::NONE).expect("bounded");
         assert!(bound >= made, "{agg}: {bound} < {made}");
-        assert!(keyed_subs::buckets(&shard, &aggs[0]) >= made, "{agg}");
+        assert!(
+            keyed_subs::buckets(&shard, &aggs[0], QueryRanges::NONE) >= made,
+            "{agg}"
+        );
     }
     // A region zone rounds a fixed interval in local time: no span bound.
     let zoned = parse_chunks([br#"{"aggs":{"h":{"date_histogram":{"field":"n","fixed_interval":"7ms","time_zone":"America/New_York"}}}}"#.as_slice()])
         .expect("parses")
         .aggs;
-    assert_eq!(keyed_subs::span_buckets(&shard, &zoned[0]), None);
+    assert_eq!(
+        keyed_subs::span_buckets(&shard, &zoned[0], QueryRanges::NONE),
+        None
+    );
 }
 
 // AC-2: a histogram under a histogram reserves for the buckets of every
@@ -218,9 +227,10 @@ fn a_nested_histogram_reserves_for_every_parents_buckets() {
     assert_eq!(made, 200);
     let aggs = parse_chunks([body.as_bytes()]).expect("parses").aggs;
     assert!(
-        keyed_subs::reserved(&shard, &aggs) >= made * (hll::sketch_bytes(14) + (1 << 14)),
+        keyed_subs::reserved(&shard, &aggs, QueryRanges::NONE)
+            >= made * (hll::sketch_bytes(14) + (1 << 14)),
         "{}",
-        keyed_subs::reserved(&shard, &aggs)
+        keyed_subs::reserved(&shard, &aggs, QueryRanges::NONE)
     );
 }
 

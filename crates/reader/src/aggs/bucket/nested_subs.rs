@@ -10,6 +10,7 @@ use oss_blob::BlobStore;
 
 use crate::OpenShard;
 use crate::aggs::bucket::keyword_collect::SUB_COPIES;
+use crate::aggs::bucket::query_ranges::QueryRanges;
 use crate::aggs::bucket::sub_values::{BucketSubs, SubValues};
 use crate::aggs::bucket::{
     BUCKET_LIMIT, date_histogram_collect, date_histogram_spec, filters_collect, fixed_subs,
@@ -225,6 +226,7 @@ pub fn reserved<S: BlobStore + 'static>(
     agg: &MetricAgg,
     parents: usize,
     fanout: usize,
+    ranges: QueryRanges<'_>,
 ) -> usize {
     let own = match agg.metric {
         Metric::Range
@@ -240,14 +242,14 @@ pub fn reserved<S: BlobStore + 'static>(
         // intervals bound each parent's own.
         _ => {
             let held = keyed_subs::values(shard, &agg.field).saturating_mul(fanout);
-            keyed_subs::span_buckets(shard, agg)
+            keyed_subs::span_buckets(shard, agg, ranges)
                 .map_or(held, |n| held.min(n.saturating_mul(parents)))
         }
     }
     .min(BUCKET_LIMIT);
     let per_bucket = std::mem::size_of::<Value>().saturating_mul(SUB_COPIES);
     own.saturating_mul(per_bucket)
-        .saturating_add(fixed_subs::subs_bytes(shard, agg, own, fanout))
+        .saturating_add(fixed_subs::subs_bytes(shard, agg, own, fanout, ranges))
 }
 
 /// One value an owning bucket for the numeric `terms` `agg` from the

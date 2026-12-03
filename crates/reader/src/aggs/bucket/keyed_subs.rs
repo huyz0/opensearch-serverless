@@ -12,6 +12,7 @@ use oss_blob::BlobStore;
 
 use crate::OpenShard;
 use crate::aggs::bucket::filters_collect::Queries;
+use crate::aggs::bucket::query_ranges::QueryRanges;
 use crate::aggs::bucket::sub_values::BucketSubs;
 use crate::aggs::bucket::{BUCKET_LIMIT, fixed_subs, keyword_subs};
 use crate::aggs::metric::collect::{value_from, value_of};
@@ -165,15 +166,21 @@ pub(super) fn values<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) 
 /// The most bytes the sub-aggregations of every `histogram` and
 /// `date_histogram` in `aggs` hold on `shard`, for at most [`buckets`]
 /// buckets each.
-pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, aggs: &[MetricAgg]) -> usize {
+pub fn reserved<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    aggs: &[MetricAgg],
+    ranges: QueryRanges<'_>,
+) -> usize {
     aggs.iter()
         .filter(|a| is_keyed(a) && !a.subs.is_empty())
         .fold(0usize, |total, agg| {
             // A keyword field holds no numeric value: its `terms` reserves
             // in `keyword_subs`.
-            match buckets(shard, agg) {
+            match buckets(shard, agg, ranges) {
                 0 => total,
-                buckets => total.saturating_add(fixed_subs::subs_bytes(shard, agg, buckets, 1)),
+                buckets => {
+                    total.saturating_add(fixed_subs::subs_bytes(shard, agg, buckets, 1, ranges))
+                }
             }
         })
 }
@@ -183,9 +190,13 @@ pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, aggs: &[MetricAgg]
 /// field's values; for a `histogram` or `date_histogram` of an integer,
 /// `long` or `date` field, no more than the intervals the field's span
 /// crosses; and no more than the bucket limit.
-pub(super) fn buckets<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -> usize {
+pub(super) fn buckets<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    agg: &MetricAgg,
+    ranges: QueryRanges<'_>,
+) -> usize {
     let held = values(shard, &agg.field).min(BUCKET_LIMIT);
-    span_buckets(shard, agg).map_or(held, |n| held.min(n))
+    span_buckets(shard, agg, ranges).map_or(held, |n| held.min(n))
 }
 
 /// The most buckets the intervals of the `histogram` or `date_histogram`
@@ -194,9 +205,25 @@ pub(super) fn buckets<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &Metric
 pub(super) fn span_buckets<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     agg: &MetricAgg,
+    ranges: QueryRanges<'_>,
 ) -> Option<usize> {
     let step = shortest_step(shard, agg)?;
-    let (min, max) = span(shard, &agg.field)?;
+    let ty = &shard.meta.mapping.get(&agg.field)?.ty;
+    // The values the segments hold, and those the query lets match. A query
+    // matches a document by any of its values, and the histogram buckets all
+    // of them: the query bounds the values only of a single-valued field.
+    let asked = ranges
+        .of_field(&agg.field, ty)
+        .filter(|_| single_valued(shard, &agg.field));
+    let (min, max) = match (span(shard, &agg.field), asked) {
+        (Some((a, b)), Some((c, d))) => (a.max(c), b.min(d)),
+        (Some(held), None) => held,
+        (None, Some(asked)) => asked,
+        (None, None) => return None,
+    };
+    if min > max {
+        return Some(0);
+    }
     // ARITH: an i128 difference of two i64s, divided by a positive step.
     #[allow(clippy::arithmetic_side_effects)]
     let crossed = (i128::from(max) - i128::from(min)) / i128::from(step);
@@ -264,6 +291,30 @@ fn shortest_step<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) 
 /// segment's doc-values metadata (`min + gcd * (2^bits - 1)`, or a table's
 /// entries); `None` when a segment's encoding does not state them, or no
 /// segment holds the field.
+/// Whether no document of `shard` holds more than one value of `field`: a
+/// segment's sorted-numeric doc values hold as many values as documents
+/// (Lucene's singleton case).
+fn single_valued<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) -> bool {
+    shard.reader.segment_readers().iter().all(|segment| {
+        let Some(info) = segment
+            .field_infos()
+            .fields
+            .iter()
+            .find(|i| i.name == field)
+        else {
+            return true;
+        };
+        let Some((meta, _)) = segment.doc_values_for_field(info.number) else {
+            return true;
+        };
+        if meta.numeric_entry(info.number).is_some() {
+            return true;
+        }
+        meta.sorted_numeric_entry(info.number)
+            .is_none_or(|e| e.numeric.num_values == i64::from(e.num_docs_with_field))
+    })
+}
+
 fn span<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) -> Option<(i64, i64)> {
     let mut out: Option<(i64, i64)> = None;
     for segment in shard.reader.segment_readers() {
