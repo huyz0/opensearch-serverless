@@ -17,7 +17,7 @@ Parity task R10.4 (hit features), third part; invariant I-13 (REST matches OpenS
 
 Not in this change:
 
-- A `format` other than `use_field_mapping` is refused as not supported yet.
+- A `format` other than `use_field_mapping` is refused as not supported yet, except on a date field named in full the formats whose printer gives the default text, `date_time` (Discover's), `strict_date_time`, `date_optional_time` and `strict_date_optional_time` (`DateFormatters`), which write as the default.
 - A metadata field (`_id` and the others), and a pattern that starts with `_` or `*` and so could match one, are refused as not supported yet.
 - Fields of the types the reader does not read yet (`geo_point` and the others) are refused as not supported yet.
 
@@ -27,11 +27,12 @@ Not in this change:
 - AC-2: the parse errors carry OpenSearch's messages and locations, including the suggestion for a near key.
 - AC-3: names and patterns resolve to fields in `java.util.HashMap` order, the order OpenSearch writes them, with a repeated field counted, and every refusal above.
 - AC-4: a hit's values are written from its segment's doc values, keywords looked up by ordinal, dates formatted, and nothing written when no field has a value.
+- AC-5: a date field named in full with `date_time`, `strict_date_time`, `date_optional_time` or `strict_date_optional_time` resolves as with no format; another date pattern, a date format on a number field and a date format on a pattern are still refused as not supported yet.
 
 ## Test plan
 
 - AC-1: the replay (`crates/compat/tests/node_search.rs`).
-- AC-2 to AC-4: `fetch/docvalue_fields_tests.rs`.
+- AC-2 to AC-5: `fetch/docvalue_fields_tests.rs`.
 
 ## S3 request budget
 
