@@ -10,7 +10,7 @@ pub struct AuthoringConfig {
     pub index_templates: bool,
     /// `serverless.ingest.pipelines.enabled`: serve the pipeline routes and run the pipeline a write names. Off by default.
     pub ingest_pipelines: bool,
-    /// `serverless.search.pipelines.enabled`: serve the search pipeline routes and run the pipeline a search names. Off by default.
+    /// `serverless.search.pipelines.enabled`: serve the search pipeline routes and run the pipeline a search names. Off by default; read from the cluster register at start and followed live.
     pub search_pipelines: bool,
     /// `serverless.notifications.enabled`: serve the notifications config routes. On by default.
     pub notifications: bool,
@@ -32,7 +32,10 @@ pub(in crate::boot) fn read(
 pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config) {
     to.index_templates = from.authoring.index_templates;
     to.ingest_pipelines = from.authoring.ingest_pipelines;
-    to.search_pipelines = from.authoring.search_pipelines;
+    crate::plugin_gates::PluginGates::set(
+        &to.live.search_pipelines,
+        from.authoring.search_pipelines,
+    );
     crate::plugin_gates::PluginGates::set(&to.live.notifications, from.authoring.notifications);
 }
 

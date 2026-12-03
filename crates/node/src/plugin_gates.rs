@@ -40,6 +40,9 @@ pub struct PluginGates {
     pub knn: Arc<AtomicBool>,
     /// `serverless.nested.enabled`: `nested` objects at create.
     pub nested: Arc<AtomicBool>,
+    /// `serverless.search.pipelines.enabled`: the search pipeline routes, the
+    /// pipeline a search runs and `index.search.default_pipeline`.
+    pub search_pipelines: Arc<AtomicBool>,
     /// The `serverless.split.*` settings: unit splits and their size.
     #[cfg(feature = "writer")]
     pub split: crate::writer::SplitSwitch,
@@ -73,6 +76,10 @@ impl PluginGates {
                 &crate::notifications_setting::NOTIFICATIONS_ENABLED,
             ),
             (&self.ltr, &crate::ltr_setting::LTR_ENABLED),
+            (
+                &self.search_pipelines,
+                &crate::search_pipelines_setting::SEARCH_PIPELINES_ENABLED,
+            ),
         ];
         #[cfg(all(feature = "writer", feature = "coordinator"))]
         all.extend([
@@ -157,6 +164,17 @@ mod tests {
         assert!(PluginGates::on(&gates.sql), "unset: the default, true");
         gates.apply(&Held(BTreeMap::new()));
         assert!(PluginGates::on(&gates.reports));
+    }
+
+    #[test]
+    fn the_register_turns_search_pipelines_on_and_an_unset_key_is_off() {
+        let gates = PluginGates::default();
+        gates.apply(&Held(
+            [("serverless.search.pipelines.enabled", "true")].into(),
+        ));
+        assert!(PluginGates::on(&gates.search_pipelines));
+        gates.apply(&Held(BTreeMap::new()));
+        assert!(!PluginGates::on(&gates.search_pipelines), "default off");
     }
 
     #[test]

@@ -34,7 +34,10 @@ fn a_cold_hybrid_search_then_a_warm_one() {
         &memory,
     )
     .expect("starts");
-    assert!(service.set_search_pipelines(Arc::new(Held(HashMap::from([("fuse", FUSE)])))));
+    assert!(service.set_search_pipelines(
+        Arc::new(Held(HashMap::from([("fuse", FUSE)]))),
+        Arc::new(std::sync::atomic::AtomicBool::new(true))
+    ));
     let rounds = store.store();
     let search = || {
         let r = request(

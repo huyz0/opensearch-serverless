@@ -32,8 +32,6 @@ pub struct Config {
     pub ingest_pipelines: bool,
     /// The most distinct ip2geo buckets one write request reads; the rest of its addresses are skipped.
     pub geo_max_buckets: usize,
-    /// Whether search pipelines are served and a search may name one.
-    pub search_pipelines: bool,
     /// The plugin switches a running node follows.
     pub live: crate::plugin_gates::PluginGates,
     /// `serverless.sql.size_limit`: the most rows a statement returns.
@@ -198,7 +196,6 @@ impl Config {
             index_templates: false,
             ingest_pipelines: false,
             geo_max_buckets: 64,
-            search_pipelines: false,
             live: {
                 let live = crate::plugin_gates::PluginGates::default();
                 crate::plugin_gates::PluginGates::set(&live.async_search, true);

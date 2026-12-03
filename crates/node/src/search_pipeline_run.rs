@@ -59,10 +59,24 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
     }
 
-    /// Installs where `?search_pipeline=` finds its pipelines. False when
-    /// one is installed already.
-    pub fn set_search_pipelines(&self, source: Arc<dyn PipelineSource>) -> bool {
-        self.pipelines.set(source).is_ok()
+    /// Installs where `?search_pipeline=` finds its pipelines, and the
+    /// switch that says whether they are followed: while it is false a search
+    /// names no pipeline, runs no default, and one that names one is refused.
+    /// False when one is installed already.
+    pub fn set_search_pipelines(
+        &self,
+        source: Arc<dyn PipelineSource>,
+        on: Arc<std::sync::atomic::AtomicBool>,
+    ) -> bool {
+        self.pipelines.set((source, on)).is_ok()
+    }
+
+    /// The installed pipelines, when the switch is on.
+    pub(super) fn live_pipelines(&self) -> Option<&Arc<dyn PipelineSource>> {
+        self.pipelines
+            .get()
+            .filter(|(_, on)| on.load(std::sync::atomic::Ordering::Relaxed))
+            .map(|(source, _)| source)
     }
 
     /// The pipeline an index's settings name for a search that names none.
@@ -87,7 +101,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let id = match (param, source.search_pipeline.as_ref()) {
             (Some(id), _) => id,
             (None, Some(id)) => id.clone(),
-            (None, None) => match (self.pipelines.get(), index) {
+            (None, None) => match (self.live_pipelines(), index) {
                 (Some(_), Some(index)) if source.pit.is_none() => {
                     match self.default_pipeline(index)? {
                         Some(id) => id,
@@ -146,11 +160,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
         source: &mut SearchSource,
         hold: impl FnOnce(usize) -> Result<(), Answer>,
     ) -> Result<(), Answer> {
-        let Some(pipelines) = self.pipelines.get() else {
+        let Some(pipelines) = self.live_pipelines() else {
             return Err(refuse(
                 501,
                 "not_implemented",
-                "search pipelines are not enabled on this node (OSS_SEARCH_PIPELINES)",
+                "search pipelines are not enabled on this node (serverless.search.pipelines.enabled)",
             ));
         };
         hold(pipelines.reserve_bytes())?;

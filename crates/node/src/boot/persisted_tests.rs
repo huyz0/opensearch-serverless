@@ -284,3 +284,25 @@ fn the_per_user_task_cap_comes_from_the_register_and_defaults_to_four() {
         assert_eq!(c.plugins.tasks_per_owner_max, 4, "{text}");
     }
 }
+
+#[test]
+fn search_pipelines_come_from_the_register_and_their_variable_is_ignored_and_named() {
+    let pairs = [("OSS_SEARCH_PIPELINES", "true")];
+    let none = held(&[]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
+    assert!(
+        !c.authoring.search_pipelines,
+        "the default, not the variable"
+    );
+    let warned = warnings(&env(&pairs), &none);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].contains("OSS_SEARCH_PIPELINES"), "{}", warned[0]);
+    assert!(
+        warned[0].contains("serverless.search.pipelines.enabled"),
+        "{}",
+        warned[0]
+    );
+    let on = held(&[("serverless.search.pipelines.enabled", "true")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &on)).expect("valid");
+    assert!(c.authoring.search_pipelines);
+}

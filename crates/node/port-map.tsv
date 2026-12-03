@@ -740,3 +740,4 @@ src/lease_view.rs	new		the answer to and the pull of a peer's fleet view (ADR 01
 src/assemble_reader_store.rs	new		the reader's hedged store and its buffer count, split from assemble.rs
 src/coordinate_hybrid.rs	new		the hybrid search gate and its one-shard route, split from coordinate.rs
 src/coordinate_sorts.rs	new		the merge order and top_hits lookup, split from coordinate.rs
+src/search_pipelines_setting.rs	new		serverless.search.pipelines.enabled, the live switch for search pipelines

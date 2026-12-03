@@ -102,7 +102,7 @@ pub struct SearchService<S: BlobStore + 'static> {
     modules: OnceLock<Arc<dyn crate::search_modules::ModuleOpener>>,
     /// Where `?search_pipeline=` finds its pipelines; none, and naming one
     /// is refused.
-    pipelines: OnceLock<Arc<dyn PipelineSource>>,
+    pipelines: OnceLock<(Arc<dyn PipelineSource>, Arc<std::sync::atomic::AtomicBool>)>,
     /// Where a stored template is found; none, and naming one is refused.
     templates: OnceLock<Arc<dyn TemplateSource>>,
     /// Where an alias's members are read; none, and an alias is no index.

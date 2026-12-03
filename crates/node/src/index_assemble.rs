@@ -75,7 +75,7 @@ pub(crate) fn index_service(
             .with_nested_gate(Arc::clone(&config.live.nested))
             .with_geo(config.geo)
             .with_pipelines(config.ingest_pipelines)
-            .with_search_pipelines(config.search_pipelines),
+            .with_search_pipelines_gate(Arc::clone(&config.live.search_pipelines)),
     ))
 }
 
@@ -271,7 +271,7 @@ pub(crate) fn settings_routes(
             config.pit_buffer_bytes,
             config.ingest_pipelines,
         )
-        .with_search_pipelines(config.search_pipelines)
+        .with_search_pipelines_gate(Arc::clone(&config.live.search_pipelines))
         .with_role(Arc::clone(role)),
     );
     let router = crate::settings_route::routes(router, &service)

@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use oss_coordinator::indices::settings_update::{ATTEMPTS, Kind, Scope, Setting, merge, parse};
 use oss_doc::mapping::json::{Json, parse as parse_json};
@@ -57,7 +58,7 @@ fn write_block_key(key: &str) -> bool {
 /// What this node's registry says of an index setting.
 struct Registry {
     pipelines: bool,
-    search_pipelines: bool,
+    search_pipelines: Arc<AtomicBool>,
 }
 
 impl Scope for Registry {
@@ -66,7 +67,8 @@ impl Scope for Registry {
         if matches!(
             key,
             "index.number_of_shards" | "index.number_of_replicas" | "index.serverless.shard_mode"
-        ) || (key == "index.search.default_pipeline" && !self.search_pipelines)
+        ) || (key == "index.search.default_pipeline"
+            && !self.search_pipelines.load(Ordering::Relaxed))
         {
             return Kind::Core { dynamic: true };
         }
@@ -111,12 +113,17 @@ impl Scope for Registry {
         let pair = [(key.to_owned(), Some(value.to_owned()))];
         // The shard count a pairwise check needs is not read for a dynamic key.
         Kind::Ours(
-            crate::create_settings::checked(&pair, 1, self.pipelines, self.search_pipelines)
-                .map(|_| ())
-                .map_err(|e| {
-                    e.as_exception()
-                        .map_or_else(String::new, |x| x.reason().to_owned())
-                }),
+            crate::create_settings::checked(
+                &pair,
+                1,
+                self.pipelines,
+                self.search_pipelines.load(Ordering::Relaxed),
+            )
+            .map(|_| ())
+            .map_err(|e| {
+                e.as_exception()
+                    .map_or_else(String::new, |x| x.reason().to_owned())
+            }),
         )
     }
 }
@@ -244,7 +251,7 @@ impl SettingsService {
             buffer_bytes,
             registry: Registry {
                 pipelines,
-                search_pipelines: false,
+                search_pipelines: Arc::default(),
             },
             pattern_cap: PATTERN_CAP,
             role: None,
@@ -259,11 +266,11 @@ impl SettingsService {
         self
     }
 
-    /// Whether `index.search.default_pipeline` is accepted: on when the node
-    /// runs search pipelines.
+    /// Whether `index.search.default_pipeline` is accepted: while `gate`
+    /// (`serverless.search.pipelines.enabled`) is on.
     #[must_use]
-    pub fn with_search_pipelines(mut self, on: bool) -> Self {
-        self.registry.search_pipelines = on;
+    pub fn with_search_pipelines_gate(mut self, gate: Arc<AtomicBool>) -> Self {
+        self.registry.search_pipelines = gate;
         self
     }
 

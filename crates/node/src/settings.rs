@@ -42,6 +42,7 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::plugins_grpc_setting::SETTINGS,
         crate::plugins_native_setting::SETTINGS,
         crate::ml_setting::SETTINGS,
+        crate::search_pipelines_setting::SETTINGS,
         crate::notifications_setting::SETTINGS,
         crate::jobs_setting::SETTINGS,
         crate::ltr_setting::SETTINGS,
