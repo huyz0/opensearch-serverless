@@ -59,6 +59,12 @@ pub(super) fn register(
             super::heartbeat::HeartbeatHandler(Arc::clone(membership)),
         )
         .map_err(cluster)?;
+    registry
+        .add(
+            super::heartbeat::DeadHandler::ACTION,
+            super::heartbeat::DeadHandler(Arc::clone(membership)),
+        )
+        .map_err(cluster)?;
     let wire = Arc::new(super::heartbeat::wire::Wire::new(
         client,
         auth,

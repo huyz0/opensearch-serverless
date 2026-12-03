@@ -27,6 +27,7 @@ pub mod early_revoke;
 pub mod heartbeat;
 mod ledger;
 mod membership;
+mod nudge;
 mod oracle;
 mod peer_view;
 mod peers;

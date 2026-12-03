@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use oss_cluster::lease::verdict::Probe;
 use oss_format::NodeLease;
-use oss_transport::actions::lease::{HEARTBEAT_ACTION, HeartbeatAck, HeartbeatRequest};
+use oss_transport::actions::lease::{
+    DEAD_ACTION, HEARTBEAT_ACTION, HeartbeatAck, HeartbeatRequest,
+};
 use oss_transport::actions::probe::{PROBE_ACTION, ProbeAnswer, ProbeRequest};
 use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
 use oss_transport::client::{Call, Client, PeerId};
@@ -15,6 +17,10 @@ use oss_transport::stream::{Input, Output};
 
 /// How long one ping waits for its ack.
 pub(super) const PING_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long a dead notice waits: it is best effort, and a node that is dead
+/// in fact (the usual case) must not hold the verdict thread for a ping's wait.
+const NOTICE_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// The largest ping message.
 const MAX_PING_BYTES: usize = 256;
@@ -29,6 +35,10 @@ pub trait Ping: Send + Sync {
     fn probe(&self, _via: &NodeLease, _target: &NodeLease) -> Probe {
         Probe::Unreachable
     }
+
+    /// Tells the process `lease` names that a verdict declared it dead; one
+    /// message, no answer is waited on past the ping's timeout.
+    fn notify_dead(&self, _lease: &NodeLease) {}
 }
 
 /// Pings over the transport, signed as every lease action is.
@@ -107,6 +117,20 @@ impl Ping for Wire {
         })
     }
 
+    fn notify_dead(&self, lease: &NodeLease) {
+        // ALLOC: one notice, at most MAX_PING_BYTES.
+        let mut message = Vec::new();
+        let written = HeartbeatRequest {
+            // ALLOC: this node's id and the notified process's id, a message.
+            from: self.node_id.clone(),
+            ephemeral_id: lease.ephemeral_id.clone(),
+        }
+        .write(&mut Output::new(&mut message, MAX_PING_BYTES));
+        if written.is_ok() {
+            let _ = self.call(lease, DEAD_ACTION, &message, NOTICE_TIMEOUT, |_| Some(()));
+        }
+    }
+
     fn probe(&self, via: &NodeLease, target: &NodeLease) -> Probe {
         // ALLOC: one probe message, at most MAX_PING_BYTES.
         let mut message = Vec::new();
@@ -135,7 +159,7 @@ impl Ping for Wire {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{HeartbeatHandler, ProbeHandler};
+    use super::super::{DeadHandler, HeartbeatHandler, ProbeHandler};
     use super::*;
     use oss_blob::{BlobStore, Emulator};
     use oss_cluster::lease::{LeaseConfig, Membership, SystemClock};
@@ -310,5 +334,21 @@ mod tests {
             wire().probe(&nobody, &NodeLease::new("n1", "e1", "127.0.0.1:2", 0)),
             Probe::Unreachable
         );
+    }
+
+    #[test]
+    fn a_dead_notice_over_a_real_socket_reaches_the_process_named_and_no_other() {
+        let own = membership(("n0", "e0"), None);
+        let server = serve(("n0", "e0"), DEAD_ACTION, DeadHandler(Arc::clone(&own)));
+        let address = server.address().to_string();
+        wire().notify_dead(&NodeLease::new("n0", "an-earlier-process", &address, 0));
+        assert!(!own.take_renewal_request(), "another process is not told");
+        wire().notify_dead(&NodeLease::new("n0", "e0", &address, 0));
+        assert!(
+            own.take_renewal_request(),
+            "the process named renews at once"
+        );
+        // Nobody listening is not an error: the notice is best effort.
+        wire().notify_dead(&NodeLease::new("n0", "e0", "127.0.0.1:1", 0));
     }
 }

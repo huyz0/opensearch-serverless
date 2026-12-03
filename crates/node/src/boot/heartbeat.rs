@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oss_cluster::lease::Membership;
-use oss_transport::actions::lease::{HEARTBEAT_ACTION, HeartbeatAck, HeartbeatRequest};
+use oss_transport::actions::lease::{
+    DEAD_ACTION, HEARTBEAT_ACTION, HeartbeatAck, HeartbeatRequest,
+};
 use oss_transport::actions::probe::{PROBE_ACTION, ProbeAnswer, ProbeRequest};
 use oss_transport::exception::RemoteException;
 use oss_transport::server::{Handler, Request};
@@ -45,6 +47,33 @@ impl Handler for HeartbeatHandler {
         }
         .write(out)
         .map_err(|_| RemoteException::status("a heartbeat answer", "INTERNAL_SERVER_ERROR"))
+    }
+}
+
+/// Hears that a verdict declared this node dead and asks for a renewal at
+/// the next tick (`internal:serverless/lease/dead`). It checks the process
+/// named, so a notice meant for an earlier process of the node does nothing.
+pub struct DeadHandler(pub Arc<Membership>);
+
+impl DeadHandler {
+    /// The action it answers.
+    pub const ACTION: &'static str = DEAD_ACTION;
+}
+
+impl Handler for DeadHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let notice = HeartbeatRequest::read(&mut Input::new(request.message))
+            .map_err(|_| RemoteException::status("a dead notice", "BAD_REQUEST"))?;
+        let mine = self
+            .0
+            .own()
+            .is_some_and(|own| own.ephemeral_id == notice.ephemeral_id);
+        if mine {
+            self.0.request_renewal();
+        }
+        ProbeAnswer { answered: mine }
+            .write(out)
+            .map_err(|_| RemoteException::status("a dead answer", "INTERNAL_SERVER_ERROR"))
     }
 }
 
@@ -201,6 +230,70 @@ mod tests {
                 .handle(&request, &mut Output::new(&mut Vec::new(), 64))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_dead_notice_for_this_process_asks_for_a_renewal_and_one_for_another_does_not() {
+        let membership = membership();
+        membership
+            .renew(&NodeLease::new("n1", "en1", "127.0.0.1:9300", 0))
+            .expect("renew");
+        let handler = DeadHandler(Arc::clone(&membership));
+        let tell = |ephemeral: &str| {
+            let mut message = Vec::new();
+            HeartbeatRequest {
+                from: "w".to_owned(),
+                ephemeral_id: ephemeral.to_owned(),
+            }
+            .write(&mut Output::new(&mut message, 256))
+            .expect("write");
+            let variable = VariableHeader::default();
+            let request = Request {
+                action: DeadHandler::ACTION,
+                variable: &variable,
+                message: &message,
+                version: WireVersion::SHELL,
+            };
+            let mut sink = Vec::new();
+            handler
+                .handle(&request, &mut Output::new(&mut sink, 64))
+                .expect("answers");
+            ProbeAnswer::read(&mut Input::new(&sink))
+                .expect("answer")
+                .answered
+        };
+        assert!(!tell("an-earlier-process"));
+        assert!(
+            !membership.take_renewal_request(),
+            "a notice for another process is ignored"
+        );
+        assert!(tell("en1"));
+        assert!(
+            membership.take_renewal_request(),
+            "the renewal is asked for"
+        );
+    }
+
+    #[test]
+    fn a_malformed_dead_notice_is_refused_and_asks_for_nothing() {
+        let membership = membership();
+        membership
+            .renew(&NodeLease::new("n1", "en1", "127.0.0.1:9300", 0))
+            .expect("renew");
+        let handler = DeadHandler(Arc::clone(&membership));
+        let variable = VariableHeader::default();
+        let request = Request {
+            action: DeadHandler::ACTION,
+            variable: &variable,
+            message: &[9, b'a'],
+            version: WireVersion::SHELL,
+        };
+        assert!(
+            handler
+                .handle(&request, &mut Output::new(&mut Vec::new(), 64))
+                .is_err()
+        );
+        assert!(!membership.take_renewal_request());
     }
 
     struct Never;

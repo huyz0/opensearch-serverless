@@ -5,6 +5,9 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+/// The longest the lease thread waits between ticks.
+const MAX_TICK: Duration = Duration::from_secs(5);
+
 /// When the lease thread renews the node's lease (a PUT) and when it reads
 /// the fleet's leases again (GETs): each on its own period, the thread
 /// ticking as often as the shorter.
@@ -26,16 +29,19 @@ impl Cadence {
         }
     }
 
-    /// How often the thread ticks.
+    /// How often the thread ticks: as often as the shorter period, and at
+    /// least every [`MAX_TICK`], so a renewal asked for waits no longer. A
+    /// tick that finds nothing due makes no request.
     pub(super) fn tick_every(&self) -> Duration {
-        self.renew_every.min(self.refresh_every)
+        self.renew_every.min(self.refresh_every).min(MAX_TICK)
     }
 
     /// Whether the lease is due for renewal at `now`; true once for each
     /// period, whether or not the renewal then succeeds (the next period
-    /// tries again, and a lease only has to land once in a lifetime).
-    pub(super) fn renew_due(&mut self, now: Instant) -> bool {
-        let due = now.duration_since(self.renewed) >= self.renew_every;
+    /// tries again, and a lease only has to land once in a lifetime). A
+    /// renewal `asked` for is due now and starts the period afresh.
+    pub(super) fn renew_due(&mut self, now: Instant, asked: bool) -> bool {
+        let due = asked || now.duration_since(self.renewed) >= self.renew_every;
         if due {
             self.renewed = now;
         }
@@ -224,7 +230,7 @@ mod tests {
             let now = start
                 .checked_add(every.saturating_mul(u32::try_from(n).expect("small")))
                 .expect("in range");
-            if cadence.renew_due(now) {
+            if cadence.renew_due(now, false) {
                 renewals = u64::saturating_add(renewals, 1);
             }
             if cadence.refresh_due(now) {
@@ -274,15 +280,38 @@ mod tests {
     }
 
     #[test]
+    fn a_long_period_still_ticks_every_five_seconds_so_an_asked_renewal_is_prompt() {
+        let long = Cadence::new(
+            Duration::from_secs(100),
+            Duration::from_secs(100),
+            Instant::now(),
+        );
+        assert_eq!(long.tick_every(), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn an_asked_renewal_is_due_now_and_restarts_the_period() {
+        let start = Instant::now();
+        let mut cadence = Cadence::new(ms(1000), ms(1000), start);
+        assert!(!cadence.renew_due(start + ms(10), false));
+        assert!(cadence.renew_due(start + ms(10), true), "asked for");
+        assert!(
+            !cadence.renew_due(start + ms(1009), false),
+            "the period counts from the asked renewal"
+        );
+        assert!(cadence.renew_due(start + ms(1010), false));
+    }
+
+    #[test]
     fn a_renewal_is_due_once_a_period_even_when_it_failed() {
         let start = Instant::now();
         let mut cadence = Cadence::new(ms(1000), ms(1000), start);
-        assert!(!cadence.renew_due(start + ms(999)));
-        assert!(cadence.renew_due(start + ms(1000)));
+        assert!(!cadence.renew_due(start + ms(999), false));
+        assert!(cadence.renew_due(start + ms(1000), false));
         assert!(
-            !cadence.renew_due(start + ms(1500)),
+            !cadence.renew_due(start + ms(1500), false),
             "not again before the period"
         );
-        assert!(cadence.renew_due(start + ms(2000)));
+        assert!(cadence.renew_due(start + ms(2000), false));
     }
 }

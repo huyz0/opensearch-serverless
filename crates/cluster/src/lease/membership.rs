@@ -54,6 +54,8 @@ pub struct Membership {
     pub(super) own_lease: Mutex<Option<NodeLease>>,
     /// The expiry this node last stamped, 0 before its first renewal.
     own_expires: AtomicI64,
+    /// Set when this node should renew its lease at the next tick.
+    pub(super) renew_soon: AtomicBool,
     pub(super) view: Mutex<View>,
     pub(super) observed: Mutex<Arc<[NodeLease]>>,
     /// What a peer is handed: the view as of the last store read or adoption,
@@ -111,6 +113,7 @@ impl Membership {
             }),
             own_lease: Mutex::new(None),
             own_expires: AtomicI64::new(0),
+            renew_soon: AtomicBool::new(false),
             view: Mutex::new(View::new(&config)),
             observed: Mutex::new(Arc::from([])),
             snapshot: Mutex::new(None),
@@ -246,6 +249,7 @@ impl Membership {
             {
                 own.generation = ABSENT_GENERATION;
                 own.enrolled = false;
+                self.renew_soon.store(true, Ordering::Release);
                 return Err(ClusterError::Revoked {
                     // ALLOC: the id, once a revocation.
                     node_id: lease.node_id.clone(),
@@ -286,6 +290,8 @@ impl Membership {
         if let SwapOutcome::Applied(generation) = outcome {
             own.generation = generation;
         }
+        // This renewal is the one a request asked for.
+        self.renew_soon.store(false, Ordering::Release);
         self.own_expires
             .store(renewed.expires_at_millis, Ordering::Release);
         // ALLOC: one lease copy a renewal, bounded by MAX_LEASE_BYTES.

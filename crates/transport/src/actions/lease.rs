@@ -28,6 +28,12 @@ pub const VIEW_ACTION: &str = "internal:serverless/lease/view";
 /// never pinged.
 pub const HEARTBEAT_ACTION: &str = "internal:serverless/lease/heartbeat";
 
+/// `internal:serverless/lease/dead`: a node that recorded a verdict tells the
+/// node it declared dead, with a [`HeartbeatRequest`] and a probe-shaped
+/// answer, so a node that is in fact alive renews at once. A node with no
+/// handler learns at its next renewal, as before.
+pub const DEAD_ACTION: &str = "internal:serverless/lease/dead";
+
 /// A watcher's ping: who asks, and which process it believes it is asking.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HeartbeatRequest {
