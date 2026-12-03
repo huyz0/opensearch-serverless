@@ -32,6 +32,12 @@ impl PluginJobs {
         Self { jobs, runner }
     }
 
+    /// The registry the plugins' jobs run in.
+    #[must_use]
+    pub fn jobs(&self) -> &Arc<Jobs> {
+        &self.jobs
+    }
+
     /// Whose a job is: the plugin, in the tenant of the call.
     fn owner(who: &Who<'_>) -> JobWho {
         JobWho {
