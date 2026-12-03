@@ -206,7 +206,7 @@ impl NodesService {
         )?;
         write_json_str(&mut *out, lease.version.as_deref().unwrap_or("unknown"))?;
         out.write_all(b",\"roles\":[")?;
-        for (i, role) in lease.roles().iter().enumerate() {
+        for (i, role) in shown_roles(lease).iter().enumerate() {
             if i > 0 {
                 out.push(b',');
             }
@@ -250,8 +250,8 @@ impl NodesService {
                 None,
                 None,
                 None,
-                Some(abbreviations(lease.roles())),
-                Some(lease.roles().join(",")),
+                Some(abbreviations(&shown_roles(lease))),
+                Some(shown_roles(lease).join(",")),
                 Some("-".to_owned()),
                 Some(lease.display_name().to_owned()),
             ]);
@@ -367,7 +367,7 @@ pub(crate) fn task_node_fields(lease: &NodeLease) -> String {
     out.push_str(r#","ip":"#);
     write_str(&mut out, host);
     out.push_str(r#","roles":["#);
-    for (i, role) in lease.roles().iter().enumerate() {
+    for (i, role) in shown_roles(lease).iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
@@ -400,6 +400,17 @@ fn publish_address(bound: SocketAddr, host: &str) -> String {
 }
 
 /// Stock's one-letter role abbreviations, `-` for none.
+/// The roles a client is shown: the node's own, without the one that says
+/// it answers heartbeats, which is for its peers.
+fn shown_roles(lease: &NodeLease) -> Vec<String> {
+    lease
+        .roles()
+        .iter()
+        .filter(|r| *r != oss_cluster::lease::heartbeat::HEARTBEAT_ROLE)
+        .cloned() // ALLOC: a node's few roles, a listing.
+        .collect() // ALLOC: as above.
+}
+
 fn abbreviations(roles: &[String]) -> String {
     // ALLOC: one letter a role.
     let letters: String = roles
@@ -496,5 +507,18 @@ mod tests {
             "ml",
         ];
         assert_eq!(abbreviations(&all.map(str::to_owned)), "mdrwl");
+    }
+
+    #[test]
+    fn the_role_that_says_a_node_answers_heartbeats_is_not_shown_to_clients() {
+        let mut lease = NodeLease::new("n1", "e", "127.0.0.1:9300", 0);
+        lease.set_roles(vec![
+            "heartbeat".to_owned(),
+            "search".to_owned(),
+            "write".to_owned(),
+        ]);
+        assert_eq!(shown_roles(&lease), ["search", "write"]);
+        assert_eq!(abbreviations(&shown_roles(&lease)), "s-");
+        assert!(shown_roles(&NodeLease::new("n2", "e", "a", 0)).is_empty());
     }
 }

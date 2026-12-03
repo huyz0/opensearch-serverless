@@ -5,6 +5,9 @@
 
 use std::sync::atomic::Ordering;
 
+use oss_format::NodeLease;
+
+use super::heartbeat::HEARTBEAT_ROLE;
 use super::membership::Membership;
 
 impl Membership {
@@ -38,5 +41,26 @@ impl Membership {
         if wanted < before {
             self.request_renewal();
         }
+    }
+
+    /// Says in the lease this node writes whether it answers heartbeats: the
+    /// role is added to what the caller renews when advertised, and is not
+    /// when not (the caller's own lease never carries it). A peer counts the
+    /// node a handler by it.
+    pub fn set_heartbeat_advertised(&self, on: bool) {
+        if self.advertise_heartbeat.swap(on, Ordering::AcqRel) != on {
+            self.request_renewal();
+        }
+    }
+
+    /// `lease` with the heartbeat role added when advertised.
+    pub(super) fn with_handler_role(&self, mut lease: NodeLease) -> NodeLease {
+        let has = lease.roles().iter().any(|r| r == HEARTBEAT_ROLE);
+        if !has && self.advertise_heartbeat.load(Ordering::Acquire) {
+            let mut roles = lease.roles().to_vec(); // ALLOC: a node's few roles, a renewal.
+            roles.push(HEARTBEAT_ROLE.to_owned()); // ALLOC: one role.
+            lease.set_roles(roles);
+        }
+        lease
     }
 }

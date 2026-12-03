@@ -14,6 +14,12 @@ pub const ANCHOR_MILLIS: i64 = 300_000;
 /// holds; true when the anchor is being stamped. The view is empty before a
 /// first refresh, and then nothing is known: the lease time is stamped.
 pub fn apply(membership: &Membership, mode: Mode) -> bool {
+    // A node says it answers heartbeats whenever its own mode is not `off`
+    // (a node that has not read the setting is `off`).
+    membership.set_heartbeat_advertised(mode != Mode::Off);
+    if mode == Mode::Off && membership.stamp_lifetime_millis() == membership.ttl_millis() {
+        return false; // The common case: nothing more to look at.
+    }
     let live: Vec<_> = membership
         .current()
         .iter()
@@ -106,6 +112,8 @@ mod tests {
     fn a_node_that_answers_no_heartbeat_sends_the_fleet_back_at_once() {
         let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
         let m = fleet_on(&store, &[("a", true)]);
+        apply(&m, Mode::Verdict);
+        m.take_renewal_request(); // The ask for the handler role.
         assert!(apply(&m, Mode::Anchor));
         assert!(!m.take_renewal_request(), "going longer waits");
         // A node with no handler joins: a Java node, or one with the setting off.
@@ -143,11 +151,40 @@ mod tests {
     fn dropping_the_mode_or_a_handlerless_peer_cuts_the_stamp_back_and_asks_for_a_renewal() {
         let m = fleet(&[("a", true)]);
         assert!(apply(&m, Mode::Anchor));
+        m.take_renewal_request(); // The ask for the handler role.
         assert!(!apply(&m, Mode::Verdict));
         assert_eq!(m.stamp_lifetime_millis(), 60_000);
         assert!(
             m.take_renewal_request(),
             "rollback re-stamps at the next tick"
         );
+    }
+
+    #[test]
+    fn a_node_advertises_the_handler_exactly_while_its_own_mode_is_not_off() {
+        let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+        let m = make(&store);
+        let base = node("me", false);
+        let has_role = |m: &Membership| {
+            m.own()
+                .expect("enrolled")
+                .roles()
+                .iter()
+                .any(|r| r == HEARTBEAT_ROLE)
+        };
+        m.renew(&base).expect("renew");
+        apply(&m, Mode::Verdict);
+        assert!(
+            m.take_renewal_request(),
+            "turned on: peers should see it soon"
+        );
+        apply(&m, Mode::Verdict);
+        assert!(!m.take_renewal_request(), "unchanged asks nothing");
+        m.renew(&base).expect("renew");
+        assert!(has_role(&m), "the lease says so");
+        apply(&m, Mode::Off);
+        assert!(m.take_renewal_request(), "turned off");
+        m.renew(&base).expect("renew");
+        assert!(!has_role(&m));
     }
 }

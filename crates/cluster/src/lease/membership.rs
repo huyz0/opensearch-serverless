@@ -60,6 +60,8 @@ pub struct Membership {
     pub(super) stamp_millis: AtomicI64,
     /// The lifetime the last renewal stamped, 0 before the first.
     pub(super) stamped_millis: AtomicI64,
+    /// Whether this node's lease says it answers heartbeats.
+    pub(super) advertise_heartbeat: AtomicBool,
     pub(super) view: Mutex<View>,
     pub(super) observed: Mutex<Arc<[NodeLease]>>,
     /// What a peer is handed: the view as of the last store read or adoption,
@@ -120,6 +122,7 @@ impl Membership {
             renew_soon: AtomicBool::new(false),
             stamp_millis: AtomicI64::new(0),
             stamped_millis: AtomicI64::new(0),
+            advertise_heartbeat: AtomicBool::new(false),
             view: Mutex::new(View::new(&config)),
             observed: Mutex::new(Arc::from([])),
             snapshot: Mutex::new(None),
@@ -239,7 +242,7 @@ impl Membership {
         let own = &mut *own;
         let now = self.clock.now_millis();
         let stamp = self.stamp_lifetime_millis();
-        let renewed = renewed_until(lease, now.saturating_add(stamp));
+        let renewed = self.with_handler_role(renewed_until(lease, now.saturating_add(stamp)));
         let key = self.lease_key(&lease.node_id)?;
         let len = renewed.write(&mut own.write)?;
         let value = own.write.get(..len).unwrap_or_default();

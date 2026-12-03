@@ -116,3 +116,40 @@ fn a_rollback_that_lands_while_a_long_renewal_runs_is_not_lost() {
         "so the rollback's request stands"
     );
 }
+
+#[test]
+fn a_node_that_advertises_the_handler_puts_the_role_on_its_lease_once_and_takes_it_off_again() {
+    use oss_cluster::lease::heartbeat::HEARTBEAT_ROLE;
+    let fleet = Fleet::new();
+    let node = fleet.node();
+    let mut mine = lease("n1");
+    mine.set_roles(vec!["search".to_owned()]);
+    node.renew(&mine).unwrap();
+    assert_eq!(
+        fleet.lease("n1").unwrap().roles(),
+        ["search"],
+        "not by default"
+    );
+    assert!(!node.take_renewal_request());
+    node.set_heartbeat_advertised(true);
+    assert!(
+        node.take_renewal_request(),
+        "peers should see it at the next tick"
+    );
+    node.renew(&mine).unwrap();
+    node.renew(&mine).unwrap();
+    assert_eq!(
+        fleet.lease("n1").unwrap().roles(),
+        [HEARTBEAT_ROLE, "search"],
+        "other roles kept, the handler added once"
+    );
+    node.set_heartbeat_advertised(true);
+    assert!(
+        !node.take_renewal_request(),
+        "nothing changed, nothing asked"
+    );
+    node.set_heartbeat_advertised(false);
+    assert!(node.take_renewal_request());
+    node.renew(&mine).unwrap();
+    assert_eq!(fleet.lease("n1").unwrap().roles(), ["search"]);
+}
