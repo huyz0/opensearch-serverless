@@ -9,7 +9,7 @@ use super::script::ScriptPipe;
 use super::{BucketValue, PipelineAgg, PipelineKind};
 use crate::aggs::metric::script_values;
 use crate::dsl::error::DslError;
-use crate::dsl::queries::function_score_script::{Lang, ScriptScore};
+use crate::dsl::queries::function_score_script::ScriptScore;
 use crate::dsl::tokens::{Kind, Parser};
 use crate::failure::Failure;
 
@@ -37,13 +37,6 @@ pub(super) fn parse(
         }
         vars.push((var, value));
     }
-    if script.lang != Lang::Painless {
-        // ALLOC: error path; one message.
-        return Err(DslError::unsupported(&format!(
-            "the [script] of a [{}] aggregation other than painless",
-            kind.name()
-        )));
-    }
     // ALLOC: one script's source and params, bounded by the request body.
     let mut agg = pipeline(name, kind, String::new(), insert_zeros);
     // ALLOC: as above.
@@ -59,6 +52,7 @@ pub(super) fn parse(
         vars,
         window: 0,
         shift: 0,
+        lang: script.lang,
     }));
     Ok(agg)
 }

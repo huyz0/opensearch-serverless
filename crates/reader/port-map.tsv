@@ -400,6 +400,7 @@ src/dsl/queries/named_tests.rs	new		_name on the compound, full-text, nested and
 src/aggs/pipeline/script.rs	port	server/src/main/java/org/opensearch/search/aggregations/pipeline/BucketScriptPipelineAggregator.java@429b4cbc	bucket_script and bucket_selector compute (BucketSelectorPipelineAggregator.reduce too), over the rendered buckets
 src/aggs/pipeline/script_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/pipeline/BucketScriptPipelineAggregationBuilder.java@429b4cbc	the bucket_script parser; bucket_selector's loop is BucketSelectorPipelineAggregationBuilder.parse
 src/aggs/pipeline/script_tests.rs	new		both script pipelines computed and parsed against the bytes Java wrote
+src/aggs/pipeline/script_expression_tests.rs	new		the script pipelines in lang expression, checked against the same scripts in Painless
 src/search_finish.rs	new		a search's hits capped, and its script pipelines run once, before the response starts
 src/aggs/pipeline/moving.rs	port	server/src/main/java/org/opensearch/search/aggregations/pipeline/MovFnPipelineAggregator.java@429b4cbc	moving_fn compute over the rendered buckets
 src/aggs/pipeline/moving_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/pipeline/MovFnPipelineAggregationBuilder.java@429b4cbc	the moving_fn parser

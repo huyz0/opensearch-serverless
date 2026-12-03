@@ -9,6 +9,7 @@ use super::parent_tests::{applied, histogram};
 use super::script::ScriptPipe;
 use super::{BucketValue, PipelineAgg, PipelineKind};
 use crate::dsl::parse_chunks;
+use crate::dsl::queries::function_score_script::Lang;
 use lucene_painless::ir::Constant;
 
 const RECORDED: &str =
@@ -49,7 +50,12 @@ fn value(path: &str) -> BucketValue {
     }
 }
 
-fn scripted(kind: PipelineKind, code: &str, paths: &[(&str, &str)], zeros: bool) -> PipelineAgg {
+pub(super) fn scripted(
+    kind: PipelineKind,
+    code: &str,
+    paths: &[(&str, &str)],
+    zeros: bool,
+) -> PipelineAgg {
     let mut agg = super::parent_tests::parent("p", kind, "", zeros);
     agg.script = Some(Box::new(ScriptPipe {
         source: painless(code).to_owned(),
@@ -60,6 +66,7 @@ fn scripted(kind: PipelineKind, code: &str, paths: &[(&str, &str)], zeros: bool)
             .collect(),
         window: 0,
         shift: 0,
+        lang: Lang::Painless,
     }));
     agg
 }
@@ -295,7 +302,10 @@ fn a_script_that_fails_or_returns_the_wrong_type_fails_the_search() {
 
 /// `{"p":{...}}` for the pipeline in a histogram request, parsed with the
 /// switch on for this thread.
-fn parse_with(ty: &str, body: &str) -> Result<Vec<PipelineAgg>, crate::failure::Failure> {
+pub(super) fn parse_with(
+    ty: &str,
+    body: &str,
+) -> Result<Vec<PipelineAgg>, crate::failure::Failure> {
     crate::painless_switch::set_for_this_thread(true);
     let req = request("h", &pipe("h", "p", ty, body));
     parse_chunks([req.as_bytes()])
@@ -409,7 +419,6 @@ fn the_switch_gates_both_and_the_top_level_refuses_them() {
     for body in [
         r#""buckets_path":{"x":"a>s"},"script":"1""#,
         r#""buckets_path":{"x":"_key"},"script":"1""#,
-        r#""buckets_path":{"x":"s"},"script":{"source":"1","lang":"expression"}"#,
         r#""buckets_path":{"x":"s"},"script":"1","format":"0.0""#,
     ] {
         let f = parse_with("bucket_script", body).expect_err("refused");
