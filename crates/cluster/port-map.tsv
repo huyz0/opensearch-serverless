@@ -51,3 +51,4 @@ src/provider/trigger.rs	new		the coalescing gate and candidate retry between a p
 tests/leases/provider.rs	new		a provider-named lease and the poll budget on the emulator
 src/routing/index.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/ops/DocumentRouting.java@31f9e070	one index's owned routing and IndexDescriptor.unitIds (the live shards a fan-out visits)
 src/lease/peer_view.rs	new		a node takes the fleet view from a peer that read the store lately (ADR 0113); the Java reads the store every refresh
+src/lease/heartbeat.rs	new		the heartbeat ring and the tracker of silent nodes (ADR 0113 stage 2); the Java judges liveness by lease expiry alone

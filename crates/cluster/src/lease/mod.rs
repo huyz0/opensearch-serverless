@@ -23,6 +23,7 @@
 //! at the ported revision writes the index when it joins.
 
 pub mod early_revoke;
+pub mod heartbeat;
 mod membership;
 mod oracle;
 mod peer_view;
