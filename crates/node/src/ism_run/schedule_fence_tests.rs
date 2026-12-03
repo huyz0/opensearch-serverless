@@ -135,3 +135,44 @@ fn a_step_whose_memory_does_not_fit_is_skipped_counted_and_run_once_it_fits() {
     assert_eq!(n.tick(1_001, &["a"]).unwrap().evaluated, ["logs"]);
     assert_eq!(n.skipped(), 0);
 }
+
+#[test]
+fn two_nodes_that_each_think_they_own_every_index_run_each_step_once() {
+    let s = store();
+    super::schedule_tests::attach(&s, "i000", 1_000);
+    let mut marker = vec![0u8; BUF];
+    let set = DocSet::new(dynstore(&s), "", DocKind::IsmManaged).unwrap();
+    for k in 1..200 {
+        let name = format!("i{k:03}");
+        let record = json!({"policy_id":"p","index":name,"index_uuid":"u","index_creation_date":1_000,
+            "state":{"name":"hot","start_time":1_000},"enabled":true});
+        set.put(&name, record.to_string().as_bytes(), false, &mut marker)
+            .unwrap();
+    }
+    // each node's view of the live nodes is only itself, so both own all 200
+    let a = Arc::new(super::schedule_tests::node(&s, "a"));
+    let b = Arc::new(super::schedule_tests::node(&s, "b"));
+    let run = |n: Arc<Scheduler>, me: &'static str| {
+        std::thread::spawn(move || n.tick(1_000, &[me]).unwrap())
+    };
+    let (ra, rb) = (run(Arc::clone(&a), "a"), run(Arc::clone(&b), "b"));
+    let (ra, rb) = (ra.join().unwrap(), rb.join().unwrap());
+    let mut won: Vec<String> = ra.evaluated.iter().chain(&rb.evaluated).cloned().collect();
+    won.sort();
+    won.dedup();
+    assert_eq!(
+        ra.evaluated.len() + rb.evaluated.len(),
+        200,
+        "every index's step ran on exactly one node"
+    );
+    assert_eq!(won.len(), 200, "and none on both");
+    assert_eq!(
+        ra.lost.len() + rb.lost.len(),
+        200,
+        "the other node lost each claim"
+    );
+    for k in [0, 99, 199] {
+        let r = record(&s, &format!("i{k:03}"));
+        assert_eq!(r["info"]["message"], "Successfully initialized policy: p");
+    }
+}

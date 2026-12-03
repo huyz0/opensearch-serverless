@@ -61,7 +61,7 @@ pub(super) fn record(s: &Arc<Emulator>, index: &str) -> Value {
     serde_json::from_slice(&doc[..n]).unwrap()
 }
 
-fn node(s: &Arc<Emulator>, name: &str) -> Scheduler {
+pub(super) fn node(s: &Arc<Emulator>, name: &str) -> Scheduler {
     Scheduler::new(&dynstore(s), "", Arc::new(Unsupported), name, 60_000, BUF).unwrap()
 }
 
