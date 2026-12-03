@@ -102,6 +102,7 @@ pub fn parse(p: &mut Parser<'_>) -> Result<More, DslError> {
     let mut one = None;
     let mut many: Option<Vec<String>> = None;
     let mut indexed = false;
+    let mut spec = Indexed::default();
     let mut name = None;
     let mut boost = 1.0;
     let mut key = "";
@@ -147,6 +148,17 @@ pub fn parse(p: &mut Parser<'_>) -> Result<More, DslError> {
                         return Err(wrong(p, key));
                     }
                     indexed |= key == "id";
+                    // ALLOC: one string a field, bounded by the body's recording.
+                    let text = p.text().to_owned();
+                    match key {
+                        "index" => spec.index = Some(text),
+                        "id" => spec.id = text,
+                        "routing" => spec.routing = Some(text),
+                        "version" => spec.version = Some(long(p)?),
+                        // `preference` picks a copy; every read here is the
+                        // owner's, so it changes nothing.
+                        _ => {}
+                    }
                 }
                 "boost" => boost = float_value(p)?,
                 "_name" => name_value(p)?,
@@ -181,16 +193,11 @@ pub fn parse(p: &mut Parser<'_>) -> Result<More, DslError> {
     let Some(field) = field else {
         return Err(DslError::illegal("Required [field]"));
     };
-    if indexed {
-        return Err(DslError::Failure(unsupported(
-            "percolating an indexed document ([index] and [id])",
-        )));
-    }
     let documents = match (one, many) {
         // ALLOC: one entry.
         (Some(d), _) => vec![d],
         (None, Some(docs)) => docs,
-        (None, None) => unreachable!("one of them is given"),
+        (None, None) => indexed_document(p, spec)?,
     };
     // ALLOC: one box a percolate query.
     Ok(More::Percolate(Box::new(Percolate {
@@ -199,6 +206,144 @@ pub fn parse(p: &mut Parser<'_>) -> Result<More, DslError> {
         name,
         boost,
     })))
+}
+
+/// `declareLong`: a number, or text that parses as one.
+fn long(p: &Parser<'_>) -> Result<i64, DslError> {
+    p.text().parse().map_err(|_| {
+        // ALLOC: error path; one message.
+        xcontent(p, "failed to parse field [version]")
+    })
+}
+
+/// The document an indexed percolate names: none on the first parse, which
+/// notes it, and its source on the second (`doRewrite`'s get).
+fn indexed_document(p: &Parser<'_>, spec: Indexed) -> Result<Vec<String>, DslError> {
+    if spec.index.is_none() {
+        // The constructor's check, as `ConstructingObjectParser` wraps it.
+        return Err(DslError::Failure(
+            Failure::plain(
+                "x_content_parse_exception",
+                "Failed to build [percolate] after last required field arrived",
+            )
+            .caused_by(DslError::illegal("[index] is a required argument").into_failure()),
+        ));
+    }
+    let Some(host) = p.host() else {
+        return Err(DslError::Failure(unsupported(
+            "percolating an indexed document ([index] and [id])",
+        )));
+    };
+    let mut lookups = host.lookups.borrow_mut();
+    if lookups.answering {
+        let document = lookups
+            .documents
+            .pop_front()
+            .ok_or_else(|| DslError::illegal("an indexed [percolate] document was not read"))?;
+        // ALLOC: one entry.
+        return Ok(vec![document]);
+    }
+    lookups.note_indexed(spec)?;
+    // ALLOC: none; an empty list, for the second parse to fill.
+    Ok(Vec::new())
+}
+
+/// The document an indexed percolate reads: `index`, `id`, `routing` and
+/// `version`; `preference` is read and changes nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Indexed {
+    /// `index`.
+    pub index: Option<String>,
+    /// `id`.
+    pub id: String,
+    /// `routing`.
+    pub routing: Option<String>,
+    /// `version`: the version the document must have.
+    pub version: Option<i64>,
+}
+
+/// Reads `spec`'s document as `doRewrite` does: refused when it is missing,
+/// at another version, or has no source; its source charged while the
+/// request holds it.
+pub(crate) fn fetch(
+    host: &std::cell::RefCell<dyn crate::dsl::tokens::ParseHost + '_>,
+    spec: &Indexed,
+) -> Result<String, DslError> {
+    let index = spec.index.as_deref().unwrap_or_default();
+    let id = spec.id.as_str();
+    if let Some(failure) = invalid(spec) {
+        return Err(host.borrow_mut().refuse(400, failure));
+    }
+    // `Versions.MATCH_ANY` asks for no particular version.
+    let wanted = spec.version.filter(|v| *v != MATCH_ANY);
+    let got = host
+        .borrow_mut()
+        .fetch_document(index, id, spec.routing.as_deref())?;
+    let Some((source, version)) = got else {
+        return Err(host.borrow_mut().refuse(
+            404,
+            Failure::opensearch(
+                "resource_not_found_exception",
+                // ALLOC: error path; one message.
+                format!("indexed document [{index}/{id}] couldn't be found"),
+            ),
+        ));
+    };
+    if let Some(wanted) = wanted.filter(|v| *v != version) {
+        return Err(host.borrow_mut().refuse(
+            409,
+            Failure::opensearch(
+                "version_conflict_engine_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "[{id}]: version conflict, current version [{version}] is different than the one provided [{wanted}]"
+                ),
+            ),
+        ));
+    }
+    if source.is_empty() {
+        return Err(host.borrow_mut().refuse(
+            400,
+            Failure::plain(
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!("indexed document [{index}/{id}] source disabled"),
+            ),
+        ));
+    }
+    host.borrow_mut().reserve(source.len())?;
+    String::from_utf8(source).map_err(|_| DslError::illegal("the indexed document is not UTF-8"))
+}
+
+/// `Versions.MATCH_ANY`.
+const MATCH_ANY: i64 = -3;
+
+/// `GetRequest.validate` for the get `doRewrite` sends: an empty id, and a
+/// version `VersionType.INTERNAL` does not read (`> 0` or `MATCH_ANY`).
+fn invalid(spec: &Indexed) -> Option<Failure> {
+    // ALLOC: error path; at most two messages.
+    let mut errors = Vec::new();
+    if spec.id.is_empty() {
+        errors.push("id is missing".to_owned());
+    }
+    if let Some(v) = spec.version.filter(|v| *v <= 0 && *v != MATCH_ANY) {
+        // ALLOC: error path; one message.
+        errors.push(format!(
+            "illegal version value [{v}] for version type [INTERNAL]"
+        ));
+    }
+    if errors.is_empty() {
+        return None;
+    }
+    // ALLOC: error path; one message.
+    let mut reason = "Validation Failed: ".to_owned();
+    for (n, e) in errors.iter().enumerate() {
+        reason.push_str(&format!("{}: {e};", n.saturating_add(1)));
+    }
+    Some(Failure::plain(
+        "action_request_validation_exception",
+        reason,
+    ))
 }
 
 /// The refusal of a `percolate` query on a path that does not find its
@@ -210,3 +355,7 @@ pub fn not_run() -> Failure {
 #[cfg(test)]
 #[path = "percolate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "percolate_indexed_tests.rs"]
+mod indexed_tests;

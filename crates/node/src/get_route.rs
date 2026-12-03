@@ -335,6 +335,16 @@ impl crate::search::DocSource for GetService {
         let (_, found) = self.fetch(index, id, routing, true, false)?;
         Ok(found.map(|doc| doc.source))
     }
+
+    fn document(
+        &self,
+        index: &str,
+        id: &str,
+        routing: Option<&str>,
+    ) -> Result<Option<(Vec<u8>, i64)>, RestError> {
+        let (_, found) = self.fetch(index, id, routing, true, false)?;
+        Ok(found.map(|doc| (doc.source, doc.version)))
+    }
 }
 
 /// The routes of the document get APIs: `GET` and `HEAD` of each.
