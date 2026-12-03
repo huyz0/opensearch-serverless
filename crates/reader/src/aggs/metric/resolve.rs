@@ -125,6 +125,9 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
         crate::aggs::bucket::multi_collect::check(agg, shard)?;
         return Ok(Resolved::Composite(composite_collect::runs(agg, shard)?));
     }
+    if agg.metric == Metric::WeightedAvg {
+        return super::weighted::resolve(agg, shard);
+    }
     if agg.script.is_some() || agg.scripted.is_some() {
         super::missing::check(agg, super::missing::Over::Script)?;
         return Ok(Resolved::Numeric(Format::Raw));

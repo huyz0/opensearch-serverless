@@ -208,6 +208,7 @@ fn parse_level(
             if let Some(sub) = definition.subs.iter().find(|s| {
                 !is_scalar(s.metric)
                     && !super::sketch_subs::is_sketch(s.metric)
+                    && s.metric != Metric::WeightedAvg
                     && s.metric != Metric::Terms
                     && s.metric != Metric::TopHits
                     && !geo_under(s.metric, agg.metric)
@@ -417,6 +418,7 @@ fn parse_definition(
                     scripted: None,
                     script: None,
                     wrap_longitude: true,
+                    weight: None,
                     missing: None,
                     // ALLOC: empty; the definition's `aggs` fill it.
                     subs: Vec::new(),
@@ -434,6 +436,12 @@ fn parse_definition(
                         }
                         Metric::GeoCentroid | Metric::GeoBounds => {
                             (agg.field, agg.wrap_longitude) = geo_parse::parse_body(p, metric)?;
+                        }
+                        Metric::WeightedAvg => {
+                            let (field, missing, weight) = super::weighted::parse_body(p)?;
+                            (agg.field, agg.missing) = (field, missing);
+                            // ALLOC: one box a `weighted_avg`, bounded by the body's recording.
+                            agg.weight = Some(Box::new(weight));
                         }
                         Metric::ScriptedMetric => {
                             // ALLOC: one box a `scripted_metric`, bounded by the body's recording.

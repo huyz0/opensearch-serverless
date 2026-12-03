@@ -42,6 +42,7 @@ fn type_name(value: &Value, format: Format) -> Option<&'static str> {
         Value::GeoCentroid { .. } => "geo_centroid",
         Value::GeoBounds { .. } => "geo_bounds",
         Value::ValueCount(_) => "value_count",
+        Value::WeightedAvg { .. } => "weighted_avg",
         Value::Cardinality(_) => "cardinality",
         Value::Percentiles { ranks: false, .. } => "tdigest_percentiles",
         Value::MedianAbsoluteDeviation { .. } => "median_absolute_deviation",

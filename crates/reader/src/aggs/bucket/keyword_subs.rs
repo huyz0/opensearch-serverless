@@ -163,11 +163,15 @@ pub fn sub_nodes<S: BlobStore + 'static>(
     for (sub, r) in agg.subs.iter().zip(resolved(agg, shard, keyword_parent)?) {
         match r {
             Resolved::Numeric(_) => {
-                let mut made = metric_node(
-                    sub,
-                    DEFAULT_PRECISION,
-                    crate::aggs::metric::collect::value_kind(sub, shard),
-                );
+                let mut made = if sub.metric == Metric::WeightedAvg {
+                    crate::aggs::metric::weighted::node(sub, shard)
+                } else {
+                    metric_node(
+                        sub,
+                        DEFAULT_PRECISION,
+                        crate::aggs::metric::collect::value_kind(sub, shard),
+                    )
+                };
                 // A bucket aggregation carries its own sub-aggregations.
                 with_subs::attach(&mut made, sub, shard, ords, queries)?;
                 subs.push(made);
@@ -331,6 +335,18 @@ fn build<S: BlobStore + 'static>(
     }
     if crate::aggs::metric::sketch_subs::is_sketch(agg.metric) {
         return crate::aggs::metric::sketch_subs::values(agg, result, owners);
+    }
+    if agg.metric == Metric::WeightedAvg {
+        let sums = match result {
+            Some(AggResult::Weighted(sums)) => sums,
+            // ALLOC: empty.
+            None => Vec::new(),
+            Some(_) => return Err(engine_error("a sub-aggregation result of another kind")),
+        };
+        // ALLOC: one value an owning bucket, bounded by the kept buckets.
+        return Ok((0..owners)
+            .map(|at| crate::aggs::metric::weighted::value_of(sums.get(at)))
+            .collect());
     }
     if agg.metric != Metric::Terms {
         let states = match result {

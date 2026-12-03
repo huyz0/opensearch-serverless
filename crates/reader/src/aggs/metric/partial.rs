@@ -85,6 +85,11 @@ pub(crate) fn reduce_scalar(parts: &[Value]) -> Option<Value> {
                 squares.add(*sum_of_squares);
             }
             (Value::ValueCount(_), Value::ValueCount(c)) => count = count.saturating_add(*c),
+            // `InternalWeightedAvg.reduce`: the weights then the sums, compensated.
+            (Value::WeightedAvg { .. }, Value::WeightedAvg { sum: s, weight: w }) => {
+                squares.add(*w);
+                sum.add(*s);
+            }
             _ => return None,
         }
     }
@@ -111,6 +116,11 @@ pub(crate) fn reduce_scalar(parts: &[Value]) -> Option<Value> {
             sigma: *sigma,
         },
         Value::ValueCount(_) => Value::ValueCount(count),
+        // The weights' sum is kept in the squares' slot.
+        Value::WeightedAvg { .. } => Value::WeightedAvg {
+            sum: sum.value,
+            weight: squares.value,
+        },
         // Reduced above.
         _ => return None,
     })

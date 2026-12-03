@@ -85,6 +85,12 @@ impl<S: BlobStore + 'static> Run<'_, '_, S> {
             lucene_search::Error::TooManyBuckets(made, limit) => {
                 terms_collect::too_many_buckets(made, limit)
             }
+            // `AggregationExecutionException`, a `weighted_avg`'s document
+            // with several weights.
+            lucene_search::Error::AggregationExecution(reason) => ShardError {
+                status: 500,
+                failure: Failure::opensearch("aggregation_execution_exception", reason),
+            },
             // ALLOC: error path; one message.
             e => engine_error(&e.to_string()),
         })?

@@ -245,6 +245,7 @@ pub fn sort_value(value: &Value, key: Option<&str>) -> f64 {
         Value::Min(v) | Value::Max(v) | Value::Sum(v) => v,
         Value::Avg { sum, count: n } => avg(sum, n),
         Value::ValueCount(n) => count(n),
+        Value::WeightedAvg { sum, weight } => crate::aggs::metric::weighted::average(sum, weight),
         Value::Stats {
             count: n,
             sum,
