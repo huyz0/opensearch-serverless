@@ -1,0 +1,303 @@
+//! The heartbeat ring and the tracker of who answered lately (spec
+//! `docs/specs/lease-heartbeat`).
+//!
+//! This is the pure part: which nodes watch a node, which watched nodes
+//! have gone quiet, and whether the lease may be stamped as an anchor. It
+//! sends nothing and reads no store, so it costs no S3 request.
+
+use std::collections::HashMap;
+
+use oss_format::NodeLease;
+use oss_types::settings::{ChoiceSetting, Scope, Source};
+
+/// The role a lease lists when its node answers heartbeats. The Java reader
+/// keeps the roles it does not know and ignores them.
+pub const HEARTBEAT_ROLE: &str = "heartbeat";
+
+/// How many nodes watch each node.
+pub const WATCHERS: usize = 3;
+
+/// `serverless.lease.heartbeat`: off, `verdict` (peers may declare a silent
+/// node dead and revoke its lease early) or `anchor` (the lease is also
+/// stamped long and renewed rarely). Default `off`.
+pub const HEARTBEAT: ChoiceSetting = ChoiceSetting::new(
+    "serverless.lease.heartbeat",
+    "off",
+    &["off", "verdict", "anchor"],
+    Scope::Node,
+    "Judge peers by heartbeats: off, verdict (revoke a silent peer early) \
+     or anchor (also stamp the lease long and renew it rarely).",
+);
+
+/// What the setting asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Mode {
+    /// Leases alone decide liveness.
+    Off,
+    /// Heartbeats may revoke a silent node's lease.
+    Verdict,
+    /// Verdicts, and the lease is stamped as a long anchor.
+    Anchor,
+}
+
+impl Mode {
+    /// The mode `source` sets; an unknown word is an error from the setting.
+    ///
+    /// # Errors
+    ///
+    /// The setting's error for a word that is not one of its choices.
+    pub fn from_source(source: &dyn Source) -> Result<Self, oss_types::settings::SettingError> {
+        HEARTBEAT.get(source).map(|word| match word {
+            "verdict" => Self::Verdict,
+            "anchor" => Self::Anchor,
+            _ => Self::Off,
+        })
+    }
+
+    /// The mode a node acts on given the leases it holds: the anchor is
+    /// stamped only when every live lease answers heartbeats, otherwise the
+    /// node falls back to `Verdict`, never forward.
+    pub fn effective(self, live: &[NodeLease]) -> Self {
+        if self == Self::Anchor && !live.iter().all(answers_heartbeats) {
+            Self::Verdict
+        } else {
+            self
+        }
+    }
+}
+
+/// Whether the node holding `lease` answers heartbeats.
+pub fn answers_heartbeats(lease: &NodeLease) -> bool {
+    lease.roles().iter().any(|r| r == HEARTBEAT_ROLE)
+}
+
+/// FNV-1a over the candidate and the watched node, so every node ranks the
+/// same candidates the same way with no coordination.
+fn score(candidate: &str, watched: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2645;
+    for byte in candidate.bytes().chain([0]).chain(watched.bytes()) {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// The ids of the up to [`WATCHERS`] nodes that watch `node`, chosen by
+/// rendezvous hash over the live nodes that answer heartbeats, never the
+/// node itself, with one in another zone first when there is one.
+pub fn watchers(node: &NodeLease, live: &[NodeLease]) -> Vec<String> {
+    // ALLOC: one entry a live node, at most max_members.
+    let mut ranked: Vec<(u64, &NodeLease)> = live
+        .iter()
+        .filter(|l| l.node_id != node.node_id && answers_heartbeats(l))
+        .map(|l| (score(&l.node_id, &node.node_id), l))
+        .collect(); // ALLOC: one entry a live node, at most max_members.
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.node_id.cmp(&b.1.node_id)));
+    // ALLOC: at most WATCHERS ids.
+    let mut out: Vec<String> = Vec::with_capacity(WATCHERS);
+    if let Some(far) = ranked
+        .iter()
+        .find(|(_, l)| node.zone().is_some() && l.zone() != node.zone())
+    {
+        out.push(far.1.node_id.clone());
+    }
+    for (_, l) in &ranked {
+        if out.len() == WATCHERS {
+            break;
+        }
+        if !out.contains(&l.node_id) {
+            out.push(l.node_id.clone());
+        }
+    }
+    out
+}
+
+/// When each watched node last answered, on the watcher's monotonic clock.
+#[derive(Debug, Default)]
+pub struct Tracker {
+    last_ack: HashMap<String, u64>,
+    capacity: usize,
+}
+
+impl Tracker {
+    /// A tracker that holds at most `capacity` watched nodes.
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            last_ack: HashMap::new(), // ALLOC: empty, grows to at most `capacity`.
+            capacity,
+        }
+    }
+
+    /// Starts watching `node` at `now_millis`, counting that as an answer so
+    /// a new node is not suspect at once. Ignored past capacity.
+    pub fn watch(&mut self, node: &str, now_millis: u64) {
+        if self.last_ack.len() < self.capacity || self.last_ack.contains_key(node) {
+            self.last_ack.entry(node.to_owned()).or_insert(now_millis); // ALLOC: one id, at most `capacity` entries.
+        }
+    }
+
+    /// Records an answer from `node` at `now_millis`. A node not watched is
+    /// ignored.
+    pub fn ack(&mut self, node: &str, now_millis: u64) {
+        if let Some(at) = self.last_ack.get_mut(node) {
+            *at = (*at).max(now_millis);
+        }
+    }
+
+    /// Stops watching the nodes not in `keep`.
+    pub fn retain(&mut self, keep: &[String]) {
+        self.last_ack.retain(|id, _| keep.contains(id));
+    }
+
+    /// The watched nodes silent for more than `suspect_after_millis`, sorted.
+    pub fn suspects(&self, now_millis: u64, suspect_after_millis: u64) -> Vec<String> {
+        // ALLOC: at most `capacity` ids.
+        let mut out: Vec<String> = self
+            .last_ack
+            .iter()
+            .filter(|(_, at)| now_millis.saturating_sub(**at) > suspect_after_millis)
+            .map(|(id, _)| id.clone())
+            .collect(); // ALLOC: at most `capacity` ids.
+        out.sort();
+        out
+    }
+
+    /// How many nodes are watched.
+    pub fn len(&self) -> usize {
+        self.last_ack.len()
+    }
+
+    /// Whether no node is watched.
+    pub fn is_empty(&self) -> bool {
+        self.last_ack.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lease(id: &str, zone: &str, hb: bool) -> NodeLease {
+        let mut l = NodeLease::new(id, "e", "127.0.0.1:1", 1);
+        let mut roles = Vec::new();
+        if hb {
+            roles.push(HEARTBEAT_ROLE.to_owned());
+        }
+        l.set_roles(roles);
+        l.set_zone(Some(zone.to_owned()));
+        l
+    }
+
+    fn fleet(n: usize) -> Vec<NodeLease> {
+        (0..n)
+            .map(|i| lease(&format!("n{i}"), if i % 2 == 0 { "a" } else { "b" }, true))
+            .collect()
+    }
+
+    struct One(&'static str);
+    impl Source for One {
+        fn value(&self, _key: &str) -> Option<&str> {
+            Some(self.0)
+        }
+    }
+    struct Unset;
+    impl Source for Unset {
+        fn value(&self, _key: &str) -> Option<&str> {
+            None
+        }
+    }
+
+    #[test]
+    fn the_setting_is_off_unless_set_and_refuses_an_unknown_word() {
+        assert_eq!(Mode::from_source(&Unset).unwrap(), Mode::Off);
+        assert_eq!(Mode::from_source(&One("verdict")).unwrap(), Mode::Verdict);
+        assert_eq!(Mode::from_source(&One("anchor")).unwrap(), Mode::Anchor);
+        assert!(Mode::from_source(&One("maybe")).is_err());
+    }
+
+    #[test]
+    fn the_anchor_needs_every_live_lease_to_answer_heartbeats_else_it_falls_back_to_verdict() {
+        let mut live = fleet(3);
+        assert_eq!(Mode::Anchor.effective(&live), Mode::Anchor);
+        live.push(lease("java", "a", false));
+        assert_eq!(Mode::Anchor.effective(&live), Mode::Verdict);
+        assert_eq!(Mode::Verdict.effective(&live), Mode::Verdict);
+        assert_eq!(Mode::Off.effective(&live), Mode::Off);
+    }
+
+    #[test]
+    fn a_node_is_watched_by_three_others_never_itself_and_in_the_same_order_everywhere() {
+        let live = fleet(10);
+        let w = watchers(&live[0], &live);
+        assert_eq!(w.len(), WATCHERS);
+        assert!(!w.contains(&"n0".to_owned()));
+        let mut reversed = live.clone();
+        reversed.reverse();
+        assert_eq!(w, watchers(&live[0], &reversed));
+    }
+
+    #[test]
+    fn one_watcher_is_in_another_zone_when_there_is_one() {
+        let live = fleet(10);
+        for node in &live {
+            let w = watchers(node, &live);
+            let first = live.iter().find(|l| l.node_id == w[0]).unwrap();
+            assert_ne!(first.zone(), node.zone(), "{}", node.node_id);
+        }
+    }
+
+    #[test]
+    fn nodes_without_the_handler_never_watch_and_a_small_fleet_has_fewer_watchers() {
+        let mut live = fleet(2);
+        live.push(lease("java", "a", false));
+        assert_eq!(watchers(&live[0], &live), vec!["n1".to_owned()]);
+        assert!(watchers(&live[0], &live[..1]).is_empty());
+    }
+
+    #[test]
+    fn a_node_with_no_zone_still_gets_watchers() {
+        let mut live = fleet(5);
+        live[0].set_zone(None);
+        assert_eq!(watchers(&live[0], &live).len(), WATCHERS);
+    }
+
+    #[test]
+    fn a_silent_node_is_suspect_only_after_the_bound_and_an_answer_clears_it() {
+        let mut t = Tracker::new(8);
+        t.watch("a", 1_000);
+        t.watch("b", 1_000);
+        assert!(
+            t.suspects(16_000, 15_000).is_empty(),
+            "exactly at the bound"
+        );
+        assert_eq!(t.suspects(16_001, 15_000), vec!["a", "b"]);
+        t.ack("a", 16_001);
+        assert_eq!(t.suspects(16_001, 15_000), vec!["b"]);
+        t.ack("a", 5);
+        assert_eq!(
+            t.suspects(30_000, 15_000),
+            vec!["b"],
+            "an older answer never rewinds"
+        );
+        t.ack("unknown", 1);
+        assert_eq!(t.len(), 2);
+    }
+
+    #[test]
+    fn the_tracker_is_bounded_and_forgets_nodes_no_longer_watched() {
+        let mut t = Tracker::new(2);
+        assert!(t.is_empty());
+        t.watch("a", 1);
+        t.watch("b", 1);
+        t.watch("c", 1);
+        assert_eq!(t.len(), 2);
+        t.watch("a", 99);
+        assert_eq!(
+            t.suspects(100, 50),
+            vec!["a", "b"],
+            "re-watching keeps the first answer time"
+        );
+        t.retain(&["b".to_owned()]);
+        assert_eq!(t.len(), 1);
+    }
+}

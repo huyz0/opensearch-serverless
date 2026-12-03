@@ -85,6 +85,7 @@ pub static SETTINGS: &[&Setting] = &[
     EARLY_REVOKE.setting(),
     LEASE_TTL.setting(),
     PEER_VIEW.setting(),
+    super::heartbeat::HEARTBEAT.setting(),
 ];
 
 /// Whether the process a lease names is gone: its transport port, bound
