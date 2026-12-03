@@ -1,5 +1,6 @@
 //! Extending, deleting and counting jobs.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::{JobError, Jobs, Stats, Who};
@@ -63,5 +64,21 @@ impl Jobs {
         s.running_current = inner.threads as u64;
         s.held_bytes = self.budget.in_use(self.limits.pool) as u64;
         s
+    }
+}
+
+/// Makes each running search job of the plugins' registry and of the async
+/// search routes' also a `cluster:search/job` task of `tasks`, listed and
+/// cancelled through `/_tasks`.
+#[cfg(feature = "coordinator")]
+pub fn list_as_tasks(
+    plugins: &Arc<Jobs>,
+    service: Option<&Arc<crate::async_search::Service>>,
+    tasks: &Arc<crate::by_query::Tasks>,
+) {
+    let run_tasks: Arc<dyn crate::job_loop::RunTasks> = Arc::new(Arc::clone(tasks));
+    plugins.set_run_tasks(Arc::clone(&run_tasks));
+    if let Some(service) = service {
+        service.jobs().set_run_tasks(run_tasks);
     }
 }

@@ -373,19 +373,18 @@ fn a_job_that_is_not_kept_is_dropped_once_read_or_finished() {
 
 /// A task registry that records what it was asked and hands each task's
 /// cancel flag back, as `/_tasks` would set it.
+type Begun = (
+    String,
+    String,
+    Arc<AtomicBool>,
+    Arc<std::sync::atomic::AtomicUsize>,
+);
+
 #[derive(Default)]
 struct Registry {
-    begun: Mutex<
-        Vec<(
-            String,
-            String,
-            Arc<AtomicBool>,
-            Arc<std::sync::atomic::AtomicUsize>,
-        )>,
-    >,
+    begun: Mutex<Vec<Begun>>,
     refuse: AtomicBool,
 }
-
 impl RunTasks for Registry {
     fn begin(&self, _: &str, _: &str) -> Option<RunTask> {
         None

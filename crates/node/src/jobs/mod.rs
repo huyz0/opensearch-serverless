@@ -23,6 +23,8 @@ use oss_mem::{MemoryBudget, Reservation};
 
 use crate::job_loop::{RunTask, RunTasks};
 
+#[cfg(feature = "coordinator")]
+pub use manage::list_as_tasks;
 pub use types::{
     Clock, Ctx, ENTRY_OVERHEAD, Failure, JobError, Limits, State, Stats, View, Who, Work,
 };

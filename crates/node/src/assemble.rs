@@ -425,16 +425,8 @@ pub fn assemble(
             Arc::clone(&search) as _
         )),
     ));
-    // Each running search job also shows in `/_tasks` as `cluster:search/job`,
-    // and a cancel of that task is the job's cancel.
     #[cfg(feature = "coordinator")]
-    {
-        let run_tasks: Arc<dyn crate::job_loop::RunTasks> = Arc::new(Arc::clone(&tasks));
-        plugin_jobs.jobs().set_run_tasks(Arc::clone(&run_tasks));
-        if let Some(service) = &async_search {
-            service.jobs().set_run_tasks(run_tasks);
-        }
-    }
+    crate::jobs::list_as_tasks(plugin_jobs.jobs(), async_search.as_ref(), &tasks);
     let state = Arc::new(crate::plugins::StateBackend::new(
         Arc::clone(&store),
         &config.base,
