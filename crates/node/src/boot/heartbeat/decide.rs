@@ -152,6 +152,8 @@ impl Judge {
                 .revoke_dead(&suspect.node_id, &suspect.ephemeral_id);
             if matches!(outcome, DeadOutcome::Revoked | DeadOutcome::Finished) {
                 recorded.push(id.clone()); // ALLOC: one id a verdict.
+                // A node that is alive after all renews at once on this.
+                ping.notify_dead(suspect);
             }
         }
         recorded
@@ -173,6 +175,7 @@ mod tests {
     struct Fake {
         dead: HashSet<String>,
         blind: bool,
+        told: Mutex<Vec<String>>,
     }
 
     impl Ping for Fake {
@@ -185,6 +188,10 @@ mod tests {
                 refused: 0,
                 draining: false,
             })
+        }
+
+        fn notify_dead(&self, lease: &NodeLease) {
+            self.told.lock().unwrap().push(lease.node_id.clone());
         }
 
         fn probe(&self, via: &NodeLease, target: &NodeLease) -> Probe {
@@ -202,6 +209,7 @@ mod tests {
         Fake {
             dead: ids.iter().map(|i| (*i).to_owned()).collect(),
             blind: false,
+            told: Mutex::default(),
         }
     }
 
@@ -305,14 +313,19 @@ mod tests {
         let blind = Fake {
             blind: true,
             dead: ["n3".to_owned()].into(),
+            ..Fake::default()
         };
         assert!(judge.act(&blind, &me, &["n3".to_owned()]).is_empty());
         assert!(!revoked(&m, "n3"), "a cut-off observer revokes nobody");
-        assert_eq!(
-            judge.act(&dead(&["n3"]), &me, &["n3".to_owned()]),
-            vec!["n3"]
-        );
+        assert!(blind.told.lock().unwrap().is_empty(), "and tells nobody");
+        let fleet = dead(&["n3"]);
+        assert_eq!(judge.act(&fleet, &me, &["n3".to_owned()]), vec!["n3"]);
         assert!(revoked(&m, "n3"));
+        assert_eq!(
+            *fleet.told.lock().unwrap(),
+            vec!["n3"],
+            "the dead is told once"
+        );
     }
 
     #[test]
