@@ -244,6 +244,12 @@ pub fn reserved<S: BlobStore + 'static>(
         | Metric::Global
         | Metric::Nested
         | Metric::ReverseNested => fixed_subs::width(agg).saturating_mul(parents),
+        // A script's string keys are not in the metadata: as many as it holds.
+        Metric::Terms if agg.script_keys.is_some() => {
+            let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(usize::MAX);
+            docs.saturating_mul(fanout)
+                .min(crate::aggs::bucket::script_keys::buckets(shard, agg).saturating_mul(parents))
+        }
         // Each value lands in at most `fanout` parents' buckets; the span's
         // intervals bound each parent's own.
         _ => {
@@ -296,7 +302,10 @@ pub fn numeric_terms<S: BlobStore + 'static>(
             };
         }
         made.apply_shard_min();
-        made.order_by_sub();
+        // A script's string keys are ordered once they are written back.
+        if agg.script_keys.is_none() {
+            made.order_by_sub();
+        }
         // ALLOC: one box an owning bucket, as above.
         out.push(Value::Terms(Box::new(made)));
     }

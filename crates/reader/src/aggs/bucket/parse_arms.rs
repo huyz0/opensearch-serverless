@@ -28,9 +28,13 @@ pub fn parse_bucket(p: &mut Parser<'_>, agg: &mut MetricAgg) -> Result<bool, Dsl
     let name = agg.name.clone();
     match agg.metric {
         Metric::Terms => {
-            let (field, spec, script) = parse_terms_body(p, &name)?;
+            let (field, spec, script, string_keys) = parse_terms_body(p, &name)?;
             // ALLOC: one box a `terms`, bounded by the body's recording.
             (agg.field, agg.terms, agg.script) = (field, Some(Box::new(spec)), script);
+            if string_keys {
+                // ALLOC: one set of keys a `terms` over a script; each search renews them.
+                agg.script_keys = Some(std::sync::Arc::default());
+            }
         }
         Metric::SignificantTerms => {
             let (field, spec) = parse_significant_body(p, &name)?;

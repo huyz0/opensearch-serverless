@@ -61,6 +61,8 @@ pub mod rare_collect;
 pub mod rare_parse;
 pub mod running;
 pub mod sampler;
+pub mod script_keys;
+pub mod script_keys_convert;
 pub mod significant;
 pub mod significant_collect;
 pub mod significant_parse;
