@@ -311,7 +311,7 @@ fn matches_any(patterns: &str, name: &str) -> bool {
 }
 
 /// Registers `GET /_cat/thread_pool[/{thread_pool_patterns}]`, `GET
-/// /_cat/recovery[/{index}]` and the [`crate::cat_nodeattrs`] routes, answering as node `local` over `source`'s
+/// /_cat/recovery[/{index}]` and the `cat_nodeattrs` routes, answering as node `local` over `source`'s
 /// leases.
 ///
 /// # Errors
