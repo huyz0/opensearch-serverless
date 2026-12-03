@@ -15,7 +15,6 @@ use std::collections::HashMap;
 
 use lucene_analysis::Analyzer;
 use lucene_search::Explanation;
-use lucene_search::collector::TotalHitsRelation;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use oss_blob::BlobStore;
@@ -107,6 +106,8 @@ pub struct Hits {
     /// Whether `terminate_after` ended the shard's collection; `None` when it
     /// was not asked.
     pub terminated_early: Option<bool>,
+    /// The `term` suggestions' answers, in request order.
+    pub suggest: Vec<crate::suggest_term::TermSuggestion>,
 }
 
 impl Hits {
@@ -122,6 +123,7 @@ impl Hits {
 }
 
 pub use crate::search_error::ShardError;
+pub use crate::search_window::reported;
 pub(crate) use crate::search_window::window_bytes;
 pub use crate::search_window::{MAX_TERM_BYTES, TERMS_BYTES_PER_VALUE};
 
@@ -208,18 +210,9 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
         .saturating_add(crate::search_join::reserved(source, shard))
         .saturating_add(crate::percolate::reserved(source.query.as_ref(), docs))
         .saturating_add(crate::search_collapse_inner::reserved(source, shard))
-}
-
-/// The total a search reports, as `SearchPhaseController.TopDocsStats.getTotalHits`
-/// gives it for `track_total_hits` of `limit`: a count past the limit is
-/// reported as that many, at least. The engine may
-/// count further when it has to visit every match anyway, as for a sort.
-pub fn reported(counted: u64, relation: TotalHitsRelation, limit: u64) -> (u64, bool) {
-    if counted > limit {
-        (limit, false)
-    } else {
-        (counted, relation == TotalHitsRelation::EqualTo)
-    }
+        .saturating_add(crate::suggest_term::reserved(
+            source.suggest.as_deref().unwrap_or_default(),
+        ))
 }
 
 /// Runs `source` on `shard` of index `index`.
@@ -241,7 +234,9 @@ pub fn search_with<S: BlobStore + 'static>(
     analyzer: &Analyzer,
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
 ) -> Result<Hits, ShardError> {
-    search_shared(shard, index, source, analyzer, pinned, None)
+    crate::suggest_term::searched(shard, source, analyzer, |s| {
+        search_shared(shard, index, s, analyzer, pinned, None)
+    })
 }
 
 /// As [`search_with`], answering the `knn` nodes of the query from `shared`
@@ -443,6 +438,7 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         // ALLOC: empty; filled below when a nested query asks for inner hits.
         inner: Vec::new(),
         terminated_early: top.terminated.or(size_zero_early),
+        suggest: Vec::new(),
     };
     hits.inner =
         crate::search_inner_hits::fill(&inner_plans, shard, &segments, &hits.hits, &cx, index)?;

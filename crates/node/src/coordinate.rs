@@ -350,6 +350,13 @@ pub(super) fn refusal(failure: SearchFailure<ShardError>) -> Box<SearchError> {
                 format!("cannot reduce aggregations: {e:?}"),
             ),
         ),
+        SearchFailure::Suggest(reason) => {
+            // ALLOC: error path; one box.
+            return Box::new(SearchError::phase_failed(
+                500,
+                Failure::plain("illegal_state_exception", reason),
+            ));
+        }
         SearchFailure::Fetch { shard, reason } => (
             500,
             // ALLOC: error path; one message.

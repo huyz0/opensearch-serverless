@@ -54,14 +54,18 @@ pub fn excludes(
 
 /// Whether a search of `source` may skip a shard its query rules out: its
 /// answer would be the same without that shard. Not for a point in time
-/// (its shards are frozen), a rescore, or an aggregation that reads
+/// (its shards are frozen), a rescore, suggestions (each shard's terms
+/// count, matched or not), or an aggregation that reads
 /// documents the query does not match: `global`, `significant_terms`
 /// (its background is every document), a `terms` listing terms of no
 /// match (`min_doc_count: 0`), or a `scripted_metric` (its reduce sees
 /// each shard's state).
 #[must_use]
 pub fn judgeable(source: &SearchSource) -> bool {
-    source.pit.is_none() && source.rescore.is_empty() && source.aggs.iter().all(agg_judgeable)
+    source.pit.is_none()
+        && source.rescore.is_empty()
+        && source.suggest.is_none()
+        && source.aggs.iter().all(agg_judgeable)
 }
 
 fn agg_judgeable(agg: &MetricAgg) -> bool {

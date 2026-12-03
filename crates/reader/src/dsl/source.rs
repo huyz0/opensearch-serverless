@@ -16,7 +16,7 @@ use crate::dsl::query::{Query, parse_inner, parse_top};
 use crate::dsl::search_after::{AfterValue, parse_search_after};
 use crate::dsl::sort::{SortKey, parse_sort};
 use crate::dsl::tokens::{Kind, Parser, Recorder};
-use crate::dsl::values::{bool_value, float_value, int_value, is_time_value};
+use crate::dsl::values::{bool_value, float_value, int_value, is_time_value, non_negative};
 use crate::fetch::docvalue_fields::{DocValueField, parse_docvalue_fields};
 use crate::fetch::highlight_parse::{HighlightSpec, parse_highlight};
 use crate::fetch::source_filter::{SourceFilter, parse_source};
@@ -131,6 +131,8 @@ pub struct SearchSource {
     pub rescore: Vec<crate::dsl::rescore::Rescorer>,
     /// `collapse`: the field whose values keep one hit each.
     pub collapse: Option<crate::dsl::collapse::Collapse>,
+    /// `suggest`: the `term` suggestions, in order; none when the key is absent.
+    pub suggest: Option<Vec<crate::dsl::suggest::TermSpec>>,
     /// `pit`: the point in time the search runs on.
     pub pit: Option<PitRef>,
     /// Set by a search pipeline's `truncate_hits`: the hits answered are
@@ -202,6 +204,7 @@ impl Default for SearchSource {
             // ALLOC: empty; parsing pushes one a rescorer.
             ltr_log: Vec::new(),
             rescore: Vec::new(),
+            suggest: None,
             collapse: None,
             pit: None,
             response_size_cap: None,
@@ -243,16 +246,6 @@ fn stored_names(p: &mut Parser<'_>) -> Result<Vec<String>, DslError> {
             Some(_) => return Err(unsupported("stored_fields")),
         }
     }
-}
-
-/// `from(int)`: refuses a negative value.
-fn non_negative(name: &str, n: i32) -> Result<usize, DslError> {
-    usize::try_from(n).map_err(|_| {
-        // ALLOC: error path; one message.
-        DslError::illegal(format!(
-            "[{name}] parameter cannot be negative, found [{n}]"
-        ))
-    })
 }
 
 impl SearchSource {
@@ -413,6 +406,7 @@ impl SearchSource {
             "script_fields" => self.script_fields = crate::fetch::script_fields::parse(p)?,
             "rescore" => self.rescore = crate::dsl::rescore::parse_object(p)?,
             "collapse" => self.collapse = Some(crate::dsl::collapse::parse(p)?),
+            "suggest" => self.suggest = Some(crate::dsl::suggest::parse(p)?),
             // Only the learning to rank `ltr_log` extension is served.
             "ext" => self.ltr_log = crate::dsl::ltr_log::parse_ext(p)?,
             known if OBJECT_KEYS.contains(&known) => return Err(unsupported(known)),

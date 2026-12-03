@@ -1,5 +1,5 @@
 //! The body of a search's response: `took`, `_shards`, the hits and the
-//! aggregations.
+//! aggregations, then the suggestions.
 
 use std::io::Write;
 
@@ -11,6 +11,14 @@ use oss_reader::response::write_java_float;
 use super::{Params, Shards};
 use crate::reduce::hits::Relation;
 
+/// What is written after the hits: the aggregations' partials, the top
+/// hits' bodies by name, and the suggestions.
+pub(super) type Tail<'a> = (
+    &'a [Partial],
+    &'a [(String, Vec<u8>)],
+    &'a [oss_reader::suggest_term::TermSuggestion],
+);
+
 /// Writes the response body.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_envelope<T: Shards>(
@@ -19,11 +27,9 @@ pub(super) fn write_envelope<T: Shards>(
     merged: &crate::reduce::hits::Merged<(usize, usize)>,
     rendered: &[Vec<u8>],
     failures: &[(usize, String)],
-    shards: usize,
-    answered: usize,
+    (shards, answered): (usize, usize),
     t: &T,
-    parts: &[Partial],
-    top_bodies: &[(String, Vec<u8>)],
+    (parts, top_bodies, suggest): Tail<'_>,
 ) -> std::io::Result<()> {
     write!(out, "{{\"took\":{},\"timed_out\":false", p.took_ms,)?;
     if let Some(early) = merged.terminated_early {
@@ -94,5 +100,6 @@ pub(super) fn write_envelope<T: Shards>(
             },
         )
     })?;
+    oss_reader::suggest_reduce::write(out, suggest, p.typed_keys)?;
     out.write_all(b"}")
 }

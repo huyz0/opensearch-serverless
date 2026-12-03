@@ -1595,6 +1595,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lucene-suggest"
+version = "0.1.0"
+source = "git+https://github.com/huyz0/lucene-rust?rev=75f1e4d176aad3ddffcc1d52c1480492623b69d0#75f1e4d176aad3ddffcc1d52c1480492623b69d0"
+dependencies = [
+ "lucene-analysis",
+ "lucene-codecs",
+ "lucene-index",
+ "lucene-search",
+ "lucene-store",
+ "lucene-util",
+ "rayon",
+]
+
+[[package]]
 name = "lucene-tensor"
 version = "0.1.0"
 source = "git+https://github.com/huyz0/lucene-rust?rev=75f1e4d176aad3ddffcc1d52c1480492623b69d0#75f1e4d176aad3ddffcc1d52c1480492623b69d0"
@@ -2249,6 +2263,7 @@ dependencies = [
  "lucene-queryparser",
  "lucene-search",
  "lucene-store",
+ "lucene-suggest",
  "lucene-util",
  "lucene-vector-quant",
  "oss-blob",

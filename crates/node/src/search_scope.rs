@@ -182,6 +182,14 @@ pub(super) fn narrow(source: &mut SearchSource, view: Option<&ReadView>) -> Resu
     let Some(filter) = &view.query else {
         return Ok(());
     };
+    // The suggester reads the shard's terms dictionary, which holds the
+    // terms of documents the filter hides.
+    if source.suggest.is_some() {
+        return Err(Answer::Rest(RestError::simple(
+            403,
+            "no permissions for [suggest] with the document-level security applied",
+        )));
+    }
     // ALLOC: one request's filter, at most the filter bound.
     let mut text = Vec::with_capacity(filter.len().saturating_add(10));
     text.extend_from_slice(br#"{"query":"#);

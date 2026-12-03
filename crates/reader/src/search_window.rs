@@ -7,6 +7,7 @@ use crate::OpenShard;
 use crate::dsl::SortKey;
 use crate::mapping::FieldType;
 use crate::search::{Hit, SortValue};
+use lucene_search::collector::TotalHitsRelation;
 
 /// The longest term Lucene indexes (`IndexWriter.MAX_TERM_LENGTH`): the
 /// most bytes one keyword sort value can hold.
@@ -40,4 +41,16 @@ pub(crate) fn window_bytes<S: BlobStore + 'static>(
         ))
         .saturating_add(terms.saturating_mul(MAX_TERM_BYTES.saturating_mul(2)));
     window.saturating_mul(per_hit)
+}
+
+/// The total a search reports, as `SearchPhaseController.TopDocsStats.getTotalHits`
+/// gives it for `track_total_hits` of `limit`: a count past the limit is
+/// reported as that many, at least. The engine may
+/// count further when it has to visit every match anyway, as for a sort.
+pub fn reported(counted: u64, relation: TotalHitsRelation, limit: u64) -> (u64, bool) {
+    if counted > limit {
+        (limit, false)
+    } else {
+        (counted, relation == TotalHitsRelation::EqualTo)
+    }
 }

@@ -316,6 +316,10 @@ fn a_request_that_is_not_a_valid_evaluation_is_a_400() {
             r#"{"id":"q","request":{"explain":true},"ratings":[]}"#,
             r#"{"precision":{}}"#,
         ),
+        spec(
+            r#"{"id":"q","request":{"suggest":{"s":{"text":"x","term":{"field":"title"}}}},"ratings":[]}"#,
+            r#"{"precision":{}}"#,
+        ),
         // not JSON
         "{".to_owned(),
         String::new(),
