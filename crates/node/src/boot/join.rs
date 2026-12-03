@@ -31,6 +31,7 @@ const ANNOUNCE_RETRIES: [std::time::Duration; 2] = [
 pub(super) fn register(
     registry: &mut Registry,
     membership: &Arc<Membership>,
+    (client, auth, config): (&Arc<Client>, &Arc<Authenticator>, &super::NodeConfig),
 ) -> Result<(Arc<ReadClock>, Arc<Departed>), BootError> {
     let cluster = |e: Duplicate| BootError::Cluster(e.to_string());
     let clock = Arc::new(ReadClock::default());
@@ -56,6 +57,17 @@ pub(super) fn register(
         .add(
             super::heartbeat::HeartbeatHandler::ACTION,
             super::heartbeat::HeartbeatHandler(Arc::clone(membership)),
+        )
+        .map_err(cluster)?;
+    let wire = Arc::new(super::heartbeat::wire::Wire::new(
+        client,
+        auth,
+        &config.node_id,
+    ));
+    registry
+        .add(
+            super::heartbeat::ProbeHandler::ACTION,
+            super::heartbeat::ProbeHandler::new(Arc::clone(membership), wire),
         )
         .map_err(cluster)?;
     Ok((clock, departed))

@@ -2,7 +2,6 @@
 //! the nodes this node watches, note who answered, and name who has been
 //! silent too long. It writes nothing; a verdict is another step.
 
-use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -10,77 +9,20 @@ use std::time::{Duration, Instant};
 use oss_cluster::lease::Membership;
 use oss_cluster::lease::heartbeat::{Mode, Tracker, answers_heartbeats, watchers};
 use oss_format::NodeLease;
-use oss_transport::actions::lease::{HEARTBEAT_ACTION, HeartbeatAck, HeartbeatRequest};
-use oss_transport::auth::{Authenticator, MAC_HEADER, identity};
-use oss_transport::client::{Call, Client, PeerId};
-use oss_transport::stream::{Input, Output};
+use oss_transport::auth::Authenticator;
+use oss_transport::client::Client;
 use oss_types::settings::Source;
 
 use crate::boot::renew::Renewal;
 
-/// How long one ping waits for its ack.
-pub(super) const PING_TIMEOUT: Duration = Duration::from_secs(2);
+pub use super::wire::Ping;
+use super::wire::Wire;
 
 /// How long a watched node may stay silent before it is suspect.
 pub const SUSPECT_AFTER: Duration = Duration::from_secs(15);
 
 /// How often a watcher pings.
 const PING_EVERY: Duration = Duration::from_secs(5);
-
-/// The largest ping message.
-const MAX_PING_BYTES: usize = 256;
-
-/// Sends one ping and gives the ack, or `None` for no answer.
-pub trait Ping: Send + Sync {
-    /// Pings the process `lease` names.
-    fn ping(&self, lease: &NodeLease) -> Option<HeartbeatAck>;
-}
-
-/// Pings over the transport, signed as every lease action is.
-pub(super) struct Wire {
-    pub(super) client: Arc<Client>,
-    pub(super) auth: Arc<Authenticator>,
-    pub(super) node_id: String,
-}
-
-impl Ping for Wire {
-    fn ping(&self, lease: &NodeLease) -> Option<HeartbeatAck> {
-        let address: SocketAddr = lease.address.parse().ok()?;
-        // ALLOC: one ping message, at most MAX_PING_BYTES.
-        let mut message = Vec::new();
-        HeartbeatRequest {
-            // ALLOC: this node's id and the pinged process's id, a message.
-            from: self.node_id.clone(),
-            ephemeral_id: lease.ephemeral_id.clone(),
-        }
-        .write(&mut Output::new(&mut message, MAX_PING_BYTES))
-        .ok()?;
-        let mac = self.auth.sign(
-            HEARTBEAT_ACTION,
-            &message,
-            &identity(&lease.node_id, &lease.ephemeral_id),
-            &[],
-        )?;
-        // ALLOC: the MAC header, one entry.
-        let headers = [(MAC_HEADER.to_owned(), mac)];
-        let peer = PeerId {
-            address,
-            // ALLOC: one ephemeral id a call.
-            ephemeral_id: Some(lease.ephemeral_id.clone()),
-        };
-        let call = Call {
-            action: HEARTBEAT_ACTION,
-            headers: &headers,
-            compress: false,
-            deadline: Instant::now().checked_add(PING_TIMEOUT)?,
-        };
-        let answer = self
-            .client
-            .call(&peer, call, |out| out.bytes(&message))
-            .ok()?;
-        HeartbeatAck::read(&mut Input::new(answer.message())).ok()
-    }
-}
 
 /// The watcher: who it watches and when each last answered.
 pub struct Pinger<P> {
@@ -92,6 +34,11 @@ pub struct Pinger<P> {
 }
 
 impl<P: Ping> Pinger<P> {
+    /// What the watcher pings with.
+    pub fn pinger(&self) -> &P {
+        &self.ping
+    }
+
     /// A watcher for `node_id` that holds at most `capacity` watched nodes.
     pub fn new(ping: P, membership: Arc<Membership>, node_id: &str, capacity: usize) -> Self {
         Self {
@@ -183,27 +130,43 @@ impl ModeCell {
     }
 }
 
-/// Starts the ping loop: a round every [`PING_EVERY`], which sends nothing
-/// while the mode is `Off`. Suspects are not yet acted on.
+/// Starts the ping loop (a round every [`PING_EVERY`], which sends nothing
+/// while the mode is `Off`) and a verdict loop beside it: judging a suspect
+/// takes several timeouts, and pings must not wait for it.
 pub(in crate::boot) fn start(
     membership: &Arc<Membership>,
     client: &Arc<Client>,
     auth: &Arc<Authenticator>,
     config: &crate::boot::NodeConfig,
     following: &crate::boot::follow::Following,
-) -> Result<Renewal, crate::boot::BootError> {
+) -> Result<Vec<Renewal>, crate::boot::BootError> {
     let capacity = oss_cluster::lease::heartbeat::WATCHERS.saturating_mul(crate::boot::MAX_MEMBERS);
-    let wire = Wire {
-        client: Arc::clone(client),
-        auth: Arc::clone(auth),
-        node_id: config.node_id.clone(), // ALLOC: this node's id, once.
-    };
-    let pinger = Pinger::new(wire, Arc::clone(membership), &config.node_id, capacity);
+    let pinger = Pinger::new(
+        Wire::new(client, auth, &config.node_id),
+        Arc::clone(membership),
+        &config.node_id,
+        capacity,
+    );
     let mode = following.heartbeat();
-    Renewal::spawn_named("lease-heartbeat", PING_EVERY, move || {
-        let _suspects = pinger.round(mode.get());
+    let judge = super::decide::Judge::new(Arc::clone(membership));
+    let judging = Wire::new(client, auth, &config.node_id);
+    let node_id = config.node_id.clone(); // ALLOC: this node's id, once.
+    // The suspects of the latest round, at most the watched nodes.
+    let suspects = Arc::new(Mutex::new(Vec::<String>::new()));
+    let named = Arc::clone(&suspects);
+    let thread =
+        |e: std::io::Error| crate::boot::BootError::Cluster(format!("lease heartbeat thread: {e}"));
+    let pinging = Renewal::spawn_named("lease-heartbeat", PING_EVERY, move || {
+        let found = pinger.round(mode.get());
+        *named.lock().unwrap_or_else(PoisonError::into_inner) = found;
     })
-    .map_err(|e| crate::boot::BootError::Cluster(format!("lease heartbeat thread: {e}")))
+    .map_err(thread)?;
+    let verdicts = Renewal::spawn_named("lease-verdict", PING_EVERY, move || {
+        let taken = std::mem::take(&mut *suspects.lock().unwrap_or_else(PoisonError::into_inner));
+        judge.act(&judging, &node_id, &taken);
+    })
+    .map_err(thread)?;
+    Ok(vec![pinging, verdicts])
 }
 
 #[cfg(test)]
@@ -212,6 +175,7 @@ mod tests {
     use oss_blob::{BlobStore, Emulator};
     use oss_cluster::lease::heartbeat::HEARTBEAT_ROLE;
     use oss_cluster::lease::{LeaseConfig, SystemClock};
+    use oss_transport::actions::lease::HeartbeatAck;
     use std::collections::HashSet;
 
     /// Answers every node but those in `silent`; `restarted` answers as another process.
@@ -358,100 +322,5 @@ mod tests {
         assert_eq!(cell.get(), Mode::Anchor, "a bad word keeps the mode");
         cell.apply(&BTreeMap::new());
         assert_eq!(cell.get(), Mode::Off, "removed means the default");
-    }
-
-    const SECRET: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
-
-    struct Secret;
-
-    impl oss_transport::auth::SecretSource for Secret {
-        fn secrets(&self) -> Option<Arc<oss_transport::auth::Secrets>> {
-            Some(Arc::new(oss_transport::auth::Secrets {
-                generation: 1,
-                current: SECRET.to_owned(),
-                previous: None,
-                rotated_at_millis: 0,
-            }))
-        }
-
-        fn refresh(&self) {}
-    }
-
-    fn auth(who: &str) -> Arc<Authenticator> {
-        Arc::new(Authenticator::new(
-            oss_transport::auth::AuthConfig {
-                identity: who.to_owned(),
-                window_millis: 60_000,
-                replay_capacity: 64,
-            },
-            Arc::new(Secret),
-            Arc::new(|| 1_000_000),
-        ))
-    }
-
-    fn budget() -> oss_mem::MemoryBudget {
-        let config = oss_mem::BudgetConfig::new(64 << 20)
-            .with_pool(oss_mem::Pool::Transport, 64 << 20)
-            .expect("fits");
-        oss_mem::MemoryBudget::new(&config)
-    }
-
-    /// A node answering heartbeats over a real socket, enrolled as `n1`.
-    fn served() -> oss_transport::server::Server {
-        use oss_transport::node::{DiscoveryNode, TransportAddress};
-        use oss_transport::server::{Handlers, Server, ServerConfig};
-        let membership = fleet(1);
-        let mut handlers: Handlers = std::collections::HashMap::new();
-        handlers.insert(
-            HEARTBEAT_ACTION.into(),
-            Arc::new(oss_transport::auth::Guarded::new(
-                auth(&identity("n0", "e")),
-                super::super::HeartbeatHandler(membership),
-            )),
-        );
-        let node = DiscoveryNode {
-            name: "n0".into(),
-            id: "n0".into(),
-            ephemeral_id: "e".into(),
-            host_name: "127.0.0.1".into(),
-            host_address: "127.0.0.1".into(),
-            address: TransportAddress {
-                ip: "127.0.0.1".parse().expect("ip"),
-                host: "127.0.0.1".into(),
-                port: 9300,
-            },
-            stream_address: None,
-            attributes: Vec::new(),
-            roles: vec![oss_transport::node::NodeRole::data()],
-            version: oss_transport::version::WireVersion::SHELL,
-        };
-        Server::bind(
-            "127.0.0.1:0".parse().expect("addr"),
-            ServerConfig::new(node, "cluster", 4),
-            budget(),
-            handlers,
-        )
-        .expect("binds")
-    }
-
-    #[test]
-    fn a_ping_over_a_real_socket_is_signed_answered_and_names_the_process() {
-        let server = served();
-        let wire = Wire {
-            client: Arc::new(Client::new(
-                oss_transport::client::ClientConfig::default(),
-                budget(),
-            )),
-            auth: auth("w"),
-            node_id: "w".to_owned(),
-        };
-        let mut target = NodeLease::new("n0", "e", &server.address().to_string(), 0);
-        let ack = wire.ping(&target).expect("answers");
-        assert!(ack.same_process);
-        target.ephemeral_id = "an-earlier-process".to_owned();
-        // The server's guard names the process it is, so a ping for another is refused.
-        assert!(wire.ping(&target).is_none_or(|a| !a.same_process));
-        let gone = NodeLease::new("n0", "e", "127.0.0.1:1", 0);
-        assert!(wire.ping(&gone).is_none(), "nothing listens there");
     }
 }

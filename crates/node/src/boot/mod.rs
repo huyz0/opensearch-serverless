@@ -164,6 +164,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let late_slot = late.slot();
     let late_get = transport::Late::default();
     let late_get_slot = late_get.slot();
+    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
     let mut registry = Registry::new(Arc::clone(&auth));
     let push_slots = push_wiring::register(&mut registry)?;
     registry.add(BULK_ACTION, late).map_err(cluster)?;
@@ -172,7 +173,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let placement_slots = placement::register(&mut registry)?;
     let threshold_slot = ism_loop::register_threshold(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
-    let (read_clock, departed) = join::register(&mut registry, &membership)?;
+    let joined = join::register(&mut registry, &membership, (&client, &auth, config))?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
     let shard_action = search_shard::register(&mut registry, config)?;
     let mut handlers = registry.into_handlers();
@@ -270,7 +271,6 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     };
     // A write another node owns goes to it over the transport; a refused
     // connect revokes the owner's lease early (`OSS_LEASE_EARLY_REVOKE`).
-    let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
     let forwarder = BulkForwarder::new(
         Arc::clone(&client),
         Arc::clone(&auth),
@@ -294,7 +294,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         &config.node_id,
     )
     .with_reads(Arc::new(reads))
-    .with_departed(Arc::clone(&departed));
+    .with_departed(Arc::clone(&joined.1));
     let writer = Writer {
         committer: Arc::clone(&committer),
         routes: Arc::new(routes),
@@ -387,7 +387,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         (&client, &auth),
         &membership,
         config,
-        &departed,
+        &joined.1,
     )?;
     // Enrolled last: a peer that sees the lease can reach everything it names.
     // A node still warming enrols without the search role, as its renewals do.
@@ -409,7 +409,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         &hints.schedules,
         &threshold_slot,
     );
-    loops.extend(probe.into_iter().chain([pinging]));
+    loops.extend(probe.into_iter().chain(pinging));
     loops.extend(held_readers);
     let events = assembled.events.clone();
     let running = assembled
@@ -482,7 +482,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     Ok(Node {
         edge,
         transport: Some(transport_server),
-        provider_loop: provider::start(&membership, config, &advertise, &events, &read_clock)?,
+        provider_loop: provider::start(&membership, config, &advertise, &events, &joined.0)?,
         running: Some(running),
         renewal: Some(renewal),
         dead_logs: Some(dead_logs),

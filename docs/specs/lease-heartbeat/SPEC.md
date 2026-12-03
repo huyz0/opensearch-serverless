@@ -51,3 +51,12 @@ Rows in [request-budgets](../../request-budgets.md): `lease.heartbeat.idle.renew
 ## Review record
 
 Two independent reviews, briefed with this document and the ADR, not the author's view, both **accept with changes**. They agreed on: the takeover bound fails when the stand-down withholds verdicts (AC-1, AC-4), the self-fence input and verdict protocol were underspecified (AC-2, AC-3), the one-bool versus two-value gate was inconsistent (Setting), the handler advertisement needed a named field (Handler advertisement), rollback is anchor-long not one renewal (AC-7), and the cross-zone byte and budget limits were missing (AC-11, budget). One reviewer added the write order (AC-13) and the revoked-node flap (AC-5); the other the mixed-fleet saving (AC-8, AC-6). Answers to the open questions: keep the 90 s floor, add no lease read before a revoke, and fix the ping and suspicion pair from the AC-11 measurements.
+
+## Build record
+
+The verdict slice (probe action, judge, per-observer cap) was reviewed by two independent code reviewers. Open items they found that stay open, so `verdict` stays off until they land:
+
+- The cap of `max(2, N/50)` is held per observer today, not in total. AC-4's cluster bound needs a count shared through the members index CAS; until then a correlated crash can be revoked in one round by each victim's own watchers.
+- The stand-down sample is the deterministic top 20 by rendezvous rank, not a random sample.
+- A revoke whose index step fails leaves the lease revoked and the index entry; nothing in the judge retries it (AC-13's peer finish covers the crash case only).
+- A co-watcher's `silent` answer is one fresh ping of its own, not 15 s without an ack; the three probes outside the ring carry the protection.
