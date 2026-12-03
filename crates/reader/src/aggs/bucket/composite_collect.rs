@@ -65,9 +65,12 @@ fn spec_of(agg: &MetricAgg) -> CompositeSpec {
 /// readers: its kept keys, the request's and the result's, and the
 /// `subs` sub-aggregation values of each.
 pub fn state_bytes(spec: &CompositeSpec, subs: usize) -> usize {
-    let key = spec
-        .sources
-        .len()
+    state_bytes_of(spec, spec.sources.len(), subs)
+}
+
+/// [`state_bytes`] of `spec`'s size over `sources` sources.
+fn state_bytes_of(spec: &CompositeSpec, sources: usize, subs: usize) -> usize {
+    let key = sources
         .saturating_mul(KEY_PART_BYTES)
         .saturating_add(subs.saturating_mul(SUB_BYTES))
         .saturating_add(BUCKET_BYTES);
@@ -77,11 +80,31 @@ pub fn state_bytes(spec: &CompositeSpec, subs: usize) -> usize {
         .saturating_mul(3)
 }
 
-/// The bytes the keyword sources of `agg` hold on `shard`: the kept keys
-/// copy a term of at most the longest of the field.
+/// The bytes `agg` holds on `shard` beyond its fixed state: each keyword
+/// source's terms, and the kept keys' copies of a term of at most the
+/// longest of the field; for a `multi_terms`, also the keys of every
+/// combination its fields' values make there.
 pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -> usize {
     let spec = spec_of(agg);
-    spec.sources.iter().fold(0usize, |total, source| {
+    // A `multi_terms` keeps every combination its fields' values make, so
+    // its keys are reserved here, by those values, rather than by the
+    // bucket limit in `state_bytes`.
+    let (kept, keys) = if agg.metric == Metric::MultiTerms {
+        let kept = crate::aggs::bucket::multi_collect::combinations(shard, &spec);
+        let sized = CompositeSpec {
+            // ALLOC: empty; only the sources' count is read.
+            sources: Vec::new(),
+            size: kept,
+            after: None,
+        };
+        (
+            kept,
+            state_bytes_of(&sized, spec.sources.len(), agg.subs.len()),
+        )
+    } else {
+        (spec.size, 0)
+    };
+    spec.sources.iter().fold(keys, |total, source| {
         let keyword = shard
             .meta
             .mapping
@@ -94,8 +117,7 @@ pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -
         total
             .saturating_add(terms.saturating_mul(16))
             .saturating_add(
-                spec.size
-                    .min(BUCKET_LIMIT)
+                kept.min(BUCKET_LIMIT)
                     .saturating_mul(longest)
                     .saturating_mul(3),
             )

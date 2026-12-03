@@ -402,3 +402,26 @@ fn a_term_the_shard_cannot_read_is_refused() {
     .expect_err("refused");
     assert_eq!(err.status, 400);
 }
+
+// AC-8
+#[test]
+fn the_combinations_are_the_product_of_each_fields_values_per_segment() {
+    let shard = shard("multi-reserve");
+    let combinations = |terms: &str| {
+        let body = format!(r#"{{"aggs":{{"m":{{"multi_terms":{{"terms":[{terms}]}}}}}}}}"#);
+        let agg = parse_chunks([body.as_bytes()])
+            .expect("parses")
+            .aggs
+            .remove(0);
+        super::multi_collect::combinations(&shard, &agg.composite.expect("sources"))
+    };
+    // Four segments of 50 documents: 16 tags and 50 numbers in each.
+    assert_eq!(combinations(r#"{"field":"tag"},{"field":"n"}"#), 64 * 200);
+    // A field no segment holds makes no key.
+    assert_eq!(combinations(r#"{"field":"tag"},{"field":"absent"}"#), 0);
+    // Past the bucket limit, the limit and the one that tells of overflow.
+    assert_eq!(
+        combinations(r#"{"field":"tag"},{"field":"n"},{"field":"n"}"#),
+        crate::aggs::bucket::BUCKET_LIMIT + 1
+    );
+}
