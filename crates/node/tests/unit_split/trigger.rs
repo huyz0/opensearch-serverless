@@ -206,14 +206,17 @@ fn reads_over(
     gets(cluster) - before
 }
 
-/// The fewest reads of three windows of ten rounds each.
+/// The fewest reads of five windows of ten rounds each. The node's own lease
+/// and membership reads only ever add to a window, so the fewest of more
+/// windows is nearer the reads the writes alone make; a split tried again
+/// adds its build's reads to every window, so it stays visible in the least.
 fn quietest(
     cluster: &Cluster,
     index: &str,
     at: &mut u32,
     write: &dyn Fn(std::ops::Range<u32>),
 ) -> u64 {
-    (0..3)
+    (0..5)
         .map(|_| reads_over(cluster, index, at, 10, write))
         .min()
         .unwrap_or(0)
@@ -228,7 +231,7 @@ fn a_unit_under_one_routing_value_is_not_split_and_its_try_is_not_repeated() {
     put_settings(&cluster, 0, r#"{"serverless.split.max_unit_bytes":"4096"}"#);
     std::thread::sleep(Duration::from_millis(500));
     let mut at = 1_000;
-    // What the writes alone read, with no split tried: the least of three
+    // What the writes alone read, with no split tried: the least of five
     // windows, as the node's own lease and membership reads land in some
     // windows and not others.
     let alone = quietest(&cluster, "one", &mut at, &write);
