@@ -225,3 +225,132 @@ fn stored_queries_are_read_in_one_batch_of_chunks() {
         "{reads} ranged reads for {QUERIES} stored queries"
     );
 }
+
+// docs/specs/query-percolate-extract AC-6.
+#[test]
+fn a_stored_query_whose_terms_the_documents_lack_is_not_verified() {
+    let mut cluster = Cluster::new(3_000, 4, false).expect("emulated");
+    cluster.add("n1");
+    wait_for("the node sees itself", 30, || cluster.nodes_seen(0) == 1);
+    let made = cluster.call(0, "PUT", "/queries", Some(MAPPING));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let red = r#"{"query":{"term":{"tag":"red"}}}"#;
+    let r = cluster.call(0, "PUT", "/queries/_doc/red?refresh=true", Some(red));
+    assert_eq!(r.status, 201, "{}", r.text());
+    // A segment of its own, whose stored fields are a mebibyte that does not
+    // compress: verifying its query would read them.
+    let mut seed = 0x2545_f491_u32;
+    let pad: String = (0..1 << 20)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            char::from(b'a' + u8::try_from(seed % 26).expect("letter"))
+        })
+        .collect();
+    let blue = format!(r#"{{"query":{{"term":{{"tag":"blue"}}}},"pad":"{pad}"}}"#);
+    let r = cluster.call(0, "PUT", "/queries/_doc/blue?refresh=true", Some(&blue));
+    assert_eq!(r.status, 201, "{}", r.text());
+    wait_for("the stored queries are searchable", 40, || {
+        let (status, v) = search(&cluster, r#"{"size":0,"query":{"match_all":{}}}"#);
+        status == 200 && v["hits"]["total"]["value"] == 2
+    });
+    // The writing node, whose cache holds every page it wrote, stops; the
+    // node that takes the shard over opens its segments cold.
+    let cold = cluster.add("n2");
+    wait_for("the reader sees both nodes", 30, || {
+        cluster.nodes_seen(cold) == 2
+    });
+    cluster.kill(0);
+    wait_for(
+        "the shard is served again, counted without a stored field",
+        60,
+        || {
+            let r = cluster.call(
+                cold,
+                "POST",
+                "/queries/_search",
+                Some(r#"{"size":0,"query":{"match_all":{}}}"#),
+            );
+            r.status == 200 && r.text().contains(r#""value":2"#)
+        },
+    );
+    let on_cold = |tag: &str| {
+        let body = format!(
+            r#"{{"query":{{"percolate":{{"field":"query","document":{{"tag":"{tag}"}}}}}}}}"#
+        );
+        let r = cluster.call(cold, "POST", "/queries/_search", Some(&body));
+        assert_eq!(r.status, 200, "{}", r.text());
+        ids(&serde_json::from_str(&r.text()).expect("json"))
+    };
+    let before = cluster.sent_total();
+    assert_eq!(on_cold("red"), ["red"]);
+    let after = cluster.sent_total();
+    // The open read every file of a page or less, so the percolate reads
+    // nothing; verifying the padded query would read its page of half a
+    // mebibyte.
+    let sent = (after.0 - before.0, after.1 - before.1);
+    assert_eq!(
+        sent,
+        (0, 0),
+        "requests and bytes: the padded query was verified"
+    );
+    // The matches, by hand: each stored query matches its own tag.
+    assert_eq!(on_cold("blue"), ["blue"]);
+    assert!(on_cold("green").is_empty());
+}
+
+// docs/specs/query-percolate-extract AC-5 and AC-6: what the writer extracts
+// narrows without losing a match, a minimum of two and a partial result
+// among them.
+#[test]
+fn narrowed_stored_queries_lose_no_match() {
+    let mut cluster = Cluster::new(3_000, 4, false).expect("emulated");
+    cluster.add("n1");
+    wait_for("the node sees itself", 30, || cluster.nodes_seen(0) == 1);
+    let made = cluster.call(0, "PUT", "/queries", Some(MAPPING));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let stored = [
+        // Complete, minimum 2.
+        (
+            "both",
+            r#"{"query":{"bool":{"must":[{"term":{"tag":"a"}},{"term":{"tag":"b"}}]}}}"#,
+        ),
+        // Partial: a candidate by its terms, then verified.
+        (
+            "phrase",
+            r#"{"query":{"match_phrase":{"msg":"quick fox"}}}"#,
+        ),
+        // Failed and complete.
+        ("all", r#"{"query":{"match_all":{}}}"#),
+        // Unknown: failed alone.
+        ("big", r#"{"query":{"range":{"n":{"gte":10}}}}"#),
+    ];
+    let mut body = String::new();
+    for (id, doc) in stored {
+        body.push_str(&format!(
+            "{{\"index\":{{\"_index\":\"queries\",\"_id\":\"{id}\"}}}}\n{doc}\n"
+        ));
+    }
+    let r = cluster.call(0, "POST", "/_bulk?refresh=true", Some(&body));
+    assert!(r.text().contains("\"errors\":false"), "{}", r.text());
+    wait_for("the stored queries are searchable", 40, || {
+        let (status, v) = search(&cluster, r#"{"size":0,"query":{"match_all":{}}}"#);
+        status == 200 && v["hits"]["total"]["value"] == stored.len()
+    });
+    for (doc, want) in [
+        (r#"{"tag":"a"}"#, vec!["all"]),
+        (r#"{"tag":["a","b"]}"#, vec!["all", "both"]),
+        (r#"{"msg":"fox quick","n":3}"#, vec!["all"]),
+        (
+            r#"{"msg":"the quick fox","n":12}"#,
+            vec!["all", "big", "phrase"],
+        ),
+    ] {
+        assert_eq!(
+            percolate(&cluster, &format!(r#""document":{doc}"#)),
+            want,
+            "{doc}"
+        );
+    }
+}

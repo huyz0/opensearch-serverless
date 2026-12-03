@@ -135,6 +135,34 @@ The checks run at index time and when a stored query is verified.
 
 Decided before part C merges, from a provisional measurement: a percolate at 10 and at 100,000 stored queries, against verifying every stored query. If the covering query costs more than verifying at small counts, a cluster default picks verify-all below a stored-query count, as the switch rule requires.
 
+**Decision: no switch.** Provisional numbers: emulated store, release build, one shard on a node that took it over (2026-12-03). The stored queries were each a `bool` of a `term` and a two-word `match`, and the document matched one of them. Verify-all was a local change that made every live stored query a candidate.
+
+**First search after the takeover**, over five fresh clusters per mode:
+
+| Stored queries | Covering query | Verify-all |
+|---|---|---|
+| 10 | 1.73–2.08 ms, median 1.87 | 1.65–2.17 ms, median 1.79 |
+| 10,000 | 3.6–10.1 ms | 108–117 ms |
+
+**Steady state**, median of 41 searches, two runs:
+
+| Stored queries | Covering query | Verify-all |
+|---|---|---|
+| 10 | 1.36–1.40 ms | 1.45–1.55 ms |
+| 1,000 | 1.57–1.60 ms | 13.2–17.9 ms |
+| 100,000 | 28–34 ms (three searches) | 1.05–1.39 s |
+
+**Requests:** every first search above sent 0 requests in both modes.
+
+- A small stored segment's files each fit a page, and a cold open reads every such file in its one merged read ([reader-open-prefetch](../reader-open-prefetch/SPEC.md)). At small counts the extracted terms, the minimums and the stored fields arrive together, so the covering query's extra rounds (1 + 2 × batches) occur only once those files outgrow a page.
+- At that size, verify-all reads every page of the stored fields and runs every stored query, which already costs more than 100 ms at 10,000 queries.
+- The covering query's own cold rounds over large segments are AC-4's rows.
+
+**Conclusion:**
+- At 10 stored queries the two modes cannot be told apart, cold or warm; the ranges overlap.
+- From 1,000 queries up, the covering query is 8 to 35 times faster.
+- No measured downside means no switch.
+
 ## Risks
 
 - **Memory.** The counts are 4 bytes per stored query, and a batch at most 128 KiB of keys plus a clause a term, both reserved before the search.

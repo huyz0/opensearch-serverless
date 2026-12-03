@@ -734,7 +734,7 @@ src/index_recovery.rs	port	server/src/main/java/org/opensearch/rest/action/admin
 src/index_segments.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestIndicesSegmentsAction.java@3.10.0	/{index}/_segments: each live shard's segments from its commit manifest at a register GET a shard, capped at 100 shards and 5,000 segments; num_docs only for a one-segment shard
 src/by_query/tasks/limit_tests.rs	new		one user's share of the running by-query slots
 src/by_query/tasks/limit.rs	new		the per-user cap on running by-query tasks; no Java counterpart
-src/writer/percolator_check.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorFieldMapper.java@429b4cbc	parse: the stored query parsed and built with the reader query parser against the index mapping, a missing field refused or read as text (configureContext); a pinned field read as no tokens; a stored script by id refused
+src/writer/percolator_check.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorFieldMapper.java@429b4cbc	parse: the stored query parsed and built with the reader query parser against the index mapping, a missing field refused or read as text (configureContext); a pinned field read as no tokens; a stored script by id refused; processQuery: the built query analysed with the reader port of QueryAnalyzer, unknown when the build read the time, a pinned field or a field read as text
 src/writer/percolator_check_tests.rs	new		tests of the writer check of a stored percolator query
 src/lease_view.rs	new		the answer to and the pull of a peer's fleet view (ADR 0113); the Java has no such action
 src/assemble_reader_store.rs	new		the reader's hedged store and its buffer count, split from assemble.rs

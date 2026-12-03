@@ -7,11 +7,17 @@
 //! script named by `id`, a documented difference from Java. A field the
 //! mapping lacks is refused with Java's message, or read as `text` under
 //! `index.percolator.map_unmapped_fields_as_text`.
+//!
+//! The built query is then analysed as `QueryAnalyzer.analyze` analyses it
+//! (`processQuery`), and the writer indexes what it extracts. A build that
+//! read something that can change before the query is verified (the time,
+//! a field an extension analyses, a field read as text) is unknown.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use lucene_analysis::Analyzer;
-use oss_doc::document::PercolatorAnalyzer;
+use oss_doc::document::{Extracted, PercolatorAnalyzer};
 use oss_doc::mapping::{Mapping, MappingError};
 use oss_ext::analyzer::Token;
 use oss_reader::dsl::queries::More;
@@ -20,6 +26,7 @@ use oss_reader::dsl::{Query, Recorder, SearchSource};
 use oss_reader::failure::Failure;
 use oss_reader::lucene_query::{QueryContext, to_lucene};
 use oss_reader::mapping::Mapping as ReaderMapping;
+use oss_reader::percolate_analyze::{Analysis, analyze_built};
 use oss_reader::pinned::PinnedTokens;
 use oss_reader::unmapped::Unmapped;
 use oss_rest::json::{Limits, Tokenizer};
@@ -204,12 +211,18 @@ impl PinnedTokens for NoTokens {
 }
 
 impl PercolatorAnalyzer for QueryCheck {
-    fn analyze(&self, mapping: &Mapping, field: &str, query: &str) -> Result<(), MappingError> {
+    fn analyze(
+        &self,
+        mapping: &Mapping,
+        field: &str,
+        query: &str,
+    ) -> Result<Extracted, MappingError> {
         let _ = field;
         let reader_mapping = self.reader_mapping(mapping)?;
         let query = parse(query).map_err(|f| refusal(&f))?;
         verify(&query)?;
         let analyzer = Analyzer::standard(None);
+        let volatile = AtomicBool::new(false);
         let cx = QueryContext {
             mapping: &reader_mapping,
             analyzer: &analyzer,
@@ -218,14 +231,32 @@ impl PercolatorAnalyzer for QueryCheck {
             pinned: Some(&NoTokens),
             now_millis: Some(super::now_millis().try_into().unwrap_or(i64::MAX)),
             shard: None,
-            volatile: None,
+            volatile: Some(&volatile),
             unmapped: if self.as_text {
                 Unmapped::AsText
             } else {
                 Unmapped::Refuse
             },
         };
-        to_lucene(&query, &cx).map(|_| ()).map_err(|f| refusal(&f))
+        let built = to_lucene(&query, &cx).map_err(|f| refusal(&f))?;
+        Ok(extracted(analyze_built(
+            &built,
+            volatile.load(Ordering::Relaxed),
+        )))
+    }
+}
+
+/// `processQuery`'s reading of `QueryAnalyzer.Result`.
+fn extracted(a: Analysis) -> Extracted {
+    if a.unknown {
+        return Extracted::Unknown;
+    }
+    Extracted::Narrowed {
+        // ALLOC: one entry an extracted term, bounded by the query's bytes.
+        terms: a.terms.into_iter().collect(),
+        verified: a.verified,
+        match_all: a.match_all,
+        msm: i64::try_from(a.msm).unwrap_or(i64::MAX),
     }
 }
 

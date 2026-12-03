@@ -177,7 +177,8 @@ fn entry(name: &str, leaf: &Leaf, spec: Spec, number: i32) -> Option<Entry> {
         | Shape::GeoPoint
         | Shape::Triangles
         | Shape::Feature
-        | Shape::Join => {
+        | Shape::Join
+        | Shape::Numeric => {
             return None;
         }
     }
