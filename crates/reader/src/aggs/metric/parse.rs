@@ -207,6 +207,7 @@ fn parse_level(
             }
             if let Some(sub) = definition.subs.iter().find(|s| {
                 !is_scalar(s.metric)
+                    && !super::sketch_subs::is_sketch(s.metric)
                     && s.metric != Metric::Terms
                     && s.metric != Metric::TopHits
                     && !geo_under(s.metric, agg.metric)

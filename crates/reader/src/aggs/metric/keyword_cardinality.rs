@@ -46,15 +46,26 @@ pub fn node<S: BlobStore + 'static>(
     })
 }
 
-/// The most bytes the keyword `cardinality`s among `aggs` hold on `shard`
+/// Every aggregation of `aggs` and beneath them, depth first.
+fn collect<'a>(aggs: &'a [MetricAgg], out: &mut Vec<&'a MetricAgg>) {
+    for agg in aggs {
+        out.push(agg);
+        collect(&agg.subs, out);
+    }
+}
+
+/// The most bytes the keyword `cardinality`s among `aggs`, and under them, hold on `shard`
 /// beyond their sketches (which `state_bytes` counts): the global ordinals of each distinct field
 /// ([`ORD_BYTES`] a term), the bit a term of the one owning bucket, and the
 /// term buffers read while hashing.
 pub fn reserved<S: BlobStore + 'static>(aggs: &[MetricAgg], shard: &OpenShard<S>) -> usize {
     // ALLOC: one name a distinct field, bounded by the request's.
     let mut seen: Vec<&str> = Vec::new();
+    // ALLOC: one entry an aggregation, bounded by the request's.
+    let mut all: Vec<&MetricAgg> = Vec::new();
+    collect(aggs, &mut all);
     let mut total = 0usize;
-    for agg in aggs.iter().filter(|a| a.metric == Metric::Cardinality) {
+    for agg in all.into_iter().filter(|a| a.metric == Metric::Cardinality) {
         let (terms, segments, longest) = keyword_collect::dictionary(shard, &agg.field);
         let bits = terms.div_ceil(8);
         let own = if seen.contains(&agg.field.as_str()) {

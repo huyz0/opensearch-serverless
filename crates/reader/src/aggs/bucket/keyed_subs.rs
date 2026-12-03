@@ -163,18 +163,148 @@ pub(super) fn values<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) 
 }
 
 /// The most bytes the sub-aggregations of every `histogram` and
-/// `date_histogram` in `aggs` hold on `shard`: a bucket holds a value of its
-/// field at least, so there are at most as many buckets as the field's values
-/// (the segments state how many), and no more than the bucket limit.
+/// `date_histogram` in `aggs` hold on `shard`, for at most [`buckets`]
+/// buckets each.
 pub fn reserved<S: BlobStore + 'static>(shard: &OpenShard<S>, aggs: &[MetricAgg]) -> usize {
     aggs.iter()
         .filter(|a| is_keyed(a) && !a.subs.is_empty())
         .fold(0usize, |total, agg| {
             // A keyword field holds no numeric value: its `terms` reserves
             // in `keyword_subs`.
-            match values(shard, &agg.field).min(BUCKET_LIMIT) {
+            match buckets(shard, agg) {
                 0 => total,
                 buckets => total.saturating_add(fixed_subs::subs_bytes(shard, agg, buckets, 1)),
             }
         })
+}
+
+/// The most buckets `agg` can make on `shard`, from the segments' metadata
+/// alone: a bucket holds a value of its field at least, so no more than the
+/// field's values; for a `histogram` or `date_histogram` of an integer,
+/// `long` or `date` field, no more than the intervals the field's span
+/// crosses; and no more than the bucket limit.
+pub(super) fn buckets<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -> usize {
+    let held = values(shard, &agg.field).min(BUCKET_LIMIT);
+    span_buckets(shard, agg).map_or(held, |n| held.min(n))
+}
+
+/// The most buckets the intervals of the `histogram` or `date_histogram`
+/// `agg` make across its field's span on `shard`, under one parent bucket;
+/// `None` when the metadata or the interval does not bound them.
+pub(super) fn span_buckets<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    agg: &MetricAgg,
+) -> Option<usize> {
+    let step = shortest_step(shard, agg)?;
+    let (min, max) = span(shard, &agg.field)?;
+    // ARITH: an i128 difference of two i64s, divided by a positive step.
+    #[allow(clippy::arithmetic_side_effects)]
+    let crossed = (i128::from(max) - i128::from(min)) / i128::from(step);
+    // The first and last intervals are partly outside the span; keys past
+    // 2^53 are rounded as doubles, which can widen it by one more.
+    let exact = 1_i64 << 53;
+    let ends =
+        if min.unsigned_abs() > exact.unsigned_abs() || max.unsigned_abs() > exact.unsigned_abs() {
+            3
+        } else {
+            2
+        };
+    usize::try_from(crossed.saturating_add(ends)).ok()
+}
+
+/// The shortest interval, in the field's units, a bucket of `agg` covers:
+/// `None` for anything but a `histogram` or `date_histogram` of an integer,
+/// `long` or `date` field (a decimal's doc values are encoded, not its value).
+fn shortest_step<S: BlobStore + 'static>(shard: &OpenShard<S>, agg: &MetricAgg) -> Option<i64> {
+    use crate::mapping::FieldType;
+    use lucene_aggs::bucket_aggs::{DateUnit, RoundingKind};
+    const HOUR: i64 = 3_600_000;
+    let ty = &shard.meta.mapping.get(&agg.field)?.ty;
+    if !matches!(
+        ty,
+        FieldType::Int { .. } | FieldType::Long | FieldType::Date
+    ) {
+        return None;
+    }
+    let step = match agg.metric {
+        Metric::Histogram => {
+            let interval = agg.histogram.as_ref()?.interval;
+            // ARITH: none; `as` saturates, and a fractional interval of an
+            // integer field still crosses one integer at most per unit.
+            #[allow(clippy::cast_possible_truncation)]
+            let whole = interval.floor() as i64;
+            whole.max(1)
+        }
+        // A region zone's daylight saving can shorten an hour to half of one
+        // and a day by an hour, and a zone that skipped a whole day (Samoa
+        // in 2011) shortens a week, month, quarter or year by one: the
+        // calendar units take their shortest.
+        Metric::DateHistogram => match agg.date_histogram.as_ref()?.rounding {
+            // A region zone rounds a fixed interval in local time, so a
+            // daylight-saving gap shortens a bucket: no bound.
+            r if r.region.is_some() && matches!(r.kind, RoundingKind::Interval(_)) => return None,
+            r => match r.kind {
+                RoundingKind::Interval(ms) => ms.max(1),
+                RoundingKind::Unit(DateUnit::Second) => 1_000,
+                RoundingKind::Unit(DateUnit::Minute) => 60_000,
+                RoundingKind::Unit(DateUnit::Hour) => HOUR / 2,
+                RoundingKind::Unit(DateUnit::Day) => 23 * HOUR,
+                RoundingKind::Unit(DateUnit::Week) => 6 * 24 * HOUR - HOUR,
+                RoundingKind::Unit(DateUnit::Month) => 27 * 24 * HOUR - HOUR,
+                RoundingKind::Unit(DateUnit::Quarter) => 88 * 24 * HOUR - HOUR,
+                RoundingKind::Unit(DateUnit::Year) => 364 * 24 * HOUR - HOUR,
+            },
+        },
+        _ => return None,
+    };
+    Some(step)
+}
+
+/// The least and greatest value `field` holds on `shard`, from each
+/// segment's doc-values metadata (`min + gcd * (2^bits - 1)`, or a table's
+/// entries); `None` when a segment's encoding does not state them, or no
+/// segment holds the field.
+fn span<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) -> Option<(i64, i64)> {
+    let mut out: Option<(i64, i64)> = None;
+    for segment in shard.reader.segment_readers() {
+        let Some(info) = segment
+            .field_infos()
+            .fields
+            .iter()
+            .find(|i| i.name == field)
+        else {
+            continue;
+        };
+        let Some((meta, _)) = segment.doc_values_for_field(info.number) else {
+            continue;
+        };
+        let Some(entry) = meta
+            .numeric_entry(info.number)
+            .or_else(|| meta.sorted_numeric_entry(info.number).map(|e| &e.numeric))
+        else {
+            continue;
+        };
+        if entry.num_values == 0 {
+            continue;
+        }
+        if entry.adaptive.is_some() || entry.block_shift.is_some() {
+            return None;
+        }
+        let (lo, hi) = match &entry.table {
+            Some(table) => (*table.iter().min()?, *table.iter().max()?),
+            None => {
+                let bits = u32::from(entry.bits_per_value);
+                let top = 1_i64
+                    .checked_shl(bits)
+                    .filter(|_| bits < 63)?
+                    .checked_sub(1)?;
+                (
+                    entry.min_value,
+                    entry.min_value.checked_add(entry.gcd.checked_mul(top)?)?,
+                )
+            }
+        };
+        out = Some(out.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+    }
+    out
 }

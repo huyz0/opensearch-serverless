@@ -37,6 +37,7 @@ pub mod render;
 pub mod resolve;
 pub mod script_values;
 pub mod scripted_metric;
+pub(crate) mod sketch_subs;
 pub mod sub_rules;
 pub mod tdigest;
 pub mod top_hits;
