@@ -239,7 +239,15 @@ pub(super) fn kind_of(class: &str) -> Option<&'static str> {
 #[test]
 fn a_body_is_read_as_java_reads_it() {
     let mut checked = 0;
-    for line in PARSED.lines().filter(|l| !l.starts_with("validate ")) {
+    // The recorder parsed each body with an empty registry, so a sort field
+    // given as an object failed on its named-object lookup; a node's registry
+    // has the sorts, and the field is a `FieldSortBuilder` (see
+    // `a_sort_field_given_as_an_object_is_a_field_sort`).
+    let recorder_only = |l: &&str| l.contains("named objects are not supported for this parser");
+    for line in PARSED
+        .lines()
+        .filter(|l| !l.starts_with("validate ") && !recorder_only(l))
+    {
         let (ty, rest) = line.split_once(' ').expect("type");
         let (body, outcome) = rest.split_once(" -> ").expect("outcome");
         let req = request("h", &format!(r#","p":{{"{ty}":{body}}}"#));
@@ -376,4 +384,56 @@ fn three_parent_pipelines_with_distinct_names_parse() {
     let source = parse_chunks([three.as_bytes()]).expect("parses");
     let names: Vec<&str> = source.pipelines.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["d", "c", "e"]);
+}
+
+#[test]
+fn a_sort_field_given_as_an_object_is_a_field_sort() {
+    let sorted = |body: &str| {
+        let req = request("h", &pipe("h", "b", "bucket_sort", body));
+        parse_chunks([req.as_bytes()]).map(|s| s.pipelines[0].sort.clone().expect("a sort"))
+    };
+    for body in [
+        r#""sort":[{"a":{"order":"desc"}},{"s":{"order":"asc","missing":"_last"}}]"#,
+        r#""sort":[{"a":{"order":"desc","unmapped_type":"long","mode":"max","numeric_type":"double"}},{"s":{}}]"#,
+    ] {
+        let got = sorted(body).expect("parses");
+        assert_eq!(
+            got.fields,
+            [(value("a"), true), (value("s"), false)],
+            "{body}"
+        );
+    }
+    let got = sorted(r#""sort":{"a":{"order":"DESC","nested":{"path":"x"}}}"#).expect("parses");
+    assert_eq!(got.fields, [(value("a"), true)]);
+    for (body, outer, cause) in [
+        (
+            r#""sort":[{"a":{"order":"sideways"}}]"#,
+            "[field_sort] failed to parse field [order]",
+            Some("No enum constant org.opensearch.search.sort.SortOrder.SIDEWAYS"),
+        ),
+        (
+            r#""sort":[{"a":{"bogus":1}}]"#,
+            "[field_sort] unknown field [bogus]",
+            None,
+        ),
+        (
+            r#""sort":[{"a":{"order":1}}]"#,
+            "[field_sort] order doesn't support values of type: VALUE_NUMBER",
+            None,
+        ),
+    ] {
+        let f = sorted(body).expect_err("refused").into_failure();
+        assert!(
+            f.reason
+                .ends_with("[bucket_sort] failed to parse field [sort]"),
+            "{body}: {f:?}"
+        );
+        let held = f.cause.as_deref().expect("a cause");
+        assert!(held.reason.ends_with(outer), "{body}: {held:?}");
+        assert_eq!(
+            held.cause.as_deref().map(|c| c.reason.as_str()),
+            cause,
+            "{body}"
+        );
+    }
 }
