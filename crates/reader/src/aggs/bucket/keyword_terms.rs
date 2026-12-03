@@ -35,6 +35,48 @@ pub struct KeywordTermsResult {
 }
 
 impl KeywordTermsResult {
+    /// Orders this result's buckets by the sub-aggregation its spec names, keeps the best
+    /// `shard_size` and counts the others' documents as other
+    /// (`BucketSelectionStrategy`): the engine has kept every bucket.
+    pub fn order_by_sub(&mut self) {
+        let Some(order) = self.spec.sub_order.clone() else {
+            return;
+        };
+        let target = sub_order::target(&order, self.sub_meta.iter().map(|m| m.0.as_str()));
+        // ALLOC: one value a bucket, bounded by the buckets.
+        let values: Vec<f64> = self
+            .subs
+            .iter()
+            .map(|list| target.as_ref().map_or(f64::NAN, |t| t.sort(list)))
+            // ALLOC: as above.
+            .collect();
+        // ALLOC: one reference a bucket, as above.
+        let terms: Vec<&str> = self.buckets.iter().map(|b| b.0.as_str()).collect();
+        let rank = sub_order::ranked(&order, &values, &terms);
+        let keep = self.spec.shard_size.min(rank.len());
+        let mut buckets = std::mem::take(&mut self.buckets);
+        let mut subs = std::mem::take(&mut self.subs);
+        // ALLOC: one entry a kept bucket, at most the shard size.
+        let mut kept_buckets = Vec::with_capacity(keep);
+        // ALLOC: as above.
+        let mut kept_subs = Vec::with_capacity(keep);
+        for (rank_at, at) in rank.into_iter().enumerate() {
+            let (Some(bucket), Some(list)) = (buckets.get_mut(at), subs.get_mut(at)) else {
+                continue;
+            };
+            let bucket = std::mem::take(bucket);
+            let list = std::mem::take(list);
+            if rank_at < keep {
+                kept_buckets.push(bucket);
+                kept_subs.push(list);
+            } else {
+                self.other_doc_count = self.other_doc_count.saturating_add(bucket.1);
+            }
+        }
+        self.buckets = kept_buckets;
+        self.subs = kept_subs;
+    }
+
     /// Drops the buckets under the spec's `shard_min_doc_count`, once the
     /// sub-aggregation lists are in place; their documents join the others.
     pub fn apply_shard_min(&mut self) {

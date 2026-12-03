@@ -24,8 +24,16 @@ lucene-aggs (rev 0a46c83) already holds the nesting: `AggNode::{Histogram, DateH
 - A multi-valued parent field reserves the full cap, which can refuse a search in a small pool; metadata of a per-document maximum would tighten it and is deferred.
 - A nested `terms` over more than `BUCKET_LIMIT` distinct (parent bucket, value) pairs fails with 400 where OpenSearch would run it with large memory; a request over the cap names `too_many_buckets_exception` and `search.max_buckets`.
 - The guarantee depends on the reader passing `with_bucket_limit` (it does), and on nested keyed tables outside `significant_terms`/`composite`, which the reader refuses. The engine's segment cache never stores a block whose table hit its bound (lucene-rust#567).
-- Rules out here: a keyword `terms` as a parent of a bucket aggregation, `composite`, `nested`/`reverse_nested`/`global`, and pipeline aggregations.
+- Rules out here: a keyword `terms` as a parent of a bucket aggregation (served at the top of a request since the amendment below), `composite`, `nested`/`reverse_nested`/`global`, and pipeline aggregations.
 
 ## Plan
 
 Small PRs, each with its spec under `docs/specs/nested-bucket-aggs/`: (1) the slice function and a bucket aggregation under a `range`/`filters`/`filter` (fixed owners, no key alignment); (2) under `histogram`/`date_histogram`; (3) under a numeric `terms`; (4) the multi-level reservation and the limit tests (a product over the limit fails with 400, under it passes, a reduce over the total fails), measured against the budget rows. Before (1): lucene-rust#567 (the key cap) and the pin bump here.
+
+## Amendment, 2026-12-03: a keyword `terms` at the top of a request as a parent
+
+Dashboards' split-series charts send `terms(host, size 5) > date_histogram`, which this ADR refused. A one-pass prototype worked, but the engine holds the nested states for every term it touches, so its key cap trips on (all terms) x (nested buckets), where `search.max_buckets` counts buckets once pruned: 100 hosts x 2,880 half-minute buckets is 288,000 pairs in one pass and 14,400 kept.
+
+Decision: a keyword `terms` at the top of a request serves its bucket sub-aggregations in two passes, as Java's `breadth_first` collect mode defers them. The first pass runs the `terms` with its other sub-aggregations and keeps the shard's best `shard_size`; the second reruns it with every sub-aggregation, restricted to the kept terms through the engine's accepted-ordinals filter, and takes the first pass's `sum_other_doc_count` and error. When the field has no more terms than `shard_size`, one pass keeps every term and serves it. The cap and the reservation then scale with the kept terms times the nested buckets. A deeper keyword `terms` parent, and an `order` through a bucket sub-aggregation, stay refused. Spec: [keyword-terms-bucket-subs](../specs/keyword-terms-bucket-subs/SPEC.md).
+
+Two independent reviews were briefed with the options (keep refusing, one pass with the cap, two passes, other). Both chose two passes with a one-pass shortcut, for the same reasons: it matches Java's pruning, it bounds memory by the kept terms, and the second pass reads blocks the first just read. Both asked to scope it to one top-level level, take the other-count from the first pass, and test the limit, the zero-count terms, `include`/`exclude`/`missing`, an order by a metric and the request count.

@@ -89,11 +89,11 @@ fn sub_aggregations_that_are_not_served_are_refused() {
     let shard = shard("kw-subs-r", DOCS);
     for (body, what) in [
         (
-            r#"{"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"x":{"histogram":{"field":"n","interval":5}}}}}}"#,
+            r#"{"aggs":{"o":{"terms":{"field":"k0"},"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"x":{"histogram":{"field":"n","interval":5}}}}}}}}"#,
             "a [histogram] sub-aggregation",
         ),
         (
-            r#"{"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"x":{"terms":{"field":"n"}}}}}}"#,
+            r#"{"aggs":{"o":{"terms":{"field":"k0"},"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"x":{"terms":{"field":"n"}}}}}}}}"#,
             "a [terms] sub-aggregation of a keyword",
         ),
         (
@@ -197,7 +197,7 @@ fn an_inner_terms_counts_within_each_outer_bucket() {
 }
 
 #[test]
-fn an_inner_terms_of_an_unmapped_field_is_empty_and_a_numeric_one_is_refused() {
+fn an_inner_terms_of_an_unmapped_field_is_empty_and_a_numeric_one_deeper_is_refused() {
     let shard = shard("kw-nest-u", DOCS);
     let got = terms(
         &shard,
@@ -210,7 +210,8 @@ fn an_inner_terms_of_an_unmapped_field_is_empty_and_a_numeric_one_is_refused() {
         };
         assert!(k.buckets.is_empty());
     }
-    let body = r#"{"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"k":{"terms":{"field":"n"}}}}}}"#;
+    // Served under a top-level keyword `terms` only.
+    let body = r#"{"aggs":{"o":{"terms":{"field":"k0"},"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"k":{"terms":{"field":"n"}}}}}}}}"#;
     let source = crate::dsl::parse_chunks([body.as_bytes()]).expect("parses");
     let e = crate::search::search(
         &shard,

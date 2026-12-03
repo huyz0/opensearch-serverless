@@ -141,11 +141,11 @@ fn a_nested_range_over_an_unmapped_field_has_the_empty_buckets() {
 
 // AC-4
 #[test]
-fn a_bucket_aggregation_under_a_keyword_terms_is_still_refused() {
+fn a_bucket_aggregation_under_a_keyword_terms_under_a_range_is_still_refused() {
     let shard = shard("nested-range-under-keyword");
     let err = run(
         &shard,
-        r#"{"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"i":{"range":{"field":"n","ranges":[{"to":5}]}}}}}}"#,
+        r#"{"aggs":{"o":{"range":{"field":"n","ranges":[{"to":100}]},"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"i":{"range":{"field":"n","ranges":[{"to":5}]}}}}}}}}"#,
     )
     .expect_err("refused");
     assert_eq!(err.status, 400);

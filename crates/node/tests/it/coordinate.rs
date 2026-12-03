@@ -359,3 +359,24 @@ fn a_search_told_to_stop_queries_no_shard() {
     }
     assert!(asked.load(std::sync::atomic::Ordering::SeqCst) >= 1);
 }
+
+// docs/specs/keyword-terms-bucket-subs AC-9
+#[test]
+fn a_terms_split_by_a_date_histogram_answers_over_two_shards() {
+    let node = two("compat-paging-sort", "compat-paging-sort-uuid", "splits");
+    let body = run(
+        &node,
+        "splits",
+        2,
+        r#"{"size":0,"aggs":{"t":{"terms":{"field":"tag","size":1,"shard_size":1},"aggs":{"d":{"date_histogram":{"field":"published","calendar_interval":"year"}}}}}}"#,
+        &grant,
+    )
+    .expect("searches");
+    // Both shards hold the same five documents: `animal` is three of each.
+    assert!(
+        body.contains(
+            r#""aggregations":{"t":{"doc_count_error_upper_bound":0,"sum_other_doc_count":4,"buckets":[{"key":"animal","doc_count":6,"d":{"buckets":[{"key_as_string":"1999-01-01T00:00:00.000Z","key":915148800000,"doc_count":2},{"key_as_string":"2000-01-01T00:00:00.000Z","key":946684800000,"doc_count":0},{"key_as_string":"2001-01-01T00:00:00.000Z","key":978307200000,"doc_count":2},{"key_as_string":"2002-01-01T00:00:00.000Z","key":1009843200000,"doc_count":2}]}}]}}"#
+        ),
+        "{body}"
+    );
+}

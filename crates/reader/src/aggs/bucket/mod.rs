@@ -41,6 +41,7 @@ pub mod keyword_collect;
 pub mod keyword_options;
 pub mod keyword_subs;
 pub mod keyword_terms;
+pub mod keyword_two_pass;
 pub mod missing;
 pub mod multi;
 pub mod multi_collect;
