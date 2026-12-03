@@ -166,7 +166,8 @@ impl Membership {
             // ALLOC: none.
             None => Vec::new(),
         };
-        let writing_digest = self.writes_digest(view, now);
+        let writing_digest =
+            self.writes_digest(view, now, index.is_some().then_some(ids.as_slice()));
         if !writing_digest {
             self.merge_digest(view, &ids, now);
         }
@@ -345,8 +346,11 @@ impl Membership {
     /// Whether this node writes the digest on this refresh: it holds a live
     /// lease, no member live at the last refresh has a lower id, and a third
     /// of a lifetime has passed since it last wrote. Two nodes that both
-    /// think so for a moment each write a correct digest.
-    pub(super) fn writes_digest(&self, view: &View, now: i64) -> bool {
+    /// think so for a moment each write a correct digest. With `listed`, the
+    /// ids the index names as just read, a member the index no longer names
+    /// does not count: a verdict removed it, so the next-lowest id writes at
+    /// this refresh instead of one refresh later.
+    pub(super) fn writes_digest(&self, view: &View, now: i64, listed: Option<&[String]>) -> bool {
         let own = lock(&self.own_lease);
         let Some(own) = own.as_ref() else {
             return false;
@@ -363,6 +367,7 @@ impl Membership {
         // held may have run out without the node having gone.
         !lock(&self.observed).iter().any(|m| {
             !m.revoked
+                && listed.is_none_or(|ids| ids.contains(&m.node_id))
                 && now.saturating_sub(m.expires_at_millis) < ttl
                 && java_order(&m.node_id, &own.node_id).is_lt()
         })
