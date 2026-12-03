@@ -78,7 +78,10 @@ pub(super) fn run_policies(
     let mut scheduler = crate::ism_run::schedule::Scheduler::new(
         store,
         &boot.base,
-        Arc::clone(&assembled.ism_backend) as _,
+        Arc::new(crate::ism_run::timed::TimedBackend::new(
+            Arc::clone(&assembled.ism_backend) as _,
+            Arc::clone(&node_config.live.ism_action_timeout_ms),
+        )),
         &boot.node_id,
         REFRESH_MS,
         node_config.pit_buffer_bytes,

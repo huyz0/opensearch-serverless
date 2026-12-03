@@ -13,6 +13,7 @@ pub(crate) mod cron;
 #[cfg(feature = "coordinator")]
 pub mod node_backend;
 pub mod schedule;
+pub mod timed;
 
 /// What one evaluation decided.
 #[derive(Debug, PartialEq)]

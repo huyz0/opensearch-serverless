@@ -6,7 +6,7 @@
 //! turning it on serves them again. A switch costs one atomic load a request.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use oss_types::settings::{BoolSetting, Source};
 
@@ -27,6 +27,8 @@ pub struct PluginGates {
     pub reports: Arc<AtomicBool>,
     /// `serverless.ism.enabled`: the policy routes, the create hook and the runner.
     pub ism: Arc<AtomicBool>,
+    /// `serverless.ism.action_timeout_millis`; zero until the register is read.
+    pub ism_action_timeout_ms: Arc<AtomicU64>,
     /// `serverless.ad.enabled`: the detector routes and the detector loop.
     pub ad: Arc<AtomicBool>,
     /// `serverless.notifications.enabled`: the config routes and the sends
@@ -88,6 +90,10 @@ impl PluginGates {
             if let Ok(on) = setting.get(held) {
                 flag.store(on, Ordering::Relaxed);
             }
+        }
+        if let Ok(ms) = crate::ism_setting::ISM_ACTION_TIMEOUT_MS.get(held) {
+            self.ism_action_timeout_ms
+                .store(u64::try_from(ms).unwrap_or(0), Ordering::Relaxed);
         }
         #[cfg(feature = "writer")]
         self.split.apply(held);
@@ -161,5 +167,25 @@ mod tests {
         PluginGates::set(&gates.ml, true);
         gates.apply(&Held([("serverless.ml.enabled", "maybe")].into()));
         assert!(PluginGates::on(&gates.ml));
+    }
+
+    #[test]
+    fn the_action_timeout_follows_the_register_and_a_refused_value_leaves_it() {
+        use std::sync::atomic::Ordering;
+        let gates = PluginGates::default();
+        assert_eq!(gates.ism_action_timeout_ms.load(Ordering::Relaxed), 0);
+        gates.apply(&Held(BTreeMap::new()));
+        assert_eq!(gates.ism_action_timeout_ms.load(Ordering::Relaxed), 300_000);
+        gates.apply(&Held(
+            [("serverless.ism.action_timeout_millis", "90000")].into(),
+        ));
+        assert_eq!(gates.ism_action_timeout_ms.load(Ordering::Relaxed), 90_000);
+        // below the setting's floor, and past the step's claim: both refused
+        for bad in ["5", "600000"] {
+            gates.apply(&Held(
+                [("serverless.ism.action_timeout_millis", bad)].into(),
+            ));
+            assert_eq!(gates.ism_action_timeout_ms.load(Ordering::Relaxed), 90_000);
+        }
     }
 }
