@@ -11,6 +11,7 @@ use oss_meta::{DescriptorStore, PitClock, PointInTimeStore};
 use oss_rest::{Router, Server, ServerConfig};
 use oss_writer::bulk::BulkBudget;
 
+use crate::assemble_reader_store::{STORE_BUFFERS, reader_store};
 use crate::bulk_route::{self, BulkService};
 use crate::clock::now_millis;
 use crate::doc_route::{self, DocService};
@@ -29,9 +30,6 @@ use crate::writer::{JanitorPass, JanitorTimer, PassLimits, PublishTimer, WriterR
 
 pub use crate::assemble_config::Config;
 pub use crate::assemble_error::AssembleError;
-
-/// Buffers the store's bodies stream through, a node's worth.
-const STORE_BUFFERS: usize = 16;
 
 pub use crate::assemble_writer::{Drain, Writer};
 
@@ -55,6 +53,7 @@ pub struct Assembled {
     pub tasks: Arc<crate::by_query::Tasks>,
     tail: Option<TailNode>,
     pub(crate) budget: MemoryBudget,
+    pub(crate) get_hedge: Arc<oss_blob::GetHedge>,
     /// What the page cache's records are charged, held for the node's life.
     cache_records: Option<oss_mem::Reservation>,
     pub(crate) search_queue: Option<Arc<crate::search_queue::QueueAdmission>>,
@@ -185,9 +184,9 @@ pub fn assemble(
     }
     let buffers = BufferPool::new(budget, Pool::Transport, SMALL_BUFFER, STORE_BUFFERS)
         .map_err(|e| AssembleError::Memory(format!("{e:?}")))?;
+    let (reader, get_hedge) = reader_store(&store, budget);
     let pooled = Arc::new(
-        PooledStore::new(Shared::new(Arc::clone(&store)), buffers)
-            .with_wait(config.store_buffer_wait),
+        PooledStore::new(Shared::new(reader), buffers).with_wait(config.store_buffer_wait),
     );
     let (cache, cache_records) = crate::page_cache_disk::build(config, budget)?;
     // ALLOC: startup only.
@@ -474,6 +473,7 @@ pub fn assemble(
     let sweep = config.sweep;
     let janitor = JanitorTimer::spawn(pass, config.janitor_every, Box::new(move || sweep));
     Ok(Assembled {
+        get_hedge,
         async_search,
         search_queue: None,
         events: bus,

@@ -24,6 +24,8 @@ mod assemble_error;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod assemble_publishing;
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod assemble_reader_store;
+#[cfg(all(feature = "reader", feature = "writer"))]
 mod assemble_writer;
 #[cfg(feature = "reader")]
 pub mod async_search;

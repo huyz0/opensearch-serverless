@@ -13,7 +13,6 @@ mod committer;
 mod epochs;
 mod fence;
 mod hedge;
-mod hedge_delay;
 mod keeper;
 pub mod settings;
 mod store;
