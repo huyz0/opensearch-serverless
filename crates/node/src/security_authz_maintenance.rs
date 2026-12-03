@@ -1,5 +1,6 @@
 //! The index maintenance routes (`_refresh`, `_flush`, `_forcemerge`,
-//! `_cache/clear`), an index's `_stats`, `_recovery` and `_shard_stores`, the
+//! `_cache/clear`), an index's `_stats`, `_recovery`, `_shard_stores` and
+//! `_segments`, the
 //! node attribute, pending task and field data tables, and the actions
 //! stock's security plugin names for them.
 
@@ -61,4 +62,9 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
     ),
     (&[Method::Get], "/_cat/fielddata", NODES_STATS),
     (&[Method::Get], "/_cat/fielddata/{fields}", NODES_STATS),
+    (
+        &[Method::Get],
+        "/{index}/_segments",
+        Rule::Index("indices:monitor/segments"),
+    ),
 ];
