@@ -44,6 +44,10 @@ pub struct QueryString {
     pub fuzzy_transpositions: bool,
     /// `escape`: the text is taken literally.
     pub escape: bool,
+    /// `analyze_wildcard`: a prefix on a text field is analysed.
+    pub analyze_wildcard: bool,
+    /// `time_zone`: the zone a date range in the text is read in.
+    pub time_zone: Option<crate::date_zone::TimeZone>,
 }
 
 fn refused(param: &str) -> DslError {
@@ -72,7 +76,10 @@ pub fn parse_query_string(p: &mut Parser<'_>) -> Result<More, DslError> {
         fuzzy_max_expansions: 50,
         fuzzy_transpositions: true,
         escape: false,
+        analyze_wildcard: false,
+        time_zone: None,
     };
+    let mut analyzer = false;
     let mut text: Option<String> = None;
     let mut boost = 1.0;
     let mut current = "";
@@ -135,11 +142,17 @@ pub fn parse_query_string(p: &mut Parser<'_>) -> Result<More, DslError> {
                     };
                 }
                 "tie_breaker" => q.tie_breaker = Some(float_value(p)?),
-                "analyze_wildcard" => {
-                    if bool_value(p)? {
-                        return Err(refused(current));
+                "analyze_wildcard" => q.analyze_wildcard = bool_value(p)?,
+                "time_zone" => match (k, crate::date_zone::parse_time_zone(p.text())) {
+                    (Kind::String, Some(zone)) => q.time_zone = Some(zone),
+                    _ => {
+                        // ALLOC: error path; one message.
+                        return Err(DslError::unsupported(&format!(
+                            "[query_string] [time_zone] [{}]",
+                            p.text()
+                        )));
                     }
-                }
+                },
                 "minimum_should_match" => {
                     // ALLOC: one string a minimum_should_match.
                     q.minimum_should_match = text_or_null(p).map(str::to_owned);
@@ -152,14 +165,14 @@ pub fn parse_query_string(p: &mut Parser<'_>) -> Result<More, DslError> {
                     bool_value(p)?;
                 }
                 "fuzzy_transpositions" => q.fuzzy_transpositions = bool_value(p)?,
-                "analyzer" if p.text() == "standard" => {}
+                "analyzer" if p.text() == "standard" => analyzer = true,
                 "quote_field_suffix" | "rewrite" | "fuzzy_rewrite" => {
                     if text_or_null(p).is_some() {
                         return Err(refused(current));
                     }
                 }
                 "_name" => crate::dsl::values::name_value(p)?,
-                "analyzer" | "quote_analyzer" | "time_zone" => {
+                "analyzer" | "quote_analyzer" => {
                     return Err(refused(current));
                 }
                 _ => {
@@ -192,6 +205,10 @@ pub fn parse_query_string(p: &mut Parser<'_>) -> Result<More, DslError> {
         return Err(DslError::unsupported(
             "a [query_string] with a negative boost",
         ));
+    }
+    if q.analyze_wildcard && analyzer {
+        // With an `analyzer`, Java analyses wildcard terms too.
+        return Err(refused("analyze_wildcard"));
     }
     q.query = text;
     // ALLOC: one box a query_string query.

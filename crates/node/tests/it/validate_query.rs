@@ -185,8 +185,13 @@ fn the_q_parameters_are_validated_as_a_query_string() {
         ),
         (200, VALID.to_owned())
     );
-    // What `query_string` does not serve is refused as in a search.
-    let (status, body) = validate_with(&node, "?q=a&analyze_wildcard=true", None);
+    // `analyze_wildcard` alone is served; what `query_string` does not serve
+    // is refused as in a search.
+    assert_eq!(
+        validate_with(&node, "?q=a*&analyze_wildcard=true", None),
+        (200, VALID.to_owned())
+    );
+    let (status, body) = validate_with(&node, "?q=a&analyze_wildcard=true&analyzer=standard", None);
     assert_eq!(status, 400, "{body}");
     assert!(body.contains("not supported by this node yet"), "{body}");
     for bad in ["?q=a&default_operator=XOR", "?q=a&lenient=maybe"] {

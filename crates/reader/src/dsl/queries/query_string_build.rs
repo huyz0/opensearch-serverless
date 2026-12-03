@@ -29,7 +29,7 @@ use crate::dsl::query::Operator;
 use crate::dsl::values::Value;
 use crate::failure::Failure;
 use crate::lucene_query::{
-    QueryContext, apply_min_should_match, field_type, match_none, range, unsupported,
+    QueryContext, apply_min_should_match, field_type, match_none, range_in, unsupported,
 };
 use crate::mapping::FieldType;
 
@@ -124,6 +124,9 @@ fn listed_fields(q: &QueryString) -> Vec<(String, f32)> {
         (None, false) => q.fields.clone(),
     }
 }
+
+#[path = "query_string_zone.rs"]
+mod zone;
 
 /// The overrides of `QueryStringQueryParser`.
 struct Leaves<'a, 'c> {
@@ -326,21 +329,6 @@ impl Leaves<'_, '_> {
         })
     }
 
-    /// `getFieldQuery`'s `>`, `>=`, `<` and `<=`: on a clause with a field,
-    /// a word that starts with one is a range open at the other end.
-    fn comparison(&self, field: Option<&str>, first: char, text: &str) -> Option<Hooked> {
-        if text.len() < 2 || !matches!(first, '>' | '<') {
-            return None;
-        }
-        let equals = text.len() > 2 && text.as_bytes().get(1) == Some(&b'=');
-        let rest = text.get(if equals { 2 } else { 1 }..)?;
-        Some(if first == '>' {
-            self.range_query(field, Some(rest), None, equals, true)
-        } else {
-            self.range_query(field, None, Some(rest), true, equals)
-        })
-    }
-
     fn allow_leading_wildcard(&self) -> bool {
         self.q.allow_leading_wildcard.unwrap_or(true)
     }
@@ -348,6 +336,9 @@ impl Leaves<'_, '_> {
 
 impl Overrides for Leaves<'_, '_> {
     fn field_query(&self, field: Option<&str>, text: &str, quoted: bool) -> Hooked {
+        if let Some(special) = self.special_word(field, text, quoted) {
+            return special;
+        }
         if let (false, Some(_), Some(first)) = (quoted, field, text.chars().next())
             && let Some(range) = self.comparison(field, first, text)
         {
@@ -389,13 +380,17 @@ impl Overrides for Leaves<'_, '_> {
                 Err(e) => return Err(self.stash(e)),
             }
             // An open end is unbounded whatever its flag says.
-            Ok(range(
+            let inclusive = (
+                start_inclusive || from.is_none(),
+                end_inclusive || to.is_none(),
+            );
+            Ok(range_in(
                 self.cx,
                 f,
                 from.as_ref(),
                 to.as_ref(),
-                start_inclusive || from.is_none(),
-                end_inclusive || to.is_none(),
+                inclusive,
+                self.date_spec(),
             ))
         })
     }
@@ -445,6 +440,9 @@ impl Overrides for Leaves<'_, '_> {
     }
 
     fn prefix_query(&self, field: Option<&str>, term: &str) -> Hooked {
+        if self.q.analyze_wildcard {
+            return self.analyzed_prefixes(field, term);
+        }
         self.per_field(field, |f| {
             if !self.allow_leading_wildcard() && term.starts_with('*') {
                 return Err(QueryParserError::parse_exception(

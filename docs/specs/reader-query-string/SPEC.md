@@ -17,7 +17,15 @@ Parity task R10.1 (queries), the `query_string` query; invariant I-13 (REST matc
 - `lenient` turns a field's failure to build (a word in a number field, a wildcard on a number field) into a query that matches nothing; `minimum_should_match` applies to a top-level boolean only.
 - Errors: a parse error is a `query_shard_exception` `Failed to parse query [q]` caused by the parser's `parse_exception` (with its own cause), a bad regexp fails with `unexpected end-of-string` and its kin, `[query_string] must be provided with a [query]`, `query does not support [k]`, `unknown token`, the operator and type messages.
 
-Not in this change, refused as not supported yet: `analyze_wildcard: true`, an `analyzer` or `quote_analyzer` other than `standard`, `quote_field_suffix`, `rewrite`, `fuzzy_rewrite`, `time_zone`, `_name`, `enable_position_increments: false`, a negative boost, the types `cross_fields`, `phrase_prefix` and `bool_prefix`, and a range of strings in the syntax (`title:[a TO b]`, `title:>x`), which the `range` query refuses too. The disjuncts of a `dis_max` over several fields are in the mapping's order, not Java's `HashMap` order; scores are the same.
+Not in this change, refused as not supported yet: `analyze_wildcard: true` with an `analyzer`, an `analyzer` or `quote_analyzer` other than `standard`, `quote_field_suffix`, `rewrite`, `fuzzy_rewrite`, `_name`, `enable_position_increments: false`, a negative boost, the types `cross_fields`, `phrase_prefix` and `bool_prefix`, and a range of strings in the syntax (`title:[a TO b]`, `title:>x`), which the `range` query refuses too. The disjuncts of a `dis_max` over several fields are in the mapping's order, not Java's `HashMap` order; scores are the same.
+
+### Dashboards' query bar: `analyze_wildcard`, `time_zone` and `_exists_`
+
+OpenSearch Dashboards' Discover sends `query_string` with `analyze_wildcard: true` and the browser's `time_zone` on every search; both were refused, so Discover failed on every request.
+
+- `analyze_wildcard: true`: a prefix term (`foo*`) on a tokenized (`text`) field is analysed with the field's analyzer, as `getPossiblyAnalyzedPrefixQuery`. No token: the clause is dropped. One token: a prefix query of it. Several: a boolean of a term query each, the last a prefix query, each clause MUST under `default_operator: AND` and SHOULD otherwise. A field that pins an analyzer stays refused, as every prefix there is. A keyword or other untokenized field is unchanged. A wildcard term (`f?o`, `fo*o`) is unchanged: Java analyses it only with an explicit `analyzer`, so `analyze_wildcard: true` together with an `analyzer` stays refused.
+- `time_zone`: a fixed offset or a region, read as the `range` query reads it; anything else is refused as `[query_string] [time_zone] [z]`. Every range in the text over a date field (`[a TO b]`, `>a`, and the rest) reads its bounds in the zone; a range over another type ignores it, as Java's number `rangeQuery` does. A word on a clause with a field (`date:2020-01-01`) whose field is a date is the inclusive range of that word in the zone, as `getFieldQuery` builds it when a zone is set.
+- `_exists_:f` is the exists query of `f`, as `getFieldQuery`'s `EXISTS_FIELD`.
 
 The engine dependency moves to the `huyz0/lucene-rust` branch `claude/project-thread-qcdb96`, at the revision that adds `Overrides` (a fork branch of the pinned revision, no other change); all `lucene-*` dependencies move together.
 
@@ -27,12 +35,14 @@ The engine dependency moves to the `huyz0/lucene-rust` branch `claude/project-th
 - AC-2: the parser reads every key and its default and fails as OpenSearch fails.
 - AC-3: the leaves build the query OpenSearch builds for each form (compared with `_validate/query?explain=true`).
 - AC-4: what is not served is refused with one message.
+- AC-5: with `analyze_wildcard: true`, a prefix on a text field builds Java's analysed prefix query for no token, one token and several (under OR and AND); a keyword prefix and a wildcard term build as without it; Dashboards' Discover body (`status AND 404` and `host:www* AND bytes:>1000` with `default_field: *`, `analyze_wildcard: true` and `time_zone: Europe/Paris`) is accepted end to end.
+- AC-6: with `time_zone`, a date range and a date word read their bounds in the zone (an offset and a region), a number range is unchanged, and a zone the `range` query refuses is refused; `_exists_:f` builds the exists query of `f`.
 
 ## Test plan
 
 - AC-1: the replay (`crates/compat/tests/node_search.rs`).
 - AC-2 and AC-4: `dsl/queries/query_string_tests.rs`.
-- AC-3: `dsl/queries/query_string_build_tests.rs`.
+- AC-3, AC-5 and AC-6: `dsl/queries/query_string_build_tests.rs` and `query_string_zone_tests.rs`; AC-5's Discover body also over a node in `crates/node/tests/`.
 
 ## S3 request budget
 
