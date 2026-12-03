@@ -177,3 +177,76 @@ fn the_setting_reads_the_index_settings() {
     assert!(!of(Some("false")));
     assert!(of(Some("true")));
 }
+
+/// The build of `json` over a mapping with objects, under `mode`: the
+/// built query's debug form, else the failure's reason.
+fn over_objects(json: &str, mode: Unmapped) -> Result<String, String> {
+    let mapping = Mapping::from_json(
+        r#"{"properties":{"t":{"type":"text"},"o":{"type":"object","properties":{"a":{"type":"keyword"}}},"e":{"type":"object"},"off":{"type":"object","enabled":false}}}"#,
+    )
+    .expect("mapping");
+    let analyzer = Analyzer::standard(None);
+    let cx = QueryContext {
+        mapping: &mapping,
+        analyzer: &analyzer,
+        max_doc: 0,
+        knn: None,
+        pinned: None,
+        now_millis: None,
+        shard: None,
+        volatile: None,
+        unmapped: mode,
+    };
+    to_lucene(&query(json), &cx)
+        .map(|c| format!("{c:?}"))
+        .map_err(|f| f.reason)
+}
+
+#[test]
+fn radial_knn_reads_a_missing_field_as_text_before_ignore_unmapped() {
+    // `fieldMapper` gives a text field, so `ignore_unmapped` does not apply
+    // and the field is no vector.
+    let q = r#"{"knn":{"missing":{"vector":[1,2],"min_score":0.5,"ignore_unmapped":true}}}"#;
+    assert_eq!(
+        build(q, Unmapped::AsText),
+        Err("Field 'missing' is not knn_vector type.".to_owned())
+    );
+    assert_eq!(build(q, Unmapped::Lenient), Ok(false));
+}
+
+#[test]
+fn exists_on_an_object_of_no_fields_matches_nothing_in_every_mode() {
+    for mode in [Unmapped::Lenient, Unmapped::Refuse, Unmapped::AsText] {
+        for name in ["e", "off"] {
+            let built = over_objects(&format!(r#"{{"exists":{{"field":"{name}"}}}}"#), mode)
+                .unwrap_or_else(|e| panic!("{name} {mode:?}: {e}"));
+            assert!(!built.contains("Exists("), "{name} {mode:?}: {built}");
+        }
+        // An object typed explicitly reads its sub-fields.
+        let built = over_objects(r#"{"exists":{"field":"o"}}"#, mode).expect("o");
+        assert!(built.contains("o.a"), "{mode:?}: {built}");
+        // Its name is no field: a term on it matches nothing where Java
+        // reads unmapped names leniently.
+        if mode == Unmapped::Lenient {
+            let term = over_objects(r#"{"term":{"o":"x"}}"#, mode).expect("term");
+            assert!(term.contains("MatchNoDocs"), "{term}");
+        }
+    }
+}
+
+#[test]
+fn the_source_field_is_not_searchable() {
+    for q in [
+        r#"{"term":{"_source":"x"}}"#,
+        r#"{"terms":{"_source":["x"]}}"#,
+        r#"{"exists":{"field":"_source"}}"#,
+    ] {
+        for mode in [Unmapped::Lenient, Unmapped::Refuse, Unmapped::AsText] {
+            assert_eq!(
+                build(q, mode),
+                Err("The _source field is not searchable".to_owned()),
+                "{q} {mode:?}"
+            );
+        }
+    }
+}

@@ -108,6 +108,18 @@ impl<'m> QueryContext<'m> {
     }
 }
 
+/// `SourceFieldType.termQuery` and `existsQuery`: `_source` is stored, not
+/// indexed.
+pub(crate) fn refuse_source(field: &str) -> Result<(), Failure> {
+    if field == "_source" {
+        return Err(Failure::opensearch(
+            "query_shard_exception",
+            "The _source field is not searchable",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "unmapped_tests.rs"]
 mod tests;

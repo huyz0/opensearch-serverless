@@ -173,10 +173,11 @@ fn illegal(reason: String) -> Failure {
     Failure::plain("illegal_argument_exception", reason)
 }
 
-/// Whether `knn` names a field the mapping lacks and asked to ignore that:
-/// it then matches nothing and is not checked further.
+/// Whether `knn` names a field `fieldMapper` does not find and asked to
+/// ignore that: it then matches nothing and is not checked further. A
+/// missing field read as text is found, so it is not ignored.
 fn ignored(knn: &Knn, cx: &QueryContext<'_>) -> bool {
-    knn.ignore_unmapped && cx.mapping.get(&knn.field).is_none()
+    knn.ignore_unmapped && matches!(cx.field(&knn.field), Ok(None))
 }
 
 /// A query that matches no document.

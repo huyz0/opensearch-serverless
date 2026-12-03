@@ -418,8 +418,8 @@ impl Mapping {
             self.objects.insert(name.to_owned());
             return Ok(());
         }
-        let Some(ty) = ty else {
-            // An object field: its sub-fields are already in.
+        let Some(ty) = ty.filter(|t| *t != "object") else {
+            // An object field, typed or not: its sub-fields are already in.
             if self.objects.len() < MAX_FIELDS {
                 // ALLOC: one path an object, at most MAX_FIELDS.
                 self.objects.insert(name.to_owned());

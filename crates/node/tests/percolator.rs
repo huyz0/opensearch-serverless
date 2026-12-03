@@ -172,3 +172,43 @@ fn a_stored_query_is_checked_when_it_is_indexed() {
     let missing = cluster.call(0, "GET", "/queries/_doc/2", None);
     assert_eq!(missing.status, 404, "{}", missing.text());
 }
+
+#[test]
+fn exists_reads_typed_objects_and_source_is_not_searchable() {
+    let cluster = cluster_with(
+        r#"{"settings":{"index":{"number_of_shards":1}},"mappings":{"properties":{"query":{"type":"percolator"},"o":{"type":"object","properties":{"a":{"type":"keyword"}}},"e":{"type":"object"}}}}"#,
+    );
+    // An object, typed or not, names its sub-fields; one with none matches
+    // nothing.
+    put(&cluster, "has_o", r#"{"query":{"exists":{"field":"o"}}}"#);
+    put(&cluster, "has_e", r#"{"query":{"exists":{"field":"e"}}}"#);
+    assert_eq!(percolate(&cluster, r#"{"o":{"a":"x"}}"#), ["has_o"]);
+    assert!(percolate(&cluster, r#"{"e":{}}"#).is_empty());
+    // `_source` is stored, not indexed: refused when stored and when searched.
+    let e = refused(&cluster, "src", r#"{"query":{"term":{"_source":"x"}}}"#);
+    assert_eq!(e["caused_by"]["type"], "query_shard_exception", "{e}");
+    assert_eq!(
+        e["caused_by"]["reason"], "The _source field is not searchable",
+        "{e}"
+    );
+    let r = cluster.call(
+        0,
+        "POST",
+        "/queries/_search",
+        Some(r#"{"query":{"exists":{"field":"_source"}}}"#),
+    );
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(
+        r.text().contains("The _source field is not searchable"),
+        "{}",
+        r.text()
+    );
+    // A search on the typed object reads its sub-field too.
+    let r = cluster.call(
+        0,
+        "POST",
+        "/queries/_search",
+        Some(r#"{"query":{"exists":{"field":"o"}}}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.text());
+}
