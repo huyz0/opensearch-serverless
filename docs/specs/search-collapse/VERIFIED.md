@@ -9,7 +9,7 @@ Run 2026-11-26 (AC-8 and AC-9 on 2026-12-03) in a Linux cloud sandbox (emulator 
 - AC-5: `what_stock_refuses_is_refused` in crates/node/tests/it/collapse.rs and `what_stock_refuses_is_refused_as_stock_does` in crates/reader/src/dsl/collapse_tests.rs
 - AC-6: `the_window_grows_by_four_to_the_cap_and_no_further` in crates/reader/src/search_collapse_tests.rs
 - AC-7: `a_collapse_adds_no_warm_store_request` in crates/node/tests/it/collapse.rs
-- AC-8: `inner_hits_expand_each_group` and `what_stock_refuses_is_refused` in crates/node/tests/it/collapse.rs, `inner_hits_are_one_object_or_an_array_of_them` and `what_stock_refuses_is_refused_as_stock_does` in crates/reader/src/dsl/collapse_tests.rs, and `a_group_is_its_value_or_the_absence_of_one` in crates/reader/src/search_collapse_inner_tests.rs
+- AC-8: `inner_hits_expand_each_group` and `what_stock_refuses_is_refused` in crates/node/tests/it/collapse.rs, `inner_hits_are_one_object_or_an_array_of_them` and `what_stock_refuses_is_refused_as_stock_does` in crates/reader/src/dsl/collapse_tests.rs, `a_group_is_its_value_or_the_absence_of_one` in crates/reader/src/search_collapse_inner_tests.rs, and `the_group_without_a_value_expands_to_its_own_documents_and_no_nested_one` in crates/node/tests/collapse_written.rs (an index written through the node: the group without a value, nested objects beside it, and a nested query's inner hits refused beside them; it passed on its first run, and fails when the group filter tests another field)
 - AC-9: `inner_hits_add_no_warm_store_request` in crates/node/tests/it/collapse.rs
 
-Not run: a search that exceeds the cap end to end (it needs over 100,000 matching documents), a document without a value in the collapse field and its group's expansion (the compat index has none), and answers against a recorded Java OpenSearch.
+Not run: a search that exceeds the cap end to end (it needs over 100,000 matching documents) and answers against a recorded Java OpenSearch.
