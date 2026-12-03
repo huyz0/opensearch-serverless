@@ -77,8 +77,13 @@ fn a_node_that_renewed_while_the_verdict_ran_is_not_revoked() {
     let watcher = fleet.node_on(racing.clone());
     let renewing = Arc::clone(&owner);
     fleet.clock.advance(1_000);
+    // Once: the node renews between the watcher's read and its swap, and
+    // is quiet after, so only a re-read that notices the new expiry stops it.
+    let mut renew_once = Some(renewing);
     racing.set(move |_| {
-        renewing.renew(&lease("n1")).unwrap();
+        if let Some(owner) = renew_once.take() {
+            owner.renew(&lease("n1")).unwrap();
+        }
     });
     assert_eq!(watcher.revoke_dead("n1", "en1"), DeadOutcome::Renewed);
     assert!(!fleet.lease("n1").unwrap().revoked);
