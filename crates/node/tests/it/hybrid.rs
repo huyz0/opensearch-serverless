@@ -15,10 +15,10 @@ const RANK: &str = r#"{"phase_results_processors":[{"score-ranker-processor":{"c
 const RANK_THREE: &str = r#"{"phase_results_processors":[{"score-ranker-processor":{"combination":{"technique":"rrf","parameters":{"weights":[0.2,0.3,0.5]}}}}]}"#;
 const WITH_FILTER: &str = r#"{"request_processors":[{"filter_query":{"query":{"term":{"tag":"animal"}}}}],"phase_results_processors":[{"normalization-processor":{}}],"response_processors":[{"truncate_hits":{"target_size":1}}]}"#;
 
-const FOX: &str = r#"{"match":{"title":"fox"}}"#;
-const BROWN: &str = r#"{"match":{"title":"brown"}}"#;
+pub(crate) const FOX: &str = r#"{"match":{"title":"fox"}}"#;
+pub(crate) const BROWN: &str = r#"{"match":{"title":"brown"}}"#;
 
-fn node() -> Node {
+pub(crate) fn node() -> Node {
     let node = start();
     let held = Held(HashMap::from([
         ("fuse", FUSE),
@@ -35,7 +35,7 @@ fn node() -> Node {
     node
 }
 
-fn search(node: &Node, pipeline: &str, body: &str) -> (u16, String) {
+pub(crate) fn search(node: &Node, pipeline: &str, body: &str) -> (u16, String) {
     let r = request(
         node.addr(),
         "POST",
@@ -45,18 +45,18 @@ fn search(node: &Node, pipeline: &str, body: &str) -> (u16, String) {
     (r.status, r.text())
 }
 
-fn hybrid(extra: &str) -> String {
+pub(crate) fn hybrid(extra: &str) -> String {
     format!(r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]{extra}}}}},"size":10}}"#)
 }
 
-fn ids(body: &str) -> Vec<String> {
+pub(crate) fn ids(body: &str) -> Vec<String> {
     body.split(r#""_id":""#)
         .skip(1)
         .map(|rest| rest.split('"').next().unwrap_or_default().to_owned())
         .collect()
 }
 
-fn total(body: &str) -> Option<u64> {
+pub(crate) fn total(body: &str) -> Option<u64> {
     let (_, rest) = body.split_once(r#""total":{"value":"#)?;
     rest.chars()
         .take_while(char::is_ascii_digit)
@@ -160,7 +160,6 @@ fn what_is_not_fused_is_refused_by_name() {
             "search_after without a sort by fields",
             r#","search_after":[1]"#,
         ),
-        ("explain", r#","explain":true"#),
         (
             "collapse with a sort",
             r#","collapse":{"field":"tag"},"sort":[{"year":"asc"}]"#,
@@ -393,94 +392,4 @@ fn only_the_hits_a_sub_query_s_terms_mark_are_highlighted_with_them() {
         let marked = hit.contains("<em>fox</em>") || hit.contains("<em>brown</em>");
         assert!(marked && hit.contains(r#""highlight":"#), "{hit}");
     }
-}
-
-fn years(body: &str) -> Vec<i64> {
-    body.split(r#""sort":["#)
-        .skip(1)
-        .map(|rest| {
-            rest.chars()
-                .take_while(|c| c.is_ascii_digit() || *c == '-')
-                .collect::<String>()
-                .parse()
-                .expect("a sort value")
-        })
-        .collect()
-}
-
-// AC-1
-#[test]
-fn a_field_sort_orders_the_sub_queries_own_hits_and_fuses_nothing() {
-    let node = node();
-    let body = format!(
-        r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}},"sort":[{{"year":"asc"}}],"size":10}}"#
-    );
-    let (s, found) = search(&node, "fuse", &body);
-    assert_eq!(s, 200, "{found}");
-    assert_eq!(ids(&found).len(), 3, "{found}");
-    assert_eq!(total(&found), Some(3), "{found}");
-    let y = years(&found);
-    assert_eq!(y.len(), 3, "{found}");
-    assert!(y.windows(2).all(|w| w[0] <= w[1]), "{y:?}");
-    assert!(found.contains(r#""_score":null"#), "{found}");
-}
-
-// AC-2
-#[test]
-fn a_sorted_hybrid_search_pages_by_search_after() {
-    let node = node();
-    let first = format!(
-        r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}},"sort":[{{"year":"asc"}}],"size":1}}"#
-    );
-    let (s, one) = search(&node, "fuse", &first);
-    assert_eq!(s, 200, "{one}");
-    assert_eq!(ids(&one).len(), 1, "{one}");
-    assert_eq!(total(&one), Some(3), "{one}");
-    let after = one
-        .split_once(r#""sort":["#)
-        .and_then(|(_, r)| r.split_once(']'))
-        .map(|(v, _)| v.to_owned())
-        .expect("sort values");
-    let next = first.replace(
-        r#""size":1"#,
-        &format!(r#""size":10,"search_after":[{after}]"#),
-    );
-    let (s, rest) = search(&node, "fuse", &next);
-    assert_eq!(s, 200, "{rest}");
-    assert_eq!(ids(&rest).len(), 2, "{rest}");
-    assert_eq!(
-        total(&rest),
-        Some(3),
-        "a page past the cursor still counts every match: {rest}"
-    );
-    assert!(!ids(&rest).contains(&ids(&one)[0]), "{rest}");
-}
-
-// AC-1
-#[test]
-fn a_collapse_keeps_the_best_fused_hit_of_each_group_and_the_total_counts_every_match() {
-    let node = node();
-    let plain = hybrid("");
-    let (_, all) = search(&node, "fuse", &plain);
-    let body = plain.replace(r#""size":10"#, r#""collapse":{"field":"tag"},"size":10"#);
-    let (s, grouped) = search(&node, "fuse", &body);
-    assert_eq!(s, 200, "{grouped}");
-    assert_eq!(total(&grouped), total(&all), "{grouped}");
-    assert!(ids(&grouped).len() < ids(&all).len(), "{grouped}");
-    // The best hit overall leads its group, and each hit carries the key.
-    assert_eq!(ids(&grouped).first(), ids(&all).first(), "{grouped}");
-    assert_eq!(
-        grouped.matches(r#""fields":{"tag":["#).count(),
-        ids(&grouped).len(),
-        "{grouped}"
-    );
-    let tags: Vec<&str> = grouped
-        .split(r#""tag":[""#)
-        .skip(1)
-        .filter_map(|r| r.split('"').next())
-        .collect();
-    let mut once = tags.clone();
-    once.sort_unstable();
-    once.dedup();
-    assert_eq!(once.len(), tags.len(), "one hit a group: {tags:?}");
 }

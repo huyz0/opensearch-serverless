@@ -54,3 +54,33 @@ pub fn reported(counted: u64, relation: TotalHitsRelation, limit: u64) -> (u64, 
         (counted, relation == TotalHitsRelation::EqualTo)
     }
 }
+
+/// What one explanation of a hit for one sub-query is counted at: a term's
+/// tree is about a dozen nodes with their descriptions, estimated at 4 KiB,
+/// not measured.
+const EXPLANATION_BYTES: usize = 4096;
+
+/// What a hybrid search's explain keeps beyond its hits: one explanation for
+/// each of the `window` hits the shard holds (which already counts a hit for
+/// each sub-query and two more); nothing for another search.
+pub(crate) fn explained_bytes(source: &crate::dsl::SearchSource, window: usize) -> usize {
+    if source.explain && crate::hybrid::of(source).is_some() {
+        window.saturating_mul(EXPLANATION_BYTES)
+    } else {
+        0
+    }
+}
+
+/// The hits a shard holds for `source`: `window`, or for a hybrid search a
+/// pagination depth of hits for each sub-query, plus the template and the one found.
+pub(crate) fn held_window(source: &crate::dsl::SearchSource, docs: usize, window: usize) -> usize {
+    match crate::hybrid::of(source) {
+        Some(h) => h
+            .pagination_depth
+            .unwrap_or(source.size)
+            .min(crate::search::MAX_RESULT_WINDOW)
+            .min(docs)
+            .saturating_mul(h.queries.len().max(1).saturating_add(2)),
+        None => window,
+    }
+}
