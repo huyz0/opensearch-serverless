@@ -459,3 +459,10 @@ mod refusal_tests {
         }
     }
 }
+
+impl<S: BlobStore + 'static> SearchService<S> {
+    /// The page cache a push's blocks are stored in.
+    pub(crate) fn block_cache(&self) -> &Arc<lucene_store::page_cache::PageCache> {
+        &self.cache
+    }
+}

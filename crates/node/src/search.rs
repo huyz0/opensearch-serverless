@@ -123,11 +123,6 @@ pub struct SearchService<S: BlobStore + 'static> {
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {
-    /// The page cache a push's blocks are stored in.
-    pub(crate) fn block_cache(&self) -> &Arc<PageCache> {
-        &self.cache
-    }
-
     /// A service reading `store` under `base`, through `cache`, reporting
     /// shard failures as node `node_id`, charging open indexes to
     /// `budget`'s `open_indexes` pool.
