@@ -150,7 +150,6 @@ fn what_is_not_fused_is_refused_by_name() {
     for (name, extra) in [
         ("sort", r#","sort":[{"year":"asc"}]"#),
         ("explain", r#","explain":true"#),
-        ("min_score", r#","min_score":0.1"#),
         ("highlight", r#","highlight":{"fields":{"title":{}}}"#),
     ] {
         let body = format!(r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}}{extra}}}"#);
@@ -314,4 +313,31 @@ fn aggregations_cover_every_document_a_sub_query_matches_not_the_page() {
     // Without any, none are written.
     let (_, plain) = search(&node, "fuse", &hybrid(""));
     assert!(!plain.contains("aggregations"), "{plain}");
+}
+
+// AC-1, AC-2
+#[test]
+fn a_min_score_cuts_the_fused_scores_and_the_total_counts_what_passes() {
+    let node = node();
+    let with = |min: &str| {
+        format!(
+            r#"{{"query":{{"hybrid":{{"queries":[{FOX},{BROWN}]}}}},"min_score":{min},"size":10}}"#
+        )
+    };
+    let (s, all) = search(&node, "fuse", &with("0"));
+    assert_eq!(s, 200, "{all}");
+    assert_eq!(ids(&all).len(), 3, "{all}");
+    assert_eq!(total(&all), Some(3), "{all}");
+    // Fused scores are at most 1, so nothing reaches 5.
+    let (s, none) = search(&node, "fuse", &with("5"));
+    assert_eq!(s, 200, "{none}");
+    assert!(ids(&none).is_empty(), "{none}");
+    assert_eq!(total(&none), Some(0), "{none}");
+    // Between the best and the worst fused score only some pass.
+    let best = scores(&all).into_iter().fold(f64::MIN, f64::max);
+    let worst = scores(&all).into_iter().fold(f64::MAX, f64::min);
+    assert!(worst < best, "{all}");
+    let (_, some) = search(&node, "fuse", &with(&format!("{best}")));
+    assert!(!ids(&some).is_empty() && ids(&some).len() < 3, "{some}");
+    assert_eq!(total(&some), Some(ids(&some).len() as u64), "{some}");
 }

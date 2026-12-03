@@ -1,0 +1,1714 @@
+{
+  "name": "hybrid query, min_score, one shard",
+  "description": "A min_score cuts the fused scores after the fusion, and the total counts the hits that pass it; the aggregations are not cut.",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "cleanup": [
+    {
+      "method": "DELETE",
+      "path": "/compat-hybrid-min-one",
+      "query": {
+        "ignore_unavailable": "true"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-min-one-mm"
+    },
+    {
+      "method": "DELETE",
+      "path": "/_search/pipeline/compat-hybrid-min-one-rrf"
+    }
+  ],
+  "steps": [
+    {
+      "name": "create compat-hybrid-min-one",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-hybrid-min-one",
+        "body": {
+          "mappings": {
+            "properties": {
+              "n": {
+                "type": "integer"
+              },
+              "t": {
+                "type": "text"
+              },
+              "tag": {
+                "type": "keyword"
+              },
+              "v": {
+                "dimension": 2,
+                "method": {
+                  "engine": "lucene",
+                  "name": "hnsw",
+                  "space_type": "l2"
+                },
+                "type": "knn_vector"
+              }
+            }
+          },
+          "settings": {
+            "index.knn": true,
+            "number_of_replicas": 0,
+            "number_of_shards": 1
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": "compat-hybrid-min-one"
+        }
+      }
+    },
+    {
+      "name": "bulk",
+      "request": {
+        "method": "POST",
+        "path": "/_bulk",
+        "ndjson": [
+          {
+            "index": {
+              "_id": "1",
+              "_index": "compat-hybrid-min-one"
+            }
+          },
+          {
+            "n": 1,
+            "t": "banana",
+            "tag": "odd",
+            "v": [
+              0.5,
+              4.0
+            ]
+          },
+          {
+            "index": {
+              "_id": "2",
+              "_index": "compat-hybrid-min-one"
+            }
+          },
+          {
+            "n": 2,
+            "t": "cherry",
+            "tag": "even",
+            "v": [
+              1.0,
+              3.6666666666666665
+            ]
+          },
+          {
+            "index": {
+              "_id": "3",
+              "_index": "compat-hybrid-min-one"
+            }
+          },
+          {
+            "n": 3,
+            "t": "apple apple",
+            "tag": "odd",
+            "v": [
+              1.5,
+              3.3333333333333335
+            ]
+          },
+          {
+            "index": {
+              "_id": "4",
+              "_index": "compat-hybrid-min-one"
+            }
+          },
+          {
+            "n": 4,
+            "t": "banana cherry",
+            "tag": "even",
+            "v": [
+              2.0,
+              3.0
+            ]
+          },
+          {
+            "index": {
+              "_id": "5",
+              "_index": "compat-hybrid-min-one"
+            }
+          },
+          {
+            "n": 5,
+            "t": "apple cherry banana",
+            "tag": "odd",
+            "v": [
+              2.5,
+              2.6666666666666665
+            ]
+          },
+          {
+            "index": {
+              "_id": "6",
+              "_index": "compat-hybrid-min-one"
+            }
+          },
+          {
+            "n": 6,
+            "t": "apple",
+            "tag": "even",
+            "v": [
+              3.0,
+              2.3333333333333335
+            ]
+          }
+        ],
+        "query": {
+          "refresh": "true"
+        }
+      },
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 20,
+          "errors": false,
+          "items": [
+            {
+              "index": {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 0,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-min-one",
+                "_id": "2",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 1,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 2,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-min-one",
+                "_id": "4",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 3,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-min-one",
+                "_id": "5",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 4,
+                "_primary_term": 1,
+                "status": 201
+              }
+            },
+            {
+              "index": {
+                "_index": "compat-hybrid-min-one",
+                "_id": "6",
+                "_version": 1,
+                "result": "created",
+                "forced_refresh": true,
+                "_shards": {
+                  "total": 1,
+                  "successful": 1,
+                  "failed": 0
+                },
+                "_seq_no": 5,
+                "_primary_term": 1,
+                "status": 201
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "put compat-hybrid-min-one-mm",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-min-one-mm",
+        "body": {
+          "phase_results_processors": [
+            {
+              "normalization-processor": {
+                "normalization": {
+                  "technique": "min_max"
+                },
+                "combination": {
+                  "technique": "arithmetic_mean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "name": "put compat-hybrid-min-one-rrf",
+      "request": {
+        "method": "PUT",
+        "path": "/_search/pipeline/compat-hybrid-min-one-rrf",
+        "body": {
+          "phase_results_processors": [
+            {
+              "score-ranker-processor": {
+                "combination": {
+                  "technique": "rrf"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "acknowledged": true
+        }
+      }
+    },
+    {
+      "name": "min score cuts the fused scores",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0.2
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 4,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 3,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "6",
+                "_score": 0.40323433,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "min score exactly a fused score",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0.5
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "min score above every fused score",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 5
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 4,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 0,
+              "relation": "eq"
+            },
+            "max_score": 0.0,
+            "hits": []
+          }
+        }
+      }
+    },
+    {
+      "name": "min score zero",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 5,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "6",
+                "_score": 0.40323433,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "4",
+                "_score": 0.19327743,
+                "_source": {
+                  "n": 4,
+                  "t": "banana cherry",
+                  "tag": "even",
+                  "v": [
+                    2.0,
+                    3.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "5",
+                "_score": 0.001,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "min score and a capped total below the passing hits",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0.2,
+          "track_total_hits": 2
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "gte"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "6",
+                "_score": 0.40323433,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "min score and a capped total at the passing hits",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0.2,
+          "track_total_hits": 3
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 5,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 3,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "6",
+                "_score": 0.40323433,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "min score and a capped total above the passing hits",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0.2,
+          "track_total_hits": 4
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 3,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "6",
+                "_score": 0.40323433,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "min score and a depth of one",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ],
+              "pagination_depth": 1
+            }
+          },
+          "min_score": 0.45
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "min score and a page",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ],
+              "pagination_depth": 5
+            }
+          },
+          "min_score": 0.2,
+          "from": 1,
+          "size": 2
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 3,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "6",
+                "_score": 0.40323433,
+                "_source": {
+                  "n": 6,
+                  "t": "apple",
+                  "tag": "even",
+                  "v": [
+                    3.0,
+                    2.3333333
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "min score and aggregations",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0.45,
+          "aggs": {
+            "t": {
+              "terms": {
+                "field": "tag"
+              }
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              }
+            ]
+          },
+          "aggregations": {
+            "t": {
+              "doc_count_error_upper_bound": 0,
+              "sum_other_doc_count": 0,
+              "buckets": [
+                {
+                  "key": "odd",
+                  "doc_count": 3
+                },
+                {
+                  "key": "even",
+                  "doc_count": 2
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "min score and total off",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0.45,
+          "track_total_hits": false
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "min score and a post filter",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0.2,
+          "post_filter": {
+            "term": {
+              "tag": "odd"
+            }
+          }
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "1",
+                "_score": 0.5,
+                "_source": {
+                  "n": 1,
+                  "t": "banana",
+                  "tag": "odd",
+                  "v": [
+                    0.5,
+                    4.0
+                  ]
+                }
+              },
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "3",
+                "_score": 0.5,
+                "_source": {
+                  "n": 3,
+                  "t": "apple apple",
+                  "tag": "odd",
+                  "v": [
+                    1.5,
+                    3.3333333
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "min score with size zero and no depth",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        },
+        {
+          "pointer": "/body/hits/max_score",
+          "reason": "stock reports the best raw sub-query score for size 0; this node writes none (docs/compatibility.md)"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0.45,
+          "size": 0
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 1,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 5,
+              "relation": "eq"
+            },
+            "max_score": 0.41014624,
+            "hits": []
+          }
+        }
+      }
+    },
+    {
+      "name": "min score with size zero and a depth",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        },
+        {
+          "pointer": "/body/hits/max_score",
+          "reason": "stock reports the best raw sub-query score for size 0; this node writes none (docs/compatibility.md)"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ],
+              "pagination_depth": 5
+            }
+          },
+          "min_score": 0.45,
+          "size": 0
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-mm"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 2,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 0.5,
+            "hits": []
+          }
+        }
+      }
+    },
+    {
+      "name": "min score with reciprocal rank fusion",
+      "normalise": [
+        {
+          "pointer": "/body/took",
+          "reason": "elapsed time"
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/compat-hybrid-min-one/_search",
+        "body": {
+          "query": {
+            "hybrid": {
+              "queries": [
+                {
+                  "match": {
+                    "t": "apple"
+                  }
+                },
+                {
+                  "match": {
+                    "t": "banana"
+                  }
+                }
+              ]
+            }
+          },
+          "min_score": 0.02
+        },
+        "query": {
+          "search_pipeline": "compat-hybrid-min-one-rrf"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=UTF-8"
+        },
+        "body": {
+          "took": 3,
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 1,
+              "relation": "eq"
+            },
+            "max_score": 0.031746034,
+            "hits": [
+              {
+                "_index": "compat-hybrid-min-one",
+                "_id": "5",
+                "_score": 0.031746034,
+                "_source": {
+                  "n": 5,
+                  "t": "apple cherry banana",
+                  "tag": "odd",
+                  "v": [
+                    2.5,
+                    2.6666667
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

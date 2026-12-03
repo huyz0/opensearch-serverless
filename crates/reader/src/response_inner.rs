@@ -11,6 +11,7 @@ use super::values::write_score;
 use super::write_id;
 use crate::fetch::nested_source;
 use crate::fetch::source_filter::scratch_bytes;
+use crate::search_collapse_inner::GroupHits;
 use crate::search_inner_hits::ParentInner;
 
 /// Writes `,"inner_hits":{...}` for `parent`, whose `_id` and `_source` are
@@ -67,6 +68,43 @@ pub(super) fn write_inner_hits(
             }
             out.write_all(b"}")?;
         }
+        out.write_all(b"]}}")?;
+    }
+    out.write_all(b"}")
+}
+
+/// Writes `,"inner_hits":{...}` for a collapse group's hit, whose expansions
+/// are `groups`: under each name, its hits as a search's own, fetched
+/// through `fetch`, the buffers the group's hit was read with.
+pub(super) fn write_expanded<S: oss_blob::BlobStore + 'static>(
+    out: &mut dyn Write,
+    (shard, index, node_id): (&crate::OpenShard<S>, &str, &str),
+    groups: &[GroupHits],
+    fetch: &mut super::Fetch<'_>,
+) -> io::Result<()> {
+    out.write_all(b",\"inner_hits\":{")?;
+    for (n, g) in groups.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        write_json_str(out, &g.name)?;
+        out.write_all(b":{\"hits\":{")?;
+        crate::hits_total::write_bounded(out, g.total, g.exact)?;
+        out.write_all(b"\"max_score\":")?;
+        write_score(out, g.max_score)?;
+        out.write_all(b",\"hits\":[")?;
+        let view = super::HitView {
+            hits: &g.hits,
+            source: &g.source,
+            fields: &[],
+            explanations: &[],
+            matched: &[],
+            named_scores: false,
+            highlight: None,
+            meta: crate::fetch::hit_meta::HitMeta::default(),
+            inner: &[],
+        };
+        super::write_hit_list(out, shard, index, node_id, &view, fetch)?;
         out.write_all(b"]}}")?;
     }
     out.write_all(b"}")

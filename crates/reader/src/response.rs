@@ -227,12 +227,19 @@ fn write_scoped<S: BlobStore + 'static>(
     out.write_all(b"\"max_score\":")?;
     write_score(out, hits.max_score)?;
     out.write_all(b",\"hits\":[")?;
-    // ALLOC: one entry the hits and each `top_hits`, bounded by the request's.
+    // ALLOC: one entry the hits, each `top_hits` and each collapse group search, bounded by the request's.
     let mut lists: Vec<&[Hit]> = vec![&hits.hits];
     lists.extend(hits.aggregations.iter().filter_map(|p| match &p.value {
         Value::TopHits(top) => Some(top.hits.as_slice()),
         _ => None,
     }));
+    // A collapse group's inner hits are fetched with the group's hit.
+    lists.extend(
+        hits.inner
+            .iter()
+            .flat_map(|p| &p.expanded)
+            .map(|g| g.hits.as_slice()),
+    );
     // A `top_hits` under a bucket is fetched and written before the list
     // of hits, through its own prefetch.
     let nested = selected::render_nested(shard, index, node_id, &hits.aggregations, reserve)?;
@@ -345,7 +352,6 @@ fn write_hit_list<S: BlobStore + 'static>(
     view: &HitView<'_>,
     fetch: &mut Fetch<'_>,
 ) -> io::Result<()> {
-    let Fetch { stored, scratch } = fetch;
     let readers = shard.reader.segment_readers();
     let explained = view.explanations.len() == view.hits.len() && !view.hits.is_empty();
     let mut highlighters = view.highlight.map(Highlighters::new).transpose()?;
@@ -353,6 +359,7 @@ fn write_hit_list<S: BlobStore + 'static>(
         if i > 0 {
             out.write_all(b",")?;
         }
+        let Fetch { stored, scratch } = &mut *fetch;
         let segment = readers
             .iter()
             .rev()
@@ -438,13 +445,18 @@ fn write_hit_list<S: BlobStore + 'static>(
             explain::write_explanation(out, e)?;
         }
         if let Some(p) = view.inner.iter().find(|p| p.doc == hit.doc) {
-            inner::write_inner_hits(
-                out,
-                p,
-                (index, &stored.id, &stored.source),
-                (scratch, view.named_scores),
-                &mut *stored.reserve,
-            )?;
+            if !p.results.is_empty() {
+                inner::write_inner_hits(
+                    out,
+                    p,
+                    (index, &stored.id, &stored.source),
+                    (scratch, view.named_scores),
+                    &mut *stored.reserve,
+                )?;
+            }
+            if !p.expanded.is_empty() {
+                inner::write_expanded(out, (shard, index, node_id), &p.expanded, fetch)?;
+            }
         }
         out.write_all(b"}")?;
     }
