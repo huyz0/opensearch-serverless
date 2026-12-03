@@ -52,9 +52,12 @@ pub fn state_bytes(aggs: &[MetricAgg]) -> usize {
                         .saturating_add(keys)
                 })
             }
-            Metric::Composite | Metric::MultiTerms => agg.composite.as_deref().map_or(0, |spec| {
+            Metric::Composite => agg.composite.as_deref().map_or(0, |spec| {
                 crate::aggs::bucket::composite_collect::state_bytes(spec, agg.subs.len())
             }),
+            // Reserved by its fields' values on the shard, in
+            // `composite_collect::reserved`.
+            Metric::MultiTerms => 0,
             Metric::Filters
             | Metric::Filter
             | Metric::Missing

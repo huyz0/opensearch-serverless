@@ -149,6 +149,13 @@ pub(crate) fn resolve<'a>(
     Ok(out)
 }
 
+/// Whether `e` is a prefix query's refusal of the text itself (synonyms, a
+/// trailing character), not of a field.
+fn refuses_text(e: &Failure) -> bool {
+    e.reason.starts_with("[match_bool_prefix] of a text")
+        || e.reason.starts_with("[match_phrase_prefix] of a text")
+}
+
 /// `MultiMatchQuery.parse` for the types served.
 pub fn multi_match(cx: &QueryContext<'_>, m: &MultiMatch) -> Result<Clause, Failure> {
     let fields = resolve(cx, &m.fields)?;
@@ -166,6 +173,28 @@ pub fn multi_match(cx: &QueryContext<'_>, m: &MultiMatch) -> Result<Clause, Fail
     for (field, boost) in fields {
         let built = match m.kind {
             MultiType::Phrase => phrase(cx, field, &m.query, m.slop, m.zero_terms_all),
+            MultiType::PhrasePrefix => super::phrase_prefix::build(
+                cx,
+                &super::phrase_prefix::PhrasePrefix {
+                    // ALLOC: one name a resolved field.
+                    field: field.to_owned(),
+                    query: m.query.clone(),
+                    slop: m.slop,
+                    max_expansions: m.max_expansions,
+                    zero_terms_all: m.zero_terms_all,
+                },
+            ),
+            MultiType::BoolPrefix => super::bool_prefix::build(
+                cx,
+                &super::bool_prefix::BoolPrefix {
+                    // ALLOC: one name a resolved field.
+                    field: field.to_owned(),
+                    query: m.query.clone(),
+                    operator: m.operator,
+                    minimum_should_match: m.minimum_should_match.clone(),
+                    zero_terms_all: m.zero_terms_all,
+                },
+            ),
             // `CrossFields` returned above; it reads as `best_fields` here.
             MultiType::BestFields | MultiType::MostFields | MultiType::CrossFields => match_query(
                 cx,
@@ -178,6 +207,9 @@ pub fn multi_match(cx: &QueryContext<'_>, m: &MultiMatch) -> Result<Clause, Fail
         };
         let query = match built {
             Ok(q) => q,
+            // A text this node does not serve the prefix query of is refused
+            // whatever `lenient` says: stock serves it on every text field.
+            Err(e) if refuses_text(&e) => return Err(e),
             // `newLenientFieldQuery`: the field matches nothing.
             Err(_) if lenient => match_none(),
             Err(e) => return Err(e),

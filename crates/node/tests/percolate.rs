@@ -354,3 +354,139 @@ fn narrowed_stored_queries_lose_no_match() {
         );
     }
 }
+
+/// The ids a search of `query` finds, and the score of each.
+fn hits_of(cluster: &Cluster, query: &str) -> Vec<(String, f64)> {
+    let (status, v) = search(cluster, &format!(r#"{{"size":20,"query":{query}}}"#));
+    assert_eq!(status, 200, "{v}");
+    let mut out: Vec<(String, f64)> = v["hits"]["hits"]
+        .as_array()
+        .expect("hits")
+        .iter()
+        .map(|h| {
+            (
+                h["_id"].as_str().unwrap_or_default().to_owned(),
+                h["_score"].as_f64().unwrap_or(f64::NAN),
+            )
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// docs/specs/query-percolate-shortcut AC-1 and AC-2: a percolate whose
+/// scores are dropped finds what a scored one finds, for one document and
+/// for those the shortcut must verify (two documents, a nested object).
+#[test]
+fn an_unscored_percolate_finds_what_a_scored_one_finds() {
+    let mut cluster = Cluster::new(3_000, 4, false).expect("emulated");
+    cluster.add("n1");
+    wait_for("the node sees itself", 30, || cluster.nodes_seen(0) == 1);
+    let made = cluster.call(0, "PUT", "/queries", Some(MAPPING));
+    assert_eq!(made.status, 200, "{}", made.text());
+    let stored = [
+        ("a", r#"{"query":{"term":{"tag":"a"}}}"#),
+        (
+            "both",
+            r#"{"query":{"bool":{"must":[{"term":{"tag":"a"}},{"term":{"tag":"b"}}]}}}"#,
+        ),
+        (
+            "phrase",
+            r#"{"query":{"match_phrase":{"msg":"quick fox"}}}"#,
+        ),
+        ("all", r#"{"query":{"match_all":{}}}"#),
+        ("big", r#"{"query":{"range":{"n":{"gte":10}}}}"#),
+        ("flat_child", r#"{"query":{"term":{"c.w":"x"}}}"#),
+    ];
+    let mut body = String::new();
+    for (id, doc) in stored {
+        body.push_str(&format!(
+            "{{\"index\":{{\"_index\":\"queries\",\"_id\":\"{id}\"}}}}\n{doc}\n"
+        ));
+    }
+    let r = cluster.call(0, "POST", "/_bulk?refresh=true", Some(&body));
+    assert!(r.text().contains("\"errors\":false"), "{}", r.text());
+    wait_for("the stored queries are searchable", 40, || {
+        let (status, v) = search(&cluster, r#"{"size":0,"query":{"match_all":{}}}"#);
+        status == 200 && v["hits"]["total"]["value"] == stored.len()
+    });
+    let all: Vec<&str> = {
+        let mut ids: Vec<&str> = stored.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        ids
+    };
+    for (docs, want) in [
+        (r#""document":{"tag":"a"}"#, vec!["a", "all"]),
+        (r#""document":{"tag":["a","b"]}"#, vec!["a", "all", "both"]),
+        (
+            r#""document":{"msg":"the quick fox","n":12}"#,
+            vec!["all", "big", "phrase"],
+        ),
+        // Each document holds one of `both`'s terms: a candidate, no match.
+        (r#""documents":[{"tag":"a"},{"tag":"b"}]"#, vec!["a", "all"]),
+        // `c.w` is a nested document's: a candidate, no match of the root.
+        (r#""document":{"c":[{"w":"x"}]}"#, vec!["all"]),
+    ] {
+        let p = format!(r#"{{"percolate":{{"field":"query",{docs}}}}}"#);
+        let scored = hits_of(&cluster, &format!(r#"{{"bool":{{"must":[{p}]}}}}"#));
+        let names: Vec<&str> = scored.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(names, want, "{docs}");
+        assert!(
+            scored.iter().all(|(_, s)| *s > 0.0),
+            "a scored match has a score: {scored:?}"
+        );
+        let unscored = |query: String| -> Vec<String> {
+            hits_of(&cluster, &query)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect()
+        };
+        assert_eq!(
+            unscored(format!(r#"{{"bool":{{"filter":[{p}]}}}}"#)),
+            want,
+            "filter {docs}"
+        );
+        assert_eq!(
+            unscored(format!(r#"{{"constant_score":{{"filter":{p}}}}}"#)),
+            want,
+            "constant_score {docs}"
+        );
+        // A named query scored on its own (`include_named_queries_score`)
+        // verifies, and gives the scored percolate's scores.
+        let r = cluster.call(
+            0,
+            "POST",
+            "/queries/_search?include_named_queries_score=true",
+            Some(&format!(
+                r#"{{"size":20,"query":{{"bool":{{"filter":[{{"bool":{{"must":[{p}],"_name":"n"}}}}]}}}}}}"#
+            )),
+        );
+        assert_eq!(r.status, 200, "{}", r.text());
+        let v: Value = serde_json::from_str(&r.text()).expect("json");
+        let mut named: Vec<(String, f64)> = v["hits"]["hits"]
+            .as_array()
+            .expect("hits")
+            .iter()
+            .map(|h| {
+                (
+                    h["_id"].as_str().unwrap_or_default().to_owned(),
+                    h["matched_queries"]["n"].as_f64().unwrap_or(f64::NAN),
+                )
+            })
+            .collect();
+        named.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(named, scored, "named scores {docs}");
+        let rest: Vec<&str> = all
+            .iter()
+            .copied()
+            .filter(|id| !want.contains(id))
+            .collect();
+        assert_eq!(
+            unscored(format!(
+                r#"{{"bool":{{"must":[{{"match_all":{{}}}}],"must_not":[{p}]}}}}"#
+            )),
+            rest,
+            "must_not {docs}"
+        );
+    }
+}

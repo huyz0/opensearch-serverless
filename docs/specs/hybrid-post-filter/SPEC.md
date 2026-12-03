@@ -8,7 +8,7 @@
 
 A `post_filter` was refused with 501. It now applies to every sub-query's hits before they are normalised and fused, and to the total, but not to the aggregations, as the plugin does. That needs no new code beyond dropping the refusal: each sub-query's own shard pass already carries the search's `post_filter`, and so does the pass that counts the total. Fusing over the filtered hits is what makes a filtered search's scores differ from the unfiltered one's (a sub-query's best surviving hit is normalised as its best). The fixtures are recorded from stock 3.10.0 in `fixtures/compat/hybrid` (`hybrid-post-filter-*`). A `knn` query inside the `post_filter` is refused (400) as for any search, where stock runs it. No blob requests are added and no pass is added.
 
-Still refused (501) with a hybrid query: `sort`, highlight, rescore, collapse, `explain`, `search_after`, `ltr_log`, point in time.
+Still refused (501) with a hybrid query: `sort`, rescore, collapse, `explain`, `search_after`, `ltr_log`, point in time.
 
 ## Acceptance criteria
 

@@ -21,7 +21,7 @@ use crate::lucene_query::{
 use crate::mapping::FieldType;
 
 /// `FuzzyQuery.defaultMaxExpansions`, the query's default `max_expansions`.
-const DEFAULT_MAX_EXPANSIONS: i32 = 50;
+pub(crate) const DEFAULT_MAX_EXPANSIONS: i32 = 50;
 
 /// The parameters of a `match_phrase_prefix` query.
 #[derive(Clone, Debug, PartialEq)]

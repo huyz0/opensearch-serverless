@@ -35,3 +35,48 @@ fn a_search_reserves_each_percolate_query_s_segment_and_matches() {
     let plain = parse_stored(r#"{"match_all":{}}"#).expect("query");
     assert_eq!(reserved(Some(&plain), 1_000), 0);
 }
+
+#[test]
+fn a_percolate_is_unscored_under_a_filter_must_not_or_constant_score() {
+    let p = |name: &str| {
+        format!(r#"{{"percolate":{{"field":"q","document":{{"a":"x"}},"name":"{name}"}}}}"#)
+    };
+    let query = parse_stored(&format!(
+        r#"{{"bool":{{
+            "must":[{must},{{"constant_score":{{"filter":{cs}}}}}],
+            "should":[{{"dis_max":{{"queries":[{dm}]}}}},{{"function_score":{{"query":{fs}}}}}],
+            "filter":[{{"bool":{{"must":[{deep}]}}}}],
+            "must_not":[{{"bool":{{"should":[{not}]}}}}]}}}}"#,
+        must = p("must"),
+        cs = p("cs"),
+        dm = p("dm"),
+        fs = p("fs"),
+        deep = p("deep"),
+        not = p("not"),
+    ))
+    .expect("query");
+    let mut got: Vec<(String, bool)> = nodes(&query, false)
+        .iter()
+        .map(|(n, scored)| (n.name.clone().unwrap_or_default(), *scored))
+        .collect();
+    got.sort();
+    let want = [
+        ("cs", false),
+        ("deep", false),
+        ("dm", true),
+        ("fs", true),
+        ("must", true),
+        ("not", false),
+    ];
+    assert_eq!(got, want.map(|(n, s)| (n.to_owned(), s)).to_vec());
+    let root = parse_stored(&p("root")).expect("query");
+    assert!(nodes(&root, false)[0].1, "the root is scored");
+    // A named query scored on its own scores what it holds.
+    let named = parse_stored(&format!(
+        r#"{{"bool":{{"filter":[{{"bool":{{"must":[{}],"_name":"n"}}}}]}}}}"#,
+        p("named")
+    ))
+    .expect("query");
+    assert!(!nodes(&named, false)[0].1);
+    assert!(nodes(&named, true)[0].1, "include_named_queries_score");
+}

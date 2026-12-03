@@ -14,7 +14,8 @@ use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::{Value, bool_value, float_value, int_value, object_value, text_or_null};
 use crate::failure::Failure;
 use crate::lucene_query::{
-    QueryContext, apply_min_should_match, field_type, match_none, term, text_query, unsupported,
+    QueryContext, apply_min_should_match, field_type, match_all, match_none, term, text_query,
+    unsupported,
 };
 use crate::mapping::FieldType;
 
@@ -29,6 +30,8 @@ pub struct BoolPrefix {
     pub operator: Operator,
     /// `minimum_should_match`.
     pub minimum_should_match: Option<String>,
+    /// `zero_terms_query: all`, which only a `multi_match` sets.
+    pub zero_terms_all: bool,
 }
 
 /// `MatchBoolPrefixQueryBuilder.fromXContent`.
@@ -113,6 +116,7 @@ pub fn parse(p: &mut Parser<'_>) -> Result<More, DslError> {
         query,
         operator,
         minimum_should_match,
+        zero_terms_all: false,
     };
     // ALLOC: one box a clause, bounded by the body's recording.
     Ok(More::MatchBoolPrefix(Box::new(m), boost))
@@ -123,8 +127,10 @@ pub fn parse(p: &mut Parser<'_>) -> Result<More, DslError> {
 /// # Errors
 ///
 /// A failure of the text's analysis, or this node's refusal of a text that
-/// ends in something other than a letter or digit, where OpenSearch's
-/// choice of last term depends on the analyser's offsets.
+/// ends in something other than a letter, a digit or whitespace, where
+/// OpenSearch's choice of last term depends on the analyser's offsets. A
+/// text ending in whitespace has no prefix: its last term ends before the
+/// text does.
 pub fn build(cx: &QueryContext<'_>, m: &BoolPrefix) -> Result<Clause, Failure> {
     let field = m.field.as_str();
     let Some(ty) = field_type(cx, field)? else {
@@ -140,15 +146,24 @@ pub fn build(cx: &QueryContext<'_>, m: &BoolPrefix) -> Result<Clause, Failure> {
         Operator::And => Occur::Must,
     };
     let Some(clause) = text_query(cx, field, m.query.text(), occur, false, 0)? else {
-        return Ok(match_none());
+        return Ok(if m.zero_terms_all {
+            match_all(cx)
+        } else {
+            match_none()
+        });
     };
-    if !m
-        .query
-        .text()
-        .chars()
-        .last()
-        .is_some_and(char::is_alphanumeric)
-    {
+    let last = m.query.text().chars().last();
+    if last.is_some_and(char::is_whitespace) {
+        return Ok(match clause {
+            // ALLOC: one box a match query's terms.
+            Clause::Boolean(b) => Clause::Boolean(Box::new(apply_min_should_match(
+                *b,
+                m.minimum_should_match.as_deref(),
+            )?)),
+            single => single,
+        });
+    }
+    if !last.is_some_and(char::is_alphanumeric) {
         return Err(unsupported(
             "[match_bool_prefix] of a text that ends in a character that is not a letter or digit",
         ));

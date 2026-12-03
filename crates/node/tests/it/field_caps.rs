@@ -192,3 +192,43 @@ fn get_and_post_answer_alike_and_a_warm_call_makes_no_request() {
     assert_eq!((post.status, post.text()), (200, got));
     assert_eq!(counts(&node.store), warm);
 }
+
+// AC-9
+#[test]
+fn include_unmapped_names_the_indices_lacking_a_field() {
+    let node = start();
+    variant(
+        &node,
+        "other",
+        r#"\"year\":{\"type\":\"integer\"}"#,
+        r#"\"year\":{\"type\":\"integer\"},\"extra\":{\"type\":\"keyword\"}"#,
+    );
+    // Named out of order: the answer lists them by name.
+    let path = "/other,compat-term/_field_caps?fields=year,extra&include_unmapped=true";
+    let (status, body) = caps(&node, path);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        concat!(
+            r#"{"indices":["compat-term","other"],"fields":{"extra":{"#,
+            r#""keyword":{"type":"keyword","metadata_field":false,"searchable":true,"aggregatable":true,"indices":["other"]},"#,
+            r#""unmapped":{"type":"unmapped","metadata_field":false,"searchable":false,"aggregatable":false,"indices":["compat-term"]}},"#,
+            r#""year":{"integer":{"type":"integer","metadata_field":false,"searchable":true,"aggregatable":true}}}}"#,
+        )
+    );
+    // An empty value is true; `false` is the answer without it.
+    assert_eq!(caps(&node, &path.replace("=true", "=")).1, body);
+    let (status, plain) = caps(&node, &path.replace("=true", "=false"));
+    assert_eq!(status, 200, "{plain}");
+    assert!(!plain.contains("unmapped"), "{plain}");
+    // A bad value is refused before any index is opened.
+    let (status, refused) = caps(
+        &node,
+        "/missing/_field_caps?fields=year&include_unmapped=maybe",
+    );
+    assert_eq!(status, 400, "{refused}");
+    assert!(
+        refused.contains(r#""type":"illegal_argument_exception","reason":"Failed to parse value [maybe] as only [true] or [false] are allowed.""#),
+        "{refused}"
+    );
+}

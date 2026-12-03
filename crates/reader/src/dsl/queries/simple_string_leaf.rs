@@ -49,6 +49,7 @@ impl Run<'_, '_> {
             slop,
             zero_terms_all: false,
             lenient: Some(self.lenient),
+            max_expansions: super::phrase_prefix::DEFAULT_MAX_EXPANSIONS,
         };
         let clause = multi_match(self.cx, &m)?;
         let none = matches!(clause, Clause::MatchNoDocs(_))

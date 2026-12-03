@@ -30,6 +30,9 @@ const QUERIES: usize = 20_000;
 const PERCOLATOR: &str =
     r#"{"properties":{"query":{"type":"percolator"},"tag":{"type":"keyword"}}}"#;
 
+/// The tag of the one `partial` stored query: it sorts amid the others.
+const PARTIAL: &str = "t15000-partial";
+
 /// The tag of stored query `i`: long and unlike its neighbours, so the
 /// extracted terms take several pages.
 fn tag(i: usize) -> String {
@@ -93,6 +96,13 @@ fn stored() -> Cluster {
     one.role.hold(&info, 0).expect("holds");
     let mut body = String::new();
     for i in 0..QUERIES {
+        if i == QUERIES / 2 {
+            // One stored query that is only `partial` (a `must_not`
+            // unverifies it), amid the others, in their field.
+            body.push_str(&format!(
+                "{{\"index\":{{\"_id\":\"partial\"}}}}\n{{\"query\":{{\"bool\":{{\"must\":{{\"term\":{{\"tag\":\"{PARTIAL}\"}}}},\"must_not\":{{\"term\":{{\"tag\":\"none\"}}}}}}}}}}\n"
+            ));
+        }
         body.push_str(&format!(
             "{{\"index\":{{\"_id\":\"q{i}\"}}}}\n{{\"query\":{{\"term\":{{\"tag\":\"{}\"}}}}}}\n",
             tag(i)
@@ -103,16 +113,29 @@ fn stored() -> Cluster {
     c
 }
 
-/// The search body of a percolate of a document with `tags`.
-fn percolate_body(tags: &[String]) -> String {
+/// The percolate query of a document with `tags`.
+fn percolate_tags(tags: &[String]) -> String {
     let list = tags
         .iter()
         .map(|t| format!("\"{t}\""))
         .collect::<Vec<_>>()
         .join(",");
-    format!(
-        r#"{{"size":10,"query":{{"percolate":{{"field":"query","document":{{"tag":[{list}]}}}}}}}}"#
-    )
+    percolate_of(&format!(r#"{{"tag":[{list}]}}"#))
+}
+
+/// The percolate query of `document`.
+fn percolate_of(document: &str) -> String {
+    format!(r#"{{"percolate":{{"field":"query","document":{document}}}}}"#)
+}
+
+/// The search body of a percolate of a document with `tags`.
+fn percolate_body(tags: &[String]) -> String {
+    format!(r#"{{"size":10,"query":{}}}"#, percolate_tags(tags))
+}
+
+/// The search body of `query` in a `bool` filter, where its scores are dropped.
+fn filtered(query: &str) -> String {
+    format!(r#"{{"size":10,"query":{{"bool":{{"filter":[{query}]}}}}}}"#)
 }
 
 fn parse(body: &str) -> oss_reader::dsl::SearchSource {
@@ -136,12 +159,18 @@ fn pooled(store: Arc<dyn BlobStore>) -> Arc<PooledStore<Shared>> {
 /// The percolate of a document with `tags`, its requests and round trips
 /// from a reader that opened the shard cold.
 fn cold_percolate(tags: &[String]) -> (u64, u64, String, u64) {
+    cold_search(&percolate_body(tags))
+}
+
+/// The search of `body`, its requests and round trips from a reader that
+/// opened the shard cold, and its total.
+fn cold_search(body: &str) -> (u64, u64, String, u64) {
     let c = stored();
     let rounds = Arc::new(Rounds::new(Shared::new(c.base())));
     let dynrounds: Arc<dyn BlobStore> = rounds.clone();
     let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("cache"));
     let open = oss_reader::open_shard(pooled(dynrounds), cache, "", "logs", 0).expect("opens");
-    let source = parse(&percolate_body(tags));
+    let source = parse(body);
     let analyzer = lucene_analysis::Analyzer::standard(None);
     rounds.reset(DELAY);
     let before = rounds.meter().total();
@@ -168,6 +197,48 @@ fn a_cold_percolate_of_1023_terms() {
     assert_eq!(total, 3);
     budget::check("percolate.cold.1023_terms.requests", requests, &detail);
     budget::check("percolate.cold.1023_terms.round_trips", depth, &detail);
+}
+
+#[test]
+fn a_cold_filtered_percolate_of_a_complete_match() {
+    // The one candidate is `complete`: no stored field is read.
+    let (requests, depth, detail, total) = cold_search(&filtered(&percolate_tags(&[tag(12_345)])));
+    assert_eq!(total, 1);
+    budget::check(
+        "percolate.cold.filtered_complete.requests",
+        requests,
+        &detail,
+    );
+    budget::check(
+        "percolate.cold.filtered_complete.round_trips",
+        depth,
+        &detail,
+    );
+}
+
+#[test]
+fn a_cold_filtered_percolate_of_a_partial_match() {
+    // The one candidate is `partial`: verified as when scored.
+    let query = percolate_tags(&[PARTIAL.to_owned()]);
+    let (requests, depth, detail, total) = cold_search(&filtered(&query));
+    assert_eq!(total, 1);
+    let (scored_requests, scored_depth, _, scored_total) =
+        cold_search(&format!(r#"{{"size":10,"query":{query}}}"#));
+    assert_eq!(scored_total, 1);
+    assert!(
+        requests <= scored_requests && depth <= scored_depth,
+        "filtered {requests} in {depth}, scored {scored_requests} in {scored_depth}"
+    );
+    budget::check(
+        "percolate.cold.filtered_partial.requests",
+        requests,
+        &detail,
+    );
+    budget::check(
+        "percolate.cold.filtered_partial.round_trips",
+        depth,
+        &detail,
+    );
 }
 
 /// Room for the reply's three sources and its framing, reserved as it is written.

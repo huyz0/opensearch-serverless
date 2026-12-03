@@ -4,11 +4,12 @@
 //! `MultiTermsAggregator` does.
 
 use lucene_aggs::bucket_aggs::AggResult;
+use lucene_search::global_ords::keyword_column;
 use oss_blob::BlobStore;
 
 use crate::OpenShard;
 use crate::aggs::bucket::BUCKET_LIMIT;
-use crate::aggs::bucket::composite::{KeyPart, SourceKind};
+use crate::aggs::bucket::composite::{CompositeSpec, KeyPart, SourceKind};
 use crate::aggs::bucket::composite_collect;
 use crate::aggs::bucket::multi::{MultiKey, MultiPart, MultiResult};
 use crate::aggs::bucket::terms::TermsSpec;
@@ -18,6 +19,54 @@ use crate::aggs::partial::Value;
 use crate::failure::Failure;
 use crate::mapping::FieldType;
 use crate::search::ShardError;
+
+/// The most distinct values `field` holds on `shard`, from its doc values'
+/// metadata: each segment's terms or values, summed. A field this cannot
+/// count is the bucket limit's worth.
+fn field_values<S: BlobStore + 'static>(shard: &OpenShard<S>, field: &str) -> usize {
+    let mut total = 0usize;
+    for segment in shard.reader.segment_readers() {
+        let Some(info) = segment
+            .field_infos()
+            .fields
+            .iter()
+            .find(|i| i.name == field)
+        else {
+            continue;
+        };
+        if let Ok(Some((_, _, entry))) = keyword_column(segment, field) {
+            total =
+                total.saturating_add(usize::try_from(entry.terms_dict_size).unwrap_or(usize::MAX));
+            continue;
+        }
+        let Some((meta, _)) = segment.doc_values_for_field(info.number) else {
+            // A field indexed without doc values gives no key.
+            continue;
+        };
+        let values = meta
+            .sorted_numeric_entry(info.number)
+            .map(|e| e.numeric.num_values)
+            .or_else(|| meta.numeric_entry(info.number).map(|e| e.num_values));
+        let Some(values) = values else {
+            return BUCKET_LIMIT.saturating_add(1);
+        };
+        total = total.saturating_add(usize::try_from(values).unwrap_or(usize::MAX));
+    }
+    total
+}
+
+/// The most combinations a `multi_terms` over `spec`'s fields keeps on
+/// `shard`: no more than the product of each field's distinct values, and
+/// no more than the bucket limit and the one past it that tells the shard
+/// it overflowed.
+pub fn combinations<S: BlobStore + 'static>(shard: &OpenShard<S>, spec: &CompositeSpec) -> usize {
+    spec.sources
+        .iter()
+        .fold(1usize, |product, source| {
+            product.saturating_mul(field_values(shard, &source.field))
+        })
+        .min(spec.size)
+}
 
 fn spec_of(agg: &MetricAgg) -> TermsSpec {
     agg.terms.as_deref().cloned().unwrap_or_default()

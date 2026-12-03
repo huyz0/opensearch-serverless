@@ -39,41 +39,60 @@ use crate::search_query_fields::scored_fields;
 /// bound.
 const MAX_QUERY_RECORDED_BYTES: usize = 4 << 20;
 
-/// Calls `f` for each `percolate` node a search reaches: through `bool`,
-/// `constant_score`, `dis_max`, `function_score`'s query and `nested`, as a
-/// top-k `knn` is reached. A node anywhere else is refused when the tree is
-/// built.
-fn visit<'q>(q: &'q Query, f: &mut dyn FnMut(&'q Percolate)) {
+/// Calls `f` for each `percolate` node a search reaches, with whether its
+/// scores are used: through `bool`, `constant_score`, `dis_max`,
+/// `function_score`'s query and `nested`, as a top-k `knn` is reached. A
+/// `bool`'s `filter` and `must_not` and a `constant_score`'s filter drop
+/// scores, as Lucene creates their weights with `COMPLETE_NO_SCORES`; the
+/// rest keep the parent's. With `named_scores`, a named query is scored on
+/// its own (`MatchedQueriesPhase`), so what it holds is scored. A node
+/// anywhere else is refused when the tree is built.
+fn visit<'q>(
+    q: &'q Query,
+    scored: bool,
+    named_scores: bool,
+    f: &mut dyn FnMut(&'q Percolate, bool),
+) {
+    let visit = |q: &'q Query, scored: bool, f: &mut dyn FnMut(&'q Percolate, bool)| {
+        visit(q, scored, named_scores, f);
+    };
     match q {
-        Query::Named(n) => visit(&n.query, f),
-        Query::Bool(b) => b
-            .must
-            .iter()
-            .chain(&b.should)
-            .chain(&b.must_not)
-            .chain(&b.filter)
-            .for_each(|c| visit(c, f)),
+        Query::Named(n) => visit(&n.query, scored || named_scores, f),
+        Query::Bool(b) => {
+            b.must
+                .iter()
+                .chain(&b.should)
+                .for_each(|c| visit(c, scored, f));
+            b.must_not
+                .iter()
+                .chain(&b.filter)
+                .for_each(|c| visit(c, false, f));
+        }
         Query::More(m) => match m.as_ref() {
-            More::Percolate(p) => f(p),
-            More::ConstantScore { filter, .. } => visit(filter, f),
-            More::DisMax { queries, .. } => queries.iter().for_each(|q| visit(q, f)),
+            More::Percolate(p) => f(p, scored),
+            More::ConstantScore { filter, .. } => visit(filter, false, f),
+            More::DisMax { queries, .. } => queries.iter().for_each(|q| visit(q, scored, f)),
             More::FunctionScore(fs, _) => {
                 if let Some(q) = &fs.query {
-                    visit(q, f);
+                    visit(q, scored, f);
                 }
             }
-            More::Nested(n, _) => visit(&n.query, f),
+            More::Nested(n, _) => visit(&n.query, scored, f),
             _ => {}
         },
         _ => {}
     }
 }
 
-/// Every `percolate` node of `query` that is run before the tree is built.
-pub(crate) fn nodes(query: &Query) -> Vec<&Percolate> {
+/// Every `percolate` node of `query` that is run before the tree is built,
+/// with whether its scores are used; the search's root counts as scored,
+/// and with `named_scores` every named query.
+pub(crate) fn nodes(query: &Query, named_scores: bool) -> Vec<(&Percolate, bool)> {
     // ALLOC: one entry a percolate query, at most the query's clauses.
     let mut out = Vec::new();
-    visit(query, &mut |p| out.push(p));
+    visit(query, true, named_scores, &mut |p, scored| {
+        out.push((p, scored));
+    });
     out
 }
 
@@ -184,7 +203,7 @@ pub(crate) fn reserved(query: Option<&Query>, docs: usize) -> usize {
     let Some(query) = query else {
         return 0;
     };
-    nodes(query).iter().fold(0usize, |total, node| {
+    nodes(query, false).iter().fold(0usize, |total, (node, _)| {
         let records = records(&node.documents);
         total
             .saturating_add(estimate_bytes(&records))
@@ -260,7 +279,7 @@ fn verify<S: BlobStore + 'static>(
 pub(crate) fn run<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     segments: &[OpenSegment<'_>],
-    nodes: &[&Percolate],
+    nodes: &[(&Percolate, bool)],
     cx: &QueryContext<'_>,
     results: &mut KnnResults,
 ) -> Result<(), Failure> {
@@ -279,7 +298,7 @@ pub(crate) fn run<S: BlobStore + 'static>(
     } else {
         crate::unmapped::Unmapped::Lenient
     };
-    for node in nodes {
+    for &(node, scored) in nodes {
         if node.documents.is_empty() {
             return Err(Failure::plain(
                 "illegal_state_exception",
@@ -310,10 +329,21 @@ pub(crate) fn run<S: BlobStore + 'static>(
             return Err(engine("the given documents built more than one segment"));
         };
         let terms = only.fields;
-        let found = candidates(segments, readers, &node.field, terms)?;
+        // Java's shortcut (`PercolatorFieldMapper.percolateQuery`): with no
+        // scores to give and one document without nested ones, a candidate
+        // marked `complete` matches unverified, with Java's no-score 0.
+        let shortcut = !scored && overlay.doc_count() == 1 && only.max_doc == Some(1);
+        let found = candidates(segments, readers, &node.field, terms, shortcut)?;
         // ALLOC: one entry a match, at most the candidates.
         let mut pairs = Vec::new();
-        for (segment, docs) in segments.iter().zip(found) {
+        for (segment, found) in segments.iter().zip(found) {
+            pairs.extend(
+                found
+                    .verified()
+                    .iter()
+                    .map(|local| (segment.doc_base.saturating_add(*local), 0.0)),
+            );
+            let docs = found.to_verify();
             if docs.is_empty() {
                 continue;
             }
@@ -323,9 +353,9 @@ pub(crate) fn run<S: BlobStore + 'static>(
             // The fetch phase's prefetch: the chunks of every candidate's
             // stored fields arrive as one batch, not one read a query.
             if let Some(reader) = reader {
-                reader.prefetch_stored_documents(&docs).map_err(engine)?;
+                reader.prefetch_stored_documents(docs).map_err(engine)?;
             }
-            for local in docs {
+            for &local in docs {
                 let doc = segment.doc_base.saturating_add(local);
                 if let Some(score) = verify(shard, doc, node, &overlay, &stored_cx, cx)? {
                     pairs.push((doc, score));
@@ -333,7 +363,7 @@ pub(crate) fn run<S: BlobStore + 'static>(
             }
         }
         results.insert_at(
-            std::ptr::from_ref(*node).addr(),
+            std::ptr::from_ref(node).addr(),
             // ALLOC: one box a percolate query.
             Clause::Extended(Box::new(ExtendedQuery::DocAndScore(DocAndScoreQuery::new(
                 pairs, &bases,
