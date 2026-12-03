@@ -1,6 +1,6 @@
 //! A node hands its view of the fleet to a peer
 //! (`internal:serverless/lease/view`), and takes one from a peer instead of
-//! reading the store (ADR 0113, stage 1).
+//! reading the store (ADR 0113).
 //!
 //! The answer is the leases a node read from the store and the age of that
 //! read, so a view never looks younger for having been passed on. A peer in

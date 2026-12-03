@@ -1,5 +1,4 @@
-//! The fleet view pulled from a peer instead of read from the store (ADR 0113,
-//! stage 1).
+//! The fleet view pulled from a peer instead of read from the store (ADR 0113).
 //!
 //! A node that read the fleet's leases a moment ago holds exactly what its
 //! peers would read. [`Membership::export_view`] hands that out with its age,

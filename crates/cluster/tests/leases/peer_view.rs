@@ -1,4 +1,4 @@
-//! The fleet view pulled from a peer (ADR 0113 stage 1, docs/specs/peer-view/SPEC.md).
+//! The fleet view pulled from a peer (ADR 0113, docs/specs/peer-view/SPEC.md).
 
 use std::sync::{Arc, Mutex};
 
