@@ -135,6 +135,8 @@ mod fixed_subs_tests;
 #[cfg(test)]
 mod geo_cell_tests;
 #[cfg(test)]
+mod geo_grid_subs_tests;
+#[cfg(test)]
 mod global_tests;
 #[cfg(test)]
 mod histogram_collect_tests;
