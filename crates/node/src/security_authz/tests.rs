@@ -203,3 +203,83 @@ fn a_multi_term_vectors_is_its_index_read_action() {
         );
     }
 }
+
+// docs/specs/index-stats: an index's stats is its monitor action, and the
+// index-less form needs all_access.
+#[test]
+fn index_stats_is_its_index_monitor_action() {
+    for path in ["/{index}/_stats", "/{index}/_stats/{metric}"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), path),
+            Rule::Index("indices:monitor/stats"),
+            "{path}"
+        );
+    }
+    for path in ["/_stats", "/_stats/{metric}"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), path),
+            Rule::AllAccess,
+            "{path}"
+        );
+    }
+}
+
+// docs/specs/cat-nodeattrs-pending: the node attributes table is the nodes
+// info action, and the pending tasks are stock's cluster task action.
+#[test]
+fn nodeattrs_and_pending_tasks_are_cluster_monitor_actions() {
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/_cat/nodeattrs"),
+        NODES_INFO
+    );
+    for path in ["/_cat/pending_tasks", "/_cluster/pending_tasks"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), path),
+            Rule::Cluster("cluster:monitor/task"),
+            "{path}"
+        );
+    }
+}
+
+// docs/specs/recovery-shard-stores AC-4: an index's recovery and shard stores
+// are its monitor actions, the index-less forms need all_access, and the field
+// data table is the nodes stats action.
+#[test]
+fn recovery_shard_stores_and_fielddata_rules() {
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/{index}/_recovery"),
+        Rule::Index("indices:monitor/recovery")
+    );
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/{index}/_shard_stores"),
+        Rule::Index("indices:monitor/shard_stores")
+    );
+    for path in ["/_recovery", "/_shard_stores"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), path),
+            Rule::AllAccess,
+            "{path}"
+        );
+    }
+    for path in ["/_cat/fielddata", "/_cat/fielddata/{fields}"] {
+        assert_eq!(
+            rule_of(false, Some(Method::Get), path),
+            NODES_STATS,
+            "{path}"
+        );
+    }
+}
+
+// docs/specs/index-segments: an index's segments is its monitor action, and
+// the index-less form needs all_access.
+#[test]
+fn index_segments_is_its_index_monitor_action() {
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/{index}/_segments"),
+        Rule::Index("indices:monitor/segments")
+    );
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/_segments"),
+        Rule::AllAccess
+    );
+}

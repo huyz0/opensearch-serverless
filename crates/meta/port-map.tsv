@@ -41,6 +41,7 @@ src/claim.rs	new		what a slot claim found, split from the registry; no Java coun
 src/schedule_registry.rs	new		registration, removal and slot claims over the registry registers (alerting spec, slice 1); no Java counterpart
 src/monitors.rs	new		a tenant's monitors over the index register and the registry (alerting spec, slice 2); no Java counterpart
 src/doc_set/update.rs	new		update: a change rebuilt from the current document on every swap attempt; the Java has no read-modify-write set change
+src/doc_set/fenced.rs	new		get_versioned and put_if_unchanged: a change that lands only over the version the caller read
 src/alerts.rs	new		a monitor's alert register read and changed by compare-and-swap (alerting spec, slice 6); no Java counterpart
 src/ad_checkpoint.rs	new		the checkpoint of a detector's models: chunks and the marker that names them, written by compare-and-swap, deleted by tombstone; no Java counterpart (anomaly-detection ADR 0078)
 src/change_hook.rs	new		a hook the node sets so a landed settings or schedule change can be hinted to peers; the Java has none

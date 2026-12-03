@@ -726,3 +726,7 @@ src/cat_segments.rs	port	server/src/main/java/org/opensearch/rest/action/cat/Res
 src/alerting_run/placement.rs	new		which nodes try a monitor and read a registry shard, per monitor or per shard
 src/alerting_run/placement/tests.rs	new		the placement rules, checked against the rule they replace
 src/alerting_run/kinds.rs	new		reading a monitor's period or cron schedule string; no Java counterpart
+src/index_stats.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestIndicesStatsAction.java@3.10.0	/_stats and /{index}/_stats: docs and store from each live shard's commit manifest only when named, capped at 100 shards; other metrics as stock-typed zeros
+src/cat_nodeattrs.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestNodeAttrsAction.java@3.10.0	_cat/nodeattrs from the live leases' zones; _cat/pending_tasks and _cluster/pending_tasks empty, as there is no cluster manager queue
+src/index_recovery.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestRecoveryAction.java@3.10.0	_recovery and _shard_stores (RestIndicesShardStoresAction): nothing to report, as no shard copy is recovered or unassigned; a named index is resolved for 404
+src/index_segments.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestIndicesSegmentsAction.java@3.10.0	/{index}/_segments: each live shard's segments from its commit manifest at a register GET a shard, capped at 100 shards and 5,000 segments; num_docs only for a one-segment shard

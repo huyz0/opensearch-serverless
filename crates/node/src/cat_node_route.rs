@@ -310,8 +310,8 @@ fn matches_any(patterns: &str, name: &str) -> bool {
     })
 }
 
-/// Registers `GET /_cat/thread_pool[/{thread_pool_patterns}]` and `GET
-/// /_cat/recovery[/{index}]`, answering as node `local` over `source`'s
+/// Registers `GET /_cat/thread_pool[/{thread_pool_patterns}]`, `GET
+/// /_cat/recovery[/{index}]` and the [`crate::cat_nodeattrs`] routes, answering as node `local` over `source`'s
 /// leases.
 ///
 /// # Errors
@@ -342,7 +342,7 @@ pub fn routes(
     for path in ["/_cat/recovery", "/_cat/recovery/{index}"] {
         router = router.route(Method::Get, path, PARAMS, CatNode::recovery)?;
     }
-    Ok(router)
+    crate::cat_nodeattrs::routes(router, Arc::clone(&service.source), local)
 }
 
 #[cfg(test)]

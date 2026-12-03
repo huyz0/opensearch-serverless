@@ -43,6 +43,8 @@ pub mod by_query;
 #[cfg(feature = "writer")]
 pub mod cat_node_route;
 #[cfg(feature = "writer")]
+mod cat_nodeattrs;
+#[cfg(feature = "writer")]
 pub mod cat_route;
 #[cfg(feature = "writer")]
 mod cat_segments;
@@ -121,8 +123,14 @@ mod index_assemble;
 pub mod index_cache;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_delete;
+#[cfg(feature = "writer")]
+mod index_recovery;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_route;
+#[cfg(feature = "writer")]
+mod index_segments;
+#[cfg(feature = "writer")]
+mod index_stats;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod index_templates;
 #[cfg(feature = "writer")]

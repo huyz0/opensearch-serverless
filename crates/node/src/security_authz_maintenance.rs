@@ -1,9 +1,12 @@
 //! The index maintenance routes (`_refresh`, `_flush`, `_forcemerge`,
-//! `_cache/clear`) and the actions stock's security plugin names for them.
+//! `_cache/clear`), an index's `_stats`, `_recovery`, `_shard_stores` and
+//! `_segments`, the
+//! node attribute, pending task and field data tables, and the actions
+//! stock's security plugin names for them.
 
 use oss_rest::Method;
 
-use super::{GET_POST, Rule};
+use super::{GET_POST, NODES_INFO, NODES_STATS, Rule};
 
 pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
     (
@@ -25,5 +28,43 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
         &[Method::Post],
         "/{index}/_cache/clear",
         Rule::Index("indices:admin/cache/clear"),
+    ),
+    (
+        &[Method::Get],
+        "/{index}/_stats",
+        Rule::Index("indices:monitor/stats"),
+    ),
+    (
+        &[Method::Get],
+        "/{index}/_stats/{metric}",
+        Rule::Index("indices:monitor/stats"),
+    ),
+    (&[Method::Get], "/_cat/nodeattrs", NODES_INFO),
+    (
+        &[Method::Get],
+        "/_cat/pending_tasks",
+        Rule::Cluster("cluster:monitor/task"),
+    ),
+    (
+        &[Method::Get],
+        "/_cluster/pending_tasks",
+        Rule::Cluster("cluster:monitor/task"),
+    ),
+    (
+        &[Method::Get],
+        "/{index}/_recovery",
+        Rule::Index("indices:monitor/recovery"),
+    ),
+    (
+        &[Method::Get],
+        "/{index}/_shard_stores",
+        Rule::Index("indices:monitor/shard_stores"),
+    ),
+    (&[Method::Get], "/_cat/fielddata", NODES_STATS),
+    (&[Method::Get], "/_cat/fielddata/{fields}", NODES_STATS),
+    (
+        &[Method::Get],
+        "/{index}/_segments",
+        Rule::Index("indices:monitor/segments"),
     ),
 ];
