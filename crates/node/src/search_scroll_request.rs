@@ -150,6 +150,7 @@ pub(super) fn page_source(
         field: "_seq_no".to_owned(),
         ascending: true,
         nested: None,
+        options: Default::default(),
     }];
     source.track_total_hits = None;
     source.total_as_int = state.as_int;
@@ -177,7 +178,7 @@ fn refuse_unscrollable(source: &SearchSource) -> Result<(), Answer> {
     } else if source.search_pipeline.is_some() {
         Some("[search_pipeline] cannot be used with scroll here")
     } else if !source.sort.iter().all(|key| {
-        matches!(key, SortKey::Field { field, ascending: true, nested: None } if field == "_doc")
+        matches!(key, SortKey::Field { field, ascending: true, nested: None, .. } if field == "_doc")
     }) {
         Some(
             "a scroll here returns hits in index order (sort [_doc]); sort the hits yourself, or search_after over a point in time",

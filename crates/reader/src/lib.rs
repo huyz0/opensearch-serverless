@@ -61,6 +61,7 @@ mod search_post_filter;
 mod search_query_fields;
 mod search_rescore;
 mod search_sort;
+mod search_sort_field;
 mod search_sort_geo;
 pub mod stored_scripts;
 pub use search_inner_hits::{InnerResult, ParentInner};

@@ -20,6 +20,7 @@ pub mod rescore;
 pub mod search_after;
 pub mod sort;
 pub mod sort_geo;
+pub mod sort_options;
 pub mod source;
 pub mod tokenizer_pool;
 pub mod tokens;

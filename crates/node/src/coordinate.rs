@@ -195,28 +195,29 @@ fn render_error(e: io::Error) -> ShardError {
     )))
 }
 
-/// The sort the merge orders by; `None` for the score.
+/// The sort the merge orders by; `None` for the score. A keyword's missing
+/// value is a null the merge places: first in either direction on `_first`.
 fn sorts(keys: &[SortKey]) -> Option<Vec<SortSpec>> {
-    if keys.is_empty() {
-        return None;
-    }
-    Some(
+    use oss_reader::dsl::sort_options::Missing;
+    let spec = |key: &SortKey| match key {
+        SortKey::Score { ascending } | SortKey::Script { ascending, .. } => (*ascending, false),
+        SortKey::Field {
+            ascending, options, ..
+        } => (*ascending, options.missing == Some(Missing::First)),
+        SortKey::GeoDistance(sort) => (sort.ascending, false),
+    };
+    // ALLOC: one entry a sort key, at most the parser's bound.
+    (!keys.is_empty()).then(|| {
         keys.iter()
             .map(|key| {
-                let ascending = match key {
-                    SortKey::Score { ascending }
-                    | SortKey::Field { ascending, .. }
-                    | SortKey::Script { ascending, .. } => *ascending,
-                    SortKey::GeoDistance(sort) => sort.ascending,
-                };
+                let (ascending, missing_first) = spec(key);
                 SortSpec {
                     descending: !ascending,
-                    missing_first: false,
+                    missing_first,
                 }
             })
-            // ALLOC: one entry a sort key, at most the parser's bound.
-            .collect(),
-    )
+            .collect()
+    })
 }
 
 impl<S: BlobStore + 'static> SearchService<S> {

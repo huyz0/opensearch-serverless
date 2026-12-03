@@ -71,7 +71,7 @@ src/dsl/registered.rs	port	server/src/main/java/org/opensearch/search/SearchModu
 src/dsl/bool_query.rs	port	server/src/main/java/org/opensearch/index/query/BoolQueryBuilder.java@3.10.0	BoolQueryBuilder.PARSER and the parts of ObjectParser.parse it uses
 src/dsl/search_after.rs	port	server/src/main/java/org/opensearch/search/searchafter/SearchAfterBuilder.java@3.10.0	fromXContent, buildFieldDoc and convertValueFromSortType; SearchService.parseSource's from and sort checks
 src/dsl/search_after_tests.rs	new		tests of search_after.rs
-src/dsl/sort.rs	port	server/src/main/java/org/opensearch/search/sort/SortBuilder.java@3.10.0	fromXContent, parseCompoundSortField and fieldOrScoreSort; FieldSortBuilder and ScoreSortBuilder read for order only
+src/dsl/sort.rs	port	server/src/main/java/org/opensearch/search/sort/SortBuilder.java@3.10.0	fromXContent, parseCompoundSortField and fieldOrScoreSort; FieldSortBuilder.PARSER and ScoreSortBuilder.PARSER
 src/dsl/source.rs	port	server/src/main/java/org/opensearch/search/builder/SearchSourceBuilder.java@3.10.0	parseXContent for query, size, from, sort, track_total_hits, _source, search_after and docvalue_fields; RestSearchAction.parseSearchSource's size and from parameters
 src/dsl/source_tests.rs	new		tests of source.rs
 src/dsl/url_params.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestSearchAction.java@3.10.0	parseSearchSource: track_total_hits, terminate_after, explain, version, seq_no_primary_term, track_scores, _source, sort and search_type URL parameters; FetchSourceContext.parseFromRestRequest
@@ -84,7 +84,7 @@ src/response.rs	port	server/src/main/java/org/opensearch/search/SearchHit.java@3
 src/response_hits_tests.rs	new		tests of response.rs's hits over a real index
 src/search_tests.rs	new		tests of search.rs
 src/search_sort_tests.rs	new		tests of search_sort.rs
-src/search_sort.rs	port	server/src/main/java/org/opensearch/search/sort/SortBuilder.java@3.10.0	buildSort and FieldSortBuilder.build: the body's sort keys as the engine's sort fields
+src/search_sort.rs	port	server/src/main/java/org/opensearch/search/sort/SortBuilder.java@3.10.0	buildSort: the body's sort keys as the engine's sort fields
 src/search_top.rs	port	server/src/main/java/org/opensearch/search/query/TopDocsCollectorContext.java@3.10.0	the score and field top-docs collectors with the exact-count threshold, shared by a search's hits and each top_hits; size 0 counts through EmptyTopDocsCollectorContext's early-terminating TotalHitCountCollector (CountUpTo)
 src/search_top_count_tests.rs	new		tests of search_top.rs's CountUpTo
 src/search.rs	port	server/src/main/java/org/opensearch/search/query/QueryPhase.java@3.10.0	the query phase over lucene-rust with TopDocsCollectorContext's counting and DefaultSearchContext's result window; the reported total is SearchPhaseController.TopDocsStats.getTotalHits
@@ -481,3 +481,6 @@ src/dsl/queries/parent_id.rs	port	modules/parent-join/src/main/java/org/opensear
 src/dsl/queries/parent_id_tests.rs	new		tests of the parent_id query parser and builder
 src/dsl/queries/has_join.rs	port	modules/parent-join/src/main/java/org/opensearch/join/query/HasChildQueryBuilder.java@3.10.0	fromXContent and doToQuery of has_child and has_parent (HasParentQueryBuilder), and LateParsingQuery
 src/dsl/queries/has_join_tests.rs	new		tests of the has_child and has_parent parsers and builder
+src/dsl/sort_options.rs	port	server/src/main/java/org/opensearch/search/sort/FieldSortBuilder.java@3.10.0	PARSER's missing, mode, unmapped_type and numeric_type; SortMode.fromString, setNumericType, SortOrder.fromString
+src/dsl/sort_options_tests.rs	new		tests of sort_options.rs
+src/search_sort_field.rs	port	server/src/main/java/org/opensearch/search/sort/FieldSortBuilder.java@3.10.0	build, resolveUnmappedType and localSortMode; IndexFieldData.XFieldComparatorSource.missingObject and IndexNumericFieldData.sortField

@@ -2,13 +2,15 @@
 //!
 //! Ported from `SortBuilder.fromXContent`, `#parseCompoundSortField` and
 //! `#fieldOrScoreSort` (server/src/main/java/org/opensearch/search/sort/SortBuilder.java),
-//! with `FieldSortBuilder.PARSER` and `ScoreSortBuilder.PARSER` read for
-//! `order` only, at OpenSearch 3.10.0. A field sort is ascending by default,
+//! with `FieldSortBuilder.PARSER` (its other options in
+//! [`crate::dsl::sort_options`]) and `ScoreSortBuilder.PARSER`, at OpenSearch 3.10.0. A field sort is ascending by default,
 //! a score sort descending.
 
 use crate::dsl::error::DslError;
 use crate::dsl::queries::function_score_script::{ScriptScore, object_with};
 use crate::dsl::query::{Query, parse_inner};
+pub(crate) use crate::dsl::sort_options::order;
+pub use crate::dsl::sort_options::{FieldSortOptions, Missing, NumericType, SortMode};
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::suggest;
 
@@ -41,6 +43,8 @@ pub enum SortKey {
         ascending: bool,
         /// The nested object whose children give the value, if one is named.
         nested: Option<NestedSort>,
+        /// `missing`, `mode`, `unmapped_type` and `numeric_type`.
+        options: FieldSortOptions,
     },
     /// By a script's number (`ScriptSortBuilder`, `type: number`).
     Script {
@@ -64,6 +68,7 @@ impl SortKey {
                 field: name.to_owned(),
                 ascending: true,
                 nested: None,
+                options: FieldSortOptions::default(),
             }
         }
     }
@@ -71,10 +76,16 @@ impl SortKey {
     pub(crate) fn with_order(self, ascending: bool) -> Self {
         match self {
             SortKey::Score { .. } => SortKey::Score { ascending },
-            SortKey::Field { field, nested, .. } => SortKey::Field {
+            SortKey::Field {
+                field,
+                nested,
+                options,
+                ..
+            } => SortKey::Field {
                 field,
                 ascending,
                 nested,
+                options,
             },
             SortKey::Script { script, .. } => SortKey::Script { script, ascending },
             SortKey::GeoDistance(mut sort) => {
@@ -82,18 +93,6 @@ impl SortKey {
                 SortKey::GeoDistance(sort)
             }
         }
-    }
-}
-
-/// `SortOrder.fromString`.
-pub(crate) fn order(text: &str) -> Result<bool, DslError> {
-    match text.to_ascii_uppercase().as_str() {
-        "ASC" => Ok(true),
-        "DESC" => Ok(false),
-        other => Err(DslError::illegal(
-            // ALLOC: error path; one message.
-            format!("No enum constant org.opensearch.search.sort.SortOrder.{other}"),
-        )),
     }
 }
 
@@ -212,10 +211,8 @@ fn options(p: &mut Parser<'_>, name: &str) -> Result<SortKey, DslError> {
             "missing",
             "order",
             "mode",
-            "sort_mode",
             "unmapped_type",
             "numeric_type",
-            "format",
             "nested",
             "nested_path",
             "nested_filter",
@@ -273,9 +270,9 @@ fn options(p: &mut Parser<'_>, name: &str) -> Result<SortKey, DslError> {
                 filter = Some(parse_inner(p)?);
             }
             _ => {
-                p.skip_children();
-                // ALLOC: error path; one message.
-                return Err(DslError::unsupported(&format!("[{parser_name}] [{field}]")));
+                if let SortKey::Field { options, .. } = &mut key {
+                    options.read(p, field)?;
+                }
             }
         }
         if legacy && modern {
@@ -336,6 +333,10 @@ fn nested_sort(p: &mut Parser<'_>) -> Result<Option<NestedSort>, DslError> {
 }
 
 #[cfg(test)]
+#[path = "sort_options_tests.rs"]
+mod options_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::dsl::tokens::Recorder;
@@ -356,6 +357,7 @@ mod tests {
             field: f.into(),
             ascending,
             nested: None,
+            options: FieldSortOptions::default(),
         }
     }
 
@@ -405,9 +407,10 @@ mod tests {
             reason(sort(r#"{"_score":{"mode":"min"}}"#)),
             "[1:12] [_score] unknown field [mode]"
         );
+        // Stock's field sort declares no `format`.
         assert_eq!(
-            reason(sort(r#"{"y":{"missing":"_first"}}"#)),
-            "[field_sort] [missing] is not supported by this node yet"
+            reason(sort(r#"{"y":{"format":"x"}}"#)),
+            "[1:7] [field_sort] unknown field [format]"
         );
         assert_eq!(
             reason(sort(r#"{"y":1}"#)),
