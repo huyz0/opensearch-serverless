@@ -282,13 +282,36 @@ pub(crate) fn stored_query<S: BlobStore + 'static>(
     let Some(source) = crate::response::stored_source(shard, doc).map_err(engine)? else {
         return Ok(None);
     };
+    built_from(&source, &node.field, stored_cx)
+}
+
+/// The query in `field` of stored source `source`, built against
+/// `stored_cx`; `None` when the source holds none.
+pub(crate) fn built_from(
+    source: &[u8],
+    field: &str,
+    stored_cx: &QueryContext<'_>,
+) -> Result<Option<BooleanQuery>, Failure> {
     // ALLOC: one stored document's tree at a time, bounded by its source.
-    let source = json::parse(&source).map_err(|e| engine(format!("{e:?}")))?;
-    let Some(stored) = at_path(&source, &node.field) else {
+    let source = json::parse(source).map_err(|e| engine(format!("{e:?}")))?;
+    let Some(stored) = at_path(&source, field) else {
         return Ok(None);
     };
     let query = parse_stored(&stored.to_json())?;
     to_lucene(&query, stored_cx).map(Some)
+}
+
+/// How a stored query of `shard` reads a field its mapping lacks: as text
+/// under `index.percolator.map_unmapped_fields_as_text`, else leniently, so
+/// one an earlier version accepted still runs.
+pub(crate) fn unmapped_rule<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+) -> crate::unmapped::Unmapped {
+    if crate::unmapped::maps_unmapped_as_text(&shard.meta.settings) {
+        crate::unmapped::Unmapped::AsText
+    } else {
+        crate::unmapped::Unmapped::Lenient
+    }
 }
 
 /// The score of the stored query of shard document `doc` over the given
@@ -314,13 +337,7 @@ pub(crate) fn stored_context<'a, S: BlobStore + 'static>(
     overlay: &Overlay,
     cx: &QueryContext<'a>,
 ) -> QueryContext<'a> {
-    // With the setting off a stored query verifies leniently, so one an
-    // earlier version accepted over a missing field still runs.
-    let unmapped = if crate::unmapped::maps_unmapped_as_text(&shard.meta.settings) {
-        crate::unmapped::Unmapped::AsText
-    } else {
-        crate::unmapped::Unmapped::Lenient
-    };
+    let unmapped = unmapped_rule(shard);
     QueryContext {
         mapping: cx.mapping,
         analyzer: cx.analyzer,

@@ -520,6 +520,8 @@ src/percolate.rs	port	modules/percolator/src/main/java/org/opensearch/percolator
 src/percolate_tests.rs	new		tests of the stored query lookup in a source
 src/percolate_slots.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorMatchedSlotSubFetchPhase.java@3.10.0	_percolator_document_slot: the field's name (bare for one percolate, else suffixed with its name), slot 0 for one document, a rerun of each hit's stored query over several, roots counted as buildRootDocsSlots counts them
 src/percolate_slots_tests.rs	new		the slot field's name and how it is written
+src/percolate_highlight.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorHighlightSubFetchPhase.java@3.10.0	each matched slot's given document highlighted with the hit's stored query, named <field>, <slot>_<field> and prefixed <name>_ with several percolates, put into the hit's highlight
+src/percolate_highlight_tests.rs	new		the names of a percolated document's highlighted fields
 src/percolate_candidates.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorFieldMapper.java@3.10.0	createCandidateQuery's matches as per-stored-query term counts against the minimum doc value, ORed with failed; every live document under a Java range field; the candidates holding complete split off for the verification shortcut
 src/percolate_candidates_tests.rs	new		the candidates over in-memory stored segments
 src/percolate_duel_tests.rs	new		CandidateQueryTests.testDuel: random stored queries and documents against verifying every one

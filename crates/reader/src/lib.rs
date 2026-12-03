@@ -43,6 +43,7 @@ pub mod painless_switch;
 mod percolate;
 pub mod percolate_analyze;
 mod percolate_candidates;
+mod percolate_highlight;
 pub mod percolate_slots;
 pub mod pin_settings;
 pub mod pinned;
