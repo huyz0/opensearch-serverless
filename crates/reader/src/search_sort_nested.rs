@@ -102,7 +102,7 @@ pub(crate) fn nested_field_sort<S: BlobStore + 'static>(
     // The field's own checks and its missing value, as without a nested object.
     let (plain, kind) = field_sort(name, reverse, shard, index)?;
     let (ty, parent_missing) = match (kind, plain.ty) {
-        (KeyKind::Term, _) => (
+        (KeyKind::Term | KeyKind::Ip, _) => (
             JoinSortType::String,
             // Missing values last in either direction; a reversed order puts them first
             // in the raw one.

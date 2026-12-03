@@ -47,6 +47,7 @@ fn built(mapping: &str, name: &str, body: &str) -> Result<Clause, Failure> {
             uuid: "u",
             shard: 0,
         }),
+        volatile: None,
     };
     build_join(&cx, &join(name, body).0)
 }

@@ -120,3 +120,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0111](0111-a-commit-manifest-carries-its-live-document-count.md) | A commit manifest carries its live document count | Accepted |
 | [0112](0112-percolator-queries-are-analysed-at-index-time-through-an-injected-analyser.md) | Percolator queries are analysed at index time through an injected analyser | Accepted |
 | [0113](0113-membership-state-moves-between-peers-first-heartbeats-and-a-lease-anchor-second.md) | Membership state moves between peers first; heartbeats and a lease anchor come second, behind stated guards | Accepted (stage 1) |
+| [0114](0114-ranged-gets-that-miss-the-page-cache-are-hedged-behind-a-setting.md) | Ranged GETs that miss the page cache are hedged behind a setting | Accepted |

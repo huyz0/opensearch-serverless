@@ -46,20 +46,7 @@ pub const MAX_RESULT_WINDOW: usize = 10_000;
 /// `track_total_hits`' default: matches are counted exactly up to here.
 pub const TRACK_TOTAL_HITS: u64 = crate::dsl::source::DEFAULT_TRACK_TOTAL_HITS;
 
-/// One sort value of a hit.
-#[derive(Clone, Debug, PartialEq)]
-pub enum SortValue {
-    /// A numeric field's value (or its missing value), or a document id.
-    Long(i64),
-    /// A keyword's term; `None` for a document without one.
-    Term(Option<Vec<u8>>),
-    /// The score.
-    Score(f32),
-    /// A script's or a `double` field's number.
-    Double(f64),
-    /// A `float` field's number.
-    Float(f32),
-}
+pub use crate::search_sort_value::SortValue;
 
 /// One hit: the document and what it is ranked by.
 #[derive(Clone, Debug, PartialEq)]
@@ -266,8 +253,7 @@ pub fn search<S: BlobStore + 'static>(
 }
 
 /// As [`search`], with `pinned` analysing the text fields an index pins an
-/// analyzer for; without it a query on one is refused as
-/// `extension_unavailable`.
+/// analyzer for; without it a query on one is `extension_unavailable`.
 pub fn search_with<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     index: &str,
@@ -285,6 +271,7 @@ pub fn search_with<S: BlobStore + 'static>(
         pinned,
         now_millis: source.now_millis,
         shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
+        volatile: None,
     };
     let (knn, early) = crate::knn::prepare(shard, source.query.as_ref(), &cx)
         .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
@@ -337,7 +324,7 @@ pub fn search_with<S: BlobStore + 'static>(
         crate::aggs::bucket::check_limits(agg)?;
     }
     crate::aggs::bucket::nested_agg::check_placement(&source.aggs)?;
-    let filter_plans = filters_collect::plan(&source.aggs, &cx)
+    let mut filter_plans = filters_collect::plan(&source.aggs, &cx)
         .map_err(|f| ShardError::of_plan(shard_failure(f, index, &meta.uuid)))?;
     let numeric_sort = sort
         .as_ref()
@@ -357,6 +344,14 @@ pub fn search_with<S: BlobStore + 'static>(
     }
     let segments = opened.as_open_segments();
     let query = crate::search_join::resolve(shard, &segments, &norms, query)?;
+    crate::aggs::bucket::sampler::resolve(
+        &source.aggs,
+        &mut filter_plans,
+        &segments,
+        &norms,
+        &query,
+        cx.max_doc,
+    )?;
     let match_all = to_lucene(&crate::dsl::Query::MatchAll { boost: 1.0 }, &cx)
         .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
     let mut aggregations = metric::collect_with_auto(

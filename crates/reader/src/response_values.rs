@@ -138,7 +138,11 @@ pub(super) fn write_sort(out: &mut dyn Write, sort: &[SortValue]) -> io::Result<
                 out.write_all(crate::template::java_double(*d).as_bytes())
             })?,
             SortValue::Term(Some(t)) => write_json_str(out, &String::from_utf8_lossy(t))?,
-            SortValue::Term(None) => out.write_all(b"null")?,
+            SortValue::Term(None) | SortValue::Ip(None) => out.write_all(b"null")?,
+            SortValue::Ip(Some(b)) => match <[u8; 16]>::try_from(b.as_slice()) {
+                Ok(bytes) => write_json_str(out, &oss_doc::ip::format(&bytes))?,
+                Err(_) => write_json_str(out, &String::from_utf8_lossy(b))?,
+            },
         }
     }
     out.write_all(b"]")

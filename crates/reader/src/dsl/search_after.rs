@@ -112,6 +112,9 @@ pub enum AfterKey<'a> {
     Date(&'a str),
     /// A keyword field: the value's text.
     Term,
+    /// An `ip` field: the value's text read as an address
+    /// (`DocValueFormat.IP.parseBytesRef`).
+    Ip,
 }
 
 impl<'a> AfterKey<'a> {
@@ -138,7 +141,7 @@ impl<'a> AfterKey<'a> {
             | AfterKey::Date(n)
             | AfterKey::Double(n)
             | AfterKey::Float(n) => n,
-            AfterKey::Doc | AfterKey::Score | AfterKey::Term => "null",
+            AfterKey::Doc | AfterKey::Score | AfterKey::Term | AfterKey::Ip => "null",
         }
     }
 
@@ -149,7 +152,7 @@ impl<'a> AfterKey<'a> {
             AfterKey::Score | AfterKey::Float(_) => Some(("Float", "floatValue")),
             AfterKey::Double(_) => Some(("Double", "doubleValue")),
             AfterKey::Long(_) | AfterKey::Date(_) => Some(("Long", "longValue")),
-            AfterKey::Term => None,
+            AfterKey::Term | AfterKey::Ip => None,
         }
     }
 }
@@ -189,7 +192,9 @@ pub fn field_doc(
             keys.len()
         )));
     }
-    let has_terms = keys.contains(&AfterKey::Term);
+    let has_terms = keys
+        .iter()
+        .any(|k| matches!(k, AfterKey::Term | AfterKey::Ip));
     // ALLOC: one value a sort key, at most MAX_SORT_KEYS.
     let mut longs = Vec::with_capacity(keys.len());
     // ALLOC: one term a sort key when the sort has a keyword key.
@@ -200,6 +205,10 @@ pub fn field_doc(
         let long = match (key, value) {
             (AfterKey::Term, v) => {
                 term = text_of(v);
+                0
+            }
+            (AfterKey::Ip, v) => {
+                term = text_of(v).map(|t| ip_bytes(&t)).transpose()?;
                 0
             }
             (k, AfterValue::Null) => {
@@ -228,6 +237,19 @@ pub fn field_doc(
         values: longs.into(),
         terms,
     })
+}
+
+/// `InetAddresses.forString` of a value's text, as an `ip` key's bytes.
+fn ip_bytes(text: &[u8]) -> Result<Vec<u8>, ShardError> {
+    let text = String::from_utf8_lossy(text);
+    match oss_doc::ip::parse(&text) {
+        // ALLOC: one 16-byte key a sort key.
+        Some(bytes) => Ok(bytes.to_vec()),
+        // ALLOC: error path; one message.
+        None => Err(bad_request(format!(
+            "'{text}' is not an IP string literal."
+        ))),
+    }
 }
 
 /// `value.toString()` as a keyword's bytes; `None` for null.
@@ -317,8 +339,8 @@ fn convert(key: AfterKey<'_>, value: &AfterValue) -> Result<i64, ShardError> {
             Some((_, long, _)) => Ok(long),
             None => date(text),
         },
-        // A keyword key never converts a number.
-        AfterKey::Term => Ok(0),
+        // A keyword or ip key never converts a number.
+        AfterKey::Term | AfterKey::Ip => Ok(0),
     }
 }
 

@@ -8,7 +8,9 @@
 
 use std::path::PathBuf;
 
-use oss_types::settings::{BoolSetting, ChoiceSetting, Scope, Setting, Source, StrSetting};
+use oss_types::settings::{
+    BoolSetting, ChoiceSetting, LongSetting, Scope, Setting, Source, StrSetting,
+};
 
 /// `serverless.store.type`: `fs` (the default) or `s3`.
 pub const TYPE: ChoiceSetting = ChoiceSetting::new(
@@ -55,6 +57,34 @@ pub const PATH_STYLE_ACCESS: BoolSetting = BoolSetting::new(
     "Address an `s3` store's bucket by path, as most S3-compatible services need.",
 );
 
+/// `serverless.store.get_hedge.enabled`: send a ranged GET that misses the
+/// page cache a second time when the first is slow (docs/specs/blob-get-hedge).
+/// Default `false` until a latency-injected run shows a p99 win; the cost is
+/// a second GET for at most about 5% of misses, one leg on a worker thread a miss and
+/// one copy of the range. Dynamic.
+pub const GET_HEDGE_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.store.get_hedge.enabled",
+    false,
+    Scope::Node,
+    "Send a ranged read of at most 1 MiB that missed the page cache a second time when the \
+     first is slow, and use whichever answers first.",
+)
+.dynamic();
+
+/// `serverless.store.get_hedge.after_millis`: how long a hedged GET may go
+/// unanswered before it is sent again, until enough GETs have been seen; then
+/// the 95th percentile of the recent ones when longer. Default 50. Dynamic.
+pub const GET_HEDGE_AFTER_MILLIS: LongSetting = LongSetting::new(
+    "serverless.store.get_hedge.after_millis",
+    50,
+    1,
+    60_000,
+    Scope::Node,
+    "How long a hedged read may go unanswered before it is sent again, in milliseconds, \
+     raised to the 95th percentile of recent hedged reads.",
+)
+.dynamic();
+
 /// Every setting this crate defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     TYPE.setting(),
@@ -63,6 +93,8 @@ pub static SETTINGS: &[&Setting] = &[
     REGION.setting(),
     ENDPOINT.setting(),
     PATH_STYLE_ACCESS.setting(),
+    GET_HEDGE_ENABLED.setting(),
+    GET_HEDGE_AFTER_MILLIS.setting(),
 ];
 
 /// The store a node's settings select.
@@ -134,6 +166,17 @@ mod tests {
 
     fn parse(pairs: &[(&str, &'static str)]) -> Result<StoreSettings, String> {
         StoreSettings::parse(&pairs)
+    }
+
+    #[test]
+    fn read_hedging_is_a_dynamic_switch_that_defaults_off_at_50_ms() {
+        assert!(!GET_HEDGE_ENABLED.default());
+        assert_eq!(GET_HEDGE_AFTER_MILLIS.default(), 50);
+        assert!(GET_HEDGE_ENABLED.setting().dynamic);
+        assert!(GET_HEDGE_AFTER_MILLIS.setting().dynamic);
+        assert!(GET_HEDGE_AFTER_MILLIS.parse("0").is_err());
+        assert!(GET_HEDGE_AFTER_MILLIS.parse("60001").is_err());
+        assert!(oss_types::settings::Registry::new(&[SETTINGS]).is_ok());
     }
 
     #[test]

@@ -25,16 +25,13 @@ fn a_search_reserves_each_percolate_query_s_segment_and_matches() {
     let docs = ["{\"a\":\"x\"}".to_owned()];
     let two = ["{\"a\":\"y\"}".to_owned(), "{\"a\":\"z\"}".to_owned()];
     let segments = estimate_bytes(&records(&docs)).saturating_add(estimate_bytes(&records(&two)));
-    assert_eq!(reserved(Some(&query), 0), segments);
+    let batches = 2 * crate::percolate_candidates::BATCH_RESERVED;
+    assert_eq!(reserved(Some(&query), 0), segments + batches);
     assert_eq!(
         reserved(Some(&query), 1_000),
-        segments + 2 * 1_000 * BYTES_A_STORED_QUERY
+        segments + batches + 2 * 1_000 * BYTES_A_STORED_QUERY
     );
     assert_eq!(reserved(None, 1_000), 0);
     let plain = parse_stored(r#"{"match_all":{}}"#).expect("query");
     assert_eq!(reserved(Some(&plain), 1_000), 0);
 }
-
-// Candidates doubled, the prefetch's range and slice, matches doubled, their
-// split copy and a segment's local numbers.
-const _: () = assert!(BYTES_A_STORED_QUERY >= 2 * 4 + 16 + 16 + 2 * 8 + 8 + 4);

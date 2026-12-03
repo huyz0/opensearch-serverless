@@ -11,7 +11,6 @@ src/log/committer/track.rs	port	serverless/shell/src/main/java/org/opensearch/se
 src/log/committer/pin.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogPins.java@429b4cbc	pin, heldRuns, expire, close (unpin), keptBelow; a pin also lapses past a bound of log blobs, beyond the Java
 src/log/window.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogWindow.java@429b4cbc	the window, with its landed latch as a mutex and condvar
 src/log/epochs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogEpochState.java@429b4cbc	with the pins' retained runs
-src/log/hedge_delay.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogHedgeDelay.java@429b4cbc	
 src/log/settings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogSettings.java@429b4cbc	window, max bytes and records, hedge delay, idle flush; admission concurrency comes with concurrent admissions
 src/log/committer/join.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	joinAll and join
 src/log/committer/types.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogCommitter.java@429b4cbc	EpochLease, ShardAdmission, Position; the errors as one enum

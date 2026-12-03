@@ -213,6 +213,7 @@ fn built(body: &str) -> Result<Clause, Failure> {
         pinned: Some(&Spaces),
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let (q, _) = common(body);
     build(&cx, &q)

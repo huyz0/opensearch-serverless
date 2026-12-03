@@ -141,6 +141,7 @@ pub fn build(
         | FieldType::HalfFloat
         | FieldType::Scaled(_)
         | FieldType::GeoPoint
+        | FieldType::Ip
         | FieldType::Unsupported(_) => {
             // ALLOC: error path; one message.
             Err(unsupported(&format!(

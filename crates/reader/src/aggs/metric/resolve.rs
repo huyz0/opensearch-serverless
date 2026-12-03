@@ -44,6 +44,7 @@ pub(crate) fn type_name(ty: &FieldType) -> &str {
         FieldType::HalfFloat => "half_float",
         FieldType::Scaled(_) => "scaled_float",
         FieldType::GeoPoint => "geo_point",
+        FieldType::Ip => "ip",
         FieldType::Unsupported(what) => what,
     }
 }
@@ -92,6 +93,27 @@ fn reads_decimal(metric: Metric) -> bool {
     )
 }
 
+/// `ip_range` reads an `ip` field's values (`CoreValuesSourceType.IP`); an
+/// unmapped field counts nothing, as its range filters match nothing.
+fn check_ip_range<S: BlobStore + 'static>(
+    agg: &MetricAgg,
+    shard: &OpenShard<S>,
+) -> Result<(), ShardError> {
+    match shard.meta.mapping.get(&agg.field) {
+        None => Ok(()),
+        Some(f) if f.ty == FieldType::Ip => Ok(()),
+        Some(f) => Err(bad_request(Failure::plain(
+            "illegal_argument_exception",
+            // ALLOC: error path; one message.
+            format!(
+                "Field [{}] of type [{}] is not supported for aggregation [ip_range]",
+                agg.field,
+                type_name(&f.ty)
+            ),
+        ))),
+    }
+}
+
 /// How the engine reads the values of `agg`'s field.
 pub(crate) fn value_kind<S: BlobStore + 'static>(
     agg: &MetricAgg,
@@ -115,6 +137,9 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
     agg: &MetricAgg,
     shard: &OpenShard<S>,
 ) -> Result<Resolved, ShardError> {
+    if agg.metric == Metric::IpRange {
+        check_ip_range(agg, shard)?;
+    }
     if crate::aggs::bucket::filters_collect::counts_by_query(agg) {
         return Ok(Resolved::Queries);
     }
@@ -286,7 +311,37 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
                 ),
             )));
         }
-        other @ FieldType::Unsupported(_) => {
+        // `terms` and `cardinality` read an address's bytes as a keyword's.
+        FieldType::Ip if matches!(agg.metric, Metric::Terms | Metric::Cardinality) => {
+            if let Some(option) = agg.terms.as_ref().and_then(|t| t.keyword.first_set()) {
+                return Err(bad_request(Failure::plain(
+                    "illegal_argument_exception",
+                    // ALLOC: error path; one message.
+                    format!(
+                        "[{option}] of the ip field [{}] is not supported by this node yet",
+                        agg.field
+                    ),
+                )));
+            }
+            Format::Raw
+        }
+        FieldType::Ip
+            if !matches!(
+                agg.metric,
+                Metric::ValueCount | Metric::SignificantTerms | Metric::RareTerms
+            ) =>
+        {
+            return Err(bad_request(Failure::plain(
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "Field [{}] of type [ip] is not supported for aggregation [{}]",
+                    agg.field,
+                    agg.metric.name()
+                ),
+            )));
+        }
+        other @ (FieldType::Unsupported(_) | FieldType::Ip) => {
             let what = other.refusal_name();
             return Err(bad_request(Failure::plain(
                 "illegal_argument_exception",
@@ -313,7 +368,7 @@ pub(crate) fn resolve<S: BlobStore + 'static>(
     // Once the field is one the aggregation reads, as Java replaces missing
     // values after resolving the values source.
     super::missing::check(agg, super::missing::Over::Field(&field.ty))?;
-    if field.ty == FieldType::Keyword || agg.metric == Metric::RareTerms {
+    if matches!(field.ty, FieldType::Keyword | FieldType::Ip) || agg.metric == Metric::RareTerms {
         return Ok(Resolved::Keyword);
     }
     if let Some(option) = agg.terms.as_ref().and_then(|t| t.keyword.first_set()) {

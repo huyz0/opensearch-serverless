@@ -43,6 +43,7 @@ fn built(mapping: &str, body: &str) -> Result<Clause, Failure> {
             uuid: "u",
             shard: 0,
         }),
+        volatile: None,
     };
     build(&cx, &pid(body).0)
 }

@@ -47,3 +47,6 @@ src/export_store.rs	new		a store that creates blobs under one prefix without ove
 src/http_date.rs	new		reads and writes the IMF-fixdate of a HEAD's Date and Last-Modified so an object's age is the store's own; the Java's S3 client does the same through the AWS SDK
 src/emulator/clock.rs	new		the emulator's store clock, which a test advances, and the HEAD stamps that age an object from it; no Java counterpart
 src/s3/signing.rs	new		the SigV4 signing key derived once a day and reused; the Java signs through the AWS SDK, which caches its derived key the same way
+src/hedge_delay.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/nodelog/NodeLogHedgeDelay.java@429b4cbc	moved from the writer; the reader's hedged GETs share it
+src/hedge_get.rs	new		a ranged GET sent a second time when the first is slow; the Java hedges only node-log PUTs
+src/hedge_workers.rs	new		the worker threads a hedged GET's legs run on

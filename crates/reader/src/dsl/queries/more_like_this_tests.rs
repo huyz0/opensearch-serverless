@@ -172,6 +172,7 @@ fn built(body: &str) -> Result<Clause, Failure> {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let (q, _) = mlt(body);
     build(&cx, &q)

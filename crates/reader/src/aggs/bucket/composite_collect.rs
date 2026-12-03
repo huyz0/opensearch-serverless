@@ -170,7 +170,7 @@ fn reads<S: BlobStore + 'static>(
         (FieldType::Float, _) => Reads::Decimal(ValueKind::Float),
         (FieldType::HalfFloat, _) => Reads::Decimal(ValueKind::HalfFloat),
         (FieldType::Scaled(bits), _) => Reads::Decimal(ValueKind::Scaled(*bits)),
-        (other @ (FieldType::Unsupported(_) | FieldType::GeoPoint), _) => {
+        (other @ (FieldType::Unsupported(_) | FieldType::GeoPoint | FieldType::Ip), _) => {
             let what = other.refusal_name();
             // ALLOC: error path; one message.
             return Err(bad_request(format!(

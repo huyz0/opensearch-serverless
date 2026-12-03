@@ -31,6 +31,7 @@ fn built(body: &str) -> Result<(String, bool), Failure> {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let text = format!(r#"{{"query":{{"function_score":{body}}}}}"#);
     let source = parse_chunks([text.as_bytes()]).expect("parses");
@@ -327,6 +328,7 @@ fn the_seed_is_salted_with_the_shard() {
                 uuid: "u",
                 shard,
             }),
+            volatile: None,
         };
         let q = crate::dsl::queries::function_score::FunctionScore {
             query: None,

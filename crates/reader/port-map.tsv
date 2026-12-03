@@ -76,6 +76,8 @@ src/dsl/source.rs	port	server/src/main/java/org/opensearch/search/builder/Search
 src/dsl/source_tests.rs	new		tests of source.rs
 src/dsl/url_params.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestSearchAction.java@3.10.0	parseSearchSource: track_total_hits, terminate_after, explain, version, seq_no_primary_term, track_scores, _source, sort and search_type URL parameters; FetchSourceContext.parseFromRestRequest
 src/failure.rs	port	libs/core/src/main/java/org/opensearch/OpenSearchException.java@3.10.0	generateFailureXContent, guessRootCauses and generateThrowableXContent; SearchPhaseExecutionException's shard-failure body
+src/ip_query.rs	port	server/src/main/java/org/opensearch/index/mapper/IpFieldMapper.java@3.10.0	IpFieldType.termQuery, termsQuery and rangeQuery as point queries, with InetAddresses.parseCidr and InetAddressPoint.newPrefixQuery, nextUp and nextDown
+src/ip_query_tests.rs	new		tests of ip_query.rs
 src/lucene_query.rs	port	server/src/main/java/org/opensearch/index/search/MatchQuery.java@3.10.0	each builder's doToQuery, AbstractQueryBuilder.toQuery's boost, Queries.calculateMinShouldMatch, applyMinimumShouldMatch and fixNegativeQueryIfNeeded, and the field types' termQuery and rangeQuery
 src/lucene_query_tests.rs	new		tests of lucene_query.rs
 src/mapping.rs	port	server/src/main/java/org/opensearch/index/mapper/MapperService.java@3.10.0	field types and dotted names from the descriptor's mapping, for the subset's types only; the Java builds full mappers
@@ -85,6 +87,7 @@ src/response_hits_tests.rs	new		tests of response.rs's hits over a real index
 src/search_tests.rs	new		tests of search.rs
 src/search_sort_tests.rs	new		tests of search_sort.rs
 src/search_sort.rs	port	server/src/main/java/org/opensearch/search/sort/SortBuilder.java@3.10.0	buildSort: the body's sort keys as the engine's sort fields
+src/search_sort_value.rs	new		a hit's sort value, split out of search.rs
 src/search_top.rs	port	server/src/main/java/org/opensearch/search/query/TopDocsCollectorContext.java@3.10.0	the score and field top-docs collectors with the exact-count threshold, shared by a search's hits and each top_hits; size 0 counts through EmptyTopDocsCollectorContext's early-terminating TotalHitCountCollector (CountUpTo)
 src/search_top_count_tests.rs	new		tests of search_top.rs's CountUpTo
 src/search.rs	port	server/src/main/java/org/opensearch/search/query/QueryPhase.java@3.10.0	the query phase over lucene-rust with TopDocsCollectorContext's counting and DefaultSearchContext's result window; the reported total is SearchPhaseController.TopDocsStats.getTotalHits
@@ -147,6 +150,9 @@ src/aggs/bucket/histogram_collect_tests.rs	new		tests of histogram on a real ind
 src/aggs/bucket/collect_tests.rs	new		tests of terms on a real index
 src/aggs/bucket/terms_tests.rs	new		tests of terms parsing, reduce and writing
 src/aggs/bucket/keyword_terms.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/StringTerms.java@3.10.0	StringTerms' state, InternalTerms.reduce over terms and StringTerms.Bucket.keyToXContent
+src/aggs/bucket/ip_keys.rs	port	server/src/main/java/org/opensearch/search/DocValueFormat.java@3.10.0	DocValueFormat.IP.format of a terms key over an ip field; keys travel as hex, which orders as BytesRef does
+src/aggs/bucket/ip_range_parse.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/range/IpRangeAggregationBuilder.java@3.10.0	parseRange, Range's constructors, BinaryRangeAggregator.RANGE_COMPARATOR and InternalBinaryRange.Bucket.generateKey; each range counted as a range filter
+src/aggs/bucket/ip_range_parse_tests.rs	new		tests of ip_range_parse.rs
 src/aggs/bucket/keyword_collect.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/GlobalOrdinalsStringTermsAggregator.java@3.10.0	the keyword terms node over lucene-aggs' global ordinals and the memory they take
 src/aggs/bucket/keyword_options.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/IncludeExclude.java@3.10.0	parseInclude, parseExclude and merge's checks, for a regular expression or a set
 src/aggs/bucket/keyword_options_tests.rs	new		tests of the keyword-only options of terms parsed
@@ -208,6 +214,8 @@ src/aggs/bucket/sub_order.rs	port	server/src/main/java/org/opensearch/search/agg
 src/aggs/bucket/sub_order_tests.rs	new		tests of a terms' order by a sub-aggregation: path, checks and sort values
 src/aggs/bucket/running.rs	port	server/src/main/java/org/opensearch/search/aggregations/MultiBucketConsumerService.java@3.10.0	the running bucket count of one reduce against search.max_buckets (MultiBucketConsumer.accept), over every level of a nested aggregation
 src/aggs/bucket/running_tests.rs	new		tests of the running bucket total and of a reduce that passes it
+src/aggs/bucket/sampler.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/sampler/SamplerAggregationBuilder.java@3.10.0	parse, and SamplerAggregator with BestDocsDeferringCollector at the top level: the top shard_size documents by score, counted as a filter of those documents
+src/aggs/bucket/sampler_tests.rs	new		tests of sampler parsing and running
 src/aggs/bucket/nested_subs.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/BucketsAggregator.java@3.10.0	a bucket aggregation under a bucket: each owning bucket's value from the engine's flattened result (BucketsAggregator.buildSubAggsForBuckets) and its reservation
 src/aggs/bucket/nested_tests.rs	new		tests of a bucket aggregation under a bucket on a real index
 src/aggs/bucket/nested_terms_tests.rs	new		tests of a numeric terms nested under a bucket, and of the bucket limit for one
@@ -244,6 +252,7 @@ src/aggs/bucket/composite_collect_tests.rs	new		tests of composite on a real ind
 src/aggs/bucket/composite_tests.rs	new		tests of the composite parser, reduce and writer
 src/aggs/metric/resolve.rs	port	server/src/main/java/org/opensearch/search/aggregations/support/ValuesSourceConfig.java@3.10.0	resolve and ValuesSourceRegistry.getAggregator field checks, moved out of collect.rs
 src/aggs/metric/script_values.rs	new		a metric script as the engine values source Painless runs; the Java compiles the script in core
+src/aggs/metric/state_bytes.rs	new		the memory an aggregation request holds, split out of aggs/metric/mod.rs
 src/aggs/metric/sub_rules.rs	new		which bucket aggregations may hold which sub-aggregations, moved out of parse.rs
 src/aggs/bucket/terms_sub_order.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/BucketSelectionStrategy.java@3.10.0	the shard and reduce ordering of a numeric terms by a sub-aggregation: every bucket kept, ordered by the value, cut to the size
 src/aggs/bucket/keyword_partition_tests.rs	new		tests of a partition-based include of a keyword terms against the reference hash
@@ -288,6 +297,7 @@ src/search_nested_tests.rs	new		searches over an index of nested objects
 src/search_nested_sort_tests.rs	new		tests of search_sort_nested.rs
 src/search_nested_bytes.rs	new		the bytes a search reserves for the parent bit sets of its nested joins
 src/search_nested_bytes_tests.rs	new		tests of search_nested_bytes.rs
+src/search_sort_missing.rs	port	server/src/main/java/org/opensearch/index/fielddata/IndexFieldData.java@3.10.0	XFieldComparatorSource.missingObject for numeric keys, split out of search_sort_field.rs
 src/search_sort_nested.rs	port	server/src/main/java/org/opensearch/search/sort/FieldSortBuilder.java@3.10.0	the nested part of FieldSortBuilder.build and SortBuilder.resolveNested: the parents, the children and the block-join sort field
 src/search_inner_hits_tests.rs	new		tests of search_inner_hits.rs
 src/search_join.rs	port	modules/parent-join/src/main/java/org/opensearch/join/query/HasChildQueryBuilder.java@3.10.0	LateParsingQuery.rewrite: the late joins resolved against the searcher by global ordinals
@@ -491,5 +501,13 @@ src/dsl/queries/percolate.rs	port	modules/percolator/src/main/java/org/opensearc
 src/dsl/queries/percolate_tests.rs	new		tests of the percolate query parser
 src/percolate.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolateQuery.java@3.10.0	doToQuery checks, the given documents indexed in one in-memory segment, every stored query verified against it and scored by its best score (scores needed), nested documents left out
 src/percolate_tests.rs	new		tests of the stored query lookup in a source
+src/percolate_candidates.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/PercolatorFieldMapper.java@3.10.0	createCandidateQuery's matches as per-stored-query term counts against the minimum doc value, ORed with failed; every live document under a Java range field
+src/percolate_candidates_tests.rs	new		the candidates over in-memory stored segments
+src/percolate_duel_tests.rs	new		CandidateQueryTests.testDuel: random stored queries and documents against verifying every one
 src/aggs/metric/weighted.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/WeightedAvgAggregationBuilder.java@3.10.0	the body (MultiValuesSourceParseHelper, MultiValuesSourceFieldConfig), the fields' resolution, the node, and InternalWeightedAvg's value; the reduce is in partial.rs
 src/aggs/metric/weighted_tests.rs	new		weighted_avg parsed, collected, reduced and written
+src/percolate_analyze/mod.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/QueryAnalyzer.java@3.10.0	ResultBuilder over the built Clause, walked as Lucene 10.4's Query.visit walks each query; points, ranges and leaves unknown; a volatile build unknown; selectBestResult (pre-6.1 indexes) not ported
+src/percolate_analyze/result.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/QueryAnalyzer.java@3.10.0	Result, handleConjunction and handleDisjunction without ranges; where Java throws, unknown
+src/percolate_analyze/tests.rs	new		QueryAnalyzerTests ported case for case
+src/percolate_analyze/dsl_tests.rs	new		stored queries as JSON built by the reader and analysed
+src/percolate_analyze/boolean_tests.rs	new		the boolean cases of QueryAnalyzerTests

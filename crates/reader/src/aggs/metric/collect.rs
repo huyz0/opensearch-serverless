@@ -108,6 +108,8 @@ pub(crate) fn value_of(agg: &MetricAgg, state: &MetricState) -> Value {
         | Metric::AdjacencyMatrix
         | Metric::Filter
         | Metric::Missing
+        | Metric::IpRange
+        | Metric::Sampler
         | Metric::Global
         | Metric::Nested
         | Metric::ReverseNested => filters_collect::value(agg, &[]),
@@ -287,6 +289,7 @@ pub fn collect<S: BlobStore + 'static>(
         // ALLOC: empty.
         return Ok(Vec::new());
     }
+    let aggs = &*crate::aggs::bucket::ip_keys::marked(aggs, &shard.meta.mapping);
     // ALLOC: one entry an aggregation, bounded by the request's.
     let mut resolved = Vec::with_capacity(aggs.len());
     for agg in aggs {

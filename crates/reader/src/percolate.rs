@@ -3,10 +3,10 @@
 //! them: the given documents are indexed in one in-memory segment, and each
 //! stored query of the shard is run over it.
 //!
-//! Slice 1 extracts no terms, so every stored query is a candidate: those
-//! whose `<field>.extraction_result` holds `failed`. Each one's `_source` is
-//! read, its query taken from the field, parsed and built against the
-//! mapping, and run over the segment. A candidate matches when its query
+//! The candidates are the stored queries Java's candidate query matches
+//! (`percolate_candidates`). Each one's `_source` is read, its query taken
+//! from the field, parsed and built against the mapping, and run over the
+//! segment. A candidate matches when its query
 //! matches a given root document; its score is the query's best score
 //! there, as `PercolateQuery` scores with scores needed.
 
@@ -16,9 +16,8 @@ use lucene_search::extended_query::{DocAndScoreQuery, ExtendedQuery};
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::index_searcher::IndexSearcher;
 use lucene_search::multi_segment::OpenSegment;
-use lucene_search::{BooleanQuery, Clause, TermQuery};
+use lucene_search::{BooleanQuery, Clause};
 use oss_blob::BlobStore;
-use oss_doc::document::{EXTRACTION_FAILED, extraction_result_field};
 use oss_doc::mapping::json::{self, Json};
 use oss_doc::mapping::{FieldType as DocType, Mapping as DocMapping};
 use oss_format::WalRecord;
@@ -33,6 +32,7 @@ use crate::failure::Failure;
 use crate::knn::KnnResults;
 use crate::lucene_query::{QueryContext, to_lucene};
 use crate::overlay::{Overlay, estimate_bytes};
+use crate::percolate_candidates::candidates;
 use crate::search_query_fields::scored_fields;
 
 /// The most bytes a stored query's recorded tokens may take: a document's
@@ -134,7 +134,7 @@ fn at_path<'j>(source: &'j Json, path: &str) -> Option<&'j Json> {
 }
 
 /// A stored query's text read as a search body's `query`.
-fn parse_stored(query: &str) -> Result<Query, Failure> {
+pub(crate) fn parse_stored(query: &str) -> Result<Query, Failure> {
     // ALLOC: one body a stored query, bounded by the stored document.
     let body = format!("{{\"query\":{query}}}");
     let mut rec = Recorder::new(MAX_QUERY_RECORDED_BYTES);
@@ -177,38 +177,9 @@ fn index_documents(
     )
 }
 
-/// Collects a segment's matching documents.
-struct Docs(Vec<i32>);
-
-impl lucene_search::collector::Collector for Docs {
-    fn collect(&mut self, doc_id: i32) {
-        // ALLOC: one entry a stored query of the segment, within the bytes
-        // `reserved` counts for the search.
-        self.0.push(doc_id);
-    }
-}
-
-/// The live stored queries of `field` in `segment`, by their numbers in the
-/// segment, ascending: the postings of `failed` in `<field>.extraction_result`.
-fn candidates(segment: &OpenSegment<'_>, field: &str) -> Result<Vec<i32>, Failure> {
-    let query = TermQuery::new(extraction_result_field(field), EXTRACTION_FAILED.as_bytes());
-    // ALLOC: empty until the collector pushes.
-    let mut docs = Docs(Vec::new());
-    lucene_search::search_term_query(
-        segment.fields,
-        segment.doc_in,
-        segment.live_docs,
-        &query,
-        &mut docs,
-    )
-    .map_err(engine)?;
-    Ok(docs.0)
-}
-
 /// The bytes a search's percolate queries hold on a shard of `docs`
-/// documents: for each, the in-memory segment of its documents, one
-/// segment's candidates and one document and score a match, at most one of
-/// each a document. What the caller reserves before searching.
+/// documents: for each, the in-memory segment of its documents, a batch of
+/// its terms, and a count, a candidate and a match a stored query. What the caller reserves before searching.
 pub(crate) fn reserved(query: Option<&Query>, docs: usize) -> usize {
     let Some(query) = query else {
         return 0;
@@ -218,19 +189,28 @@ pub(crate) fn reserved(query: Option<&Query>, docs: usize) -> usize {
         total
             .saturating_add(estimate_bytes(&records))
             .saturating_add(docs.saturating_mul(BYTES_A_STORED_QUERY))
+            .saturating_add(crate::percolate_candidates::BATCH_RESERVED)
     })
 }
 
-/// What one stored query costs at the pass's peak: its number among the
-/// segment's candidates (4 bytes, 8 once the list doubles), the stored-field
+/// What one stored query costs at the pass's peak: its count of matched
+/// terms (4 bytes), its number among the segment's candidates (4 bytes, 8
+/// once the list doubles), the stored-field
 /// prefetch's chunk range and slice for it (16 each), its match's document
 /// and score (8, 16 once doubled), `DocAndScoreQuery`'s split copy of those
 /// (8) and the segment's local numbers taken from it (4).
-const BYTES_A_STORED_QUERY: usize = 72;
+const BYTES_A_STORED_QUERY: usize = 76;
+
+// The count of matched terms, candidates doubled, the prefetch's range and
+// slice, matches doubled, their split copy and a segment's local numbers.
+const _: () = assert!(
+    BYTES_A_STORED_QUERY
+        >= crate::percolate_candidates::BYTES_A_COUNT + 2 * 4 + 16 + 16 + 2 * 8 + 8 + 4
+);
 
 /// The best score of `query` over the given documents' roots, if it
 /// matches one.
-fn best_score(
+pub(crate) fn best_score(
     overlay: &Overlay,
     query: BooleanQuery,
     mapping: &crate::mapping::Mapping,
@@ -309,21 +289,31 @@ pub(crate) fn run<S: BlobStore + 'static>(
             pinned: cx.pinned,
             now_millis: cx.now_millis,
             shard: None,
+            volatile: None,
         };
+        let Some(own) = overlay.reader() else {
+            return Err(engine("the given documents built no segment"));
+        };
+        let own = own.open_segments().map_err(engine)?;
+        let own = own.as_open_segments();
+        // Every given document is in the one segment, so its terms are all
+        // the documents' terms.
+        let [only] = own.as_slice() else {
+            return Err(engine("the given documents built more than one segment"));
+        };
+        let terms = only.fields;
+        let found = candidates(segments, readers, &node.field, terms)?;
         // ALLOC: one entry a match, at most the candidates.
         let mut pairs = Vec::new();
-        for segment in segments {
-            let docs = candidates(segment, &node.field)?;
+        for (segment, docs) in segments.iter().zip(found) {
             if docs.is_empty() {
                 continue;
             }
-            // The fetch phase's prefetch: the chunks of every candidate's
-            // stored fields arrive as one batch, not one read a query.
-            // A segment with candidates holds documents, so no empty segment
-            // at the same base is taken for it.
             let reader = readers
                 .iter()
                 .find(|r| r.doc_base == segment.doc_base && r.max_doc > 0);
+            // The fetch phase's prefetch: the chunks of every candidate's
+            // stored fields arrive as one batch, not one read a query.
             if let Some(reader) = reader {
                 reader.prefetch_stored_documents(&docs).map_err(engine)?;
             }

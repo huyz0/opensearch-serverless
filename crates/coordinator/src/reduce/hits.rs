@@ -137,14 +137,15 @@ impl<P> HasScore for ShardHit<P> {
 }
 
 fn is_null(v: &SortValue) -> bool {
-    matches!(v, SortValue::Term(None))
+    matches!(v, SortValue::Term(None) | SortValue::Ip(None))
 }
 
 /// `compareOne`: values of one kind compare; of two kinds they cannot.
 fn compare_one(a: &SortValue, b: &SortValue) -> Option<Ordering> {
     match (a, b) {
         (SortValue::Long(x), SortValue::Long(y)) => Some(x.cmp(y)),
-        (SortValue::Term(Some(x)), SortValue::Term(Some(y))) => Some(x.cmp(y)),
+        (SortValue::Term(Some(x)), SortValue::Term(Some(y)))
+        | (SortValue::Ip(Some(x)), SortValue::Ip(Some(y))) => Some(x.cmp(y)),
         (SortValue::Score(x), SortValue::Score(y)) => Some(x.total_cmp(y)),
         (SortValue::Double(x), SortValue::Double(y)) => Some(x.total_cmp(y)),
         (SortValue::Float(x), SortValue::Float(y)) => Some(x.total_cmp(y)),

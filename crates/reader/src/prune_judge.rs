@@ -43,6 +43,7 @@ pub fn excludes(
         pinned: None,
         now_millis,
         shard: None,
+        volatile: None,
     };
     match to_lucene(query, &cx) {
         Ok(lowered) => boolean_excludes(&lowered, digest),

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use oss_blob::BlobStore;
+use oss_blob::{BlobStore, GetHedge};
 use oss_types::settings::{Live, Source};
 
 use super::renew::Renewal;
@@ -52,7 +52,10 @@ impl Following {
 /// Puts the settings a register snapshot names in force beside the plugin
 /// switches: the checkpoint age commits are staged for, when they are, and
 /// the Painless limits. A value out of bounds keeps the one in force.
-fn apply(snapshot: &dyn Source, checkpoint: Option<&CheckpointAge>) {
+fn apply(snapshot: &dyn Source, checkpoint: Option<&CheckpointAge>, get_hedge: &GetHedge) {
+    if let Err(why) = get_hedge.apply(snapshot) {
+        eprintln!("cluster settings: {why}; the read hedging in force is kept");
+    }
     if let Some(age) = checkpoint
         && let Err(why) = age.apply(snapshot)
     {
@@ -74,6 +77,7 @@ pub(super) fn start(
 ) -> Result<Following, BootError> {
     let (handle, gates) = (assembled.tail_visibility(), node.live.clone());
     let checkpoint = assembled.role.checkpoint_age();
+    let get_hedge = Arc::clone(&assembled.get_hedge);
     let feed = ClusterFeed::new(store, &config.base, Arc::new(Live::new()))
         .map_err(|e| BootError::Cluster(e.to_string()))?;
     let live = Arc::clone(feed.live());
@@ -86,7 +90,7 @@ pub(super) fn start(
             if let Ok(true) = feed.read() {
                 let held = feed.live().current();
                 gates.apply(&*held);
-                apply(&*held, checkpoint.as_ref());
+                apply(&*held, checkpoint.as_ref(), &get_hedge);
                 if let Some(handle) = &handle {
                     handle.set(visibility(&*held, node));
                 }
@@ -110,4 +114,37 @@ pub(super) fn start(
         generation,
         _thread: thread,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    #[test]
+    fn a_register_snapshot_steers_the_read_hedge_and_a_bad_value_keeps_the_old_one() {
+        let hedge = GetHedge::new();
+        let snap = |on: &str, after: &str| {
+            BTreeMap::from([
+                (
+                    "serverless.store.get_hedge.enabled".to_owned(),
+                    on.to_owned(),
+                ),
+                (
+                    "serverless.store.get_hedge.after_millis".to_owned(),
+                    after.to_owned(),
+                ),
+            ])
+        };
+        apply(&snap("true", "30"), None, &hedge);
+        assert!(hedge.enabled());
+        apply(&snap("false", "oops"), None, &hedge);
+        assert!(hedge.enabled(), "a refused snapshot keeps what is in force");
+        apply(&BTreeMap::new(), None, &hedge);
+        assert!(
+            !hedge.enabled(),
+            "a snapshot without the key is the default: off"
+        );
+    }
 }

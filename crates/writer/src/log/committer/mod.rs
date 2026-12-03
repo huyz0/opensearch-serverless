@@ -54,9 +54,9 @@ use oss_format::{ShardKey, WalRecord};
 use super::NodeLogStore;
 use super::epochs::EpochState;
 use super::hedge::Spawn;
-use super::hedge_delay::HedgeDelay;
 use super::window::{Latch, Window, WindowResult};
 use join::encode_all;
+use oss_blob::HedgeDelay;
 use timings::CommitTimings;
 
 /// The committer's state, under its one lock.

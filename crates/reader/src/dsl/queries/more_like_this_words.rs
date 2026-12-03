@@ -54,6 +54,7 @@ impl<'a> Analysis<'a> {
         let Some(pin) = f.analyzer.as_deref() else {
             return Ok(Self::Builtin(cx.analyzer, field));
         };
+        cx.mark_volatile();
         let Some(pinned) = cx.pinned else {
             return Err(Failure::plain(
                 "extension_unavailable",
