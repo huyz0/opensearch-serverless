@@ -130,26 +130,43 @@ impl ModeCell {
     }
 }
 
-/// Starts the ping loop: a round every [`PING_EVERY`], which sends nothing
-/// while the mode is `Off`; a suspect is judged and, if dead, revoked.
+/// Starts the ping loop (a round every [`PING_EVERY`], which sends nothing
+/// while the mode is `Off`) and a verdict loop beside it: judging a suspect
+/// takes several timeouts, and pings must not wait for it.
 pub(in crate::boot) fn start(
     membership: &Arc<Membership>,
     client: &Arc<Client>,
     auth: &Arc<Authenticator>,
     config: &crate::boot::NodeConfig,
     following: &crate::boot::follow::Following,
-) -> Result<Renewal, crate::boot::BootError> {
+) -> Result<Vec<Renewal>, crate::boot::BootError> {
     let capacity = oss_cluster::lease::heartbeat::WATCHERS.saturating_mul(crate::boot::MAX_MEMBERS);
-    let wire = Wire::new(client, auth, &config.node_id);
-    let pinger = Pinger::new(wire, Arc::clone(membership), &config.node_id, capacity);
+    let pinger = Pinger::new(
+        Wire::new(client, auth, &config.node_id),
+        Arc::clone(membership),
+        &config.node_id,
+        capacity,
+    );
     let mode = following.heartbeat();
     let judge = super::decide::Judge::new(Arc::clone(membership));
+    let judging = Wire::new(client, auth, &config.node_id);
     let node_id = config.node_id.clone(); // ALLOC: this node's id, once.
-    Renewal::spawn_named("lease-heartbeat", PING_EVERY, move || {
-        let suspects = pinger.round(mode.get());
-        judge.act(pinger.pinger(), &node_id, &suspects);
+    // The suspects of the latest round, at most the watched nodes.
+    let suspects = Arc::new(Mutex::new(Vec::<String>::new()));
+    let named = Arc::clone(&suspects);
+    let thread =
+        |e: std::io::Error| crate::boot::BootError::Cluster(format!("lease heartbeat thread: {e}"));
+    let pinging = Renewal::spawn_named("lease-heartbeat", PING_EVERY, move || {
+        let found = pinger.round(mode.get());
+        *named.lock().unwrap_or_else(PoisonError::into_inner) = found;
     })
-    .map_err(|e| crate::boot::BootError::Cluster(format!("lease heartbeat thread: {e}")))
+    .map_err(thread)?;
+    let verdicts = Renewal::spawn_named("lease-verdict", PING_EVERY, move || {
+        let taken = std::mem::take(&mut *suspects.lock().unwrap_or_else(PoisonError::into_inner));
+        judge.act(&judging, &node_id, &taken);
+    })
+    .map_err(thread)?;
+    Ok(vec![pinging, verdicts])
 }
 
 #[cfg(test)]

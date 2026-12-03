@@ -110,8 +110,8 @@ pub fn watchers(node: &NodeLease, live: &[NodeLease]) -> Vec<String> {
 
 /// The ids of up to `n` live nodes that answer heartbeats to probe `target`
 /// through: never `target` or a node in `exclude` (its watchers and the asker),
-/// ranked by the rendezvous hash under its own salt, so every observer picks
-/// the same peers and they are not the watchers.
+/// ranked by the rendezvous hash under its own salt, so observers that exclude
+/// the same ids pick the same peers, and they are not the watchers.
 pub fn probe_peers(target: &str, live: &[NodeLease], exclude: &[String], n: usize) -> Vec<String> {
     // ALLOC: the salted watched id, one a verdict.
     let salted = format!("probe\0{target}");

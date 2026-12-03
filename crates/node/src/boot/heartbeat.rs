@@ -10,6 +10,7 @@ pub mod ping;
 pub(in crate::boot) mod wire;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oss_cluster::lease::Membership;
 use oss_transport::actions::lease::{HEARTBEAT_ACTION, HeartbeatAck, HeartbeatRequest};
@@ -52,6 +53,21 @@ impl Handler for HeartbeatHandler {
 pub struct ProbeHandler {
     membership: Arc<Membership>,
     ping: Arc<dyn ping::Ping>,
+    /// Probes being answered now: each holds a handler thread for up to a
+    /// ping's timeout, so past [`MAX_PROBES_IN_FLIGHT`] the answer is refused.
+    in_flight: AtomicUsize,
+}
+
+/// The most probes answered at once.
+pub const MAX_PROBES_IN_FLIGHT: usize = 8;
+
+/// Counts a probe in flight until dropped.
+struct Flight<'a>(&'a AtomicUsize);
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl ProbeHandler {
@@ -60,7 +76,11 @@ impl ProbeHandler {
 
     /// A handler pinging through `ping` the nodes `membership` names.
     pub fn new(membership: Arc<Membership>, ping: Arc<dyn ping::Ping>) -> Self {
-        Self { membership, ping }
+        Self {
+            membership,
+            ping,
+            in_flight: AtomicUsize::new(0),
+        }
     }
 }
 
@@ -68,6 +88,13 @@ impl Handler for ProbeHandler {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
         let probe = ProbeRequest::read(&mut Input::new(request.message))
             .map_err(|_| RemoteException::status("a probe", "BAD_REQUEST"))?;
+        let _flight = Flight(&self.in_flight);
+        if self.in_flight.fetch_add(1, Ordering::AcqRel) >= MAX_PROBES_IN_FLIGHT {
+            return Err(RemoteException::status(
+                "too many probes",
+                "SERVICE_UNAVAILABLE",
+            ));
+        }
         let target = self
             .membership
             .current()
@@ -173,6 +200,54 @@ mod tests {
             handler
                 .handle(&request, &mut Output::new(&mut Vec::new(), 64))
                 .is_err()
+        );
+    }
+
+    struct Never;
+    impl ping::Ping for Never {
+        fn ping(&self, _: &oss_format::NodeLease) -> Option<HeartbeatAck> {
+            None
+        }
+    }
+
+    #[test]
+    fn probes_past_the_limit_in_flight_are_refused_and_the_count_comes_back() {
+        let handler = ProbeHandler::new(membership(), Arc::new(Never));
+        let mut message = Vec::new();
+        ProbeRequest {
+            from: "w".to_owned(),
+            target: "n1".to_owned(),
+            ephemeral_id: "en1".to_owned(),
+        }
+        .write(&mut Output::new(&mut message, 256))
+        .expect("write");
+        let variable = VariableHeader::default();
+        let request = Request {
+            action: ProbeHandler::ACTION,
+            variable: &variable,
+            message: &message,
+            version: WireVersion::SHELL,
+        };
+        let run = |handler: &ProbeHandler| {
+            handler.handle(&request, &mut Output::new(&mut Vec::new(), 64))
+        };
+        handler
+            .in_flight
+            .store(MAX_PROBES_IN_FLIGHT, Ordering::SeqCst);
+        assert!(run(&handler).is_err(), "full");
+        assert_eq!(
+            handler.in_flight.load(Ordering::SeqCst),
+            MAX_PROBES_IN_FLIGHT,
+            "a refused probe gives its slot back"
+        );
+        handler
+            .in_flight
+            .store(MAX_PROBES_IN_FLIGHT - 1, Ordering::SeqCst);
+        // Room, but n1 is not a live node here: refused for that, slot returned.
+        assert!(run(&handler).is_err());
+        assert_eq!(
+            handler.in_flight.load(Ordering::SeqCst),
+            MAX_PROBES_IN_FLIGHT - 1
         );
     }
 }

@@ -409,7 +409,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         &hints.schedules,
         &threshold_slot,
     );
-    loops.extend(probe.into_iter().chain([pinging]));
+    loops.extend(probe.into_iter().chain(pinging));
     loops.extend(held_readers);
     let events = assembled.events.clone();
     let running = assembled

@@ -120,9 +120,9 @@ impl Ping for Wire {
         if written.is_err() {
             return Probe::Unreachable;
         }
-        // The prober's own ping takes up to PING_TIMEOUT, so the call to it
-        // waits a little longer.
-        let wait = PING_TIMEOUT.saturating_add(Duration::from_millis(500));
+        // The prober's own ping takes up to PING_TIMEOUT, and its connect and
+        // answer can run past it, so the call to it waits a second longer.
+        let wait = PING_TIMEOUT.saturating_add(Duration::from_secs(1));
         match self.call(via, PROBE_ACTION, &message, wait, |b| {
             ProbeAnswer::read(&mut Input::new(b)).ok()
         }) {

@@ -82,6 +82,13 @@ pub fn is_cut_off(ping: &dyn Ping, live: &[NodeLease], me: &str, suspect: &NodeL
     stands_down(sample.len(), failed)
 }
 
+/// Whether the suspect answers a ping as the process the lease names. The
+/// evidence is seconds old by the time a verdict is taken, so a node that
+/// woke in between is asked once more before its lease is revoked.
+fn answers_now(ping: &dyn Ping, suspect: &NodeLease) -> bool {
+    ping.ping(suspect).is_some_and(|ack| ack.same_process)
+}
+
 /// Turns suspects into revokes: at most [`cap_per_minute`] a minute from
 /// this node, and none while it is cut off.
 pub struct Judge {
@@ -121,6 +128,7 @@ impl Judge {
             };
             if !is_dead_by_evidence(ping, &live, me, suspect)
                 || is_cut_off(ping, &live, me, suspect)
+                || answers_now(ping, suspect)
             {
                 continue;
             }
@@ -308,5 +316,27 @@ mod tests {
         let ids: Vec<String> = ["n3", "n4", "n5"].map(str::to_owned).to_vec();
         let recorded = judge.act(&dead(&["n3", "n4", "n5"]), "n0", &ids);
         assert_eq!(recorded.len(), cap_per_minute(30), "two of three");
+    }
+
+    /// A node whose pings now work though every probe said silent.
+    struct Woke(Fake);
+    impl Ping for Woke {
+        fn ping(&self, lease: &NodeLease) -> Option<HeartbeatAck> {
+            Fake::default().ping(lease)
+        }
+        fn probe(&self, via: &NodeLease, target: &NodeLease) -> Probe {
+            self.0.probe(via, target)
+        }
+    }
+
+    #[test]
+    fn a_node_that_answers_just_before_the_verdict_is_left_alone() {
+        let m = membership(30);
+        let judge = Judge::new(Arc::clone(&m));
+        let live = live(30);
+        let me = asker(&live, &live[3]);
+        let woke = Woke(dead(&["n3"]));
+        assert!(judge.act(&woke, &me, &["n3".to_owned()]).is_empty());
+        assert!(!revoked(&m, "n3"));
     }
 }
