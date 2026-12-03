@@ -29,4 +29,4 @@ None: a refusal becomes an answer.
 
 ## Tests
 
-`crates/reader/src/dsl/queries/cross_fields_tests.rs`. There is no HTTP test: no recorded fixture holds two text fields, so the engine's blended scoring is exercised by its own tests and the built query is checked here. No stock recording exists, so the expected parts are derived from the Java named above and are provisional. The refusal of `cross_fields` pinned in `full_text_tests.rs` now checks `phrase_prefix`, which stays refused.
+`crates/reader/src/dsl/queries/cross_fields_tests.rs`. There is no HTTP test: no recorded fixture holds two text fields, so the engine's blended scoring is exercised by its own tests and the built query is checked here. No stock recording exists, so the expected parts are derived from the Java named above and are provisional. The refusal of `cross_fields` pinned in `full_text_tests.rs` then checked `phrase_prefix`, since served ([query-multi-match-prefix](../query-multi-match-prefix/SPEC.md)).
