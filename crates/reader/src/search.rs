@@ -27,7 +27,6 @@ use crate::aggs::bucket::{fixed_subs, keyed_subs, keyword_collect, keyword_subs,
 use crate::aggs::metric::{self, Partial, state_bytes};
 use crate::aggs::metric::{top_hits, top_hits_sub};
 use crate::dsl::SearchSource;
-use crate::failure::Failure;
 use crate::fetch::docvalue_fields::{self, HitField};
 use crate::fetch::explain;
 use crate::fetch::highlight::{self, Plan};
@@ -241,6 +240,19 @@ pub fn search_with<S: BlobStore + 'static>(
     analyzer: &Analyzer,
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
 ) -> Result<Hits, ShardError> {
+    search_shared(shard, index, source, analyzer, pinned, None)
+}
+
+/// As [`search_with`], answering the `knn` nodes of the query from `shared`
+/// (found once for the tree they sit in) instead of running them again.
+pub(crate) fn search_shared<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    index: &str,
+    source: &SearchSource,
+    analyzer: &Analyzer,
+    pinned: Option<&dyn crate::pinned::PinnedTokens>,
+    shared: Option<&crate::knn::KnnResults>,
+) -> Result<Hits, ShardError> {
     if let Some(h) = crate::hybrid::of(source) {
         return crate::hybrid::search(shard, index, source, analyzer, pinned, h);
     }
@@ -257,27 +269,21 @@ pub fn search_with<S: BlobStore + 'static>(
         volatile: None,
         unmapped: crate::unmapped::Unmapped::Lenient,
     };
-    let (knn, early) = crate::knn::prepare(shard, source.query.as_ref(), &cx)
-        .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
-        .unzip();
+    let (knn, early) = match shared {
+        Some(_) => (None, None),
+        None => crate::knn::prepare(shard, source.query.as_ref(), &cx)
+            .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
+            .unzip(),
+    };
     let early = early.flatten();
-    cx.knn = knn.as_ref();
+    cx.knn = shared.or(knn.as_ref());
     let all = crate::dsl::Query::MatchAll { boost: 1.0 };
     let query = to_lucene(source.query.as_ref().unwrap_or(&all), &cx)
         .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
     let window = source.from.saturating_add(source.size);
     search_options::check_window(window, meta.max_result_window())?;
     let knn_explained = source.explain && crate::knn::explain::serves(source.query.as_ref(), &cx);
-    if let Some(what) = (source.explain && !knn_explained)
-        .then(|| explain::refusal(&query))
-        .flatten()
-    {
-        return Err(ShardError::bad_request(Failure::plain(
-            "illegal_argument_exception",
-            // ALLOC: error path; one message.
-            format!("explain of {what} is not supported by this node yet"),
-        )));
-    }
+    crate::search_explain::refuse(source, knn_explained, &query)?;
     let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping);
     let sort = sort_fields(&source.sort, shard, index, Some(&cx))?;
     crate::search_sort_nested::refuse_after(source)?;

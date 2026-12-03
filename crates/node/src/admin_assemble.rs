@@ -103,13 +103,13 @@ pub(crate) fn register(
     } else {
         router
     };
-    let router = if config.index_templates {
-        let templates = TemplateService::new(store, &config.base, config.pit_buffer_bytes)
-            .map_err(store_error)?;
-        template_route::routes(router, &Arc::new(templates)).map_err(AssembleError::Route)?
-    } else {
-        router
-    };
+    let templates = config
+        .index_templates
+        .then(|| TemplateService::new(store, &config.base, config.pit_buffer_bytes))
+        .transpose()
+        .map_err(store_error)?;
+    let router =
+        template_route::wired(router, templates.map(Arc::new)).map_err(AssembleError::Route)?;
     let (router, state) = if config.security {
         let (router, state) = security(router, store, config, budget)?;
         (router, Some(state))

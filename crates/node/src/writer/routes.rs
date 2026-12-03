@@ -1,6 +1,7 @@
 //! The cluster seam a writer routes through.
 
-use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned};
+use oss_rest::Exception;
+use oss_writer::bulk::{IndexInfo, ItemResult, Owner, Planned, Purpose};
 use oss_writer::index::Fetched;
 
 /// The kind a forward's failure carries when the peer answered that it does
@@ -12,6 +13,17 @@ pub const NOT_OWNER: &str = "not_shard_owner_exception";
 pub trait Routes: Send + Sync {
     /// The index called `name`, if there is one.
     fn index(&self, name: &str) -> Option<IndexInfo>;
+
+    /// The index a document API naming `name` acts on: the index itself, or
+    /// the member of an alias `purpose` picks, whose name differs from
+    /// `name`. Routes that know no alias answer [`Routes::index`].
+    ///
+    /// # Errors
+    ///
+    /// Core's refusal of an alias with no member for `purpose`.
+    fn resolve(&self, name: &str, _purpose: Purpose) -> Result<Option<IndexInfo>, Exception> {
+        Ok(self.index(name))
+    }
 
     /// The index called `name` as a cache already holds it, however old,
     /// with no request; none when nothing holds it.

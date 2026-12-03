@@ -1,6 +1,8 @@
 //! Where a bulk's groups go: the target trait a node implements, and the
 //! shapes it is handed.
 
+use oss_rest::Exception;
+
 use crate::index::{Refused, Written};
 
 use super::reader::Op;
@@ -39,10 +41,30 @@ pub struct GroupJob<'a> {
     pub group: &'a [Planned<'a>],
 }
 
+/// What a document API asks of the name it is given: an alias resolves to
+/// its write index for a write, and to its only index for a read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// An index, create, update or delete.
+    Write,
+    /// A get.
+    Read,
+}
+
 /// Where a bulk's items go: the indexes, their owners and their shards.
 pub trait Target {
     /// The index called `name`, if there is one.
     fn index(&mut self, name: &str) -> Option<IndexInfo>;
+
+    /// The index a write naming `name` goes to: the index itself, or the
+    /// write index of an alias, whose name differs from `name`.
+    ///
+    /// # Errors
+    ///
+    /// An alias that names no write index.
+    fn resolve(&mut self, name: &str) -> Result<Option<IndexInfo>, Exception> {
+        Ok(self.index(name))
+    }
 
     /// Who owns `shard` of `index`.
     fn owner(&mut self, index: &IndexInfo, shard: u32) -> Owner;

@@ -123,3 +123,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0114](0114-ranged-gets-that-miss-the-page-cache-are-hedged-behind-a-setting.md) | Ranged GETs that miss the page cache are hedged behind a setting | Accepted |
 | [0115](0115-a-hybrid-query-is-fused-at-the-coordinator-over-one-shard-open.md) | A hybrid query is fused at the coordinator, over one shard open | Accepted |
 | [0116](0116-the-index-default-search-pipeline-is-read-from-the-plan.md) | The index default search pipeline is read from the plan | Accepted |
+| [0117](0117-document-apis-resolve-an-alias-fresh-and-fence-its-member.md) | Document APIs resolve an alias fresh and fence its member | Accepted |

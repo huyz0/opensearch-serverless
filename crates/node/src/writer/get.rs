@@ -35,6 +35,20 @@ impl WriterRole {
         self.routes.index(name)
     }
 
+    /// The index a document API naming `name` acts on for `purpose`; see
+    /// [`Routes::resolve`](super::Routes::resolve).
+    ///
+    /// # Errors
+    ///
+    /// Core's refusal of an alias with no member for `purpose`.
+    pub fn resolve_index(
+        &self,
+        name: &str,
+        purpose: oss_writer::bulk::Purpose,
+    ) -> Result<Option<IndexInfo>, oss_rest::Exception> {
+        self.routes.resolve(name, purpose)
+    }
+
     /// The live document of `id` in a shard held here; see
     /// [`oss_writer::index::Shard::get`].
     ///

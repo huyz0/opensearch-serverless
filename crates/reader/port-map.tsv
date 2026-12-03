@@ -525,3 +525,4 @@ src/search_pipeline_phase.rs	port	neural-search/src/main/java/org/opensearch/neu
 src/search_window.rs	new		the bytes a window of hits holds, split from search.rs
 src/unmapped.rs	port	server/src/main/java/org/opensearch/index/query/QueryShardContext.java@3.10.0	failIfFieldMappingNotFound: a missing field lenient for a search, refused, or a text field under index.percolator.map_unmapped_fields_as_text (PercolatorFieldMapper.INDEX_MAP_UNMAPPED_FIELDS_AS_TEXT_SETTING)
 src/unmapped_tests.rs	new		tests of the field mode over the builders that resolve one field
+src/search_explain.rs	new		the refusal of an explain the node cannot answer, moved out of search.rs
