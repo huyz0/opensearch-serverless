@@ -112,6 +112,13 @@ fn a_request_that_could_return_values_another_way_is_refused() {
     // Term vectors would answer a hidden field's terms.
     let vectors = send(&n, USER, "GET", "/docs/_termvectors/1", None);
     assert_eq!(vectors.0, 403, "{vectors:?}");
+    // docs/specs/mtermvectors AC-7: every item fails likewise.
+    let multi = send(&n, USER, "POST", "/docs/_mtermvectors?ids=1,2", None);
+    assert_eq!(multi.0, 200, "{multi:?}");
+    let v: serde_json::Value = serde_json::from_str(&multi.1).expect("json");
+    for item in v["docs"].as_array().expect("docs") {
+        assert_eq!(item["error"]["type"], "security_exception", "{multi:?}");
+    }
 }
 
 // docs/specs/security-complete AC-44

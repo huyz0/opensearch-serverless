@@ -1,5 +1,7 @@
-//! The routes that read one document on its shard (`_explain`,
-//! `_termvectors`) and the actions stock's security plugin names for them.
+//! The routes that read documents on their shards (`_explain`,
+//! `_termvectors`, `_mtermvectors`) and the actions stock's security plugin
+//! names for them. `/_mtermvectors` names no index in its path, so it has no
+//! row and needs `all_access`.
 
 use oss_rest::Method;
 
@@ -20,5 +22,10 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
         GET_POST,
         "/{index}/_termvectors/{id}",
         Rule::Filtered("indices:data/read/tv"),
+    ),
+    (
+        GET_POST,
+        "/{index}/_mtermvectors",
+        Rule::Filtered("indices:data/read/mtv"),
     ),
 ];

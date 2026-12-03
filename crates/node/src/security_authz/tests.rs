@@ -186,3 +186,20 @@ fn the_maintenance_calls_need_their_index_action_and_the_index_less_forms_all_ac
         );
     }
 }
+
+// docs/specs/mtermvectors AC-6: a multi term vectors names its index in the
+// path, its handler holds every item to it, and the index-less form needs
+// all_access.
+#[test]
+fn a_multi_term_vectors_is_its_index_read_action() {
+    for method in [Method::Get, Method::Post] {
+        assert_eq!(
+            rule_of(false, Some(method), "/{index}/_mtermvectors"),
+            Rule::Filtered("indices:data/read/mtv")
+        );
+        assert_eq!(
+            rule_of(false, Some(method), "/_mtermvectors"),
+            Rule::AllAccess
+        );
+    }
+}
