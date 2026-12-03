@@ -188,6 +188,15 @@ impl MappingError {
         Self::new("index_out_of_bounds_exception", reason)
     }
 
+    /// `ArrayIndexOutOfBoundsException` for `index` into an array of `length`.
+    pub fn array_index_out_of_bounds(index: i64, length: usize) -> Self {
+        Self::new(
+            "array_index_out_of_bounds_exception",
+            // ALLOC: error path; one message.
+            &format!("Index {index} out of bounds for length {length}"),
+        )
+    }
+
     /// `UnsupportedOperationException`.
     pub fn unsupported_operation(reason: &str) -> Self {
         Self::new("unsupported_operation_exception", reason)
