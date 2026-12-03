@@ -442,7 +442,14 @@ pub fn from_engine(
         buckets: buckets
             .into_iter()
             // ALLOC: one term a kept bucket, at most the shard size.
-            .map(|(term, count)| (String::from_utf8_lossy(&term).into_owned(), count))
+            .map(|(term, count)| {
+                let key = if spec.keyword.ip_keys {
+                    super::ip_keys::encode(&term)
+                } else {
+                    String::from_utf8_lossy(&term).into_owned()
+                };
+                (key, count)
+            })
             // ALLOC: the kept buckets, as above.
             .collect(),
         // ALLOC: empty; a shard's bucket errors are 0.

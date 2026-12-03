@@ -203,7 +203,7 @@ fn fields_the_node_cannot_read_yet_or_without_doc_values_fail_the_shard() {
     let mut shard = shard("aggs-types");
     shard.meta.mapping = std::sync::Arc::new(
         crate::SharedMapping::from_json(
-            r#"{"properties":{"n":{"type":"long","doc_values":false},"p":{"type":"ip"},
+            r#"{"properties":{"n":{"type":"long","doc_values":false},"p":{"type":"binary"},
             "b":{"type":"byte"}}}"#,
         )
         .expect("mapping"),

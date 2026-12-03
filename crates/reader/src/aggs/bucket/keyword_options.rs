@@ -42,6 +42,9 @@ pub struct KeywordOptions {
     pub exclude: Option<TermFilter>,
     /// The term a document without a value counts under.
     pub missing: Option<String>,
+    /// Set on a `terms` over an `ip` field: each key is the address's bytes
+    /// as hex (`ip_keys`), written as the address's text.
+    pub ip_keys: bool,
 }
 
 impl KeywordOptions {
