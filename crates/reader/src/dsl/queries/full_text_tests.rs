@@ -250,7 +250,6 @@ fn multi_match_refuses_what_opensearch_refuses() {
             .ends_with("is not supported by this node yet")
     );
     for unsupported in [
-        r#"{"multi_match":{"query":"a"}}"#,
         r#"{"multi_match":{"query":"a","fields":["title"],"type":"phrase_prefix"}}"#,
         r#"{"multi_match":{"query":"a","fields":["title"],"fuzziness":"AUTO"}}"#,
         r#"{"multi_match":{"query":"a","fields":["title"],"analyzer":"simple"}}"#,
@@ -335,6 +334,18 @@ fn multi_match_is_lenient_when_asked_or_over_every_field() {
         one(r#"{"multi_match":{"query":"fox","fields":["*"]}}"#),
         Clause::DisjunctionMax(_)
     ));
+    // No `fields` reads `index.query.default_field`, `*` unless set, and is
+    // lenient by default as `*` is: Discover's free-text search.
+    for body in [
+        r#"{"multi_match":{"query":"fox"}}"#,
+        r#"{"multi_match":{"type":"best_fields","query":"fox","lenient":true}}"#,
+    ] {
+        assert_eq!(
+            one(body),
+            one(r#"{"multi_match":{"query":"fox","fields":["*"]}}"#),
+            "{body}"
+        );
+    }
     // Every field matching nothing leaves the zero-terms answer.
     assert_eq!(
         one(r#"{"multi_match":{"query":"  ","fields":["title"]}}"#),

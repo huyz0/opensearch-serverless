@@ -59,6 +59,8 @@ src/dsl/queries/build_tests.rs	new		tests of build.rs
 src/dsl/queries/full_text_tests.rs	new		tests of full_text.rs and full_text_build.rs
 src/dsl/queries/query_string_tests.rs	new		tests of query_string.rs, against messages recorded from OpenSearch
 src/dsl/queries/query_string_build_tests.rs	new		tests of query_string_build.rs, against queries OpenSearch built
+src/dsl/queries/query_string_zone.rs	port	server/src/main/java/org/opensearch/index/search/QueryStringQueryParser.java@3.10.0	getPossiblyAnalyzedPrefixQuery (analyze_wildcard), getRangeQuerySingle's timeZone, getFieldQuery's EXISTS_FIELD, its date word under a time zone and its comparisons
+src/dsl/queries/query_string_zone_tests.rs	new		tests of analyze_wildcard, time_zone and _exists_ in query_string
 src/dsl/queries/function_score_tests.rs	new		tests of function_score.rs, against messages recorded from OpenSearch
 src/dsl/queries/function_score_build_tests.rs	new		tests of function_score_build.rs, against what the replay cannot name
 src/dsl/queries/simple_string_tests.rs	new		tests of simple_string.rs, against messages recorded from OpenSearch
@@ -526,3 +528,4 @@ src/search_window.rs	new		the bytes a window of hits holds, split from search.rs
 src/unmapped.rs	port	server/src/main/java/org/opensearch/index/query/QueryShardContext.java@3.10.0	failIfFieldMappingNotFound: a missing field lenient for a search, refused, or a text field under index.percolator.map_unmapped_fields_as_text (PercolatorFieldMapper.INDEX_MAP_UNMAPPED_FIELDS_AS_TEXT_SETTING)
 src/unmapped_tests.rs	new		tests of the field mode over the builders that resolve one field
 src/search_explain.rs	new		the refusal of an explain the node cannot answer, moved out of search.rs
+src/aggs/pipeline/derivative_unit_tests.rs	new		tests of a derivative's unit: the units read as the builder reads them, and normalized_value as InternalDerivative writes it

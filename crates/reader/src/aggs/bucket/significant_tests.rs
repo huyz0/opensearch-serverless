@@ -20,7 +20,7 @@ use crate::aggs::bucket::significant::{
 use crate::aggs::metric::Metric;
 use crate::aggs::partial::{Partial, Value};
 use crate::dsl::parse_chunks;
-use crate::search::{ShardError, search};
+use crate::search::{ShardError, hits_bytes, search};
 use crate::{OpenShard, open_shard};
 
 fn reason(body: &str) -> String {
@@ -301,4 +301,28 @@ fn an_unmapped_field_answers_nothing_and_a_numeric_one_is_refused() {
     .expect_err("refused");
     assert_eq!(e.status, 400);
     assert!(e.failure.reason.contains("not supported by this node yet"));
+}
+
+// AC-6
+#[test]
+fn under_a_filter_its_candidates_are_reserved_as_at_the_top_level() {
+    let shard = shard("significant-under");
+    let under = |sub: &str| {
+        parse_chunks([format!(
+            r#"{{"size":0,"aggs":{{"f":{{"filter":{{"match_all":{{}}}},"aggs":{{"s":{sub}}}}}}}}}"#
+        )
+        .as_bytes()])
+        .expect("parses")
+    };
+    let sig = under(r#"{"significant_terms":{"field":"tag","min_doc_count":1}}"#);
+    let bare = parse_chunks([r#"{"size":0,"aggs":{"f":{"filter":{"match_all":{}}}}}"#.as_bytes()])
+        .expect("parses");
+    let own = crate::aggs::bucket::significant_collect::reserved(&shard, &sig.aggs[0].subs[0]);
+    assert!(own > 0);
+    assert!(
+        hits_bytes(&sig, &shard) >= hits_bytes(&bare, &shard) + own,
+        "{} {} {own}",
+        hits_bytes(&sig, &shard),
+        hits_bytes(&bare, &shard)
+    );
 }

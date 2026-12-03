@@ -47,6 +47,7 @@ mod plugin_wasm;
 mod prune;
 #[cfg(feature = "coordinator")]
 mod prune_kept;
+mod query_string_dashboards;
 mod rank_eval;
 mod rescore;
 mod script_fields;
@@ -70,6 +71,7 @@ mod search_range_zone;
 mod search_routing;
 mod search_several;
 mod search_several_budget;
+mod search_significant;
 mod search_sort_options;
 mod search_stored_fields;
 mod search_template;

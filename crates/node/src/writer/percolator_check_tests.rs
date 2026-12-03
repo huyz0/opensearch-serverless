@@ -1,13 +1,14 @@
-//! docs/specs/query-percolate AC-2: the writer's check of a stored query.
+//! docs/specs/query-percolate AC-2 and docs/specs/query-percolate-extract
+//! AC-5: the writer's check of a stored query, and what it extracts.
 
-use oss_doc::document::PercolatorAnalyzer;
+use oss_doc::document::{Extracted, PercolatorAnalyzer};
 use oss_doc::mapping::{Mapping, MappingError};
 
 use super::QueryCheck;
 
-const MAPPING: &str = r#"{"properties":{"query":{"type":"percolator"},"k":{"type":"keyword"},"n":{"type":"long"},"d":{"type":"date"}}}"#;
+const MAPPING: &str = r#"{"properties":{"query":{"type":"percolator"},"k":{"type":"keyword"},"n":{"type":"long"},"d":{"type":"date"},"t":{"type":"text"}}}"#;
 
-fn check(query: &str) -> Result<(), MappingError> {
+fn check(query: &str) -> Result<Extracted, MappingError> {
     let m = Mapping::from_descriptor(Some(MAPPING)).expect("mapping");
     QueryCheck::default().analyze(&m, "query", query)
 }
@@ -29,7 +30,7 @@ fn a_query_the_reader_builds_is_accepted() {
         r#"{"multi_match":{"query":"x","fields":["mi*"]}}"#,
         r#"{"term":{"_id":"1"}}"#,
     ] {
-        assert_eq!(check(q), Ok(()), "{q}");
+        assert!(check(q).is_ok(), "{q}");
     }
 }
 
@@ -72,9 +73,10 @@ fn a_query_over_a_field_an_extension_analyses_is_accepted() {
     ))
     .expect("mapping");
     let check = QueryCheck::default();
+    // Its tokens are not known here, so the query is unknown.
     assert_eq!(
         check.analyze(&m, "query", r#"{"match":{"t":"some words"}}"#),
-        Ok(())
+        Ok(Extracted::Unknown)
     );
     assert_eq!(
         check.analyze(
@@ -82,7 +84,7 @@ fn a_query_over_a_field_an_extension_analyses_is_accepted() {
             "query",
             r#"{"intervals":{"t":{"match":{"query":"a b"}}}}"#
         ),
-        Ok(())
+        Ok(Extracted::Unknown)
     );
     let (ty, _) = {
         let e = check
@@ -144,7 +146,8 @@ fn a_field_the_mapping_lacks_is_refused_unless_mapped_as_text() {
             // A text field's range, which this reader does not serve yet.
             assert!(as_text.is_err_and(|e| e.reason.contains("string field [missing]")));
         } else {
-            assert_eq!(as_text, Ok(()), "{q}");
+            // Built over a field the mapping may map otherwise later.
+            assert_eq!(as_text, Ok(Extracted::Unknown), "{q}");
         }
     }
 }
@@ -164,15 +167,16 @@ fn a_stored_script_by_id_is_refused_wherever_it_appears() {
     }
     // A param named `id` is not a stored script's.
     let q = r#"{"script_score":{"query":{"match_all":{}},"script":{"source":"1","lang":"expression","params":{"id":1}}}}"#;
-    assert_eq!(check(q), Ok(()));
+    assert!(check(q).is_ok());
     // A field named `script` is not a script.
     let m = Mapping::from_descriptor(Some(
         r#"{"properties":{"query":{"type":"percolator"},"script":{"type":"keyword"}}}"#,
     ))
     .expect("mapping");
-    assert_eq!(
-        QueryCheck::default().analyze(&m, "query", r#"{"term":{"script":{"value":"x"}}}"#),
-        Ok(())
+    assert!(
+        QueryCheck::default()
+            .analyze(&m, "query", r#"{"term":{"script":{"value":"x"}}}"#)
+            .is_ok()
     );
 }
 
@@ -193,4 +197,50 @@ fn the_text_mode_is_read_from_flat_or_nested_settings() {
     ));
     assert!(!reads(br#"{"index.number_of_shards":"1"}"#));
     assert!(!reads(b"not json"));
+}
+
+/// A result to narrow by, of `terms` as `(field, value)`.
+fn narrowed(terms: &[(&str, &str)], verified: bool, match_all: bool, msm: i64) -> Extracted {
+    Extracted::Narrowed {
+        terms: terms
+            .iter()
+            .map(|(f, v)| ((*f).to_owned(), v.as_bytes().to_vec()))
+            .collect(),
+        verified,
+        match_all,
+        msm,
+    }
+}
+
+#[test]
+fn a_stored_query_is_extracted_as_java_extracts_it() {
+    for (q, want) in [
+        (
+            r#"{"term":{"k":"x"}}"#,
+            narrowed(&[("k", "x")], true, false, 1),
+        ),
+        (
+            r#"{"bool":{"must":[{"term":{"k":"x"}},{"term":{"k":"y"}}]}}"#,
+            narrowed(&[("k", "x"), ("k", "y")], true, false, 2),
+        ),
+        (
+            r#"{"match_phrase":{"t":"a b"}}"#,
+            narrowed(&[("t", "a"), ("t", "b")], false, false, 2),
+        ),
+        (r#"{"match_all":{}}"#, narrowed(&[], true, true, 0)),
+        (r#"{"match_none":{}}"#, narrowed(&[], true, false, 0)),
+        (r#"{"range":{"n":{"gte":3}}}"#, Extracted::Unknown),
+        // It reads the time, so it may build differently when verified.
+        (
+            r#"{"bool":{"filter":[{"term":{"k":"x"}},{"range":{"d":{"gte":"now-1d"}}}]}}"#,
+            Extracted::Unknown,
+        ),
+    ] {
+        assert_eq!(check(q), Ok(want), "{q}");
+    }
+    // A range beside a term narrows on the term, unverified.
+    assert_eq!(
+        check(r#"{"bool":{"filter":[{"term":{"k":"x"}},{"range":{"n":{"gte":3}}}]}}"#),
+        Ok(narrowed(&[("k", "x")], false, false, 1))
+    );
 }

@@ -58,6 +58,8 @@ pub enum Shape {
     /// A `join` field's or a parent-id field's term: untokenized, with
     /// sorted doc values.
     Join,
+    /// A NUMERIC doc value alone: a percolator field's minimum.
+    Numeric,
 }
 
 /// What a `knn_vector` field gives its `FieldInfo` and its graph.
@@ -253,6 +255,17 @@ impl Spec {
         }
     }
 
+    /// A NUMERIC doc value alone (`NumericDocValuesField`): a percolator
+    /// field's minimum.
+    pub(super) fn numeric_doc_value() -> Self {
+        Spec {
+            shape: Shape::Numeric,
+            index_options: IndexOptions::None,
+            doc_values: true,
+            ..Spec::meta_term()
+        }
+    }
+
     /// A join term's field: docs only, no norms, sorted doc values.
     pub(super) fn join_term() -> Self {
         Spec {
@@ -297,6 +310,7 @@ impl Spec {
                 Shape::Keyword | Shape::Ip => DocValuesType::SortedSet,
                 Shape::Join => DocValuesType::Sorted,
                 Shape::Triangles => DocValuesType::Binary,
+                Shape::Numeric => DocValuesType::Numeric,
                 _ => DocValuesType::SortedNumeric,
             };
             let skip = if self.shape == Shape::Date && name == TIMESTAMP_FIELD {

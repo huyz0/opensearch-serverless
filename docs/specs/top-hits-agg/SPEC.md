@@ -6,11 +6,11 @@ Roadmap R10.3, the reader half, last metric: `top_hits` at the top level of a re
 
 ## Change
 
-`oss-reader` parses `top_hits` as `TopHitsAggregationBuilder.parse` does at OpenSearch 3.10.0: `from`, `size` (default 3), `sort` (the search's own parser), `_source`, `docvalue_fields`, `explain` and `highlight`, with its "Unknown key for a .. in [..]" and "[size] must be greater than or equal to 0" errors. On the shard it checks what `TopHitsAggregatorFactory` and `TopHitsAggregator` check: `from + size` within `index.max_inner_result_window` (100), a `size` of zero (which Lucene's collectors refuse), and the sort.
+`oss-reader` parses `top_hits` as `TopHitsAggregationBuilder.parse` does at OpenSearch 3.10.0: `from`, `size` (default 3), `sort` (the search's own parser), `_source`, `docvalue_fields`, `fields`, `explain` and `highlight`, with its "Unknown key for a .. in [..]" and "[size] must be greater than or equal to 0" errors. On the shard it checks what `TopHitsAggregatorFactory` and `TopHitsAggregator` check: `from + size` within `index.max_inner_result_window` (100), a `size` of zero (which Lucene's collectors refuse), and the sort.
 
 It collects the query's top documents in its own sort, whatever the request's own sort, `from`, `search_after` and `track_total_hits` are: the total is always exact, and a score sort reports the best score of the window before `from` is skipped (`max_score` is null when sorted, `track_scores` not being served). Each hit is fetched as a hit of the response is, from the same code, and the response announces the stored-field chunks of every list together, so the hits of the response and of all its `top_hits` are one fetch round on a cold shard. The result is the shard-level hits an `InternalTopHits` holds, in request order with the other aggregations; reducing several shards' is the coordinator's (R7), which has to fetch the hits it keeps.
 
-Not in this change: `track_scores`, `version`, `seq_no_primary_term`, `stored_fields`, `script_fields` and `fields` (each refused as "the [top_hits] aggregation's [..] is not supported by this node yet"), a `docvalue_fields` format (as the search), `top_hits` inside a bucket aggregation (no bucket aggregation is served), and the cross-shard reduce.
+Not in this change: `track_scores`, `version`, `seq_no_primary_term`, `stored_fields` and `script_fields` (each refused as "the [top_hits] aggregation's [..] is not supported by this node yet"), a `docvalue_fields` format (as the search), `top_hits` inside a bucket aggregation (no bucket aggregation is served), and the cross-shard reduce.
 
 ## Acceptance criteria
 
@@ -19,6 +19,7 @@ Not in this change: `track_scores`, `version`, `seq_no_primary_term`, `stored_fi
 - AC-3: on an index of four segments, a `top_hits` answers the first hits of the score order or of its sort across segments, an exact total of the query's matches, no hits and no best score past the matches, and the scores null when sorted.
 - AC-4: a search reserves each `top_hits`' window of hits (at most 100, with a keyword sort's terms) beside the response's own, and the response writes the hits of every list through one set of fetch buffers.
 - AC-5: the hits of the response and of two `top_hits` on a cold wide shard are fetched in one round.
+- AC-6: a `top_hits` `fields` array, at the top level and under a bucket, gives each hit a `fields` object read from its `_source` as the search's own `fields` is ([search-fields-api](../search-fields-api/SPEC.md)), with or without `_source`; beside `docvalue_fields` it is refused as the search refuses it. It reads only the stored `_source` the hit's fetch already reads: no request and no fetch round more, and its CPU is one parse of that `_source` a hit.
 
 ## Test plan
 

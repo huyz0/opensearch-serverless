@@ -12,7 +12,7 @@ use oss_doc::mapping::json::{Json, java_cmp, parse};
 use crate::aggs::metric::double::write_java_double;
 use crate::aggs::pipeline::compute::resolve;
 use crate::aggs::pipeline::script;
-use crate::aggs::pipeline::{BucketValue, PipelineAgg, PipelineKind};
+use crate::aggs::pipeline::{BucketValue, PipelineAgg, PipelineKind, SiblingOptions};
 
 /// One bucket with its key when the buckets are keyed.
 pub(super) type Entry = (Option<String>, Json);
@@ -150,15 +150,64 @@ pub(super) fn put(bucket: &mut Json, pipe: &PipelineAgg, typed: bool, value: f64
 /// `DerivativePipelineAggregator.reduce`: from the second bucket on, the
 /// difference from the bucket before it, the last value kept even when it
 /// is a gap.
+///
+/// With a `unit`, each result also carries `normalized_value`: the
+/// difference per unit of the distance between the two buckets' keys,
+/// written when that distance is above zero.
 fn derive(entries: &mut [Entry], pipe: &PipelineAgg, typed: bool) {
-    let mut last: Option<f64> = None;
+    let unit = match pipe.options.as_deref() {
+        Some(SiblingOptions::Unit(ms)) => Some(*ms),
+        _ => None,
+    };
+    let mut last: Option<(f64, f64)> = None;
     for (_, bucket) in entries.iter_mut() {
         let value = resolve(bucket, &pipe.value, pipe.insert_zeros);
-        if let Some(last) = last {
-            put(bucket, pipe, typed, value - last);
+        let key = key_as_long(bucket);
+        if let Some((last_value, last_key)) = last {
+            let gradient = value - last_value;
+            put(bucket, pipe, typed, gradient);
+            if let Some(unit) = unit {
+                normalize(bucket, gradient, (key - last_key) / unit);
+            }
         }
-        last = Some(value);
+        last = Some((value, key));
     }
+}
+
+/// `resolveBucketKeyAsLong`: a bucket's numeric key, truncated as Java's
+/// `longValue` truncates it.
+fn key_as_long(bucket: &Json) -> f64 {
+    let Json::Obj(members) = bucket else {
+        return f64::NAN;
+    };
+    members
+        .iter()
+        .find(|(k, _)| k == "key")
+        .and_then(|(_, v)| match v {
+            Json::Num(text) => text.parse::<f64>().ok(),
+            _ => None,
+        })
+        .map_or(f64::NAN, f64::trunc)
+}
+
+/// `InternalDerivative`'s `normalized_value`, after the result `put` wrote:
+/// `null` when it is not finite, nothing when `factor` is not above zero.
+fn normalize(bucket: &mut Json, gradient: f64, factor: f64) {
+    if factor.is_nan() || factor <= 0.0 {
+        return;
+    }
+    let Json::Obj(members) = bucket else {
+        return;
+    };
+    let Some((_, Json::Obj(result))) = members.last_mut() else {
+        return;
+    };
+    let normalized = match simple_value(gradient / factor) {
+        Json::Obj(mut value) => value.pop().map_or(Json::Null, |(_, v)| v),
+        _ => Json::Null,
+    };
+    // ALLOC: one member a bucket's result.
+    result.push(("normalized_value".to_owned(), normalized));
 }
 
 /// `CumulativeSumPipelineAggregator.reduce`: the running sum, a bucket

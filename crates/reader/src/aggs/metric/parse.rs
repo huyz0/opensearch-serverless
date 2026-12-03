@@ -12,7 +12,7 @@ pub(crate) use crate::aggs::metric::long_value::long_value;
 use crate::aggs::metric::percentiles::parse_percentiles_body;
 pub use crate::aggs::metric::registered::REGISTERED_AGGREGATIONS;
 use crate::aggs::metric::sub_rules::{
-    composite_sub, geo_under, grid_under, holds_subs, is_scalar, nests_under,
+    composite_sub, geo_under, grid_under, holds_subs, is_scalar, nests_under, significant_under,
 };
 use crate::aggs::metric::top_hits::parse_top_hits_body;
 use crate::aggs::metric::{CardinalityOptions, Metric, MetricAgg, PercentilesOptions};
@@ -213,6 +213,7 @@ fn parse_level(
                     && s.metric != Metric::TopHits
                     && !geo_under(s.metric, agg.metric)
                     && !grid_under(s.metric, agg.metric, level)
+                    && !significant_under(s.metric, agg.metric, level)
                     && !nests_under(s.metric, agg.metric)
             }) {
                 // ALLOC: error path; one message.

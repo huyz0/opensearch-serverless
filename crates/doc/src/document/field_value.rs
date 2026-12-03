@@ -25,6 +25,15 @@ pub enum FieldValue {
     /// A term of a percolator field's `extraction_result` sub-field
     /// (`PercolatorFieldMapper.processQuery`): untokenized, docs only.
     Extraction(&'static str),
+    /// A term of a percolator field's `extracted_terms` sub-field, `f\0v`:
+    /// untokenized, docs only.
+    ExtractedTerm(Vec<u8>),
+    /// A percolator field's `minimum_should_match_field`: a NUMERIC doc
+    /// value alone (`NumericDocValuesField`).
+    ExtractionMinimum(i64),
+    /// The path of a field whose mapper adds `_field_names` itself
+    /// (`createFieldNamesField`), with nothing else.
+    FieldName,
     /// An `ip`'s 16 bytes (`InetAddressPoint.encode`).
     Ip(crate::ip::Encoded),
     /// A `geo_point`'s latitude and longitude.

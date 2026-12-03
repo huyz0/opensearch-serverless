@@ -67,9 +67,19 @@ fn a_flag_that_is_not_true_or_false_is_refused() {
 }
 
 #[test]
-fn analyze_wildcard_true_is_refused_as_the_query_refuses_it() {
+fn analyze_wildcard_true_is_served_and_refused_as_the_query_is() {
+    let got = UriQuery {
+        q: "a*",
+        analyze_wildcard: Some("true"),
+        ..UriQuery::default()
+    }
+    .to_query()
+    .expect("builds");
+    assert_eq!(got, body(r#"{"query":"a*","analyze_wildcard":true}"#));
+    // The query refuses an explicit analyzer with it, which it does not serve.
     let err = UriQuery {
         q: "a*",
+        analyzer: Some("standard"),
         analyze_wildcard: Some("true"),
         ..UriQuery::default()
     }

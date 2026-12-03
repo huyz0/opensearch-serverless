@@ -174,6 +174,12 @@ pub fn subs_bytes<S: BlobStore + 'static>(
             sub.metric == Metric::Terms && keyed_subs::values(shard, &sub.field) > 0;
         total.saturating_add(if sub.metric == Metric::Terms && !numeric_terms {
             keyword_subs::reserved(shard, sub, parent, ranges)
+        } else if sub.metric == Metric::SignificantTerms {
+            // Under a top-level aggregation of one bucket: its candidates, as
+            // at the top level.
+            buckets.saturating_mul(crate::aggs::bucket::significant_collect::reserved(
+                shard, sub,
+            ))
         } else if crate::aggs::bucket::geo_grid_collect::kind_of(sub.metric).is_some() {
             // A grid's cells are counted with its own state; their
             // sub-aggregations here, one set a cell.

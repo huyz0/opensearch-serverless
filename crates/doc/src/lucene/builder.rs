@@ -292,9 +292,9 @@ impl Builder {
 
 impl Indexer {
     /// Adds a value whose field is not a mapped leaf of its own: a
-    /// `rank_feature`'s term of `_feature`, a join term, or a percolator's
-    /// extraction term. False for any
-    /// other value.
+    /// `rank_feature`'s term of `_feature`, a join term, a percolator's
+    /// extraction terms and minimum, or a path of `_field_names`. False for
+    /// any other value.
     pub(super) fn add_term_only(
         &mut self,
         numbers: &mut dyn FieldNumbers,
@@ -315,8 +315,36 @@ impl Indexer {
                 let n = self.slot(numbers, name, Some(Spec::meta_term()), None)?;
                 out.term(n, term.as_bytes());
             }
+            FieldValue::ExtractedTerm(term) => {
+                let n = self.slot(numbers, name, Some(Spec::meta_term()), None)?;
+                out.term(n, term);
+            }
+            FieldValue::ExtractionMinimum(msm) => {
+                let n = self.slot(numbers, name, Some(Spec::numeric_doc_value()), None)?;
+                out.doc_value(n, *msm);
+            }
+            FieldValue::FieldName => self.field_names(numbers, out, name)?,
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// `_field_names`' terms for the field `name`: its path and each parent's
+    /// (`FieldNamesFieldMapper.extractFieldNames`).
+    pub(super) fn field_names(
+        &mut self,
+        numbers: &mut dyn FieldNumbers,
+        out: &mut Builder,
+        name: &str,
+    ) -> Result<(), MappingError> {
+        let n = self.meta(numbers, MetaField::FieldNames)?;
+        let mut end = 0;
+        while let Some(dot) = name.get(end..).and_then(|rest| rest.find('.')) {
+            end = end.saturating_add(dot);
+            out.term(n, name.get(..end).unwrap_or(name).as_bytes());
+            end = end.saturating_add(1);
+        }
+        out.term(n, name.as_bytes());
+        Ok(())
     }
 }

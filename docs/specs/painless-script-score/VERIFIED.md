@@ -13,3 +13,5 @@ Run 2026-11-27 in a Linux cloud sandbox (emulator store, so numbers are provisio
 
 Not run: scores against a recorded Java OpenSearch; a keyword field read by a script (the engine's kind is covered in lucene-rust, not over this node's mapping).
 - AC-9: `a_metric_aggregation_reads_a_painless_script` in crates/node/tests/script_score_painless.rs
+- AC-10: `a_metric_script_runs_under_every_kind_of_bucket` in crates/node/tests/script_score_painless.rs, failed with the fix removed (each bucket's scripted maximum was null), run 2026-12-03 (Linux cloud container)
+- AC-11: `a_terms_over_a_number_script_buckets_its_values_as_doubles` in crates/node/tests/script_score_painless.rs, refused on main (the [terms] aggregation's [script] is not supported), run 2026-12-03 (Linux cloud container)

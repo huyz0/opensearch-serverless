@@ -49,26 +49,8 @@ pub(crate) fn date_range(
     point(PointRangeQuery::long_range(field, &[lower], &[upper]))
 }
 
-/// `RangeQueryBuilder.doToQuery` for numeric and date fields.
-pub(crate) fn range(
-    cx: &QueryContext<'_>,
-    field: &str,
-    from: Option<&Value>,
-    to: Option<&Value>,
-    include_lower: bool,
-    include_upper: bool,
-) -> Result<Clause, Failure> {
-    range_in(
-        cx,
-        field,
-        from,
-        to,
-        (include_lower, include_upper),
-        DateSpec::default(),
-    )
-}
-
-/// [`range`] with the `format` and `time_zone` the query names, which only a date field takes.
+/// `RangeQueryBuilder.doToQuery` for numeric and date fields, with the `format` and
+/// `time_zone` the query names, which only a date field takes.
 pub(crate) fn range_in(
     cx: &QueryContext<'_>,
     field: &str,

@@ -26,6 +26,8 @@
 - AC-7: a Painless `_script` sort orders hits by its number.
 - AC-8: a Painless `script` query matches the documents its script returns `true` for, alone and in a `bool` filter.
 - AC-9: a metric aggregation over a Painless `script` reads each document's value, and the refusals above are 400 with a stated reason.
+- AC-10: a metric's Painless `script` reads each document's value under a bucket aggregation (keyword and numeric `terms`, `histogram`, `filter`, `range`) as at the top level.
+- AC-11: a `terms` over a Painless `script` with a `value_type` of `float` or `double` (what Dashboards sends for a number scripted field) buckets the script's values as `DoubleTerms`, sub-aggregations included; a script without such a `value_type` (stock's string keys), a script beside a `field`, and a `value_type` beside a `field` are 400 as not supported yet. Its cost is the metric script's: the doc values the script reads, no request more.
 - AC-5: a Painless script costs the same object-store requests as the same search with an expression.
 
 ## Tests

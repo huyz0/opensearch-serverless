@@ -172,6 +172,7 @@ pub fn sub_nodes<S: BlobStore + 'static>(
                         crate::aggs::metric::collect::value_kind(sub, shard),
                     )
                 };
+                crate::aggs::metric::script_values::fill(&mut made, sub, &shard.meta.mapping)?;
                 // A bucket aggregation carries its own sub-aggregations.
                 with_subs::attach(&mut made, sub, shard, ords, queries)?;
                 subs.push(made);
@@ -336,6 +337,9 @@ fn build<S: BlobStore + 'static>(
     }
     if crate::aggs::metric::sketch_subs::is_sketch(agg.metric) {
         return crate::aggs::metric::sketch_subs::values(agg, result, owners);
+    }
+    if agg.metric == Metric::SignificantTerms {
+        return super::significant_collect::owned(agg, shard, result, owners);
     }
     if agg.metric == Metric::WeightedAvg {
         let sums = match result {

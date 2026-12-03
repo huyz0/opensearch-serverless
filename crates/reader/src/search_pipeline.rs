@@ -70,6 +70,16 @@ pub enum Refused {
     /// A phase processor's configuration is malformed, as the plugin reports
     /// it: 400 `parse_exception`.
     Parse(String),
+    /// As [`Self::Parse`], for a property of the wrong type: the answer also
+    /// names the processor type and the property.
+    Property {
+        /// The processor type, such as `score-ranker-processor`.
+        processor: String,
+        /// The property that has the wrong type.
+        property: String,
+        /// The reason.
+        reason: String,
+    },
 }
 
 /// A processor failed while running over a search: 500.

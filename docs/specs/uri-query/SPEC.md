@@ -6,7 +6,7 @@ Parity plan R10: the stock search-adjacent REST parameters. `q` and its companio
 
 ## Change
 
-`oss-reader` gains `dsl::uri_query::UriQuery`, which turns `q`, `df`, `default_operator`, `analyzer`, `analyze_wildcard` and `lenient` into the one `query_string` query the same body would give. `oss-node` reads them on `GET|POST [/{index}]/_search` and `GET|POST /{index}/_count` (`search_uri_query.rs`). On `_search` a `q` replaces a query in the body, as `RestSearchAction.parseSearchSource` does; on `_count` a query in the body wins over `q`, as `RestCountAction` reads the URL only when there is no body query. The built query is checked by the `query_string` parser, so what that query refuses (`analyze_wildcard=true`, an analyzer other than `standard`, an operator other than `and` or `or`) is refused here with its message. A flag that is not `true` or `false` is a 400.
+`oss-reader` gains `dsl::uri_query::UriQuery`, which turns `q`, `df`, `default_operator`, `analyzer`, `analyze_wildcard` and `lenient` into the one `query_string` query the same body would give. `oss-node` reads them on `GET|POST [/{index}]/_search` and `GET|POST /{index}/_count` (`search_uri_query.rs`). On `_search` a `q` replaces a query in the body, as `RestSearchAction.parseSearchSource` does; on `_count` a query in the body wins over `q`, as `RestCountAction` reads the URL only when there is no body query. The built query is checked by the `query_string` parser, so what that query refuses (an analyzer other than `standard`, `analyze_wildcard=true` beside an `analyzer`, an operator other than `and` or `or`) is refused here with its message. A flag that is not `true` or `false` is a 400.
 
 Not here: `_msearch`, `_search/template` and `_validate/query` (their routes keep refusing the parameter), and the other URL parameters of `_search` (`sort`, `_source`, `track_total_hits` and the rest).
 
@@ -35,4 +35,4 @@ None: a parameter that was refused is now served; nothing that worked changes.
 ## Risks
 
 - A `_count` with both `q` and a body `{}` counts every document here (the body has no query, so `q` applies); stock ignores `q` whenever there is a body.
-- `analyze_wildcard=true` is refused because the `query_string` query refuses it; stock accepts it.
+- `analyze_wildcard=true` beside an `analyzer` is refused because the `query_string` query refuses it; stock accepts it. Alone it is served ([reader-query-string](../reader-query-string/SPEC.md) AC-5).

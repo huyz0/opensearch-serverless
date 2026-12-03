@@ -2,13 +2,13 @@
 
 ## Serves
 
-The neural-search plugin's `hybrid` query and its normalization-processor, stage 1 of the hybrid-search plan (stage 2, RRF through score-ranker-processor, is separate). Builds on [search-pipelines](../search-pipelines/SPEC.md).
+The neural-search plugin's `hybrid` query and its normalization-processor, stage 1 of the hybrid-search plan (stage 2, RRF through score-ranker-processor, is [hybrid-rrf](../hybrid-rrf/SPEC.md)). Builds on [search-pipelines](../search-pipelines/SPEC.md).
 
 ## Change
 
 A top-level `hybrid` query (one to five sub-queries, `filter`, `pagination_depth`) and a pipeline `phase_results_processors` entry `normalization-processor` with `min_max` or `l2` normalisation and `arithmetic_mean`, `geometric_mean` or `harmonic_mean` combination, with weights. Every shard answers each sub-query from one shard open; the coordinator normalises each sub-query over all shards' hits, combines per document, and merges by the fused score (ties: document id within a shard, then shard order). The float arithmetic is the plugin's, so scores agree to the last bit; the fixtures are recorded from stock 3.10.0 in `fixtures/compat/hybrid`. The hybrid `filter` is pushed into each `knn` sub-query as its pre-filter and wraps every other sub-query. A `filter_query` request processor adds to the hybrid's own filter. The total is the count of documents any sub-query matches.
 
-Not changed: other query kinds, and searches with no hybrid query. Refused by name (501): `sort`, `post_filter`, aggregations, highlight, rescore, collapse, `explain`, `search_after`, `min_score`, `ltr_log`, point in time, named sub-queries, min_max bounds, RRF, `ignore_failure`, a second processor, a hybrid inside another query.
+Not changed: other query kinds, and searches with no hybrid query. Refused by name (501): `sort`, `post_filter`, aggregations, highlight, rescore, collapse, `explain`, `search_after`, `min_score`, `ltr_log`, point in time, named sub-queries, min_max bounds, `ignore_failure`, a second processor, a hybrid inside another query.
 
 ## Acceptance criteria
 

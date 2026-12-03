@@ -228,6 +228,88 @@ fn aggregate(node: &Node, aggs: &str) -> (u16, String) {
     (r.status, r.text())
 }
 
+/// The `value` of the metric `name` in `text`, the first one written.
+fn value_of(text: &str, name: &str) -> f64 {
+    let key = format!(r#""{name}":{{"value":"#);
+    let at = text
+        .find(&key)
+        .unwrap_or_else(|| panic!("{name} in {text}"))
+        + key.len();
+    text[at..]
+        .split('}')
+        .next()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or_else(|| panic!("{name} is not a number in {text}"))
+}
+
+// AC-10
+#[test]
+fn a_metric_script_runs_under_every_kind_of_bucket() {
+    on();
+    let node = start();
+    let metrics =
+        r#"{"s":{"max":{"script":"doc['year'].value * 2"}},"f":{"max":{"field":"year"}}}"#;
+    for bucket in [
+        r#"{"terms":{"field":"tag","size":1}"#,
+        r#"{"terms":{"field":"year","size":1}"#,
+        r#"{"histogram":{"field":"year","interval":1000}"#,
+        r#"{"filter":{"match_all":{}}"#,
+        r#"{"range":{"field":"year","ranges":[{"from":0}]}"#,
+    ] {
+        let (status, text) = aggregate(&node, &format!(r#"{{"b":{bucket},"aggs":{metrics}}}}}"#));
+        assert_eq!(status, 200, "{bucket}: {text}");
+        assert_eq!(
+            value_of(&text, "s"),
+            value_of(&text, "f") * 2.0,
+            "{bucket}: {text}"
+        );
+    }
+}
+
+// AC-11
+#[test]
+fn a_terms_over_a_number_script_buckets_its_values_as_doubles() {
+    on();
+    let node = start();
+    // Years 2010, 2002, 2002, 2001, 1999, doubled.
+    let script = r#""script":{"source":"doc['year'].value * 2","lang":"painless"}"#;
+    let (status, text) = aggregate(
+        &node,
+        &format!(
+            r#"{{"t":{{"terms":{{{script},"value_type":"float","size":2}},"aggs":{{"m":{{"max":{{"field":"year"}}}}}}}}}}"#
+        ),
+    );
+    assert_eq!(status, 200, "{text}");
+    assert!(
+        text.contains(
+            r#""sum_other_doc_count":2,"buckets":[{"key":4004.0,"doc_count":2,"m":{"value":2002.0}},{"key":3998.0,"doc_count":1,"m":{"value":1999.0}}]"#
+        ),
+        "{text}"
+    );
+    for (body, why) in [
+        (
+            format!(r#"{{"terms":{{{script}}}}}"#),
+            "without a [value_type]",
+        ),
+        (
+            format!(r#"{{"terms":{{{script},"value_type":"string"}}}}"#),
+            "without a [value_type]",
+        ),
+        (
+            format!(r#"{{"terms":{{{script},"field":"tag","value_type":"float"}}}}"#),
+            "[script] with a [field]",
+        ),
+        (
+            r#"{"terms":{"field":"tag","value_type":"float"}}"#.to_owned(),
+            "[value_type]",
+        ),
+    ] {
+        let (status, text) = aggregate(&node, &format!(r#"{{"t":{body}}}"#));
+        assert_eq!(status, 400, "{body}: {text}");
+        assert!(text.contains(why), "{body}: {text}");
+    }
+}
+
 // AC-9
 #[test]
 fn a_metric_aggregation_reads_a_painless_script() {

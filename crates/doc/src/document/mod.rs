@@ -23,7 +23,9 @@ mod vector;
 mod walk;
 
 pub use percolator::{
-    EXTRACTION_FAILED, PercolatorAnalyzer, PercolatorPolicy, extraction_result_field,
+    EXTRACTION_COMPLETE, EXTRACTION_FAILED, EXTRACTION_PARTIAL, Extracted, FIELD_VALUE_SEPARATOR,
+    PercolatorAnalyzer, PercolatorPolicy, extracted_terms_field, extraction_result_field,
+    minimum_should_match_field,
 };
 pub(crate) use preview::hash_order;
 pub use values::{FieldValue, parse_date};

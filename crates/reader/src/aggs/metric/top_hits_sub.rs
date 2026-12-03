@@ -7,7 +7,6 @@ use crate::OpenShard;
 use crate::aggs::metric::top_hits::{TopHitsPlan, TopHitsResult, plan};
 use crate::aggs::metric::{MetricAgg, Value};
 use crate::failure::Failure;
-use crate::fetch::docvalue_fields;
 use crate::search::{Hit, ShardError, SortValues};
 use crate::search_sort::KeyKind;
 
@@ -165,12 +164,7 @@ pub(crate) fn sub_values<S: BlobStore + 'static>(
         .iter()
         .flatten()
         .any(|(_, hits)| hits.len() > spec.from);
-    let fields = if spec.docvalue_fields.is_empty() {
-        // ALLOC: empty.
-        Ok(Vec::new())
-    } else {
-        docvalue_fields::resolve(&spec.docvalue_fields, &shard.meta.mapping)
-    };
+    let fields = super::top_hits::hit_fields(spec, &shard.meta.mapping);
     let fields = match fields {
         Ok(fields) => fields,
         Err(e) if fetches => return Err(e),

@@ -152,7 +152,6 @@ fn options_this_node_does_not_serve_are_refused_by_name() {
         (r#"{"stored_fields":"_none_"}"#, "stored_fields"),
         (r#"{"stored_fields":["n"]}"#, "stored_fields"),
         (r#"{"script_fields":{"x":{}}}"#, "script_fields"),
-        (r#"{"fields":["n"]}"#, "fields"),
     ] {
         assert_eq!(
             refused(body),
@@ -342,6 +341,31 @@ fn explain_is_asked_per_hit_and_refused_for_queries_the_engine_cannot_explain() 
         r#"{"query":{"term":{"tag":"nothing"}},"aggs":{"t":{"top_hits":{"explain":true}}}}"#,
     );
     assert!(none.explanations.is_empty());
+}
+
+#[test]
+fn a_fields_array_is_read_from_the_source_of_each_hit() {
+    assert_eq!(
+        spec_of(r#"{"fields":["n",{"field":"tag"}]}"#).fields.len(),
+        2
+    );
+    let shard = shard("th-source-fields");
+    let t = top(
+        &shard,
+        r#"{"aggs":{"t":{"top_hits":{"fields":["n"],"size":1}}}}"#,
+    );
+    assert_eq!(t.fields.len(), 1);
+    assert!(t.fields.iter().all(|f| f.source.is_some()));
+    let both = run(
+        &shard,
+        r#"{"aggs":{"t":{"top_hits":{"fields":["n"],"docvalue_fields":["n"]}}}}"#,
+    )
+    .expect_err("refused");
+    assert!(
+        both.failure.reason.contains("[fields] together with"),
+        "{}",
+        both.failure.reason
+    );
 }
 
 #[test]
