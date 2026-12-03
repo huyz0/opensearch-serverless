@@ -137,6 +137,8 @@ pub mod ism_run;
 pub mod ism_setting;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ism_threshold;
+#[cfg(feature = "writer")]
+pub mod ism_watch;
 pub mod job_loop;
 #[cfg(feature = "reader")]
 pub mod jobs;
