@@ -262,6 +262,7 @@ pub(crate) fn field_type<'m>(
 
 /// `MappedFieldType.termQuery` for each type of the subset.
 pub(crate) fn term(cx: &QueryContext<'_>, field: &str, value: &Value) -> Result<Clause, Failure> {
+    crate::unmapped::refuse_source(field)?;
     if cx
         .mapping
         .get(field)

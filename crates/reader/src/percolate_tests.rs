@@ -26,23 +26,33 @@ fn a_search_reserves_each_percolate_query_s_segment_and_matches() {
     let two = ["{\"a\":\"y\"}".to_owned(), "{\"a\":\"z\"}".to_owned()];
     let segments = estimate_bytes(&records(&docs)).saturating_add(estimate_bytes(&records(&two)));
     let batches = 2 * crate::percolate_candidates::BATCH_RESERVED;
-    assert_eq!(reserved(Some(&query), 0, 10), segments + batches);
+    assert_eq!(reserved(Some(&query), 0, 10, false), segments + batches);
     assert_eq!(
-        reserved(Some(&query), 1_000, 0),
+        reserved(Some(&query), 1_000, 0, false),
         segments + batches + 2 * 1_000 * BYTES_A_STORED_QUERY
     );
-    assert_eq!(reserved(None, 1_000, 10), 0);
+    assert_eq!(reserved(None, 1_000, 10, false), 0);
     let plain = parse_stored(r#"{"match_all":{}}"#).expect("query");
-    assert_eq!(reserved(Some(&plain), 1_000, 10), 0);
+    assert_eq!(reserved(Some(&plain), 1_000, 10, false), 0);
     // The slots of each hit the window can hold, at most the shard's.
     let slots = |docs: usize| crate::percolate_slots::BYTES_A_HIT + 4 * docs;
     assert_eq!(
-        reserved(Some(&query), 1_000, 10) - reserved(Some(&query), 1_000, 0),
+        reserved(Some(&query), 1_000, 10, false) - reserved(Some(&query), 1_000, 0, false),
         10 * (slots(1) + slots(2))
     );
     assert_eq!(
-        reserved(Some(&query), 3, 10) - reserved(Some(&query), 3, 0),
+        reserved(Some(&query), 3, 10, false) - reserved(Some(&query), 3, 0, false),
         3 * (slots(1) + slots(2))
+    );
+    // With highlighting, the plan's copy of every given document.
+    let copy = |d: &[String]| {
+        d.iter()
+            .map(|d| d.len() + std::mem::size_of::<String>())
+            .sum::<usize>()
+    };
+    assert_eq!(
+        reserved(Some(&query), 3, 10, true) - reserved(Some(&query), 3, 10, false),
+        copy(&docs) + copy(&two)
     );
 }
 

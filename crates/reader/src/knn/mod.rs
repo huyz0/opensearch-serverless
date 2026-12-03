@@ -40,6 +40,9 @@ pub struct KnnResults {
     scopes: HashMap<usize, String>,
     /// The in-memory segment of each `percolate` node of several documents.
     overlays: HashMap<usize, crate::overlay::Overlay>,
+    /// The matches of each `percolate` node whose stored query the
+    /// highlighter cannot read, with what it is.
+    unhighlightable: HashMap<usize, (Vec<i32>, &'static str)>,
 }
 
 impl KnnResults {
@@ -67,6 +70,17 @@ impl KnnResults {
     /// The in-memory segment kept for the `percolate` node at `addr`.
     pub(crate) fn overlay(&self, addr: usize) -> Option<&crate::overlay::Overlay> {
         self.overlays.get(&addr)
+    }
+
+    /// Keeps the matches of the `percolate` node at `addr` whose stored
+    /// query the highlighter cannot read, `what` naming the first.
+    pub(crate) fn keep_unhighlightable(&mut self, addr: usize, docs: Vec<i32>, what: &'static str) {
+        self.unhighlightable.insert(addr, (docs, what));
+    }
+
+    /// [`KnnResults::keep_unhighlightable`]'s matches for `addr`.
+    pub(crate) fn unhighlightable(&self, addr: usize) -> Option<&(Vec<i32>, &'static str)> {
+        self.unhighlightable.get(&addr)
     }
 
     /// Records `answer` as the node at address `addr`'s.
@@ -159,10 +173,11 @@ fn illegal(reason: String) -> Failure {
     Failure::plain("illegal_argument_exception", reason)
 }
 
-/// Whether `knn` names a field the mapping lacks and asked to ignore that:
-/// it then matches nothing and is not checked further.
+/// Whether `knn` names a field `fieldMapper` does not find and asked to
+/// ignore that: it then matches nothing and is not checked further. A
+/// missing field read as text is found, so it is not ignored.
 fn ignored(knn: &Knn, cx: &QueryContext<'_>) -> bool {
-    knn.ignore_unmapped && cx.mapping.get(&knn.field).is_none()
+    knn.ignore_unmapped && matches!(cx.field(&knn.field), Ok(None))
 }
 
 /// A query that matches no document.

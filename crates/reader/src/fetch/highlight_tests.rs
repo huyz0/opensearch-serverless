@@ -332,6 +332,7 @@ fn the_scratch_bound_grows_with_the_source_and_the_tags() {
                 word_boundary: false,
             },
         }],
+        percolate: None,
     };
     let small = scratch_for(10, &mk("a"));
     assert!(small > scratch_for(5, &mk("a")));

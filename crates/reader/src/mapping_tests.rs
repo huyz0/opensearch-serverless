@@ -419,3 +419,24 @@ fn the_object_paths_stop_being_recorded_at_the_field_limit() {
     assert!(m.is_object(&format!("o{}", MAX_FIELDS - 1)));
     assert!(!m.is_object(&format!("o{MAX_FIELDS}")));
 }
+
+#[test]
+fn an_object_typed_explicitly_is_an_object_not_a_field() {
+    let m = Mapping::from_json(
+        r#"{"properties":{"o":{"type":"object","properties":{"a":{"type":"keyword"}}},"e":{"type":"object"},"off":{"type":"object","enabled":false}}}"#,
+    )
+    .expect("mapping");
+    for name in ["o", "e", "off"] {
+        assert!(m.is_object(name), "{name}");
+        assert_eq!(ty(&m, name), None, "{name}");
+    }
+    assert_eq!(ty(&m, "o.a"), Some(FieldType::Keyword));
+    // A mapping of objects alone is a mapping, as `documentMapper` is.
+    let objects = Mapping::from_json(r#"{"properties":{"e":{"type":"object"}}}"#).expect("m");
+    assert!(!objects.is_empty());
+    assert!(
+        Mapping::from_json(r#"{"properties":{}}"#)
+            .expect("m")
+            .is_empty()
+    );
+}

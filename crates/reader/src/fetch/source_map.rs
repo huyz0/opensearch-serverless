@@ -96,7 +96,7 @@ pub(super) fn spread(s: &str) -> u32 {
 /// `aggs::metric::hash_order` models, here without its quadratic count).
 /// A bucket of more than eight keys in a larger table becomes a tree, which
 /// is not modelled.
-pub(super) fn java_hash_order(keys: &[&str], order: &mut Vec<usize>) {
+pub(crate) fn java_hash_order(keys: &[&str], order: &mut Vec<usize>) {
     let mut cap: u32 = 16;
     // Keys per bucket while the table is under 64, where a full bucket
     // resizes it.
