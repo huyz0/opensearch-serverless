@@ -114,11 +114,11 @@ fn a_nested_filters_is_written_under_its_bucket() {
 
 // AC-4
 #[test]
-fn a_filter_under_a_keyword_terms_is_still_refused() {
+fn a_filter_under_a_keyword_terms_under_a_range_is_still_refused() {
     let shard = shard("nested-filter-keyword");
     let err = run(
         &shard,
-        r#"{"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"f":{"filter":{"match_all":{}}}}}}}"#,
+        r#"{"aggs":{"o":{"range":{"field":"n","ranges":[{"to":100}]},"aggs":{"t":{"terms":{"field":"tag"},"aggs":{"f":{"filter":{"match_all":{}}}}}}}}}"#,
     )
     .expect_err("refused");
     assert_eq!(err.status, 400);

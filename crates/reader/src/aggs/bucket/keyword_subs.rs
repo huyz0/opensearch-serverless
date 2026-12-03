@@ -45,8 +45,7 @@ fn resolved<S: BlobStore + 'static>(
     for sub in &agg.subs {
         check_order(sub)?;
         let r = resolve(sub, shard)?;
-        let numeric_terms = sub.metric == Metric::Terms && matches!(r, Resolved::Numeric(_));
-        if keyword_parent && (numeric_terms || (nested_subs::is_nested(sub) && !is_join(sub))) {
+        if keyword_parent && deferred_kind(sub, &r) {
             return Err(ShardError {
                 status: 400,
                 failure: Failure::plain(
@@ -63,6 +62,22 @@ fn resolved<S: BlobStore + 'static>(
         out.push(r);
     }
     Ok(out)
+}
+
+/// Whether `sub`, resolved as `r`, is a bucket aggregation a keyword `terms`
+/// serves only at the top of a request, in two passes
+/// ([`keyword_two_pass`](super::keyword_two_pass)): a numeric `terms`, or a
+/// bucket aggregation other than a `nested` or `reverse_nested`.
+fn deferred_kind(sub: &MetricAgg, r: &Resolved) -> bool {
+    let numeric_terms = sub.metric == Metric::Terms && matches!(r, Resolved::Numeric(_));
+    numeric_terms || (nested_subs::is_nested(sub) && !is_join(sub))
+}
+
+/// Whether `sub`, resolved on `shard`, is a numeric `terms` or a bucket
+/// aggregation other than a `nested` or `reverse_nested`; a sub-aggregation that
+/// does not resolve is not.
+pub fn deferred<S: BlobStore + 'static>(sub: &MetricAgg, shard: &OpenShard<S>) -> bool {
+    resolve(sub, shard).is_ok_and(|r| deferred_kind(sub, &r))
 }
 
 /// Whether `agg` is a `nested` or `reverse_nested`, one bucket an owner.
@@ -97,6 +112,20 @@ pub fn node<S: BlobStore + 'static>(
     if agg.metric == Metric::RareTerms {
         return super::rare_collect::node(agg, shard, ords);
     }
+    terms_node(agg, shard, ords, queries, None, true)
+}
+
+/// The engine's node for the keyword `terms` `agg`, counting the terms
+/// `restrict` accepts in place of its `include` and `exclude`'s when given;
+/// `refuse` refuses its bucket sub-aggregations.
+pub fn terms_node<S: BlobStore + 'static>(
+    agg: &MetricAgg,
+    shard: &OpenShard<S>,
+    ords: &mut HashMap<String, std::sync::Arc<GlobalOrds>>,
+    queries: &mut Queries<'_>,
+    restrict: Option<lucene_aggs::bucket_aggs::AcceptedOrds>,
+    refuse: bool,
+) -> Result<AggNode, ShardError> {
     if !ords.contains_key(&agg.field) {
         let built = shard
             .reader
@@ -107,13 +136,14 @@ pub fn node<S: BlobStore + 'static>(
         ords.insert(agg.field.clone(), built);
     }
     let spec = spec_of(agg);
-    let accepted = match ords.get(&agg.field) {
-        Some(g) => keyword_collect::accepted_ords(shard, &agg.field, g, &spec)?,
-        None => None,
+    let accepted = match (restrict, ords.get(&agg.field)) {
+        (Some(r), _) => Some(r),
+        (None, Some(g)) => keyword_collect::accepted_ords(shard, &agg.field, g, &spec)?,
+        (None, None) => None,
     };
     let mut engine = keyword_collect::node(&agg.field, &spec, accepted);
     if let AggNode::Terms { subs, .. } = &mut engine {
-        *subs = sub_nodes(agg, shard, ords, queries, true)?;
+        *subs = sub_nodes(agg, shard, ords, queries, refuse)?;
     }
     Ok(engine)
 }
@@ -174,13 +204,18 @@ pub fn reserved<S: BlobStore + 'static>(
     ranges: QueryRanges<'_>,
 ) -> usize {
     let spec = spec_of(agg);
-    let nested = agg.subs.iter().filter(|s| s.metric == Metric::Terms);
+    let later = agg.subs.iter().filter(|s| deferred(s, shard));
+    let nested = agg
+        .subs
+        .iter()
+        .filter(|s| s.metric == Metric::Terms && !deferred(s, shard));
     let joins = agg.subs.iter().filter(|s| is_join(s));
     let scalars = agg
         .subs
         .len()
         .saturating_sub(nested.clone().count())
-        .saturating_sub(joins.clone().count());
+        .saturating_sub(joins.clone().count())
+        .saturating_sub(later.clone().count());
     let own = keyword_collect::reserved_bytes(shard, &agg.field, &spec, scalars, parent);
     let (terms, _, _) = keyword_collect::dictionary(shard, &agg.field);
     // A sketch for every (owner, term) cell the engine sees.
@@ -198,10 +233,21 @@ pub fn reserved<S: BlobStore + 'static>(
         total.saturating_add(reserved(shard, sub, under, ranges))
     });
     // A document can be in every bucket a multi-valued field gives it.
-    joins.fold(total, |total, sub| {
+    let total = joins.fold(total, |total, sub| {
         total.saturating_add(nested_subs::reserved(
             shard, sub, under.kept, under.kept, ranges,
         ))
+    });
+    // Served at the top only: a second pass holds the terms again, and the
+    // bucket sub-aggregations under the `shard_size` terms it keeps.
+    if later.clone().next().is_none() || parent.cells > 1 || parent.kept > 1 {
+        return total;
+    }
+    // A `missing` term no segment holds is one more, as the plan counts it.
+    let with_missing = terms.saturating_add(usize::from(spec.keyword.missing.is_some()));
+    let kept = spec.shard_size.min(with_missing).max(1);
+    later.fold(total.saturating_add(own), |total, sub| {
+        total.saturating_add(nested_subs::reserved(shard, sub, kept, kept, ranges))
     })
 }
 
@@ -235,7 +281,7 @@ pub fn sub_values<S: BlobStore + 'static>(
         let made = if numeric_terms {
             nested_subs::numeric_terms(sub, shard, result, total)?
         } else {
-            build(sub, shard, result, total)?
+            build(sub, shard, result, total, true)?
         };
         for (list, value) in values.iter_mut().zip(made) {
             list.push(value);
@@ -254,6 +300,7 @@ fn build<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     result: Option<AggResult>,
     owners: usize,
+    refuse: bool,
 ) -> Result<Vec<Value>, ShardError> {
     if nested_subs::is_nested(agg) {
         return nested_subs::build(agg, shard, result, owners);
@@ -313,7 +360,7 @@ fn build<S: BlobStore + 'static>(
         // ALLOC: as above.
         .collect();
     let total: usize = results.iter().map(|r| r.buckets.len()).sum();
-    let (meta, values) = sub_values(agg, shard, subs, total, true)?;
+    let (meta, values) = sub_values(agg, shard, subs, total, refuse)?;
     for r in &mut results {
         // ALLOC: one entry a sub-aggregation, bounded by the request's.
         r.sub_meta.clone_from(&meta);
@@ -324,7 +371,7 @@ fn build<S: BlobStore + 'static>(
         r.subs = lists.by_ref().take(r.buckets.len()).collect();
         // The minimum applies before the cut, as `BucketSelectionStrategy`.
         r.apply_shard_min();
-        order_by_sub(r);
+        r.order_by_sub();
     }
     // ALLOC: one box an owning bucket, bounded as above.
     Ok(results
@@ -332,48 +379,6 @@ fn build<S: BlobStore + 'static>(
         .map(|r| Value::KeywordTerms(Box::new(r)))
         // ALLOC: one box an owning bucket, as above.
         .collect())
-}
-
-/// Orders `r`'s buckets by the sub-aggregation its spec names, keeps the best
-/// `shard_size` and counts the others' documents as other
-/// (`BucketSelectionStrategy`): the engine has kept every bucket.
-fn order_by_sub(r: &mut KeywordTermsResult) {
-    let Some(order) = r.spec.sub_order.clone() else {
-        return;
-    };
-    let target = sub_order::target(&order, r.sub_meta.iter().map(|m| m.0.as_str()));
-    // ALLOC: one value a bucket, bounded by the buckets.
-    let values: Vec<f64> = r
-        .subs
-        .iter()
-        .map(|list| target.as_ref().map_or(f64::NAN, |t| t.sort(list)))
-        // ALLOC: as above.
-        .collect();
-    // ALLOC: one reference a bucket, as above.
-    let terms: Vec<&str> = r.buckets.iter().map(|b| b.0.as_str()).collect();
-    let rank = sub_order::ranked(&order, &values, &terms);
-    let keep = r.spec.shard_size.min(rank.len());
-    let mut buckets = std::mem::take(&mut r.buckets);
-    let mut subs = std::mem::take(&mut r.subs);
-    // ALLOC: one entry a kept bucket, at most the shard size.
-    let mut kept_buckets = Vec::with_capacity(keep);
-    // ALLOC: as above.
-    let mut kept_subs = Vec::with_capacity(keep);
-    for (rank_at, at) in rank.into_iter().enumerate() {
-        let (Some(bucket), Some(list)) = (buckets.get_mut(at), subs.get_mut(at)) else {
-            continue;
-        };
-        let bucket = std::mem::take(bucket);
-        let list = std::mem::take(list);
-        if rank_at < keep {
-            kept_buckets.push(bucket);
-            kept_subs.push(list);
-        } else {
-            r.other_doc_count = r.other_doc_count.saturating_add(bucket.1);
-        }
-    }
-    r.buckets = kept_buckets;
-    r.subs = kept_subs;
 }
 
 /// Checks the order of the `terms`, `histogram` or `date_histogram` `agg` by a
@@ -420,7 +425,7 @@ pub fn empty_values<S: BlobStore + 'static>(
         {
             nested_subs::numeric_terms(sub, shard, None, 1)?
         } else {
-            build(sub, shard, None, 1)?
+            build(sub, shard, None, 1, true)?
         };
         out.push(made.into_iter().next().unwrap_or(Value::ValueCount(0)));
     }
@@ -446,7 +451,26 @@ pub fn value<S: BlobStore + 'static>(
     if agg.subs.is_empty() {
         return keyword_collect::value(&spec_of(agg), result);
     }
-    build(agg, shard, result, 1)?
+    one_value(agg, shard, result, true)
+}
+
+/// [`value`] of a keyword `terms` whose bucket sub-aggregations are served
+/// ([`terms_node`] with `refuse` false).
+pub fn served_value<S: BlobStore + 'static>(
+    agg: &MetricAgg,
+    shard: &OpenShard<S>,
+    result: Option<AggResult>,
+) -> Result<Value, ShardError> {
+    one_value(agg, shard, result, false)
+}
+
+fn one_value<S: BlobStore + 'static>(
+    agg: &MetricAgg,
+    shard: &OpenShard<S>,
+    result: Option<AggResult>,
+    refuse: bool,
+) -> Result<Value, ShardError> {
+    build(agg, shard, result, 1, refuse)?
         .into_iter()
         .next()
         .ok_or_else(|| engine_error("an aggregation result of another kind"))

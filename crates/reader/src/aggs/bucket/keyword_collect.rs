@@ -330,6 +330,19 @@ pub fn accepted_ords<S: BlobStore + 'static>(
         include.as_ref().is_none_or(|m| m.matches(term))
             && !exclude.as_ref().is_some_and(|m| m.matches(term))
     };
+    accepted_where(shard, field, ords, spec, accepts).map(Some)
+}
+
+/// The global ordinals of the terms `accepts` takes, numbered as
+/// [`accepted_ords`] numbers them: with `spec`'s `missing` term among them
+/// where it sorts when no segment holds it.
+pub fn accepted_where<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    field: &str,
+    ords: &GlobalOrds,
+    spec: &TermsSpec,
+    accepts: impl Fn(&[u8]) -> bool,
+) -> Result<AcceptedOrds, ShardError> {
     let missing = spec.keyword.missing.as_ref().map(|m| m.as_bytes());
     let count = ords.value_count();
     // ALLOC: one bit a global ordinal, reserved by `reserved_bytes`.
@@ -365,11 +378,11 @@ pub fn accepted_ords<S: BlobStore + 'static>(
         }
     }
     let Some(m) = missing.filter(|_| !holds_missing) else {
-        return Ok(Some(AcceptedOrds {
+        return Ok(AcceptedOrds {
             count: count as u64,
             // ALLOC: the bits, as above.
             bits: bits.into(),
-        }));
+        });
     };
     // The inserted term takes the ordinal `before_missing`: every later
     // ordinal moves up one.
@@ -390,10 +403,10 @@ pub fn accepted_ords<S: BlobStore + 'static>(
     if accepts(m) {
         set_bit(&mut shifted, before_missing);
     }
-    Ok(Some(AcceptedOrds {
+    Ok(AcceptedOrds {
         count: (count as u64).saturating_add(1),
         bits: shifted.into(),
-    }))
+    })
 }
 
 /// The shard-level result of a keyword `terms` from the engine's `result`.

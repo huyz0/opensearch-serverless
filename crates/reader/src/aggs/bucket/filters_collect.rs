@@ -60,7 +60,7 @@ fn collect_queries(
 }
 
 /// How many queries the filters of `agg` and its sub-aggregations hold.
-fn tree_queries(agg: &MetricAgg) -> usize {
+pub(crate) fn tree_queries(agg: &MetricAgg) -> usize {
     agg.subs.iter().fold(own_queries(agg), |n, sub| {
         n.saturating_add(tree_queries(sub))
     })

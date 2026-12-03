@@ -152,6 +152,8 @@ src/aggs/bucket/keyword_options_tests.rs	new		tests of the keyword-only options 
 src/aggs/bucket/keyword_subs.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/GlobalOrdinalsStringTermsAggregator.java@3.10.0	the sub-aggregation nodes under the keyword terms node and their per-bucket values
 src/aggs/bucket/keyword_order_tests.rs	new		tests of a keyword terms ordered by a metric sub-aggregation on a real index
 src/aggs/bucket/keyword_subs_tests.rs	new		tests of keyword terms sub-aggregations on a real index
+src/aggs/bucket/keyword_two_pass.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/BestBucketsDeferringCollector.java@3.10.0	a top-level keyword terms' bucket sub-aggregations in two passes, the second over the kept terms
+src/aggs/bucket/keyword_two_pass_tests.rs	new		bucket sub-aggregations of a top-level keyword terms, end to end
 src/aggs/bucket/keyword_terms_tests.rs	new		tests of keyword terms reduce and writing
 src/aggs/bucket/keyword_collect_tests.rs	new		tests of keyword terms on a real index
 src/prefetch/mod.rs	new		the open prefetch: the small and pinned files a cold open reads whole, fetched together; the Java downloads whole commits at open instead

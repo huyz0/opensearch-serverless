@@ -16,12 +16,11 @@
 use std::collections::HashMap;
 
 use crate::aggs::metric::collect_needs::needs;
-use lucene_aggs::bucket_aggs::{AggNode, AggResult, CardinalityKind, Globals, aggregate_tree};
+use lucene_aggs::bucket_aggs::{AggNode, AggResult, CardinalityKind};
 use lucene_aggs::metric_aggs::{MetricState, Source, ValueKind};
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
 use lucene_search::multi_segment::OpenSegment;
-use lucene_search::segment_match::MinScore;
 use oss_blob::BlobStore;
 
 use crate::OpenShard;
@@ -30,8 +29,8 @@ use crate::aggs::bucket::date_histogram::reduce_results as reduce_dates;
 use crate::aggs::bucket::histogram::reduce_results;
 use crate::aggs::bucket::{
     composite_collect, date_histogram_collect, date_histogram_spec, filters_collect,
-    histogram_collect, histogram_spec, keyword_subs, range_collect, terms_collect, terms_spec,
-    with_subs,
+    histogram_collect, histogram_spec, keyword_subs, keyword_two_pass, range_collect,
+    terms_collect, terms_spec, with_subs,
 };
 use crate::aggs::metric::geo;
 use crate::aggs::metric::hll::Hll;
@@ -308,6 +307,8 @@ pub fn collect<S: BlobStore + 'static>(
     let mut ords = HashMap::new();
     // ALLOC: one entry a `scripted_metric`, bounded by the request's.
     let mut scripted: HashMap<usize, scripted_metric::Prepared> = HashMap::new();
+    // ALLOC: one plan a top-level keyword `terms`, bounded by the request's.
+    let mut plans: HashMap<usize, keyword_two_pass::Plan> = HashMap::new();
     for (i, (agg, r)) in aggs.iter().zip(&resolved).enumerate() {
         let precision = match agg.metric {
             Metric::Cardinality => agg
@@ -336,7 +337,17 @@ pub fn collect<S: BlobStore + 'static>(
                 nodes.push(made);
             }
             Resolved::Keyword => {
-                nodes.push(keyword_subs::node(agg, shard, &mut ords, &mut queries)?)
+                let plan = keyword_two_pass::plan(agg, shard, &mut ords)?;
+                let made = keyword_two_pass::node(
+                    agg,
+                    &plan,
+                    shard,
+                    &mut ords,
+                    filters.get(i),
+                    &mut queries,
+                )?;
+                nodes.push(made);
+                plans.insert(i, plan);
             }
             Resolved::Grid => {
                 let mut made = crate::aggs::bucket::geo_grid_collect::node(agg);
@@ -363,37 +374,13 @@ pub fn collect<S: BlobStore + 'static>(
             Resolved::Unmapped | Resolved::Hits | Resolved::Composite(false) => {}
         }
     }
-    let mut results = if nodes.is_empty() {
-        // ALLOC: empty.
-        Vec::new()
-    } else {
-        // ALLOC: one index a segment: one slice, the whole shard in order.
-        let slices = [(0..segments.len()).collect::<Vec<usize>>()];
-        // A `top_hits` under a bucket scores the query, behind no `min_score`.
-        let scoring = MinScore {
-            min: f32::NEG_INFINITY,
-            norms,
-        };
-        aggregate_tree(
-            segments,
-            shard.reader.segment_readers(),
-            query,
-            &nodes,
-            &Globals::new(&ords).with_bucket_limit(BUCKET_LIMIT),
-            &slices,
-            nodes.iter().any(AggNode::needs_scores).then_some(&scoring),
-        )
-        .map_err(|e| match e {
-            lucene_search::Error::TooManyBuckets(made, limit) => {
-                terms_collect::too_many_buckets(made, limit)
-            }
-            e => engine_error(&e),
-        })?
-        .into_iter()
-        .next()
-        .unwrap_or_default()
-    }
-    .into_iter();
+    let run = keyword_two_pass::Run {
+        shard,
+        segments,
+        query,
+        norms,
+    };
+    let mut results = run.engine(&nodes, &ords)?.into_iter();
     // ALLOC: one result an aggregation, as above.
     let mut parts = Vec::with_capacity(aggs.len());
     for (i, (agg, r)) in aggs.iter().zip(resolved).enumerate() {
@@ -433,10 +420,13 @@ pub fn collect<S: BlobStore + 'static>(
                 crate::aggs::bucket::geo_grid_collect::value(agg, shard, results.next())?,
             ),
             Resolved::Queries => (Format::Raw, with_subs::value(agg, shard, results.next())?),
-            Resolved::Keyword => (
-                Format::Raw,
-                keyword_subs::value(agg, shard, results.next())?,
-            ),
+            Resolved::Keyword => {
+                let plan = plans.remove(&i).unwrap_or(keyword_two_pass::Plan::Plain);
+                let filters = filters.get(i);
+                let made =
+                    keyword_two_pass::value(agg, &plan, &run, &mut ords, filters, results.next());
+                (Format::Raw, made?)
+            }
         };
         parts.push(Partial {
             // ALLOC: one name an aggregation, as above.
