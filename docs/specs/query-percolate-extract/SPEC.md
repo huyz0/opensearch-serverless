@@ -41,10 +41,11 @@ The walk runs over the reader's built `Clause` the way Lucene's `visit` walks th
 
 This is in `crates/reader/src/percolate.rs`. It is sound over today's data, where every stored query is `failed`.
 
-- **The terms.** After the in-memory segment is built, its terms are listed as `field\0term`, over every field, in `TermsEnum` order. The list's bytes are reserved first, from the segment's term count and bytes, and so are the clauses built from it.
-- **The query, per segment of the percolator index:**
-  - If the terms plus one fit in the max clause count, a `CoveringQuery` with one `TermQuery` per term on `<field>.extracted_terms`, whose minimum is the numeric doc value `<field>.minimum_should_match_field`, ORed with `extraction_result:failed`.
-  - Otherwise a `TermInSetQuery` over the terms, ORed with `failed`.
+- **The terms.** After the in-memory segment is built, its terms are walked as `field\0term`, over every field (nested documents included), in `TermsEnum` order. They are streamed into one reused key buffer, never listed.
+- **The candidates, per segment of the percolator index,** are what Java's candidate query matches. That query is a `CoveringQuery` with one `TermQuery` per document term on `<field>.extracted_terms`, whose minimum is the numeric doc value `<field>.minimum_should_match_field`, ORed with `extraction_result:failed`:
+  - Each document term's postings in `<field>.extracted_terms` add one to a per-document count. A document is a candidate when its count reaches its minimum (at least 1; a document without one never does, as `CoveringScorer` treats a missing value), or when it holds `failed`. The minimum is read as NUMERIC, or as a single-valued SORTED_NUMERIC.
+  - This gives the covering query's matches without building it, so no fallback is needed above the max clause count. Java falls back to a `TermInSetQuery` there, which drops the minimum. The port's count keeps it, which is narrower and still sound. The counts take 4 bytes per document of the segment, reserved with the rest of a stored query's bytes before the search.
+  - A segment without `<field>.extracted_terms` takes the postings of `failed` alone, with no counts.
   - A segment whose field infos hold `<field>.range_field`, written by a Java writer, takes every live document as a candidate. No range query is built, so a range extraction Java counted in the minimum cannot drop a match.
 - **Verification** is unchanged from slice 1. The shortcut for `complete` matches is slice 3.
 
@@ -85,10 +86,11 @@ The checks run at index time and when a stored query is verified.
   - Duplicate `filter` clauses stay verified. A `must_not` visited with a `should` unverifies.
   - No input panics.
 - AC-2: (part A) stored queries as JSON, parsed and built by the reader, give the result `QueryAnalyzer` gives the query OpenSearch 3.10's `toQuery` builds for the same JSON, read from both sources. A recording from the Java jars replaces the reading when they can be run here. They cover `term`, `terms`, `match` (one word and two, `and`), `match_phrase`, `bool` with every occur and `minimum_should_match`, `dis_max`, `constant_score`, `function_score`, `span_term`, `span_or` and `match_all`. A range and `nested` give `UNKNOWN`, the stated difference, and their fixtures record Java's result beside it.
-- AC-3: (part B) a percolate returns the same matches as verifying every stored query, over a fixed set and over a seeded random duel (stored queries × documents, as Java's `CandidateQueryTests.testDuel`).
-  - The fixed set includes a document of 1,023 and of 1,024 distinct terms, an empty document, a `documents` array whose match is in the second document, nested documents, and stored queries with only `failed`.
-  - A Java-written segment with `range_field` keeps its range queries as candidates.
-- AC-4: (part B) a cold percolate's requests and round trips at 1 document term and at 1,023 are `exact` rows of `docs/request-budgets.md`, enforced by `crates/node/tests/percolate.rs`. The candidate list's bytes are reserved before allocation. A reservation one byte short is refused.
+- AC-3: (part B) a percolate returns the same matches as verifying every stored query: every stored query that matches a document is a candidate.
+  - This holds over a seeded random duel (stored queries × documents, as Java's `CandidateQueryTests.testDuel`). Each stored query's fields are written from part A's analysis, as part C will write them, and the duel also shows that some stored queries are narrowed away.
+  - The fixed set includes a document of 1,023 and of 1,024 distinct terms, terms split over batches by bytes, an empty document, a `documents` array whose match is in the second document, nested documents, a minimum reached only across fields, deleted stored queries, and stored queries with only `failed`.
+  - A segment with `range_field` keeps every live document as a candidate.
+- AC-4: (part B, checked once part C writes the fields) a cold percolate's requests and round trips at 1 document term and at 1,023 are `exact` rows of `docs/request-budgets.md`, enforced by `crates/node/tests/percolate.rs`, over a stored segment whose `extracted_terms` spans several pages. The counts and the term batch are reserved before allocation. A reservation one byte short is refused.
 - AC-5: (part C) a stored query is indexed with Java's fields:
   - a term: `f\0v`, `complete`, msm 1;
   - two terms under `must`: both, `complete`, msm 2;
@@ -105,7 +107,7 @@ The checks run at index time and when a stored query is verified.
 
 - Tests by part:
   - A: `crates/reader/src/percolate_analyze/tests*.rs`.
-  - B: `crates/reader/src/percolate_tests.rs` and `crates/node/tests/percolate.rs`.
+  - B: `crates/reader/src/percolate_candidates_tests.rs`, `percolate_duel_tests.rs` and, with part C, `crates/node/tests/percolate.rs`.
   - C: `crates/doc/tests/percolator.rs`, `crates/writer/tests/it/shard_percolator.rs` and `crates/node/src/writer/percolator_check_tests.rs`.
   - D: `percolator_check_tests.rs` and `crates/node/tests/percolator.rs`.
 - Each test fails first. Planted faults:
@@ -116,7 +118,8 @@ The checks run at index time and when a stored query is verified.
   - the pin guard off;
   - the unmapped and as-text guards off;
   - the covering minimum ignored;
-  - `failed` dropped from the covering branch, and separately from the fallback;
+  - a missing minimum read as 0;
+  - `failed` dropped from the candidates;
   - the `range_field` fallback off;
   - a replay refusing on an analysis error;
   - the msm doc value written as SORTED_NUMERIC.
@@ -124,7 +127,7 @@ The checks run at index time and when a stored query is verified.
 ## S3 request budget
 
 - **Index time:** none added. The postings and doc values go into the segment blob the document is already in.
-- **Search:** per segment, the postings of the document's terms in `extracted_terms`, the msm doc values, and the candidates' stored fields. AC-4 holds the exact numbers. If the postings come one term per round trip, they are prefetched together, as the stored fields are.
+- **Search:** the postings of the document's terms in `extracted_terms`, the msm doc values, and the candidates' stored fields. The document's terms are looked up in batches of at most 1,024 terms or 64 KiB, each batch across every segment. A batch's dictionary blocks and each posting list's first page are announced together (`prefetch_query`), so a cold batch waits two round trips however many terms and segments it has, plus one a later page of a posting list longer than a page. The minimums' doc values are announced once, a round before the first batch: 1 + 2 × batches rounds for short postings. AC-4's part C test includes a posting list that spans pages. The batch's bytes are reserved with the search. AC-4 holds the exact numbers once part C writes the fields.
 - **Idle:** 0.
 
 ## Switch
@@ -133,9 +136,9 @@ Decided before part C merges, from a provisional measurement: a percolate at 10 
 
 ## Risks
 
-- **Memory.** The candidate list and up to 1,023 sub-scorers a segment are reserved after the in-memory segment is built, from its term bytes.
+- **Memory.** The counts are 4 bytes per stored query, and a batch at most 128 KiB of keys plus a clause a term, both reserved before the search.
 - **Correctness.** A narrowing bug loses matches silently. AC-3's duel and the fixed set compare with verify-all. AC-2 compares with Java's extraction.
-- **CPU.** lucene-rust's `CoveringScorer` checks every sub-scorer at each step. The measurement under Switch covers it.
+- **CPU.** One postings walk per document term per segment, with no scorer. The measurement under Switch covers it.
 
 Differs from OpenSearch:
 
@@ -145,4 +148,5 @@ Differs from OpenSearch:
 - `script_score` without `min_score` is verified.
 - A `now` range makes the whole query `UNKNOWN`.
 - Clauses within one occur are walked in the order written; Lucene walks its hash sets and multisets in hash order. Where repeated terms make `handleConjunction`'s msm depend on order, both values are sound and Java's varies between JVM runs, so no test asserts one.
+- Above the max clause count Java's candidate query is a `TermInSetQuery` that ignores the minimum; the port's count keeps it.
 - `query_builder_field` is still not written (ADR 0112).

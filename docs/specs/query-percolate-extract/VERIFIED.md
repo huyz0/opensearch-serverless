@@ -2,8 +2,8 @@
 
 - AC-1: `term_terms_phrase_and_multi_phrase`, `boolean_queries`, `boolean_minimum_should_match`, `exact_matches`, `must_and_should_clauses`, `wrappers_synonyms_and_blended_terms`, `span_queries`, `match_no_docs_and_match_all`, `unknown_clauses_and_ranges`, `dis_max_and_function_score`, `duplicated_clauses_and_empty_queries` and `a_build_that_can_change_and_lucene_s_visit_order` in crates/reader/src/percolate_analyze/tests.rs; `compound_queries` and `a_field_an_extension_analyses_is_unknown` in crates/reader/src/percolate_analyze/dsl_tests.rs
 - AC-2: `term_level_and_full_text_queries`, `compound_queries`, `ranges_nested_and_the_time_are_unknown` and `a_field_an_extension_analyses_is_unknown` in crates/reader/src/percolate_analyze/dsl_tests.rs
-- AC-3: NOT-RUN: part B, the candidate query, is the next change.
-- AC-4: NOT-RUN: part B, the candidate query, is the next change.
+- AC-3: `the_count_must_reach_each_stored_query_s_minimum`, `any_number_of_document_terms_keeps_the_minimum`, `batches_split_by_bytes_keep_every_term`, `every_term_of_every_batch_counts`, `each_segment_of_a_shard_has_its_own_candidates` and `a_java_range_field_or_no_extracted_terms_falls_back` in crates/reader/src/percolate_candidates_tests.rs; `every_stored_query_that_matches_is_a_candidate` in crates/reader/src/percolate_duel_tests.rs
+- AC-4: NOT-RUN: no writer writes `extracted_terms` until part C, so end to end every segment takes `failed` alone and the term walk is never reached; the cold budget and the one-byte-short refusal are checked with part C. The reader tests run the walk and its batches in memory, and read the minimum as single-valued SORTED_NUMERIC; the NUMERIC read is checked once part C writes it.
 - AC-5: NOT-RUN: part C, the writer's fields, follows parts B and D.
 - AC-6: NOT-RUN: part C, the writer's fields, follows parts B and D.
 - AC-7: NOT-RUN: part D, the field mode and the stored-script refusal, follows part B.
