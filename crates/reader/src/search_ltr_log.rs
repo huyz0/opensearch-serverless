@@ -225,6 +225,7 @@ impl Plan {
             source: None,
             // ALLOC: one box a search.
             ltr: Some(std::sync::Arc::new(logged)),
+            slots: None,
         });
         Ok(())
     }

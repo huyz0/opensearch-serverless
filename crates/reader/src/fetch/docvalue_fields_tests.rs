@@ -250,6 +250,7 @@ fn field(name: &str, kind: ValueKind, times: usize) -> HitField {
         script: None,
         source: None,
         ltr: None,
+        slots: None,
     }
 }
 

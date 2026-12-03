@@ -195,6 +195,42 @@ fn numbers_longer_than_the_limit_are_refused() {
     assert_eq!((err.kind(), err.offset()), (ErrorKind::NumberTooLong, 9));
 }
 
+/// The nightly `feed` fuzz target found this (issue 1481): a number past the
+/// limit, then a byte that makes it invalid, was refused as too long when
+/// fed in pieces and as invalid when whole. Too long wins, at the limit,
+/// however it is fed: the limit is reached first.
+#[test]
+fn a_number_past_the_limit_then_invalid_is_too_long_however_it_is_fed() {
+    let cfg = Config {
+        max_number_len: 8,
+        ..Config::default()
+    };
+    for tail in [".x", "ex", "e+", "."] {
+        let bytes = format!("123456789{tail}");
+        assert_eq!(
+            fails(bytes.as_bytes(), cfg),
+            (ErrorKind::NumberTooLong, 8),
+            "{bytes}"
+        );
+    }
+    // Split anywhere, the number arrives in pieces and is refused the same.
+    for n in 1..12 {
+        let err = parse_chunked(b"123456789.x", &[n], cfg).expect_err("refused");
+        assert_eq!(
+            (err.kind(), err.offset()),
+            (ErrorKind::NumberTooLong, 8),
+            "chunks of {n}"
+        );
+    }
+    // Within the limit, the invalid byte is still what is refused.
+    assert_eq!(fails(b"1234.x", cfg), (ErrorKind::InvalidNumber, 5));
+    let long = format!("{}.x", "7".repeat(1100));
+    assert_eq!(
+        fails(long.as_bytes(), Config::default()),
+        (ErrorKind::NumberTooLong, 1024)
+    );
+}
+
 /// The nightly `oracle` fuzz target found this: serde_json reads any length of
 /// decimal, chunkjson refuses one past `max_number_len` by design (numbers are
 /// the only token it buffers). Raising the limit gives serde_json's value.

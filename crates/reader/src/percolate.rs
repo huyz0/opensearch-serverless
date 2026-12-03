@@ -47,25 +47,27 @@ const MAX_QUERY_RECORDED_BYTES: usize = 4 << 20;
 /// rest keep the parent's. With `named_scores`, a named query is scored on
 /// its own (`MatchedQueriesPhase`), so what it holds is scored. A node
 /// anywhere else is refused when the tree is built.
+/// With `enter_must_not` false, nothing under a `must_not` is visited.
 fn visit<'q>(
     q: &'q Query,
     scored: bool,
-    named_scores: bool,
+    (named_scores, enter_must_not): (bool, bool),
     f: &mut dyn FnMut(&'q Percolate, bool),
 ) {
     let visit = |q: &'q Query, scored: bool, f: &mut dyn FnMut(&'q Percolate, bool)| {
-        visit(q, scored, named_scores, f);
+        visit(q, scored, (named_scores, enter_must_not), f);
     };
     match q {
         Query::Named(n) => visit(&n.query, scored || named_scores, f),
+        // In `BooleanQuery.visit`'s order of occurs: must, filter, should,
+        // must_not.
         Query::Bool(b) => {
-            b.must
-                .iter()
-                .chain(&b.should)
-                .for_each(|c| visit(c, scored, f));
+            b.must.iter().for_each(|c| visit(c, scored, f));
+            b.filter.iter().for_each(|c| visit(c, false, f));
+            b.should.iter().for_each(|c| visit(c, scored, f));
             b.must_not
                 .iter()
-                .chain(&b.filter)
+                .filter(|_| enter_must_not)
                 .for_each(|c| visit(c, false, f));
         }
         Query::More(m) => match m.as_ref() {
@@ -90,13 +92,23 @@ fn visit<'q>(
 pub(crate) fn nodes(query: &Query, named_scores: bool) -> Vec<(&Percolate, bool)> {
     // ALLOC: one entry a percolate query, at most the query's clauses.
     let mut out = Vec::new();
-    visit(query, true, named_scores, &mut |p, scored| {
+    visit(query, true, (named_scores, true), &mut |p, scored| {
         out.push((p, scored));
     });
     out
 }
 
-fn engine(e: impl std::fmt::Display) -> Failure {
+/// The `percolate` nodes Java's fetch phase finds (`locatePercolatorQuery`):
+/// those [`nodes`] finds, but none under a `must_not`, which Lucene's
+/// `QueryVisitor` does not enter.
+pub(crate) fn fetched(query: &Query) -> Vec<&Percolate> {
+    // ALLOC: one entry a percolate query, at most the query's clauses.
+    let mut out = Vec::new();
+    visit(query, true, (false, false), &mut |p, _| out.push(p));
+    out
+}
+
+pub(crate) fn engine(e: impl std::fmt::Display) -> Failure {
     // ALLOC: error path; one message.
     Failure::plain("illegal_state_exception", e.to_string())
 }
@@ -106,7 +118,7 @@ fn shard_failure(reason: String) -> Failure {
 }
 
 /// The index's mapping as the writer reads it, to index the given documents.
-fn doc_mapping<S: BlobStore + 'static>(
+pub(crate) fn doc_mapping<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     pinned: bool,
 ) -> Result<DocMapping, Failure> {
@@ -177,7 +189,7 @@ fn records(documents: &[String]) -> Vec<WalRecord<'_>> {
 }
 
 /// The given documents, indexed as the writer would index them.
-fn index_documents(
+pub(crate) fn index_documents(
     mapping: &DocMapping,
     documents: &[String],
     cx: &QueryContext<'_>,
@@ -197,18 +209,26 @@ fn index_documents(
 }
 
 /// The bytes a search's percolate queries hold on a shard of `docs`
-/// documents: for each, the in-memory segment of its documents, a batch of
-/// its terms, and a count, a candidate and a match a stored query. What the caller reserves before searching.
-pub(crate) fn reserved(query: Option<&Query>, docs: usize) -> usize {
+/// documents for a result window of `window` hits: for each, the in-memory
+/// segment of its documents, a batch of its terms, a count, a candidate and
+/// a match a stored query, and the slots of each hit it can match. What the
+/// caller reserves before searching.
+pub(crate) fn reserved(query: Option<&Query>, docs: usize, window: usize) -> usize {
     let Some(query) = query else {
         return 0;
     };
     nodes(query, false).iter().fold(0usize, |total, (node, _)| {
         let records = records(&node.documents);
+        let a_hit = node
+            .documents
+            .len()
+            .saturating_mul(4)
+            .saturating_add(crate::percolate_slots::BYTES_A_HIT);
         total
             .saturating_add(estimate_bytes(&records))
             .saturating_add(docs.saturating_mul(BYTES_A_STORED_QUERY))
             .saturating_add(crate::percolate_candidates::BATCH_RESERVED)
+            .saturating_add(window.min(docs).saturating_mul(a_hit))
     })
 }
 
@@ -251,6 +271,26 @@ pub(crate) fn best_score(
     Ok(top.score_docs.first().map(|d| d.score))
 }
 
+/// The stored query of shard document `doc` in `node`'s field, built
+/// against `stored_cx`; `None` when the document holds none.
+pub(crate) fn stored_query<S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    doc: i32,
+    node: &Percolate,
+    stored_cx: &QueryContext<'_>,
+) -> Result<Option<BooleanQuery>, Failure> {
+    let Some(source) = crate::response::stored_source(shard, doc).map_err(engine)? else {
+        return Ok(None);
+    };
+    // ALLOC: one stored document's tree at a time, bounded by its source.
+    let source = json::parse(&source).map_err(|e| engine(format!("{e:?}")))?;
+    let Some(stored) = at_path(&source, &node.field) else {
+        return Ok(None);
+    };
+    let query = parse_stored(&stored.to_json())?;
+    to_lucene(&query, stored_cx).map(Some)
+}
+
 /// The score of the stored query of shard document `doc` over the given
 /// documents, if it matches one of them.
 fn verify<S: BlobStore + 'static>(
@@ -261,17 +301,37 @@ fn verify<S: BlobStore + 'static>(
     stored_cx: &QueryContext<'_>,
     cx: &QueryContext<'_>,
 ) -> Result<Option<f32>, Failure> {
-    let Some(source) = crate::response::stored_source(shard, doc).map_err(engine)? else {
-        return Ok(None);
+    match stored_query(shard, doc, node, stored_cx)? {
+        Some(built) => best_score(overlay, built, cx.mapping),
+        None => Ok(None),
+    }
+}
+
+/// What a stored query is built against over `overlay`: the search's
+/// mapping and analysers, with the shard's unmapped-field rule.
+pub(crate) fn stored_context<'a, S: BlobStore + 'static>(
+    shard: &OpenShard<S>,
+    overlay: &Overlay,
+    cx: &QueryContext<'a>,
+) -> QueryContext<'a> {
+    // With the setting off a stored query verifies leniently, so one an
+    // earlier version accepted over a missing field still runs.
+    let unmapped = if crate::unmapped::maps_unmapped_as_text(&shard.meta.settings) {
+        crate::unmapped::Unmapped::AsText
+    } else {
+        crate::unmapped::Unmapped::Lenient
     };
-    // ALLOC: one stored document's tree at a time, bounded by its source.
-    let source = json::parse(&source).map_err(|e| engine(format!("{e:?}")))?;
-    let Some(stored) = at_path(&source, &node.field) else {
-        return Ok(None);
-    };
-    let query = parse_stored(&stored.to_json())?;
-    let built = to_lucene(&query, stored_cx)?;
-    best_score(overlay, built, cx.mapping)
+    QueryContext {
+        mapping: cx.mapping,
+        analyzer: cx.analyzer,
+        max_doc: overlay.doc_count(),
+        knn: None,
+        pinned: cx.pinned,
+        now_millis: cx.now_millis,
+        shard: None,
+        volatile: None,
+        unmapped,
+    }
 }
 
 /// Finds the matches of each of `nodes` over `segments` of `shard`, and
@@ -291,13 +351,6 @@ pub(crate) fn run<S: BlobStore + 'static>(
     // ALLOC: one entry a segment.
     let bases: Vec<i32> = segments.iter().map(|s| s.doc_base).collect();
     let readers = shard.reader.segment_readers();
-    // With the setting off a stored query verifies leniently, so one an
-    // earlier version accepted over a missing field still runs.
-    let unmapped = if crate::unmapped::maps_unmapped_as_text(&shard.meta.settings) {
-        crate::unmapped::Unmapped::AsText
-    } else {
-        crate::unmapped::Unmapped::Lenient
-    };
     for &(node, scored) in nodes {
         if node.documents.is_empty() {
             return Err(Failure::plain(
@@ -307,22 +360,12 @@ pub(crate) fn run<S: BlobStore + 'static>(
         }
         check_field(&mapping, &node.field)?;
         let overlay = index_documents(&mapping, &node.documents, cx)?;
-        let stored_cx = QueryContext {
-            mapping: cx.mapping,
-            analyzer: cx.analyzer,
-            max_doc: overlay.doc_count(),
-            knn: None,
-            pinned: cx.pinned,
-            now_millis: cx.now_millis,
-            shard: None,
-            volatile: None,
-            unmapped,
-        };
+        let stored_cx = stored_context(shard, &overlay, cx);
         let Some(own) = overlay.reader() else {
             return Err(engine("the given documents built no segment"));
         };
-        let own = own.open_segments().map_err(engine)?;
-        let own = own.as_open_segments();
+        let opened_own = own.open_segments().map_err(engine)?;
+        let own = opened_own.as_open_segments();
         // Every given document is in the one segment, so its terms are all
         // the documents' terms.
         let [only] = own.as_slice() else {
@@ -361,6 +404,13 @@ pub(crate) fn run<S: BlobStore + 'static>(
                     pairs.push((doc, score));
                 }
             }
+        }
+        drop(own);
+        drop(opened_own);
+        if node.documents.len() > 1 {
+            // Kept for the slots of the hits, within the reservation the
+            // segment already holds for the search.
+            results.keep_overlay(std::ptr::from_ref(node).addr(), overlay);
         }
         results.insert_at(
             std::ptr::from_ref(node).addr(),
