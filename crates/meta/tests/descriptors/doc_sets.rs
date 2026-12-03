@@ -427,3 +427,73 @@ fn concurrent_updates_never_lose_an_accepted_entry() {
     assert_eq!(text.matches(';').count(), ok, "{text}");
     assert!(ok >= 1);
 }
+
+#[test]
+fn a_fenced_put_lands_over_the_version_read_and_costs_what_a_put_costs() {
+    for b in all() {
+        let s = set(&b);
+        put(&s, "a", "one");
+        let mut buf = body();
+        let (n, token) = s
+            .get_versioned("a", &mut marker(), &mut buf)
+            .unwrap()
+            .expect("there");
+        assert_eq!(&buf[..n], b"one");
+        let (r, sent) = counted(b.meter(), || {
+            s.put_if_unchanged("a", b"two", &token, &mut marker())
+        });
+        assert!(r.unwrap(), "{:?}", b.kind);
+        let get = sent.iter().find(|(o, _)| *o == Get).map_or(0, |(_, c)| *c);
+        let puts = sent.iter().find(|(o, _)| *o == Put).map_or(0, |(_, c)| *c);
+        assert_eq!((get, puts), (1, 2), "{:?}", b.kind);
+        assert_eq!(read(&s, "a").as_deref(), Some("two"));
+    }
+}
+
+#[test]
+fn a_fenced_put_over_a_changed_or_removed_document_writes_nothing() {
+    let b = emulator();
+    let s = set(&b);
+    put(&s, "a", "one");
+    let mut buf = body();
+    let (_, token) = s
+        .get_versioned("a", &mut marker(), &mut buf)
+        .unwrap()
+        .expect("there");
+    // another writer replaces it with the same bytes: still a new version
+    put(&s, "a", "one");
+    let (r, sent) = counted(b.meter(), || {
+        s.put_if_unchanged("a", b"late", &token, &mut marker())
+    });
+    assert!(!r.unwrap(), "a changed document is not written over");
+    assert_eq!(
+        sent.iter().find(|(o, _)| *o == Put).map_or(0, |(_, c)| *c),
+        0
+    );
+    assert_eq!(read(&s, "a").as_deref(), Some("one"));
+    let (_, again) = s
+        .get_versioned("a", &mut marker(), &mut buf)
+        .unwrap()
+        .expect("there");
+    s.delete("a", &mut marker()).unwrap();
+    assert!(
+        !s.put_if_unchanged("a", b"late", &again, &mut marker())
+            .unwrap()
+    );
+    assert_eq!(read(&s, "a"), None);
+}
+
+#[test]
+fn a_fenced_put_retries_a_swap_lost_to_another_document() {
+    let (_q, s) = seeded(1);
+    let mut buf = body();
+    let (_, token) = s
+        .get_versioned("a", &mut marker(), &mut buf)
+        .unwrap()
+        .expect("there");
+    assert!(
+        s.put_if_unchanged("a", b"mine", &token, &mut marker())
+            .unwrap()
+    );
+    assert_eq!(read(&s, "a").as_deref(), Some("mine"));
+}
