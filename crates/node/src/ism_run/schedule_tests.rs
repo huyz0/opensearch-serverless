@@ -127,6 +127,35 @@ fn only_the_owner_evaluates_and_a_split_view_is_settled_by_the_claim() {
     assert_eq!(ra.evaluated, ["logs"]);
     assert_eq!(rb.lost, ["logs"]);
     assert!(rb.evaluated.is_empty());
+    assert!(
+        b.tick(1_005, &["b"]).unwrap().lost.is_empty(),
+        "a lost slot is not claimed again every tick"
+    );
+}
+
+#[test]
+fn a_slot_claimed_by_a_node_that_died_is_evaluated_by_a_later_tick() {
+    let s = store();
+    attach(&s, "logs", 1_000);
+    let b = node(&s, "b");
+    assert_eq!(b.tick(1_000, &["b"]).unwrap().evaluated, ["logs"]);
+    assert_eq!(b.tick(1_001, &["b"]).unwrap().evaluated, ["logs"]);
+    let due = 1_000 + DAY;
+    // another node wins the slot and dies before it writes the outcome
+    let registry = ScheduleRegistry::in_namespace(dynstore(&s), "", NAMESPACE).unwrap();
+    assert!(
+        registry
+            .claim(TENANT, "logs", u64::try_from(due).unwrap(), None)
+            .unwrap()
+            .won
+    );
+    let mut evaluated = false;
+    for k in 0..40 {
+        let at = due + k * 60_000;
+        evaluated |= !b.tick(at, &["b"]).unwrap().evaluated.is_empty();
+    }
+    assert!(evaluated, "the abandoned slot is taken again");
+    assert_eq!(record(&s, "logs")["state"]["name"], "ro");
 }
 
 /// A backend that deletes what it is asked to and remembers it.

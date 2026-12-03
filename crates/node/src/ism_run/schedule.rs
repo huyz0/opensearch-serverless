@@ -31,6 +31,10 @@ pub const NAMESPACE: &str = "ism";
 /// The index the steps of managed indices are recorded in.
 pub const HISTORY_INDEX: &str = ".opendistro-ism-managed-index-history";
 
+/// How long a claimed slot may go without its outcome written before another
+/// evaluation of the index claims a later slot: longer than any action may run.
+pub const STEP_TIMEOUT_MS: i64 = 600_000;
+
 /// The one tenant of a deployment, until tenants are placed.
 pub const TENANT: &str = "_default_";
 
@@ -198,7 +202,18 @@ impl Scheduler {
             let Some(at) = due_of(&o.record).filter(|at| *at <= now_ms) else {
                 continue;
             };
-            let slot = u64::try_from(at).unwrap_or(0);
+            // A slot whose claim was won and never written (the winner died)
+            // is claimed again as a later slot, one per `STEP_TIMEOUT_MS`.
+            let slot = u64::try_from(
+                at.saturating_add(
+                    now_ms
+                        .saturating_sub(at)
+                        .saturating_mul(1)
+                        .div_euclid(STEP_TIMEOUT_MS)
+                        .saturating_mul(STEP_TIMEOUT_MS),
+                ),
+            )
+            .unwrap_or(0);
             if held.get(&o.index).is_some_and(|(_, last)| slot <= *last)
                 || inflight.get(&o.index).is_some_and(|at| slot <= *at)
             {
@@ -245,7 +260,10 @@ impl Scheduler {
         let owned = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if !claim.won {
-                state.held.remove(&c.index);
+                // Remembered, so this slot is not claimed again each tick.
+                state
+                    .held
+                    .insert(c.index.clone(), (claim.generation, c.slot));
                 report.lost.push(c.index.clone());
                 // Another node moved this index; the next pass re-reads the set.
                 state.version = None;
