@@ -7,6 +7,8 @@
 //! and who it was about (`node#ephemeral`), so the several watchers of one
 //! dead node share a slot.
 
+use std::fmt::Write;
+
 use crate::error::{FormatError, corrupt, len64};
 use crate::members::{MEMBERS_PREFIX, check_base};
 
@@ -102,9 +104,8 @@ pub fn encode_verdicts(verdicts: &[Verdict], buf: &mut [u8]) -> Result<usize, Fo
         if i > 0 {
             text.push('\n');
         }
-        text.push_str(&v.at.to_string());
-        text.push(' ');
-        text.push_str(&v.who);
+        // Writing to a String cannot fail.
+        let _ = write!(text, "{} {}", v.at, v.who);
     }
     let bytes = text.as_bytes();
     let Some(room) = buf.get_mut(..bytes.len()) else {
