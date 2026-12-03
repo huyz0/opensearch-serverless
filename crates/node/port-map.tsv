@@ -713,3 +713,4 @@ src/boot/push_wiring/count_wiring.rs	new		starts the count watch at boot: its ha
 src/ism_watch/send.rs	new		the owner tells the writers of each index waiting on a count the shard count at which to report, on entering the state and every period
 src/ism_watch/send_tests.rs	new		the owner's watch sender tests
 src/ism_watch/watch_link.rs	new		the transport link that carries the owner's watch to another node's writer
+src/cluster_plugin_keys.rs	new		the value checks of the plugin cluster settings this node judges before it stores them
