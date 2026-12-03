@@ -415,7 +415,8 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoBoundingBox) -> Result<Clause, Failur
             format!("failed to find geo field [{}]", q.field),
         ));
     };
-    if field.ty != FieldType::GeoPoint {
+    let shape = super::geo_shape_build::is_geo_shape(&field.ty);
+    if field.ty != FieldType::GeoPoint && !shape {
         // ALLOC: error path; one message.
         return Err(shard_failure(format!(
             "type [{}] for field [{}] is not supported for [geo_bounding_box] queries. Must be one of [geo_point] or [geo_shape]",
@@ -452,6 +453,18 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoBoundingBox) -> Result<Clause, Failur
     let rectangle = Rectangle::new(bottom, top, left, right)
         // ALLOC: error path; one message.
         .map_err(|e| super::geo_distance::engine_refusal(&e))?;
+    if shape {
+        // ALLOC: one key a geo query.
+        let key = format!(
+            "geo_bounding_box_shape({},{top:?},{left:?},{bottom:?},{right:?})",
+            q.field
+        );
+        return super::geo_shape_build::shape_intersects(
+            &q.field,
+            LatLonGeometry::Rectangle(rectangle),
+            key,
+        );
+    }
     let query = lat_lon_point::new_geometry_query(
         &q.field,
         QueryRelation::Intersects,

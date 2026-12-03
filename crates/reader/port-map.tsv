@@ -242,7 +242,7 @@ src/dsl/sort_geo_tests.rs	new		tests of sort_geo.rs
 src/dsl/sort_script_tests.rs	new		tests of the _script sort in sort.rs
 src/dsl/parse_gaps_tests.rs	new		tests of pit, range and source-key parser branches
 src/search_sort_geo.rs	port	server/src/main/java/org/opensearch/search/sort/GeoDistanceSortBuilder.java	the sort key as the engine's OpenSearchGeoDistanceSort comparator, with the origin validation (build, localPoints)
-src/dsl/queries/geo_bounding_box.rs	port	server/src/main/java/org/opensearch/index/query/GeoBoundingBoxQueryBuilder.java	the geo_bounding_box query: corner forms, WKT envelope, geohash cell corners, validation, and the rectangle query on a point field (GeoBoundingBox.parseBoundingBox is folded in)
+src/dsl/queries/geo_bounding_box.rs	port	server/src/main/java/org/opensearch/index/query/GeoBoundingBoxQueryBuilder.java	the geo_bounding_box query: corner forms, WKT envelope, geohash cell corners, validation, and the rectangle query on a point field (GeoBoundingBox.parseBoundingBox is folded in); on a geo_shape field, the box through VectorGeoShapeQueryProcessor under intersects
 src/dsl/queries/geo_bounding_wkt.rs	port	server/src/main/java/org/opensearch/common/geo/parsers/GeoWKTParser.java	parseBoundingBox: the BBOX text a box may be given as, and the refusal of another geometry
 src/dsl/queries/geo_bounding_box_tests.rs	new		tests of geo_bounding_box.rs
 src/dsl/queries/geo_polygon.rs	port	server/src/main/java/org/opensearch/index/query/GeoPolygonQueryBuilder.java	the geo_polygon query: points in every form, the closed shell, validation, and the polygon query on a point field
@@ -250,7 +250,7 @@ src/dsl/queries/geo_polygon_tests.rs	new		tests of geo_polygon.rs
 src/dsl/queries/geo_shape.rs	port	server/src/main/java/org/opensearch/index/query/GeoShapeQueryBuilder.java@3.10.0	fromXContent and AbstractGeometryQueryBuilder.parsedParamsFromXContent (relation, strategy, shape through ShapeParser, indexed_shape, boost, _name, ignore_unmapped); the constructors' checks after the shape is built; ShapeRelation.getRelationByName; SpatialStrategy.fromString
 src/dsl/queries/geo_shape_build.rs	port	server/src/main/java/org/opensearch/index/query/VectorGeoShapeQueryProcessor.java@3.10.0	AbstractGeometryQueryBuilder.doToQuery, GeoShapeQueryBuilder.buildShapeQuery (ConstantScoreQuery), VectorGeoShapeQueryProcessor's LuceneGeometryCollector and VectorGeoPointShapeQueryProcessor's ShapeVisitor; GeoShapeUtils.toLuceneCircle/toLuceneRectangle
 src/dsl/queries/geo_shape_tests.rs	new		tests of geo_shape.rs and geo_shape_build.rs
-src/dsl/queries/geo_distance.rs	port	server/src/main/java/org/opensearch/index/query/GeoDistanceQueryBuilder.java	the geo_distance query: centre forms, distance units, validation methods, and the point-field radius query
+src/dsl/queries/geo_distance.rs	port	server/src/main/java/org/opensearch/index/query/GeoDistanceQueryBuilder.java	the geo_distance query: centre forms, distance units, validation methods, and the point-field radius query; on a geo_shape field, the circle through VectorGeoShapeQueryProcessor under intersects
 src/dsl/queries/geo_distance_tests.rs	new		tests of geo_distance.rs
 src/dsl/queries/knn.rs	new		the k-NN plugin's knn query parser, written to the answers the stock 3.10.0 node recorded (fixtures/compat/knn-search); its Java source is not in this repository
 src/dsl/queries/knn_tests.rs	new		tests of knn.rs, against messages recorded from the stock node

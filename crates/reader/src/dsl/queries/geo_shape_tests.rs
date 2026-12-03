@@ -405,3 +405,81 @@ fn shape_and_lucene_refusals_pass_through_with_their_types() {
         build_refusal(r#""s":{"shape":"POLYGON ((0 0, 1 0, 1 1, 0 0), (5 5, 6 5, 6 6, 5 5))"}"#);
     assert_eq!(kind, "invalid_shape_exception", "{reason}");
 }
+
+/// The single clause a whole query (not a `geo_shape` one) builds to.
+fn query_clause(query: &str) -> Result<Clause, Failure> {
+    let mapping = Mapping::from_json(MAPPING).expect("mapping");
+    let analyzer = Analyzer::standard(None);
+    let cx = QueryContext {
+        mapping: &mapping,
+        analyzer: &analyzer,
+        max_doc: 5,
+        knn: None,
+        pinned: None,
+        now_millis: None,
+        shard: None,
+    };
+    let source = parse_chunks([format!(r#"{{"query":{query}}}"#).as_bytes()]).expect("parses");
+    let q = to_lucene(source.query.as_ref().expect("a query"), &cx)?;
+    Ok(q.must.into_iter().next().expect("one"))
+}
+
+#[test]
+fn bounding_box_and_distance_queries_build_shape_queries_on_a_shape_field() {
+    let bbox = query_clause(
+        r#"{"geo_bounding_box":{"s":{"top_left":{"lat":1,"lon":0},"bottom_right":{"lat":0,"lon":1}}}}"#,
+    )
+    .expect("builds");
+    assert!(
+        format!("{bbox:?}").contains("geo_bounding_box_shape(s,"),
+        "{bbox:?}"
+    );
+    let distance = query_clause(r#"{"geo_distance":{"distance":"10km","s":{"lat":0,"lon":0}}}"#)
+        .expect("builds");
+    assert!(
+        format!("{distance:?}").contains("geo_distance_shape(s,"),
+        "{distance:?}"
+    );
+    // Lucene's circle refuses what ignore_malformed lets through.
+    let malformed = query_clause(
+        r#"{"geo_distance":{"distance":"10km","validation_method":"ignore_malformed","s":{"lat":100,"lon":0}}}"#,
+    )
+    .expect_err("refused");
+    assert_eq!(
+        (malformed.kind, malformed.reason.as_str()),
+        (
+            "illegal_argument_exception",
+            "invalid latitude 100.0; must be between -90.0 and 90.0"
+        )
+    );
+    // Strict validation comes first, as on a point field.
+    let strict = query_clause(r#"{"geo_distance":{"distance":"10km","s":{"lat":100,"lon":0}}}"#)
+        .expect_err("refused");
+    assert_eq!(
+        (strict.kind, strict.reason.as_str()),
+        (
+            "query_shard_exception",
+            "couldn't validate latitude/ longitude values"
+        )
+    );
+    let unmapped = query_clause(
+        r#"{"geo_distance":{"distance":"10km","ignore_unmapped":true,"nope":{"lat":0,"lon":0}}}"#,
+    )
+    .expect("ignored");
+    assert!(matches!(unmapped, Clause::MatchNoDocs(_)), "{unmapped:?}");
+    // Coerce wraps the centre first.
+    query_clause(
+        r#"{"geo_distance":{"distance":"10km","validation_method":"coerce","s":{"lat":100,"lon":0}}}"#,
+    )
+    .expect("coerced");
+    // A keyword field is still refused with the processors' message.
+    let refused = query_clause(r#"{"geo_distance":{"distance":"10km","k":{"lat":0,"lon":0}}}"#)
+        .expect_err("refused");
+    assert!(
+        refused
+            .reason
+            .contains("Must be one of [geo_point] or [geo_shape]"),
+        "{}",
+        refused.reason
+    );
+}

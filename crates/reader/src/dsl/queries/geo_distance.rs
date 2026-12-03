@@ -366,7 +366,8 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoDistance) -> Result<Clause, Failure> 
             format!("failed to find geo field [{}]", q.field),
         ));
     };
-    if field.ty != FieldType::GeoPoint {
+    let shape = super::geo_shape_build::is_geo_shape(&field.ty);
+    if field.ty != FieldType::GeoPoint && !shape {
         // ALLOC: error path; one message.
         return Err(shard_failure(format!(
             "type [{}] for field [{}] is not supported for [geo_distance] queries. Must be one of [geo_point] or [geo_shape]",
@@ -396,6 +397,22 @@ pub fn build(cx: &QueryContext<'_>, q: &GeoDistance) -> Result<Clause, Failure> 
     }
     if q.validation == Validation::Coerce {
         (lat, lon) = point::normalize(lat, lon);
+    }
+    if shape {
+        // `toLuceneCircle` of the query's circle.
+        let circle = lucene_util::geo::Circle::new(lat, lon, q.meters)
+            // ALLOC: error path; one message.
+            .map_err(|e| Failure::plain("illegal_argument_exception", e.to_string()))?;
+        // ALLOC: one key a geo query.
+        let key = format!(
+            "geo_distance_shape({},{lat:?},{lon:?},{:?})",
+            q.field, q.meters
+        );
+        return super::geo_shape_build::shape_intersects(
+            &q.field,
+            lucene_util::geo::LatLonGeometry::Circle(circle),
+            key,
+        );
     }
     let query = lat_lon_point::new_distance_query(&q.field, lat, lon, q.meters)
         // ALLOC: error path; one message.
