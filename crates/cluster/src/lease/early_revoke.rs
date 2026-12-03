@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use oss_blob::SwapOutcome;
 use oss_format::MAX_LEASE_BYTES;
-use oss_types::settings::{BoolSetting, LongSetting, Scope, Setting};
+use oss_types::settings::{BoolSetting, ChoiceSetting, LongSetting, Scope, Setting};
 
 use super::lock;
 use super::membership::Membership;
@@ -80,12 +80,24 @@ pub const PEER_VIEW: BoolSetting = BoolSetting::new(
      and read the store only when no peer has one. Read when a node starts.",
 );
 
+/// `serverless.lease.heartbeat`: off, `verdict` (peers may declare a silent
+/// node dead and revoke its lease early) or `anchor` (the lease is also
+/// stamped long and renewed rarely). Default `off`.
+pub const HEARTBEAT: ChoiceSetting = ChoiceSetting::new(
+    "serverless.lease.heartbeat",
+    "off",
+    &["off", "verdict", "anchor"],
+    Scope::Node,
+    "Judge peers by heartbeats: off, verdict (revoke a silent peer early) \
+     or anchor (also stamp the lease long and renew it rarely).",
+);
+
 /// Every setting this crate defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
     EARLY_REVOKE.setting(),
     LEASE_TTL.setting(),
     PEER_VIEW.setting(),
-    super::heartbeat::HEARTBEAT.setting(),
+    HEARTBEAT.setting(),
 ];
 
 /// Whether the process a lease names is gone: its transport port, bound

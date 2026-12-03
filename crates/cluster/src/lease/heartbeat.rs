@@ -7,8 +7,9 @@
 
 use std::collections::HashMap;
 
+pub use super::early_revoke::HEARTBEAT;
 use oss_format::NodeLease;
-use oss_types::settings::{ChoiceSetting, Scope, Source};
+use oss_types::settings::Source;
 
 /// The role a lease lists when its node answers heartbeats. The Java reader
 /// keeps the roles it does not know and ignores them.
@@ -16,18 +17,6 @@ pub const HEARTBEAT_ROLE: &str = "heartbeat";
 
 /// How many nodes watch each node.
 pub const WATCHERS: usize = 3;
-
-/// `serverless.lease.heartbeat`: off, `verdict` (peers may declare a silent
-/// node dead and revoke its lease early) or `anchor` (the lease is also
-/// stamped long and renewed rarely). Default `off`.
-pub const HEARTBEAT: ChoiceSetting = ChoiceSetting::new(
-    "serverless.lease.heartbeat",
-    "off",
-    &["off", "verdict", "anchor"],
-    Scope::Node,
-    "Judge peers by heartbeats: off, verdict (revoke a silent peer early) \
-     or anchor (also stamp the lease long and renew it rarely).",
-);
 
 /// What the setting asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
