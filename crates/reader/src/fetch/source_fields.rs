@@ -369,14 +369,20 @@ fn fetch(fetch: &SourceFetch, source: &Value<'_>) -> io::Result<Vec<Out>> {
     Ok(values)
 }
 
-/// Writes `,"fields":{...}` for a hit whose stored `_source` is `source`, or
-/// nothing when none of `fields` has a value there.
+/// Writes the fields API's entries of `,"fields":{...}` for a hit whose
+/// stored `_source` is `source`, opening the object at the first unless
+/// `opened` says it is open; the caller closes it.
 ///
 /// # Errors
 ///
 /// A write failure, or a `_source` that is not a JSON object or holds a value
 /// its field cannot read.
-pub fn write_fields(out: &mut dyn Write, fields: &[HitField], source: &[u8]) -> io::Result<()> {
+pub fn write_fields(
+    out: &mut dyn Write,
+    fields: &[HitField],
+    source: &[u8],
+    opened: &mut bool,
+) -> io::Result<()> {
     if !fields.iter().any(|f| f.source.is_some()) {
         return Ok(());
     }
@@ -395,15 +401,14 @@ pub fn write_fields(out: &mut dyn Write, fields: &[HitField], source: &[u8]) -> 
         return Err(io::Error::other("a _source that is not a JSON object"));
     };
     let root = read(&mut p, Kind::StartObject);
-    let mut opened = false;
     for field in fields {
         let Some(spec) = &field.source else { continue };
         let values = fetch(spec, &root)?;
         if values.is_empty() {
             continue;
         }
-        out.write_all(if opened { b"," } else { b",\"fields\":{" })?;
-        opened = true;
+        out.write_all(if *opened { b"," } else { b",\"fields\":{" })?;
+        *opened = true;
         write_json_str(out, &field.name)?;
         out.write_all(b":[")?;
         for (n, value) in values.iter().enumerate() {
@@ -424,9 +429,6 @@ pub fn write_fields(out: &mut dyn Write, fields: &[HitField], source: &[u8]) -> 
             }
         }
         out.write_all(b"]")?;
-    }
-    if opened {
-        out.write_all(b"}")?;
     }
     Ok(())
 }

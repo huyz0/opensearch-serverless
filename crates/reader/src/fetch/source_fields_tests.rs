@@ -3,6 +3,13 @@
 use super::*;
 use crate::dsl::parse_chunks;
 
+/// [`write_fields`] with the object closed, as the response closes it.
+fn write_closed(out: &mut Vec<u8>, fields: &[HitField], source: &[u8]) -> io::Result<()> {
+    let mut opened = false;
+    write_fields(out, fields, source, &mut opened)?;
+    crate::fetch::docvalue_fields::close_fields(out, opened)
+}
+
 const MAPPING: &str = r#"{"properties":{
   "title":{"type":"text","fields":{"keyword":{"type":"keyword","ignore_above":5}}},
   "tag":{"type":"keyword"},
@@ -31,7 +38,7 @@ fn resolved(fields: &str) -> Result<Vec<HitField>, ShardError> {
 fn written(fields: &str, source: &str) -> String {
     let hit = resolved(fields).expect("resolves");
     let mut out = Vec::new();
-    write_fields(&mut out, &hit, source.as_bytes()).expect("writes");
+    write_closed(&mut out, &hit, source.as_bytes()).expect("writes");
     String::from_utf8(out).expect("utf-8")
 }
 
@@ -236,7 +243,7 @@ fn a_geo_point_reads_by_the_options_of_its_mapping() {
         let r = resolve(&asked(&format!(r#"{{"fields":{fields}}}"#)), &m)
             .map_err(|e| e.failure.reason)?;
         let mut out = Vec::new();
-        write_fields(&mut out, &r, source.as_bytes()).map_err(|e| e.to_string())?;
+        write_closed(&mut out, &r, source.as_bytes()).map_err(|e| e.to_string())?;
         Ok(String::from_utf8(out).expect("utf-8"))
     };
     // A point out of range is normalized, and a malformed value left out.
@@ -285,7 +292,7 @@ fn a_value_the_field_cannot_read_fails_the_write() {
     ] {
         let hit = resolved(fields).expect("resolves");
         assert!(
-            write_fields(&mut Vec::new(), &hit, source.as_bytes()).is_err(),
+            write_closed(&mut Vec::new(), &hit, source.as_bytes()).is_err(),
             "{fields} {source}"
         );
     }
@@ -300,7 +307,7 @@ fn a_double_and_a_float_read_from_the_source_as_the_mapper_parses_them() {
     let hit = resolve(&fields, &mapping).expect("resolves");
     let write = |source: &str| {
         let mut out = Vec::new();
-        write_fields(&mut out, &hit, source.as_bytes())
+        write_closed(&mut out, &hit, source.as_bytes())
             .map(|()| String::from_utf8(out).expect("utf-8"))
     };
     assert_eq!(
@@ -322,4 +329,23 @@ fn a_double_and_a_float_read_from_the_source_as_the_mapper_parses_them() {
         e.failure.reason,
         "Field [d] of type [double] doesn't support formats."
     );
+}
+
+#[test]
+fn an_object_another_writer_opened_is_joined_not_opened_again() {
+    let hit = resolved(r#"["tag"]"#).expect("resolves");
+    // The slots or the LTR log opened the object first.
+    let mut out = br#","fields":{"_percolator_document_slot":[0]"#.to_vec();
+    let mut opened = true;
+    write_fields(&mut out, &hit, br#"{"tag":"a"}"#, &mut opened).expect("writes");
+    crate::fetch::docvalue_fields::close_fields(&mut out, opened).expect("closes");
+    assert_eq!(
+        String::from_utf8(out).expect("utf-8"),
+        r#","fields":{"_percolator_document_slot":[0],"tag":["a"]}"#
+    );
+    // Nothing to add leaves an open object open, for the caller to close.
+    let mut out = Vec::new();
+    let mut opened = true;
+    write_fields(&mut out, &hit, br#"{"other":1}"#, &mut opened).expect("writes");
+    assert!(out.is_empty() && opened);
 }

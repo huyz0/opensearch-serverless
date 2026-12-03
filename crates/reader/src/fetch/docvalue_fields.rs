@@ -316,15 +316,15 @@ fn kind_of(name: &str, mapping: &Mapping) -> Result<ValueKind, ShardError> {
     Ok(kind)
 }
 
-/// Writes `,"fields":{...}` for document `doc` of `segment`, or nothing when
-/// none of `fields` has a value there.
+/// Writes the entries of `,"fields":{...}` for document `doc` of `segment`,
+/// opening the object at the first unless `opened` says it is open; the
+/// caller closes it ([`close_fields`]).
 pub fn write_fields(
     out: &mut dyn Write,
     fields: &[HitField],
-    segment: &SegmentReader,
-    doc: i32,
+    (segment, doc): (&SegmentReader, i32),
+    opened: &mut bool,
 ) -> io::Result<()> {
-    let mut opened = false;
     for field in fields {
         let values = match field.kind {
             // Written from the `_source`, by `source_fields`.
@@ -334,8 +334,8 @@ pub fn write_fields(
                 if let Some(logged) = &field.ltr
                     && logged.logs.iter().any(|l| l.rows.contains_key(&global))
                 {
-                    out.write_all(if opened { b"," } else { b",\"fields\":{" })?;
-                    opened = true;
+                    out.write_all(if *opened { b"," } else { b",\"fields\":{" })?;
+                    *opened = true;
                     crate::search_ltr_log::write(out, logged, global)?;
                 }
                 continue;
@@ -343,8 +343,8 @@ pub fn write_fields(
             ValueKind::PercolatorSlots => {
                 let global = segment.doc_base.saturating_add(doc);
                 if let Some(slots) = field.slots.as_ref().and_then(|s| s.of(global)) {
-                    out.write_all(if opened { b"," } else { b",\"fields\":{" })?;
-                    opened = true;
+                    out.write_all(if *opened { b"," } else { b",\"fields\":{" })?;
+                    *opened = true;
                     crate::percolate_slots::write(out, &field.name, slots)?;
                 }
                 continue;
@@ -361,8 +361,8 @@ pub fn write_fields(
         if values.is_empty() {
             continue;
         }
-        out.write_all(if opened { b"," } else { b",\"fields\":{" })?;
-        opened = true;
+        out.write_all(if *opened { b"," } else { b",\"fields\":{" })?;
+        *opened = true;
         write_json_str(out, &field.name)?;
         out.write_all(b":[")?;
         let repeated = (0..field.times).flat_map(|_| values.iter());
@@ -390,6 +390,12 @@ pub fn write_fields(
         }
         out.write_all(b"]")?;
     }
+    Ok(())
+}
+
+/// Closes the hit's `fields` object when [`write_fields`] or the fields API
+/// opened it: one object a hit, as `SearchHit` writes its document fields.
+pub fn close_fields(out: &mut dyn Write, opened: bool) -> io::Result<()> {
     if opened {
         out.write_all(b"}")?;
     }

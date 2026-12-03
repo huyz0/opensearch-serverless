@@ -257,7 +257,9 @@ fn field(name: &str, kind: ValueKind, times: usize) -> HitField {
 fn written(shard: &OpenShard<Emulator>, fields: &[HitField], segment: usize, doc: i32) -> String {
     let readers = shard.reader.segment_readers();
     let mut out = Vec::new();
-    write_fields(&mut out, fields, &readers[segment], doc).expect("writes");
+    let mut opened = false;
+    write_fields(&mut out, fields, (&readers[segment], doc), &mut opened).expect("writes");
+    close_fields(&mut out, opened).expect("closes");
     String::from_utf8(out).expect("utf-8")
 }
 
