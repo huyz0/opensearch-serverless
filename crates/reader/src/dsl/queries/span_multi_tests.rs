@@ -56,6 +56,7 @@ fn built(query: &str) -> Result<Clause, Failure> {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     match parsed(query).expect("parses") {
         More::Span(s, _) => build_span(&cx, &s),
@@ -215,6 +216,7 @@ fn span_multi_builds_lucene_s_wrapper() {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     match build(boosted.query.as_ref().expect("a query"), &cx) {
         Ok(Clause::Boost(b)) => assert_eq!(b.boost, 2.0),
@@ -361,6 +363,7 @@ fn span_multi_is_refused_on_a_field_that_pins_an_analyzer() {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let on = |inner: &str| match parsed(&multi(inner)).expect("parses") {
         More::Span(s, _) => build_span(&cx, &s),

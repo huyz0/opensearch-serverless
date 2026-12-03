@@ -309,6 +309,7 @@ pub(crate) fn run<S: BlobStore + 'static>(
             pinned: cx.pinned,
             now_millis: cx.now_millis,
             shard: None,
+            volatile: None,
         };
         // ALLOC: one entry a match, at most the candidates.
         let mut pairs = Vec::new();

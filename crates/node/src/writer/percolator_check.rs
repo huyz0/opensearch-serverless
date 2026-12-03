@@ -138,6 +138,7 @@ impl PercolatorAnalyzer for QueryCheck {
             pinned: Some(&NoTokens),
             now_millis: Some(super::now_millis().try_into().unwrap_or(i64::MAX)),
             shard: None,
+            volatile: None,
         };
         to_lucene(&query, &cx).map(|_| ()).map_err(|f| refusal(&f))
     }

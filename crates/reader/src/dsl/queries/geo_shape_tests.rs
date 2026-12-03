@@ -282,6 +282,7 @@ fn built(inner: &str) -> Result<BooleanQuery, Failure> {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let source = parse_chunks([body(inner).as_bytes()]).expect("parses");
     to_lucene(source.query.as_ref().expect("a query"), &cx)
@@ -418,6 +419,7 @@ fn query_clause(query: &str) -> Result<Clause, Failure> {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let source = parse_chunks([format!(r#"{{"query":{query}}}"#).as_bytes()]).expect("parses");
     let q = to_lucene(source.query.as_ref().expect("a query"), &cx)?;

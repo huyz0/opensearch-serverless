@@ -24,6 +24,7 @@ fn built(query: &str) -> Result<Clause, Failure> {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let body = format!(r#"{{"query":{query}}}"#);
     let s = parse_chunks([body.as_bytes()]).expect("parses");

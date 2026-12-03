@@ -266,8 +266,7 @@ pub fn search<S: BlobStore + 'static>(
 }
 
 /// As [`search`], with `pinned` analysing the text fields an index pins an
-/// analyzer for; without it a query on one is refused as
-/// `extension_unavailable`.
+/// analyzer for; without it a query on one is `extension_unavailable`.
 pub fn search_with<S: BlobStore + 'static>(
     shard: &OpenShard<S>,
     index: &str,
@@ -285,6 +284,7 @@ pub fn search_with<S: BlobStore + 'static>(
         pinned,
         now_millis: source.now_millis,
         shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
+        volatile: None,
     };
     let (knn, early) = crate::knn::prepare(shard, source.query.as_ref(), &cx)
         .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?

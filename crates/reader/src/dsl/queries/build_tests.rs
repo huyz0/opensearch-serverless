@@ -33,6 +33,7 @@ fn context<'a>(mapping: &'a Mapping, analyzer: &'a Analyzer) -> QueryContext<'a>
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     }
 }
 
@@ -115,6 +116,7 @@ fn terms_follows_the_field_type() {
                 pinned: None,
                 now_millis: None,
                 shard: None,
+                volatile: None,
             },
             "published",
             &crate::dsl::Value::Str(v.into()),

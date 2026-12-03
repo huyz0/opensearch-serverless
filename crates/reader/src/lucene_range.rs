@@ -25,6 +25,14 @@ pub(crate) fn date_range(
     (include_lower, include_upper): (bool, bool),
     spec: DateSpec,
 ) -> Result<Clause, Failure> {
+    // A bound computed from the time builds differently later.
+    if [from, to]
+        .into_iter()
+        .flatten()
+        .any(|v| v.text().trim_start().starts_with("now"))
+    {
+        cx.mark_volatile();
+    }
     let lower = match from {
         Some(v) => date_math::lower_bound_with(v.text(), include_lower, cx.now_millis, spec)
             .map_err(|e| e.into_failure_in(v.text(), spec.format))?,

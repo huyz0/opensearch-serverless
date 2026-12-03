@@ -168,6 +168,7 @@ fn analysed(cx: &QueryContext<'_>, m: &MatchRule, field: &str) -> Result<Interva
             .map_err(|e| illegal(format!("Error analyzing interval text: {e}")))?;
         return analyzed_tokens_in_mode(&mut ts, m.max_gaps, m.mode).map_err(engine);
     };
+    cx.mark_volatile();
     let Some(pinned) = cx.pinned else {
         return Err(Failure::plain(
             "extension_unavailable",

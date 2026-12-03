@@ -23,6 +23,7 @@ fn built(body: &str) -> Result<BooleanQuery, Failure> {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let source = parse_chunks([format!(r#"{{"query":{body}}}"#).as_bytes()])
         .map_err(|e| e.into_failure())?;

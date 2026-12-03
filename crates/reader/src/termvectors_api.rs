@@ -116,6 +116,7 @@ pub fn shard_term_vectors<S: BlobStore + 'static>(
                 pinned,
                 now_millis: None,
                 shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
+                volatile: None,
             };
             let Some((source, version)) = find_source(shard, &searcher, &cx, (id, visible), index)?
             else {
