@@ -205,6 +205,7 @@ fn built(body: &str) -> Result<Clause, Failure> {
         pinned: Some(&Synonyms),
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let (q, _) = cf(body);
     build(&cx, &q)

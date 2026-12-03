@@ -26,6 +26,7 @@ fn built(body: &str) -> Result<BooleanQuery, Failure> {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let source = parsed(body)?;
     to_lucene(source.query.as_ref().expect("a query"), &cx)

@@ -206,6 +206,7 @@ fn built(body: &str) -> Result<Clause, Failure> {
         pinned: None,
         now_millis: Some(NOW),
         shard: None,
+        volatile: None,
     };
     let (q, _) = df(body);
     build(&cx, &q)

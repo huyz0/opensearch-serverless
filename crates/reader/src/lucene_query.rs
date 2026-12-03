@@ -48,6 +48,19 @@ pub struct QueryContext<'a> {
     /// The shard the query runs on, whose name seeds a random score; none
     /// where a query is only checked.
     pub shard: Option<crate::shard_ref::ShardRef<'a>>,
+    /// Set when the build reads something that can change before the query
+    /// is run again: the time, or a field an extension analyses. A stored
+    /// percolator query built so is never narrowed by its terms.
+    pub volatile: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+impl QueryContext<'_> {
+    /// Records that the build read something that can change.
+    pub fn mark_volatile(&self) {
+        if let Some(v) = self.volatile {
+            v.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 /// The query `text` makes on the text field `field`: with the pin the field
@@ -84,6 +97,7 @@ pub(crate) fn text_query(
             format!("field [{field}] is analysed by [{pin}], which this node cannot run"),
         ));
     };
+    cx.mark_volatile();
     let tokens = pinned.tokens(pin, text).map_err(|why| {
         // A call the host had no capacity for is the caller's to retry.
         let kind = if why.starts_with("extension_busy") {

@@ -1,5 +1,4 @@
-//! `knn` queries over a shard of three segments; compiled only under
-//! `#[cfg(test)]`.
+//! `knn` queries over a shard of three segments; `#[cfg(test)]` only.
 
 use std::sync::Arc;
 
@@ -286,6 +285,7 @@ fn a_tree_built_without_the_searchs_answers_refuses_the_knn_node() {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let source =
         parse_chunks([format!(r#"{{"query":{}}}"#, knn(r#""vector":[1,2,3],"k":1"#)).as_bytes()])

@@ -66,6 +66,7 @@ fn built(body: &str) -> Result<Clause, Failure> {
         pinned: None,
         now_millis: None,
         shard: None,
+        volatile: None,
     };
     let q = parsed(body).expect("parses");
     super::super::intervals_build::build(&cx, &q)

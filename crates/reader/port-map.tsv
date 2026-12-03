@@ -493,3 +493,8 @@ src/percolate.rs	port	modules/percolator/src/main/java/org/opensearch/percolator
 src/percolate_tests.rs	new		tests of the stored query lookup in a source
 src/aggs/metric/weighted.rs	port	server/src/main/java/org/opensearch/search/aggregations/metrics/WeightedAvgAggregationBuilder.java@3.10.0	the body (MultiValuesSourceParseHelper, MultiValuesSourceFieldConfig), the fields' resolution, the node, and InternalWeightedAvg's value; the reduce is in partial.rs
 src/aggs/metric/weighted_tests.rs	new		weighted_avg parsed, collected, reduced and written
+src/percolate_analyze/mod.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/QueryAnalyzer.java@3.10.0	ResultBuilder over the built Clause, walked as Lucene 10.4's Query.visit walks each query; points, ranges and leaves unknown; a volatile build unknown; selectBestResult (pre-6.1 indexes) not ported
+src/percolate_analyze/result.rs	port	modules/percolator/src/main/java/org/opensearch/percolator/QueryAnalyzer.java@3.10.0	Result, handleConjunction and handleDisjunction without ranges; where Java throws, unknown
+src/percolate_analyze/tests.rs	new		QueryAnalyzerTests ported case for case
+src/percolate_analyze/dsl_tests.rs	new		stored queries as JSON built by the reader and analysed
+src/percolate_analyze/boolean_tests.rs	new		the boolean cases of QueryAnalyzerTests

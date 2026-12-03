@@ -113,6 +113,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         pinned: held.pinned.as_deref(),
                         now_millis: None,
                         shard: None,
+                        volatile: None,
                     };
                     let query = source.query.unwrap_or(Query::MatchAll { boost: 1.0 });
                     match to_lucene(&query, &cx) {
