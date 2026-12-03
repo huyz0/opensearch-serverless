@@ -72,7 +72,6 @@ fn aggregations_cover_the_union_of_the_sub_queries_whatever_the_page_and_the_tot
 fn what_is_not_fused_is_refused_by_name_with_a_501() {
     for (name, rest) in [
         ("sort", r#""sort":[{"n":"asc"}]"#),
-        ("post_filter", r#""post_filter":{"term":{"tag":"t2"}}"#),
         ("explain", r#""explain":true"#),
         ("min_score", r#""min_score":0.1"#),
         ("highlight", r#""highlight":{"fields":{"tag":{}}}"#),
@@ -91,4 +90,35 @@ fn what_is_not_fused_is_refused_by_name_with_a_501() {
     let with_aggs =
         parse_chunks([format!("{{{},{AGGS}}}", hybrid("")).as_bytes()]).expect("parses");
     assert!(oss_reader::hybrid::refusal(&with_aggs).is_ok());
+}
+
+#[test]
+fn a_post_filter_narrows_the_hits_and_the_total_but_not_the_aggregations() {
+    let shard = shard();
+    // Tags t2 and t3 match; of them only the t2 documents pass the filter.
+    let both = run(
+        &shard,
+        &hybrid(""),
+        &format!(r#""size":50,"track_total_hits":true,{AGGS}"#),
+    );
+    let filtered = run(
+        &shard,
+        &hybrid(""),
+        &format!(
+            r#""size":50,"track_total_hits":true,"post_filter":{{"term":{{"tag":"t2"}}}},{AGGS}"#
+        ),
+    );
+    assert!(
+        filtered.total > 0 && filtered.total < both.total,
+        "{} of {}",
+        filtered.total,
+        both.total
+    );
+    assert_eq!(filtered.hits.len() as u64, filtered.total);
+    assert!(
+        filtered.hits.iter().all(|h| h.doc % 16 == 2),
+        "only t2 documents"
+    );
+    assert_eq!(filtered.parts.as_ref().map(|p| p.lists.len()), Some(2));
+    assert_eq!(filtered.aggregations, both.aggregations);
 }
