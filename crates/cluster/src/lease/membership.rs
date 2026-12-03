@@ -290,6 +290,8 @@ impl Membership {
         if let SwapOutcome::Applied(generation) = outcome {
             own.generation = generation;
         }
+        // This renewal is the one a request asked for.
+        self.renew_soon.store(false, Ordering::Release);
         self.own_expires
             .store(renewed.expires_at_millis, Ordering::Release);
         // ALLOC: one lease copy a renewal, bounded by MAX_LEASE_BYTES.

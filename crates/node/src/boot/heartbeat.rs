@@ -274,6 +274,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_malformed_dead_notice_is_refused_and_asks_for_nothing() {
+        let membership = membership();
+        membership
+            .renew(&NodeLease::new("n1", "en1", "127.0.0.1:9300", 0))
+            .expect("renew");
+        let handler = DeadHandler(Arc::clone(&membership));
+        let variable = VariableHeader::default();
+        let request = Request {
+            action: DeadHandler::ACTION,
+            variable: &variable,
+            message: &[9, b'a'],
+            version: WireVersion::SHELL,
+        };
+        assert!(
+            handler
+                .handle(&request, &mut Output::new(&mut Vec::new(), 64))
+                .is_err()
+        );
+        assert!(!membership.take_renewal_request());
+    }
+
     struct Never;
     impl ping::Ping for Never {
         fn ping(&self, _: &oss_format::NodeLease) -> Option<HeartbeatAck> {

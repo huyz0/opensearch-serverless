@@ -38,3 +38,17 @@ fn a_renewal_that_finds_the_lease_revoked_asks_for_the_next_one_at_once() {
     node.renew(&mine).unwrap();
     assert!(!fleet.lease("n1").unwrap().revoked, "and is back");
 }
+
+#[test]
+fn a_successful_renewal_answers_a_request() {
+    let fleet = Fleet::new();
+    let node = fleet.node();
+    let mine = lease("n1");
+    node.renew(&mine).unwrap();
+    node.request_renewal();
+    node.renew(&mine).unwrap();
+    assert!(
+        !node.take_renewal_request(),
+        "the renewal made was the one asked for"
+    );
+}

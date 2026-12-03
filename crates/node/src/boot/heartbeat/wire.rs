@@ -18,6 +18,10 @@ use oss_transport::stream::{Input, Output};
 /// How long one ping waits for its ack.
 pub(super) const PING_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long a dead notice waits: it is best effort, and a node that is dead
+/// in fact (the usual case) must not hold the verdict thread for a ping's wait.
+const NOTICE_TIMEOUT: Duration = Duration::from_millis(200);
+
 /// The largest ping message.
 const MAX_PING_BYTES: usize = 256;
 
@@ -123,7 +127,7 @@ impl Ping for Wire {
         }
         .write(&mut Output::new(&mut message, MAX_PING_BYTES));
         if written.is_ok() {
-            let _ = self.call(lease, DEAD_ACTION, &message, PING_TIMEOUT, |_| Some(()));
+            let _ = self.call(lease, DEAD_ACTION, &message, NOTICE_TIMEOUT, |_| Some(()));
         }
     }
 
