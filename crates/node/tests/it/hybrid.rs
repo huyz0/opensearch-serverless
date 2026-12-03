@@ -11,6 +11,8 @@ use crate::support::{Node, request, start};
 
 const FUSE: &str = r#"{"phase_results_processors":[{"normalization-processor":{}}]}"#;
 const THREE: &str = r#"{"phase_results_processors":[{"normalization-processor":{"combination":{"technique":"arithmetic_mean","parameters":{"weights":[0.2,0.3,0.5]}}}}]}"#;
+const RANK: &str = r#"{"phase_results_processors":[{"score-ranker-processor":{"combination":{"technique":"rrf","rank_constant":10}}}]}"#;
+const RANK_THREE: &str = r#"{"phase_results_processors":[{"score-ranker-processor":{"combination":{"technique":"rrf","parameters":{"weights":[0.2,0.3,0.5]}}}}]}"#;
 const WITH_FILTER: &str = r#"{"request_processors":[{"filter_query":{"query":{"term":{"tag":"animal"}}}}],"phase_results_processors":[{"normalization-processor":{}}],"response_processors":[{"truncate_hits":{"target_size":1}}]}"#;
 
 const FOX: &str = r#"{"match":{"title":"fox"}}"#;
@@ -21,6 +23,8 @@ fn node() -> Node {
     let held = Held(HashMap::from([
         ("fuse", FUSE),
         ("three", THREE),
+        ("rank", RANK),
+        ("rank_three", RANK_THREE),
         ("filtered", WITH_FILTER),
         ("plain", crate::search_pipeline::CUT),
     ]));
@@ -241,4 +245,31 @@ fn a_hybrid_item_of_a_multi_search_is_fused_and_gated_as_a_search_is() {
     let refused = ask("three");
     assert!(refused.contains("number of weights [3]"), "{refused}");
     assert!(refused.contains(r#""status":400"#), "{refused}");
+}
+
+// docs/specs/hybrid-rrf AC-1, AC-3, AC-4
+#[test]
+fn a_score_ranker_fuses_by_reciprocal_rank_over_the_sub_queries() {
+    let node = node();
+    let (s, body) = search(&node, "rank", &hybrid(""));
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(total(&body), Some(3), "{body}");
+    let found = scores(&body);
+    // Document 1 is in both sub-queries (first in one, second in the other),
+    // so it scores a rank in each and no other document can reach it.
+    assert_eq!(ids(&body).first().map(String::as_str), Some("1"), "{body}");
+    let one = |rank: f64| 1.0 / (10.0 + rank + 1.0);
+    for (got, want) in found.iter().zip([one(0.0) + one(1.0), one(0.0), one(1.0)]) {
+        assert!((got - want).abs() < 1e-6, "{found:?}");
+    }
+    assert!(found.windows(2).all(|w| w[0] >= w[1]), "{found:?}");
+}
+
+// docs/specs/hybrid-rrf AC-6
+#[test]
+fn rrf_weights_must_fit_the_sub_queries() {
+    let node = node();
+    let (s, body) = search(&node, "rank_three", &hybrid(""));
+    assert_eq!(s, 400, "{body}");
+    assert!(body.contains("The phase has failed"), "{body}");
 }

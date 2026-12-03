@@ -12,7 +12,15 @@ const TEXT: &str = "text/plain; charset=UTF-8";
 pub(crate) fn refused(r: Refusal) -> RestError {
     match r.index {
         Some(index) => crate::get_route::index_not_found(&index),
-        None => RestError::exception(r.status, Exception::new(r.kind, r.reason)),
+        None => {
+            let exception = r
+                .meta
+                .into_iter()
+                .fold(Exception::new(r.kind, r.reason), |e, (key, value)| {
+                    e.with_meta(key, oss_rest::Meta::Str(value))
+                });
+            RestError::exception(r.status, exception)
+        }
     }
 }
 

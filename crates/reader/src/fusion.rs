@@ -51,6 +51,11 @@ pub struct Fusion {
     pub combination: Combination,
     /// One weight a sub-query, or none for 1.0 each.
     pub weights: Vec<f32>,
+    /// A score-ranker-processor's `rank_constant`: when set, a document's
+    /// score is the weighted sum of `1 / (rank_constant + rank)` over its
+    /// ranks in the sub-queries (reciprocal rank fusion), and the
+    /// normalisation and combination above are not used.
+    pub rank_constant: Option<i32>,
 }
 
 impl Default for Fusion {
@@ -60,6 +65,7 @@ impl Default for Fusion {
             combination: Combination::Arithmetic,
             // ALLOC: one entry a sub-query or hit of the shards' windows, at most five times the pagination depth.
             weights: Vec::new(),
+            rank_constant: None,
         }
     }
 }
@@ -72,6 +78,8 @@ pub struct ShardLists {
     pub hits: usize,
     /// One list a sub-query.
     pub lists: Vec<Vec<(usize, f32)>>,
+    /// The shard's document number of each hit, which orders equal scores.
+    pub docs: Vec<i32>,
 }
 
 impl Fusion {
@@ -99,6 +107,9 @@ impl Fusion {
     /// [`Self::check`]'s message.
     pub fn fuse(&self, shards: &[ShardLists], sub_queries: usize) -> Result<Vec<Vec<f32>>, String> {
         self.check(sub_queries)?;
+        if let Some(constant) = self.rank_constant {
+            return Ok(self.fuse_ranks(constant, shards, sub_queries));
+        }
         let scale = self.scales(shards, sub_queries);
         // ALLOC: one score row a hit of the shards' windows, bounded by their pagination depth.
         let mut rows: Vec<Vec<[f32; MAX_SUB_QUERIES]>> = shards
@@ -131,6 +142,71 @@ impl Fusion {
             })
             // ALLOC: one list a shard.
             .collect())
+    }
+
+    /// Reciprocal rank fusion: a hit's rank in a sub-query is its place among
+    /// every shard's hits for it, best score first, ties by document number
+    /// and then shard (`RRFNormalizationTechnique`'s queue order).
+    fn fuse_ranks(
+        &self,
+        constant: i32,
+        shards: &[ShardLists],
+        sub_queries: usize,
+    ) -> Vec<Vec<f32>> {
+        // ALLOC: one score row a hit of the shards' windows, bounded by their pagination depth.
+        let mut rows: Vec<Vec<[f32; MAX_SUB_QUERIES]>> = shards
+            .iter()
+            .map(|s| vec![[ZERO_SCORE; MAX_SUB_QUERIES]; s.hits])
+            // ALLOC: one list a shard.
+            .collect();
+        for sub in 0..sub_queries {
+            // ALLOC: one entry a hit of the sub-query on every shard, at most the shards' pagination depth.
+            let mut all: Vec<(f32, i32, usize, usize)> = Vec::new();
+            for (shard, lists) in shards.iter().enumerate() {
+                for &(hit, raw) in lists.lists.get(sub).map_or(&[][..], Vec::as_slice) {
+                    let doc = lists.docs.get(hit).copied().unwrap_or_default();
+                    all.push((raw, doc, shard, hit));
+                }
+            }
+            all.sort_by(|a, b| {
+                b.0.total_cmp(&a.0)
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
+            for (rank, &(_, _, shard, hit)) in all.iter().enumerate() {
+                if let Some(slot) = rows
+                    .get_mut(shard)
+                    .and_then(|r| r.get_mut(hit))
+                    .and_then(|r| r.get_mut(sub))
+                {
+                    *slot = score_for_rank(rank, constant);
+                }
+            }
+        }
+        rows.into_iter()
+            .map(|shard| {
+                shard
+                    .into_iter()
+                    .map(|row| self.combine_ranks(row.get(..sub_queries).unwrap_or(&row)))
+                    // ALLOC: one score a hit.
+                    .collect()
+            })
+            // ALLOC: one list a shard.
+            .collect()
+    }
+
+    /// `RRFScoreCombinationTechnique.combine`: the weighted sum, which is not
+    /// divided by the weights.
+    fn combine_ranks(&self, scores: &[f32]) -> f32 {
+        let (mut combined, mut weights) = (0.0_f32, 0.0_f32);
+        for (sub, &score) in scores.iter().enumerate() {
+            if score >= 0.0 {
+                let weight = self.weight(sub);
+                combined += score * weight;
+                weights += weight;
+            }
+        }
+        if weights == 0.0 { ZERO_SCORE } else { combined }
     }
 
     /// Each sub-query's extremes or norm over every shard.
@@ -238,6 +314,23 @@ impl Fusion {
                 }
             }
         }
+    }
+}
+
+/// `RRFScoreNormalizer.scoreForRank`: `1 / (constant + rank)` for the
+/// zero-based `rank`, rounded to ten decimals in integer arithmetic.
+fn score_for_rank(rank: usize, constant: i32) -> f32 {
+    let place = i64::try_from(rank)
+        .unwrap_or(i64::MAX)
+        .saturating_add(i64::from(constant))
+        .saturating_add(1);
+    let scaled = 20_000_000_000_i64
+        .saturating_add(place)
+        .checked_div(place.saturating_mul(2))
+        .unwrap_or(0);
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    {
+        (scaled as f64 / 1.0e10) as f32
     }
 }
 

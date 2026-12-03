@@ -93,10 +93,6 @@ fn what_opensearch_ships_and_this_node_does_not_build_is_unsupported_by_name() {
         (r#"{"response_processors":[{"sort":{}}]}"#, "sort"),
         (r#"{"response_processors":[{"split":{}}]}"#, "split"),
         (
-            r#"{"phase_results_processors":[{"score-ranker-processor":{}}]}"#,
-            "score-ranker-processor",
-        ),
-        (
             r#"{"request_processors":[{"oversample":{"sample_factor":2,"ignore_failure":true}}]}"#,
             "ignore_failure",
         ),
@@ -243,6 +239,7 @@ fn refusal_text(r: Result<SearchPipeline, Refused>) -> (&'static str, String) {
         Err(Refused::Argument(m)) => ("argument", m),
         Err(Refused::Parse(m)) => ("parse", m),
         Err(Refused::Invalid(m)) => ("invalid", m),
+        Err(Refused::Property { reason, .. }) => ("property", reason),
         Err(Refused::Unsupported(m)) => ("unsupported", m),
         other => panic!("expected a refusal, got {:?}", other.map(drop)),
     }
@@ -281,15 +278,15 @@ fn the_normalization_processor_refuses_what_stock_refuses() {
             "unsupported",
             "ignore_failure",
         ),
-        (r#"{"normalization":5}"#, "parse", "isn't a map"),
+        (r#"{"normalization":5}"#, "property", "isn't a map"),
         (
             r#"{"normalization":{"technique":5}}"#,
-            "parse",
+            "property",
             "[technique]",
         ),
         (
             r#"{"normalization":{"parameters":[]}}"#,
-            "parse",
+            "property",
             "[parameters]",
         ),
         (
@@ -376,8 +373,122 @@ fn the_normalization_processor_refuses_what_stock_refuses() {
         r#"{"phase_results_processors":[{"normalization-processor":{}},{"normalization-processor":{}}]}"#,
     ));
     assert_eq!(kind, "unsupported");
-    let (kind, _) = refusal_text(compile(
-        r#"{"phase_results_processors":[{"score-ranker-processor":{}}]}"#,
-    ));
-    assert_eq!(kind, "unsupported");
+    for def in [
+        r#"{"phase_results_processors":[{"score-ranker-processor":{}},{"score-ranker-processor":{}}]}"#,
+        r#"{"phase_results_processors":[{"normalization-processor":{}},{"score-ranker-processor":{}}]}"#,
+    ] {
+        assert_eq!(refusal_text(compile(def)).0, "unsupported", "{def}");
+    }
+}
+
+fn ranker(config: &str) -> Result<SearchPipeline, Refused> {
+    compile(&format!(
+        r#"{{"phase_results_processors":[{{"score-ranker-processor":{config}}}]}}"#
+    ))
+}
+
+// docs/specs/hybrid-rrf AC-1
+#[test]
+fn the_score_ranker_processor_sets_reciprocal_rank_fusion() {
+    for (config, constant, weights) in [
+        ("{}", 60, vec![]),
+        (r#"{"combination":{"technique":"rrf"}}"#, 60, vec![]),
+        (r#"{"combination":{"rank_constant":10}}"#, 10, vec![]),
+        (r#"{"combination":{"rank_constant":"20"}}"#, 20, vec![]),
+        (r#"{"combination":{"rank_constant":"0x1F"}}"#, 31, vec![]),
+        (r#"{"combination":{"rank_constant":"010"}}"#, 8, vec![]),
+        (r#"{"combination":{"rank_constant":10000}}"#, 10_000, vec![]),
+        (
+            r#"{"tag":"t","combination":{"rank_constant":5,"parameters":{"weights":[0.6,0.4]}}}"#,
+            5,
+            vec![0.6, 0.4],
+        ),
+    ] {
+        let pipe =
+            ranker(config).unwrap_or_else(|e| panic!("{config}: {:?}", refusal_text(Err(e))));
+        let mut s = source("{}");
+        pipe.apply(&mut s).expect("runs");
+        let f = s.fusion.expect("fusion set");
+        assert_eq!(
+            (f.rank_constant, f.weights),
+            (Some(constant), weights),
+            "{config}"
+        );
+    }
+}
+
+// docs/specs/hybrid-rrf AC-2
+#[test]
+fn the_score_ranker_processor_refuses_with_the_plugin_s_messages() {
+    for (config, kind, text) in [
+        (
+            r#"{"combination":{"rank_constant":0}}"#,
+            "argument",
+            "between 1 and 10000, submitted rank constant: 0",
+        ),
+        (
+            r#"{"combination":{"rank_constant":10001}}"#,
+            "argument",
+            "submitted rank constant: 10001",
+        ),
+        (
+            r#"{"combination":{"rank_constant":-5}}"#,
+            "argument",
+            "submitted rank constant: -5",
+        ),
+        (
+            r#"{"combination":{"rank_constant":"x"}}"#,
+            "argument",
+            "parameter [rank_constant] must be an integer",
+        ),
+        (
+            r#"{"combination":{"rank_constant":10.5}}"#,
+            "argument",
+            "must be an integer",
+        ),
+        (
+            r#"{"combination":{"rank_constant":3000000000}}"#,
+            "argument",
+            "must be an integer",
+        ),
+        (
+            r#"{"combination":{"rank_constant":true}}"#,
+            "argument",
+            "must be an integer",
+        ),
+        (
+            r#"{"combination":{"parameters":{"rank_constant":10}}}"#,
+            "argument",
+            "supported parameters are [weights]",
+        ),
+        (
+            r#"{"combination":{"technique":"arithmetic_mean"}}"#,
+            "argument",
+            "supported technique is [rrf], got [arithmetic_mean]",
+        ),
+        (
+            r#"{"combination":"rrf"}"#,
+            "property",
+            "[combination] property isn't a map, but of type [java.lang.String]",
+        ),
+        (
+            r#"{"normalization":{"technique":"min_max"}}"#,
+            "parse",
+            "doesn't support one or more provided configuration parameters: [normalization]",
+        ),
+        (
+            r#"{"combination":{"parameters":{"weights":[0.3,0.3]}}}"#,
+            "argument",
+            "sum of weights",
+        ),
+        (
+            r#"{"ignore_failure":true}"#,
+            "unsupported",
+            "ignore_failure",
+        ),
+    ] {
+        let (got, message) = refusal_text(ranker(config));
+        assert_eq!(got, kind, "{config}: {message}");
+        assert!(message.contains(text), "{config}: {message}");
+    }
 }

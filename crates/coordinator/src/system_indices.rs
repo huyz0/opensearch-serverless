@@ -48,6 +48,7 @@ pub fn restore_refusal(index: &str) -> Refusal {
         // ALLOC: error path; one message.
         reason: format!("[{index}] is a system index and cannot be restored"),
         index: None,
+        meta: Vec::new(),
     }
 }
 
