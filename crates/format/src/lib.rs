@@ -130,6 +130,7 @@ pub use location::{FileLocation, NODE_PACK_PREFIX};
 pub use manifest::{
     CommitManifest, ManifestEntry, ManifestFile, encode as encode_manifest,
     encode_with_digest as encode_manifest_with_digest,
+    encode_with_docs as encode_manifest_with_docs,
 };
 pub use members::{
     LEASE_PREFIX, LeaseDigest, MAX_NODE_ID_BYTES, MEMBERS_PREFIX, check_node_id, decode_digest,

@@ -11,6 +11,8 @@
 //! - `wal_ordinal`, `stage_seq`: how far into the write log the commit
 //!   reaches, and its place among staged commits; negative when absent;
 //! - `digest`: the pruning digest ([`PruningDigest`]);
+//! - `docs`: the commit's live document count (ADR 0111), absent from a
+//!   Java writer's;
 //! - anything else is skipped, as the Java skips it.
 //!
 //! Differences from the Java, each stricter: a file named twice in `files` or
@@ -80,6 +82,32 @@ pub fn encode_with_digest(
     stage_sequence: i64,
     digest: Option<&PruningDigest>,
 ) -> Result<Vec<u8>, FormatError> {
+    encode_with_docs(
+        term,
+        writer,
+        files,
+        wal_ordinal,
+        stage_sequence,
+        digest,
+        None,
+    )
+}
+
+/// [`encode_with_digest`], with the commit's live document count as `docs`
+/// after the digest and before `wal_ordinal`; none is not written (ADR 0111).
+///
+/// # Errors
+///
+/// As [`encode`].
+pub fn encode_with_docs(
+    term: u64,
+    writer: Option<&str>,
+    files: &[ManifestEntry<'_>],
+    wal_ordinal: i64,
+    stage_sequence: i64,
+    digest: Option<&PruningDigest>,
+    docs: Option<u64>,
+) -> Result<Vec<u8>, FormatError> {
     if files.len() > MAX_FILES {
         return Err(FormatError::TooLarge {
             what: WHAT,
@@ -147,6 +175,10 @@ pub fn encode_with_digest(
         out.extend_from_slice(b",\"digest\":");
         digest.write_json(&mut out);
     }
+    if let Some(docs) = docs {
+        out.extend_from_slice(b",\"docs\":");
+        push_u64(&mut out, docs);
+    }
     for (name, value) in [("wal_ordinal", wal_ordinal), ("stage_seq", stage_sequence)] {
         if let Ok(value) = u64::try_from(value) {
             out.extend_from_slice(b",\"");
@@ -183,6 +215,9 @@ pub struct CommitManifest<'a> {
     pub stage_sequence: i64,
     /// The pruning digest, when the manifest carries one.
     pub digest: Option<PruningDigest>,
+    /// The live documents of the commit, or negative when the manifest does
+    /// not say (a Java writer's): unknown, never zero.
+    pub docs: i64,
     files: Vec<ManifestFile<'a>>,
 }
 
@@ -202,6 +237,7 @@ impl<'a> CommitManifest<'a> {
         let mut wal_ordinal = -1i64;
         let mut stage_sequence = -1i64;
         let mut digest = None;
+        let mut docs = -1i64;
         let mut saw_files = false;
         // ALLOC: one entry a file, at most MAX_FILES (checked before each push).
         let mut files: Vec<ManifestFile<'a>> = Vec::new();
@@ -210,7 +246,14 @@ impl<'a> CommitManifest<'a> {
         while let Some(field) = json.next_field()? {
             if !matches!(
                 field.as_ref(),
-                "files" | "lengths" | "digest" | "term" | "wal_ordinal" | "stage_seq" | "writer"
+                "files"
+                    | "lengths"
+                    | "digest"
+                    | "docs"
+                    | "term"
+                    | "wal_ordinal"
+                    | "stage_seq"
+                    | "writer"
             ) {
                 json.skip_value()?;
                 continue;
@@ -233,6 +276,10 @@ impl<'a> CommitManifest<'a> {
                     expect_object(&json, &token, "lengths must be an object")?;
                     read_lengths(&mut json, &mut lengths)?;
                 }
+                "docs" => match token {
+                    Token::Int(number) if number >= 0 => docs = number,
+                    _ => return Err(json.error("docs must be a non-negative integer")),
+                },
                 "term" | "wal_ordinal" | "stage_seq" => {
                     let Token::Int(number) = token else {
                         return Err(json.error("term, wal_ordinal and stage_seq must be integers"));
@@ -289,6 +336,7 @@ impl<'a> CommitManifest<'a> {
             wal_ordinal,
             stage_sequence,
             digest,
+            docs,
             files,
         })
     }

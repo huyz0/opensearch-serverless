@@ -137,7 +137,7 @@ impl WriterRole {
             }
         }
         let _gate = publishing.gate(key);
-        let (snapshot, term, digest, max_seq_no, logged, shard_key) = {
+        let (snapshot, term, digest, docs, max_seq_no, logged, shard_key) = {
             // No group of the shard is in flight and none stages until the
             // snapshot is taken, so every write in the commit is in the log.
             let (mut held, _quiet) = super::pipelined::quiet_slot(slot);
@@ -152,11 +152,12 @@ impl WriterRole {
                 .committer
                 .last_position(held.key())
                 .map(|at| (held.key().clone(), at));
-            let (snapshot, term, digest) = held.snapshot()?;
+            let (snapshot, term, digest, docs) = held.snapshot()?;
             (
                 snapshot,
                 term,
                 digest,
+                docs,
                 max_seq_no,
                 logged,
                 held.key().clone(),
@@ -165,6 +166,7 @@ impl WriterRole {
         let mut lost = false;
         let done = publishing.with_publisher(key, index, |publisher, node, now| {
             publisher.set_digest(digest);
+            publisher.set_docs(docs);
             let done = if only_if_due {
                 publisher.publish_routine(&snapshot, snapshot.names(), term, node, -1, now)
             } else {
