@@ -25,6 +25,7 @@
 pub mod early_revoke;
 mod membership;
 mod oracle;
+mod peer_view;
 mod peers;
 mod refresh;
 
@@ -33,9 +34,10 @@ use std::time::Duration;
 
 use oss_format::NodeLease;
 
-pub use early_revoke::{ConnectProbe, EarlyRevoke, TcpProbe, Verdict};
+pub use early_revoke::{ConnectProbe, EarlyRevoke, PEER_VIEW, TcpProbe, Verdict};
 pub use membership::Membership;
 pub use oracle::LivenessOracle;
+pub use peer_view::{Origin, PULL_ATTEMPTS, PeerView, ViewSource};
 pub use refresh::Refreshed;
 
 /// The Java's default lease lifetime (`NodeSettings.DEFAULT_LEASE_TTL_MILLIS`).

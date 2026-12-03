@@ -76,6 +76,10 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_LEASE_TTL_MS",
             oss_cluster::early_revoke::LEASE_TTL.setting(),
         ),
+        (
+            "OSS_LEASE_PEER_VIEW",
+            oss_cluster::lease::PEER_VIEW.setting(),
+        ),
         ("OSS_COMMIT_STAGING", staging::STAGING.setting()),
         ("OSS_COMMIT_LOGGED", staging::LOGGED.setting()),
         (

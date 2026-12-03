@@ -69,8 +69,23 @@ pub const LEASE_TTL: LongSetting = LongSetting::new(
      one register swap a renewal. Read when a node starts.",
 );
 
+/// `serverless.lease.peer_view`: take the fleet view from a peer when one
+/// holds a young one, and read the store only when none does. Default
+/// `false` until measured on a fleet (the switch rule); read when a node starts.
+pub const PEER_VIEW: BoolSetting = BoolSetting::new(
+    "serverless.lease.peer_view",
+    false,
+    Scope::Node,
+    "Take the fleet's lease view from a peer that read the store within one refresh period, \
+     and read the store only when no peer has one. Read when a node starts.",
+);
+
 /// Every setting this crate defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[EARLY_REVOKE.setting(), LEASE_TTL.setting()];
+pub static SETTINGS: &[&Setting] = &[
+    EARLY_REVOKE.setting(),
+    LEASE_TTL.setting(),
+    PEER_VIEW.setting(),
+];
 
 /// Whether the process a lease names is gone: its transport port, bound
 /// before its first lease and kept to its last, refuses a connect. A node

@@ -56,6 +56,9 @@ pub struct Membership {
     own_expires: AtomicI64,
     pub(super) view: Mutex<View>,
     pub(super) observed: Mutex<Arc<[NodeLease]>>,
+    /// What a peer is handed: the view as of the last store read or adoption,
+    /// behind a lock of its own so a peer is never kept waiting on a refresh.
+    pub(super) snapshot: Mutex<Option<Arc<super::peer_view::Snapshot>>>,
     pub(super) probed_at: Mutex<Option<Instant>>,
     pub(super) probe_interval: Duration,
 }
@@ -110,6 +113,7 @@ impl Membership {
             own_expires: AtomicI64::new(0),
             view: Mutex::new(View::new(&config)),
             observed: Mutex::new(Arc::from([])),
+            snapshot: Mutex::new(None),
             probed_at: Mutex::new(None),
             probe_interval: GENERATION_PROBE_INTERVAL,
         })

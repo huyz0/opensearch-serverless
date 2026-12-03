@@ -214,3 +214,16 @@ fn a_plugin_provider_is_named_plugin_colon_its_id() {
         assert!(err.contains("OSS_MEMBERSHIP_PROVIDER"), "{err}");
     }
 }
+
+#[test]
+fn the_lease_peer_view_is_off_unless_set_and_a_bad_value_is_refused() {
+    assert!(
+        !NodeConfig::from_lookup(lookup(FS))
+            .expect("valid")
+            .lease_peer_view
+    );
+    let on =
+        NodeConfig::from_lookup(lookup(&with(&[("OSS_LEASE_PEER_VIEW", "true")]))).expect("valid");
+    assert!(on.lease_peer_view);
+    assert!(NodeConfig::from_lookup(lookup(&with(&[("OSS_LEASE_PEER_VIEW", "maybe")]))).is_err());
+}

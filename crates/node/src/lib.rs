@@ -190,6 +190,8 @@ pub(crate) mod knn_trainer;
 pub mod lease_age;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod lease_announce;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod lease_view;
 #[cfg(feature = "writer")]
 pub mod lifecycle;
 pub mod lifecycle_bus;
