@@ -49,12 +49,12 @@ impl WriterRole {
         self.routes.resolve(name, purpose)
     }
 
-    /// The live document of `id` in a shard held here; see
-    /// [`oss_writer::index::Shard::get`].
+    /// The live document of `id` in a shard this node owns, opened first
+    /// when it is not; see [`oss_writer::index::Shard::get`].
     ///
     /// # Errors
     ///
-    /// The shard not held, released, or the engine failing.
+    /// The shard not opening, released, or the engine failing.
     pub fn get(
         &self,
         index: &IndexInfo,
@@ -63,16 +63,11 @@ impl WriterRole {
         realtime: bool,
     ) -> Result<Option<Fetched>, String> {
         let Some(slot) = self.slot(&index.uuid, shard) else {
-            if self.asleep(&index.uuid, shard) {
-                // A read of a hibernated shard wakes it, as a write does.
-                let woken = self.slot_or_open(index, shard).map_err(|e| e.reason)?;
-                return lock(&woken).get(id, realtime);
-            }
-            // ALLOC: error path; one message.
-            return Err(format!(
-                "[{}][{shard}] is not open on this node",
-                index.name
-            ));
+            // A read of a shard this node owns but has not opened (after a
+            // restart) or has hibernated opens or wakes it, as a write does:
+            // the open replays the log tail a read must see.
+            let opened = self.slot_or_open(index, shard).map_err(|e| e.reason)?;
+            return lock(&opened).get(id, realtime);
         };
         let mut slot = lock(&slot);
         if slot.released() {
