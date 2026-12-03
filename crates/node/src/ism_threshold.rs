@@ -12,6 +12,9 @@
 use std::sync::Arc;
 
 use oss_transport::actions::threshold::{ThresholdRequest, ThresholdResponse};
+use oss_transport::exception::RemoteException;
+use oss_transport::server::{Handler, Request};
+use oss_transport::stream::{Input, Output};
 
 use crate::ism_run::schedule::Scheduler;
 
@@ -102,6 +105,19 @@ impl ThresholdHandler {
             settled: false,
             next: request.docs.saturating_add(share.max(1)),
         }
+    }
+}
+
+impl Handler for ThresholdHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let asked = ThresholdRequest::read(&mut Input::new(request.message))
+            .map_err(|_| RemoteException::status("malformed threshold request", "BAD_REQUEST"))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        self.answer(&asked, now)
+            .write(out)
+            .map_err(|_| RemoteException::status("threshold answer", "INTERNAL_SERVER_ERROR"))
     }
 }
 
