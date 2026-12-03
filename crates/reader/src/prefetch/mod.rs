@@ -16,7 +16,7 @@ mod plan_tests;
 #[cfg(test)]
 mod tests;
 
-pub use plan::{Member, Range, plan, planned_bytes};
+pub use plan::{Member, Range, plan, plan_skipping, planned_bytes};
 pub use primed::Primed;
 
 /// How the open's files are prefetched.
@@ -28,6 +28,9 @@ pub struct OpenPrefetch {
     pub gap_bytes: u64,
     /// The most bytes of files picked for one open.
     pub max_bytes: u64,
+    /// Whether a file the page cache's disk tier already holds is left out
+    /// of the fetch: the engine reads it from there.
+    pub skip_resident: bool,
 }
 
 impl Default for OpenPrefetch {
@@ -36,6 +39,7 @@ impl Default for OpenPrefetch {
             enabled: true,
             gap_bytes: 32 << 10,
             max_bytes: 8 << 20,
+            skip_resident: false,
         }
     }
 }

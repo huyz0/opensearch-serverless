@@ -10,7 +10,7 @@ A hybrid search's `aggs` run once on each shard over every document any sub-quer
 
 With `size: 0` the aggregations are the answer; only `max_score` differs from stock (see compatibility.md). Cost: no blob requests. With a tracked total there is no extra shard pass; without one, the aggregations add one pass over the matches.
 
-Not changed: other query kinds. Still refused (501) with a hybrid query: `sort`, `post_filter`, highlight, rescore, collapse, `explain`, `search_after`, `min_score`, `ltr_log`, point in time.
+Not changed: other query kinds. Still refused (501) with a hybrid query: `sort`, highlight, rescore, collapse, `explain`, `search_after`, `min_score`, `ltr_log`, point in time.
 
 ## Acceptance criteria
 

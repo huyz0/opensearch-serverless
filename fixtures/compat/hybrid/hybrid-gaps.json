@@ -1,6 +1,6 @@
 {
   "name": "hybrid gaps",
-  "description": "Recorded, not served: what stock 3.10.0 does with a hybrid query beside post_filter, aggregations, a sort, named sub-queries, explain, or inside a bool. This node refuses each by name.",
+  "description": "Recorded, not served: what stock 3.10.0 does with a hybrid query beside post_filter and aggregations (both served since, see hybrid-post-filter-* and hybrid-aggs-*), a sort, named sub-queries, explain, or inside a bool. This node refuses each of the rest by name.",
   "recorded_from": {
     "distribution": "opensearch",
     "version": "3.10.0",
