@@ -1,6 +1,6 @@
 # 0111: A commit manifest carries its live document count
 
-**Status:** Proposed
+**Status:** Accepted
 
 ## Context
 
