@@ -196,6 +196,7 @@ src/aggs/bucket/fixed_subs.rs	port	server/src/main/java/org/opensearch/search/ag
 src/aggs/bucket/fixed_subs_tests.rs	new		tests of sub-aggregations of range, filters and filter on a real index
 src/aggs/bucket/sketch_subs_tests.rs	new		cardinality and the t-digest metrics under bucket aggregations, and their reservation
 src/aggs/bucket/query_ranges_tests.rs	new		a query's required range bounding a histogram's buckets in the memory reservation
+src/aggs/bucket/geo_grid_filter_tests.rs	new		a grid aggregation inside a top-level filter, global or missing, its reduce and reservation
 src/aggs/bucket/geo_grid_subs_tests.rs	new		geo_centroid and geo_bounds under the grid aggregations, and their reservation
 src/aggs/bucket/sub_order_metrics_tests.rs	new		a terms ordered by a multi-value or sketch metric, end to end
 src/aggs/bucket/date_range_zone_tests.rs	new		a date_range's time_zone: reading and printing its bounds

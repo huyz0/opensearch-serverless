@@ -112,3 +112,15 @@ pub(super) fn is_scalar(metric: Metric) -> bool {
 pub(super) fn composite_sub(metric: Metric) -> bool {
     is_scalar(metric) || metric == Metric::TopHits
 }
+
+/// Whether `sub` is a geo grid under a `parent` of one bucket at the top
+/// level (`level` 0), as a map's `filter` around its grid: the grid's cells
+/// are its owning bucket's, as at the top level.
+pub(super) fn grid_under(sub: Metric, parent: Metric, level: usize) -> bool {
+    level == 0
+        && matches!(
+            sub,
+            Metric::GeohashGrid | Metric::GeotileGrid | Metric::GeohexGrid
+        )
+        && matches!(parent, Metric::Filter | Metric::Global | Metric::Missing)
+}
