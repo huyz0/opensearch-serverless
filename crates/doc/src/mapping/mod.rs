@@ -44,7 +44,7 @@ pub use numbers::{Num, NumType, java_parse_double};
 pub use object::{Dynamic, Mapper, Object};
 pub use options::ParseOptions;
 pub use params::Value;
-pub use templates::{DynType, Template};
+pub use templates::{DynType, Template, simple_match};
 pub use types::{
     DEFAULT_DATE_FORMAT, FieldType, KNN_NO_DIMENSION, POSITION_INCREMENT_GAP_USE_ANALYZER,
 };
