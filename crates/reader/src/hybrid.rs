@@ -50,14 +50,13 @@ pub fn of(source: &SearchSource) -> Option<&Hybrid> {
 ///
 /// A 501 naming the first option that is set.
 pub fn refusal(source: &SearchSource) -> Result<(), ShardError> {
-    let named: [(&str, bool); 9] = [
+    let named: [(&str, bool); 8] = [
         ("sort", !source.sort.is_empty()),
         ("highlight", source.highlight.is_some()),
         ("rescore", !source.rescore.is_empty()),
         ("collapse", source.collapse.is_some()),
         ("explain", source.explain),
         ("search_after", !source.search_after.is_empty()),
-        ("min_score", source.min_score.is_some()),
         ("ltr_log", !source.ltr_log.is_empty()),
         ("pit", source.pit.is_some()),
     ];
@@ -187,6 +186,8 @@ pub fn search<S: BlobStore + 'static>(
         own.size = depth;
         own.track_total_hits = None;
         own.fusion = None;
+        // A `min_score` cuts the fused scores, not a sub-query's own.
+        own.min_score = None;
         // The aggregations run once, over the documents any sub-query matches.
         own.aggs = Vec::new(); // ALLOC: empty, no allocation
         own.pipelines = Vec::new(); // ALLOC: empty, no allocation
@@ -236,6 +237,7 @@ pub fn search<S: BlobStore + 'static>(
         count.from = 0;
         count.size = 0;
         count.fusion = None;
+        count.min_score = None;
         count.query = Some(count_query);
         let counted =
             crate::search::search_shared(shard, index, &count, analyzer, pinned, shared.as_ref())?;

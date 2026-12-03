@@ -63,7 +63,25 @@ pub(crate) fn fuse_shards<T: Shards>(
                     .cmp(&docs.get(b.0).copied().unwrap_or_default())
             })
         });
+        if let Some(min) = fusion.min_score {
+            order.retain(|&(_, score)| score >= min);
+        }
         out.push(Some(order));
     }
     Ok(out)
+}
+
+/// The merged total of the hits a `min_score` kept, held to the tracked
+/// bound: past it, the bound as a lower bound.
+pub(crate) fn cap_total<P>(merged: &mut crate::reduce::hits::Merged<P>, up_to: Option<i64>) {
+    use crate::reduce::hits::{ACCURATE, DEFAULT_TRACK_TOTAL_HITS_UP_TO, Relation};
+    let bound = up_to.unwrap_or(DEFAULT_TRACK_TOTAL_HITS_UP_TO);
+    if let Ok(cap) = u64::try_from(bound)
+        && bound > 0
+        && bound != ACCURATE
+        && merged.total > cap
+    {
+        merged.total = cap;
+        merged.relation = Relation::AtLeast;
+    }
 }

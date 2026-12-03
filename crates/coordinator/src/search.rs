@@ -247,10 +247,17 @@ fn search_scoped<T: Shards>(
             Some(order) => Some(order.first().map_or(0.0, |&(_, score)| score)),
             None => found.max_score,
         };
+        // With a `min_score` the total counts the fused hits that passed it.
+        let (total, exact) = match (fused.get(shard).and_then(Option::as_ref), &p.fusion) {
+            (Some(order), Some(f)) if f.min_score.is_some() && !found.hits.is_empty() => {
+                (order.len() as u64, true)
+            }
+            _ => (found.total, found.exact),
+        };
         merger
             .absorb(ShardAnswer {
-                total: found.total,
-                exact: found.exact,
+                total,
+                exact,
                 max_score,
                 hits,
                 timed_out: false,
@@ -258,9 +265,12 @@ fn search_scoped<T: Shards>(
             })
             .map_err(SearchFailure::Merge)?;
     }
-    let merged = merger
+    let mut merged = merger
         .finish(p.track_total_hits_up_to)
         .map_err(SearchFailure::Merge)?;
+    if p.fusion.as_ref().is_some_and(|f| f.min_score.is_some()) {
+        crate::search_fuse::cap_total(&mut merged, p.track_total_hits_up_to);
+    }
     // ALLOC: bounded by the shards, the page or the request's aggregations.
     let page: Vec<(usize, usize)> = merged.page.iter().map(|h| h.payload).collect();
     let rendered = fetch_page(&page, p.concurrency, |shard, positions| {
