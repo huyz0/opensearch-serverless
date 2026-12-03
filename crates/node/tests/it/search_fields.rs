@@ -62,3 +62,25 @@ fn a_fields_request_the_node_cannot_answer_is_refused() {
         assert!(text.contains("is not supported by this node yet"), "{text}");
     }
 }
+
+#[test]
+fn a_top_hits_hit_carries_the_fields_asked_for_too() {
+    let (status, text) = post(
+        r#"{"size":0,"query":{"term":{"tag":"manual"}},"aggs":{"t":{"top_hits":{"size":1,"_source":false,"fields":["title","year"]}},"b":{"terms":{"field":"tag"},"aggs":{"u":{"top_hits":{"size":1,"fields":["year"]}}}}}}"#,
+    );
+    assert_eq!(status, 200, "{text}");
+    // In `java.util.HashMap` order, as a search hit's `fields` object is.
+    assert!(
+        text.contains(r#""fields":{"year":[2010],"title":["Quick start guide"]}"#),
+        "{text}"
+    );
+    // Only the bucket's top_hits, which keeps its `_source`, writes one.
+    assert_eq!(text.matches(r#""_source":"#).count(), 1, "{text}");
+    // Under a bucket as at the top.
+    assert_eq!(text.matches(r#""year":[2010]"#).count(), 2, "{text}");
+    let (status, text) = post(
+        r#"{"size":0,"aggs":{"t":{"top_hits":{"fields":["tag"],"docvalue_fields":["year"]}}}}"#,
+    );
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("[fields] together with"), "{text}");
+}

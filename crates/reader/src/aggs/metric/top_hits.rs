@@ -7,8 +7,8 @@
 //! and `size`, whatever the request's own sort, paging and total are: the
 //! matches are counted exactly, and a score sort reports the best score of
 //! the window before `from` is skipped. Each hit is fetched as a hit of the
-//! response is, from the same `_source`, `docvalue_fields`, `explain` and
-//! `highlight` options. The result is the shard-level hits an
+//! response is, from the same `_source`, `docvalue_fields`, `fields`,
+//! `explain` and `highlight` options. The result is the shard-level hits an
 //! `InternalTopHits` holds; reducing several shards' is the coordinator's,
 //! which has to fetch the hits it keeps.
 
@@ -58,6 +58,8 @@ pub struct TopHitsSpec {
     pub source: SourceFilter,
     /// `docvalue_fields`: the fields whose doc values each hit carries.
     pub docvalue_fields: Vec<DocValueField>,
+    /// `fields`: the fields each hit carries the `_source` values of.
+    pub fields: Vec<DocValueField>,
     /// `explain`: whether each hit carries the explanation of its score.
     pub explain: bool,
     /// `highlight`: the fields whose matches each hit marks.
@@ -74,6 +76,8 @@ impl Default for TopHitsSpec {
             source: SourceFilter::default(),
             // ALLOC: empty; parsing pushes one an entry.
             docvalue_fields: Vec::new(),
+            // ALLOC: empty.
+            fields: Vec::new(),
             explain: false,
             highlight: None,
         }
@@ -200,7 +204,8 @@ pub fn parse_top_hits_body(p: &mut Parser<'_>, name: &str) -> Result<TopHitsSpec
                 "sort" => spec.sort = parse_sort(p)?,
                 "_source" => spec.source = parse_source(p, key)?,
                 "docvalue_fields" => spec.docvalue_fields = parse_docvalue_fields(p)?,
-                "stored_fields" | "fields" => return Err(unsupported(key)),
+                "fields" => spec.fields = parse_docvalue_fields(p)?,
+                "stored_fields" => return Err(unsupported(key)),
                 _ => return Err(unknown_key(p, Kind::StartArray, key)),
             },
             kind => return Err(unknown_key(p, kind, key)),
@@ -254,6 +259,9 @@ pub(crate) fn plan<S: BlobStore + 'static>(
             )));
         }
         docvalue_fields::check_count(&spec.docvalue_fields)?;
+        if !spec.fields.is_empty() {
+            crate::fetch::source_fields::check_alone(!spec.docvalue_fields.is_empty())?;
+        }
         crate::search_sort_nested::refuse_script(&spec.sort, "in top_hits")?;
         let sort = sort_fields(&spec.sort, shard, index, None)?;
         if spec.size == 0 {
@@ -339,12 +347,7 @@ pub(crate) fn fill<S: BlobStore + 'static>(
         // shard whose hits are written.
         let fetches = !result.hits.is_empty();
         if fetches || !result.before.is_empty() {
-            let fields = if spec.docvalue_fields.is_empty() {
-                // ALLOC: empty.
-                Ok(Vec::new())
-            } else {
-                docvalue_fields::resolve(&spec.docvalue_fields, &shard.meta.mapping)
-            };
+            let fields = hit_fields(spec, &shard.meta.mapping);
             let plan = match &spec.highlight {
                 Some(h) => highlight::plan(h, &shard.meta.mapping, query),
                 None => Ok(None),
@@ -370,4 +373,20 @@ pub(crate) fn fill<S: BlobStore + 'static>(
         part.value = Value::TopHits(Box::new(result));
     }
     Ok(())
+}
+
+/// The fields each hit of `spec` carries over `mapping`: its `fields`, read
+/// from the `_source`, or its `docvalue_fields`, which the plan keeps apart.
+pub(super) fn hit_fields(
+    spec: &TopHitsSpec,
+    mapping: &crate::mapping::Mapping,
+) -> Result<Vec<HitField>, ShardError> {
+    if !spec.fields.is_empty() {
+        crate::fetch::source_fields::resolve(&spec.fields, mapping)
+    } else if spec.docvalue_fields.is_empty() {
+        // ALLOC: empty.
+        Ok(Vec::new())
+    } else {
+        docvalue_fields::resolve(&spec.docvalue_fields, mapping)
+    }
 }
