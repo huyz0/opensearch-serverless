@@ -137,6 +137,7 @@ pub fn resolve(
             script: Some(function),
             source: None,
             ltr: None,
+            slots: None,
         });
     }
     Ok(out)

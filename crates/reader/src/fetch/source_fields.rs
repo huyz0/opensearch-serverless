@@ -139,6 +139,7 @@ pub fn resolve(entries: &[DocValueField], mapping: &Mapping) -> Result<Vec<HitFi
                         ty,
                     }),
                     ltr: None,
+                    slots: None,
                 });
             }
         }

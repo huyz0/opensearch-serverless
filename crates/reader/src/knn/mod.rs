@@ -38,6 +38,8 @@ pub struct KnnResults {
     by_node: HashMap<usize, Clause>,
     /// The `nested` path around each node that has one.
     scopes: HashMap<usize, String>,
+    /// The in-memory segment of each `percolate` node of several documents.
+    overlays: HashMap<usize, crate::overlay::Overlay>,
 }
 
 impl KnnResults {
@@ -50,6 +52,21 @@ impl KnnResults {
     /// built, such as a `percolate` query's matches.
     pub fn answer_at(&self, addr: usize) -> Option<Clause> {
         self.by_node.get(&addr).cloned()
+    }
+
+    /// [`KnnResults::answer_at`], borrowed.
+    pub(crate) fn answer_ref(&self, addr: usize) -> Option<&Clause> {
+        self.by_node.get(&addr)
+    }
+
+    /// Keeps the in-memory segment of the `percolate` node at `addr`.
+    pub(crate) fn keep_overlay(&mut self, addr: usize, overlay: crate::overlay::Overlay) {
+        self.overlays.insert(addr, overlay);
+    }
+
+    /// The in-memory segment kept for the `percolate` node at `addr`.
+    pub(crate) fn overlay(&self, addr: usize) -> Option<&crate::overlay::Overlay> {
+        self.overlays.get(&addr)
     }
 
     /// Records `answer` as the node at address `addr`'s.

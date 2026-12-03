@@ -241,6 +241,23 @@ fn a_cold_filtered_percolate_of_a_partial_match() {
     );
 }
 
+#[test]
+fn a_cold_percolate_of_three_documents_reads_no_more_for_their_slots() {
+    // Each hit's stored query runs again over the three documents for its
+    // slots, from the stored fields the candidates' read brought.
+    let documents = format!(
+        r#"{{"size":10,"query":{{"percolate":{{"field":"query","documents":[{{"tag":"{}"}},{{"tag":"{}"}},{{"tag":["{}","{}"]}}]}}}}}}"#,
+        tag(3),
+        tag(10_000),
+        tag(19_999),
+        tag(3)
+    );
+    let (requests, depth, detail, total) = cold_search(&documents);
+    assert_eq!(total, 3);
+    budget::check("percolate.cold.slots.requests", requests, &detail);
+    budget::check("percolate.cold.slots.round_trips", depth, &detail);
+}
+
 /// Room for the reply's three sources and its framing, reserved as it is written.
 const REPLY_ROOM: usize = 64 << 10;
 
