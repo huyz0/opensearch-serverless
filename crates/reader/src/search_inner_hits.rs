@@ -305,7 +305,14 @@ fn collect<S: BlobStore + 'static>(
             let mut before = top.hits;
             let hits = before.split_off(plan.from.min(before.len()));
             let offsets = offsets(plan, shard, segments, norms, hit.doc, &hits)?;
-            let matched = child_names(plan, segments, norms, &hits, cx, (index, &shard.meta.uuid))?;
+            let matched = child_names(
+                plan,
+                (segments, &shard.reader),
+                norms,
+                &hits,
+                cx,
+                (index, &shard.meta.uuid),
+            )?;
             results.push(InnerResult {
                 name: plan.name.clone(),
                 path: plan.path.clone(),
@@ -329,7 +336,10 @@ fn collect<S: BlobStore + 'static>(
 /// `hits` (its children) matches; empty when none is named.
 fn child_names(
     plan: &InnerPlan,
-    segments: &[OpenSegment<'_>],
+    (segments, reader): (
+        &[OpenSegment<'_>],
+        &lucene_search::directory_reader::DirectoryReader,
+    ),
     norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
     hits: &[Hit],
     cx: &QueryContext<'_>,
@@ -345,7 +355,7 @@ fn child_names(
     }
     let searcher = lucene_search::index_searcher::IndexSearcher::new(segments, norms)
         .map_err(ShardError::engine)?;
-    let mut names = crate::search_named::matched(&searcher, &[query], cx, hits)
+    let mut names = crate::search_named::matched((&searcher, reader), &[query], cx, hits)
         .map_err(|f| ShardError::of_query(crate::lucene_query::shard_failure(f, index, uuid)))?;
     for list in &mut names {
         for (_, score) in list.iter_mut() {

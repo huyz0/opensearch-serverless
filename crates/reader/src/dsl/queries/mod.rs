@@ -28,6 +28,7 @@ pub mod geo_bounding_box;
 mod geo_bounding_wkt;
 pub mod geo_distance;
 pub mod geo_polygon;
+pub mod has_join;
 pub mod inner_hits;
 pub mod intervals;
 pub mod intervals_build;
@@ -97,6 +98,8 @@ pub const NAMES: &[&str] = &[
     "distance_feature",
     "rank_feature",
     "parent_id",
+    "has_child",
+    "has_parent",
     "combined_fields",
     "common",
     "intervals",
@@ -315,6 +318,8 @@ pub enum More {
     RankFeature(Box<rank_feature::RankFeature>, f32),
     /// `ParentIdQueryBuilder`, and its boost.
     ParentId(Box<parent_id::ParentId>, f32),
+    /// `HasChildQueryBuilder` or `HasParentQueryBuilder`, and its boost.
+    HasJoin(Box<has_join::HasJoin>, f32),
     /// `CombinedFieldsQueryBuilder`, and its boost.
     CombinedFields(Box<combined_fields::CombinedFields>, f32),
     /// `CommonTermsQueryBuilder`, and its boost.
@@ -355,6 +360,7 @@ impl More {
             | More::DistanceFeature(_, boost)
             | More::RankFeature(_, boost)
             | More::ParentId(_, boost)
+            | More::HasJoin(_, boost)
             | More::CombinedFields(_, boost)
             | More::Common(_, boost)
             | More::Intervals(_, boost)
@@ -403,6 +409,8 @@ pub fn parse(name: &str, p: &mut Parser<'_>) -> Result<More, DslError> {
         "distance_feature" => distance_feature::parse(p),
         "rank_feature" => rank_feature::parse(p),
         "parent_id" => parent_id::parse(p),
+        "has_child" => has_join::parse(p, true),
+        "has_parent" => has_join::parse(p, false),
         "combined_fields" => combined_fields::parse(p),
         "common" => common::parse(p),
         "intervals" => intervals::parse(p),

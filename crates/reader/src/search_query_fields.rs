@@ -93,6 +93,11 @@ pub(crate) fn scored_fields(query: &BooleanQuery) -> Vec<String> {
                     }
                     // The child query's fields score the parents.
                     ExtendedQuery::ToParentBlockJoin(q) => walk(&q.child, out),
+                    // Both sides of a join score with their fields' norms.
+                    ExtendedQuery::LateJoin(q) => {
+                        walk(&q.from_query, out);
+                        walk(&q.to_query, out);
+                    }
                     // A span query scores with its field's norms (a masked
                     // one's, for `span_field_masking`).
                     ExtendedQuery::Span(n) => {

@@ -39,6 +39,7 @@ fn query_joins(q: &Query) -> usize {
                 .saturating_add(usize::from(n.inner_hits.is_some()))
                 .saturating_add(query_joins(&n.query)),
             More::Knn(k) => k.filter.as_ref().map_or(0, query_joins),
+            More::HasJoin(h, _) => query_joins(&h.query),
             _ => 0,
         },
         _ => 0,

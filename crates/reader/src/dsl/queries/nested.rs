@@ -40,7 +40,7 @@ pub struct NestedQuery {
 }
 
 /// `NestedQueryBuilder.parseScoreMode`.
-fn score_mode(text: &str) -> Result<ScoreMode, DslError> {
+pub(super) fn score_mode(text: &str) -> Result<ScoreMode, DslError> {
     Ok(match text {
         "none" => ScoreMode::None,
         "min" => ScoreMode::Min,
