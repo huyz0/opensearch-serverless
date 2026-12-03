@@ -177,6 +177,8 @@ fn refuse_unscrollable(source: &SearchSource) -> Result<(), Answer> {
         Some("[terminate_after] cannot be used with scroll here: a page cut short would skip the rest of its shard")
     } else if source.search_pipeline.is_some() {
         Some("[search_pipeline] cannot be used with scroll here")
+    } else if source.suggest.is_some() {
+        Some("[suggest] cannot be used with scroll here; run it in a search of its own")
     } else if !source.sort.iter().all(|key| {
         matches!(key, SortKey::Field { field, ascending: true, nested: None, .. } if field == "_doc")
     }) {

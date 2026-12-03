@@ -269,6 +269,7 @@ fn write_scoped<S: BlobStore + 'static>(
             },
         )
     })?;
+    crate::suggest_reduce::write(out, &hits.suggest, hits.typed_keys)?;
     out.write_all(b"}")
 }
 

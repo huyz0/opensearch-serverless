@@ -538,3 +538,9 @@ src/unmapped.rs	port	server/src/main/java/org/opensearch/index/query/QueryShardC
 src/unmapped_tests.rs	new		tests of the field mode over the builders that resolve one field
 src/search_explain.rs	new		the refusal of an explain the node cannot answer, moved out of search.rs
 src/aggs/pipeline/derivative_unit_tests.rs	new		tests of a derivative's unit: the units read as the builder reads them, and normalized_value as InternalDerivative writes it
+src/dsl/suggest.rs	port	server/src/main/java/org/opensearch/search/suggest/term/TermSuggestionBuilder.java@3.10.0	the suggest body: SuggestBuilder, SuggestionBuilder and TermSuggestionBuilder fromXContent with the setters' checks
+src/dsl/suggest_tests.rs	new		tests of suggest.rs
+src/suggest_term.rs	port	server/src/main/java/org/opensearch/search/suggest/term/TermSuggester.java@3.10.0	the term suggester on one shard: the text analysed, DirectSpellChecker over the shard's terms
+src/suggest_term_tests.rs	new		tests of suggest_term.rs
+src/suggest_reduce.rs	port	server/src/main/java/org/opensearch/search/suggest/Suggest.java@3.10.0	the shards' term suggestions merged by term, ordered, cut to size and written
+src/suggest_reduce_tests.rs	new		tests of suggest_reduce.rs

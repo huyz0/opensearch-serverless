@@ -75,6 +75,8 @@ mod search_sort_field;
 mod search_sort_geo;
 mod search_window;
 pub mod stored_scripts;
+pub mod suggest_reduce;
+pub mod suggest_term;
 pub use search_collapse_inner::GroupHits;
 pub use search_inner_hits::{InnerResult, ParentInner};
 mod index_layout;
