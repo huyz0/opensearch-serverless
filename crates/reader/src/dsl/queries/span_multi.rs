@@ -120,10 +120,19 @@ pub fn node(cx: &QueryContext<'_>, inner: &Query) -> Result<SpanNode, Failure> {
         Query::Range { field, .. } => match build(inner, cx)? {
             // ALLOC: the field name, once a span_multi.
             Clause::MatchNoDocs(_) => Ok(SpanNode::no_match(field.as_str())),
+            // `TextFieldType.rangeQuery`'s `TermRangeQuery`, its boost taken
+            // off; a keyword's is an `IndexOrDocValuesQuery`, which Java
+            // refuses here, and a number's a point query.
+            Clause::Boost(b) if is_text(cx, field)? => wrap(*b.inner, field),
+            clause if is_text(cx, field)? => wrap(clause, field),
             _ => Err(unsupported("a [range] query inside [span_multi]")),
         },
         _ => Err(unsupported("this query inside [span_multi]")),
     }
+}
+
+fn is_text(cx: &QueryContext<'_>, field: &str) -> Result<bool, Failure> {
+    Ok(matches!(field_type(cx, field)?, Some(FieldType::Text)))
 }
 
 /// `TextFieldType.spanPrefixQuery` (with no `index_prefixes`), and
@@ -166,7 +175,8 @@ fn field_of(q: &Query) -> &str {
 
 /// The built inner query as a span wrapper. Java first takes off a
 /// constant-score or boost wrapper; the reader builds wildcard and regexp
-/// queries bare, their boost outside [`to_clause`], so there is none here.
+/// queries bare, their boost outside [`to_clause`], and a range's boost is
+/// taken off by the caller, so there is none here.
 fn wrap(clause: Clause, field: &str) -> Result<SpanNode, Failure> {
     let source = match clause {
         // ALLOC: the field name, once a span_multi.

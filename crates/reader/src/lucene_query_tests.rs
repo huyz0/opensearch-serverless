@@ -243,8 +243,8 @@ fn failures_are_the_exceptions_java_throws() {
         "searching the field [hidden], which is not indexed, is not supported by this node yet"
     );
     assert_eq!(
-        reason(r#"{"query":{"range":{"tag":{"gte":"a"}}}}"#),
-        "a range query on the string field [tag] is not supported by this node yet"
+        reason(r#"{"query":{"range":{"geo":{"gte":"a"}}}}"#),
+        "Geometry fields do not support exact searching, use dedicated geometry queries instead: [geo]"
     );
     assert_eq!(
         reason(r#"{"query":{"match":{"title":{"query":"a b","minimum_should_match":"x"}}}}"#),
@@ -372,4 +372,57 @@ fn a_range_format_belongs_to_a_date_field_alone() {
     );
     let zone = r#"{"query":{"range":{"year":{"gte":0,"time_zone":"+01:00"}}}}"#;
     assert!(built(zone).is_err());
+}
+
+fn terms(field: &str, l: Option<&str>, u: Option<&str>, il: bool, iu: bool) -> Clause {
+    use lucene_search::extended_query::{
+        MultiTermQuery, MultiTermSource, RewriteMethod, TermRangeQuery,
+    };
+    let b = |v: Option<&str>| v.map(|v| v.as_bytes().to_vec());
+    Clause::Extended(Box::new(ExtendedQuery::MultiTerm(MultiTermQuery::new(
+        MultiTermSource::TermRange(TermRangeQuery::new(field, b(l), b(u), il, iu)),
+        RewriteMethod::ConstantScoreBlended,
+    ))))
+}
+
+#[test]
+fn a_range_on_a_string_field_is_a_range_of_its_terms() {
+    assert_eq!(
+        one(r#"{"query":{"range":{"tag":{"gte":"b","lt":"d"}}}}"#),
+        terms("tag", Some("b"), Some("d"), true, false)
+    );
+    assert_eq!(
+        one(r#"{"query":{"range":{"tag":{"gt":"b"}}}}"#),
+        terms("tag", Some("b"), None, false, true)
+    );
+    assert_eq!(
+        one(r#"{"query":{"range":{"tag":{"lte":"d"}}}}"#),
+        terms("tag", None, Some("d"), true, true)
+    );
+    // Not analysed: the bound is the term.
+    assert_eq!(
+        one(r#"{"query":{"range":{"title":{"from":"Brown","to":"Fox"}}}}"#),
+        terms("title", Some("Brown"), Some("Fox"), true, true)
+    );
+    // A bound is what `toString` gives the value Jackson read.
+    assert_eq!(
+        one(r#"{"query":{"range":{"tag":{"gte":10,"lt":1.50}}}}"#),
+        terms("tag", Some("10"), Some("1.5"), true, false)
+    );
+    assert_eq!(
+        one(r#"{"query":{"range":{"tag":{"gte":1e3,"lte":true}}}}"#),
+        terms("tag", Some("1000.0"), Some("true"), true, true)
+    );
+    assert_eq!(
+        one(r#"{"query":{"range":{"tag":{"gte":"b","boost":2}}}}"#),
+        Clause::Boost(Box::new(BoostQuery::new(
+            terms("tag", Some("b"), None, true, true),
+            2.0
+        )))
+    );
+    // A field of a type this node does not search stays refused.
+    assert_eq!(
+        reason(r#"{"query":{"range":{"hidden":{"gte":"a"}}}}"#),
+        "searching the field [hidden], which is not indexed, is not supported by this node yet"
+    );
 }

@@ -204,6 +204,12 @@ fn span_multi_builds_lucene_s_wrapper() {
             "{inner}"
         );
     }
+    // A range on a text field wraps its term range; the inner boost is
+    // taken off, as Java takes off a `BoostQuery`.
+    assert_eq!(
+        tree(&multi(r#"{"range":{"t":{"gte":"a","lt":"c","boost":3}}}"#)),
+        "SpanMultiTermQueryWrapper(t:[a TO c})"
+    );
     // The outer boost boosts the span query.
     let boosted_body = r#"{"query":{"span_multi":{"match":{"prefix":{"t":"a"}},"boost":2}}}"#;
     let boosted = parse_chunks([boosted_body.as_bytes()]).expect("parses");
@@ -251,6 +257,13 @@ fn span_multi_refuses_what_this_node_cannot_build() {
         &multi(r#"{"fuzzy":{"t":"ab"}}"#),
         "illegal_argument_exception",
         "a [fuzzy] query inside [span_multi] is not supported by this node yet",
+    );
+    // A keyword range is Java's `IndexOrDocValuesQuery`, which is no
+    // multi-term query.
+    failure(
+        &multi(r#"{"range":{"tag":{"gte":"a"}}}"#),
+        "illegal_argument_exception",
+        "a [range] query inside [span_multi] is not supported by this node yet",
     );
     failure(
         &multi(r#"{"range":{"n":{"gte":1}}}"#),
@@ -343,6 +356,16 @@ fn span_multi_finds_the_documents_its_terms_match_in_place() {
     let scored = format!(r#"{{"function_score":{{"query":{w1},"boost_mode":"replace"}}}}"#);
     assert_eq!(q(&scored), w1_docs);
     assert_eq!(q(&format!(r#"{{"bool":{{"must":[{w1}]}}}}"#)), w1_docs);
+    // A range of the second word's terms, in place after the prefix's.
+    let ranged = multi(r#"{"range":{"x0":{"gte":"u0","lt":"u5"}}}"#);
+    let low = |b: &str| ("u0".."u5").contains(&b);
+    let ranged_docs = want(|a, b| low(a) || low(b));
+    assert!(ranged_docs.len() > 1 && ranged_docs.len() < DOCS, "{ranged_docs:?}");
+    assert_eq!(q(&ranged), ranged_docs);
+    let after = format!(r#"{{"span_near":{{"clauses":[{w1},{ranged}],"slop":0,"in_order":true}}}}"#);
+    let after_docs = want(|a, b| a.starts_with("w1") && low(b));
+    assert!(!after_docs.is_empty());
+    assert_eq!(q(&after), after_docs);
     // Nothing matches on an unmapped field.
     assert!(q(&multi(r#"{"prefix":{"absent":"w"}}"#)).is_empty());
 }

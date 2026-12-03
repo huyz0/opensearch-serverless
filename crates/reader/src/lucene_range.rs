@@ -5,7 +5,9 @@
 //! server/src/main/java/org/opensearch/index/mapper/DateFieldMapper.java) at OpenSearch 3.10.0.
 
 use lucene_search::Clause;
-use lucene_search::extended_query::PointRangeQuery;
+use lucene_search::extended_query::{
+    ExtendedQuery, MultiTermQuery, MultiTermSource, PointRangeQuery, RewriteMethod, TermRangeQuery,
+};
 
 use crate::date::DateSpec;
 use crate::date_math;
@@ -105,11 +107,47 @@ pub(crate) fn range_in(
         FieldType::Boolean => {
             crate::boolean_query::range(field, from, to, include_lower, include_upper)
         }
-        FieldType::Text | FieldType::Keyword | FieldType::GeoPoint | FieldType::Unsupported(_) => {
+        FieldType::Text | FieldType::Keyword => Ok(terms(field, from, to, include_lower, include_upper)),
+        FieldType::GeoPoint | FieldType::Unsupported(_) => {
             // ALLOC: error path; one message.
             Err(unsupported(&format!(
                 "a range query on the string field [{field}]"
             )))
         }
+    }
+}
+
+/// `StringFieldType.rangeQuery`: a `TermRangeQuery` over the field's terms,
+/// constant-scored by the default rewrite. A bound is the text Java's
+/// `toString` gives the value Jackson read, not analysed.
+pub(crate) fn terms(
+    field: &str,
+    from: Option<&Value>,
+    to: Option<&Value>,
+    include_lower: bool,
+    include_upper: bool,
+) -> Clause {
+    // ALLOC: one copy of each bound, once a range query.
+    let bound = |v: Option<&Value>| v.map(|v| bound_text(v).into_bytes());
+    // ALLOC: one box a range query.
+    Clause::Extended(Box::new(ExtendedQuery::MultiTerm(MultiTermQuery::new(
+        // ALLOC: the field name, once a range query.
+        MultiTermSource::TermRange(TermRangeQuery::new(
+            field,
+            bound(from),
+            bound(to),
+            include_lower,
+            include_upper,
+        )),
+        RewriteMethod::ConstantScoreBlended,
+    ))))
+}
+
+/// `BytesRefs.toBytesRef(value)` of the object `parser.objectBytes()` read.
+fn bound_text(v: &Value) -> String {
+    match v {
+        Value::Number(n) => oss_doc::mapping::json::java_number(n),
+        // ALLOC: one copy of a bound, once a range query.
+        other => other.text().to_owned(),
     }
 }

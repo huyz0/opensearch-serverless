@@ -29,7 +29,7 @@ use crate::dsl::query::Operator;
 use crate::dsl::values::Value;
 use crate::failure::Failure;
 use crate::lucene_query::{
-    QueryContext, apply_min_should_match, field_type, match_none, range_in, unsupported,
+    QueryContext, apply_min_should_match, field_type, match_none, range_in,
 };
 use crate::mapping::FieldType;
 
@@ -295,7 +295,7 @@ impl Leaves<'_, '_> {
             {
                 // ALLOC: error path; one message.
                 Err(crate::lucene_query::unsupported(&format!(
-                    "a prefix, wildcard or fuzzy term on [{field}], which a pinned analyzer analyses"
+                    "a prefix, wildcard, fuzzy or range term on [{field}], which a pinned analyzer analyses"
                 )))
             }
             Some(FieldType::Text) => {
@@ -365,34 +365,34 @@ impl Overrides for Leaves<'_, '_> {
         start_inclusive: bool,
         end_inclusive: bool,
     ) -> Hooked {
-        // ALLOC: one string a range bound, at most the query.
-        let from = part1.map(|s| Value::Str(s.to_owned()));
-        // ALLOC: one string a range bound, at most the query.
-        let to = part2.map(|s| Value::Str(s.to_owned()));
         self.per_field(field, |f| {
-            match field_type(self.cx, f) {
-                Ok(Some(FieldType::Text | FieldType::Keyword)) => {
-                    // ALLOC: error path; one message.
-                    return Err(self.stash(unsupported(&format!(
-                        "a range query on the string field [{f}]"
-                    ))));
-                }
-                Ok(_) => {}
+            let string = match field_type(self.cx, f) {
+                Ok(t) => matches!(t, Some(FieldType::Text | FieldType::Keyword)),
                 Err(e) => return Err(self.stash(e)),
-            }
-            // An open end is unbounded whatever its flag says.
-            let inclusive = (
-                start_inclusive || from.is_none(),
-                end_inclusive || to.is_none(),
-            );
-            Ok(range_in(
-                self.cx,
-                f,
-                from.as_ref(),
-                to.as_ref(),
-                inclusive,
-                self.date_spec(),
-            ))
+            };
+            // A string field's bounds go through its search analyzer's
+            // `normalize`; every other field's is the keyword analyzer's.
+            let bound = |part: Option<&str>| match part {
+                Some(s) if string => self.normalized(f, s).map(|s| Some(Value::Str(s))),
+                // ALLOC: one string a range bound, at most the query.
+                other => Ok(other.map(|s| Value::Str(s.to_owned()))),
+            };
+            Ok((|| {
+                let (from, to) = (bound(part1)?, bound(part2)?);
+                // An open end is unbounded whatever its flag says.
+                let inclusive = (
+                    start_inclusive || from.is_none(),
+                    end_inclusive || to.is_none(),
+                );
+                range_in(
+                    self.cx,
+                    f,
+                    from.as_ref(),
+                    to.as_ref(),
+                    inclusive,
+                    self.date_spec(),
+                )
+            })())
         })
     }
 
