@@ -13,6 +13,7 @@ pub mod geo;
 mod join;
 mod lookup;
 mod nested;
+mod percolator;
 mod preview;
 mod reader;
 mod shape;
@@ -20,6 +21,9 @@ mod values;
 mod vector;
 mod walk;
 
+pub use percolator::{
+    EXTRACTION_FAILED, PercolatorAnalyzer, PercolatorPolicy, extraction_result_field,
+};
 pub(crate) use preview::hash_order;
 pub use values::{FieldValue, parse_date};
 
@@ -66,8 +70,13 @@ pub struct ParsedDocument {
 /// field name, malformed JSON (`mapper_parsing_exception` with the cause),
 /// or a dynamic field whose values disagree on its type
 /// (`illegal_argument_exception`).
+///
+/// A percolator value is indexed unchecked: this is the parse of a document
+/// the writer already accepted.
 pub fn parse(mapping: &Mapping, id: &str, source: &[u8]) -> Result<ParsedDocument, MappingError> {
-    parse_with(walk::Parser::new(mapping, id, source), mapping)
+    let mut parser = walk::Parser::new(mapping, id, source);
+    parser.percolator = PercolatorPolicy::Trusted;
+    parse_with(parser, mapping)
 }
 
 /// As [`parse`], for a document written with `routing`, which a child of a
@@ -76,16 +85,34 @@ pub fn parse(mapping: &Mapping, id: &str, source: &[u8]) -> Result<ParsedDocumen
 ///
 /// # Errors
 ///
-/// As [`parse`], and `[routing] is missing for join field [...]`.
+/// As [`parse`], and `[routing] is missing for join field [...]`. A
+/// percolator value is refused: [`parse_checked`] checks one.
 pub fn parse_routed(
     mapping: &Mapping,
     id: &str,
     routing: Option<&str>,
     source: &[u8],
 ) -> Result<ParsedDocument, MappingError> {
+    parse_checked(mapping, id, routing, source, PercolatorPolicy::Refused)
+}
+
+/// As [`parse_routed`], with a percolator value treated as `percolator`
+/// says.
+///
+/// # Errors
+///
+/// As [`parse_routed`], and the analyzer's refusal of a stored query.
+pub fn parse_checked(
+    mapping: &Mapping,
+    id: &str,
+    routing: Option<&str>,
+    source: &[u8],
+    percolator: PercolatorPolicy<'_>,
+) -> Result<ParsedDocument, MappingError> {
     let mut parser = walk::Parser::new(mapping, id, source);
     // `IndexRequest.routing("")` keeps no routing.
     parser.routed = Some(routing.is_some_and(|r| !r.is_empty()));
+    parser.percolator = percolator;
     parse_with(parser, mapping)
 }
 

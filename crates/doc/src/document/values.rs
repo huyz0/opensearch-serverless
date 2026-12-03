@@ -29,6 +29,9 @@ pub enum FieldValue {
     /// A term of a `join` field or of one of its parent-id fields: one
     /// untokenized term with sorted doc values.
     JoinKey(String),
+    /// A term of a percolator field's `extraction_result` sub-field
+    /// (`PercolatorFieldMapper.processQuery`): untokenized, docs only.
+    Extraction(&'static str),
     /// A `geo_point`'s latitude and longitude.
     GeoPoint {
         /// Degrees north.
@@ -118,6 +121,8 @@ pub fn take(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
         FieldType::GeoShape => Err(MappingError::unsupported("geo_shape values")),
         // Read by the walker, which adds the fields the relation joins on.
         FieldType::Join => Err(MappingError::unsupported("join values")),
+        // Read by the walker, which captures the query whole.
+        FieldType::Percolator => Err(MappingError::unsupported("percolator values")),
     }
 }
 

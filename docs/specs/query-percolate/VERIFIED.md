@@ -1,0 +1,4 @@
+# Verified: percolator, percolate
+
+- AC-1: `a_mapping_holds_percolator_fields_with_meta_alone` in crates/doc/tests/percolator.rs
+- AC-2: `a_checked_query_is_shown_to_the_analyzer_and_indexed_as_failed`, `refusals_carry_java_s_messages` and `the_extraction_term_is_docs_only_without_doc_values` in crates/doc/tests/percolator.rs; `a_query_the_reader_builds_is_accepted`, `a_refused_query_carries_the_reader_s_exception`, `a_query_over_a_field_an_extension_analyses_is_accepted` and `has_child_and_has_parent_are_refused_wherever_java_looks` in crates/node/src/writer/percolator_check_tests.rs; `a_live_write_is_checked_or_refused_without_an_analyzer` and `a_replay_indexes_the_logged_value_unchecked_on_any_node` in crates/writer/tests/it/shard_percolator.rs; `a_stored_query_is_checked_when_it_is_indexed` in crates/node/tests/percolator.rs

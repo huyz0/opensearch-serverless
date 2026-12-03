@@ -144,6 +144,8 @@ impl KnnTrainService {
             knn_models: false,
             nested: true,
             geo: true,
+            // The stored mapping was checked when it was accepted.
+            percolator: true,
         };
         let mapping = Mapping::parse_with(text.as_bytes(), options).map_err(|_| missing())?;
         let leaf = mapping

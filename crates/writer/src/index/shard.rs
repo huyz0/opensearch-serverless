@@ -21,6 +21,7 @@ mod digest;
 mod get;
 mod growth;
 mod merge;
+mod percolate;
 mod replay;
 mod soft;
 
@@ -114,6 +115,7 @@ pub struct Shard<'d> {
     max_seq_no: i64,
     last_write_millis: u64,
     clock: Box<dyn Fn() -> u64 + Send + 'd>,
+    percolator: Option<Arc<dyn document::PercolatorAnalyzer>>,
 }
 
 impl<'d> Shard<'d> {
@@ -158,6 +160,7 @@ impl<'d> Shard<'d> {
             max_seq_no,
             last_write_millis: opened,
             clock,
+            percolator: None,
         };
         shard.open_reader()?;
         Ok(shard)
@@ -349,10 +352,7 @@ impl<'d> Shard<'d> {
         let trusted = fast.is_some();
         let parsed = match fast {
             Some(_) => None,
-            None => Some(
-                document::parse_routed(&self.mapping, id, routing, source)
-                    .map_err(Refused::Mapping)?,
-            ),
+            None => Some(self.parse_new(id, routing, source)?),
         };
         let key = uid(id).map_err(Refused::Mapping)?;
         // The Java publishes a document's mapping update before the engine

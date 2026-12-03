@@ -79,7 +79,8 @@ fn rig_of_dimension(sampler: impl VectorSampler + 'static, training: usize, dime
     let mut record = IndexRecord::new("train", "u1", 1);
     record.mapping = Some(
         format!(
-            r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":{dimension},"method":{{"name":"hnsw","engine":"lucene","space_type":"l2"}}}}}}}}"#
+            // A percolator field beside it: the stored mapping loads whole.
+            r#"{{"properties":{{"q":{{"type":"percolator"}},"v":{{"type":"knn_vector","dimension":{dimension},"method":{{"name":"hnsw","engine":"lucene","space_type":"l2"}}}}}}}}"#
         )
         .into(),
     );

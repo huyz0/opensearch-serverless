@@ -83,8 +83,15 @@ impl Shard<'_> {
             let parsed = match fast {
                 Some(_) => None,
                 None => Some(
-                    document::parse_routed(&self.mapping, id, routing, source)
-                        .map_err(Refused::Mapping)?,
+                    // A logged write was checked when it was accepted.
+                    document::parse_checked(
+                        &self.mapping,
+                        id,
+                        routing,
+                        source,
+                        document::PercolatorPolicy::Trusted,
+                    )
+                    .map_err(Refused::Mapping)?,
                 ),
             };
             if let Some(grown) = parsed.as_ref().and_then(|p| p.grown.as_ref()) {

@@ -10,6 +10,7 @@ const ON: ParseOptions = ParseOptions {
     knn_models: false,
     nested: false,
     geo: false,
+    percolator: false,
 };
 
 fn parse(extra: &str, dimension: u32) -> Result<Mapping, oss_doc::mapping::MappingError> {

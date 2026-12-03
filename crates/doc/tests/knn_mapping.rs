@@ -9,6 +9,7 @@ const ON: ParseOptions = ParseOptions {
     knn_models: false,
     nested: false,
     geo: false,
+    percolator: false,
 };
 
 fn field(extra: &str) -> String {

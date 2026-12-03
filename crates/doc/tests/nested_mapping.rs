@@ -7,6 +7,7 @@ const ON: ParseOptions = ParseOptions {
     knn_models: false,
     nested: true,
     geo: false,
+    percolator: false,
 };
 
 const NESTED: &str = r#"{"properties":{"title":{"type":"keyword"},"c":{"type":"nested","properties":{"w":{"type":"keyword"},"d":{"type":"nested","properties":{"x":{"type":"long"}}}}},"o":{"properties":{"n":{"type":"nested","properties":{"y":{"type":"long"}}}}}}}"#;
@@ -52,6 +53,7 @@ fn a_caller_that_does_not_index_nested_is_told_it_is_unsupported() {
         knn_models: false,
         nested: false,
         geo: false,
+        percolator: false,
     };
     assert!(Mapping::parse_with(NESTED.as_bytes(), off).is_err());
     // A stored mapping is read whatever the setting is now.
@@ -68,6 +70,7 @@ fn what_is_not_indexed_in_a_nested_object_is_unsupported() {
             knn_models: false,
             nested: true,
             geo: false,
+            percolator: false,
         };
         let e = Mapping::parse_with(text.as_bytes(), both).expect_err("refused");
         assert!(e.is_unsupported(), "{body}: {e:?}");

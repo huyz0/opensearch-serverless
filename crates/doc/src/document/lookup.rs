@@ -1,6 +1,6 @@
 //! The mapper lookups a document's walk makes.
 
-use crate::mapping::{Mapper, Object};
+use crate::mapping::{Dynamic, Mapper, Object};
 
 /// `getMapper`: a child, through the objects a dotted name's leading parts
 /// name.
@@ -34,4 +34,17 @@ pub(super) fn contains_disabled(obj: Option<&Object>, parts: &[&str]) -> bool {
         }
     }
     false
+}
+
+/// The object a key is read in.
+#[derive(Clone, Copy)]
+pub(super) struct Scope<'m> {
+    /// The object's mapping; `None` for one dynamic mapping is adding.
+    pub(super) obj: Option<&'m Object>,
+    /// Its own `dynamic`, as `ObjectMapper.dynamic()` returns it.
+    pub(super) explicit: Option<Dynamic>,
+    /// Its `dynamic` with the parents' applied (`dynamicOrDefault`).
+    pub(super) dynamic: Dynamic,
+    /// The root's scope, whose full path is `_doc`.
+    pub(super) root: bool,
 }

@@ -139,6 +139,7 @@ impl IndexService {
                 knn: self.knn_on().then_some(true),
                 knn_models: self.knn_on() && self.model_refs.is_some(),
                 geo: self.geo,
+                percolator: cfg!(feature = "reader"),
                 ..ParseOptions::default()
             };
             let planned = plan_with(record.mapping.as_deref(), Some(body), options);
@@ -225,6 +226,7 @@ impl IndexService {
             knn_models: self.knn_on() && self.model_refs.is_some(),
             nested: self.nested_on(),
             geo: self.geo,
+            percolator: cfg!(feature = "reader"),
         };
         let parsed = if pins.is_empty() {
             Mapping::parse_with(text.as_bytes(), options)
