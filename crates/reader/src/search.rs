@@ -207,6 +207,7 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
         .saturating_add(crate::search_nested_bytes::list_bytes(source, shard))
         .saturating_add(crate::search_join::reserved(source, shard))
         .saturating_add(crate::percolate::reserved(source.query.as_ref(), docs))
+        .saturating_add(crate::search_collapse_inner::reserved(source, shard))
 }
 
 /// The total a search reports, as `SearchPhaseController.TopDocsStats.getTotalHits`
@@ -306,6 +307,9 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         None => shard.reader.open_segments().map_err(ShardError::engine)?,
     };
     let inner_plans = crate::search_inner_hits::plan(source.query.as_ref(), shard, index, &cx)?;
+    let collapse = crate::search_collapse::plan(source, &meta.mapping)?;
+    let expand =
+        crate::search_collapse_inner::plan(source, shard, index, &cx, !inner_plans.is_empty())?;
     let top_plans = top_hits::plan(&source.aggs, shard, index)?;
     // The bucket limit holds before any filter is built as a query.
     for agg in &source.aggs {
@@ -322,7 +326,8 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     let rescore = crate::search_rescore::plan(source, &cx, shard, index, sort.is_some())?;
     let ltr_log = crate::search_ltr_log::plan(source, &cx, shard, index)?;
     let rescore_points = ltr_log.has_points()
-        || (rescore.as_ref()).is_some_and(crate::search_rescore::Plan::has_points);
+        || (rescore.as_ref()).is_some_and(crate::search_rescore::Plan::has_points)
+        || crate::search_collapse_inner::reads_points(expand.as_ref(), collapse.as_ref());
     if numeric_sort
         || rescore_points
         || has_points(&query)
@@ -371,7 +376,6 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         )),
         None => None,
     };
-    let collapse = crate::search_collapse::plan(source, &meta.mapping)?;
     let mut top = crate::search_collapse::top(
         (collapse.as_ref(), rescore.as_ref()),
         (&segments, shard, &norms),
@@ -442,6 +446,16 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     };
     hits.inner =
         crate::search_inner_hits::fill(&inner_plans, shard, &segments, &hits.hits, &cx, index)?;
+    if let (Some(expand), Some(plan)) = (&expand, &collapse) {
+        let searched = (source, &query);
+        hits.inner = expand.fill(
+            plan,
+            (shard, &segments, &norms),
+            searched,
+            &hits,
+            (&cx, index),
+        )?;
+    }
     // The fetch phase resolves the fields only when it has a hit to fetch.
     if !hits.hits.is_empty() {
         hits.fields = crate::fetch::script_fields::all(source, &meta.mapping)?;

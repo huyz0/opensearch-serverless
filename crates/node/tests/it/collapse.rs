@@ -101,8 +101,8 @@ fn what_stock_refuses_is_refused() {
             "cannot use `collapse` in conjunction with `rescore`",
         ),
         (
-            r#""collapse":{"field":"tag","inner_hits":{"name":"n"}}"#,
-            "[collapse] [inner_hits] is not supported",
+            r#""collapse":{"field":"tag","inner_hits":{"size":1}}"#,
+            "[collapse] [inner_hits] needs a [name]",
         ),
         (
             r#""collapse":{"field":"tag"},"sort":["tag"],"search_after":["a"]"#,
@@ -116,6 +116,125 @@ fn what_stock_refuses_is_refused() {
         assert_eq!(status, 400, "{tail}: {body}");
         assert!(body.contains(reason), "{tail}: {body}");
     }
+}
+
+// AC-8
+#[test]
+fn inner_hits_expand_each_group() {
+    let node = start();
+    let (status, body) = run(
+        &node,
+        r#"{"query":{"match_all":{}},"collapse":{"field":"tag","inner_hits":{"name":"by_year","size":2,"sort":[{"year":"asc"}]}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    // Each group's hit, then its own documents by year.
+    assert_eq!(ids(&body), ["1", "5", "1", "3", "3", "4", "4"], "{body}");
+    assert!(
+        body.contains(r#""inner_hits":{"by_year":{"hits":{"total":{"value":3,"relation":"eq"},"max_score":null,"hits":[{"_index":"compat-term","_id":"5","_score":null,"_source":"#),
+        "{body}"
+    );
+    assert!(body.contains(r#""sort":[1999]}"#), "{body}");
+    // Two definitions, by score, the second paged and without `_source`.
+    let (status, body) = run(
+        &node,
+        r#"{"query":{"match_all":{}},"collapse":{"field":"year","inner_hits":[{"name":"a","size":1},{"name":"b","from":1,"size":5,"_source":false}]}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains(r#""b":{"hits":{"total":{"value":2,"relation":"eq"},"max_score":1.0,"hits":[{"_index":"compat-term","_id":"4","_score":1.0}]}}}"#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#""inner_hits":{"a":{"hits":{"total":{"value":2,"relation":"eq"},"max_score":1.0,"hits":[{"_index":"compat-term","_id":"2","_score":1.0,"_source":"#),
+        "{body}"
+    );
+    // The search's query and post filter narrow each group.
+    let (status, body) = run(
+        &node,
+        r#"{"query":{"range":{"year":{"gte":2002}}},"post_filter":{"term":{"tag":"animal"}},"collapse":{"field":"tag","inner_hits":{"name":"n"}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(ids(&body), ["2", "2"], "{body}");
+    assert!(
+        body.contains(r#""n":{"hits":{"total":{"value":1,"relation":"eq"}"#),
+        "{body}"
+    );
+    // Without a query of its own, a group search is its filter alone and scores 0.
+    let (status, body) = run(
+        &node,
+        r#"{"collapse":{"field":"tag","inner_hits":{"name":"n","size":1}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains(r#""n":{"hits":{"total":{"value":3,"relation":"eq"},"max_score":0.0,"hits":[{"_index":"compat-term","_id":"1","_score":0.0,"#),
+        "{body}"
+    );
+    // A sort holding `_score` keeps the score.
+    let (status, body) = run(
+        &node,
+        r#"{"query":{"match_all":{}},"collapse":{"field":"tag","inner_hits":{"name":"n","size":1,"sort":[{"year":"asc"},"_score"]}}}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#""_id":"5","_score":1.0,"#), "{body}");
+    // At most 1,000 group searches: `size` times the definitions.
+    let at = |size: usize, definitions: usize| {
+        let list = (0..definitions)
+            .map(|n| format!(r#"{{"name":"d{n}","size":1}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        run(
+            &node,
+            &format!(r#"{{"size":{size},"collapse":{{"field":"tag","inner_hits":[{list}]}}}}"#),
+        )
+    };
+    assert_eq!(at(500, 2).0, 200);
+    let (status, body) = at(1001, 1);
+    assert_eq!(status, 400, "{body}");
+    assert!(
+        body.contains("would run 1001 group searches, over the 1000"),
+        "{body}"
+    );
+    // What this node does not serve beside them.
+    for (tail, reason) in [
+        (
+            r#""collapse":{"field":"tag","inner_hits":{"name":"n","from":90,"size":11}}"#,
+            "[collapse] [inner_hits] [n] asks for from + size of [101], over the [100]",
+        ),
+        (
+            r#""query":{"term":{"tag":{"value":"animal","_name":"q"}}},"collapse":{"field":"tag","inner_hits":{"name":"n"}}"#,
+            "named queries beside a [collapse] with [inner_hits]",
+        ),
+        (
+            r#""post_filter":{"term":{"tag":{"value":"animal","_name":"q"}}},"collapse":{"field":"tag","inner_hits":{"name":"n"}}"#,
+            "named queries beside a [collapse] with [inner_hits]",
+        ),
+    ] {
+        let (status, body) = run(&node, &format!("{{{tail}}}"));
+        assert_eq!(status, 400, "{tail}: {body}");
+        assert!(body.contains(reason), "{tail}: {body}");
+    }
+}
+
+// AC-9
+#[test]
+fn inner_hits_add_no_warm_store_request() {
+    let node = start();
+    let cost = |body: &str| {
+        run(&node, body);
+        let before = counts(&node.store);
+        run(&node, body);
+        counts(&node.store)
+            .iter()
+            .zip(before.iter())
+            .map(|(a, b)| a - b)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        cost(
+            r#"{"query":{"match_all":{}},"collapse":{"field":"tag","inner_hits":[{"name":"a"},{"name":"b","sort":["year"]}]}}"#
+        ),
+        cost(r#"{"query":{"match_all":{}},"collapse":{"field":"tag"}}"#),
+    );
 }
 
 // AC-7

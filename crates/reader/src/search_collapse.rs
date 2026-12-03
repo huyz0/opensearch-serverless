@@ -93,6 +93,42 @@ pub(crate) fn grow(window: usize, cap: usize) -> Option<usize> {
 }
 
 impl Plan {
+    /// The collapse field.
+    pub(crate) fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// Whether the field holds numbers.
+    pub(crate) fn numeric(&self) -> bool {
+        !matches!(self.kind, ValueKind::Term)
+    }
+
+    /// The collapse value of the global document `doc`: `None` for a
+    /// document without one.
+    pub(crate) fn value(
+        &self,
+        shard_segments: &[&lucene_search::directory_reader::SegmentReader],
+        doc: i32,
+    ) -> io::Result<Option<Value>> {
+        let Some(segment) = shard_segments.iter().rev().find(|r| r.doc_base <= doc) else {
+            return Err(io::Error::other("a hit outside every segment"));
+        };
+        let doc = doc.saturating_sub(segment.doc_base);
+        let mut values = match self.kind {
+            ValueKind::Term => docvalue_fields::terms(segment, &self.field, doc)?,
+            _ => docvalue_fields::numbers(segment, &self.field, doc)?,
+        };
+        match values.len() {
+            0 => Ok(None),
+            1 => Ok(values.pop()),
+            // ALLOC: error path; one message.
+            _ => Err(io::Error::other(format!(
+                "collapse on the multi-valued field [{}] is not supported",
+                self.field
+            ))),
+        }
+    }
+
     /// The first hit of each value among `hits`, in order: `None` for a
     /// document without a value is one group.
     fn groups(
@@ -104,26 +140,12 @@ impl Plan {
         // ALLOC: one hit a group, at most the window.
         let mut out = Vec::new();
         for hit in hits {
-            let Some(segment) = shard_segments.iter().rev().find(|r| r.doc_base <= hit.doc) else {
-                return Err(io::Error::other("a hit outside every segment"));
-            };
-            let doc = hit.doc.saturating_sub(segment.doc_base);
-            let values = match self.kind {
-                ValueKind::Term => docvalue_fields::terms(segment, &self.field, doc)?,
-                _ => docvalue_fields::numbers(segment, &self.field, doc)?,
-            };
-            let key = match values.as_slice() {
-                [] => None,
+            let key = match self.value(shard_segments, hit.doc)? {
+                None => None,
                 // ALLOC: one key a group, at most the window.
-                [Value::Long(n)] => Some(n.to_be_bytes().to_vec()),
-                [Value::Term(t)] => Some(t.clone()),
-                _ => {
-                    // ALLOC: error path; one message.
-                    return Err(io::Error::other(format!(
-                        "collapse on the multi-valued field [{}] is not supported",
-                        self.field
-                    )));
-                }
+                Some(Value::Long(n)) => Some(n.to_be_bytes().to_vec()),
+                Some(Value::Term(t)) => Some(t),
+                Some(_) => return Err(io::Error::other("a collapse value of another kind")),
             };
             if seen.insert(key) {
                 out.push(hit.clone());

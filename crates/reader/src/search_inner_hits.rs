@@ -74,6 +74,9 @@ pub struct ParentInner {
     pub doc: i32,
     /// One result for each `inner_hits`, in request order.
     pub results: Vec<InnerResult>,
+    /// The hits of the parent's group for each `inner_hits` of a `collapse`,
+    /// in request order; empty for a nested query's.
+    pub expanded: Vec<crate::search_collapse_inner::GroupHits>,
 }
 
 fn refuse(reason: &str) -> ShardError {
@@ -327,6 +330,8 @@ fn collect<S: BlobStore + 'static>(
         out.push(ParentInner {
             doc: hit.doc,
             results,
+            // ALLOC: empty; a nested query's inner hits expand no group.
+            expanded: Vec::new(),
         });
     }
     Ok(out)
