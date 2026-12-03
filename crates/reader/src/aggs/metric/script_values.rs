@@ -85,6 +85,9 @@ pub(crate) fn fill(
     agg: &MetricAgg,
     mapping: &Mapping,
 ) -> Result<(), ShardError> {
+    if crate::aggs::bucket::script_keys::is(agg) {
+        return crate::aggs::bucket::script_keys::fill(node, agg, mapping);
+    }
     let (AggNode::Metric { script: slot, .. } | AggNode::NumericTerms { script: slot, .. }) = node
     else {
         return Ok(());

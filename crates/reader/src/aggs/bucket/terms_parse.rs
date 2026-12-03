@@ -34,7 +34,7 @@ const KEYS: &[&str] = &[
 ];
 
 /// A `terms` body's field (empty for a script), options and script.
-type Parsed = (String, TermsSpec, Option<Box<ScriptScore>>);
+type Parsed = (String, TermsSpec, Option<Box<ScriptScore>>, bool);
 
 /// The field, options and script of a `terms` body, the parser on its start.
 pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<Parsed, DslError> {
@@ -210,7 +210,13 @@ pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<Parsed, DslErr
             }
         }
     }
-    let field = script_or_field(field, script.is_some(), value_type.as_deref(), &keyword)?;
+    let (field, string_keys) = script_or_field(
+        field,
+        script.is_some(),
+        value_type.as_deref(),
+        &keyword,
+        min_doc_count,
+    )?;
     let key_ordered =
         sub_order.is_none() && matches!(order, TermsOrder::KeyAsc | TermsOrder::KeyDesc);
     // `TermsAggregatorFactory`: no shard size asked for is suggested from
@@ -246,31 +252,37 @@ pub fn parse_terms_body(p: &mut Parser<'_>, name: &str) -> Result<Parsed, DslErr
             show_error,
         },
         script,
+        string_keys,
     ))
 }
 
-/// The field a `terms` reads, or none (empty) for a script. A script is
-/// served as `DoubleTerms`, the answer of a `value_type` of `float` or
-/// `double`, which Dashboards sends for a number scripted field; any other
-/// script, and a `value_type` beside a field, are refused.
+/// The field a `terms` reads, or none (empty) for a script, and whether a
+/// script's keys are strings. A script is served as `DoubleTerms` with a
+/// `value_type` of `float` or `double`, which Dashboards sends for a number
+/// scripted field, and as `StringTerms` without one or with `string`, as
+/// `ValuesSourceConfig` resolves a script with no type to bytes; any other
+/// `value_type`, and one beside a field, are refused.
 fn script_or_field(
     field: Option<String>,
     script: bool,
     value_type: Option<&str>,
     keyword: &KeywordOptions,
-) -> Result<String, DslError> {
+    min_doc_count: u64,
+) -> Result<(String, bool), DslError> {
     match (field, script) {
         (Some(_), true) => Err(DslError::unsupported(
             "the [terms] aggregation's [script] with a [field]",
         )),
-        (Some(field), false) if value_type.is_none() => Ok(field),
+        (Some(field), false) if value_type.is_none() => Ok((field, false)),
         (_, false) if value_type.is_some() => Err(DslError::unsupported(
             "the [terms] aggregation's [value_type]",
         )),
-        (None, true) if !matches!(value_type, Some("float" | "double")) => {
-            Err(DslError::unsupported(
-                "a [terms] aggregation's [script] without a [value_type] of [float] or [double]",
-            ))
+        (None, true) if !matches!(value_type, None | Some("float" | "double" | "string")) => {
+            // ALLOC: error path; one message.
+            Err(DslError::unsupported(&format!(
+                "a [terms] aggregation's [script] with a [value_type] of [{}]",
+                value_type.unwrap_or_default()
+            )))
         }
         (None, true) if keyword.include.is_some() || keyword.exclude.is_some() => {
             Err(DslError::unsupported(
@@ -280,8 +292,14 @@ fn script_or_field(
         (None, true) if keyword.missing.is_some() => Err(DslError::unsupported(
             "the [terms] aggregation's [missing] with a [script]",
         )),
+        (None, true) if min_doc_count == 0 => Err(DslError::unsupported(
+            "the [terms] aggregation's [min_doc_count] of 0 with a [script]",
+        )),
         // ALLOC: empty; a script reads no field.
-        (None, true) => Ok(String::new()),
+        (None, true) => Ok((
+            String::new(),
+            !matches!(value_type, Some("float" | "double")),
+        )),
         _ => Err(DslError::illegal(
             "Required one of fields [field, script], but none were specified. ",
         )),

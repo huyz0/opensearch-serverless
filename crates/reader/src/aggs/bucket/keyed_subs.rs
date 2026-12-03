@@ -130,7 +130,10 @@ pub fn value<S: BlobStore + 'static>(
             // The minimum and the order by a sub-aggregation wait for the
             // sub-aggregations' values.
             t.apply_shard_min();
-            t.order_by_sub();
+            // A script's string keys are ordered once they are written back.
+            if agg.script_keys.is_none() {
+                t.order_by_sub();
+            }
         }
         _ => {}
     }
@@ -195,6 +198,10 @@ pub(super) fn buckets<S: BlobStore + 'static>(
     agg: &MetricAgg,
     ranges: QueryRanges<'_>,
 ) -> usize {
+    // A script with string keys keeps every key until they are written back.
+    if agg.script_keys.is_some() {
+        return crate::aggs::bucket::script_keys::buckets(shard, agg);
+    }
     let held = values(shard, &agg.field).min(BUCKET_LIMIT);
     span_buckets(shard, agg, ranges).map_or(held, |n| held.min(n))
 }

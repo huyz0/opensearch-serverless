@@ -1,4 +1,8 @@
 rust_path	kind	java_source	note
+src/aggs/bucket/script_keys.rs	port	server/src/main/java/org/opensearch/search/aggregations/support/values/ScriptBytesValues.java@3.10.0	a terms script's values as String.valueOf writes them, each distinct key given an id the engine counts
+src/aggs/bucket/script_keys_convert.rs	port	server/src/main/java/org/opensearch/search/aggregations/bucket/terms/MapStringTermsAggregator.java@3.10.0	the shard's StringTerms from the ids: keys written back, the best shard_size kept by the order
+src/aggs/bucket/script_keys_convert_tests.rs	new		tests of script_keys_convert.rs
+src/aggs/bucket/script_keys_tests.rs	new		tests of script_keys.rs
 src/commit_push/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/transport/CommitPush.java	the pushed map (keep time, shard bound), NewestCommits.newerThan and CommitManifest.stagedAfter; sans I/O, the transport action and the blocks are not ported
 src/lib.rs	new		crate root
 src/shard_files.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java@49f238ed	readManifest (the commit register) and ObjectStoreIndexInput's file locations; the descriptor read is DescriptorStore.get; files map to blob ranges instead of being downloaded
