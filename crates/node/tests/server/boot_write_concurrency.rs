@@ -209,13 +209,27 @@ fn more_bulks_than_four_in_flight_together_share_a_window() {
         }
     });
     let took = started.elapsed();
-    // Held four at a time, the 32 need eight windows (2 s); the margin below
-    // that holds a slow runner (1.26 s was seen) and still tells the two apart.
+    // Held four at a time, the 32 would need eight windows. Eight bulks one
+    // after another need eight windows too, so the 32 together must beat
+    // them: both are timed on the same node under the same load, so a slow
+    // runner moves the two together and a wall-clock limit is not needed.
+    let started = Instant::now();
+    for c in 0..SEQUENTIAL {
+        let body = format!("{{\"index\":{{\"_index\":\"m{c}\"}}}}\n{{\"n\":2}}\n");
+        assert_eq!(
+            support::request(addr, "POST", "/_bulk", Some(body.as_bytes())).status,
+            200
+        );
+    }
+    let sequential = started.elapsed();
     assert!(
-        took < Duration::from_millis(1_600),
-        "{took:?} for {MANY} bulks; four at a time they need 2 s"
+        took < sequential,
+        "{took:?} for {MANY} bulks together; {SEQUENTIAL} one after another took {sequential:?}"
     );
 }
+
+/// The bulks sent one after another, each taking a window of its own.
+const SEQUENTIAL: usize = 8;
 
 const WIDE: usize = 64;
 
