@@ -69,6 +69,7 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         Rule::Cluster("cluster:admin/plugins/topic_changed"),
     ),
     (GET, "/_plugins/_security/authinfo", Rule::Open),
+    (GET, "/_plugins/_security/dashboardsinfo", Rule::Open),
     (
         &[Method::Get, Method::Put],
         "/_plugins/_security/api/account",
@@ -262,6 +263,7 @@ pub const HANDLER: &[&str] = &[
     "/_plugins/_security/api/rolesmapping/{name}",
     "/_plugins/_security/api/tenants",
     "/_plugins/_security/api/tenants/{name}",
+    "/_plugins/_security/api/tenancy/config",
 ];
 
 /// The rule for a registered route, or none when the table has no row for
@@ -281,8 +283,7 @@ pub fn rule(method: Option<Method>, pattern: &str) -> Option<Rule> {
     }
 }
 
-/// The rule a request is held to: its row, and `all_access` for a prefix
-/// route or a route with no row.
+/// The rule a request is held to: its row, else `all_access` (a prefix route too).
 pub fn rule_of(prefix: bool, method: Option<Method>, pattern: &str) -> Rule {
     if prefix {
         return Rule::AllAccess;
@@ -293,9 +294,8 @@ pub fn rule_of(prefix: bool, method: Option<Method>, pattern: &str) -> Rule {
 /// The most names one index expression may list; a longer one is refused.
 const MAX_ELEMENTS: usize = 256;
 
-/// Splits an index expression the way the handler will, refusing what a
-/// handler would read differently: an empty element, an exclusion, an
-/// inclusion sign. `_all` is `*`.
+/// Splits an index expression the way the handler will, refusing what a handler
+/// would read differently (an empty element, `-`, `+`). `_all` is `*`.
 pub(crate) fn elements(expression: &str) -> Option<Vec<&str>> {
     // ALLOC: one request's index names, at most the path's length.
     let mut out = Vec::new();
