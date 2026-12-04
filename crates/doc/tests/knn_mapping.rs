@@ -33,11 +33,10 @@ fn a_caller_that_does_not_ask_for_knn_vector_is_told_it_is_unsupported() {
 #[test]
 fn the_shapes_this_writer_does_not_index_are_unsupported_not_invalid() {
     for extra in [
-        // No method: the plugin indexes doc values.
-        "",
-        // No engine: the plugin resolves Faiss.
-        r#","method":{"name":"hnsw"}"#,
         r#","method":{"name":"hnsw","engine":null}"#,
+        // A mode or compression level quantizes, which is not indexed.
+        r#","mode":"on_disk""#,
+        r#","compression_level":"16x""#,
         r#","data_type":"byte","method":{"name":"hnsw","engine":"lucene"}"#,
         r#","data_type":"half_float","method":{"name":"hnsw","engine":"lucene"}"#,
         r#","store":true,"method":{"name":"hnsw","engine":"lucene"}"#,
@@ -140,10 +139,7 @@ fn each_unsupported_shape_says_which_it_is() {
         reason(r#","method":{"name":"flat"}"#),
         "knn_vector flat method"
     );
-    assert_eq!(
-        reason(r#","method":{"name":"hnsw"}"#),
-        "knn_vector method with no engine (resolved to faiss)"
-    );
+    assert_eq!(reason(r#","mode":"on_disk""#), "[mode] on field [v]");
     assert_eq!(
         reason(r#","method":{"name":"hnsw","engine":"lucene","parameters":{"m":null}}"#),
         "knn_vector null method parameter"
@@ -185,4 +181,24 @@ fn a_stored_mapping_with_a_vector_field_is_read_whatever_the_setting() {
     let text = r#"{"properties":{"v":{"type":"knn_vector","dimension":3,"method":{"name":"hnsw","engine":"lucene","space_type":"l2"}}}}"#;
     assert!(Mapping::parse(text.as_bytes()).is_err());
     assert!(Mapping::from_descriptor(Some(text)).is_ok());
+}
+
+// docs/specs/knn-default-method AC-1: the plugin's default is Faiss HNSW.
+#[test]
+fn a_field_with_no_method_or_no_engine_is_the_default_faiss_hnsw() {
+    for extra in [
+        "",
+        r#","method":{"name":"hnsw"}"#,
+        r#","space_type":"innerproduct""#,
+    ] {
+        let mapping = Mapping::parse_with(field(extra).as_bytes(), ON);
+        assert!(mapping.is_ok(), "{extra}: {:?}", mapping.err());
+    }
+    // The default still meets the plugin's checks.
+    let reason = |extra: &str| {
+        Mapping::parse_with(field(extra).as_bytes(), ON)
+            .unwrap_err()
+            .reason
+    };
+    assert!(reason(r#","space_type":"hamming""#).contains("hamming"));
 }
