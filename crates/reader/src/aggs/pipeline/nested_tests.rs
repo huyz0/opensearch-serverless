@@ -70,8 +70,61 @@ fn a_parent_pipeline_below_the_top_level_parses_with_its_host_path() {
         .expect("kept");
     assert_eq!(cs.host.as_deref(), Some("t>h"));
     assert_eq!(cs.kind, PipelineKind::CumulativeSum);
-    // A sibling pipeline below the top level is still refused.
-    let sib = body.replace("cumulative_sum", "avg_bucket");
-    let err = parse_chunks([sib.as_bytes()]).expect_err("refused");
-    assert!(format!("{err:?}").contains("avg_bucket"), "{err:?}");
+}
+
+fn sibling(host: &str, name: &str, kind: PipelineKind) -> PipelineAgg {
+    let mut p = parent(name, kind, "by_day>s", false);
+    p.agg = "by_day".to_owned();
+    p.value = super::BucketValue::Sub {
+        name: "s".to_owned(),
+        metric: "value".to_owned(),
+    };
+    p.host = Some(host.to_owned());
+    p
+}
+
+#[test]
+fn a_sibling_pipeline_is_computed_in_every_bucket_of_its_host() {
+    let pipes = [
+        sibling("t", "total", PipelineKind::Sum),
+        sibling("t", "best", PipelineKind::Max),
+    ];
+    let out = run(&pipes, BODY, false);
+    // a: 2 + 5 + 1, b: 4 + 6; the best day of a is its second.
+    assert!(out.contains(r#""total":{"value":8.0}"#), "{out}");
+    assert!(out.contains(r#""total":{"value":10.0}"#), "{out}");
+    assert!(
+        out.contains(r#""best":{"value":5.0,"keys":["2"]}"#),
+        "{out}"
+    );
+    let typed = run(
+        &pipes,
+        &BODY.replace("\"by_day\"", "\"date_histogram#by_day\""),
+        true,
+    );
+    assert!(
+        typed.contains(r#""simple_value#total":{"value":8.0}"#),
+        "{typed}"
+    );
+    assert!(typed.contains(r#""bucket_metric_value#best":{"#), "{typed}");
+}
+
+#[test]
+fn a_sibling_pipeline_below_the_top_level_parses_with_its_host() {
+    let body = r#"{"aggs":{"t":{"terms":{"field":"f"},"aggs":{"h":{"histogram":{"field":"n","interval":10},"aggs":{"s":{"sum":{"field":"n"}}}},"total":{"sum_bucket":{"buckets_path":"h>s"}}}}}}"#;
+    let source = parse_chunks([body.as_bytes()]).expect("parses");
+    let total = source
+        .pipelines
+        .iter()
+        .find(|p| p.name == "total")
+        .expect("kept");
+    assert_eq!(total.host.as_deref(), Some("t"));
+    assert_eq!(total.agg, "h");
+    // A path that names nothing in the bucket fails validation as at the top level.
+    let bad = body.replace("h>s", "zz>s");
+    let err = parse_chunks([bad.as_bytes()]).expect_err("refused");
+    assert!(
+        format!("{err:?}").contains("No aggregation found for path [zz>s]"),
+        "{err:?}"
+    );
 }

@@ -54,8 +54,12 @@ struct MetaSink {
     /// The names of the aggregations enclosing the one being parsed, outermost first.
     path: Vec<String>,
     /// The parent pipelines inside an aggregation below the top level, each
-    /// with its host as the path of names joined by `>`.
+    /// with its host as the path of names joined by `>`; and the sibling
+    /// pipelines below it, each with the aggregation whose buckets hold it.
     deep: Vec<PipelineAgg>,
+    /// The sibling pipelines of the level being parsed, below the top level,
+    /// until the level's aggregations are known to check them against.
+    siblings: Vec<PipelineAgg>,
 }
 
 impl MetaSink {
@@ -123,6 +127,7 @@ fn parse_level(
     crate::dsl::query::check_depth_of(p, "aggregations object")?;
     // ALLOC: one entry an aggregation, bounded by the body's recording.
     let mut aggs: Vec<MetricAgg> = Vec::new();
+    let sibling_start = metas.siblings.len();
     loop {
         let token = p.next_token();
         match token {
@@ -264,6 +269,12 @@ fn parse_level(
         }
         aggs.push(agg);
     }
+    if level > 0 && metas.siblings.len() > sibling_start {
+        let mine = metas.siblings.split_off(sibling_start);
+        metas
+            .deep
+            .extend(pipeline_parse::host_siblings(&aggs, mine, &metas.path)?);
+    }
     Ok(aggs)
 }
 
@@ -370,21 +381,18 @@ fn parse_definition(
                     ));
                 }
                 if let Some(kind) = PipelineKind::served(ty) {
-                    // A parent pipeline sits in a bucket aggregation at any depth.
-                    if level > 0 && !kind.is_parent() {
-                        // ALLOC: error path; one message.
-                        return Err(DslError::unsupported(&format!(
-                            "a [{ty}] aggregation under another aggregation"
-                        )));
-                    }
                     if kind.is_parent() {
                         let pipe = parent_parse::parse_body(p, name, kind)?;
                         if level == 0 {
                             return Err(parent_parse::at_top_level(&pipe));
                         }
                         pipes.push(pipe);
-                    } else {
+                    } else if level == 0 {
                         pipes.push(pipeline_parse::parse_body(p, name, kind)?);
+                    } else {
+                        metas
+                            .siblings
+                            .push(pipeline_parse::parse_body(p, name, kind)?);
                     }
                     definition.piped = true;
                     continue;

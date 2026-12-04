@@ -144,7 +144,8 @@ fn write_part(
 
 /// Whether a parent pipeline sits in the aggregation `name`.
 fn holds_parents(all: &[PipelineAgg], name: &str) -> bool {
-    all.iter().any(|p| p.host.as_deref() == Some(name))
+    all.iter()
+        .any(|p| p.kind.is_parent() && p.host.as_deref() == Some(name))
 }
 
 /// Whether a parent pipeline sits in an aggregation beneath the top-level `name`.
@@ -152,12 +153,16 @@ fn holds_deep(all: &[PipelineAgg], name: &str) -> bool {
     all.iter().any(|p| is_beneath(p, name))
 }
 
-/// Whether `pipe`'s host is an aggregation beneath the top-level `name`.
+/// Whether `pipe` runs inside the top-level `name`: a pipeline whose host is
+/// an aggregation beneath it, or a sibling pipeline in its buckets.
 fn is_beneath(pipe: &PipelineAgg, name: &str) -> bool {
-    pipe.host
-        .as_deref()
-        .and_then(|h| h.strip_prefix(name))
-        .is_some_and(|rest| rest.starts_with('>'))
+    let Some(host) = pipe.host.as_deref() else {
+        return false;
+    };
+    (host == name && !pipe.kind.is_parent())
+        || host
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with('>'))
 }
 
 /// The body of `part` with braces, its parent pipelines applied.
@@ -174,7 +179,7 @@ fn host_body(part: &Partial, all: &[PipelineAgg], typed: bool) -> io::Result<Vec
     // ALLOC: one entry a parent pipeline of this aggregation.
     let held: Vec<&PipelineAgg> = all
         .iter()
-        .filter(|p| p.host.as_deref() == Some(part.name.as_str()))
+        .filter(|p| p.kind.is_parent() && p.host.as_deref() == Some(part.name.as_str()))
         // ALLOC: one entry or message bounded by the request's pipelines and names.
         .collect();
     if held.is_empty() {

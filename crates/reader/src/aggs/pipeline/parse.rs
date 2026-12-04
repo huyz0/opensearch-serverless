@@ -224,6 +224,27 @@ pub(super) fn validation(reason: String) -> DslError {
     ))
 }
 
+/// The sibling pipelines `mine` found inside the aggregation `path` names,
+/// checked against the aggregations `aggs` beside them as at the top level,
+/// and each given that aggregation as its host: its result is written in
+/// every bucket of it.
+///
+/// # Errors
+///
+/// As [`validate`].
+pub fn host_siblings(
+    aggs: &[MetricAgg],
+    mut mine: Vec<PipelineAgg>,
+    path: &[String],
+) -> Result<Vec<PipelineAgg>, DslError> {
+    validate(aggs, &mine)?;
+    let host = path.join(">");
+    for pipe in &mut mine {
+        pipe.host = Some(host.clone()); // ALLOC: one name a pipeline.
+    }
+    Ok(mine)
+}
+
 /// `AggregatorFactories.Builder.validate` of `pipelines` against the
 /// top-level `aggs`: the aggregation each path names must exist and hold
 /// buckets, and hold the sub-aggregation it names.
