@@ -34,6 +34,7 @@ impl PluginJobs {
 
     /// The plugins' own registry on `node_id`, running searches through `search`.
     #[must_use]
+    #[cfg(all(feature = "reader", feature = "writer"))]
     pub fn for_node(
         node_id: &str,
         budget: &oss_mem::MemoryBudget,
