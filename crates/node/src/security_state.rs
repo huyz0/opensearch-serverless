@@ -152,9 +152,9 @@ impl SecurityState {
     /// marker GET a kind, and a GET for each changed document). One request
     /// reads while the others are served the held copy, unless a change
     /// through this node makes that copy wrong, when they wait for the read.
-    /// A failed read keeps the last copy for three intervals and is retried
-    /// after a second; with no copy younger than that the answer is
-    /// [`Unavailable`], never a permissive default. A clock that has gone
+    /// A failed read keeps the last copy for three intervals only if no local
+    /// mutation has invalidated it, and is retried after a second; otherwise
+    /// the answer is [`Unavailable`], never a permissive default. A clock that has gone
     /// backwards since the copy was taken counts as the copy being old.
     ///
     /// # Errors
@@ -212,7 +212,10 @@ impl SecurityState {
             }
         }
         match self.held() {
-            Some((config, taken, _)) if age(taken).is_some_and(|a| a < self.stale_after()) => {
+            Some((config, taken, held_generation))
+                if held_generation == generation
+                    && age(taken).is_some_and(|a| a < self.stale_after()) =>
+            {
                 Ok(config)
             }
             _ => Err(Unavailable),

@@ -94,28 +94,33 @@ impl SecurityService {
             }
             writes.push((name, existing, Some(stored)));
         }
-        let mut changed = false;
-        for (name, existing, stored) in writes {
-            match stored {
-                Some(stored) => {
-                    self.set(kind)
-                        .put(&name, stored.to_json().as_bytes(), false, &mut marker)
-                        .map_err(|e| failure(&e))?;
-                    changed = true;
-                }
-                None if existing.is_some() => {
-                    self.set(kind)
-                        .delete(&name, &mut marker)
-                        .map_err(|e| failure(&e))?;
-                    changed = true;
-                }
-                None => {}
-            }
-        }
-        if !changed {
+        if writes
+            .iter()
+            .all(|(_, existing, stored)| existing.is_none() && stored.is_none())
+        {
             return Ok(no_updates());
         }
-        self.changed();
+        // Invalidate once when the batch ends, including after a partial failure.
+        // Readers overlapping the batch may finish under its earlier snapshot.
+        self.after_write((|| {
+            for (name, existing, stored) in writes {
+                match stored {
+                    Some(stored) => {
+                        self.set(kind).put(
+                            &name,
+                            stored.to_json().as_bytes(),
+                            false,
+                            &mut marker,
+                        )?;
+                    }
+                    None if existing.is_some() => {
+                        self.set(kind).delete(&name, &mut marker)?;
+                    }
+                    None => {}
+                }
+            }
+            Ok(())
+        })())?;
         Ok(bulk_updated())
     }
 

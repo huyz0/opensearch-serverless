@@ -224,6 +224,7 @@ mod security_limits;
 mod security_oidc;
 mod security_patch;
 mod security_probes;
+mod security_revocation;
 mod security_route;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod settings_route;
