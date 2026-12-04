@@ -2,6 +2,7 @@
 //! on adds to a create, on the one assembled node and with nothing stored.
 
 #![cfg(all(feature = "reader", feature = "writer"))]
+#![allow(clippy::arithmetic_side_effects)] // ARITH: request counts in a test
 
 use crate::assemble::{call, config, start_with};
 
