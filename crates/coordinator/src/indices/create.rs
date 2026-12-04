@@ -140,14 +140,8 @@ fn settled(
     settings: Vec<(String, Option<String>)>,
     aliases: Aliases,
 ) -> Result<CreateRequest, Refusal> {
-    if value_of(&settings, REPLICAS_KEY).is_some_and(|replicas| replicas != "0") {
-        return Err(Refusal::new(
-            501,
-            "unsupported_setting",
-            "number_of_replicas is not supported: a shard has one writer and its durability comes from \
-the object store, not from replica copies. Readers are added by scaling search nodes, \
-not by setting a replica count.",
-        ));
+    if let Some(replicas) = value_of(&settings, REPLICAS_KEY) {
+        super::replicas::check(replicas)?;
     }
     let requested = value_of(&settings, SHARDS_KEY);
     let named_shards = requested.is_some();

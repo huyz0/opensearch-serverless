@@ -392,15 +392,42 @@ fn the_runner_reads_a_stored_index_setting_flat_or_not_at_all() {
 
 // docs/specs/ism AC-15: the runner's replica count is the route's update
 #[test]
-fn the_runner_sets_zero_replicas_and_is_refused_any_other_count_as_the_route_does() {
+fn the_runner_sets_any_replica_count_and_the_index_still_reads_zero() {
+    // Counts above 0 are accepted by default and dropped; the switch off
+    // refuses them in `crates/coordinator/tests/replicas_switch.rs`.
     let r = rig();
+    r.settings.set_replicas("a", 0).expect("zero");
     r.settings
-        .set_replicas("a", 0)
-        .expect("zero is the only count");
-    let refused = r.settings.set_replicas("a", 2).expect_err("not supported");
-    assert!(
-        refused.contains("number_of_replicas is not supported"),
-        "{refused}"
-    );
+        .set_replicas("a", 2)
+        .expect("accepted and ignored");
     assert!(r.settings.set_replicas("nope", 0).is_err());
+    let reply = call(
+        &r,
+        "PUT",
+        "/a/_settings",
+        Some(r#"{"index":{"number_of_replicas":3}}"#),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let bad = call(
+        &r,
+        "PUT",
+        "/a/_settings",
+        Some(r#"{"index":{"number_of_replicas":-1}}"#),
+    );
+    assert_eq!(bad.status, 400, "{}", bad.text());
+}
+
+#[test]
+fn a_create_accepts_a_replica_count_and_the_index_has_none() {
+    let r = rig();
+    let body = r#"{"settings":{"index":{"number_of_replicas":1}}}"#;
+    let reply = call(&r, "PUT", "/replicated", Some(body));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let bad = call(
+        &r,
+        "PUT",
+        "/bad",
+        Some(r#"{"settings":{"number_of_replicas":"many"}}"#),
+    );
+    assert_eq!(bad.status, 400, "{}", bad.text());
 }

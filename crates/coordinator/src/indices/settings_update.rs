@@ -164,12 +164,8 @@ index descriptor and routing is a function of it, so changing the count would re
 document that already exists. An index that needs a different shard count is a new index",
         ));
     }
-    if held(requested, REPLICAS_KEY).is_some_and(|replicas| replicas != "0") {
-        return Err(unsupported(
-            "number_of_replicas is not supported: a shard has one writer and its durability comes from \
-the object store, not from replica copies. Readers are added by scaling search nodes, not \
-by setting a replica count",
-        ));
+    if let Some(replicas) = held(requested, REPLICAS_KEY) {
+        super::replicas::check(replicas)?;
     }
     // A registry that owns the key (search pipelines on) checks it like any other of its own.
     if held(requested, SEARCH_PIPELINE_KEY).is_some_and(|v| {
