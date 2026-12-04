@@ -11,7 +11,7 @@ use lucene_search::query_visitor::Occur;
 use lucene_search::{BoostQuery, Clause, DisjunctionMaxQuery};
 
 use crate::dsl::queries::build::simple_match;
-use crate::dsl::queries::full_text::{FuzzyMatch, MultiMatch, MultiType};
+use crate::dsl::queries::full_text::{Fuzzy, FuzzyMatch, MultiMatch, MultiType};
 use crate::dsl::query::Operator;
 use crate::dsl::values::Value;
 use crate::failure::Failure;
@@ -196,14 +196,18 @@ pub fn multi_match(cx: &QueryContext<'_>, m: &MultiMatch) -> Result<Clause, Fail
                 },
             ),
             // `CrossFields` returned above; it reads as `best_fields` here.
-            MultiType::BestFields | MultiType::MostFields | MultiType::CrossFields => match_query(
-                cx,
-                field,
-                &m.query,
-                m.operator,
-                m.minimum_should_match.as_deref(),
-                m.zero_terms_all,
-            ),
+            MultiType::BestFields | MultiType::MostFields | MultiType::CrossFields => match m.fuzzy
+            {
+                Some(fuzzy) => fuzzy_match(cx, &fuzzy_of(m, field, fuzzy)),
+                None => match_query(
+                    cx,
+                    field,
+                    &m.query,
+                    m.operator,
+                    m.minimum_should_match.as_deref(),
+                    m.zero_terms_all,
+                ),
+            },
         };
         let query = match built {
             Ok(q) => q,
@@ -229,4 +233,20 @@ pub fn multi_match(cx: &QueryContext<'_>, m: &MultiMatch) -> Result<Clause, Fail
         // ALLOC: one box a multi_match over several fields.
         _ => Clause::DisjunctionMax(Box::new(DisjunctionMaxQuery::new(queries, tie_breaker))),
     })
+}
+
+/// The `match` with `fuzziness` that `MultiMatchQuery` builds over `field`.
+fn fuzzy_of(m: &MultiMatch, field: &str, fuzzy: Fuzzy) -> FuzzyMatch {
+    FuzzyMatch {
+        // ALLOC: one name a resolved field.
+        field: field.to_owned(),
+        query: m.query.clone(),
+        operator: m.operator,
+        minimum_should_match: m.minimum_should_match.clone(),
+        zero_terms_all: m.zero_terms_all,
+        fuzziness: fuzzy.fuzziness,
+        prefix_length: fuzzy.prefix_length,
+        max_expansions: m.max_expansions,
+        transpositions: fuzzy.transpositions,
+    }
 }

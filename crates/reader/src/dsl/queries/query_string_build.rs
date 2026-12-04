@@ -273,6 +273,7 @@ impl Leaves<'_, '_> {
             zero_terms_all: false,
             lenient: Some(self.lenient),
             max_expansions: super::phrase_prefix::DEFAULT_MAX_EXPANSIONS,
+            fuzzy: None,
         };
         let clause = multi_match(self.cx, &m).map_err(|e| self.stash(e))?;
         let none = matches!(clause, Clause::MatchNoDocs(_))

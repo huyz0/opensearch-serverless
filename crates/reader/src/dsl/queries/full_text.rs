@@ -199,8 +199,22 @@ pub struct MultiMatch {
     pub zero_terms_all: bool,
     /// `lenient`: a field whose type cannot take the text matches nothing.
     pub lenient: Option<bool>,
-    /// `max_expansions` of a `phrase_prefix`: the terms its last prefix expands to.
+    /// `max_expansions`: the terms a `phrase_prefix`'s last prefix, or each
+    /// fuzzy term, expands to.
     pub max_expansions: i32,
+    /// `fuzziness` with its options, for `best_fields` and `most_fields`.
+    pub fuzzy: Option<Fuzzy>,
+}
+
+/// A `multi_match`'s `fuzziness`, `prefix_length` and `fuzzy_transpositions`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fuzzy {
+    /// The edits each term may differ by.
+    pub fuzziness: crate::dsl::queries::Fuzziness,
+    /// The leading characters no edit touches.
+    pub prefix_length: i32,
+    /// `fuzzy_transpositions`.
+    pub transpositions: bool,
 }
 
 /// `MultiMatchQueryBuilder.fromXContent`.
@@ -217,10 +231,12 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
         zero_terms_all: false,
         lenient: None,
         max_expansions: super::phrase_prefix::DEFAULT_MAX_EXPANSIONS,
+        fuzzy: None,
     };
     let mut value = None;
     let mut slop = 0;
-    let mut fuzziness = false;
+    let mut fuzziness = None;
+    let (mut prefix_length, mut transpositions) = (0, true);
     let mut boost = 1.0;
     let mut current = "";
     loop {
@@ -243,8 +259,8 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
                 "type" => m.kind = multi_type(p.text())?,
                 "boost" => boost = float_value(p)?,
                 "slop" => slop = int_value(p)?,
-                // Read by `phrase_prefix`; the other types read it only with
-                // a `fuzziness`, which is refused.
+                // Read by `phrase_prefix`, and by the other types with a
+                // `fuzziness`.
                 "max_expansions" => {
                     m.max_expansions = int_value(p)?;
                     if m.max_expansions <= 0 {
@@ -253,7 +269,9 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
                         ));
                     }
                 }
-                "fuzziness" => fuzziness = true,
+                "fuzziness" => fuzziness = Some(super::term_level::parse_fuzziness(p)?),
+                "prefix_length" => prefix_length = int_value(p)?,
+                "fuzzy_transpositions" => transpositions = bool_value(p)?,
                 "operator" => m.operator = crate::dsl::query::parse_operator(p.text())?,
                 // ALLOC: one string a clause, bounded by the body's recording.
                 "minimum_should_match" => {
@@ -263,10 +281,10 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
                 "lenient" => m.lenient = Some(bool_value(p)?),
                 "zero_terms_query" => m.zero_terms_all = zero_terms(p)?,
                 "analyzer" if p.text() == "standard" => {}
-                "auto_generate_synonyms_phrase_query" | "fuzzy_transpositions" => {
+                "auto_generate_synonyms_phrase_query" => {
                     bool_value(p)?;
                 }
-                "analyzer" | "prefix_length" | "fuzzy_rewrite" | "cutoff_frequency" => {
+                "analyzer" | "fuzzy_rewrite" | "cutoff_frequency" => {
                     return Err(unsupported("multi_match", current));
                 }
                 "_name" => crate::dsl::values::name_value(p)?,
@@ -298,7 +316,7 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
         // Not named: fuzziness is not refused for these types by stock.
         MultiType::BestFields | MultiType::MostFields => "",
     };
-    if fuzziness
+    if fuzziness.is_some()
         && !matches!(
             m.kind,
             MultiType::BestFields | MultiType::MostFields | MultiType::BoolPrefix
@@ -316,9 +334,18 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
             "[slop] not allowed for type [bool_prefix]",
         ));
     }
-    if fuzziness {
+    // The builder's `prefixLength`, after the parse's own checks.
+    if prefix_length < 0 {
+        return Err(DslError::illegal("No negative prefix length allowed."));
+    }
+    if fuzziness.is_some() && m.kind == MultiType::BoolPrefix {
         return Err(unsupported("multi_match", "fuzziness"));
     }
+    m.fuzzy = fuzziness.map(|fuzziness| Fuzzy {
+        fuzziness,
+        prefix_length,
+        transpositions,
+    });
     if m.fields.is_empty() {
         // `context.defaultFields()`: this node does not read the
         // `index.query.default_field` setting, so it is always its default,
