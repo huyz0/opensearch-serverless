@@ -17,7 +17,6 @@ use crate::security_authz::RouteAuthorizer;
 use crate::security_route::{self, SecurityService};
 use crate::security_state::{Clock, SecurityState};
 use crate::snapshot_route::{self, SnapshotService};
-use crate::snapshot_take_route::SnapshotTakeService;
 use crate::template_route::{self, TemplateService};
 
 /// The node's cache of stored scripts, which `oss-reader` is told to use for
@@ -48,6 +47,7 @@ pub(crate) fn register(
     budget: &MemoryBudget,
     source: &Arc<crate::stored_script_source::ScriptSource>,
     knn_models: Option<&Arc<crate::knn_model_cache::ModelCache>>,
+    plugin_settings: &Arc<crate::plugin_gates::settings::PluginSettings>,
 ) -> Result<(Router, Option<Arc<SecurityState>>), AssembleError> {
     let store_error = |e: oss_meta::MetaError| AssembleError::Store(e.to_string());
     let settings = ClusterService::new(Arc::clone(store), &config.base, config.publish_tick_millis)
@@ -56,7 +56,8 @@ pub(crate) fn register(
         .with_gates(config.live.clone())
         .with_registry(
             crate::settings::registry().map_err(|e| AssembleError::Settings(e.to_string()))?,
-        );
+        )
+        .with_plugin_settings(Arc::clone(plugin_settings));
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(store_error)?;
     let router = cluster_route::routes(router, Arc::new(settings)).map_err(AssembleError::Route)?;
@@ -74,7 +75,7 @@ pub(crate) fn register(
                 DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
                     .map_err(store_error)?;
             Some(Arc::new(
-                SnapshotTakeService::new(
+                crate::snapshot_take_route::SnapshotTakeService::new(
                     Arc::clone(store),
                     &config.base,
                     descriptors,
@@ -378,8 +379,8 @@ mod tests {
         config: &Config,
         budget: &MemoryBudget,
     ) -> Result<(Router, Option<Arc<SecurityState>>), AssembleError> {
-        let source = script_source(store, config, budget)?;
-        super::register(router, store, config, budget, &source, None)
+        let (source, none) = (script_source(store, config, budget)?, Arc::default());
+        super::register(router, store, config, budget, &source, None, &none)
     }
 
     use oss_blob::Emulator;

@@ -262,6 +262,7 @@ fn every_tier_gives_the_same_answer_for_the_same_call() {
         tenant: "t1".into(),
         index: "logs".into(),
         at_ms: 1_700_000_000_000,
+        data: String::new(),
     }
     .encode();
     for (point, input, max_out, want) in [

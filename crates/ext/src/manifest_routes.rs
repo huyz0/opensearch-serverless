@@ -4,7 +4,52 @@
 
 use crate::descriptor::{DescriptorError, Members, path};
 use crate::json::Value;
-use crate::manifest::{ManifestPoint, Route, array, serves};
+use crate::manifest::{ManifestPoint, array, serves};
+
+/// A REST route a plugin declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Route {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) action: String,
+    pub(crate) query: Vec<String>,
+    pub(crate) max_in: Option<u32>,
+    pub(crate) max_out: Option<u32>,
+}
+
+impl Route {
+    /// The HTTP method.
+    pub fn method(&self) -> &str {
+        &self.method
+    }
+
+    /// The path, with `{name}` segments.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The action name the route asks to be authorised as.
+    pub fn action(&self) -> &str {
+        &self.action
+    }
+
+    /// The query parameters the route takes, besides its path's.
+    pub fn query(&self) -> &[String] {
+        &self.query
+    }
+
+    /// The most request-body bytes the route declares, when it declares one;
+    /// otherwise the `rest` point's ceiling applies.
+    pub fn max_in(&self) -> Option<u32> {
+        self.max_in
+    }
+
+    /// The most response-body bytes the route declares, when it declares one;
+    /// otherwise the `rest` point's ceiling applies.
+    pub fn max_out(&self) -> Option<u32> {
+        self.max_out
+    }
+}
 
 const MAX_ROUTES: usize = 64;
 const MAX_QUERY: usize = 16;

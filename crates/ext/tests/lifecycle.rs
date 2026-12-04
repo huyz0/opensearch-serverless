@@ -9,6 +9,7 @@ fn event() -> Event {
         tenant: "t1".into(),
         index: "logs".into(),
         at_ms: 0x0102,
+        data: String::new(),
     }
 }
 
@@ -29,7 +30,7 @@ fn golden_bytes() {
 fn malformed_bytes_are_refused() {
     let good = event().encode();
     let mut bad_version = good.clone();
-    bad_version[0] = 2;
+    bad_version[0] = 3;
     assert_eq!(Event::decode(&bad_version), Err(CodecError::Version));
     assert_eq!(Event::decode(&[]), Err(CodecError::Short));
     assert_eq!(
@@ -60,4 +61,39 @@ fn a_part_is_bounded_inclusive() {
     );
     over.extend_from_slice(&vec![b'k'; MAX_PART_BYTES + 1]);
     assert_eq!(Event::decode(&over), Err(CodecError::Bound));
+}
+
+// docs/specs/plugin-settings AC-5
+#[test]
+fn an_event_without_data_keeps_its_version_one_bytes() {
+    assert_eq!(event().encode().first().copied(), Some(1));
+}
+
+#[test]
+fn an_event_with_data_is_version_two_and_round_trips() {
+    let with = Event {
+        kind: "settings.changed".into(),
+        data: r#"{"plugins.geo.size":"3"}"#.into(),
+        ..event()
+    };
+    let bytes = with.encode();
+    assert_eq!(bytes.first().copied(), Some(2));
+    assert_eq!(Event::decode(&bytes), Ok(with));
+}
+
+#[test]
+fn data_is_bounded_inclusive_and_trailing_bytes_are_refused() {
+    let with = |n: usize| Event {
+        data: "d".repeat(n),
+        ..event()
+    };
+    assert!(Event::decode(&with(oss_ext::lifecycle::MAX_DATA_BYTES).encode()).is_ok());
+    let over = with(oss_ext::lifecycle::MAX_DATA_BYTES + 1).encode();
+    assert_eq!(Event::decode(&over), Err(CodecError::Bound));
+    let mut trailing = with(3).encode();
+    trailing.push(0);
+    assert_eq!(Event::decode(&trailing), Err(CodecError::Trailing));
+    let mut cut = with(3).encode();
+    cut.pop();
+    assert_eq!(Event::decode(&cut), Err(CodecError::Short));
 }

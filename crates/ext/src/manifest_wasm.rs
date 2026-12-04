@@ -8,7 +8,14 @@ use crate::json::Value;
 use crate::manifest::{Manifest, ManifestError};
 
 /// The keys a `plugin` section may hold.
-const SECTION: &[&str] = &["api", "routes", "events", "capabilities", "budget"];
+const SECTION: &[&str] = &[
+    "api",
+    "routes",
+    "events",
+    "settings",
+    "capabilities",
+    "budget",
+];
 
 impl Manifest {
     /// Reads a module's descriptor as a plugin manifest: the id, version and

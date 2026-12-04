@@ -92,6 +92,8 @@ pub(super) fn start(
     let (handle, gates) = (assembled.tail_visibility(), node.live.clone());
     let checkpoint = assembled.role.checkpoint_age();
     let get_hedge = Arc::clone(&assembled.get_hedge);
+    let plugin_settings = Arc::clone(&assembled.plugin_settings);
+    let events = assembled.events.clone();
     let feed = ClusterFeed::new(store, &config.base, Arc::new(Live::new()))
         .map_err(|e| BootError::Cluster(e.to_string()))?;
     let live = Arc::clone(feed.live());
@@ -109,6 +111,8 @@ pub(super) fn start(
                     handle.set(visibility(&*held, node));
                 }
             }
+            // Each plugin is told its settings once, and again when they change.
+            plugin_settings.deliver(&*feed.live().current(), &events, crate::clock::now_millis());
         })
     };
     tick();
