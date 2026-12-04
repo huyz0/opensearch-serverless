@@ -15,7 +15,7 @@ use crate::dsl::error::DslError;
 pub use crate::dsl::registered::REGISTERED_QUERIES;
 use crate::dsl::tokens::{Kind, Parser};
 use crate::dsl::values::{
-    Value, bool_value, float_value, name_value, object_value, suggest, text_or_null,
+    Value, bool_value, float_value, name_value, object_value, suggest, value_text,
 };
 
 /// `Operator`.
@@ -436,7 +436,7 @@ fn parse_range(p: &mut Parser<'_>) -> Result<Query, DslError> {
                         "time_zone" => date = range_zone(p, date)?,
                         "format" => date = range_format(p, date)?,
                         "_name" => name_value(p)?,
-                        "relation" => relation = text_or_null(p),
+                        "relation" => relation = Some(value_text(p)?),
                         _ => return Err(does_not_support(p, "range", current)),
                     }
                 }

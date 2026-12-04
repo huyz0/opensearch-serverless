@@ -70,7 +70,6 @@ fn a_range_may_carry_a_name_and_a_relation_and_refuses_a_second_bound() {
         let with = range(&format!(r#""gte":1,"relation":"{relation}""#));
         assert_eq!(with, range(r#""gte":1"#), "{relation}");
     }
-    assert_eq!(range(r#""gte":1,"relation":null"#), range(r#""gte":1"#));
     for (relation, said) in [
         (
             r#""disjoint""#,
@@ -78,6 +77,9 @@ fn a_range_may_carry_a_name_and_a_relation_and_refuses_a_second_bound() {
         ),
         (r#""near""#, "near is not a valid relation"),
         ("7", "7 is not a valid relation"),
+        ("null", "Can't get text on a VALUE_NULL at 1:44"),
+        (r#"{"x":1}"#, "Can't get text on a START_OBJECT at 1:44"),
+        (r#"["within"]"#, "Can't get text on a START_ARRAY at 1:44"),
     ] {
         let e = range(&format!(r#""gte":1,"relation":{relation}"#)).expect_err("refused");
         assert_eq!(e, said, "{relation}");

@@ -311,3 +311,23 @@ pub fn range_relation(text: Option<&str>) -> Result<(), DslError> {
         format!("{text} is not a valid relation")
     }))
 }
+
+/// `parser.text()`: a value's text; `null` and structure have none.
+pub fn value_text<'r>(p: &Parser<'r>) -> Result<&'r str, DslError> {
+    match p.current_token() {
+        Some(k) if k.is_value() && k != Kind::Null => Ok(p.text()),
+        other => {
+            let at = p.location();
+            Err(DslError::Failure(crate::failure::Failure::plain(
+                "illegal_state_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "Can't get text on a {} at {}:{}",
+                    other.map_or("null", Kind::name),
+                    at.line,
+                    at.column
+                ),
+            )))
+        }
+    }
+}

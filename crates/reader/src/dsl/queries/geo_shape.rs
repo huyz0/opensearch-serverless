@@ -11,7 +11,7 @@ use oss_doc::mapping::json::Json;
 
 use crate::dsl::error::DslError;
 use crate::dsl::tokens::{Kind, Parser};
-use crate::dsl::values::{bool_value, float_value};
+use crate::dsl::values::{bool_value, float_value, value_text as text};
 use crate::failure::Failure;
 
 /// `ShapeRelation`.
@@ -139,26 +139,6 @@ pub(crate) fn shape_failure(e: &MappingError) -> Failure {
 /// `Token.isValue()` as XContent has it: `null` is no value.
 fn is_value(kind: Kind) -> bool {
     kind.is_value() && kind != Kind::Null
-}
-
-/// `parser.text()`: a value's text; `null` and structure have none.
-fn text<'r>(p: &Parser<'r>) -> Result<&'r str, DslError> {
-    match p.current_token() {
-        Some(k) if is_value(k) => Ok(p.text()),
-        other => {
-            let at = p.location();
-            Err(DslError::Failure(Failure::plain(
-                "illegal_state_exception",
-                // ALLOC: error path; one message.
-                format!(
-                    "Can't get text on a {} at {}:{}",
-                    other.map_or("null", Kind::name),
-                    at.line,
-                    at.column
-                ),
-            )))
-        }
-    }
 }
 
 fn unsupported_param(p: &Parser<'_>, name: &str) -> DslError {
