@@ -164,6 +164,13 @@ impl SecurityService {
         }
     }
 
+    /// A write can land before an error reaches us. Invalidate after every
+    /// attempt, including a partially applied bulk patch.
+    fn after_write<T>(&self, result: Result<T, MetaError>) -> Result<T, RestError> {
+        self.changed();
+        result.map_err(|e| failure(&e))
+    }
+
     pub(super) fn set(&self, kind: Kind) -> &DocSet {
         &self.sets[Kind::ALL.iter().position(|k| *k == kind).unwrap_or(0)]
     }
@@ -238,10 +245,10 @@ impl SecurityService {
         {
             return Ok(answer);
         }
-        self.set(kind)
-            .put(name, stored.to_json().as_bytes(), false, marker)
-            .map_err(|e| failure(&e))?;
-        self.changed();
+        self.after_write(
+            self.set(kind)
+                .put(name, stored.to_json().as_bytes(), false, marker),
+        )?;
         Ok(saved(name, existing.is_none()))
     }
 
@@ -299,11 +306,7 @@ impl SecurityService {
                 req.body().reserve(self.buffer_bytes)?;
                 // ALLOC: one marker buffer a request, buffer_bytes, reserved above.
                 let mut marker = vec![0u8; self.buffer_bytes];
-                let there = self
-                    .set(kind)
-                    .delete(&name, &mut marker)
-                    .map_err(|e| failure(&e))?;
-                self.changed();
+                let there = self.after_write(self.set(kind).delete(&name, &mut marker))?;
                 if there {
                     deleted(&name)
                 } else {

@@ -33,4 +33,12 @@ These plugins generate ids, so a scenario is a list of steps whose requests and 
 
 ## Security
 
+The compatibility target is OpenSearch **3.10.0** (stock build
+`b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea`) and its Security plugin
+**3.10.0.0**, pinned to upstream tag `3.10.0.0`, commit
+[`45ba0787d56b0958c6ab39c984ed83f8ec064c8a`](https://github.com/opensearch-project/security/tree/45ba0787d56b0958c6ab39c984ed83f8ec064c8a).
+The existing recordings identify the OpenSearch build; they do not separately
+record a Security plugin commit. This pin names the target for future recordings,
+not additional provenance for those older recordings.
+
 `fixtures/compat/security-api/` needs a node with the security plugin on. The demo installer (`plugins/opensearch-security/tools/install_demo_configuration.sh -y -i -c`) wants a strong `OPENSEARCH_INITIAL_ADMIN_PASSWORD`, so set one; set `network.host: 127.0.0.1` to skip bootstrap checks, and do not set `discovery.type`. Record with `RECORD_AUTH=admin:<password> RECORD_INSECURE=1` and the node's HTTPS base URL. The recorded fixtures contain only the fixed passwords the scenario creates for its own test users.
