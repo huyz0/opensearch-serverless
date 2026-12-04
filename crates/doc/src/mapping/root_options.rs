@@ -21,6 +21,18 @@ pub(super) fn root_bool(key: &str, value: &Json) -> Result<bool, MappingError> {
     named_bool(key, value)
 }
 
+/// `_meta`: an object, kept as written.
+pub(super) fn root_meta(value: &Json) -> Result<Json, MappingError> {
+    match value {
+        Json::Obj(_) => Ok(value.clone()),
+        // ALLOC: error path only.
+        other => Err(MappingError::mapper_parsing(&format!(
+            "[_meta] must be an object, got {} instead",
+            other.to_json()
+        ))),
+    }
+}
+
 /// `_routing`: `{"required": <bool>}`.
 pub(super) fn routing(value: &Json) -> Result<bool, MappingError> {
     let Json::Obj(members) = value else {

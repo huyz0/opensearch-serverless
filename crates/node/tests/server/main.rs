@@ -64,6 +64,7 @@ mod boot_lease_load;
 mod boot_limit;
 #[cfg(feature = "writer")]
 mod boot_log_window;
+mod boot_mapping_meta;
 mod boot_ml_containers;
 mod boot_ml_memory;
 mod boot_page_cache;

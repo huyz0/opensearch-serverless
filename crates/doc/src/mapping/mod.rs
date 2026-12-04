@@ -54,7 +54,7 @@ use json::Json;
 pub(crate) use object::join;
 use object::remaining;
 use oss_ext::pin::NAME_PREFIX;
-use root_options::{parse_templates, root_bool, routing};
+use root_options::{parse_templates, root_bool, root_meta, routing};
 
 /// `index.mapping.total_fields.limit`'s default.
 pub const TOTAL_FIELDS_LIMIT: usize = 1000;
@@ -77,6 +77,8 @@ pub struct Mapping {
     numeric_detection: Option<bool>,
     /// `dynamic_templates`, in the order that decides which applies.
     templates: Vec<Template>,
+    /// The root `_meta` object, when the mapping sets one.
+    meta: Option<Json>,
 }
 
 impl Default for Mapping {
@@ -87,6 +89,7 @@ impl Default for Mapping {
             date_detection: None,
             numeric_detection: None,
             templates: Vec::new(),
+            meta: None,
         }
     }
 }
@@ -210,11 +213,11 @@ impl Mapping {
                 "numeric_detection" => mapping.numeric_detection = Some(root_bool(&key, &value)?),
                 "_routing" => mapping.routing_required = Some(routing(&value)?),
                 "dynamic_templates" => mapping.templates = parse_templates(&value)?,
+                "_meta" => mapping.meta = Some(root_meta(&value)?),
                 "dynamic_date_formats"
                 | "date_formats"
                 | "dynamic_properties"
                 | "_source"
-                | "_meta"
                 | "_field_names"
                 | "_size"
                 | "_data_stream_timestamp" => {
@@ -317,6 +320,8 @@ impl Mapping {
             routing_required,
             date_detection: update.date_detection.or(self.date_detection),
             numeric_detection: update.numeric_detection.or(self.numeric_detection),
+            // A mapping that sets `_meta` replaces it, as `DocumentMapper.merge` does.
+            meta: update.meta.clone().or_else(|| self.meta.clone()),
             // A mapping that lists templates replaces the list.
             templates: if update.templates.is_empty() {
                 self.templates.clone()
@@ -367,6 +372,16 @@ impl Mapping {
                     t.write(out);
                 }
                 out.push(']');
+            }
+            if let Some(Json::Obj(members)) =
+                self.meta.as_ref().filter(|m| *m != &Json::Obj(Vec::new()))
+            {
+                if !*first {
+                    out.push(',');
+                }
+                *first = false;
+                out.push_str("\"_meta\":");
+                out.push_str(&Json::Obj(members.clone()).to_json());
             }
             if let Some(d) = self.date_detection {
                 field(out, first, "date_detection", d);
