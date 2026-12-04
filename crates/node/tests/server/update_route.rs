@@ -292,3 +292,29 @@ fn an_update_accepts_timeout_and_wait_for_active_shards() {
         assert!(reply.text().contains("illegal_argument_exception"));
     }
 }
+
+// docs/specs/update-source-param AC-1, AC-2
+#[test]
+fn an_update_answers_the_source_it_wrote_when_asked() {
+    let r = rig();
+    put(&r, "1", r#"{"n":1,"o":{"x":1,"y":2}}"#);
+    let get = |query: &str, n: u32| -> serde_json::Value {
+        let reply = update(&r, "1", query, &format!(r#"{{"doc":{{"n":{n}}}}}"#));
+        assert_eq!(reply.status, 200, "{query}: {}", reply.text());
+        serde_json::from_str(&reply.text()).expect("json")
+    };
+    let plain = get("", 2);
+    assert!(plain.get("get").is_none(), "{plain}");
+    let all = get("?_source=true", 3);
+    assert_eq!(
+        all["get"]["_source"],
+        serde_json::json!({"n": 3, "o": {"x": 1, "y": 2}})
+    );
+    assert_eq!(all["get"]["found"], true);
+    assert_eq!(all["get"]["_seq_no"], all["_seq_no"]);
+    let some = get("?_source_includes=o.x&_source_excludes=n&lang=painless", 4);
+    assert_eq!(some["get"]["_source"], serde_json::json!({"o": {"x": 1}}));
+    let none = get("?_source=false", 5);
+    assert!(none["get"].get("_source").is_none(), "{none}");
+    assert_eq!(none["get"]["found"], true);
+}

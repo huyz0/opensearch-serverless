@@ -37,4 +37,4 @@ Merge updates need none. Script updates are off unless `serverless.scripting.pai
 
 ## Risks
 
-The retry on a conflict (`retry_on_conflict`) has no test: it needs a write that loses a race between the read and the write, and the route has no hook for one. The expectations come from reading `UpdateHelper` and `TransportUpdateAction`, not a recorded run. The `_source` parameter, `wait_for_active_shards`, `timeout`, `if` conditions on pipelines and a stored script are not served and are refused as unknown parameters or keys.
+The retry on a conflict (`retry_on_conflict`) has no test: it needs a write that loses a race between the read and the write, and the route has no hook for one. The expectations come from reading `UpdateHelper` and `TransportUpdateAction`, not a recorded run. `if` conditions on pipelines and a stored script are not served and are refused as unknown parameters or keys.
