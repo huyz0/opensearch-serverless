@@ -124,24 +124,31 @@ fn a_dls_role_sees_only_matching_documents_through_search_and_count() {
     assert_eq!((cat.0, cat.1.as_str()), (200, "2\n"), "{cat:?}");
     let ungranted = send(&n, USER, "GET", "/_cat/count/other?h=count", None);
     assert_eq!(ungranted.0, 403, "{ungranted:?}");
-    // `_explain` finds only what the role sees: a hidden document is 404,
-    // never explained.
+    // `_explain` cannot protect its corpus statistics under DLS and is refused.
     let kind_a = Some(r#"{"query":{"term":{"kind":"a"}}}"#);
-    let seen = send(&n, USER, "POST", "/docs/_explain/1", kind_a);
-    assert_eq!(seen.0, 200, "{seen:?}");
-    assert!(seen.1.contains(r#""matched":true"#), "{seen:?}");
-    let hidden = send(&n, USER, "POST", "/docs/_explain/3", kind_a);
-    assert_eq!(
-        (hidden.0, hidden.1.as_str()),
-        (404, r#"{"_index":"docs","_id":"3","matched":false}"#),
-        "{hidden:?}"
-    );
+    for id in ["1", "3"] {
+        let reply = send(&n, USER, "POST", &format!("/docs/_explain/{id}"), kind_a);
+        assert_eq!(reply.0, 403, "{reply:?}");
+        assert!(!reply.1.contains("explanation"), "{reply:?}");
+    }
     // `_termvectors` likewise: a hidden document is not found, and an index
     // off the grant is refused.
-    let seen = send(&n, USER, "GET", "/docs/_termvectors/1", None);
+    let seen = send(
+        &n,
+        USER,
+        "GET",
+        "/docs/_termvectors/1?field_statistics=false&term_statistics=false",
+        None,
+    );
     assert_eq!(seen.0, 200, "{seen:?}");
     assert!(seen.1.contains(r#""found":true"#), "{seen:?}");
-    let hidden = send(&n, USER, "GET", "/docs/_termvectors/3", None);
+    let hidden = send(
+        &n,
+        USER,
+        "GET",
+        "/docs/_termvectors/3?field_statistics=false&term_statistics=false",
+        None,
+    );
     assert_eq!(hidden.0, 200, "{hidden:?}");
     assert!(hidden.1.contains(r#""found":false"#), "{hidden:?}");
     assert!(!hidden.1.contains("term_vectors"), "{hidden:?}");
@@ -154,7 +161,9 @@ fn a_dls_role_sees_only_matching_documents_through_search_and_count() {
         USER,
         "POST",
         "/docs/_mtermvectors",
-        Some(r#"{"docs":[{"_id":"1"},{"_id":"3"},{"_index":"other","_id":"1"}]}"#),
+        Some(
+            r#"{"parameters":{"field_statistics":false,"term_statistics":false},"docs":[{"_id":"1"},{"_id":"3"},{"_index":"other","_id":"1"}]}"#,
+        ),
     );
     assert_eq!(multi.0, 200, "{multi:?}");
     let v: serde_json::Value = serde_json::from_str(&multi.1).expect("json");

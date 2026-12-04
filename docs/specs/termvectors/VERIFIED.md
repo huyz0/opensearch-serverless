@@ -10,3 +10,5 @@ Run on 2026-12-02 in a Linux sandbox: `cargo test -p oss-node --all-features --t
 - AC-6: `a_call_on_an_open_shard_makes_no_store_request` in crates/node/tests/termvectors_api.rs
 - AC-7: `a_dls_role_sees_only_matching_documents_through_search_and_count` in crates/node/tests/server/boot_security_dls.rs
 - AC-7: `a_request_that_could_return_values_another_way_is_refused` in crates/node/tests/server/boot_security_fls.rs
+
+The security subset is tightened by [action scopes](../security-action-scopes/SPEC.md); the earlier dated runs above do not establish the new refusal criteria. See that slice's VERIFIED.md for its final test evidence.

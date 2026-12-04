@@ -104,7 +104,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 "a term vectors request names one index, and this names several or none",
             )));
         }
-        let view = self.security_view(req)?;
+        let view = self.security_view_for(req, "indices:data/read/tv")?;
         let found = self.vectors_of(view.as_ref(), &index, id.as_deref(), &ask)?;
         let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let mut out = resp
@@ -130,6 +130,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
         id: Option<&str>,
         ask: &Ask,
     ) -> Result<Option<Found>, Answer> {
+        if view.is_some_and(|v| v.query.is_some())
+            && (ask.want.field_statistics || ask.want.term_statistics || ask.doc.is_some())
+        {
+            return Err(Answer::Rest(RestError::exception(
+                403,
+                oss_rest::Exception::new(
+                    "security_exception",
+                    "term vectors with document-level security require a stored document, field_statistics=false and term_statistics=false",
+                ),
+            )));
+        }
         let doc = match (id, &ask.doc) {
             (_, Some(doc)) => Doc::Given(doc),
             (Some(id), None) => Doc::Id(id),

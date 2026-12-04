@@ -8,4 +8,4 @@ Run on 2026-12-02 in a Linux sandbox: `cargo test -p oss-node --all-features --t
 - AC-4: `explain_answers_a_documents_explanation_on_its_shard` in crates/node/tests/explain_api.rs
 - AC-5: `explain_answers_a_documents_explanation_on_its_shard` in crates/node/tests/explain_api.rs
 - AC-6: `explain_routes_each_document_to_its_own_shard_from_cold` in crates/node/tests/explain_api.rs
-- AC-7: `a_dls_role_sees_only_matching_documents_through_search_and_count` in crates/node/tests/server/boot_security_dls.rs
+- AC-7: superseded by [action scopes](../security-action-scopes/SPEC.md): `dls_explain_refuses_corpus_statistics_in_scoring_queries` and `search_permission_does_not_lift_explain_dls` in crates/node/tests/server/security_action_scopes.rs. The earlier 2026-12-02 evidence above tested the previous 200/404 behavior.

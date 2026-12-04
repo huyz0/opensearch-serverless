@@ -90,7 +90,16 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 "an _explain names one index, and this names several or none",
             )));
         }
-        let view = self.security_view(req)?;
+        let view = self.security_view_for(req, "indices:data/read/explain")?;
+        if view.as_ref().is_some_and(|view| view.query.is_some()) {
+            return Err(Answer::Rest(RestError::exception(
+                403,
+                oss_rest::Exception::new(
+                    "security_exception",
+                    "explain is not served with document-level security because its scoring statistics are not filtered",
+                ),
+            )));
+        }
         let mut source = read_source(req, view.as_ref(), self.lookup_docs())?;
         let (Some(index), Some(id)) = (req.path_param("index"), req.path_param("id")) else {
             return Err(Answer::Rest(RestError::illegal_argument(
@@ -108,8 +117,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if source != query_only {
             return Err(Answer::Rest(RestError::illegal_argument(NOT_SUPPORTED)));
         }
-        // What document-level security lets the caller see: a document it
-        // hides is not found, never explained.
+        // DLS views were refused above; enforce the remaining field rules.
+        // Their visibility query is empty.
         let mut visible = SearchSource::default();
         super::scope::narrow(&mut visible, view.as_ref())?;
         super::scope::narrow(&mut source, view.as_ref())?;

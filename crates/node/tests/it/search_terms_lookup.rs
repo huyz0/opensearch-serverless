@@ -54,7 +54,7 @@ impl DocSource for Counted {
 struct Open;
 
 impl ReadScope for Open {
-    fn scope(&self, _: &Request<'_>) -> Result<Option<ReadView>, RestError> {
+    fn scope(&self, _: &Request<'_>, _: &'static str) -> Result<Option<ReadView>, RestError> {
         Ok(None)
     }
 }

@@ -375,6 +375,7 @@ impl oss_node::search::scope::ReadScope for OneIndex {
     fn scope(
         &self,
         req: &Request<'_>,
+        _action: &'static str,
     ) -> Result<Option<oss_node::search::scope::ReadView>, RestError> {
         match req.path_param("index").as_deref() {
             Some(INDEX) => Ok(Some(oss_node::search::scope::ReadView {

@@ -303,6 +303,7 @@ impl super::scope::ReadScope for OpenScope {
     fn scope(
         &self,
         _req: &oss_rest::Request<'_>,
+        _action: &'static str,
     ) -> Result<Option<super::scope::ReadView>, oss_rest::RestError> {
         Ok(None)
     }

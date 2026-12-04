@@ -11,7 +11,7 @@ Stock compatibility for `GET|POST /_mtermvectors` and `/{index}/_mtermvectors` (
 - A request with no item, an item with no index, one with neither an id nor a `doc`, or one with both is refused 400, as stock's validation refuses it. A failed item writes `_id`, `null` for an artificial document, as stock does.
 - **Differs:** a path index that does not exist fails the whole request (404) rather than each item; `_index` and `_id` inside `parameters` are refused 400 rather than setting every item's.
 - **Differs:** at most 100 items; more is refused 400. An artificial document in `parameters` is shared by the items, never copied for each. Stock has no cap, and each item analyzes a document and may open a shard.
-- **Differs:** with security on, the path names the index, every item names that index or none, and the route is `indices:data/read/mtv`. `/_mtermvectors` without an index is refused 403 under security, whatever the role, with a reason naming the path index, and an item naming another index fails with a 403 `security_exception`. Under field-level security every item fails, as `_termvectors` refuses.
+- **Differs:** with security on, the path names the index, every item names that index or none, and the route is `indices:data/read/mtv`. `/_mtermvectors` without an index is refused 403 under security, whatever the role, with a reason naming the path index, and an item naming another index fails with a 403 `security_exception`. Under field-level security every item fails, as `_termvectors` refuses. With DLS each item requires a stored document and both statistics flags false; unsafe defaults or item overrides receive a typed 403 error without failing safe items.
 
 No switch: the old behaviour was a refusal.
 
@@ -23,7 +23,7 @@ No switch: the old behaviour was a refusal.
 - AC-4: no item, an item with no index on `/_mtermvectors`, an item with neither id nor doc, one with both, an unknown key, and 101 items are each refused 400.
 - AC-5: once the shards are open, 20 `_mtermvectors` calls of three items each send fewer than 20 store requests, none a LIST.
 - AC-6: with security on, `/{index}/_mtermvectors` is `indices:data/read/mtv`.
-- AC-7: with security on, a DLS role's `_mtermvectors` finds a visible document, answers a hidden one `found: false`, and fails an item naming another index with a `security_exception` entry; `/_mtermvectors` is refused 403 for the role and for an admin; under field-level security every item fails with a `security_exception` entry.
+- AC-7: with security on, a DLS role's `_mtermvectors` finds a visible document, answers a hidden one `found: false`, and fails an item naming another index with a `security_exception` entry; `/_mtermvectors` is refused 403 for the role and for an admin; under field-level security every item fails with a `security_exception` entry. DLS items additionally use only the stored-document/statistics-free subset; unsafe per-item overrides are refused independently.
 
 ## Test plan
 

@@ -102,7 +102,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 ),
             )));
         }
-        let view = self.security_view(req)?;
+        let view = self.security_view_for(req, "indices:data/read/mtv")?;
         let mut out = resp
             .start(200, Some(JSON), Length::Chunked, &[])
             .map_err(Answer::Rest)?;
