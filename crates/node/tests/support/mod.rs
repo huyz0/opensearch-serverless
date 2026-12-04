@@ -48,12 +48,22 @@ pub fn store() -> Arc<PooledStore<Emulator>> {
 
 /// `inner` holding every compat blob at its key, behind a buffer pool.
 pub fn loaded<S: BlobStore>(inner: S) -> Arc<PooledStore<S>> {
-    let config = BudgetConfig::new(8 << 20)
-        .with_pool(Pool::Transport, 8 << 20)
+    loaded_sized(inner, 16, std::time::Duration::ZERO)
+}
+
+/// `loaded` with `count` buffers and a wait of `wait` for a free one.
+pub fn loaded_sized<S: BlobStore>(
+    inner: S,
+    count: usize,
+    wait: std::time::Duration,
+) -> Arc<PooledStore<S>> {
+    let total = (8usize << 20).max(count * SMALL_BUFFER * 2);
+    let config = BudgetConfig::new(total)
+        .with_pool(Pool::Transport, total)
         .expect("fits");
     let budget = MemoryBudget::new(&config);
-    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 16).expect("fits");
-    let store = PooledStore::new(inner, buffers);
+    let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, count).expect("fits");
+    let store = PooledStore::new(inner, buffers).with_wait(wait);
     let mut blobs = Vec::new();
     let root = blobs_root();
     walk(&root, &root, &mut blobs);

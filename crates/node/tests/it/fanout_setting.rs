@@ -5,7 +5,12 @@ use std::time::Duration;
 
 use oss_node::search::fanout_cap::FANOUT_SHARDS;
 
-use crate::prune::{IN, QUIET, node};
+use std::sync::Arc;
+
+use oss_blob::{Emulator, PooledStore, Rounds};
+
+use crate::prune::{IN, QUIET, node, node_with};
+use crate::support::loaded_sized;
 
 /// What a cold search over three shards made at `width`: its requests, its
 /// sequential round-trip depth and the total hits it reported.
@@ -50,4 +55,33 @@ fn the_width_changes_the_depth_of_a_search_and_not_its_requests_or_answer() {
         wide.1 < usize::try_from(wide.0).unwrap(),
         "shards overlap at width 8: {wide:?}"
     );
+}
+
+/// The depth of one cold search over 128 shards, the width unset or `width`.
+fn depth_of_wide(width: Option<&str>) -> usize {
+    let store: Arc<PooledStore<Rounds<Emulator>>> = loaded_sized(
+        Rounds::new(Emulator::new(64 << 20, 1)),
+        64,
+        Duration::from_secs(5),
+    );
+    let on = node_with(128, false, |_| QUIET, store);
+    if let Some(width) = width {
+        on.set(2, &[(FANOUT_SHARDS.key(), width)]);
+    }
+    on.store.store().reset(Duration::from_millis(20));
+    let (body, _) = on.search(IN);
+    assert!(body.contains(r#""failed":0"#), "{body}");
+    on.store.store().depth()
+}
+
+// AC-5: unset, the width is 16, and 8 stays one setting away.
+#[test]
+fn the_default_width_is_sixteen_and_eight_is_still_available() {
+    let (unset, sixteen, eight) = (
+        depth_of_wide(None),
+        depth_of_wide(Some("16")),
+        depth_of_wide(Some("8")),
+    );
+    assert_eq!(unset, sixteen, "unset is not 16: {unset} against {sixteen}");
+    assert!(eight > sixteen, "8 is not shallower than 16: {eight}");
 }

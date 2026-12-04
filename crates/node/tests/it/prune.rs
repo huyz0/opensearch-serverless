@@ -65,7 +65,7 @@ pub(crate) fn put_head(store: &Store, shard: u32, head: &Head<'_>) {
 
 pub(crate) struct Node {
     pub(crate) store: Store,
-    server: Server,
+    pub(crate) server: Server,
     service: Arc<SearchService<Rounds<Emulator>>>,
     live: Arc<Live>,
 }
@@ -73,14 +73,35 @@ pub(crate) struct Node {
 /// A reader over `range3`, its shards' heads as `heads` gives them, with
 /// pruning `on` or off in the cluster register.
 pub(crate) fn node(on: bool, heads: impl Fn(u32) -> Head<'static>) -> Node {
-    let store = loaded(Rounds::new(Emulator::new(64 << 20, 1)));
+    node_of(3, on, heads)
+}
+
+/// As [`node`], over an index of `count` shards.
+pub(crate) fn node_of(count: u32, on: bool, heads: impl Fn(u32) -> Head<'static>) -> Node {
+    node_with(
+        count,
+        on,
+        heads,
+        loaded(Rounds::new(Emulator::new(64 << 20, 1))),
+    )
+}
+
+pub(crate) fn node_with(
+    count: u32,
+    on: bool,
+    heads: impl Fn(u32) -> Head<'static>,
+    store: Arc<PooledStore<Rounds<Emulator>>>,
+) -> Node {
     put_variant(&store, "compat-range", "range3", |j| {
-        j.replace(r#""number_of_shards":1"#, r#""number_of_shards":3"#)
+        j.replace(
+            r#""number_of_shards":1"#,
+            &format!(r#""number_of_shards":{count}"#),
+        )
     });
-    for shard in 1..3 {
+    for shard in 1..count {
         put_shard_copy(&store, "compat-range", "compat-range-uuid", shard);
     }
-    for shard in 0..3 {
+    for shard in 0..count {
         put_head(&store, shard, &heads(shard));
     }
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
