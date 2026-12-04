@@ -155,7 +155,7 @@ pub(crate) fn multi_type(text: &str) -> Result<MultiType, DslError> {
     }
 }
 
-/// The parameters of a `match` query with a `fuzziness`.
+/// The parameters of a `match` query with a `fuzziness` or `lenient`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FuzzyMatch {
     /// The field.
@@ -168,8 +168,10 @@ pub struct FuzzyMatch {
     pub minimum_should_match: Option<String>,
     /// `zero_terms_query: all`.
     pub zero_terms_all: bool,
-    /// The edits each term may differ by.
-    pub fuzziness: crate::dsl::queries::Fuzziness,
+    /// The edits each term may differ by; a plain match without.
+    pub fuzziness: Option<crate::dsl::queries::Fuzziness>,
+    /// `lenient`: a field whose type cannot take the term query matches nothing.
+    pub lenient: bool,
     /// `prefix_length`: the leading characters no edit touches.
     pub prefix_length: i32,
     /// `max_expansions`: the terms each term expands to, at most.

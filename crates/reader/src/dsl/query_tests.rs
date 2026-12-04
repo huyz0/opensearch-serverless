@@ -184,10 +184,8 @@ fn match_errors_are_opensearchs() {
         query(r#"{"query":{"match":{"t":{"query":"x","_name":"m"}}}}"#).ok(),
         Some(Query::Named(n)) if n.name == "m"
     ));
-    for p in ["fuzzy_rewrite", "lenient"] {
-        let body = format!(r#"{{"query":{{"match":{{"t":{{"query":"x","{p}":"1"}}}}}}}}"#);
-        assert!(reason(&body).contains("not supported"), "{p}");
-    }
+    let body = r#"{"query":{"match":{"t":{"query":"x","fuzzy_rewrite":"1"}}}}"#;
+    assert!(reason(body).contains("not supported"), "{body}");
     assert!(
         reason(r#"{"query":{"match":{"t":{"query":"x","analyzer":"english"}}}}"#)
             .contains("not supported")

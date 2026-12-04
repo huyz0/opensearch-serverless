@@ -1,5 +1,5 @@
 //! `MatchQueryBuilder.fromXContent`: the `match` query's body, with its
-//! `fuzziness` options and the refusals of the rest.
+//! `fuzziness` options, `lenient` and the refusals of the rest.
 
 use crate::dsl::error::DslError;
 use crate::dsl::query::{
@@ -18,7 +18,7 @@ pub(crate) fn parse_match(p: &mut Parser<'_>) -> Result<Query, DslError> {
     let mut operator = Operator::Or;
     let mut minimum_should_match = None;
     let mut zero_terms_all = false;
-    let mut fuzziness = None;
+    let (mut fuzziness, mut lenient) = (None, false);
     let (mut prefix_length, mut max_expansions, mut transpositions) = (0, 50, true);
     let mut current = "";
     while let Some(token) = next_or_end(p, Kind::EndObject) {
@@ -68,9 +68,9 @@ pub(crate) fn parse_match(p: &mut Parser<'_>) -> Result<Query, DslError> {
                         "prefix_length" => prefix_length = int_value(p)?,
                         "max_expansions" => max_expansions = int_value(p)?,
                         "fuzzy_transpositions" => transpositions = bool_value(p)?,
+                        "lenient" => lenient = bool_value(p)?,
                         "analyzer"
                         | "fuzzy_rewrite"
-                        | "lenient"
                         | "cutoff_frequency"
                         | "auto_generate_synonyms_phrase_query" => {
                             // ALLOC: error path; one message.
@@ -96,7 +96,18 @@ pub(crate) fn parse_match(p: &mut Parser<'_>) -> Result<Query, DslError> {
             "No text specified for text query",
         ));
     };
-    if let Some(fuzziness) = fuzziness {
+    // As `MatchQueryBuilder` refuses them while parsing, before `lenient` can apply.
+    if prefix_length < 0 {
+        return Err(DslError::illegal(
+            "[match] requires prefix length to be non-negative.",
+        ));
+    }
+    if max_expansions <= 0 {
+        return Err(DslError::illegal(
+            "[match] requires maxExpansions to be positive.",
+        ));
+    }
+    if fuzziness.is_some() || lenient {
         let m = crate::dsl::queries::full_text::FuzzyMatch {
             // ALLOC: one field name a clause, bounded by the body's recording.
             field: field.unwrap_or("").to_owned(),
@@ -105,6 +116,7 @@ pub(crate) fn parse_match(p: &mut Parser<'_>) -> Result<Query, DslError> {
             minimum_should_match,
             zero_terms_all,
             fuzziness,
+            lenient,
             prefix_length,
             max_expansions,
             transpositions,

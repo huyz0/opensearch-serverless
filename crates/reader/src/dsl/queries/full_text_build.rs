@@ -44,11 +44,41 @@ pub fn phrase(
     Ok(built.unwrap_or_else(|| zero_terms(cx, zero_terms_all)))
 }
 
-/// `MatchQuery.parse` of type boolean with a `fuzziness`: each term the
-/// text analyses to is a fuzzy query, joined by the operator; a keyword
-/// field's whole text is one.
+/// `MatchQuery.parse` of type boolean with a `fuzziness` or `lenient`:
+/// with a `fuzziness`, each term the text analyses to is a fuzzy query,
+/// joined by the operator, and a keyword field's whole text is one. Under
+/// `lenient`, a field other than text whose term or fuzzy query fails
+/// matches nothing (`newLenientFieldQuery`); this node's own refusals stand.
 pub fn fuzzy_match(cx: &QueryContext<'_>, m: &FuzzyMatch) -> Result<Clause, Failure> {
+    let built = strict_match(cx, m);
+    match built {
+        Err(e)
+            if m.lenient
+                && !e.reason.ends_with("is not supported by this node yet")
+                && cx
+                    .mapping
+                    .get(&m.field)
+                    .is_some_and(|f| f.ty != FieldType::Text) =>
+        {
+            Ok(match_none())
+        }
+        other => other,
+    }
+}
+
+/// [`fuzzy_match`] without `lenient`.
+fn strict_match(cx: &QueryContext<'_>, m: &FuzzyMatch) -> Result<Clause, Failure> {
     let field = m.field.as_str();
+    let Some(fuzziness) = m.fuzziness else {
+        return match_query(
+            cx,
+            field,
+            &m.query,
+            m.operator,
+            m.minimum_should_match.as_deref(),
+            m.zero_terms_all,
+        );
+    };
     let Some(ty) = field_type(cx, field)? else {
         return Ok(match_none());
     };
@@ -58,7 +88,7 @@ pub fn fuzzy_match(cx: &QueryContext<'_>, m: &FuzzyMatch) -> Result<Clause, Fail
             field,
             // ALLOC: one string a term, bounded by the analysed text.
             &Value::Str(text.to_owned()),
-            m.fuzziness,
+            fuzziness,
             m.prefix_length,
             m.max_expansions,
             m.transpositions,
@@ -244,7 +274,8 @@ fn fuzzy_of(m: &MultiMatch, field: &str, fuzzy: Fuzzy) -> FuzzyMatch {
         operator: m.operator,
         minimum_should_match: m.minimum_should_match.clone(),
         zero_terms_all: m.zero_terms_all,
-        fuzziness: fuzzy.fuzziness,
+        fuzziness: Some(fuzzy.fuzziness),
+        lenient: false,
         prefix_length: fuzzy.prefix_length,
         max_expansions: m.max_expansions,
         transpositions: fuzzy.transpositions,
