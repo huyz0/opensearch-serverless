@@ -169,13 +169,28 @@ fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lo
         let p = pair(Answer::Role);
         p.one.role.set_pipeline_depth(depth);
         let stop = Arc::new(AtomicBool::new(false));
+        // Writers run until the head has moved and then a few writes more, so
+        // some land before the move and some after however the threads are
+        // scheduled; the move waits for the first write.
+        let (written, moved_flag) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
         let writers: Vec<_> = (0..4)
             .map(|w| {
                 let (role, name) = (Arc::clone(&p.one.role), p.name.clone());
+                let (written, moved_flag) = (Arc::clone(&written), Arc::clone(&moved_flag));
                 std::thread::spawn(move || {
-                    (0..40)
-                        .map(|i| write_in(&role, &name, &format!("w{w}-{i}")))
-                        .collect::<Vec<_>>()
+                    let mut out = Vec::new();
+                    let mut after = 0;
+                    while after < 5 && out.len() < 4000 {
+                        if moved_flag.load(Ordering::Relaxed) {
+                            after += 1;
+                        }
+                        out.push(write_in(&role, &name, &format!("w{w}-{}", out.len())));
+                        written.fetch_add(1, Ordering::Relaxed);
+                    }
+                    out
                 })
             })
             .collect();
@@ -196,7 +211,9 @@ fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lo
                 }
             })
         };
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        while written.load(Ordering::Relaxed) == 0 {
+            std::thread::yield_now();
+        }
         let mut moved = 0;
         for _ in 0..200 {
             moved += p.pass();
@@ -204,6 +221,7 @@ fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lo
                 break;
             }
         }
+        moved_flag.store(true, Ordering::Relaxed);
         let results: Vec<ItemResult> = writers
             .into_iter()
             .flat_map(|w| w.join().expect("writer"))
@@ -222,7 +240,7 @@ fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lo
                 other => panic!("depth {depth}: {other:?}"),
             }
         }
-        assert_eq!(here.len() + there.len(), 160, "depth {depth}");
+        assert_eq!(here.len() + there.len(), results.len(), "depth {depth}");
         assert!(
             !here.is_empty() && !there.is_empty(),
             "depth {depth}: {} here, {} there",
@@ -248,7 +266,11 @@ fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lo
                     .is_some()
             })
             .count();
-        assert_eq!(found, 160, "depth {depth}: every acknowledged write");
+        assert_eq!(
+            found,
+            results.len(),
+            "depth {depth}: every acknowledged write"
+        );
     }
 }
 
