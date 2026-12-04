@@ -1,5 +1,16 @@
 # OpenSearch compatibility
 
+Faiss HNSW `encoder: {"name":"binary"}` is explicitly refused for new
+mappings, mapping updates and resolved template-based index creation.
+Stock accepts and quantizes it; this node does not implement that encoder.
+Previously accepted indices retain their existing unquantized Lucene HNSW
+files and scores, including after restart and further writes. Reindex into
+a new supported mapping to change the format. Explicit `flat` selects float
+HNSW, with Lucene's recall rather than Faiss parity. Template definitions
+are checked when resolved for index creation, as before; dynamic binary
+templates are refused by new mapping parsing and when materializing a new
+field from an old template. [Contract and evidence](specs/knn-binary-encoder/SPEC.md).
+
 The goal is real compatibility with OpenSearch, scoped to the serverless capability: a client that works against an OpenSearch serverless deployment works against this one, for every endpoint and parameter in scope.
 
 ## Scope

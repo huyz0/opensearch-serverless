@@ -23,6 +23,7 @@ mod intern;
 mod join;
 pub mod json;
 mod knn;
+mod knn_encoder;
 mod knn_faiss;
 mod merge;
 mod nested;
@@ -112,7 +113,7 @@ impl Mapping {
     ///
     /// As [`Mapping::parse`].
     pub fn parse_with(text: &[u8], options: ParseOptions) -> Result<Self, MappingError> {
-        Self::parse_inner(text, options, false)
+        Self::parse_inner(text, options, false, false)
     }
 
     /// As [`Mapping::parse_with`], for an index that pins analyzers (ADR
@@ -123,14 +124,22 @@ impl Mapping {
     ///
     /// As [`Mapping::parse`].
     pub fn parse_pinned(text: &[u8], options: ParseOptions) -> Result<Self, MappingError> {
-        Self::parse_inner(text, options, true)
+        Self::parse_inner(text, options, true, false)
     }
 
-    fn parse_inner(text: &[u8], options: ParseOptions, pinned: bool) -> Result<Self, MappingError> {
+    fn parse_inner(
+        text: &[u8],
+        options: ParseOptions,
+        pinned: bool,
+        stored: bool,
+    ) -> Result<Self, MappingError> {
         let mapping = Self::parse_unwrapped(text)
             .and_then(|m| m.check_join().map(|()| m))
             .map_err(MappingError::failed_to_parse)?;
         mapping.check_knn(options)?;
+        if !stored {
+            mapping.check_new_knn_encoders()?;
+        }
         mapping.check_nested(options)?;
         mapping.check_geo(options)?;
         mapping.check_percolator(options)?;
@@ -236,7 +245,7 @@ impl Mapping {
     pub fn from_descriptor(text: Option<&str>) -> Result<Self, MappingError> {
         match text {
             None => Ok(Mapping::default()),
-            Some(t) => Self::parse_with(t.as_bytes(), ParseOptions::STORED),
+            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, false, true),
         }
     }
 
@@ -250,7 +259,7 @@ impl Mapping {
     pub fn from_descriptor_pinned(text: Option<&str>) -> Result<Self, MappingError> {
         match text {
             None => Ok(Mapping::default()),
-            Some(t) => Self::parse_pinned(t.as_bytes(), ParseOptions::STORED),
+            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, true, true),
         }
     }
 
