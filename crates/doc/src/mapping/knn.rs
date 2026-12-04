@@ -6,9 +6,9 @@
 //! shape is `dimension`, an optional `data_type` of `float`, `meta`, and a
 //! `method` of `hnsw` on the `lucene` engine with an optional `space_type`
 //! (`l2`, `cosinesimil`, `innerproduct`) and `parameters` `m` and
-//! `ef_construction`. A valid mapping outside it (a method with no engine,
-//! which the plugin resolves to Faiss; a field with no method, which the
-//! plugin indexes as doc values; the other engines, data types, modes and
+//! `ef_construction`. A method with no engine, or no method at all, is the
+//! plugin's default, Faiss HNSW, which is indexed as Lucene HNSW. A valid
+//! mapping outside the shape (the other engines, data types, modes and
 //! compression) is refused as unsupported, so a router keeps it on a Java
 //! writer.
 
@@ -252,13 +252,19 @@ pub fn resolve(
     top_space: &str,
 ) -> Result<Option<KnnMethod>, MappingError> {
     let top = (top_space != "undefined").then_some(top_space);
-    let Some(method) = method else {
-        // No method: the plugin resolves Faiss, whose limit applies first.
-        check_dimension(dimension, "faiss")?;
-        check_set(name, dimension)?;
-        return Err(MappingError::unsupported(&format!(
-            "knn_vector [{name}] without a method"
-        )));
+    // No method: the plugin resolves its default, Faiss HNSW, which is
+    // indexed as Lucene HNSW like a method that names it.
+    let default;
+    let method = if let Some(method) = method {
+        method
+    } else {
+        default = KnnMethod {
+            engine: Some("faiss".to_owned()),
+            space: None,
+            name: "hnsw".to_owned(),
+            params: Some(Vec::new()),
+        };
+        &default
     };
     if let (Some(m), Some(t)) = (method.space.as_deref(), top)
         && m != t
@@ -294,10 +300,10 @@ pub fn resolve(
         None if method.name == "flat" => {
             return Err(MappingError::unsupported("knn_vector flat method"));
         }
+        // No engine: the plugin resolves Faiss.
         None => {
-            return Err(MappingError::unsupported(
-                "knn_vector method with no engine (resolved to faiss)",
-            ));
+            let kept = super::knn_faiss::resolve(name, dimension, method, space, resolved)?;
+            return Ok(Some(kept));
         }
     }
     match method.name.as_str() {

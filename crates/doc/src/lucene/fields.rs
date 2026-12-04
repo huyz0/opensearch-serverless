@@ -106,7 +106,12 @@ impl VectorSpec {
                     .int_param("ef_construction")
                     .unwrap_or(DEFAULT_EF_CONSTRUCTION),
             ),
-            _ => ("l2", DEFAULT_M, DEFAULT_EF_CONSTRUCTION),
+            // No method: the default, whose space is the field's own.
+            _ => (
+                leaf.get("space_type").and_then(Value::text).unwrap_or("l2"),
+                DEFAULT_M,
+                DEFAULT_EF_CONSTRUCTION,
+            ),
         };
         let similarity = match space {
             "cosinesimil" => VectorSimilarityFunction::Cosine,

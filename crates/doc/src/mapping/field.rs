@@ -195,9 +195,12 @@ impl Leaf {
             .and_then(Value::text)
             .unwrap_or("undefined");
         let resolved = super::knn::resolve(name, dimension, method.as_ref(), top)?;
-        if let (Some(m), Some(i)) = (
+        // A field with no method keeps the mapping as written: the default is
+        // applied where the field is indexed, not written back.
+        if let (Some(m), Some(i), true) = (
             resolved,
             self.ty.defs().iter().position(|d| d.name == "method"),
+            method.is_some(),
         ) && let Some(slot) = self.values.get_mut(i)
         {
             *slot = Value::Method(Box::new(m));
