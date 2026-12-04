@@ -7,10 +7,11 @@
 //! formats; a field with any other format is refused as unsupported, so its
 //! index stays with a Java writer.
 
+use super::date_pattern::Pattern;
 use super::date_text::{digits, eat, epoch, iso, month_len, slash};
 
 /// One format this writer reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Format {
     /// `strict_date_optional_time`
     StrictDateOptionalTime,
@@ -24,6 +25,8 @@ pub enum Format {
     SlashDateTime,
     /// `yyyy/MM/dd`
     SlashDate,
+    /// Any other `java.time` pattern or named format this writer reads.
+    Pattern(Pattern),
 }
 
 impl Format {
@@ -37,7 +40,7 @@ impl Format {
             "epoch_second" => Format::EpochSecond,
             "yyyy/MM/dd HH:mm:ss" => Format::SlashDateTime,
             "yyyy/MM/dd" => Format::SlashDate,
-            _ => return None,
+            other => Format::Pattern(Pattern::parse(other)?),
         })
     }
 }
@@ -63,7 +66,7 @@ impl Format {
     /// Milliseconds since the epoch for `text`, or `None` when this format
     /// does not read it. Sub-millisecond digits are dropped, as a
     /// millisecond-resolution `date` field drops them.
-    pub fn parse_millis(self, text: &str) -> Option<i64> {
+    pub fn parse_millis(&self, text: &str) -> Option<i64> {
         match self {
             Format::StrictDateOptionalTime => iso(text, true),
             Format::DateOptionalTime => iso(text, false),
@@ -71,6 +74,7 @@ impl Format {
             Format::EpochSecond => epoch(text, 9, 1000),
             Format::SlashDateTime => slash(text, true),
             Format::SlashDate => slash(text, false),
+            Format::Pattern(p) => p.parse_millis(text),
         }
     }
 }
@@ -88,12 +92,12 @@ impl Formats {
     /// day the month does not have (`2024/02/30`): the pattern formats
     /// resolve the date after parsing, so this stops the format list.
     pub fn invalid_day(&self, text: &str) -> Option<String> {
-        let first = self.0.iter().find(|f| {
-            matches!(f, Format::SlashDate | Format::SlashDateTime)
-                && slash_fields(text, matches!(f, Format::SlashDateTime)).is_some()
+        let (year, month, day) = self.0.iter().find_map(|f| match f {
+            Format::SlashDate => slash_fields(text, false),
+            Format::SlashDateTime => slash_fields(text, true),
+            Format::Pattern(p) => p.date_in_range(text),
+            _ => None,
         })?;
-        let time = matches!(first, Format::SlashDateTime);
-        let (year, month, day) = slash_fields(text, time)?;
         if day <= month_len(year, month) {
             return None;
         }
@@ -170,7 +174,7 @@ mod tests {
             Formats::parse("yyyy/MM/dd HH:mm:ss||yyyy/MM/dd||epoch_millis").map(|f| f.0.len()),
             Some(3)
         );
-        assert_eq!(Formats::parse("basic_date"), None);
+        assert_eq!(Formats::parse("basic_date_time_no_millis"), None);
         assert_eq!(Formats::parse(""), None);
     }
 
