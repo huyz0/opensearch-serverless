@@ -7,6 +7,7 @@
 //! no object-store request of its own: a statement costs the search it
 //! pushes.
 
+mod cursor;
 mod guard;
 mod handle;
 mod lister;

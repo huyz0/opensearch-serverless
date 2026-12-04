@@ -40,8 +40,7 @@ pub enum Rule {
     Bulk,
     /// An action on the indices the body names: the handler checks each name.
     Body(&'static str),
-    /// Decided by the handler, which answers the recorded `FORBIDDEN` of the
-    /// management API to a user without the administrator role.
+    /// Decided by the handler, which answers the management API's `FORBIDDEN` to non-admins.
     Handler,
     /// What `all_access` holds: the route's indices are not in its path, it
     /// lists or changes more than one index, or it is proxied.
@@ -50,6 +49,7 @@ pub enum Rule {
 
 const GET: &[Method] = &[Method::Get];
 const GET_POST: &[Method] = &[Method::Get, Method::Post];
+const POST: &[Method] = &[Method::Post];
 const GET_HEAD: &[Method] = &[Method::Get, Method::Head];
 const SQL: Rule = Rule::Body("indices:data/read/search");
 const NODES_INFO: Rule = Rule::Cluster("cluster:monitor/nodes/info");
@@ -60,11 +60,10 @@ const HEALTH: Rule = Rule::Cluster("cluster:monitor/health");
 const CLUSTER_STATE: Rule = Rule::Cluster("cluster:monitor/state");
 const WRITES: &[Method] = &[Method::Put, Method::Post];
 
-/// The rules: methods, pattern, rule. A pattern in [`ALL_ACCESS`] is
-/// `all_access` for every method.
+/// The rules: methods, pattern, rule; a pattern in [`ALL_ACCESS`] is `all_access`.
 const RULES: &[(&[Method], &str, Rule)] = &[
     (
-        &[Method::Post],
+        POST,
         "/_plugins/_serverless/plugins/{plugin}/topics/{topic}/_changed",
         Rule::Cluster("cluster:admin/plugins/topic_changed"),
     ),
@@ -97,6 +96,8 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     ),
     (GET_POST, "/_plugins/_sql", SQL),
     (GET_POST, "/_opendistro/_sql", SQL),
+    (POST, "/_plugins/_sql/close", Rule::Open),
+    (POST, "/_opendistro/_sql/close", Rule::Open),
     (GET_POST, "/_plugins/_sql/_explain", SQL),
     (GET_POST, "/_opendistro/_sql/_explain", SQL),
     (GET_POST, "/_plugins/_ppl", SQL),
@@ -136,7 +137,7 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         Rule::Index("indices:data/read/get"),
     ),
     (
-        &[Method::Post],
+        POST,
         "/{index}/_doc",
         Rule::Index("indices:data/write/index"),
     ),
@@ -151,7 +152,7 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         Rule::Index("indices:data/write/index"),
     ),
     (
-        &[Method::Post],
+        POST,
         "/{index}/_update/{id}",
         Rule::Index("indices:data/write/update"),
     ),
@@ -232,12 +233,12 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         Rule::Index("indices:data/read/search/template"),
     ),
     (
-        &[Method::Post],
+        POST,
         "/{index}/_pit",
         Rule::Index("indices:data/read/point_in_time/create"),
     ),
     (
-        &[Method::Post],
+        POST,
         "/{index}/_search/point_in_time",
         Rule::Index("indices:data/read/point_in_time/create"),
     ),
