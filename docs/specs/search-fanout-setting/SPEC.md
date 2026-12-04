@@ -35,3 +35,12 @@ Emulator, 20 ms a blob call, provisional (`fanout_measure.rs`, ignored tests). R
 Two independent reviews agreed 16 is the target and that the narrow-search measurement decides; it shows no rise, so the default is 16 and the pool stays at 16 buffers (more buffers only help width 32 and cost memory; not done). Not measured: peak threads and memory. The setting stays at 8 for anyone who wants the old behaviour.
 
 - AC-5: unset, the width is 16, and 8 is still a setting away.
+
+## Parallel `_msearch`: what the items cost today
+
+Emulator, 20 ms a blob call, provisional (`fanout_measure.rs`, ignored tests). `_msearch` runs its items one after another.
+
+- Items over one index: only the first is cold. 1, 4 and 16 identical one-shard items took 65, 65 and 65 ms cold, and 1, 1 and 3 ms again warm with no requests. A batch over one index gains nothing from parallelism.
+- Items over different cold one-shard indexes: 1, 4 and 16 items took 65, 252 and 1075 ms with 3 requests each, about 65 ms an index. The same searches sent as concurrent requests took 64, 65 and 254 ms.
+
+So a parallel `_msearch` would help only a batch over several different cold indexes, by up to its width (the 16-item concurrent run shows the storage buffer pool and the server's own limits already bound that). It stays unbuilt: two of three independent reviews said build later, because the 16-buffer storage pool and the memory of ordered responses need admission by shard width first. Revisit when real traffic shows batches over many cold indexes.
