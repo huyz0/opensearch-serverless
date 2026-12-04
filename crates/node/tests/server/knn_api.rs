@@ -159,18 +159,55 @@ fn clear_cache_closes_the_open_shards_returns_the_charge_and_asks_for_nothing() 
     assert_eq!(r.service.open_indexes(), 1);
     assert!(r.open.in_use(Pool::OpenIndexes) > 0);
     let gets = r.store.store().meter().count(S3Op::Get);
-    let cleared = get(&r, "/_plugins/_knn/clear_cache/vec");
+    let requests = r.store.store().meter().total();
+    let cleared = support::request(
+        r.server.local_addr(),
+        "POST",
+        "/_plugins/_knn/clear_cache/vec",
+        None,
+    );
     assert_eq!(cleared.status, 200, "{}", cleared.text());
     assert!(cleared.text().contains(r#""successful":1"#));
     assert_eq!(r.service.open_indexes(), 0);
     assert_eq!(r.open.in_use(Pool::OpenIndexes), 0);
+    assert_eq!(r.store.store().meter().count(S3Op::Get), gets);
+    assert_eq!(r.store.store().meter().total(), requests);
     assert_eq!(knn_search(&r, "").status, 200, "opens afresh");
     assert_eq!(r.service.open_indexes(), 1);
     assert!(r.store.store().meter().count(S3Op::Get) > gets);
     let stats_gets = r.store.store().meter().count(S3Op::Get);
     assert_eq!(get(&r, "/_plugins/_knn/stats").status, 200);
     assert_eq!(r.store.store().meter().count(S3Op::Get), stats_gets);
-    assert_eq!(get(&r, "/_plugins/_knn/clear_cache/missing").status, 404);
+    assert_eq!(
+        support::request(
+            r.server.local_addr(),
+            "POST",
+            "/_plugins/_knn/clear_cache/missing",
+            None
+        )
+        .status,
+        404
+    );
+}
+
+#[test]
+fn clear_cache_keeps_get_compatibility_and_a_cold_clear_reads_the_index() {
+    for method in ["GET", "POST"] {
+        let r = rig(true);
+        let meter = r.store.store().meter();
+        let before = S3Op::ALL.map(|op| meter.count(op));
+        let reply = support::request(
+            r.server.local_addr(),
+            method,
+            "/_plugins/_knn/clear_cache/vec",
+            None,
+        );
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        let delta = S3Op::ALL.map(|op| meter.count(op).saturating_sub(before[op.index()]));
+        assert_eq!(delta, [2, 10, 0, 0, 0, 0, 0], "cold open of three segments");
+        assert_eq!(r.service.open_indexes(), 0);
+        assert_eq!(r.open.in_use(Pool::OpenIndexes), 0);
+    }
 }
 
 // AC-7
@@ -179,4 +216,14 @@ fn without_the_routes_every_path_is_an_unknown_route() {
     let r = rig(false);
     assert_eq!(get(&r, "/_plugins/_knn/stats").status, 400);
     assert_eq!(get(&r, "/_plugins/_knn/warmup/vec").status, 400);
+    assert_eq!(
+        support::request(
+            r.server.local_addr(),
+            "POST",
+            "/_plugins/_knn/clear_cache/vec",
+            None
+        )
+        .status,
+        400
+    );
 }

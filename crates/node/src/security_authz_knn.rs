@@ -56,7 +56,7 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
         Rule::Cluster("cluster:admin/knn_training_model_action"),
     ),
     (
-        &[Method::Get],
+        GET_POST,
         "/_plugins/_knn/clear_cache/{index}",
         Rule::Index("indices:admin/knn_clear_cache_action"),
     ),

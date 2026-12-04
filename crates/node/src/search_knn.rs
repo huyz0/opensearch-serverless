@@ -146,7 +146,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         shards_body(resp, shards.len(), ok)
     }
 
-    /// `GET /_plugins/_knn/clear_cache/{index}`.
+    /// `POST /_plugins/_knn/clear_cache/{index}`, with GET kept for earlier clients.
     fn knn_clear(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let shards = match self.knn_shards(req) {
             Ok(shards) => shards,
@@ -198,12 +198,19 @@ pub fn routes<S: BlobStore + 'static>(
     }
     let warm = Arc::clone(service);
     let clear = Arc::clone(service);
+    let clear_post = Arc::clone(service);
     router
         .route(
             Method::Get,
             "/_plugins/_knn/warmup/{index}",
             PARAMS,
             move |q: &mut Request<'_>, r: &mut Response<'_>| warm.knn_warmup(q, r),
+        )?
+        .route(
+            Method::Post,
+            "/_plugins/_knn/clear_cache/{index}",
+            PARAMS,
+            move |q: &mut Request<'_>, r: &mut Response<'_>| clear_post.knn_clear(q, r),
         )?
         .route(
             Method::Get,
