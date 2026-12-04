@@ -14,6 +14,15 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
+# Hooks export repository-local variables, including an absolute GIT_DIR in
+# linked worktrees. Temporary repositories must not reinitialize that path.
+GIT_LOCAL_ENV = set(subprocess.check_output(
+    ["git", "rev-parse", "--local-env-vars"], text=True).splitlines())
+
+
+def isolated_env():
+    return {key: value for key, value in os.environ.items()
+            if key not in GIT_LOCAL_ENV}
 
 CLEAN_BODY = "## Intent\nx\n## Alternatives rejected\nx\n## Invariants\nx\n## Evidence\nx\n## Risk tier\nlow\n## Where to look\nx\n"
 
@@ -230,18 +239,18 @@ def build(tmp, overrides):
         path = tmp / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
-    subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp, env=isolated_env(), check=True)
 
 
 def run(tmp, argv):
-    env = dict(os.environ, CHECK_ROOT=str(tmp))
+    env = dict(isolated_env(), CHECK_ROOT=str(tmp))
     # shutil.which searches PATH, so Windows finds Git Bash, not the WSL launcher.
     runner = [shutil.which("bash") or "bash"] if argv[0].endswith(".sh") else [sys.executable]
     args = runner + [str(HERE / argv[0])] + [str(tmp / a) if a.endswith((".md", ".txt")) else a for a in argv[1:]]
     return subprocess.run(args, cwd=tmp, env=env, capture_output=True, text=True).returncode
 
 
-def main():
+def check_cases():
     failures = []
     checks = sorted({c[0][0] for c in CASES})
     with tempfile.TemporaryDirectory() as d:
@@ -269,6 +278,33 @@ def main():
         return 1
     print(f"selftest-checks: ok ({len(checks)} checks pass clean, {len(CASES)} planted violations caught, {len(OK_CASES)} allowed cases pass)")
     return 0
+
+
+def main():
+    # Always exercise the hook case, even when invoked directly or in CI.
+    with tempfile.TemporaryDirectory() as d:
+        outer = pathlib.Path(d)
+        subprocess.run(["git", "init", "-q"], cwd=outer,
+                       env=isolated_env(), check=True)
+        config = outer / ".git" / "config"
+        before = config.read_bytes()
+        index = outer / "must-not-create.index"
+        poison = {"GIT_DIR": str(outer / ".git"),
+                  "GIT_WORK_TREE": str(outer), "GIT_INDEX_FILE": str(index)}
+        saved = {key: os.environ.get(key) for key in poison}
+        os.environ.update(poison)
+        try:
+            result = check_cases()
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+        if config.read_bytes() != before or index.exists():
+            print("selftest-checks: a temporary check modified the inherited repository")
+            return 1
+        return result
 
 
 if __name__ == "__main__":
