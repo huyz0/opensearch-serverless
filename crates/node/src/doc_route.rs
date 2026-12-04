@@ -2,6 +2,8 @@
 //! request is one item run through the bulk machinery, so planning, version
 //! rules, the write log and shard routing are the `_bulk` path's.
 
+pub(crate) mod write_params;
+
 use std::io::Write;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,6 +28,8 @@ const WRITE_PARAMS: &[&str] = &[
     "if_primary_term",
     "pipeline",
     "require_alias",
+    "timeout",
+    "wait_for_active_shards",
 ];
 
 /// What a delete takes.
@@ -36,6 +40,8 @@ const DELETE_PARAMS: &[&str] = &[
     "version_type",
     "if_seq_no",
     "if_primary_term",
+    "timeout",
+    "wait_for_active_shards",
 ];
 
 /// `if_seq_no` when a request sets none.
@@ -133,6 +139,7 @@ impl DocService {
         kind: Kind,
     ) -> Result<(), RestError> {
         let refresh = refresh(req.param("refresh").as_deref())?;
+        crate::doc_route::write_params::check_ack(req)?;
         let create = match kind {
             Kind::Create | Kind::Index => op_type(kind, req.param("op_type").as_deref())?,
             Kind::Delete | Kind::Update => false,

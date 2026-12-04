@@ -43,6 +43,7 @@ src/writer/publishing/checkpoint_age.rs	new		the checkpoint age shared by the pu
 src/writer/publishing.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/BackgroundReconciler.java	the publish pass: lazyPublishDue then SegmentPublisher.publish, the manifest remembered as the newest commit; the timer, per-index refresh_interval age and log ordinal are not ported yet
 src/writer/publish_timer.rs	new		one thread running the publish pass on an interval; the Java reconciler is a scheduled executor task
 src/doc_route.rs	new		the _doc, _create and delete routes over the writer role, each one item through the bulk path; the Java has the REST actions in OpenSearch core
+src/doc_route/write_params.rs	new		the timeout and wait_for_active_shards checks of the write routes; the Java has them in the REST actions and ActiveShardCount in OpenSearch core
 src/update_route.rs	new		the _update route over the writer role: a realtime read, the coordinator plan, one conditional write item, retried on conflict
 src/update_body.rs	new		the update body keys and the merge of a doc into a source
 src/update_decide.rs	new		one attempt of an update: read, plan and decide the write, shared by the route and a bulk item

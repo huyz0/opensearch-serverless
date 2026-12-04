@@ -21,7 +21,14 @@ use crate::writer::{RoleTarget, WriterRole};
 const MIN_GRANT: usize = 64 << 10;
 
 /// The request parameters a bulk takes.
-const PARAMS: &[&str] = &["refresh", "routing", "pipeline", "require_alias"];
+const PARAMS: &[&str] = &[
+    "refresh",
+    "routing",
+    "pipeline",
+    "require_alias",
+    "timeout",
+    "wait_for_active_shards",
+];
 
 /// Serves `_bulk` over a [`WriterRole`].
 pub struct BulkService {
@@ -177,6 +184,7 @@ impl BulkService {
             require_alias: req.param("require_alias").is_some_and(|v| v == "true"),
         };
         let refresh = refresh(req.param("refresh").as_deref())?;
+        crate::doc_route::write_params::check_ack(req)?;
         let mut config = self.config;
         let declared = req.body().declared_length();
         if let Some(declared) = declared.filter(|_| self.role.pipeline_depth() > 1) {
