@@ -126,6 +126,20 @@ impl PluginRoute {
 
 impl Handler for PluginRoute {
     fn handle(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        // The SDK carries a stored principal name, without REST selection or
+        // token identity. Refuse before this handler reads a body or calls it.
+        if req.header("securitytenant").is_some()
+            || req
+                .identity()
+                .is_some_and(|identity| identity.token_roles().is_some())
+        {
+            // ALLOC: one fixed error, independent of header value or roles.
+            return Err(refuse(
+                501,
+                "unsupported_operation_exception",
+                "REST tenant selection and token identities are not supported by the plugin SDK",
+            ));
+        }
         let Some(spec) = oss_ext::point("rest") else {
             return Err(refuse(
                 500,

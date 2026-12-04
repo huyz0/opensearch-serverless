@@ -123,6 +123,28 @@ Never granted: a blob store handle, a LIST, a lock, a thread, a file, a socket, 
 
 **Routes.** A `rest` route is mounted only if the policy grants it. A plugin owns `/_plugins/<its id>/...` by default; any other path (a ported plugin's stock prefix, say) needs an explicit `claim` in the policy. Precedence is built-in routes, then plugin routes, then the proxy prefixes of ADR 0046, so a plugin can never shadow a built-in and a ported plugin leaves the proxy list as it does today. A collision is a refusal at load, naming both. Every plugin route is `all_access` in the action table of ADR 0051 unless the policy maps it to an action; the row is added at load, and the existing completeness test covers it.
 
+**REST context refusals.** The host SDK's tenant attribution is the stored
+principal name; it transports neither the REST `securitytenant` selection nor
+the token identity and backend roles. A plugin REST handler therefore refuses
+a supplied selection, including an empty header, or any token identity, even
+with empty backend roles, with typed 501 `unsupported_operation_exception`
+before the handler reads or buffers the body or invokes the SDK. The HTTP edge
+may still perform its existing bounded drain. The selection refusal applies
+with Security enabled or disabled. Authentication, malformed selection and
+membership checks still run first when Security is enabled. Stored callers
+without the header and calls without an identity retain the principal-only host
+contract.
+All-access route authorization alone cannot prove a whole-index host read:
+overlapping roles with inconsistent hidden fields can refuse that read. Mixing
+an earlier tenant grant with a later policy that removes that conflict must not
+create permission absent from every complete policy. Creating a stored user
+during a token call must not replace the call's token permissions with stored
+grants. Transporting typed identity and selection
+through the SDK requires a separate versioned context design; explicit refusal
+adds no configuration read, cache, store request, timer or propagation work.
+The exact boundary and regression are in
+[plugin-rest-context-refusals](../specs/plugin-rest-context-refusals/SPEC.md).
+
 ### 5. State and S3 cost: a host API with a stated worst case, and a budget per call
 
 A plugin's state is a **document set** under `plugins/<id>/<tenant>/` (a marker register naming immutable content blobs, the shape of stored scripts and learning to rank), reached only through the host's `state` API: `get(key)`, `put(key, bytes, if_version)`, `delete(key, if_version)`. **There is no list**: keys are derived by the plugin, as the node's own keys are. A key is at most 128 bytes, a value at most 256 KiB, a set at most 1,000 keys and 4 MiB in all per (plugin, tenant) (`serverless.plugins.state_max_keys`, `state_max_bytes`; a put past either is 413), so plugin state is a bounded storage cost per tenant; a put loop is bounded per call by the budget and per time by `serverless.plugins.state_ops_per_second` per (plugin, tenant) (default 20, 429 past it). Content written by a swap that lost is orphaned at most once per lost swap and is named by the key's hash so a retry rewrites the same blob; the slice names its collector in the spec, as the document-set stores of learning to rank and stored scripts do, and never lists on a hot path; a tenant sees only its own set (the tenant is the host's, from the authenticated request, never a plugin argument), and a plugin id is a path component the parser has already restricted.
