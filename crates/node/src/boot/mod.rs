@@ -427,7 +427,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         let now = Instant::now();
         if renew::due(&mut cadence, now, &renewing) {
             fleet.renewing();
-            let _ = keeper.renew(&committer).map(|_| shard_action.age.mark());
+            renew::report(keeper.renew(&committer).map(|_| shard_action.age.mark()));
         }
         if let Some(refreshed) = renew::refresh(&renewing, &view, cadence.refresh_due(now)) {
             cadence.refreshed(now);

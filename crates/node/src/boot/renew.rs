@@ -191,6 +191,15 @@ pub(super) fn refresh(
     }
 }
 
+/// Says why a renewal failed. A node whose lease is written but not listed
+/// (the members index is full) fails here every time, and nothing else
+/// shows it.
+pub(super) fn report<E: std::fmt::Display>(renewed: Result<(), E>) {
+    if let Err(e) = renewed {
+        eprintln!("lease renewal failed: {e}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
