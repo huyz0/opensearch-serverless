@@ -45,6 +45,10 @@ fn what_is_not_an_index_is_refused_before_it_costs_more_than_a_read() {
     r.descriptors
         .create_alias(&alias, 1, &mut buf)
         .expect("alias");
+    let wild = call(&r, "GET", "/log*/_mapping", None).text();
+    assert!(wild.contains("use an alias"), "{wild}");
+    let plain = call(&r, "GET", "/nothing/_mapping", None).text();
+    assert!(!plain.contains("use an alias"), "{plain}");
     for name in ["nothing", "a", "logs,other", "log*"] {
         let reply = call(&r, "GET", &format!("/{name}/_mapping"), None);
         assert_eq!(reply.status, 404, "{name}: {}", reply.text());
@@ -56,9 +60,10 @@ fn what_is_not_an_index_is_refused_before_it_costs_more_than_a_read() {
             reply.text()
         );
         assert!(
-            reply.text().contains(&format!(
-                r#""reason":"no such index [{name}]","index":"{name}""#
-            )),
+            reply
+                .text()
+                .contains(&format!(r#""reason":"no such index [{name}]"#))
+                && reply.text().contains(&format!(r#""index":"{name}""#)),
             "{}",
             reply.text()
         );

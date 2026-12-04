@@ -402,20 +402,31 @@ pub(super) fn open_failure(index: &str, e: ReaderError) -> Answer {
     }
 }
 
+/// The reason for a name no index or alias carries. A pattern or `_all` is
+/// never expanded here (that would list on every request), so it says so
+/// and points to an alias instead of reading like a missing index.
+fn missing_reason(index: &str) -> String {
+    if index.contains(['*', '?']) || index == "_all" {
+        // ALLOC: error path; one message.
+        format!(
+            "no such index [{index}]: wildcard and _all index expressions are not supported by this node, use an alias"
+        )
+    } else {
+        // ALLOC: error path; one message.
+        format!("no such index [{index}]")
+    }
+}
+
 /// `IndexNotFoundException` for an index no descriptor names.
 fn index_not_found(index: &str) -> SearchError {
     SearchError::request(
         404,
-        Failure::opensearch(
-            "index_not_found_exception",
-            // ALLOC: error path; one message.
-            format!("no such index [{index}]"),
-        )
-        // ALLOC: error path; the index name, three times.
-        .with_meta("index", Meta::Str(index.to_owned()))
-        .with_meta("resource.id", Meta::Str(index.to_owned()))
-        .with_meta("resource.type", Meta::Str("index_or_alias".to_owned()))
-        .with_meta("index_uuid", Meta::Str("_na_".to_owned())),
+        Failure::opensearch("index_not_found_exception", missing_reason(index))
+            // ALLOC: error path; the index name, three times.
+            .with_meta("index", Meta::Str(index.to_owned()))
+            .with_meta("resource.id", Meta::Str(index.to_owned()))
+            .with_meta("resource.type", Meta::Str("index_or_alias".to_owned()))
+            .with_meta("index_uuid", Meta::Str("_na_".to_owned())),
     )
 }
 
@@ -464,5 +475,18 @@ mod refusal_tests {
         ] {
             assert_eq!(refusal(why), (503, "extension_unavailable"), "{why}");
         }
+    }
+}
+
+#[cfg(test)]
+mod missing_reason_tests {
+    use super::missing_reason;
+
+    #[test]
+    fn a_pattern_or_all_points_to_an_alias_and_a_plain_name_does_not() {
+        for name in ["logs-*", "l?gs", "_all", "*"] {
+            assert!(missing_reason(name).contains("use an alias"), "{name}");
+        }
+        assert_eq!(missing_reason("logs"), "no such index [logs]");
     }
 }
