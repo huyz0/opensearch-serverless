@@ -20,6 +20,7 @@ use oss_blob::SwapOutcome;
 use oss_blob::register::ABSENT_GENERATION;
 use oss_format::{MAX_LEASE_BYTES, NodeLease, decode_digest, encode_digest, java_order, lease_key};
 
+use super::dead_hold::{DeadHeld, Found, Member};
 use super::membership::{Membership, index_bytes};
 use super::{DEAD_LEASE_PRUNE_TTLS, LeaseConfig, MembershipDelta, lock, same_member};
 use crate::error::ClusterError;
@@ -46,6 +47,8 @@ pub(crate) struct View {
     pub(super) source_read_at: Option<i64>,
     /// The dead members naming write-log epochs, as the last refresh found them.
     pub(super) dead: Vec<NodeLease>,
+    /// Dead members naming epochs, as read, until their next read is due.
+    pub(super) dead_held: HashMap<String, DeadHeld>,
 }
 
 impl View {
@@ -74,6 +77,8 @@ impl View {
             source_read_at: None,
             // ALLOC: the dead members that name epochs, at most max_members.
             dead: Vec::new(),
+            // ALLOC: as above.
+            dead_held: HashMap::new(),
         }
     }
 }
@@ -180,48 +185,57 @@ impl Membership {
                 ids.push(id.clone());
             }
         }
-        // ALLOC: one lease a live member, at most max_members.
-        let mut live: Vec<NodeLease> = Vec::new();
-        // ALLOC: one entry a lease pruned, at most max_members.
-        let mut prunable: Vec<(String, u64)> = Vec::new();
-        // ALLOC: the dead members that name epochs, at most max_members.
-        let mut dead: Vec<NodeLease> = Vec::new();
+        let policy = lock(&self.dead_policy).clone();
+        let own = lock(&self.own_lease).as_ref().map(|l| l.node_id.clone());
+        let mut found = Found::default();
+        // ALLOC: the ids a held dead copy stands in for, at most max_members.
+        let mut deferred: Vec<usize> = Vec::new();
         for (at, id) in ids.iter().enumerate() {
             if !writing_digest
                 && let Some(known) = view.last_read.get(id)
                 && !self.run_down(known, now)
             {
-                live.push(known.clone());
+                found.live.push(known.clone());
                 continue;
             }
-            match self.read_member(view, id, now, index.is_some() && at < listed) {
-                Ok(Member::Live(lease)) => {
-                    let lease = *lease;
-                    // ALLOC: one entry a member, at most max_members.
-                    view.last_read.insert(id.clone(), lease.clone());
-                    live.push(lease);
-                }
-                Ok(Member::Prunable(generation)) => {
-                    view.last_read.remove(id);
-                    // ALLOC: as above.
-                    prunable.push((id.clone(), generation));
-                }
-                Ok(Member::Dead(lease)) => {
-                    view.last_read.remove(id);
-                    // ALLOC: as above.
-                    dead.push(*lease);
-                }
-                Ok(Member::Kept) | Err(_) => {
-                    view.last_read.remove(id);
-                }
+            if policy.is_some()
+                && own.as_ref() != Some(id)
+                && !named.contains(id)
+                && view.dead_held.get(id).is_some_and(|h| !h.due(now))
+            {
+                deferred.push(at);
+                continue;
             }
+            let read = self.read_member(view, id, now, index.is_some() && at < listed);
+            self.settle(view, id, read, now, policy.is_some(), &mut found);
         }
+        // Each held copy is read again only by a node that may reap its
+        // owner under the view this refresh has just built.
+        let mut oldest = now;
+        for at in deferred {
+            let Some(id) = ids.get(at) else { continue };
+            let may_reap = policy.as_ref().is_some_and(|p| p(id, &found.live));
+            let Some(held) = view.dead_held.get(id).filter(|_| !may_reap) else {
+                let read = self.read_member(view, id, now, index.is_some() && at < listed);
+                self.settle(view, id, read, now, true, &mut found);
+                continue;
+            };
+            oldest = oldest.min(held.read_at);
+            // ALLOC: as above.
+            found.dead.push(held.lease.clone());
+        }
+        let Found {
+            live,
+            prunable,
+            dead,
+        } = found;
         if let Some((generation, ids)) = &index
             && !prunable.is_empty()
         {
             self.prune(view, ids, *generation, &prunable);
         }
         view.last_read.retain(|id, _| ids.contains(id));
+        view.dead_held.retain(|id, _| ids.contains(id));
         view.refreshed_at = Some(now);
         if writing_digest {
             self.write_digest(view, &live, now);
@@ -230,7 +244,7 @@ impl Membership {
         // ALLOC: the dead members that name epochs, at most max_members.
         view.dead.clone_from(&dead);
         let refreshed = self.publish(live, dead);
-        self.set_snapshot(&refreshed, view.index_generation, now);
+        self.set_snapshot(&refreshed, view.index_generation, oldest);
         Ok(refreshed)
     }
 
@@ -445,15 +459,4 @@ impl Membership {
                 .swap_register(&self.digest_key, generation, value),
         };
     }
-}
-
-/// What a read of one listed member found.
-enum Member {
-    Live(Box<NodeLease>),
-    /// Claimed for pruning at this generation.
-    Prunable(u64),
-    /// Expired or revoked, naming write-log epochs: kept, and reported.
-    Dead(Box<NodeLease>),
-    /// Expired but kept, or not claimed.
-    Kept,
 }
