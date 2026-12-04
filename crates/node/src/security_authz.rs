@@ -35,15 +35,13 @@ pub enum Rule {
     /// query: allowed to a role with one, which is refused every other
     /// route ([ADR 0095](../../../docs/adr/0095-document-level-security-filters-at-the-route-fail-closed.md)).
     Filtered(&'static str),
-    /// A `_bulk`: the cluster permission `indices:data/write/bulk` and
-    /// write on every index, since its items name their own.
+    /// A `_bulk`: cluster `indices:data/write/bulk` and write on every index its items name.
     Bulk,
     /// An action on the indices the body names: the handler checks each name.
     Body(&'static str),
     /// Decided by the handler, which answers the management API's `FORBIDDEN` to non-admins.
     Handler,
-    /// What `all_access` holds: the route's indices are not in its path, it
-    /// lists or changes more than one index, or it is proxied.
+    /// What `all_access` holds: no index in the path, several indices, or a proxied call.
     AllAccess,
 }
 
