@@ -21,19 +21,6 @@ pub(super) fn failure(resp: &mut Response<'_>, f: SqlFailure) -> Result<(), Rest
     }
 }
 
-/// The statement text of a request body: `{"query": "..."}`.
-fn statement_of(body: &[u8]) -> Result<String, Error> {
-    let v: Value =
-        serde_json::from_slice(body).map_err(|e| Error::syntax("request body", e.column()))?;
-    if v.get("cursor").is_some() {
-        return Err(Error::unsupported("cursors are not supported yet"));
-    }
-    v.get("query")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| Error::syntax("request body has no [query]", 0))
-}
-
 fn format_of(req: &Request<'_>) -> Result<Format, Error> {
     match req.param("format").as_deref() {
         None | Some("jdbc") => Ok(Format::Jdbc),
@@ -96,6 +83,31 @@ impl SqlService {
         self.handle(req, resp, false, false)
     }
 
+    /// `POST /_plugins/_sql/close`: a cursor is the statement and an offset, held by
+    /// the client, so there is nothing to free.
+    pub(super) fn close(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        if !self.enabled(false) {
+            return Self::disabled(resp, false);
+        }
+        let bytes = self.read(req)?;
+        let valid = serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("cursor").and_then(Value::as_str).map(str::to_owned))
+            .is_some_and(|c| super::cursor::decode(&c).is_ok());
+        if valid {
+            resp.send(200, JSON, br#"{"succeeded":true}"#)
+        } else {
+            send_error(
+                resp,
+                &Error::syntax("request body has an invalid [cursor]", 0),
+            )
+        }
+    }
+
     /// `POST /_plugins/_ppl`.
     pub(super) fn run_ppl(
         &self,
@@ -138,7 +150,10 @@ impl SqlService {
             Ok(f) => f,
             Err(e) => return send_error(resp, &e),
         };
-        let text = statement_of(&bytes);
+        let (text, request) = match super::cursor::request_of(&bytes) {
+            Ok(r) => (Ok(r.text.clone()), Some(r)),
+            Err(e) => (Err(e), None),
+        };
         if let Some(table) = ppl
             .then(|| text.as_ref().ok())
             .flatten()
@@ -156,9 +171,23 @@ impl SqlService {
             }
         });
         drop(bytes);
+        let paged = matches!(parsed, Ok(Statement::Select(_)))
+            && !ppl
+            && !explain
+            && matches!(format, Format::Jdbc);
+        if request.as_ref().is_some_and(|r| r.cursor) && !paged {
+            return send_error(
+                resp,
+                &Error::syntax("a [cursor] pages only a SQL SELECT answered as jdbc", 0),
+            );
+        }
         match parsed {
             Err(e) => send_error(resp, &e),
-            Ok(Statement::Select(sel)) => self.select(req, resp, &sel, format, explain),
+            Ok(Statement::Select(sel)) => {
+                // Only a SQL result in `jdbc` form pages; `fetch_size` is ignored elsewhere.
+                let page = request.filter(|r| r.fetch > 0 && paged);
+                self.select(req, resp, &sel, format, explain, page)
+            }
             Ok(Statement::DescribeTables { pattern, columns }) => {
                 self.describe(req, resp, &pattern, columns.as_deref())
             }
@@ -340,6 +369,7 @@ impl SqlService {
         sel: &Select,
         format: Format,
         explain: bool,
+        page: Option<super::cursor::Request0>,
     ) -> Result<(), RestError> {
         if sel.join_index().is_some() {
             return self.join(req, resp, sel, format, explain);
@@ -417,7 +447,14 @@ impl SqlService {
         }
         let all = plan.finish(all);
         let max = req.body().reserved().max(1 << 20);
-        let text = oss_query::write(format, &plan, &all, max);
+        let (all, next) = match &page {
+            Some(p) => super::cursor::window(all, p),
+            None => (all, None),
+        };
+        let text = oss_query::write(format, &plan, &all, max).map(|t| match next {
+            Some(c) => super::cursor::attach(&t, &c),
+            None => t,
+        });
         match text {
             Ok(t) => resp.send(
                 200,
