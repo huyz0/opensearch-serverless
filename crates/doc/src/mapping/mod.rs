@@ -14,6 +14,7 @@
 //! does not support) is refused with [`MappingError::unsupported`].
 
 mod copy_to;
+mod date_pattern;
 mod date_text;
 mod dates;
 mod error;

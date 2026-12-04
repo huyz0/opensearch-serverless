@@ -447,3 +447,35 @@ fn more_edges_as_stock_opensearch_answered() {
         ("date_time_exception", "Invalid date 'FEBRUARY 30'")
     );
 }
+
+// docs/specs/date-format-patterns
+#[test]
+fn a_date_pattern_indexes_its_text_and_reports_a_day_the_month_lacks() {
+    let m = mapping(
+        r#"{"properties":{"a":{"type":"date","format":"yyyy-MM-dd HH:mm:ss"},"b":{"type":"date","format":"dd/MM/yyyy||epoch_millis"},"c":{"type":"date","format":"strict_date_time"}}}"#,
+    );
+    assert_eq!(
+        values(
+            &m,
+            r#"{"a":"2024-01-02 03:04:05","b":"02/01/2024","c":"2024-01-02T03:04:05.123Z"}"#
+        ),
+        vec![
+            kv("a", FieldValue::Date(1_704_164_645_000)),
+            kv("b", FieldValue::Date(1_704_153_600_000)),
+            kv("c", FieldValue::Date(1_704_164_645_123)),
+        ]
+    );
+    assert!(parse(&m, r#"{"b":1700000000000}"#).is_ok());
+    for doc in [
+        r#"{"a":"2024-01-02"}"#,
+        r#"{"c":"2024-01-02T03:04:05Z"}"#,
+        r#"{"a":"2024-01-02 24:00:00"}"#,
+    ] {
+        assert!(parse(&m, doc).is_err(), "{doc}");
+    }
+    let e = parse(&m, r#"{"a":"2023-02-30 01:02:03"}"#).unwrap_err();
+    assert_eq!(
+        e.caused_by.expect("a cause").reason,
+        "Invalid date 'FEBRUARY 30'"
+    );
+}
