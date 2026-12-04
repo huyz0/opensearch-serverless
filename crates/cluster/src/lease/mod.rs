@@ -23,6 +23,7 @@
 //! at the ported revision writes the index when it joins.
 
 mod dead;
+mod dead_hold;
 pub mod early_revoke;
 pub mod heartbeat;
 mod ledger;
@@ -41,6 +42,7 @@ use std::time::Duration;
 use oss_format::NodeLease;
 
 pub use dead::DeadOutcome;
+pub use dead_hold::DeadReadPolicy;
 pub use early_revoke::{ConnectProbe, EarlyRevoke, PEER_VIEW, TcpProbe, Verdict};
 pub use membership::Membership;
 pub use oracle::LivenessOracle;

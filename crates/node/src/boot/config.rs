@@ -205,6 +205,9 @@ pub struct NodeConfig {
     pub proactive_takeover: bool,
     /// `serverless.lease.early_revoke` (`OSS_LEASE_EARLY_REVOKE`).
     pub early_revoke: bool,
+    /// Whether a node that cannot reap a dead node reads its lease less often
+    /// (`OSS_DEAD_LEASE_BACKOFF`, off).
+    pub dead_lease_backoff: bool,
     /// `serverless.takeover.proactive.reapers`.
     pub proactive_reapers: usize,
     /// `serverless.takeover.proactive.rust_reapers_only`.
@@ -474,6 +477,7 @@ impl NodeConfig {
             store_usage_max_indices: usize::try_from(store_usage_max_indices).unwrap_or(1000),
             proactive_takeover,
             early_revoke: flag("OSS_LEASE_EARLY_REVOKE", "true")?,
+            dead_lease_backoff: flag("OSS_DEAD_LEASE_BACKOFF", "false")?,
             proactive_reapers: usize::try_from(proactive_reapers).unwrap_or(2),
             proactive_rust_reapers_only,
             proactive_max_concurrent: usize::try_from(proactive_max_concurrent).unwrap_or(16),

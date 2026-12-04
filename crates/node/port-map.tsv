@@ -755,3 +755,5 @@ src/nodes_route/roles.rs	new		the roles a node is shown with, without the one th
 src/template_route/legacy_store.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestPutIndexTemplateAction.java@3.10.0	legacy _template put, get and delete, kept as composable index templates under a reserved name
 src/plugin_gates/settings.rs	new		the settings the loaded plugins declare, checked on PUT and delivered to them as settings.changed
 tests/server/plugin_settings.rs	new		a node with a plugin that declares settings: defaults, refusal, delivery
+src/security_route/dashboards.rs	new		dashboardsinfo and the tenancy config routes Dashboards asks at login; multi-tenancy is off on this node
+src/boot/reaping.rs	new		the proactive takeover and the policy that lets a non-reaper read dead leases less often (docs/specs/dead-lease-read-backoff)
