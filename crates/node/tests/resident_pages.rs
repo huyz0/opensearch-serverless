@@ -104,13 +104,38 @@ mod run {
     }
 
     fn usage(node: &Node) -> String {
-        support::request(node.addr(), "GET", "/_serverless/usage", None).text()
+        let reply = support::request(node.addr(), "GET", "/_serverless/usage", None);
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        let body = reply.text();
+        assert!(body.contains(r#""metered":true"#), "{body}");
+        body
     }
 
     // AC-1 (pool refusal), AC-2 to AC-5
     #[test]
     fn a_bound_holds_resident_pages_and_forces_refaults_and_answers_are_unchanged() {
-        let pager = Pager::global().expect("userfaultfd in this environment");
+        let Some(pager) = Pager::global() else {
+            assert!(
+                std::env::var_os("OSS_TEST_REQUIRE_DEMAND_PAGING").is_none(),
+                "OSS_TEST_REQUIRE_DEMAND_PAGING requires a host that permits userfaultfd"
+            );
+            // The documented fallback reads whole files, and neither applies
+            // nor reports a resident-page bound. Exercise that public path.
+            let dir = TempDir::new("resident-pages-unavailable");
+            let root = dir.path().display().to_string();
+            let writer = boot(&root, "w1", "ingest", None);
+            fill(&writer);
+            let unbounded = boot(&root, "s1", "search", None);
+            await_ready(&unbounded);
+            let before = searches(&unbounded, 20);
+            assert!(before.iter().all(Option::is_some));
+            let reader = boot(&root, "s2", "search", Some(&BOUND.to_string()));
+            await_ready(&reader);
+            assert_eq!(searches(&reader, 20), before);
+            assert!(!usage(&reader).contains("resident_pages"));
+            assert!(!lucene_store::page_cache::demand_paging_available());
+            return;
+        };
         let dir = TempDir::new("resident-pages");
         let root = dir.path().display().to_string();
 

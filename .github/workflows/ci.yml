@@ -173,6 +173,8 @@ jobs:
         env:
           FULL: ${{ steps.changes.outputs.full }}
           PACKAGES: ${{ steps.changes.outputs.packages }}
+          # Cost/resident-page qualification must exercise the paged path here.
+          OSS_TEST_REQUIRE_DEMAND_PAGING: "1"
         run: |
           if [ "$FULL" = "true" ]; then sel="--workspace"; else sel="$PACKAGES"; fi
           # nextest runs every test binary at once across the cores; plain

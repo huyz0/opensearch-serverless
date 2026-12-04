@@ -40,3 +40,7 @@ AI writes code faster than a shared, free CI can build it, so CI is designed aro
 - `scripts/ci-code-run.py --self-test` pins the text-only run's verdict: no code run, a cancelled one or a failed one fails; a passed one passes; one still going waits.
 - The workflows themselves; changing one runs everything, so a broken workflow shows at once.
 - Not mechanical: keeping the PR job under 10 minutes. Watch the weekly report.
+
+The percolator cost tests explicitly exercise eager reads on every host and demand paging where `userfaultfd` is available. Their request budgets distinguish the cold open from the later search: eager mode’s zero search reads means those bytes were already fetched at open. The resident-page integration test exercises the documented HTTP fallback when the pager is unavailable; it checks actual evictions and refaults where the host supports them. Do not lower the demand-paging budget because a fallback host measured zero search requests.
+
+The hosted test step sets `OSS_TEST_REQUIRE_DEMAND_PAGING=1`: paging-sensitive tests fail if that runner cannot provide `userfaultfd`, so a green hosted run proves their demand path was exercised. Local runs omit that test-only flag and still qualify eager fallback.
