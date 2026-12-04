@@ -62,7 +62,7 @@ fn the_tenancy_config_is_read_by_an_administrator_and_not_changed() {
     assert_eq!(denied.0, 403, "{}", denied.1);
 }
 
-// ADR 0121: the answers say what `securityconfig` says of tenancy.
+// ADR 0122: the answers say what `securityconfig` says of tenancy.
 #[test]
 fn the_tenancy_answers_agree_with_the_security_config() {
     let r = rig();

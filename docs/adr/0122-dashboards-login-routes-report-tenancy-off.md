@@ -1,4 +1,4 @@
-# 0121: The Dashboards login routes report tenancy off
+# 0122: The Dashboards login routes report tenancy off
 
 **Status:** Accepted after two independent reviews, 2026-12-04. Each reviewer was briefed with the code and the options, not the author's choice, and both picked the same one.
 

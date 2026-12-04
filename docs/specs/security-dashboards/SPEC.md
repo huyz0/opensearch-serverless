@@ -26,7 +26,7 @@ None beyond what any security request already costs: the answer is built from co
 
 ## Decision record
 
-[ADR 0121](../../adr/0121-dashboards-login-routes-report-tenancy-off.md), accepted after two independent reviews that agreed.
+[ADR 0122](../../adr/0122-dashboards-login-routes-report-tenancy-off.md), accepted after two independent reviews that agreed.
 
 ## Switch
 
