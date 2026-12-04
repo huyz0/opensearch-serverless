@@ -171,7 +171,8 @@ fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lo
         let stop = Arc::new(AtomicBool::new(false));
         // Writers run until the head has moved and then a few writes more, so
         // some land before the move and some after however the threads are
-        // scheduled; the move waits for the first write.
+        // scheduled; the move waits for the first write. At least 41 per
+        // worker makes every run include IDs beyond 39.
         let (written, moved_flag) = (
             Arc::new(AtomicUsize::new(0)),
             Arc::new(AtomicBool::new(false)),
@@ -183,11 +184,13 @@ fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lo
                 std::thread::spawn(move || {
                     let mut out = Vec::new();
                     let mut after = 0;
-                    while after < 5 && out.len() < 4000 {
+                    while (after < 5 || out.len() < 41) && out.len() < 4000 {
                         if moved_flag.load(Ordering::Relaxed) {
                             after += 1;
                         }
-                        out.push(write_in(&role, &name, &format!("w{w}-{}", out.len())));
+                        let id = format!("w{w}-{}", out.len());
+                        let result = write_in(&role, &name, &id);
+                        out.push((id, result));
                         written.fetch_add(1, Ordering::Relaxed);
                     }
                     out
@@ -222,7 +225,7 @@ fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lo
             }
         }
         moved_flag.store(true, Ordering::Relaxed);
-        let results: Vec<ItemResult> = writers
+        let results: Vec<(String, ItemResult)> = writers
             .into_iter()
             .flat_map(|w| w.join().expect("writer"))
             .collect();
@@ -231,7 +234,7 @@ fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lo
         assert_eq!(moved, 1, "depth {depth}: the shard moved");
         assert_eq!(p.two.role.transfer_opens(), (1, 0), "depth {depth}: warm");
         let (mut here, mut there) = (Vec::new(), Vec::new());
-        for r in &results {
+        for (_, r) in &results {
             match r {
                 ItemResult::Written { written, .. } if written.primary_term == 1 => {
                     here.push(written.seq_no);
@@ -256,9 +259,9 @@ fn writes_refreshes_and_timer_passes_racing_a_warm_move_land_once_and_none_is_lo
         // node-2's adoption held: it publishes over the commit node-1 left.
         p.two.role.refresh(&p.info(), 0).expect("publishes");
         assert!(p.two.role.held(&p.uuid(), 0), "depth {depth}");
-        let found = (0..4)
-            .flat_map(|w| (0..40).map(move |i| format!("w{w}-{i}")))
-            .filter(|id| {
+        let found = results
+            .iter()
+            .filter(|(id, _)| {
                 p.two
                     .role
                     .get(&p.info(), 0, id, true)
