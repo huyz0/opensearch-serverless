@@ -130,4 +130,5 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0121](0121-a-node-reads-a-dead-lease-less-often-unless-it-may-reap-it.md) | A node reads a dead lease less often unless it may reap it, behind a switch default off | Accepted |
 | [0122](0122-dashboards-login-routes-report-tenancy-off.md) | The Dashboards login routes report tenancy off | Accepted |
 | [0123](0123-the-width-of-a-searchs-shard-fanout-is-a-setting.md) | The width of a search's shard fan-out is a setting, default unchanged | Accepted |
+| [0125](0125-whoami-and-health-answer-any-signed-in-caller.md) | whoami and health answer any signed-in caller | Accepted |
 | [0124](0124-sql-cursors-hold-no-state.md) | SQL cursors hold no state on the node | Accepted |

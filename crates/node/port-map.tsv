@@ -759,4 +759,5 @@ src/cluster_owner/owner_cache.rs	new		the owner of each shard under one placemen
 src/security_route/dashboards.rs	new		dashboardsinfo and the tenancy config routes Dashboards asks at login; multi-tenancy is off on this node
 src/boot/reaping.rs	new		the proactive takeover and the policy that lets a non-reaper read dead leases less often (docs/specs/dead-lease-read-backoff)
 src/search_fanout.rs	new		how many shards one search asks at once, a dynamic node setting (docs/specs/search-fanout-setting)
+src/security_route/probes.rs	new		whoami and health, the small answers clients and probes ask (docs/specs/security-probes)
 src/sql_route/cursor.rs	new		stateless SQL cursors: the statement, fetch size and offset in the cursor, each page re-runs the statement (docs/specs/sql-cursors)
