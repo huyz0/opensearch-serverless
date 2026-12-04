@@ -25,7 +25,7 @@ Not in this change, each refused as "not supported by this node yet": `format`; 
 - AC-5: sibling pipeline results are listed after the aggregations a reduce lists, in request order (recorded `shards1`).
 - AC-6: a parent pipeline is validated as the request validates it, with the recorded messages: a path to nothing, the cyclical path, a path under a leaf, a `derivative` or `cumulative_sum` under a host that is not a histogram, a pipeline at the top level.
 - AC-7: a body is parsed as 3.10.0's parsers parse it: each recorded failure has the exception type and message chain Java gives (`java-parent-parse-3.10.0.txt`), every recorded success parses or is refused as not supported.
-- AC-8: the shapes listed above as not supported fail with that message.
+- AC-8: the shapes listed above as not supported fail with that message. A parent pipeline under a host that is itself nested was refused here and is served since [nested-pipeline-aggs](../nested-pipeline-aggs/SPEC.md).
 - AC-9: a request's parent pipelines are kept in order with their host, the host's own `aggs` hold none of them, and a `bucket_sort` keeps its sorts, window and gap policy.
 - AC-10: a search over a REST node writes the parent pipelines typed or not, trims by a `bucket_sort`, and refuses a path to nothing.
 - AC-11: a `bucket_sort` field given as a field sort object (`{"s":{"order":"desc"}}`, the documented form Dashboards and clients send) sorts by its order, and its bad orders, unknown keys and wrong value types fail with `FieldSortBuilder.PARSER`'s messages. The recorder parsed with an empty registry and recorded the named-object failure for this form; a node's registry holds the sorts, so `parseCompoundSortField` falls through to `FieldSortBuilder.fromXContent`.

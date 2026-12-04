@@ -7,7 +7,7 @@
 - AC-5: `sibling_results_are_listed_after_the_aggregations_a_reduce_lists` in crates/reader/src/aggs/pipeline/parent_tests.rs
 - AC-6: `a_parent_pipeline_is_validated_as_java_validates_it` in crates/reader/src/aggs/pipeline/parent_tests.rs
 - AC-7: `a_body_is_read_as_java_reads_it` in crates/reader/src/aggs/pipeline/parent_tests.rs
-- AC-8: `a_parent_pipeline_under_a_nested_aggregation_or_a_sibling_one_in_a_bucket_is_refused` in crates/reader/src/aggs/pipeline/parent_tests.rs
+- AC-8: `a_sibling_pipeline_in_a_bucket_and_a_format_are_refused` in crates/reader/src/aggs/pipeline/parent_parse_tests.rs (a parent pipeline under a nested host is served since [nested-pipeline-aggs](../nested-pipeline-aggs/SPEC.md))
 - AC-9: `the_parent_pipelines_of_a_request_are_kept_with_their_host` in crates/reader/src/aggs/pipeline/parent_tests.rs
 - AC-10: `a_parent_pipeline_aggregation_works_on_the_buckets_that_hold_it` in crates/node/tests/it/search_pipelines.rs
 - AC-11: `a_sort_field_given_as_an_object_is_a_field_sort` in crates/reader/src/aggs/pipeline/parent_parse_tests.rs. Seen red: the object form failed with "named objects are not supported for this parser" before the field sort was read.

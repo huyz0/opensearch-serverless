@@ -25,6 +25,8 @@ mod derivative_unit_tests;
 #[cfg(test)]
 mod moving_tests;
 #[cfg(test)]
+mod nested_tests;
+#[cfg(test)]
 mod parent_parse_tests;
 #[cfg(test)]
 mod parent_tests;

@@ -292,16 +292,10 @@ fn a_body_is_read_as_java_reads_it() {
 
 // AC-8
 #[test]
-fn a_parent_pipeline_under_a_nested_aggregation_or_a_sibling_one_in_a_bucket_is_refused() {
+fn a_sibling_pipeline_in_a_bucket_and_a_format_are_refused() {
     let nested = r#"{"aggs":{"t":{"terms":{"field":"f"},"aggs":{"h":{"histogram":{"field":"n","interval":10},"aggs":{"d":{"derivative":{"buckets_path":"_count"}}}}}}}}"#;
-    let f = parse_chunks([nested.as_bytes()])
-        .expect_err("refused")
-        .into_failure();
-    assert!(
-        f.reason.contains("not supported by this node yet"),
-        "{}",
-        f.reason
-    );
+    // A parent pipeline in a nested histogram is served; see `nested_tests`.
+    parse_chunks([nested.as_bytes()]).expect("parses");
     let sibling = r#"{"aggs":{"h":{"histogram":{"field":"n","interval":10},"aggs":{"p":{"avg_bucket":{"buckets_path":"x>y"}}}}}}"#;
     let f = parse_chunks([sibling.as_bytes()])
         .expect_err("refused")

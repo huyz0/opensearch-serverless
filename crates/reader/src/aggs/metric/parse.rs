@@ -51,6 +51,11 @@ pub type Metas = Vec<(String, String)>;
 struct MetaSink {
     metas: Metas,
     names: Vec<(String, Option<String>)>,
+    /// The names of the aggregations enclosing the one being parsed, outermost first.
+    path: Vec<String>,
+    /// The parent pipelines inside an aggregation below the top level, each
+    /// with its host as the path of names joined by `>`.
+    deep: Vec<PipelineAgg>,
 }
 
 impl MetaSink {
@@ -87,6 +92,7 @@ pub fn parse_aggregations_with_meta(
     let aggs = parse_level(p, 0, &mut pipes, &mut sink)?;
     pipeline_parse::validate(&aggs, &pipes)?;
     sink.check()?;
+    pipes.append(&mut sink.deep);
     Ok((aggs, pipes, sink.metas))
 }
 
@@ -237,7 +243,18 @@ fn parse_level(
             }
             let mut parents = definition.parents;
             parent_parse::validate_parents(&agg, &mut parents)?;
-            pipes.extend(parents);
+            if level == 0 {
+                pipes.extend(parents);
+            } else {
+                // Below the top level the host is named by the path to it.
+                let mut host = metas.path.join(">");
+                host.push('>');
+                host.push_str(&agg.name);
+                for pipe in &mut parents {
+                    pipe.host = Some(host.clone()); // ALLOC: one name a pipeline.
+                }
+                metas.deep.extend(parents);
+            }
         }
         if aggs.iter().any(|a| a.name == agg.name) {
             return Err(DslError::illegal(
@@ -334,8 +351,12 @@ fn parse_definition(
                 }
                 subs_seen = true;
                 // `parseAggregators` gives no factories for an empty object.
-                definition.subs =
-                    parse_level(p, level.saturating_add(1), &mut definition.parents, metas)?;
+                // ALLOC: one name an enclosing aggregation, bounded by the nesting limit.
+                metas.path.push(name.to_owned());
+                let parsed =
+                    parse_level(p, level.saturating_add(1), &mut definition.parents, metas);
+                metas.path.pop();
+                definition.subs = parsed?;
             }
             ty => {
                 if let Some(agg) = &definition.agg {
@@ -349,8 +370,8 @@ fn parse_definition(
                     ));
                 }
                 if let Some(kind) = PipelineKind::served(ty) {
-                    // A parent pipeline sits in a top-level aggregation (level 1).
-                    if level > 0 && !(kind.is_parent() && level == 1) {
+                    // A parent pipeline sits in a bucket aggregation at any depth.
+                    if level > 0 && !kind.is_parent() {
                         // ALLOC: error path; one message.
                         return Err(DslError::unsupported(&format!(
                             "a [{ty}] aggregation under another aggregation"

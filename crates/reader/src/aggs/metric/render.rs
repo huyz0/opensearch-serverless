@@ -128,7 +128,9 @@ fn write_part(
 ) -> io::Result<()> {
     match &part.value {
         Value::TopHits(top) => hits(out, &part.name, top),
-        value if !holds_parents(all, &part.name) => write_body(out, part.format, value),
+        value if !holds_parents(all, &part.name) && !holds_deep(all, &part.name) => {
+            write_body(out, part.format, value)
+        }
         _ => {
             let piped = host_body(part, all, typed)?;
             out.write_all(
@@ -145,12 +147,30 @@ fn holds_parents(all: &[PipelineAgg], name: &str) -> bool {
     all.iter().any(|p| p.host.as_deref() == Some(name))
 }
 
+/// Whether a parent pipeline sits in an aggregation beneath the top-level `name`.
+fn holds_deep(all: &[PipelineAgg], name: &str) -> bool {
+    all.iter().any(|p| is_beneath(p, name))
+}
+
+/// Whether `pipe`'s host is an aggregation beneath the top-level `name`.
+fn is_beneath(pipe: &PipelineAgg, name: &str) -> bool {
+    pipe.host
+        .as_deref()
+        .and_then(|h| h.strip_prefix(name))
+        .is_some_and(|rest| rest.starts_with('>'))
+}
+
 /// The body of `part` with braces, its parent pipelines applied.
 fn host_body(part: &Partial, all: &[PipelineAgg], typed: bool) -> io::Result<Vec<u8>> {
     // ALLOC: the rendered buckets of one aggregation, read back by the pipelines that work on them.
     let mut body = vec![b'{'];
     write_body(&mut body, part.format, &part.value)?;
     body.push(b'}');
+    // ALLOC: one entry a parent pipeline beneath this aggregation.
+    let deep: Vec<&PipelineAgg> = all.iter().filter(|p| is_beneath(p, &part.name)).collect();
+    if !deep.is_empty() {
+        body = parent::apply_nested(&body, &deep, typed)?;
+    }
     // ALLOC: one entry a parent pipeline of this aggregation.
     let held: Vec<&PipelineAgg> = all
         .iter()
