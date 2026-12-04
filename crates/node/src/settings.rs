@@ -3,6 +3,9 @@
 
 use oss_types::settings::{Registry, RegistryError, Setting};
 
+#[cfg(feature = "coordinator")]
+pub(crate) mod replicas;
+
 /// The settings providers of the crates this binary was built with. Every
 /// role runs on an object store, so each brings the store settings.
 fn providers() -> Vec<&'static [&'static Setting]> {
@@ -34,6 +37,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::knn_setting::SETTINGS,
         #[cfg(all(feature = "writer", feature = "coordinator"))]
         crate::nested_setting::SETTINGS,
+        #[cfg(feature = "coordinator")]
+        replicas::SETTINGS,
         crate::geospatial_setting::SETTINGS,
         crate::security_setting::SETTINGS,
         crate::ad_setting::SETTINGS,

@@ -4,6 +4,7 @@ src/open_indexes.rs	new		the open indexes, least recently searched closed first,
 src/main.rs	new		process entry point
 src/search.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestSearchAction.java@3.10.0	prepareRequest's size and from parameters and the index lookup's IndexNotFoundException; open shards are kept, never polled, each charged to the open_indexes pool
 src/settings.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/settings/ServerlessSettings.java@3920dc36	collects each crate's SETTINGS list where the shell loads each SettingsProvider by ServiceLoader
+src/settings/replicas.rs	new		the node setting that accepts a replica count above 0; the Java shell always refuses it
 src/search_tests.rs	new		tests for open indexes charged to their pool
 src/overlay_builder.rs	new		builds the overlay of the held writes on a worker thread and hands a search what is finished; the shell builds in its engine
 src/overlay_parts.rs	new		one overlay build at a time for each shard, and a held record as the engine reads it; the shell has no worker to share a build with

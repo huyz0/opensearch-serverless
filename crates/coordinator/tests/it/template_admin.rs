@@ -38,6 +38,8 @@ fn a_body_that_is_not_one_object_is_malformed() {
 
 #[test]
 fn aliases_replicas_and_bad_shapes_are_refused_not_stored() {
+    // The strict behaviour, with the switch off (process-wide; nextest runs each test alone).
+    oss_coordinator::indices::replicas::set_accepted(false);
     let index = |t: &str| format!(r#"{{"index_patterns":["a"],{t}}}"#);
     assert_eq!(
         refused(Kind::Index, &index(r#""template":{"aliases":{"x":{}}}"#)),

@@ -123,12 +123,8 @@ pub fn validate(kind: Kind, body: &[u8]) -> Result<(), Refusal> {
                 .find(|(key, _)| key == REPLICAS_KEY)
                 .and_then(|(_, value)| value);
             match replicas.as_deref() {
-                None | Some("0") => Ok(()),
-                Some(_) => Err(unsupported(
-                    "unsupported_setting",
-                    "number_of_replicas is not supported: a shard has one writer and its \
-                     durability comes from the object store, not from replica copies",
-                )),
+                None => Ok(()),
+                Some(count) => crate::indices::replicas::check(count),
             }
         }
         Some(_) => Err(bad("malformed_body", "template.settings must be an object")),

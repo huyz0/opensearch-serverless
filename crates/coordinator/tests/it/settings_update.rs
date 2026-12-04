@@ -115,6 +115,8 @@ fn ours_are_checked_and_unknown_are_listed() {
 
 #[test]
 fn refusals_come_in_the_shells_order_and_words() {
+    // The strict behaviour, with the switch off (process-wide; nextest runs each test alone).
+    oss_coordinator::indices::replicas::set_accepted(false);
     let mode = "index.serverless.shard_mode is chosen when an index is created and cannot be changed: it decides how the index's units start, and the units an index already has stay as they are";
     let shards = "number_of_shards cannot be changed after an index is created: the shard list lives in the index descriptor and routing is a function of it, so changing the count would re-route every document that already exists. An index that needs a different shard count is a new index";
     let replicas = "number_of_replicas is not supported: a shard has one writer and its durability comes from the object store, not from replica copies. Readers are added by scaling search nodes, not by setting a replica count";

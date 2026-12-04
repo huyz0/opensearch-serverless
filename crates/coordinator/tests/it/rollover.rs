@@ -123,6 +123,8 @@ fn the_body_names_only_supported_object_fields_and_conditions() {
 
 #[test]
 fn the_body_shapes_the_new_index_as_a_create_request() {
+    // The strict behaviour, with the switch off (process-wide; nextest runs each test alone).
+    oss_coordinator::indices::replicas::set_accepted(false);
     let a = ask(r#"{"conditions": {"max_docs": 1}}"#);
     assert!(a.create.is_none() && !a.shapes_index && a.aliases_refusal().is_none());
 

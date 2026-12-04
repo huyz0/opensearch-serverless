@@ -102,6 +102,10 @@ impl PluginGates {
             self.ism_action_timeout_ms
                 .store(u64::try_from(ms).unwrap_or(0), Ordering::Relaxed);
         }
+        #[cfg(feature = "coordinator")]
+        if let Ok(on) = crate::settings::replicas::REPLICAS_ACCEPT.get(held) {
+            oss_coordinator::indices::replicas::set_accepted(on);
+        }
         #[cfg(feature = "writer")]
         self.split.apply(held);
     }
