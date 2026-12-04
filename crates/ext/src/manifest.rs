@@ -73,6 +73,8 @@ pub struct Route {
     pub(crate) path: String,
     pub(crate) action: String,
     pub(crate) query: Vec<String>,
+    pub(crate) max_in: Option<u32>,
+    pub(crate) max_out: Option<u32>,
 }
 
 impl Route {
@@ -94,6 +96,18 @@ impl Route {
     /// The query parameters the route takes, besides its path's.
     pub fn query(&self) -> &[String] {
         &self.query
+    }
+
+    /// The most request-body bytes the route declares, when it declares one;
+    /// otherwise the `rest` point's ceiling applies.
+    pub fn max_in(&self) -> Option<u32> {
+        self.max_in
+    }
+
+    /// The most response-body bytes the route declares, when it declares one;
+    /// otherwise the `rest` point's ceiling applies.
+    pub fn max_out(&self) -> Option<u32> {
+        self.max_out
     }
 }
 

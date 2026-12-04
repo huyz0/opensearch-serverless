@@ -42,6 +42,7 @@ mod plugin_grpc;
 mod plugin_host;
 mod plugin_hostile;
 mod plugin_native;
+mod plugin_route_ceilings;
 mod plugin_routes;
 mod plugin_state;
 mod plugin_topics;
