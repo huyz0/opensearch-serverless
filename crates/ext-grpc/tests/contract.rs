@@ -1,6 +1,9 @@
 //! docs/specs/plugin-contract: the published contract under `docs/plugin/` is
 //! held to the code that serves it.
 
+// ARITH: indexes into a hex line the test wrote, bounded by its length.
+#![allow(clippy::disallowed_methods, clippy::arithmetic_side_effects)]
+
 use std::path::PathBuf;
 
 use oss_ext::lifecycle::Event;
