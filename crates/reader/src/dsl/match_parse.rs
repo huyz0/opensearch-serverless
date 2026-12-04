@@ -96,6 +96,17 @@ pub(crate) fn parse_match(p: &mut Parser<'_>) -> Result<Query, DslError> {
             "No text specified for text query",
         ));
     };
+    // As `MatchQueryBuilder` refuses them while parsing, before `lenient` can apply.
+    if prefix_length < 0 {
+        return Err(DslError::illegal(
+            "[match] requires prefix length to be non-negative.",
+        ));
+    }
+    if max_expansions <= 0 {
+        return Err(DslError::illegal(
+            "[match] requires maxExpansions to be positive.",
+        ));
+    }
     if fuzziness.is_some() || lenient {
         let m = crate::dsl::queries::full_text::FuzzyMatch {
             // ALLOC: one field name a clause, bounded by the body's recording.

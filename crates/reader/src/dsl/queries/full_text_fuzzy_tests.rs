@@ -16,7 +16,12 @@ fn one(body: &str) -> Clause {
 
 /// What building `body` gives.
 fn tried(body: &str) -> Result<Clause, crate::failure::Failure> {
-    let mapping = Mapping::from_json(MAPPING).expect("mapping");
+    tried_in(MAPPING, body)
+}
+
+/// What building `body` gives over the mapping `json`.
+fn tried_in(json: &str, body: &str) -> Result<Clause, crate::failure::Failure> {
+    let mapping = Mapping::from_json(json).expect("mapping");
     let analyzer = Analyzer::standard(None);
     let cx = QueryContext {
         mapping: &mapping,
@@ -185,4 +190,51 @@ fn a_lenient_match_matches_nothing_where_the_field_cannot_take_the_text() {
         refused(r#"{"match":{"title":{"query":"a b","minimum_should_match":"x","lenient":true}}}"#),
         "For input string: \"x\""
     );
+}
+
+#[test]
+fn a_lenient_match_keeps_the_refusals_it_does_not_cover() {
+    // Refused while parsing, as `MatchQueryBuilder` refuses them, before `lenient` applies.
+    assert_eq!(
+        reason(
+            r#"{"match":{"tag":{"query":"x","fuzziness":1,"prefix_length":-1,"lenient":true}}}"#
+        ),
+        "[match] requires prefix length to be non-negative."
+    );
+    assert_eq!(
+        reason(r#"{"match":{"year":{"query":"x","max_expansions":0,"lenient":true}}}"#),
+        "[match] requires maxExpansions to be positive."
+    );
+    // This node's own refusals stand.
+    let hidden = r#"{"properties":{"hidden":{"type":"keyword","index":false}}}"#;
+    let refused = tried_in(
+        hidden,
+        r#"{"match":{"hidden":{"query":"x","lenient":true}}}"#,
+    )
+    .expect_err("refused")
+    .reason;
+    assert!(
+        refused.ends_with("is not supported by this node yet"),
+        "{refused}"
+    );
+    // Without `lenient`, the geo field's exact search fails.
+    assert!(
+        tried(r#"{"match":{"geo":"1,2"}}"#)
+            .expect_err("refused")
+            .reason
+            .starts_with("Geometry fields do not support exact searching")
+    );
+    // A keyword field is matched as without `lenient`, fuzzy or not.
+    for (lenient, plain) in [
+        (
+            r#"{"match":{"tag":{"query":"Abc","lenient":true}}}"#,
+            r#"{"match":{"tag":"Abc"}}"#,
+        ),
+        (
+            r#"{"match":{"tag":{"query":"Abc","fuzziness":1,"lenient":"true"}}}"#,
+            r#"{"match":{"tag":{"query":"Abc","fuzziness":1}}}"#,
+        ),
+    ] {
+        assert_eq!(one(lenient), one(plain), "{lenient}");
+    }
 }
