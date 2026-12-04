@@ -14,9 +14,19 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub struct Memory {
     // ALLOC: one entry a shard being watched, and one key a blob seen
     // unreferenced and not yet deleted; an empty shard holds no entry.
-    shards: HashMap<String, BTreeMap<String, i64>>,
+    shards: HashMap<String, BTreeMap<String, Seen>>,
     // ALLOC: one entry a shard swept, one key a named or watched older-term blob.
     scopes: HashMap<String, Scope>,
+}
+
+/// When a blob was first seen unreferenced, and under which pin snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Seen {
+    /// The sweep's clock at the first sighting.
+    pub(super) since: i64,
+    /// The sequence number of the pin snapshot that sweep ran under; 0 when
+    /// the collector was given none.
+    pub(super) under: u64,
 }
 
 /// What a sweep knew of a shard's older terms without listing them.
@@ -65,7 +75,7 @@ impl Memory {
         self.scopes.retain(|path, _| keep(path));
     }
 
-    pub(super) fn seen(&self, path: &str) -> Option<&BTreeMap<String, i64>> {
+    pub(super) fn seen(&self, path: &str) -> Option<&BTreeMap<String, Seen>> {
         self.shards.get(path)
     }
 
@@ -74,7 +84,7 @@ impl Memory {
     }
 
     /// Replaces what is remembered of `path`; nothing, for no entry.
-    pub(super) fn set(&mut self, path: &str, seen: BTreeMap<String, i64>, scope: Scope) {
+    pub(super) fn set(&mut self, path: &str, seen: BTreeMap<String, Seen>, scope: Scope) {
         // ALLOC: one key a shard first swept.
         self.scopes.insert(path.to_owned(), scope);
         if seen.is_empty() {

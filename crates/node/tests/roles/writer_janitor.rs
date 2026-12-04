@@ -415,3 +415,6 @@ fn a_shard_still_held_keeps_its_entries() {
     assert_eq!(requests(&r), before);
     assert_eq!(r.pass.remembered(), (1, 1));
 }
+
+#[path = "writer_janitor_reuse.rs"]
+mod reuse;

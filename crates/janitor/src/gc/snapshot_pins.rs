@@ -17,12 +17,12 @@ use crate::orphans::IndexPins;
 /// snapshot names.
 pub struct SnapshotPins<'a> {
     inner: &'a dyn Pins,
-    snapshotted: IndexPins,
+    snapshotted: &'a IndexPins,
 }
 
 impl<'a> SnapshotPins<'a> {
     /// `inner` with the incarnations in `snapshotted` held whole.
-    pub fn new(inner: &'a dyn Pins, snapshotted: IndexPins) -> Self {
+    pub fn new(inner: &'a dyn Pins, snapshotted: &'a IndexPins) -> Self {
         Self { inner, snapshotted }
     }
 }
@@ -61,7 +61,7 @@ mod tests {
     fn a_shard_of_a_snapshotted_incarnation_keeps_everything() {
         let mut held = IndexPins::new(10);
         held.add("logs", Some("u1")).expect("fits");
-        let pins = SnapshotPins::new(&Nothing, held);
+        let pins = SnapshotPins::new(&Nothing, &held);
         assert_eq!(
             pins.pinned(&shard("logs", "u1")).expect("answers"),
             Pinned::Everything
@@ -72,7 +72,7 @@ mod tests {
     fn another_incarnation_or_index_is_the_inner_pins_answer() {
         let mut held = IndexPins::new(10);
         held.add("logs", Some("u1")).expect("fits");
-        let pins = SnapshotPins::new(&Nothing, held);
+        let pins = SnapshotPins::new(&Nothing, &held);
         for (index, uuid) in [("logs", "u2"), ("metrics", "u1")] {
             assert_eq!(
                 pins.pinned(&shard(index, uuid)).expect("answers"),

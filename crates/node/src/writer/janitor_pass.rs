@@ -7,7 +7,9 @@
 //! the second sighting, so a held shard nothing happens to makes no request.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use oss_blob::BlobStore;
 use oss_format::ShardRef;
@@ -65,8 +67,23 @@ pub struct PassLimits {
 /// A shard a snapshot holds: the commit it was seen at and when.
 type Held = (Arc<[u8]>, i64);
 
+/// A pin snapshot kept across passes, and its number.
+struct Cached {
+    /// The snapshot's sequence number: a blob first seen under it is
+    /// deleted only under a later one.
+    seq: u64,
+    /// When its reads began, on the monotonic clock.
+    taken: Instant,
+    views: PointInTimePins,
+    snapshotted: IndexPins,
+}
+
 /// What the pass remembers between runs.
 struct State {
+    /// The sequence number of the last pin snapshot taken.
+    last_seq: u64,
+    /// The pin snapshot a later pass may reuse, while the setting allows.
+    cached: Option<Cached>,
     memory: Memory,
     // The commit each shard was last swept at, by uuid and number.
     swept: HashMap<(String, u32), Arc<[u8]>>,
@@ -86,6 +103,9 @@ pub struct JanitorPass {
     buffer_bytes: usize,
     max_views: usize,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
+    /// How long a pin snapshot is reused, in milliseconds; 0 reads a fresh
+    /// one every pass ([spec](../../../../docs/specs/janitor-pin-reuse/SPEC.md)).
+    pin_reuse_millis: AtomicU64,
     state: Mutex<State>,
 }
 
@@ -114,7 +134,10 @@ impl JanitorPass {
             buffer_bytes: limits.buffer_bytes,
             max_views: limits.max_views,
             clock,
+            pin_reuse_millis: AtomicU64::new(0),
             state: Mutex::new(State {
+                last_seq: 0,
+                cached: None,
                 memory: Memory::new(),
                 // ALLOC: one entry a shard swept, at most the shards held.
                 swept: HashMap::new(),
@@ -122,6 +145,37 @@ impl JanitorPass {
                 held: HashMap::new(),
             }),
         }
+    }
+
+    /// Reuses a pin snapshot for up to `millis` milliseconds; 0, the default,
+    /// reads a fresh one each pass. Read at the start of every pass, so a
+    /// lower value drops a held snapshot at once.
+    pub fn set_pin_reuse_millis(&self, millis: u64) {
+        self.pin_reuse_millis.store(millis, Ordering::Relaxed);
+    }
+
+    /// Reads the live points in time and the snapshot-held index
+    /// incarnations, once.
+    fn read_pins(
+        &self,
+        buf: &mut [u8],
+        reusable: bool,
+    ) -> Result<(PointInTimePins, IndexPins), String> {
+        let views = PointInTimePins::snapshot(&self.pits, &self.base, self.max_views, buf)
+            .map_err(|e| e.to_string())?;
+        let views = if reusable { views.reusable() } else { views };
+        // A snapshot holds every blob of the index incarnations it names.
+        let mut snapshotted = IndexPins::new(self.max_views);
+        let source = SnapshotSource::new(
+            Arc::clone(&self.store),
+            &self.base,
+            self.max_views,
+            self.buffer_bytes,
+        );
+        source
+            .collect_with(&mut snapshotted, buf)
+            .map_err(|e| e.to_string())?;
+        Ok((views, snapshotted))
     }
 
     /// Whether `shard` needs a sweep: it published a commit the last sweep
@@ -209,42 +263,62 @@ impl JanitorPass {
         };
         // ALLOC: one buffer a pass, buffer_bytes, reserved above.
         let mut buf = vec![0u8; self.buffer_bytes];
-        let views =
-            match PointInTimePins::snapshot(&self.pits, &self.base, self.max_views, &mut buf) {
-                Ok(pins) => pins,
+        let reuse = Duration::from_millis(self.pin_reuse_millis.load(Ordering::Relaxed));
+        if reuse.is_zero()
+            || state
+                .cached
+                .as_ref()
+                .is_some_and(|c| c.taken.elapsed() >= reuse)
+        {
+            state.cached = None;
+        }
+        let reused = state.cached.is_some();
+        if !reused {
+            let taken = Instant::now();
+            match self.read_pins(&mut buf, !reuse.is_zero()) {
+                Ok((views, snapshotted)) => {
+                    state.last_seq = state.last_seq.saturating_add(1);
+                    let seq = state.last_seq;
+                    state.cached = Some(Cached {
+                        seq,
+                        taken,
+                        views,
+                        snapshotted,
+                    });
+                }
                 Err(e) => {
-                    // ALLOC: error path; the failure's words.
-                    report.skipped = Some(e.to_string());
+                    // A failed read is never answered from an older snapshot.
+                    state.cached = None;
+                    report.skipped = Some(e);
                     return report;
                 }
-            };
-        // A snapshot holds every blob of the index incarnations it names.
-        let mut snapshotted = IndexPins::new(self.max_views);
-        let source = SnapshotSource::new(
-            Arc::clone(&self.store),
-            &self.base,
-            self.max_views,
-            self.buffer_bytes,
-        );
-        if let Err(e) = source.collect_with(&mut snapshotted, &mut buf) {
-            // ALLOC: error path; the failure's words.
-            report.skipped = Some(e.to_string());
-            return report;
+            }
         }
+        let State {
+            memory,
+            swept,
+            held: held_by,
+            cached,
+            ..
+        } = &mut *state;
+        let Some(cached) = cached.as_ref() else {
+            return report;
+        };
         // ALLOC: one flag a due shard.
         let by_snapshot: Vec<bool> = due
             .iter()
-            .map(|s| snapshotted.contains(&s.name, &s.uuid))
+            .map(|s| cached.snapshotted.contains(&s.name, &s.uuid))
             .collect();
-        let pins = SnapshotPins::new(&views, snapshotted);
-        let collector = Collector::new(&*self.store, &self.base, &pins, &*self.clock, config);
+        let pins = SnapshotPins::new(&cached.views, &cached.snapshotted);
+        let collector = Collector::new(&*self.store, &self.base, &pins, &*self.clock, config)
+            .under_snapshot(cached.seq);
         for (shard, by_snapshot) in due.into_iter().zip(by_snapshot) {
             let at = ShardRef {
                 index: &shard.name,
                 uuid: &shard.uuid,
                 shard: shard.shard,
             };
-            match collector.sweep(at, &mut state.memory, &mut buf) {
+            match collector.sweep(at, memory, &mut buf) {
                 Ok(sweep) => {
                     report.swept = report.swept.saturating_add(1);
                     report.deleted = report.deleted.saturating_add(sweep.deleted.len());
@@ -257,13 +331,17 @@ impl JanitorPass {
                     // tried again; one a snapshot holds is looked at again after
                     // `relist_after_millis`.
                     match (sweep.outcome, shard.newest) {
+                        // A pin kept a blob under a snapshot that was reused: the
+                        // shard is judged again under the next fresh one, so a
+                        // released view's blobs are not left until its next commit.
+                        (Outcome::Swept, Some(_)) if reused && sweep.pin_kept > 0 => {}
                         (Outcome::Swept, Some(newest)) => {
                             // ALLOC: one entry a shard swept.
-                            state.swept.insert((shard.uuid, shard.shard), newest);
+                            swept.insert((shard.uuid, shard.shard), newest);
                         }
                         (Outcome::Pinned, Some(newest)) if by_snapshot => {
                             // ALLOC: one entry a shard a snapshot holds.
-                            state.held.insert((shard.uuid, shard.shard), (newest, now));
+                            held_by.insert((shard.uuid, shard.shard), (newest, now));
                         }
                         _ => {}
                     }
@@ -275,6 +353,9 @@ impl JanitorPass {
                         .push(format!("[{}][{}]: {e}", shard.name, shard.shard));
                 }
             }
+        }
+        if reuse.is_zero() {
+            state.cached = None;
         }
         report
     }

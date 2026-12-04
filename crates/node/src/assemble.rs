@@ -132,8 +132,7 @@ impl Assembled {
         }))
     }
 
-    /// Changes the refresh visibility of this node; `None` while the tail
-    /// overlay is off.
+    /// Changes this node's refresh visibility; `None` while the tail is off.
     pub fn tail_visibility(&self) -> Option<tail_node::VisibilityHandle> {
         self.tail.as_ref().map(|t| t.visibility.clone())
     }
@@ -469,6 +468,7 @@ pub fn assemble(
         },
         Box::new(|| i64::try_from(now_millis()).unwrap_or(i64::MAX)),
     ));
+    pass.set_pin_reuse_millis(config.janitor_pin_reuse_millis);
     let sweep = config.sweep;
     let janitor = JanitorTimer::spawn(pass, config.janitor_every, Box::new(move || sweep));
     Ok(Assembled {
