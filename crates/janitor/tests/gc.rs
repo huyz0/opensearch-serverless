@@ -43,6 +43,7 @@ struct Rig {
     pins: Fixed,
     now: Cell<i64>,
     memory: Memory,
+    seq: Cell<Option<u64>>,
 }
 
 impl Rig {
@@ -52,6 +53,7 @@ impl Rig {
             pins: Fixed::none(),
             now: Cell::new(1_000),
             memory: Memory::new(),
+            seq: Cell::new(None),
         }
     }
 
@@ -86,6 +88,10 @@ impl Rig {
         let now = self.now.get();
         let clock = move || now;
         let collector = Collector::new(&self.store, BASE, &self.pins, &clock, config);
+        let collector = match self.seq.get() {
+            Some(seq) => collector.under_snapshot(seq),
+            None => collector,
+        };
         let mut buf = vec![0u8; 1 << 16];
         collector.sweep(SHARD, &mut self.memory, &mut buf)
     }
@@ -401,4 +407,70 @@ fn a_failed_delete_deletes_nothing_it_claims_and_leaves_the_memory() {
     // the store recovers and the next sweep finishes it
     rig.store.fail_next(S3Op::Delete, 0);
     assert_eq!(rig.sweep(LIVE).deleted.len(), 1);
+}
+
+// docs/specs/janitor-pin-reuse/SPEC.md AC-1: the sequence rule.
+#[test]
+fn a_blob_seen_under_a_snapshot_is_deleted_only_under_a_later_one() {
+    let mut rig = Rig::new();
+    rig.blob("t=1/_0.seg");
+    rig.manifest(2, &[]);
+    rig.seq.set(Some(1));
+    assert_eq!(rig.sweep(LIVE).watching, 1);
+    // The same snapshot again, however many times, is no basis for a deletion.
+    for _ in 0..3 {
+        let again = rig.sweep(LIVE);
+        assert!(again.deleted.is_empty());
+        assert_eq!(again.watching, 1);
+    }
+    assert!(rig.exists("t=1/_0.seg"));
+    rig.seq.set(Some(2));
+    assert_eq!(rig.sweep(LIVE).deleted.len(), 1);
+    assert!(!rig.exists("t=1/_0.seg"));
+}
+
+// AC-6: no clock decides it.
+#[test]
+fn a_clock_that_steps_back_does_not_let_a_sighting_go_under_the_same_snapshot() {
+    let mut rig = Rig::new();
+    rig.blob("t=1/_0.seg");
+    rig.manifest(2, &[]);
+    rig.seq.set(Some(1));
+    rig.now.set(1_000_000);
+    rig.sweep(LIVE);
+    // An hour earlier by the wall clock, and a day later: the snapshot is the same.
+    for now in [1_000, 100_000_000] {
+        rig.now.set(now);
+        assert!(rig.sweep(LIVE).deleted.is_empty(), "at {now}");
+    }
+    assert!(rig.exists("t=1/_0.seg"));
+}
+
+// AC-2: the blob a view made after the snapshot still names is kept.
+#[test]
+fn a_blob_first_seen_under_an_old_snapshot_is_kept_when_a_later_one_pins_it() {
+    let mut rig = Rig::new();
+    rig.blob("t=1/_0.seg");
+    rig.manifest(2, &[]);
+    rig.seq.set(Some(1));
+    rig.sweep(LIVE);
+    rig.pins
+        .set(Pinned::Blobs(vec![format!("{PATH}t=1/_0.seg")]));
+    rig.seq.set(Some(2));
+    let kept = rig.sweep(LIVE);
+    assert!(kept.deleted.is_empty());
+    assert!(rig.exists("t=1/_0.seg"));
+}
+
+#[test]
+fn a_blob_only_a_pin_keeps_is_counted_for_the_caller() {
+    let mut rig = Rig::new();
+    rig.blob("t=1/_0.seg");
+    rig.blob("t=1/_1.seg");
+    rig.manifest(2, &[]);
+    rig.pins
+        .set(Pinned::Blobs(vec![format!("{PATH}t=1/_0.seg")]));
+    let sweep = rig.sweep(LIVE);
+    assert_eq!(sweep.pin_kept, 1);
+    assert_eq!(sweep.watching, 1);
 }

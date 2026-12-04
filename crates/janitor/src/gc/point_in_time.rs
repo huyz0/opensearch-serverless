@@ -28,6 +28,10 @@ pub struct PointInTimePins {
     views: Vec<PointInTime>,
     // The shards this snapshot has answered, by storage path.
     answered: Mutex<HashSet<String>>,
+    // Whether a shard may be answered again: set for a snapshot a caller
+    // keeps across sweeps and guards with a snapshot sequence number
+    // ([`super::Collector::under_snapshot`]) in place of the answer-once rule.
+    reusable: bool,
 }
 
 impl PointInTimePins {
@@ -66,7 +70,18 @@ impl PointInTimePins {
             base: base.to_owned(),
             views,
             answered: Mutex::new(HashSet::new()),
+            reusable: false,
         }
+    }
+
+    /// This snapshot, answering a shard every time it is asked. Only safe
+    /// under a collector given the snapshot's number
+    /// ([`super::Collector::under_snapshot`]), which refuses to delete a blob
+    /// under the snapshot it was first seen under.
+    #[must_use]
+    pub fn reusable(mut self) -> Self {
+        self.reusable = true;
+        self
     }
 }
 
@@ -79,7 +94,7 @@ impl Pins for PointInTimePins {
     /// sweep that asked first, and a deletion needs a later one.
     fn pinned(&self, shard: &ShardRef<'_>) -> Result<Pinned, JanitorError> {
         let path = shard.base_path(&self.base)?;
-        {
+        if !self.reusable {
             let mut answered = self.answered.lock().unwrap_or_else(|e| e.into_inner());
             // ALLOC: one path a shard of the pass, at most the pass's shards.
             if !answered.insert(path) {

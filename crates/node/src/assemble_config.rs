@@ -166,6 +166,9 @@ pub struct Config {
     pub plugin_topics: crate::meta_hint::Topics,
     /// The most points in time that may be live for a janitor pass to run.
     pub janitor_max_views: usize,
+    /// How long a janitor pass reuses its pin snapshot; 0 reads a fresh one
+    /// each pass.
+    pub janitor_pin_reuse_millis: u64,
     /// A disk tier for the page cache: its directory and the most bytes of
     /// slots it holds; none keeps nothing past a read.
     pub page_cache_disk: Option<(std::path::PathBuf, u64)>,
@@ -273,6 +276,7 @@ impl Config {
             #[cfg(all(feature = "reader", feature = "writer"))]
             plugin_topics: crate::meta_hint::Topics::default(),
             janitor_max_views: 10_000,
+            janitor_pin_reuse_millis: 0,
             page_cache_disk: None,
             resident_page_bytes: 0,
             page_cache_eviction_chances: 1,

@@ -19,7 +19,7 @@ mod snapshot_pins;
 mod terms;
 
 pub use memory::Memory;
-use memory::Scope;
+use memory::{Scope, Seen};
 pub use pins::{Pinned, Pins};
 pub use point_in_time::PointInTimePins;
 pub use snapshot_pins::SnapshotPins;
@@ -79,6 +79,10 @@ pub struct Sweep {
     pub watching: usize,
     /// Whether the sweep listed the shard, or judged from the scope.
     pub listed: bool,
+    /// The blobs of an older term that only a pin kept: no live commit
+    /// names them, a view or snapshot does. A caller that judged them under
+    /// a pin snapshot it reused sweeps the shard again under a fresh one.
+    pub pin_kept: usize,
 }
 
 /// Whether a blob first seen at `since` is old enough to delete at `now`.
@@ -94,6 +98,7 @@ impl Sweep {
             would_delete: Vec::new(),
             watching: 0,
             listed: false,
+            pin_kept: 0,
         }
     }
 }
@@ -105,6 +110,7 @@ pub struct Collector<'a> {
     pins: &'a dyn Pins,
     clock: &'a dyn Fn() -> i64,
     config: Config,
+    snapshot_seq: Option<u64>,
 }
 
 impl<'a> Collector<'a> {
@@ -122,7 +128,19 @@ impl<'a> Collector<'a> {
             pins,
             clock,
             config,
+            snapshot_seq: None,
         }
+    }
+
+    /// Runs the sweeps under the pin snapshot numbered `seq`. A blob seen
+    /// unreferenced under snapshot k is then deleted only under a snapshot
+    /// numbered above k, however long the snapshot is kept and whatever the
+    /// wall clock does: a snapshot that is later in number was read after
+    /// the sighting. Without it a blob's age is judged by the clock alone.
+    #[must_use]
+    pub fn under_snapshot(mut self, seq: u64) -> Self {
+        self.snapshot_seq = Some(seq);
+        self
     }
 
     /// Sweeps `shard`: reads its manifest into `buf` (a pooled buffer big
@@ -158,28 +176,42 @@ impl<'a> Collector<'a> {
         for extent in shard.resolve(self.base, &manifest)? {
             referenced.insert(extent.key);
         }
+        // ALLOC: one key a blob a pin names, bounded by `max_pinned`.
+        let mut pinned_keys: HashSet<String> = HashSet::new();
         match self.pins.pinned(&shard)? {
             Pinned::Everything => return Ok(Sweep::empty(Outcome::Pinned)),
-            // ALLOC: one key a blob a pin names, bounded by the shard's blobs.
             Pinned::Blobs(keys) if keys.len() > self.config.max_pinned => {
                 return Ok(Sweep::empty(Outcome::Pinned));
             }
-            Pinned::Blobs(keys) => referenced.extend(keys),
+            Pinned::Blobs(keys) => pinned_keys.extend(keys),
         }
 
         let empty = BTreeMap::new();
         let before = memory.seen(&path).unwrap_or(&empty);
         // ALLOC: one entry a blob seen unreferenced and not yet deletable,
         // bounded by the shard's unreferenced blobs.
-        let mut watching: BTreeMap<String, i64> = BTreeMap::new();
+        let mut watching: BTreeMap<String, Seen> = BTreeMap::new();
         // ALLOC: one key a blob to delete this sweep, same bound.
         let mut due: Vec<String> = Vec::new();
+        let mut pin_kept = 0usize;
+        let seq = self.snapshot_seq;
         let mut judge = |key: &str| {
             if !terms::is_older_term_blob(key, &path, live_term) || referenced.contains(key) {
                 return;
             }
-            let since = before.get(key).copied();
-            let aged = aged_since(since, now, &self.config);
+            if pinned_keys.contains(key) {
+                pin_kept = pin_kept.saturating_add(1);
+                return;
+            }
+            let first = before.get(key).copied();
+            let since = first.map(|seen| seen.since);
+            // Deleted only under a later snapshot than the one the blob was
+            // first seen under.
+            let later = match (seq, first) {
+                (Some(now_seq), Some(seen)) => seen.under < now_seq,
+                _ => true,
+            };
+            let aged = later && aged_since(since, now, &self.config);
             // The cap holds for every blob but one already due, so a
             // lowered cap shrinks the memory and an aged blob is never starved.
             if watching.len() >= self.config.max_watched && !aged {
@@ -188,7 +220,11 @@ impl<'a> Collector<'a> {
             if aged {
                 due.push(key.to_owned());
             }
-            watching.insert(key.to_owned(), since.unwrap_or(now));
+            let seen = first.unwrap_or(Seen {
+                since: now,
+                under: seq.unwrap_or(0),
+            });
+            watching.insert(key.to_owned(), seen);
         };
         let scope = memory.scope(&path).filter(|scope| {
             scope.term == live_term
@@ -247,11 +283,13 @@ impl<'a> Collector<'a> {
         }
         sweep.watching = watching.len();
         sweep.listed = listed;
+        sweep.pin_kept = pin_kept;
         // ALLOC: one key a blob the manifest or a pin names in an older term,
         // bounded by the manifest's file limit and the pins' cap, and one a
         // watched blob.
         let names: HashSet<String> = referenced
             .into_iter()
+            .chain(pinned_keys)
             .filter(|key| terms::is_older_term_blob(key, &path, live_term))
             .chain(watching.keys().cloned())
             .collect();
