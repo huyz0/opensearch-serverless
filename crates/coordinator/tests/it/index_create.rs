@@ -119,6 +119,8 @@ fn settings_are_flattened_prefixed_and_sorted() {
 
 #[test]
 fn replicas_other_than_zero_are_refused() {
+    // The strict behaviour, with the switch off (process-wide; nextest runs each test alone).
+    oss_coordinator::indices::replicas::set_accepted(false);
     let words = "number_of_replicas is not supported: a shard has one writer and its durability comes from \
 the object store, not from replica copies. Readers are added by scaling search nodes, \
 not by setting a replica count.";

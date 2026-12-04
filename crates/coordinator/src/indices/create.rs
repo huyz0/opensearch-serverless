@@ -141,7 +141,13 @@ fn settled(
     aliases: Aliases,
 ) -> Result<CreateRequest, Refusal> {
     if let Some(replicas) = value_of(&settings, REPLICAS_KEY) {
-        super::replicas::check(replicas)?;
+        // The create's words end with a full stop, as the shell's do.
+        super::replicas::check(replicas).map_err(|mut refusal| {
+            if refusal.status == 501 {
+                refusal.reason.push('.');
+            }
+            refusal
+        })?;
     }
     let requested = value_of(&settings, SHARDS_KEY);
     let named_shards = requested.is_some();
