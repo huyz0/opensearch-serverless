@@ -115,6 +115,10 @@ fn tuning_parameters_change_nothing() {
         "allow_partial_search_results=true",
         "ccs_minimize_roundtrips=true",
         "max_concurrent_shard_requests=5",
+        "stats=group1",
+        "phase_took=true",
+        "verbose_pipeline=true",
+        "cancel_after_time_interval=1m",
         "search_type=query_then_fetch",
         // One shard: stock runs it as `query_then_fetch`.
         "search_type=dfs_query_then_fetch",
