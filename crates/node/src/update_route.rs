@@ -29,6 +29,8 @@ const PARAMS: &[&str] = &[
     "if_seq_no",
     "if_primary_term",
     "require_alias",
+    "timeout",
+    "wait_for_active_shards",
 ];
 
 /// Serves the update API over a [`WriterRole`].
@@ -63,6 +65,7 @@ impl UpdateService {
         let name = req.path_param("index").unwrap_or_default().into_owned();
         let id = req.path_param("id").unwrap_or_default().into_owned();
         let refresh = refresh(req.param("refresh").as_deref())?;
+        crate::doc_route::write_params::check_ack(req)?;
         let routing = req.param("routing").map(|v| v.into_owned());
         let retry = number(req, "retry_on_conflict")?.unwrap_or(0);
         let if_seq_no = number(req, "if_seq_no")?.unwrap_or(UNASSIGNED_SEQ_NO);

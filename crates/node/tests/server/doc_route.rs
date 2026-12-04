@@ -445,3 +445,28 @@ fn a_document_the_limiter_refuses_answers_429_with_a_retry_after() {
     assert_eq!(ok.status, 201, "{}", ok.text());
     assert_eq!(ok.header("retry-after"), None);
 }
+
+#[test]
+fn a_write_accepts_timeout_and_wait_for_active_shards() {
+    let r = rig();
+    let both = "timeout=1m&wait_for_active_shards=all";
+    for (method, target) in [
+        ("PUT", format!("/docs/_doc/a?{both}")),
+        ("POST", format!("/docs/_doc?{both}")),
+        ("PUT", format!("/docs/_create/b?{both}")),
+    ] {
+        let reply = call(&r, method, &target, Some(r#"{"n":1}"#));
+        assert_eq!(reply.status, 201, "{target}: {}", reply.text());
+    }
+    let reply = call(&r, "DELETE", &format!("/docs/_doc/a?{both}"), None);
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    for target in [
+        "/docs/_doc/c?wait_for_active_shards=maybe",
+        "/docs/_doc/c?wait_for_active_shards=-1",
+        "/docs/_doc/c?timeout=soon",
+    ] {
+        let reply = call(&r, "PUT", target, Some(r#"{"n":1}"#));
+        assert_eq!(reply.status, 400, "{target}: {}", reply.text());
+        assert!(reply.text().contains("illegal_argument_exception"));
+    }
+}

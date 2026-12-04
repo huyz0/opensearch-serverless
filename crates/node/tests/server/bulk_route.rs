@@ -390,3 +390,44 @@ fn a_plugin_indexes_documents_through_the_bulk_service() {
         );
     }
 }
+
+#[test]
+fn a_bulk_accepts_timeout_and_wait_for_active_shards() {
+    let r = rig(1 << 20);
+    let text = post(
+        &r,
+        "POST",
+        "/docs/_bulk?timeout=1m&wait_for_active_shards=1",
+        TWO,
+    )
+    .text();
+    assert!(text.contains(r#""errors":false"#), "{text}");
+    for good in ["all", "default", "0", "3"] {
+        let reply = post(
+            &r,
+            "POST",
+            &format!("/docs/_bulk?wait_for_active_shards={good}"),
+            TWO,
+        );
+        assert_eq!(reply.status, 200, "{good}: {}", reply.text());
+    }
+    for bad in ["maybe", "-1"] {
+        let reply = post(
+            &r,
+            "POST",
+            &format!("/docs/_bulk?wait_for_active_shards={bad}"),
+            TWO,
+        );
+        assert_eq!(reply.status, 400, "{bad}: {}", reply.text());
+        assert!(reply.text().contains("illegal_argument_exception"));
+    }
+    for good in ["5m", "500ms", "0", "-1"] {
+        let reply = post(&r, "POST", &format!("/docs/_bulk?timeout={good}"), TWO);
+        assert_eq!(reply.status, 200, "{good}: {}", reply.text());
+    }
+    for bad in ["soon", "5"] {
+        let reply = post(&r, "POST", &format!("/docs/_bulk?timeout={bad}"), TWO);
+        assert_eq!(reply.status, 400, "{bad}: {}", reply.text());
+        assert!(reply.text().contains("illegal_argument_exception"));
+    }
+}

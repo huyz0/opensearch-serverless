@@ -274,3 +274,21 @@ fn an_update_script_edits_deletes_or_skips_behind_the_switch() {
     assert_eq!(update(&r, "1", "", r#"{"doc":{"n":1}}"#).status, 404);
     oss_reader::painless_switch::set_native_compile(false);
 }
+
+#[test]
+fn an_update_accepts_timeout_and_wait_for_active_shards() {
+    let r = rig();
+    put(&r, "1", r#"{"n":1}"#);
+    let reply = update(
+        &r,
+        "1",
+        "?timeout=1m&wait_for_active_shards=1",
+        r#"{"doc":{"n":2}}"#,
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    for query in ["?wait_for_active_shards=maybe", "?timeout=soon"] {
+        let reply = update(&r, "1", query, r#"{"doc":{"n":3}}"#);
+        assert_eq!(reply.status, 400, "{query}: {}", reply.text());
+        assert!(reply.text().contains("illegal_argument_exception"));
+    }
+}
