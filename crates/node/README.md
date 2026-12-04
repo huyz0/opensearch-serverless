@@ -56,3 +56,10 @@ With `reader` and `writer`, `boot::start` starts a node from `OSS_*` environment
 Notifications email, SNS and SES sends read their credentials from the JSON file `OSS_NOTIFICATIONS_ACCOUNTS` names (format in [docs/specs/notifications/SPEC.md](../../docs/specs/notifications/SPEC.md)); with it unset, those sends are refused.
 
 The k-NN cache API serves `POST /_plugins/_knn/clear_cache/{index}` and keeps GET as a compatibility alias for earlier Rust clients. It releases local open shard handles and their memory charge; it leaves shared page-cache pages and in-flight searches intact. A warm clear reads nothing, while a cold clear opens shard zero to discover the shards before releasing it ([contract](../../docs/specs/knn-clear-cache-post/SPEC.md)).
+
+Plugin SDK REST routes refuse a supplied `securitytenant` header or token
+identity with typed 501 before the plugin handler reads the body or invokes the
+SDK. The HTTP edge may still perform its existing bounded drain. The SDK carries
+stored-principal attribution, without REST selection or token backend roles;
+stored no-header calls and calls without an identity retain that contract
+([contract](../../docs/specs/plugin-rest-context-refusals/SPEC.md)).

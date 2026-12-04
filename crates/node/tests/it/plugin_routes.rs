@@ -69,6 +69,10 @@ impl NativeInstance for Echo {
 }
 
 fn node() -> (Server, Arc<Echo>) {
+    node_guard(None)
+}
+
+fn node_guard(guard: Option<Arc<dyn oss_rest::Guard>>) -> (Server, Arc<Echo>) {
     let echo = Arc::new(Echo {
         calls: AtomicUsize::new(0),
     });
@@ -77,6 +81,10 @@ fn node() -> (Server, Arc<Echo>) {
     let policy = Policy::parse(r#"{"plugins":[{"id":"echo","tier":"native"}]}"#).expect("policy");
     let registry = Registry::load(&policy, &linked, &[]);
     let router = mount(Router::new(), &registry, || 0).expect("mounts");
+    let router = match guard {
+        Some(guard) => router.with_guard(guard),
+        None => router,
+    };
     let budget = MemoryBudget::new(&support::budget_config());
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let server =
@@ -102,6 +110,53 @@ fn a_request_reaches_the_plugin_without_credentials_and_its_answer_is_sent() {
     assert_eq!(r.header("x-plugin"), Some("yes"));
     assert_eq!(r.header("content-type"), Some("text/plain"));
     assert_eq!(r.header("set-cookie"), None, "a plugin cannot set a cookie");
+    server.shutdown();
+}
+
+// docs/specs/plugin-rest-context-refusals AC-2
+#[test]
+fn a_selected_tenant_is_refused_before_a_plugin_body_is_read() {
+    let (server, echo) = node();
+    let over_ceiling = vec![b'x'; (1 << 20) + 1];
+    for headers in [
+        vec![("securitytenant", "global")],
+        vec![("SecurityTenant", "")],
+        vec![("securitytenant", "global"), ("SECURITYTENANT", "other")],
+    ] {
+        let reply = support::request_with(
+            server.local_addr(),
+            "POST",
+            "/_plugins/echo/x",
+            Some(&over_ceiling),
+            None,
+            &headers,
+        );
+        assert_eq!(reply.status, 501, "{}", reply.text());
+        let error: serde_json::Value = serde_json::from_slice(&reply.body).expect("typed error");
+        assert_eq!(error["error"]["type"], "unsupported_operation_exception");
+        assert_eq!(echo.calls.load(Ordering::SeqCst), 0);
+    }
+    let ordinary = support::request(server.local_addr(), "POST", "/_plugins/echo/x", Some(b"hi"));
+    assert_eq!(ordinary.status, 201, "{}", ordinary.text());
+    assert_eq!(echo.calls.load(Ordering::SeqCst), 1);
+    server.shutdown();
+}
+
+// docs/specs/plugin-rest-context-refusals AC-4
+#[test]
+fn a_token_with_empty_backend_roles_is_also_refused_before_the_sdk() {
+    struct Token;
+    impl oss_rest::Guard for Token {
+        fn admit(&self, _: &oss_rest::Admission<'_>) -> oss_rest::Verdict {
+            oss_rest::Verdict::Allow(Some(oss_rest::Identity::token("external".into(), vec![])))
+        }
+    }
+    let (server, echo) = node_guard(Some(Arc::new(Token)));
+    let reply = support::request(server.local_addr(), "POST", "/_plugins/echo/x", Some(b"hi"));
+    assert_eq!(reply.status, 501, "{}", reply.text());
+    let error: serde_json::Value = serde_json::from_slice(&reply.body).expect("typed refusal");
+    assert_eq!(error["error"]["type"], "unsupported_operation_exception");
+    assert_eq!(echo.calls.load(Ordering::SeqCst), 0);
     server.shutdown();
 }
 

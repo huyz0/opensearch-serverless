@@ -225,6 +225,8 @@ mod security_ldap;
 mod security_limits;
 mod security_oidc;
 mod security_patch;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod security_plugin_tenant;
 mod security_probes;
 mod security_revocation;
 mod security_route;
