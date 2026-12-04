@@ -12,6 +12,8 @@ repository.workspace = true
 oss-mem = { workspace = true }
 chunkjson = { workspace = true }
 memchr = { workspace = true }
+# Inflating a gzip or deflate request body, streamed (docs/specs/request-content-encoding): already in the tree through oss-ml.
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 
 [dev-dependencies]
 oss-testkit = { workspace = true }

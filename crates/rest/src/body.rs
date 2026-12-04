@@ -136,6 +136,7 @@ pub struct Body<'a> {
     max_trailer: usize,
     budget: &'a MemoryBudget,
     retained: Option<Reservation>,
+    inflate: Option<inflate::Inflate>,
 }
 
 impl std::fmt::Debug for Body<'_> {
@@ -165,12 +166,16 @@ impl<'a> Body<'a> {
             max_trailer,
             budget,
             retained: None,
+            inflate: None,
         }
     }
 
     /// The declared `Content-Length`, or `None` for a chunked body. A
     /// request without a body has length zero.
     pub fn declared_length(&self) -> Option<u64> {
+        if self.inflate.is_some() {
+            return None;
+        }
         match self.framing {
             Framing::Empty => Some(0),
             Framing::Length(n) => Some(n.saturating_add(self.read)),
@@ -181,6 +186,7 @@ impl<'a> Body<'a> {
     /// Whether the body has been read to its end.
     pub fn is_done(&self) -> bool {
         self.framing == Framing::Empty
+            && self.inflate.as_ref().is_none_or(|i| i.inflater.finished())
     }
 
     /// The most bytes one [`Self::next_chunk`] returns: the body buffer's
@@ -249,6 +255,18 @@ impl<'a> Body<'a> {
     /// end. A short or malformed body, or a read timeout, closes the
     /// connection.
     pub fn next_chunk(&mut self) -> Result<Option<&[u8]>, RestError> {
+        if self.inflate.is_some() {
+            return self.next_inflated();
+        }
+        match self.next_raw()? {
+            Some(n) => Ok(Some(self.filled(n))),
+            None => Ok(None),
+        }
+    }
+
+    /// Reads the next raw chunk into the body buffer; its length, or `None`
+    /// at the end of the body.
+    fn next_raw(&mut self) -> Result<Option<usize>, RestError> {
         loop {
             match self.framing {
                 Framing::Empty => return Ok(None),
@@ -259,7 +277,7 @@ impl<'a> Body<'a> {
                 Framing::Length(left) => {
                     let n = self.read_data(left)?;
                     self.framing = Framing::Length(left.saturating_sub(as_u64(n)));
-                    return Ok(Some(self.filled(n)));
+                    return Ok(Some(n));
                 }
                 Framing::Chunked(Chunk::Size) => self.chunk_size()?,
                 Framing::Chunked(Chunk::Data(left)) => {
@@ -270,7 +288,7 @@ impl<'a> Body<'a> {
                     } else {
                         Chunk::Data(rest)
                     });
-                    return Ok(Some(self.filled(n)));
+                    return Ok(Some(n));
                 }
                 Framing::Chunked(Chunk::DataEnd) => {
                     if self.line(2)? != 0 {
@@ -404,6 +422,9 @@ fn as_u64(n: usize) -> u64 {
 fn malformed(reason: &'static str) -> RestError {
     RestError::illegal_argument(reason).closing()
 }
+
+#[path = "body_inflate.rs"]
+mod inflate;
 
 #[cfg(test)]
 #[path = "body_tests.rs"]

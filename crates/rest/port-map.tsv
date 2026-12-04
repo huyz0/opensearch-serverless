@@ -12,6 +12,9 @@ src/error.rs	port	server/src/main/java/org/opensearch/rest/BytesRestResponse.jav
 src/json_out.rs	port	libs/core/src/main/java/org/opensearch/core/common/unit/ByteSizeValue.java@49f238ed	toString with Strings#format1Decimals for breaker messages; JSON string escaping as Jackson's generator escapes
 src/body.rs	new		streamed request bodies from a node-wide buffer pool with a bounded wait; Java aggregates the body (HttpObjectAggregator) and charges the in_flight_requests breaker
 src/body_tests.rs	new		tests for body.rs
+src/body_inflate.rs	new		the coded-body half of Body: compressed chunk in the body buffer, inflated chunk in a reserved second buffer
+src/body_encoding.rs	new		inflating a gzip or deflate request body in chunks; Netty's HttpContentDecompressor does this in Java, aggregated
+src/body_encoding_tests.rs	new		tests for body_encoding.rs
 src/request.rs	port	server/src/main/java/org/opensearch/rest/RestRequest.java@49f238ed	param, header and path parameter access; parameters borrow the head buffer
 src/response.rs	port	server/src/main/java/org/opensearch/http/DefaultRestChannel.java@49f238ed	sendResponse's headers (X-Opaque-Id, X-Request-Id echo, HEAD keeps the length and drops the body); bodies stream chunked or with a length instead of being built whole
 src/response_tests.rs	new		tests for response.rs
