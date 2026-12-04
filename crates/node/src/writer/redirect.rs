@@ -13,6 +13,26 @@ use super::{Failure, NOT_OWNER, OpenRefused, WriterRole, lock, unavailable};
 /// The holder of each shard another live node holds, by index uuid and shard.
 pub(super) type Redirects = HashMap<(String, u32), String>;
 
+/// The most shards whose holder is remembered; a full memory is cleared, as
+/// the steering memory's is. A forgotten holder is learned again from the
+/// next refusal, so the bound costs a refused open, never a write.
+pub(super) const REDIRECTS_KEPT: usize = 16_384;
+
+/// Remembers `holder` for `key` in `map`, clearing it first when it holds
+/// `cap` entries and `key` is not one; answers the holder it replaced.
+pub(super) fn remember(
+    map: &mut Redirects,
+    key: (String, u32),
+    holder: &str,
+    cap: usize,
+) -> Option<String> {
+    if map.len() >= cap && !map.contains_key(&key) {
+        map.clear();
+    }
+    // ALLOC: one entry a shard another node holds, bounded by `cap`.
+    map.insert(key, holder.to_owned())
+}
+
 impl WriterRole {
     /// Whether the group's shard is held here; otherwise who owns it.
     pub(crate) fn owner(&self, index: &IndexInfo, shard: u32) -> Owner {
@@ -49,8 +69,12 @@ impl WriterRole {
     /// commit sink when that is news, so the readers this node keeps for the
     /// shard are named to the holder.
     pub(super) fn learn_holder(&self, index: &IndexInfo, shard: u32, holder: &str) {
-        // ALLOC: one entry a shard another node holds.
-        let before = lock(&self.redirects).insert((index.uuid.clone(), shard), holder.to_owned());
+        let before = remember(
+            &mut lock(&self.redirects),
+            (index.uuid.clone(), shard),
+            holder,
+            REDIRECTS_KEPT,
+        );
         if before.as_deref() != Some(holder)
             && let Some(sink) = self.commits.get()
         {
@@ -322,5 +346,35 @@ mod leaving_tests {
         assert!(reads <= 12, "{reads} reads of the head in {LEAVING_WAIT:?}");
         assert_eq!(leaving_pause(0), LEAVING_PAUSE);
         assert_eq!(leaving_pause(40), LEAVING_PAUSE_MAX);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(n: u32) -> (String, u32) {
+        ("uuid".to_owned(), n)
+    }
+
+    #[test]
+    fn a_full_memory_is_cleared_before_a_new_shard_is_kept() {
+        let mut map = Redirects::new();
+        for n in 0..3 {
+            assert_eq!(remember(&mut map, key(n), "a", 3), None);
+        }
+        assert_eq!(remember(&mut map, key(9), "b", 3), None);
+        assert_eq!(map.len(), 1);
+        assert_eq!(map.get(&key(9)).map(String::as_str), Some("b"));
+    }
+
+    #[test]
+    fn a_known_shard_is_replaced_without_clearing_and_reports_the_old_holder() {
+        let mut map = Redirects::new();
+        for n in 0..3 {
+            remember(&mut map, key(n), "a", 3);
+        }
+        assert_eq!(remember(&mut map, key(1), "b", 3).as_deref(), Some("a"));
+        assert_eq!(map.len(), 3);
     }
 }
