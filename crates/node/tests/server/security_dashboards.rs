@@ -61,3 +61,34 @@ fn the_tenancy_config_is_read_by_an_administrator_and_not_changed() {
     let denied = call(&r, Some("reader:Rd3r!Password"), "GET", TENANCY, None);
     assert_eq!(denied.0, 403, "{}", denied.1);
 }
+
+// ADR 0121: the answers say what `securityconfig` says of tenancy.
+#[test]
+fn the_tenancy_answers_agree_with_the_security_config() {
+    let r = rig();
+    let json = |path: &str| -> Value {
+        let got = call(&r, Some(ADMIN), "GET", path, None);
+        assert_eq!(got.0, 200, "{path}: {}", got.1);
+        serde_json::from_str(&got.1).expect("json")
+    };
+    let kibana =
+        json("/_plugins/_security/api/securityconfig")["config"]["dynamic"]["kibana"].clone();
+    let info = json(INFO);
+    let tenancy = json(TENANCY);
+    for answer in [&info, &tenancy] {
+        assert_eq!(
+            answer["multitenancy_enabled"],
+            kibana["multitenancy_enabled"]
+        );
+        assert_eq!(
+            answer["private_tenant_enabled"],
+            kibana["private_tenant_enabled"]
+        );
+        assert_eq!(answer["default_tenant"], kibana["default_tenant"]);
+    }
+    assert_eq!(info["opensearch_dashboards_index"], kibana["index"]);
+    assert_eq!(
+        info["opensearch_dashboards_server_user"],
+        kibana["server_username"]
+    );
+}

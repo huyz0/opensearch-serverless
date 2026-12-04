@@ -18,11 +18,15 @@ Stock-client compatibility sweep, gaps S-1 and S-2 (high impact for Dashboards):
 
 ## Test plan
 
-`crates/node/tests/server/security_dashboards.rs`, observed red (no handler) before the routes.
+`crates/node/tests/server/security_dashboards.rs` (including a test that the answers agree with `securityconfig`'s `kibana` block), observed red (no handler) before the routes.
 
 ## S3 request budget
 
 None beyond what any security request already costs: the answer is built from constants and the caller's identity, from the cached authentication snapshot.
+
+## Decision record
+
+[ADR 0121](../../adr/0121-dashboards-login-routes-report-tenancy-off.md), accepted after two independent reviews that agreed.
 
 ## Switch
 
