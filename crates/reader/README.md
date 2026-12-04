@@ -1,5 +1,11 @@
 # oss-reader
 
+Vector-query preflight also visits inline radial queries in k-NN filters,
+boosting, function filters and joins before warming any vector files. A
+top-k placement without a prepared result is refused at that boundary.
+The walk does not widen execution support or change vector effort defaults.
+See [the validation contract](../../docs/specs/knn-control-validation/SPEC.md).
+
 The search role. Serves queries from immutable published segment blobs plus the tail records a writer pushed to it. Never writes to the object store.
 
 ## Owns
