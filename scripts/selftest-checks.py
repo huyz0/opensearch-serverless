@@ -221,6 +221,11 @@ OK_CASES = [
 ]
 
 
+def fixture_env(**extra):
+    # Hooks export repository paths. A temporary fixture must never inherit them.
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")} | extra
+
+
 def build(tmp, overrides):
     files = dict(CLEAN)
     files.update(overrides)
@@ -230,11 +235,11 @@ def build(tmp, overrides):
         path = tmp / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
-    subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp, env=fixture_env(), check=True)
 
 
 def run(tmp, argv):
-    env = dict(os.environ, CHECK_ROOT=str(tmp))
+    env = fixture_env(CHECK_ROOT=str(tmp))
     # shutil.which searches PATH, so Windows finds Git Bash, not the WSL launcher.
     runner = [shutil.which("bash") or "bash"] if argv[0].endswith(".sh") else [sys.executable]
     args = runner + [str(HERE / argv[0])] + [str(tmp / a) if a.endswith((".md", ".txt")) else a for a in argv[1:]]
