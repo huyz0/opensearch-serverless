@@ -26,6 +26,12 @@ A manifest names each point it serves with the version the host serves. A call c
 | `job_run` | 1 | native | 4096 | 0 |
 | `membership` | 1 | native, grpc | 4096 | 1048576 |
 
+Not served yet, by decision (two independent reviews, 2026-12-04): `ingest` has a catalogue row but no
+caller, and is wired only when a named consumer exists, as a call over a block of documents (at most
+1,000 and 4 MiB) with a result for each, never one call a document; `job_run` is native only, since
+a gRPC plugin has no host call to register a job with, and a gRPC plugin that needs a schedule runs
+its own and calls the node's public API.
+
 ## Status codes
 
 A module returns one of these from a call. Over gRPC the `status` field is the code without its
