@@ -10,3 +10,9 @@ Index mappings (parse, merge, the `knn_vector` field the k-NN plugin keeps, `GET
 
 ## Entry points
 `src/lib.rs`; `mapping::Mapping`, an index's mapping: `parse` from a request or descriptor, `merge` an update, `to_json`, refusing what this crate cannot index as unsupported ([spec](../../docs/specs/mappings/SPEC.md)); `document::parse`, a document read against a mapping ([ADR 0017](../../docs/adr/0017-mappings-and-documents-as-the-java-reads-them.md)); `lucene::Indexer`, the Lucene documents as OpenSearch writes them, each field registered through `lucene::FieldNumbers` ([spec](../../docs/specs/indexing/SPEC.md)); `fast::FastIngest`, lucene-rust's source ingest in front of the two, which reads a source against a plan of the fields already numbered and declines what it does not reproduce exactly ([spec](../../docs/specs/fast-source-ingest/SPEC.md)).
+
+New Faiss HNSW binary encoders are refused because this writer has no binary
+quantization. Historical descriptors load through `Mapping::from_descriptor`
+and retain their existing full-float Lucene HNSW semantics; request parsing
+cannot enable that historical exception. An old dynamic template cannot
+materialize another binary-labelled field. See [the contract](../../docs/specs/knn-binary-encoder/SPEC.md).
