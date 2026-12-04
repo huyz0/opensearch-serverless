@@ -25,6 +25,7 @@ pub mod persisted;
 mod placement;
 mod provider;
 mod push_wiring;
+mod reaping;
 mod renew;
 mod retire;
 mod search_shard;
@@ -132,8 +133,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     );
     membership.set_takeover_probe(config.early_revoke);
     let ephemeral = format!("{:x}-{:x}", clock.now_millis(), std::process::id());
-    // The epochs an earlier process of this node left, read from its own lease
-    // register: this process writes above them and names them in every lease.
+    // The epochs an earlier process left in this node's lease: written above, named in every lease.
     let inherited = earlier_epochs(store.as_ref(), &config.base, &config.node_id)?;
     let first_epoch = inherited
         .iter()
@@ -420,7 +420,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let mailbox = Arc::new(DeadMailbox::default());
     let posting = Arc::clone(&mailbox);
     let renewing = Arc::clone(&membership);
-    let proactive = support::proactive_takeover(config, role, Arc::clone(&predecessors));
+    let proactive = reaping::takeover(config, &membership, role, Arc::clone(&predecessors));
     let taking_clock = Arc::clone(&clock);
     let mut cadence = Cadence::new(config.renew_every(), config.refresh_every(), Instant::now());
     let renewal = Renewal::spawn(cadence.tick_every(), move || {

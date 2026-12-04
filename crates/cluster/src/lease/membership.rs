@@ -63,6 +63,7 @@ pub struct Membership {
     /// Whether this node's lease says it answers heartbeats.
     pub(super) advertise_heartbeat: AtomicBool,
     pub(super) view: Mutex<View>,
+    pub(super) dead_policy: Mutex<Option<super::DeadReadPolicy>>,
     pub(super) observed: Mutex<Arc<[NodeLease]>>,
     /// What a peer is handed: the view as of the last store read or adoption,
     /// behind a lock of its own so a peer is never kept waiting on a refresh.
@@ -124,6 +125,7 @@ impl Membership {
             stamped_millis: AtomicI64::new(0),
             advertise_heartbeat: AtomicBool::new(false),
             view: Mutex::new(View::new(&config)),
+            dead_policy: Mutex::new(None),
             observed: Mutex::new(Arc::from([])),
             snapshot: Mutex::new(None),
             probed_at: Mutex::new(None),

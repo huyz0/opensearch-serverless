@@ -91,3 +91,21 @@ fn a_second_reaper_takes_every_shard_when_the_first_never_runs() {
     );
     assert_eq!(three.role.held_shards().len(), 4);
 }
+
+// docs/specs/dead-lease-read-backoff AC-11: a node may reap a dead node's lease when it ranks
+// within the reaper count plus a spare, and not otherwise.
+#[test]
+fn a_node_may_reap_within_the_reaper_count_and_one_spare_rank_only() {
+    let c = cluster();
+    let one = dead_writer(&c, 1);
+    let lease = dead(&one);
+    let ids: Vec<String> = (2..=7).map(|n| format!("node-{n}")).collect();
+    let names: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let live = refreshed(&names, lease).live;
+    let ranked = oss_cluster::placement::reapers_for("node-1", live.iter(), 6);
+    let (spare, outside) = (ranked[2].to_owned(), ranked[3].to_owned());
+    let (_a, within, _) = reaper(&c, &one, &spare, 2, config(true));
+    let (_b, beyond, _) = reaper(&c, &one, &outside, 3, config(true));
+    assert!(within.may_reap("node-1", &live), "rank 3 is the spare");
+    assert!(!beyond.may_reap("node-1", &live), "rank 4 is outside");
+}

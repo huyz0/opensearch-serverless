@@ -227,6 +227,25 @@ impl ProactiveTakeover {
         self
     }
 
+    /// Whether this node may be a reaper of `dead_id` under `live`: among the
+    /// first `reapers + 1` there, filtered to this build or not, which is a
+    /// superset of [`ProactiveTakeover::due`] and of the log collector.
+    #[must_use]
+    pub fn may_reap(&self, dead_id: &str, live: &[NodeLease]) -> bool {
+        let spare = self.config.reapers.saturating_add(1);
+        let only = reapers_for(
+            dead_id,
+            live.iter().filter(|l| crate::read_forward::same_build(l)),
+            spare,
+        );
+        let any = reapers_for(
+            dead_id,
+            live.iter(),
+            super::dead_log_pass::REAPERS.saturating_add(1),
+        );
+        only.contains(&self.node_id.as_str()) || any.contains(&self.node_id.as_str())
+    }
+
     /// The dead nodes of `refreshed` this node acts for at `now_millis`:
     /// those it is a reaper of whose turn has come and whose epochs it has
     /// not already finished.
