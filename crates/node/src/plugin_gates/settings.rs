@@ -125,7 +125,7 @@ impl PluginSettings {
             return;
         };
         for (plugin, values) in by_plugin {
-            let data = serde_json::to_string(&values).unwrap_or_default();
+            let data = json_object(&values);
             if sent.get(plugin).is_some_and(|last| *last == data) {
                 continue;
             }
@@ -133,6 +133,37 @@ impl PluginSettings {
             sent.insert(plugin.to_owned(), data); // ALLOC: one entry a plugin.
         }
     }
+}
+
+/// `values` as a JSON object of strings (keys and values are plain words,
+/// quoted and escaped all the same).
+fn json_object(values: &BTreeMap<&str, String>) -> String {
+    fn quoted(out: &mut String, text: &str) {
+        out.push('"');
+        for c in text.chars() {
+            match c {
+                '"' | '\\' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                c if c.is_control() => out.push(' '),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+    }
+    // ALLOC: one message a plugin, only when its values are checked.
+    let mut out = String::from("{");
+    for (i, (key, value)) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        quoted(&mut out, key);
+        out.push(':');
+        quoted(&mut out, value);
+    }
+    out.push('}');
+    out
 }
 
 #[cfg(test)]
