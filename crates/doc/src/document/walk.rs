@@ -314,6 +314,11 @@ impl<'m, 'a> Parser<'m, 'a> {
         tok: Tok,
     ) -> Result<(), MappingError> {
         match leaf.ty() {
+            FieldType::Alias => {
+                return Err(MappingError::illegal_argument(&format!(
+                    "Cannot write to a field alias [{full}]."
+                )));
+            }
             FieldType::Knn => return self.vector_value(leaf, full, tok),
             FieldType::GeoPoint => return self.geo_value(leaf, full, tok),
             FieldType::GeoShape => return self.shape_value(leaf, full, tok),

@@ -555,3 +555,6 @@ src/suggest_reduce.rs	port	server/src/main/java/org/opensearch/search/suggest/Su
 src/suggest_reduce_tests.rs	new		tests of suggest_reduce.rs
 src/hybrid_explain.rs	new		the explanation of every sub-query for each kept hit of a hybrid search, under a combined score
 src/knn/byte.rs	new		the query vector check and target of a data_type byte field (docs/specs/knn-byte-vectors)
+src/mapping_unescape.rs	new		the decoder of a descriptor's escaped mapping text, split out of mapping.rs
+src/mapping_alias.rs	new		the field aliases of a mapping and the path each names (docs/specs/field-alias)
+src/alias_resolve.rs	new		field aliases in a search resolved to their targets before the query is built (docs/specs/field-alias)

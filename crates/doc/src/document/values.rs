@@ -75,6 +75,8 @@ pub fn take(leaf: &Leaf, tok: &Tok, at: At) -> Result<Taken, MappingError> {
         FieldType::Join => Err(MappingError::unsupported("join values")),
         // Read by the walker, which captures the query whole.
         FieldType::Percolator => Err(MappingError::unsupported("percolator values")),
+        // Refused by the walker before it reads a value.
+        FieldType::Alias => Err(MappingError::unsupported("alias values")),
     }
 }
 

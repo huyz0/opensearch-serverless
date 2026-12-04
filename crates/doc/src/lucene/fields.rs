@@ -226,6 +226,8 @@ impl Spec {
             FieldType::Join => (Shape::Join, IndexOptions::None, false, false),
             // Its values are extraction terms (`Spec::meta_term`) under its sub-fields.
             FieldType::Percolator => (Shape::Join, IndexOptions::None, false, false),
+            // An alias holds no values; the walker refuses a write to it.
+            FieldType::Alias => (Shape::Join, IndexOptions::None, false, false),
             FieldType::Number(n) => {
                 let shape = match n {
                     NumType::Byte | NumType::Short | NumType::Integer => Shape::Int,

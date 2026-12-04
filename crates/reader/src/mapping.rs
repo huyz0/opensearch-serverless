@@ -9,9 +9,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oss_rest::json::{Limits, Location, Token, TokenSink, Tokenizer};
+use oss_rest::json::{Limits, Tokenizer};
 
 use crate::dsl::tokens::{Kind, Parser, Recorder};
+use crate::mapping_unescape::Unescape;
 
 /// The most bytes a mapping's decoded text and tokens may take: the
 /// descriptor's own limit (`MAX_REGISTER_BYTES`) twice over.
@@ -121,35 +122,11 @@ pub struct Mapping {
     models: BTreeMap<String, String>,
     /// The `join` field, of which a mapping has at most one.
     join: Option<Join>,
+    /// Each field alias's name and the path it names.
+    pub(crate) aliases: BTreeMap<String, String>,
 }
 
 pub use crate::mapping_error::MappingError;
-
-/// Collects a JSON string's decoded pieces.
-struct Unescape {
-    text: String,
-}
-
-impl TokenSink for Unescape {
-    type Error = MappingError;
-
-    fn token(&mut self, token: Token<'_>) -> Result<(), MappingError> {
-        match token {
-            Token::Str { text, .. }
-                if self.text.len().saturating_add(text.len()) <= MAX_MAPPING_BYTES =>
-            {
-                self.text.push_str(text);
-                Ok(())
-            }
-            Token::Str { .. } => Err(MappingError("larger than its limit".into())),
-            _ => Err(MappingError("not a string".into())),
-        }
-    }
-
-    fn token_at(&mut self, token: Token<'_>, _: Location) -> Result<(), MappingError> {
-        self.token(token)
-    }
-}
 
 impl Mapping {
     /// Reads the mapping from its escaped form in a descriptor.
@@ -343,6 +320,7 @@ impl Mapping {
         let mut model = None;
         let mut positive = true;
         let mut relations = None;
+        let mut alias_path = None;
         let (mut analyzer, mut search, mut quote) = (None, None, None);
         while let Some(Kind::FieldName) = p.next_token() {
             let key = p.text();
@@ -350,6 +328,7 @@ impl Mapping {
             let text = p.text();
             match key {
                 "type" => ty = Some(text),
+                "path" => alias_path = Some(text),
                 "index" => indexed = text != "false",
                 "doc_values" => doc_values = text != "false",
                 "dimension" => dimension = text.parse::<u32>().ok(),
@@ -408,6 +387,9 @@ impl Mapping {
                 }
                 _ => p.skip_children(),
             }
+        }
+        if ty == Some("alias") {
+            return self.alias(name, alias_path);
         }
         if ty == Some("nested") {
             if self.nested.len() >= MAX_FIELDS {

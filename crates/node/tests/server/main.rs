@@ -43,6 +43,7 @@ mod boot_buckets;
 mod boot_cat_templates;
 mod boot_composite_date;
 mod boot_doc_alias;
+mod boot_field_alias;
 mod boot_follow_search;
 mod boot_get_cold;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
