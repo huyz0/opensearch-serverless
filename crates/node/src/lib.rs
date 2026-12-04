@@ -273,8 +273,6 @@ pub(crate) mod push_retry;
 #[cfg(feature = "writer")]
 pub mod push_sender;
 #[cfg(feature = "writer")]
-mod query_settings;
-#[cfg(feature = "writer")]
 pub mod read_forward;
 pub mod reader_ramp_setting;
 #[cfg(feature = "writer")]

@@ -6,6 +6,9 @@
 //! `oss_coordinator::cluster::settings`'s; this reads the register and writes
 //! it.
 
+#[path = "query_settings.rs"]
+mod query_settings;
+
 use std::io::Write;
 use std::sync::Arc;
 
@@ -258,7 +261,7 @@ impl ClusterService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let body = crate::query_settings::translate_write(&Self::body(req)?)?;
+        let body = query_settings::translate_write(&Self::body(req)?)?;
         self.update_with(&body, false, req, resp)
     }
 
