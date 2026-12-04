@@ -98,6 +98,24 @@ fn a_fuzzy_multi_match_refuses_what_opensearch_refuses() {
         reason(r#"{"multi_match":{"query":"a","fields":["title"],"prefix_length":-1}}"#),
         "No negative prefix length allowed."
     );
+    // After the type's own refusal, as the builder checks it.
+    assert_eq!(
+        reason(
+            r#"{"multi_match":{"query":"a","fields":["title"],"type":"phrase","fuzziness":1,"prefix_length":-1}}"#
+        ),
+        "Fuzziness not allowed for type [phrase]"
+    );
+    // A field that takes no fuzzy query is refused unless lenient.
+    let numeric = super::built(
+        r#"{"multi_match":{"query":"quikc","fields":["title","year"],"fuzziness":1}}"#,
+    )
+    .expect_err("refused");
+    assert!(
+        numeric
+            .reason
+            .contains("Can only use fuzzy queries on keyword and text fields"),
+        "{numeric:?}"
+    );
     // Without `fuzziness`, `prefix_length` changes nothing.
     assert_eq!(
         one(r#"{"multi_match":{"query":"quick","fields":["title"],"prefix_length":2}}"#),

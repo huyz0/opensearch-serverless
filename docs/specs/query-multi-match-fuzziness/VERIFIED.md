@@ -12,4 +12,6 @@ Each was seen red:
 
 `crates/node/tests/it/search_match_fuzziness.rs` was not a module of the `it` binary, so its tests, cited by [query-match-fuzziness](../query-match-fuzziness/VERIFIED.md), never ran. It is one now, and they pass.
 
+Two independent reviews: both MERGE. Their minor points are taken: a negative `prefix_length` is refused after the type's own checks, as the builder does, a non-lenient numeric field's refusal is tested, and the test plan names the test file.
+
 Run locally: `cargo test -p oss-reader --lib`, `cargo test -p oss-node --all-features --test it`, and `scripts/gate.sh --no-coverage`. Not run locally: coverage and mutation, which are left to CI.

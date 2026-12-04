@@ -7,7 +7,7 @@
 ## Change
 
 - **`best_fields` and `most_fields`** with `fuzziness` build each field's query as `match` builds it with the same options (`MultiMatchQuery` extends `MatchQuery`, and `MultiMatchQueryBuilder.doToQuery` hands it `fuzziness`, `prefix_length`, `max_expansions` and `fuzzy_transpositions`): each analysed term of a text field a fuzzy query, a keyword field's whole text one. The fields combine as they do without it, by `dis_max` with the type's tie breaker, each field's boost applied, a field whose type cannot take a fuzzy query matching nothing under `lenient`.
-- **`prefix_length`** is read, and a negative one refused with `illegal_argument_exception` "No negative prefix length allowed.", as `MultiMatchQueryBuilder.prefixLength` refuses it. Without `fuzziness` it changes nothing.
+- **`prefix_length`** is read, and a negative one refused with `illegal_argument_exception` "No negative prefix length allowed.", as `MultiMatchQueryBuilder.prefixLength` refuses it after the parse's own checks. Without `fuzziness` it changes nothing.
 - **`fuzzy_transpositions`** is kept for the fuzzy queries.
 
 - **Still differs:**
@@ -22,7 +22,7 @@
 
 ## Test plan
 
-- `crates/reader/src/dsl/queries/full_text_tests.rs`: parsing and the built query.
+- `crates/reader/src/dsl/queries/full_text_fuzzy_tests.rs`: parsing and the built query.
 - `crates/node/tests/it/search_match_fuzziness.rs`: through HTTP.
 
 ## S3 request budget

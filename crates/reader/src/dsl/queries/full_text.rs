@@ -270,12 +270,7 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
                     }
                 }
                 "fuzziness" => fuzziness = Some(super::term_level::parse_fuzziness(p)?),
-                "prefix_length" => {
-                    prefix_length = int_value(p)?;
-                    if prefix_length < 0 {
-                        return Err(DslError::illegal("No negative prefix length allowed."));
-                    }
-                }
+                "prefix_length" => prefix_length = int_value(p)?,
                 "fuzzy_transpositions" => transpositions = bool_value(p)?,
                 "operator" => m.operator = crate::dsl::query::parse_operator(p.text())?,
                 // ALLOC: one string a clause, bounded by the body's recording.
@@ -338,6 +333,10 @@ pub fn parse_multi_match(p: &mut Parser<'_>) -> Result<More, DslError> {
             p.location(),
             "[slop] not allowed for type [bool_prefix]",
         ));
+    }
+    // The builder's `prefixLength`, after the parse's own checks.
+    if prefix_length < 0 {
+        return Err(DslError::illegal("No negative prefix length allowed."));
     }
     if fuzziness.is_some() && m.kind == MultiType::BoolPrefix {
         return Err(unsupported("multi_match", "fuzziness"));
