@@ -1,4 +1,4 @@
-# 0122: The width of a search's shard fan-out is a setting, default unchanged
+# 0123: The width of a search's shard fan-out is a setting, default unchanged
 
 **Status:** Accepted after two independent reviews, 2026-12-04. The subagents were briefed with the code and four options (leave as is, a setting, a node-wide worker pool, parallel `_msearch`), not the author's choice. Both returned: add the setting with the default at 8, no pool yet, measure before any default changes, `_msearch` last.
 
