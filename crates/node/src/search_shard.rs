@@ -180,7 +180,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
         reserve: &dyn Fn(usize) -> std::io::Result<()>,
         overlay: bool,
     ) -> Result<ShardQuery<S>, Box<SearchError>> {
-        reserve(hits_bytes(source, &held.shard)).map_err(|e| {
+        let (held, view) = if overlay {
+            self.fresh_held(held, false)
+                .map_err(super::open_shard::into_error)?
+        } else {
+            (held, None)
+        };
+        let open = view.as_deref().unwrap_or(&held.shard);
+        reserve(hits_bytes(source, open)).map_err(|e| {
             // ALLOC: error path; one box and the names.
             Box::new(SearchError::on_shard(
                 429,
@@ -192,15 +199,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 },
             ))
         })?;
-        let (held, view) = if overlay {
-            self.fresh_held(held, false)
-                .map_err(super::open_shard::into_error)?
-        } else {
-            (held, None)
-        };
         let analyzer = Analyzer::standard(None);
         let hits = {
-            let open = view.as_deref().unwrap_or(&held.shard);
             search_with(open, index, source, &analyzer, held.pinned.as_deref()).map_err(|e| {
                 // ALLOC: error path; the index name and the node id.
                 Box::new(SearchError::on_shard(

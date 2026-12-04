@@ -281,3 +281,5 @@ mod template_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod templates_default_cost;
 mod update_route;
+
+mod search_view_budget;
