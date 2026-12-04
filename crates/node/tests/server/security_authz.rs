@@ -52,6 +52,24 @@ fn node_with(role: &str) -> Running {
 const LOGS_RW: &str = r#"{"cluster_permissions":["indices:data/write/bulk"],
     "index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read","write"]}]}"#;
 
+#[test]
+fn knn_cache_clear_checks_the_index_permission_for_post_and_get() {
+    let role = r#"{"cluster_permissions":[],"index_permissions":[{
+        "index_patterns":["payroll"],
+        "allowed_actions":["indices:admin/knn_clear_cache_action"]}]}"#;
+    let r = node_with(role);
+    for method in ["POST", "GET"] {
+        let allowed = send(&r, USER, method, "/_plugins/_knn/clear_cache/payroll", None);
+        assert_eq!(allowed.0, 200, "{allowed:?}");
+        let denied = send(&r, USER, method, "/_plugins/_knn/clear_cache/other", None);
+        assert_eq!(denied.0, 403, "{denied:?}");
+        assert!(
+            denied.1.contains("indices:admin/knn_clear_cache_action"),
+            "{denied:?}"
+        );
+    }
+}
+
 // docs/specs/security-authz AC-6
 #[test]
 fn every_registered_route_has_an_action_row() {

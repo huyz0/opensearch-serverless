@@ -341,6 +341,8 @@ fn an_assembled_node_answers_every_metric_fixture_as_stock_opensearch_did() {
 mod geo;
 #[path = "node_cluster/hybrid.rs"]
 mod hybrid;
+#[path = "node_cluster/knn_admin.rs"]
+mod knn_admin;
 #[path = "node_cluster/knn_nested.rs"]
 mod knn_nested;
 

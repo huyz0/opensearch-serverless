@@ -1,5 +1,17 @@
 use super::*;
 
+#[test]
+fn clearing_knn_cache_requires_its_index_action_for_post_and_get() {
+    let pattern = "/_plugins/_knn/clear_cache/{index}";
+    for method in [Method::Post, Method::Get] {
+        assert_eq!(
+            rule(Some(method), pattern),
+            Some(Rule::Index("indices:admin/knn_clear_cache_action"))
+        );
+    }
+    assert_eq!(rule(Some(Method::Put), pattern), None);
+}
+
 /// The scan the table replaced: the oracle of the table test.
 fn rule_scan(method: Option<Method>, pattern: &str) -> Option<Rule> {
     let Some(method) = method else {
