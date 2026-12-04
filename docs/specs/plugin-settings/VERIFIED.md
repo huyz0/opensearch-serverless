@@ -1,0 +1,7 @@
+- AC-1: `three_kinds_are_read_with_their_bounds`, `a_setting_that_is_not_a_bound_is_refused_naming_it` and `counts_duplicates_and_the_event_are_checked` in `crates/ext/tests/manifest_settings.rs`.
+- AC-2: `a_declared_setting_is_checked_delivered_at_start_and_again_when_it_changes` in `crates/node/tests/server/plugin_settings.rs`.
+- AC-3: `a_declared_setting_is_checked_delivered_at_start_and_again_when_it_changes` in `crates/node/tests/server/plugin_settings.rs`, and `the_defaults_are_sent_once_and_a_change_is_sent_when_it_happens` in `crates/node/src/plugin_settings.rs`.
+- AC-4: `a_declared_setting_is_checked_delivered_at_start_and_again_when_it_changes` in `crates/node/tests/server/plugin_settings.rs`, and `an_event_with_data_is_version_two_and_round_trips` in `crates/ext/tests/lifecycle.rs`.
+- AC-5: `an_event_without_data_keeps_its_version_one_bytes`, `an_event_with_data_is_version_two_and_round_trips` and `data_is_bounded_inclusive_and_trailing_bytes_are_refused` in `crates/ext/tests/lifecycle.rs`.
+- AC-6: `a_declared_setting_is_checked_delivered_at_start_and_again_when_it_changes` in `crates/node/tests/server/plugin_settings.rs`.
+- AC-7: `a_declared_setting_is_checked_delivered_at_start_and_again_when_it_changes` in `crates/node/tests/server/plugin_settings.rs` (no event while nothing changed). NOT-RUN: a request-meter count on an S3 emulator.

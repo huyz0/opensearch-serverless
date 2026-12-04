@@ -51,6 +51,7 @@ fn event(kind: &str, index: &str) -> Event {
         tenant: "t".into(),
         index: index.into(),
         at_ms: 1,
+        data: String::new(),
     }
 }
 

@@ -18,6 +18,9 @@ pub use crate::manifest_native::{Allocator, PanicMode, Threading};
 pub use crate::manifest_schedules::{Discovery, Schedule};
 use crate::version::{VersionError, abi_accepted_against, pack_abi};
 
+pub use crate::manifest_routes::Route;
+pub use crate::manifest_settings::{PluginSetting, SettingKind};
+
 /// The plugin API this host speaks, `(major, minor)`.
 pub const PLUGIN_API: (u16, u16) = (1, 0);
 
@@ -29,6 +32,7 @@ const EVENTS: &[&str] = &[
     "index.created",
     "index.deleted",
     "meta.changed",
+    "settings.changed",
 ];
 
 /// Why a manifest was refused.
@@ -66,51 +70,6 @@ impl ManifestPoint {
     }
 }
 
-/// A REST route a plugin declares.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Route {
-    pub(crate) method: String,
-    pub(crate) path: String,
-    pub(crate) action: String,
-    pub(crate) query: Vec<String>,
-    pub(crate) max_in: Option<u32>,
-    pub(crate) max_out: Option<u32>,
-}
-
-impl Route {
-    /// The HTTP method.
-    pub fn method(&self) -> &str {
-        &self.method
-    }
-
-    /// The path, with `{name}` segments.
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-
-    /// The action name the route asks to be authorised as.
-    pub fn action(&self) -> &str {
-        &self.action
-    }
-
-    /// The query parameters the route takes, besides its path's.
-    pub fn query(&self) -> &[String] {
-        &self.query
-    }
-
-    /// The most request-body bytes the route declares, when it declares one;
-    /// otherwise the `rest` point's ceiling applies.
-    pub fn max_in(&self) -> Option<u32> {
-        self.max_in
-    }
-
-    /// The most response-body bytes the route declares, when it declares one;
-    /// otherwise the `rest` point's ceiling applies.
-    pub fn max_out(&self) -> Option<u32> {
-        self.max_out
-    }
-}
-
 /// A plugin's manifest, validated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
@@ -122,6 +81,7 @@ pub struct Manifest {
     events: Vec<String>,
     topics: Vec<String>,
     schedules: Vec<Schedule>,
+    settings: Vec<PluginSetting>,
     capabilities: Vec<Capability>,
     budget: Budget,
     limits: Limits,
@@ -172,6 +132,7 @@ impl Manifest {
                 "events",
                 "topics",
                 "schedules",
+                "settings",
                 "capabilities",
                 "budget",
                 "limits",
@@ -190,6 +151,7 @@ impl Manifest {
         let routes = crate::manifest_routes::routes(&top, &points)?;
         let events = events(&top, &points)?;
         let topics = crate::manifest_topics::topics(&top, &points, &events)?;
+        let settings = crate::manifest_settings::settings(&top, &id, &events)?;
         let capabilities = capabilities(&top)?;
         let schedules = crate::manifest_schedules::schedules(&top, &points, &capabilities)?;
         Ok(Self {
@@ -201,6 +163,7 @@ impl Manifest {
             events,
             topics,
             schedules,
+            settings,
             capabilities,
             budget: budget(&top)?,
             limits: limits(&top)?,
@@ -286,6 +249,11 @@ impl Manifest {
     /// The kinds of scheduled job it declares.
     pub fn schedules(&self) -> &[Schedule] {
         &self.schedules
+    }
+
+    /// The settings it declares, each under `plugins.<id>.`.
+    pub fn settings(&self) -> &[PluginSetting] {
+        &self.settings
     }
 
     /// The capabilities it asks for.
