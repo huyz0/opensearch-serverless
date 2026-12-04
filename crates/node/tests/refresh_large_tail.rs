@@ -11,6 +11,7 @@ mod support;
 
 use oss_node::boot::{NodeConfig, start};
 use oss_testkit::TempDir;
+use std::time::{Duration, Instant};
 
 const DOCS: usize = 5;
 const DOC_BYTES: usize = 3 << 20;
@@ -127,18 +128,30 @@ fn a_lost_register_of_a_published_shard_never_answers_with_fewer_documents() {
         support::request(addr, "POST", "/lost/_refresh", None).status,
         200
     );
+    // Refresh confirms visibility while the first lazy publish can still be
+    // in flight. This case needs a published register before removing it.
+    let started = Instant::now();
     let mut removed = 0;
-    let mut stack = vec![dir.path().to_path_buf()];
-    while let Some(d) = stack.pop() {
-        for entry in std::fs::read_dir(&d).expect("dir").flatten() {
-            let path = entry.path();
-            let name = path.display().to_string();
-            if path.is_dir() {
-                stack.push(path);
-            } else if name.contains("/lost#") && name.ends_with("/manifest") {
-                std::fs::remove_file(&path).expect("removes");
-                removed += 1;
+    while removed == 0 {
+        let mut stack = vec![dir.path().to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for entry in std::fs::read_dir(&d).expect("dir").flatten() {
+                let path = entry.path();
+                let name = path.display().to_string();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if name.contains("/lost#") && name.ends_with("/manifest") {
+                    std::fs::remove_file(&path).expect("removes");
+                    removed += 1;
+                }
             }
+        }
+        if removed == 0 {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the published commit register was found"
+            );
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
     assert!(removed > 0, "the commit register was found");
