@@ -285,3 +285,4 @@ mod templates_default_cost;
 mod update_route;
 
 mod search_view_budget;
+mod vector_refresh_publication;

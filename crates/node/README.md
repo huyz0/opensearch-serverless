@@ -79,3 +79,13 @@ policy snapshot. A denied name refuses the whole batch; DLS/FLS/masking and
 unverifiable resolution are explicit 501 responses. It reuses the existing
 policy cache and local audit queue, with no new store calls or polling. See
 [security-multi-get](../../docs/specs/security-multi-get/SPEC.md).
+
+Vector mappings require a published refresh while the tail indexer cannot
+represent vectors. Scalar/text mappings retain existing tail-only visibility;
+no defaults change. See `docs/specs/vector-refresh-publication`.
+
+A vector refresh may now incur the existing segment/blob upload and commit
+register write even when a tail grant is available, because vector tails are
+not searchable. No per-index timer is added. Unpublished vector search and
+booted newest-commit asks are separate, unqualified public surfaces.
+
