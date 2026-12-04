@@ -752,5 +752,6 @@ src/boot/heartbeat/decide.rs	new		a watcher turns a silent node into a verdict: 
 src/boot/heartbeat/wire.rs	new		the signed ping and probe a watcher sends over the transport (ADR 0113 stage 2); the Java has no heartbeat
 src/boot/heartbeat/anchor.rs	new		stamps the lease for the anchor while every live node answers heartbeats (ADR 0113 stage 2); the Java stamps the lease time only
 src/nodes_route/roles.rs	new		the roles a node is shown with, without the one that is for its peers (ADR 0113 stage 2); moved out of nodes_route.rs
+src/template_route/legacy_store.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestPutIndexTemplateAction.java@3.10.0	legacy _template put, get and delete, kept as composable index templates under a reserved name
 src/plugin_gates/settings.rs	new		the settings the loaded plugins declare, checked on PUT and delivered to them as settings.changed
 tests/server/plugin_settings.rs	new		a node with a plugin that declares settings: defaults, refusal, delivery

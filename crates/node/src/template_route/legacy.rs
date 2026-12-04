@@ -1,11 +1,12 @@
 //! `GET|HEAD /_template[/{name}]` and `GET /_cat/templates[/{name}]`, as
 //! clients and Dashboards ask for them.
 //!
-//! This node stores no legacy (`_template`) templates, so a legacy get
-//! answers what stock answers when there are none: `{}`, with 404 when a
-//! name was given. `_cat/templates` draws the composable index templates,
-//! as stock draws them after the legacy ones, from the template set's
-//! cached snapshot; with templates off it draws none.
+//! With index templates on, legacy (`_template`) templates are stored and
+//! served by `legacy_store`; with them off a legacy get answers
+//! what stock answers when there are none: `{}`, with 404 when a name was
+//! given. `_cat/templates` draws the legacy templates, then the composable
+//! ones, from the template set's cached snapshot; with templates off it
+//! draws none.
 //!
 //! Ported from `RestGetIndexTemplateAction` and `RestTemplatesAction`
 //! (server/src/main/java/org/opensearch/rest/action/) at OpenSearch 3.10.0.
@@ -23,6 +24,18 @@ use crate::route_util::{flag, send_table};
 const GET_PARAMS: &[&str] = &[
     "flat_settings",
     "local",
+    "master_timeout",
+    "cluster_manager_timeout",
+];
+
+/// What a legacy put or delete takes: `create`, and what has nothing to do.
+const WRITE_PARAMS: &[&str] = &[
+    "create",
+    "order",
+    "cause",
+    "include_type_name",
+    "timeout",
+    "flat_settings",
     "master_timeout",
     "cluster_manager_timeout",
 ];
@@ -93,7 +106,9 @@ fn cat(
     let pattern = req.path_param("name").map(|n| n.into_owned());
     let mut table = Table::new(COLUMNS).with_aliases(ALIASES);
     if let Some(templates) = templates {
-        for (name, body) in templates.index_templates(req)? {
+        let mut all = templates.legacy_templates(req)?;
+        all.extend(templates.index_templates(req)?);
+        for (name, body) in all {
             if pattern
                 .as_deref()
                 .is_some_and(|p| !oss_doc::mapping::simple_match(p, &name))
@@ -131,7 +146,33 @@ pub fn routes(
     let mut router = router;
     for path in ["/_template", "/_template/{name}"] {
         for method in [Method::Get, Method::Head] {
-            router = router.route(method, path, GET_PARAMS, legacy)?;
+            router = match &templates {
+                Some(service) => {
+                    let service = Arc::clone(service);
+                    router.route(
+                        method,
+                        path,
+                        GET_PARAMS,
+                        move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                            service.handle_legacy(req, resp)
+                        },
+                    )?
+                }
+                None => router.route(method, path, GET_PARAMS, legacy)?,
+            };
+        }
+    }
+    if let Some(service) = &templates {
+        for method in [Method::Put, Method::Post, Method::Delete] {
+            let service = Arc::clone(service);
+            router = router.route(
+                method,
+                "/_template/{name}",
+                WRITE_PARAMS,
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                    service.handle_legacy(req, resp)
+                },
+            )?;
         }
     }
     for path in ["/_cat/templates", "/_cat/templates/{name}"] {
