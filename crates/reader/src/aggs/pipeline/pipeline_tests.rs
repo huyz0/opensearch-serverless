@@ -227,13 +227,15 @@ fn bad_bodies_fail_as_java_fails() {
         reason(r#""buckets_path":"t>_count","format":"0.0""#)
             .contains("not supported by this node yet")
     );
-    // Under another aggregation, or over a path of more than two elements.
+    // Under another aggregation it is validated against the aggregations beside it.
     let nested = r#"{"aggs":{"t":{"terms":{"field":"f"},"aggs":{"p":{"avg_bucket":{"buckets_path":"a>b"}}}}}}"#;
     let failure = parse_chunks([nested.as_bytes()])
         .expect_err("refused")
         .into_failure();
     assert!(
-        failure.reason.contains("not supported by this node yet"),
+        failure
+            .reason
+            .contains("No aggregation found for path [a>b]"),
         "{}",
         failure.reason
     );

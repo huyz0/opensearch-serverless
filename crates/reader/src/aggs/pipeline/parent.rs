@@ -10,7 +10,7 @@ use std::io;
 use oss_doc::mapping::json::{Json, java_cmp, parse};
 
 use crate::aggs::metric::double::write_java_double;
-use crate::aggs::pipeline::compute::resolve;
+use crate::aggs::pipeline::compute::{self, member, resolve};
 use crate::aggs::pipeline::script;
 use crate::aggs::pipeline::{BucketValue, PipelineAgg, PipelineKind, SiblingOptions};
 
@@ -112,31 +112,44 @@ pub fn apply_nested(body: &[u8], pipelines: &[&PipelineAgg], typed: bool) -> io:
             .collect();
         // ALLOC: one name a level of nesting, bounded by the nesting limit.
         let path: Vec<&str> = host.split('>').skip(1).collect();
-        run_at(&mut tree, &path, &held, typed)?;
+        // A sibling pipeline works inside each bucket of its host, which a
+        // reduce does before the host's own parent pipelines run.
+        let (parents, siblings): (Vec<&PipelineAgg>, Vec<&PipelineAgg>) =
+            held.into_iter().partition(|p| p.kind.is_parent());
+        if !siblings.is_empty() {
+            run_at(&mut tree, &path, &mut |host| {
+                siblings_in(host, &siblings, typed)
+            })?;
+        }
+        if !parents.is_empty() {
+            run_at(&mut tree, &path, &mut |host| {
+                apply_tree(host, &parents, typed).map(|_| ())
+            })?;
+        }
     }
     Ok(tree.to_json().into_bytes())
 }
 
-/// Runs `held` over the aggregation `path` names beneath `node`, in every
-/// bucket of `node` (or in `node` itself when it holds none).
-fn run_at(node: &mut Json, path: &[&str], held: &[&PipelineAgg], typed: bool) -> io::Result<()> {
+/// Runs `leaf` over the aggregation `path` names beneath `node`, in every
+/// bucket of `node` (or over `node` itself when `path` is empty).
+fn run_at(
+    node: &mut Json,
+    path: &[&str],
+    leaf: &mut dyn FnMut(&mut Json) -> io::Result<()>,
+) -> io::Result<()> {
     let Some((first, rest)) = path.split_first() else {
-        return Ok(());
+        return leaf(node);
     };
-    let visit = |container: &mut Json| -> io::Result<()> {
+    let mut visit = |container: &mut Json| -> io::Result<()> {
         let Json::Obj(members) = container else {
             return Ok(());
         };
         let found = members
             .iter_mut()
             .find(|(k, _)| k == first || k.split_once('#').is_some_and(|(_, n)| n == *first));
-        let Some((_, inner)) = found else {
-            return Ok(());
-        };
-        if rest.is_empty() {
-            apply_tree(inner, held, typed).map(|_| ())
-        } else {
-            run_at(inner, rest, held, typed)
+        match found {
+            Some((_, inner)) => run_at(inner, rest, leaf),
+            None => Ok(()),
         }
     };
     let Json::Obj(members) = node else {
@@ -147,6 +160,44 @@ fn run_at(node: &mut Json, path: &[&str], held: &[&PipelineAgg], typed: bool) ->
         Some((_, Json::Obj(items))) => items.iter_mut().try_for_each(|(_, b)| visit(b)),
         _ => visit(node),
     }
+}
+
+/// Adds each sibling pipeline's result to every bucket of `host`: the value
+/// computed over the sub-aggregation of that bucket its path names.
+fn siblings_in(host: &mut Json, siblings: &[&PipelineAgg], typed: bool) -> io::Result<()> {
+    let Json::Obj(members) = host else {
+        return Ok(());
+    };
+    // ALLOC: one reference a bucket of the host, at most the 65,535-bucket limit.
+    let buckets: Vec<&mut Json> = match members.iter_mut().find(|(k, _)| k == "buckets") {
+        // ALLOC: as above.
+        Some((_, Json::Arr(items))) => items.iter_mut().collect(),
+        // ALLOC: as above.
+        Some((_, Json::Obj(items))) => items.iter_mut().map(|(_, b)| b).collect(),
+        _ => return Ok(()),
+    };
+    for bucket in buckets {
+        for pipe in siblings {
+            let target = member(bucket, &pipe.agg).map(Json::to_json);
+            let Some(target) = target else { continue };
+            // ALLOC: one result a bucket, bounded by the bucket limit.
+            let mut body = vec![b'{'];
+            compute::write_result(&mut body, pipe, target.as_bytes())?;
+            body.push(b'}');
+            let result = parse(&body)
+                .map_err(|_| io::Error::other("a pipeline aggregation's result is not JSON"))?;
+            if let Json::Obj(fields) = bucket {
+                let key = if typed {
+                    // ALLOC: one key a bucket.
+                    format!("{}#{}", pipe.kind.result_type(), pipe.name)
+                } else {
+                    pipe.name.clone() // ALLOC: as above.
+                };
+                fields.push((key, result));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The pipelines in the order they run: request order, except that one that

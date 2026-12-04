@@ -102,6 +102,38 @@ fn a_parent_pipeline_in_a_nested_histogram_runs_in_each_outer_bucket() {
     }
 }
 
+const NESTED_SIBLING: &str = r#"{"size":0,"aggs":{"outer":{"histogram":{"field":"year","interval":100},"aggs":{"inner":{"histogram":{"field":"year","interval":10}},"most":{"max_bucket":{"buckets_path":"inner>_count"}}}}}}"#;
+
+/// A sibling pipeline in a bucket reads the sub-aggregation beside it in that
+/// bucket and writes its result there.
+#[test]
+fn a_sibling_pipeline_in_a_bucket_is_written_in_each_bucket() {
+    let (status, plain) = post("", NESTED_SIBLING);
+    assert_eq!(status, 200, "{plain}");
+    let tree: serde_json::Value = serde_json::from_str(&plain).expect("json");
+    for outer in tree["aggregations"]["outer"]["buckets"]
+        .as_array()
+        .expect("buckets")
+    {
+        let best = outer["inner"]["buckets"]
+            .as_array()
+            .expect("inner")
+            .iter()
+            .filter_map(|b| b["doc_count"].as_f64())
+            .fold(f64::MIN, f64::max);
+        assert_eq!(outer["most"]["value"].as_f64(), Some(best), "{outer}");
+    }
+    let (status, typed) = post("typed_keys=true", NESTED_SIBLING);
+    assert_eq!(status, 200, "{typed}");
+    assert!(
+        typed.contains(r#""bucket_metric_value#most":{"value":"#),
+        "{typed}"
+    );
+    let bad = NESTED_SIBLING.replace("inner>_count", "nope>_count");
+    let (status, text) = post("", &bad);
+    assert_eq!(status, 400, "{text}");
+}
+
 const SERIAL: &str = r#"{"size":0,"aggs":{"h":{"histogram":{"field":"year","interval":10},"aggs":{"s":{"sum":{"field":"year"}},"sd":{"serial_diff":{"buckets_path":"s","lag":1}}}}}}"#;
 
 /// docs/specs/pipeline-aggs-serial-diff AC-6: a `serial_diff` inside a
