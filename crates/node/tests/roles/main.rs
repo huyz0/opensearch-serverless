@@ -14,6 +14,7 @@ mod forward;
 mod index_cache;
 mod manifest_docs;
 mod orphan_timer;
+mod owner_cache;
 mod publish_age;
 mod publish_read;
 mod reclaim_gate;
