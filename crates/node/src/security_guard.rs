@@ -97,6 +97,31 @@ impl AuthGuard {
                             challenge: None,
                         }
                     }
+                    crate::security_tenant::Refusal::Unsupported => {
+                        self.audit(
+                            req,
+                            Category::MissingPrivileges,
+                            Some(&identity),
+                            Some(501),
+                            Some("tenant namespace is not isolated"),
+                        );
+                        let error = oss_rest::RestError::exception(
+                            501,
+                            oss_rest::Exception::new(
+                                "unsupported_operation_exception",
+                                "Named and private tenant namespaces are not isolated",
+                            ),
+                        );
+                        // ALLOC: fixed bounded error body, on refusal only.
+                        let mut body = Vec::new();
+                        let _ = error.write_body(&mut body);
+                        Denial {
+                            status: 501,
+                            content_type: oss_rest::JSON,
+                            body: String::from_utf8_lossy(&body).into_owned(),
+                            challenge: None,
+                        }
+                    }
                 })
             });
         match checked {

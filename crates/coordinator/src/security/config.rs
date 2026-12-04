@@ -320,6 +320,20 @@ impl Config {
         access.insert(who.name.to_owned(), true);
         access.into_iter().collect()
     }
+
+    /// The explicit shared global grant, independent of the private tenant's
+    /// name. A user named `global_tenant` does not acquire or upgrade it merely
+    /// by holding its own private tenant.
+    pub fn global_tenant_access<'a>(&self, who: impl Into<Who<'a>>) -> Option<bool> {
+        let who = who.into();
+        if self.is_admin(who) {
+            return Some(true);
+        }
+        self.authz
+            .tenants_granted(&self.roles_of(who), &["global_tenant"])
+            .get("global_tenant")
+            .copied()
+    }
 }
 
 /// A JSON string's content: `text` with what a string cannot hold escaped.

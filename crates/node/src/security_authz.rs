@@ -432,11 +432,7 @@ fn read_only(
 ) -> Option<String> {
     let held = crate::security_tenant::access(config, user, req.tenant()).ok()??;
     let read = matches!(req.method(), Some(Method::Get | Method::Head));
-    let expression = match req.path_param("index") {
-        Some(Some(e)) => Some(e),
-        _ => None,
-    };
-    if held || !crate::security_tenant::read_only_refuses(rule, expression.as_deref(), read) {
+    if held || !crate::security_tenant::read_only_refuses(rule, read) {
         return None;
     }
     Some(match rule {
