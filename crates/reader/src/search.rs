@@ -232,7 +232,9 @@ pub fn search_with<S: BlobStore + 'static>(
     analyzer: &Analyzer,
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
 ) -> Result<Hits, ShardError> {
-    crate::suggest_term::searched(shard, source, analyzer, |s| {
+    let source = crate::alias_resolve::resolve_source(source, &shard.meta.mapping)
+        .map_err(ShardError::bad_request)?;
+    crate::suggest_term::searched(shard, &source, analyzer, |s| {
         search_shared(shard, index, s, analyzer, pinned, None)
     })
 }
@@ -247,6 +249,8 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     pinned: Option<&dyn crate::pinned::PinnedTokens>,
     shared: Option<&crate::knn::KnnResults>,
 ) -> Result<Hits, ShardError> {
+    let source = &*crate::alias_resolve::resolve_source(source, &shard.meta.mapping)
+        .map_err(ShardError::bad_request)?;
     if let Some(h) = crate::hybrid::of(source) {
         return crate::hybrid::search(shard, index, source, analyzer, pinned, h);
     }

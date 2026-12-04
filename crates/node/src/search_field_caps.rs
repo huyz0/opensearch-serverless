@@ -92,10 +92,20 @@ fn flag(leaf: &oss_doc::mapping::Leaf, name: &str) -> bool {
 
 fn caps_of(mapping: &Mapping, patterns: &[&str]) -> BTreeMap<String, Cap> {
     let mut out = BTreeMap::new();
-    for (name, leaf) in mapping.leaves() {
-        if !patterns.iter().any(|p| glob(p, &name)) {
+    let leaves = mapping.leaves();
+    for (name, leaf) in &leaves {
+        if !patterns.iter().any(|p| glob(p, name)) {
             continue;
         }
+        // An alias reports its target's capabilities, as stock does.
+        let leaf = match leaf.ty() {
+            FieldType::Alias => leaf
+                .get("path")
+                .and_then(Value::text)
+                .and_then(|path| leaves.iter().find(|(n, _)| n == path))
+                .map_or(*leaf, |(_, target)| *target),
+            _ => *leaf,
+        };
         let ty = leaf.ty();
         let aggregatable = match ty {
             FieldType::Text => flag(leaf, "fielddata"),
@@ -103,7 +113,7 @@ fn caps_of(mapping: &Mapping, patterns: &[&str]) -> BTreeMap<String, Cap> {
         };
         // ALLOC: one entry a matching field, at most the mapping's field limit.
         out.insert(
-            name,
+            name.clone(),
             Cap {
                 ty: ty.name(),
                 searchable: flag(leaf, "index"),

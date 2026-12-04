@@ -365,6 +365,7 @@ impl Leaf {
                     }
                 }
             }
+            FieldType::Alias => self.check_alias_path(name)?,
             FieldType::Date => {
                 let format = self
                     .get("format")

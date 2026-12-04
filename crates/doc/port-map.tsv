@@ -77,3 +77,5 @@ src/mapping/knn_encoder.rs	new		refuse unsupported binary quantization on new ma
 src/ip.rs	port	libs/common/src/main/java/org/opensearch/common/network/InetAddresses.java@3.10.0	ipStringToBytes and toAddrString, with Lucene's InetAddressPoint.encode and decode (16 bytes, IPv4 mapped into IPv6)
 src/ip_tests.rs	new		IP text parsed and written as InetAddresses and InetAddressPoint do
 src/mapping/date_pattern.rs	port	server/src/main/java/org/opensearch/common/time/DateFormatters.java@3.10.0	java.time patterns and the strict named formats read to milliseconds, with the resolver defaults of DateFormatters.from
+src/mapping/alias.rs	port	server/src/main/java/org/opensearch/index/mapper/FieldAliasMapper.java@3.10.0	the alias path checks of FieldAliasMapper and MappingLookup.checkFieldAliases
+tests/field_alias.rs	new		alias fields in a mapping and a document (docs/specs/field-alias)

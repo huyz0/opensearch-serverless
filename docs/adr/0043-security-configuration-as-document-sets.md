@@ -2,6 +2,35 @@
 
 **Status:** Accepted after independent review, 2026-11-24
 
+## Local invalidation amendment, 2026-12-04
+
+Accepted after two independent reviews, 2026-12-04 ([spec](../specs/security-local-revocation/SPEC.md)).
+A snapshot whose generation predates a local write attempt cannot be used as a
+fallback after a failed reload. The invalidation happens after every attempted
+document-set mutation, even an error (a register response may be lost after
+commit), and once when an attempted bulk PATCH ends or fails (earlier writes may commit
+before a later failure). Invalidation is deferred to the batch outcome, avoiding
+one reload per document under concurrent traffic. Overlapping requests may
+finish under the earlier snapshot. Validation-only refusals do not invalidate.
+
+Keeping that known-old snapshot for the ordinary three-interval outage grace
+would let a successfully deleted user or revoked mapping retain its grant on
+the node that accepted the change. Re-reading on every request would add a
+billed request per denied call during an outage. Instead, return 503 while the
+existing one-second refresh backoff holds. No notification write, polling task,
+new S3 call site, cache allocation or unbounded fan-out is introduced. Failed
+write attempts that previously retained a warm snapshot now trigger one bounded
+lazy reload: normally five markers plus required policy content, or one failed marker and
+then backoff. Successful writes and steady-state requests retain their budgets. Availability
+after an uncertain mutation is reduced deliberately; administrators are refused
+too until the node can reload policy.
+
+The remote last-good grace is unchanged: normally one interval for a peer's
+change, strictly less than three intervals of snapshot age during an outage.
+Old binaries keep the old local fallback until upgraded, and Java Security
+configuration is not synchronized with these document sets. Mixed-version
+operation does not provide stronger cluster-wide revocation than that.
+
 ## Context
 
 The roadmap puts a subset of the security plugin native: roles, role mappings, internal users, tenants and action groups, basic authentication, and index and cluster permissions. Stock keeps this in the `.opendistro_security` system index and a cluster-state-fed cache; there is neither here. The Java shell has no store for it (its probes ran the real plugin over its own index shim). Recorded from the stock 3.10.0 node with the real plugin: `fixtures/compat/security/` (management API answers, 401 and 403 bodies, the denied wildcard, `authinfo`).

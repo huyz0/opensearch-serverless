@@ -8,6 +8,7 @@
 //! (docs/roadmap.md).
 
 pub mod aggs;
+pub mod alias_resolve;
 mod boolean_query;
 pub mod commit_push;
 pub mod date;
@@ -32,8 +33,10 @@ pub mod ltr;
 pub mod lucene_query;
 mod lucene_range;
 pub mod mapping;
+mod mapping_alias;
 mod mapping_error;
 mod mapping_types;
+mod mapping_unescape;
 pub mod numbers;
 pub mod numbers_decimal;
 pub mod open_cost;
