@@ -22,11 +22,14 @@ rule would require target resolution in this guard and is not claimed.
 - AC-2: Missing membership remains 403, malformed/duplicate selection 400, missing/wrong credentials 401. Global aliases are served only by explicit role/admin grants, independent of a private username equal to `global_tenant`; a read-only grant cannot become writable through that collision. An absent header preserves existing behavior.
 - AC-3: A read-only global selection refuses direct and alias-based index writes, including non-Dashboards names, while reads work. The refusal never performs an alias-target lookup.
 - AC-4: Two independent HTTP nodes over one emulator give the same refusals. After warming policy, repeated refused selections add exactly zero requests and zero read/written bytes, with no LIST, write fan-out, timer or new cache.
+- AC-5: If policy changes after admission, route authorization rechecks tenant membership against the same held snapshot that supplies route permissions. Removing a global tenant grant cannot turn a selected request into an unrestricted one, even when an independent index permission remains. The refusal precedes the handler on index and open routes and adds zero warm store requests or bytes.
 
 ## Cost and bounds
 
 Membership comes from the existing bounded policy snapshot. New checks use only
-the already parsed tenant and action. Cold/refresh behavior, policy-update
+the already parsed tenant and action. The route authorizer reuses its held
+snapshot for membership and its read-only decision rather than loading another
+configuration or ignoring a revoked grant. Cold/refresh behavior, policy-update
 fan-out and recovery are unchanged; warm/idle extra requests and bytes are zero.
 Refusing all index writes in a read-only selection protects aliases without a
 per-request metadata lookup. No per-index or per-tenant polling or namespace

@@ -22,6 +22,42 @@ pub enum Refusal {
 /// What a request's tenant came to: no tenant, or one and whether it writes.
 pub type Access = Option<bool>;
 
+/// The same bounded tenant refusal at admission and route authorization.
+pub(crate) fn denial(refusal: Refusal) -> oss_rest::Denial {
+    match refusal {
+        Refusal::Malformed => oss_rest::Denial {
+            status: 400,
+            content_type: "text/plain; charset=UTF-8",
+            body: "Invalid securitytenant header".to_owned(),
+            challenge: None,
+        },
+        Refusal::Forbidden(_) => oss_rest::Denial {
+            status: 403,
+            content_type: "text/plain; charset=UTF-8",
+            body: "Forbidden".to_owned(),
+            challenge: None,
+        },
+        Refusal::Unsupported => {
+            let error = oss_rest::RestError::exception(
+                501,
+                oss_rest::Exception::new(
+                    "unsupported_operation_exception",
+                    "Named and private tenant namespaces are not isolated",
+                ),
+            );
+            // ALLOC: fixed bounded error body, on refusal only.
+            let mut body = Vec::new();
+            let _ = error.write_body(&mut body);
+            oss_rest::Denial {
+                status: 501,
+                content_type: oss_rest::JSON,
+                body: String::from_utf8_lossy(&body).into_owned(),
+                challenge: None,
+            }
+        }
+    }
+}
+
 /// The tenant `name` stands for, for a caller called `user`.
 fn resolve<'a>(name: &'a str, user: &'a str) -> &'a str {
     match name {

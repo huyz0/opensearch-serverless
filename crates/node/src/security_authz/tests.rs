@@ -120,6 +120,10 @@ fn an_outage_is_not_audited_as_a_privilege_decision() {
         decision_category(Some(403)),
         Some(Category::MissingPrivileges)
     );
+    assert_eq!(
+        decision_category(Some(501)),
+        Some(Category::MissingPrivileges)
+    );
     assert_eq!(decision_category(Some(503)), None);
 }
 

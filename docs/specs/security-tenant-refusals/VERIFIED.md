@@ -28,3 +28,20 @@ new refusal is dependable; no live policy, service, deployment or merge was used
 
 Rebased unchanged onto main `28af1251` through the hook and action-scope
 prerequisites; the reviewed diff was preserved.
+
+## Admission and authorization snapshot changes
+
+- AC-5: The two HTTP regressions in `crates/node/tests/server/security_tenant_recheck.rs` remove only the selected
+global tenant grant through the supported management API after real guard
+admission and before the real route authorizer runs. The independent index-write
+grant remains. On the original tenant slice plus the tests alone, both fail:
+the index write returns 201 and the Open information route returns 200, each
+instead of 403. A clean-rebuilt fixed run passes both, never runs the handler,
+and pins zero additional warm requests, read bytes and written bytes during
+revalidation. No-tenant requests retain their independent permission.
+
+The same focused run passes all 17 tenant/audit HTTP tests, including the
+existing two-node warm-budget and unsupported-tenant audit regressions. This is
+not a full gate or a new stock recording. Two independent reviews accepted the
+revalidation and shared refusal rendering without findings. The final rebased
+slice's full gate and hosted review evidence are recorded in its delivery PR.

@@ -47,3 +47,14 @@ warm path. No format or distributed protocol changes. All serving nodes must be
 upgraded before relying on the new refusal because old binaries may still
 accept nonisolated selection. Tenant documents remain administrable as policy;
 their existence does not enable an isolated namespace.
+
+The route authorizer revalidates tenant access against the same held policy
+snapshot it uses for route permissions, before any handler or action grant is
+considered. It carries that checked access into the read-only decision. A policy
+update between admission and authorization must not combine an earlier tenant
+admission with a later missing tenant grant to bypass the read-only rule. Tenant
+lookup errors remain refusals rather than becoming an absent selection. This
+uses the configuration the authorizer already holds, with no new store read,
+cache, version mechanism or propagation cost. Admission and authorization share
+the same bounded error rendering; unsupported tenants retain their typed 501
+and privilege-denial audit category.
