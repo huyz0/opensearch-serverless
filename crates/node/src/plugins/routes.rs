@@ -39,6 +39,10 @@ struct PluginRoute {
     method: PluginMethod,
     path_names: Vec<String>,
     query: Vec<String>,
+    /// The route's own request-body ceiling, when it declares one.
+    max_in: Option<u32>,
+    /// The route's own response ceiling, when it declares one.
+    max_out: Option<u32>,
     now: fn() -> u64,
 }
 
@@ -129,7 +133,10 @@ impl Handler for PluginRoute {
                 "the rest point is not defined",
             ));
         };
-        let (max_in, max_out) = (spec.max_in as usize, spec.max_out as usize);
+        // A route's declared ceiling, never above the point's (the manifest
+        // parser refuses one that is).
+        let max_in = self.max_in.unwrap_or(spec.max_in).min(spec.max_in) as usize;
+        let max_out = self.max_out.unwrap_or(spec.max_out).min(spec.max_out) as usize;
         let input = self.call_bytes(req, max_in)?;
         let tenant = req.principal().unwrap_or_default().to_owned();
         let out = self
@@ -216,6 +223,8 @@ pub fn mount(
                 method,
                 path_names: path_names(r.path()),
                 query: r.query().to_vec(),
+                max_in: r.max_in(),
+                max_out: r.max_out(),
                 now,
             };
             router = router.route(method_of(method), pattern, params, route)?;

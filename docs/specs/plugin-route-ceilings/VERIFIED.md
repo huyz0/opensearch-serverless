@@ -1,0 +1,4 @@
+- AC-1: `a_route_may_declare_ceilings_within_the_points` in `crates/ext/tests/manifest.rs`.
+- AC-2: `a_route_ceiling_that_is_not_a_bound_is_refused_naming_it` in `crates/ext/tests/manifest.rs`.
+- AC-3: `an_answer_over_the_routes_max_out_is_refused_and_a_small_one_served` and `a_route_that_declares_nothing_keeps_the_points_ceilings` in `crates/node/tests/it/plugin_route_ceilings.rs`.
+- AC-4: `a_body_over_the_routes_max_in_is_a_413_before_the_plugin_is_called` in `crates/node/tests/it/plugin_route_ceilings.rs`.

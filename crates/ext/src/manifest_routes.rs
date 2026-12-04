@@ -34,7 +34,11 @@ pub(crate) fn routes(
             return Err(DescriptorError::at(&at, "not an object"));
         };
         // ALLOC: one manifest, three members.
-        let one = Members::new(&at, fields.clone(), &["method", "path", "action", "query"])?;
+        let one = Members::new(
+            &at,
+            fields.clone(),
+            &["method", "path", "action", "query", "max_in", "max_out"],
+        )?;
         let method = one.string("method")?;
         if !METHODS.contains(&method.as_str()) {
             return Err(DescriptorError::at(&path(&at, "method"), "not a method"));
@@ -58,14 +62,33 @@ pub(crate) fn routes(
             ));
         }
         let query = query_names(&one, &at)?;
+        let max_in = ceiling(&one, "max_in", |p| p.max_in)?;
+        let max_out = ceiling(&one, "max_out", |p| p.max_out)?;
         out.push(Route {
             method,
             path: route,
             action,
             query,
+            max_in,
+            max_out,
         });
     }
     Ok(out)
+}
+
+/// The route's optional ceiling `key`: a whole number from 1 to the `rest`
+/// point's own ceiling for it.
+fn ceiling(
+    one: &Members,
+    key: &str,
+    of: fn(&crate::catalogue::PointSpec) -> u32,
+) -> Result<Option<u32>, DescriptorError> {
+    if one.get(key).is_none() {
+        return Ok(None);
+    }
+    let top = crate::catalogue::point("rest").map_or(0, of);
+    let n = one.int(key, 1, u64::from(top))?;
+    Ok(u32::try_from(n).ok())
 }
 
 /// The route's optional `query` list: names of at most 16 parameters, each
