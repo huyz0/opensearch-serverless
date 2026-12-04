@@ -101,3 +101,20 @@ fn cat_templates_draws_the_index_templates_and_none_when_templates_are_off() {
         (200, String::new())
     );
 }
+
+// docs/specs/legacy-templates AC-2
+#[test]
+fn a_legacy_template_is_applied_at_create_and_off_it_is_not_writable() {
+    let dir = TempDir::new("boot-legacy-template-create");
+    let node = boot(dir.path(), true);
+    let put = r#"{"index_patterns":["logs-*"],"mappings":{"properties":{"n":{"type":"integer"}}}}"#;
+    assert_eq!(call(&node, "PUT", "/_template/logs", Some(put)).0, 200);
+    assert_eq!(call(&node, "PUT", "/logs-1", None).0, 200);
+    let (status, mapping) = call(&node, "GET", "/logs-1/_mapping", None);
+    assert_eq!(status, 200, "{mapping}");
+    assert!(mapping.contains("\"integer\""), "{mapping}");
+
+    let dir = TempDir::new("boot-legacy-template-off");
+    let off = boot(dir.path(), false);
+    assert_eq!(call(&off, "PUT", "/_template/logs", Some(put)).0, 405);
+}

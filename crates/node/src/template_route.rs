@@ -17,6 +17,7 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use crate::route_util::{read_body, refuse, refused};
 
 pub mod legacy;
+mod legacy_store;
 
 /// The query parameters a template request accepts and has nothing to do
 /// for: there is no cluster manager to time out against.
@@ -83,6 +84,17 @@ impl TemplateService {
             Method::Put | Method::Post => {
                 let name = name.ok_or_else(|| RestError::illegal_argument("a name is required"))?;
                 concrete_name(&name).map_err(refused)?;
+                if kind == Kind::Index && name.starts_with(legacy_store::PREFIX) {
+                    return Err(refuse(
+                        400,
+                        "illegal_argument_exception",
+                        // ALLOC: error path; one message.
+                        format!(
+                            "template names starting with [{}] are reserved",
+                            legacy_store::PREFIX
+                        ),
+                    ));
+                }
                 let body = read_body(req, MAX_DOC_BYTES, "a template is larger than 1 MiB")?;
                 if body.is_empty() {
                     return Err(refuse(400, "missing_body", "a template body is required"));
@@ -122,7 +134,12 @@ impl TemplateService {
                     .docs
                     .snapshot(&set.cache, &mut marker, &mut doc)
                     .map_err(|e| failed(kind, name.as_deref().unwrap_or(""), &e))?;
-                let found = select(snapshot.docs(), name.as_deref());
+                let found = select(
+                    snapshot
+                        .docs()
+                        .filter(|(n, _)| !n.starts_with(legacy_store::PREFIX)),
+                    name.as_deref(),
+                );
                 if method == Method::Head {
                     let there = found.is_ok_and(|f| !f.is_empty());
                     return resp.send(if there { 200 } else { 404 }, JSON, b"");
@@ -142,6 +159,16 @@ impl TemplateService {
     ///
     /// The request's memory, or the set's read.
     pub(crate) fn index_templates(
+        &self,
+        req: &mut Request<'_>,
+    ) -> Result<Vec<(String, Vec<u8>)>, RestError> {
+        let mut all = self.all_index_templates(req)?;
+        all.retain(|(n, _)| !n.starts_with(legacy_store::PREFIX));
+        Ok(all)
+    }
+
+    /// Every stored index template, legacy ones under their reserved names.
+    fn all_index_templates(
         &self,
         req: &mut Request<'_>,
     ) -> Result<Vec<(String, Vec<u8>)>, RestError> {
