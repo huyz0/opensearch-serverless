@@ -1,0 +1,115 @@
+//! Tests of `multi_match` with `fuzziness`; compiled only under
+//! `#[cfg(test)]` from `full_text_tests`.
+
+use lucene_analysis::Analyzer;
+use lucene_search::{BoostQuery, Clause, DisjunctionMaxQuery};
+
+use super::{MAPPING, none, reason};
+use crate::dsl::parse_chunks;
+use crate::lucene_query::{QueryContext, build};
+use crate::mapping::Mapping;
+
+/// The query `body` builds, as a clause of its own.
+fn one(body: &str) -> Clause {
+    let mapping = Mapping::from_json(MAPPING).expect("mapping");
+    let analyzer = Analyzer::standard(None);
+    let cx = QueryContext {
+        mapping: &mapping,
+        analyzer: &analyzer,
+        max_doc: 5,
+        knn: None,
+        pinned: None,
+        now_millis: None,
+        shard: None,
+        volatile: None,
+        unmapped: crate::unmapped::Unmapped::Lenient,
+    };
+    let source = parse_chunks([format!(r#"{{"query":{body}}}"#).as_bytes()]).expect("parses");
+    build(source.query.as_ref().expect("a query"), &cx).expect("builds")
+}
+
+const FUZZY: &str =
+    r#""fuzziness":1,"prefix_length":1,"max_expansions":7,"fuzzy_transpositions":false"#;
+
+/// The `match` query of `field` with the same text and options.
+fn matched(field: &str, extra: &str) -> Clause {
+    one(&format!(
+        r#"{{"match":{{"{field}":{{"query":"quikc brwn",{FUZZY}{extra}}}}}}}"#
+    ))
+}
+
+fn boosted(c: Clause, boost: f32) -> Clause {
+    Clause::Boost(Box::new(BoostQuery::new(c, boost)))
+}
+
+fn dis_max(queries: Vec<Clause>, tie_breaker: f32) -> Clause {
+    Clause::DisjunctionMax(Box::new(DisjunctionMaxQuery::new(queries, tie_breaker)))
+}
+
+#[test]
+fn a_fuzzy_multi_match_builds_each_field_as_a_fuzzy_match() {
+    // The options reach each fuzzy query.
+    let title = format!("{:?}", matched("title", ""));
+    for option in [
+        "max_edits: 1",
+        "prefix_length: 1",
+        "transpositions: false",
+        "max_expansions: 7",
+    ] {
+        assert!(title.contains(option), "{option}: {title}");
+    }
+    // `best_fields`: each field's fuzzy match, its boost, tie breaker 0.
+    assert_eq!(
+        one(&format!(
+            r#"{{"multi_match":{{"query":"quikc brwn","fields":["title","tag^2"],{FUZZY}}}}}"#
+        )),
+        dis_max(
+            vec![matched("title", ""), boosted(matched("tag", ""), 2.0)],
+            0.0
+        )
+    );
+    // `most_fields` with `operator` and `minimum_should_match`: tie breaker 1.
+    let and = r#","operator":"and","minimum_should_match":"1""#;
+    assert_eq!(
+        one(&format!(
+            r#"{{"multi_match":{{"query":"quikc brwn","type":"most_fields","fields":["title","body"],{FUZZY}{and}}}}}"#
+        )),
+        dis_max(vec![matched("title", and), matched("body", and)], 1.0)
+    );
+    // One field: its fuzzy match alone.
+    assert_eq!(
+        one(&format!(
+            r#"{{"multi_match":{{"query":"quikc brwn","fields":["title"],{FUZZY}}}}}"#
+        )),
+        matched("title", "")
+    );
+    // A field that takes no fuzzy query matches nothing under `lenient`.
+    assert_eq!(
+        one(&format!(
+            r#"{{"multi_match":{{"query":"quikc brwn","fields":["title","year"],"lenient":true,{FUZZY}}}}}"#
+        )),
+        dis_max(vec![matched("title", ""), none()], 0.0)
+    );
+}
+
+#[test]
+fn a_fuzzy_multi_match_refuses_what_opensearch_refuses() {
+    assert_eq!(
+        reason(r#"{"multi_match":{"query":"a","fields":["title"],"prefix_length":-1}}"#),
+        "No negative prefix length allowed."
+    );
+    // Without `fuzziness`, `prefix_length` changes nothing.
+    assert_eq!(
+        one(r#"{"multi_match":{"query":"quick","fields":["title"],"prefix_length":2}}"#),
+        one(r#"{"multi_match":{"query":"quick","fields":["title"]}}"#)
+    );
+    for refused in [
+        r#"{"multi_match":{"query":"a","fields":["title"],"fuzziness":1,"fuzzy_rewrite":"x"}}"#,
+        r#"{"multi_match":{"query":"a","fields":["title"],"type":"bool_prefix","fuzziness":1}}"#,
+    ] {
+        assert!(
+            reason(refused).ends_with("is not supported by this node yet"),
+            "{refused}"
+        );
+    }
+}

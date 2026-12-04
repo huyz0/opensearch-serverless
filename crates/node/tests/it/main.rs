@@ -66,6 +66,7 @@ mod search_dfs;
 mod search_fields;
 mod search_hits;
 mod search_match_bool_prefix;
+mod search_match_fuzziness;
 mod search_match_phrase_prefix;
 mod search_named_queries;
 mod search_now;

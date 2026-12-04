@@ -178,6 +178,7 @@ fn multi_match_reads_its_parameters() {
             zero_terms_all: true,
             lenient: Some(true),
             max_expansions: 50,
+            fuzzy: None,
         }
     );
     let More::MultiMatch(m, _) =
@@ -250,10 +251,7 @@ fn multi_match_refuses_what_opensearch_refuses() {
         reason(&listed(full_text::MAX_LISTED_FIELDS + 1))
             .ends_with("is not supported by this node yet")
     );
-    for unsupported in [
-        r#"{"multi_match":{"query":"a","fields":["title"],"fuzziness":"AUTO"}}"#,
-        r#"{"multi_match":{"query":"a","fields":["title"],"analyzer":"simple"}}"#,
-    ] {
+    for unsupported in [r#"{"multi_match":{"query":"a","fields":["title"],"analyzer":"simple"}}"#] {
         assert!(
             reason(unsupported).ends_with("is not supported by this node yet"),
             "{unsupported}"
@@ -481,3 +479,6 @@ fn multi_match_prefix_types_refuse_what_opensearch_refuses() {
         );
     }
 }
+
+#[path = "full_text_fuzzy_tests.rs"]
+mod fuzzy_tests;
