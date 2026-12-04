@@ -208,3 +208,34 @@ fn a_waiting_checkout_gets_the_next_buffer_returned() {
         "woken by the returned buffer"
     );
 }
+
+#[test]
+fn a_coded_body_reserves_its_output_buffer_and_is_refused_when_the_pool_is_short() {
+    use std::io::Write;
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    e.write_all(b"hello").expect("writes");
+    let raw = e.finish().expect("finishes");
+    // The pool holds the one 8-byte buffer and nothing more.
+    let b = budget(8);
+    let bufs = Arc::new(BodyBuffers::new(&b, 8, 1).expect("fits"));
+    let mut inb = Inbound::new(&raw[..], [0u8; 64]);
+    let buffer = bufs.checkout(Duration::ZERO).ok();
+    let framing = Framing::Length(raw.len() as u64);
+    let mut body = Body::new(&mut inb, framing, buffer, 100, 64, &b)
+        .with_encoding(crate::body_encoding::Encoding::Gzip);
+    assert_eq!(body.declared_length(), None);
+    let e = body
+        .next_chunk()
+        .expect_err("no room for the output buffer");
+    assert_eq!(e.status(), 429);
+    // With room, the same body reads and the reservation is held until the request ends.
+    let b = budget(1 << 20);
+    let bufs = Arc::new(BodyBuffers::new(&b, 8, 1).expect("fits"));
+    let mut inb = Inbound::new(&raw[..], [0u8; 64]);
+    let buffer = bufs.checkout(Duration::ZERO).ok();
+    let mut body = Body::new(&mut inb, framing, buffer, 100, 64, &b)
+        .with_encoding(crate::body_encoding::Encoding::Gzip);
+    assert!(!body.is_done());
+    assert_eq!(collect(&mut body).expect("reads"), b"hello");
+    assert!(body.is_done());
+}

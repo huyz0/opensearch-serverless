@@ -5,11 +5,15 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use crate::body::{Chunk, Framing};
+use oss_mem::MemoryBudget;
+
+use crate::body::{Body, BodyBuffer, Chunk, Framing};
+use crate::body_encoding::Encoding;
 use crate::config::ServerConfig;
 use crate::conn::GLOBAL_PARAMS;
 use crate::error::RestError;
 use crate::head::{Head, Version};
+use crate::inbound::Source;
 use crate::params;
 use crate::query::{QueryParams, decode_component};
 use crate::router::{PathParam, Route};
@@ -17,7 +21,29 @@ use crate::router::{PathParam, Route};
 /// What the checks before the handler decided.
 pub(crate) struct Plan {
     pub(crate) framing: Framing,
+    pub(crate) encoding: Encoding,
     pub(crate) expect_continue: bool,
+}
+
+impl Plan {
+    /// The request's body, framed and coded as the head said.
+    pub(crate) fn body<'a>(
+        &self,
+        src: &'a mut dyn Source,
+        buffer: Option<BodyBuffer>,
+        c: &ServerConfig,
+        budget: &'a MemoryBudget,
+    ) -> Body<'a> {
+        Body::new(
+            src,
+            self.framing,
+            buffer,
+            c.max_content_length,
+            c.max_header_bytes,
+            budget,
+        )
+        .with_encoding(self.encoding)
+    }
 }
 
 /// Checks that the path parameters decode, and refuses query parameters the
@@ -78,6 +104,7 @@ pub(crate) fn plan(head: &Head, buf: &[u8], c: &ServerConfig) -> Result<Plan, Re
                 .closing(),
         );
     }
+    let encoding = content_encoding(head, buf)?;
     let mut codings = head.headers(buf, "transfer-encoding");
     let te = codings.next();
     // One coding, chunked, is all that is served. A second header is
@@ -125,7 +152,31 @@ pub(crate) fn plan(head: &Head, buf: &[u8], c: &ServerConfig) -> Result<Plan, Re
     };
     Ok(Plan {
         framing,
+        encoding,
         expect_continue: expect_continue && framing != Framing::Empty,
+    })
+}
+
+/// The body's `Content-Encoding`: gzip, deflate or none. A list of codings,
+/// a repeated header and any other coding are refused, as a client that
+/// sent them expects its body to have been read as it sent it.
+fn content_encoding(head: &Head, buf: &[u8]) -> Result<Encoding, RestError> {
+    let mut values = head.headers(buf, "content-encoding");
+    let Some(first) = values.next() else {
+        return Ok(Encoding::Identity);
+    };
+    let parsed = if values.next().is_some() {
+        None
+    } else {
+        Encoding::parse(first)
+    };
+    parsed.ok_or_else(|| {
+        // ALLOC: error path; one header value.
+        RestError::simple(
+            415,
+            format!("Content-Encoding [{}] is not supported", first.trim()),
+        )
+        .closing()
     })
 }
 

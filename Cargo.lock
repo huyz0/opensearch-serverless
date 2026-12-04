@@ -2294,6 +2294,7 @@ name = "oss-rest"
 version = "0.1.0"
 dependencies = [
  "chunkjson",
+ "flate2",
  "memchr",
  "oss-mem",
  "oss-testkit",

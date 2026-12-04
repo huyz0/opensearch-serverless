@@ -23,7 +23,7 @@ use oss_mem::PooledBuffer;
 
 use crate::admission::{Decision, Permit};
 use crate::authorizer::Authorization;
-use crate::body::{BREAKER_LABEL, Body, Framing};
+use crate::body::{BREAKER_LABEL, Framing};
 use crate::checks::{check_params, content_type, java_parses_uri, plan};
 use crate::config::ServerConfig;
 use crate::error::{Exception, RestError};
@@ -413,15 +413,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             return false;
         }
     }
-    let c = &shared.config;
-    let body = Body::new(
-        inbound,
-        plan.framing,
-        buffer,
-        c.max_content_length,
-        c.max_header_bytes,
-        &shared.budget,
-    );
+    let body = plan.body(inbound, buffer, &shared.config, &shared.budget);
     let mut req = Request {
         method: method.unwrap_or(Method::Get),
         path,
