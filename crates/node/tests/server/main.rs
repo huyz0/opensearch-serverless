@@ -254,4 +254,6 @@ mod tasks_forward;
 mod tasks_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod template_route;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod templates_default_cost;
 mod update_route;

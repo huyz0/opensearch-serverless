@@ -18,6 +18,7 @@ fn boot(root: &std::path::Path, set: &[&str]) -> Node {
                 "OSS_FS_ROOT" => root.as_str(),
                 "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
                 other if set.contains(&other) => "true",
+                other if set.iter().any(|s| s.strip_prefix('!') == Some(other)) => "false",
                 _ => return None,
             }
             .to_owned(),
@@ -37,7 +38,10 @@ const PIPELINE: &str = r#"{"processors":[{"set":{"field":"a","value":"b"}}]}"#;
 #[test]
 fn a_booted_node_serves_the_template_and_pipeline_routes_only_when_each_is_set() {
     let off = TempDir::new("boot-authoring-off");
-    let node = boot(off.path(), &[]);
+    let node = boot(
+        off.path(),
+        &["!OSS_INDEX_TEMPLATES", "!OSS_INGEST_PIPELINES"],
+    );
     let put_template = |n: &Node| status(n, "PUT", "/_index_template/t", Some(TEMPLATE));
     let put_pipeline = |n: &Node| status(n, "PUT", "/_ingest/pipeline/p", Some(PIPELINE));
     let (template_off, pipeline_off) = (put_template(&node), put_pipeline(&node));
@@ -45,14 +49,32 @@ fn a_booted_node_serves_the_template_and_pipeline_routes_only_when_each_is_set()
     assert!(pipeline_off >= 400, "pipelines off: {pipeline_off}");
 
     let templates = TempDir::new("boot-authoring-templates");
-    let node = boot(templates.path(), &["OSS_INDEX_TEMPLATES"]);
+    let node = boot(
+        templates.path(),
+        &["OSS_INDEX_TEMPLATES", "!OSS_INGEST_PIPELINES"],
+    );
     assert_eq!(put_template(&node), 200);
     assert_eq!(put_pipeline(&node), pipeline_off);
 
     let pipelines = TempDir::new("boot-authoring-pipelines");
-    let node = boot(pipelines.path(), &["OSS_INGEST_PIPELINES"]);
+    let node = boot(
+        pipelines.path(),
+        &["!OSS_INDEX_TEMPLATES", "OSS_INGEST_PIPELINES"],
+    );
     assert_eq!(put_pipeline(&node), 200);
     assert_eq!(put_template(&node), template_off);
+}
+
+// docs/specs/templates-default-on AC-2
+#[test]
+fn a_booted_node_with_no_variable_serves_the_template_routes_and_not_the_pipeline_routes() {
+    let dir = TempDir::new("boot-authoring-default");
+    let node = boot(dir.path(), &[]);
+    assert_eq!(
+        status(&node, "PUT", "/_index_template/t", Some(TEMPLATE)),
+        200
+    );
+    assert!(status(&node, "PUT", "/_ingest/pipeline/p", Some(PIPELINE)) >= 400);
 }
 
 // docs/specs/index-default-pipelines AC-5 and AC-6
@@ -96,6 +118,9 @@ fn a_booted_index_applies_its_default_and_final_pipelines_and_a_node_without_pip
     assert_eq!(status(&node, "PUT", "/blank", Some(empty)), 400);
 
     let off = TempDir::new("boot-default-pipelines-off");
-    let node = boot(off.path(), &[]);
+    let node = boot(
+        off.path(),
+        &["!OSS_INDEX_TEMPLATES", "!OSS_INGEST_PIPELINES"],
+    );
     assert_eq!(status(&node, "PUT", "/docs", Some(create)), 501);
 }
