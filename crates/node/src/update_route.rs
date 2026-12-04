@@ -9,7 +9,9 @@ use oss_coordinator::docs::update::{self, UNASSIGNED_SEQ_NO};
 use oss_rest::{
     JSON, Length, Method, Request, Response, RestError, RouteError, Router, write_json_str,
 };
-use oss_writer::bulk::{Action, Bulk, Item, Kind, Op, Purpose, Resolved, doc_status, write_doc};
+use oss_writer::bulk::{
+    Action, Bulk, Item, ItemResult, Kind, Op, Purpose, Resolved, doc_status, write_doc,
+};
 use oss_writer::index::{Expect, MATCH_ANY, VersionType};
 
 use crate::bulk_route::refresh;
@@ -31,6 +33,10 @@ const PARAMS: &[&str] = &[
     "require_alias",
     "timeout",
     "wait_for_active_shards",
+    "_source",
+    "_source_includes",
+    "_source_excludes",
+    "lang",
 ];
 
 /// Serves the update API over a [`WriterRole`].
@@ -71,6 +77,15 @@ impl UpdateService {
         let if_seq_no = number(req, "if_seq_no")?.unwrap_or(UNASSIGNED_SEQ_NO);
         let if_primary_term = number(req, "if_primary_term")?.unwrap_or(0);
         let require_alias = req.param("require_alias").is_some_and(|v| v == "true");
+        let asked = ["_source", "_source_includes", "_source_excludes"]
+            .iter()
+            .any(|p| req.param(p).is_some());
+        let ask = if asked {
+            let (fetch, inc, exc) = crate::get_route::source_params(req);
+            Some(crate::get_route::SourceAsk::new(fetch, &inc, &exc)?)
+        } else {
+            None
+        };
         let bytes = DocService::source(req)?;
         let body = read(&bytes, self.scripts.as_deref()).map_err(rest)?;
         let retry = i32::try_from(retry).unwrap_or(i32::MAX);
@@ -124,6 +139,8 @@ impl UpdateService {
                     if_primary_term,
                 } => (Kind::Index, create, source, if_seq_no, if_primary_term),
             };
+            // ALLOC: the new source again, once, only when the request asked for `get`.
+            let echo = (ask.is_some() && kind == Kind::Index).then(|| source.clone());
             let action = Action {
                 kind,
                 index: Some(index.name.clone()),
@@ -151,18 +168,42 @@ impl UpdateService {
                 last = Some(item);
                 continue;
             }
-            return answer(resp, &item);
+            return answer(resp, &item, ask, echo.as_deref());
         }
         match last {
-            Some(item) => answer(resp, &item),
+            Some(item) => answer(resp, &item, None, None),
             None => Err(RestError::simple(500, "the update made no attempt")),
         }
     }
 }
 
-fn answer(resp: &mut Response<'_>, item: &Item) -> Result<(), RestError> {
+fn answer(
+    resp: &mut Response<'_>,
+    item: &Item,
+    ask: Option<crate::get_route::SourceAsk>,
+    source: Option<&[u8]>,
+) -> Result<(), RestError> {
     let mut out = resp.start(doc_status(item), Some(JSON), Length::Chunked, &[])?;
-    write_doc(&mut out, item)?;
+    match (ask, source, &item.result) {
+        (Some(ask), Some(source), ItemResult::Written { written, .. }) => {
+            // ALLOC: the item's few members; the source goes out below, not here.
+            let mut head = Vec::new();
+            write_doc(&mut head, item)?;
+            head.pop();
+            out.write_all(&head)?;
+            write!(
+                out,
+                ",\"get\":{{\"_seq_no\":{},\"_primary_term\":{},\"found\":true",
+                written.seq_no, written.primary_term
+            )?;
+            if ask.fetch {
+                out.write_all(b",\"_source\":")?;
+                crate::get_route::write_source(&mut out, source, ask)?;
+            }
+            out.write_all(b"}}")?;
+        }
+        _ => write_doc(&mut out, item)?,
+    }
     out.flush()?;
     out.finish()
 }
