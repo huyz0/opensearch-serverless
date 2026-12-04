@@ -63,10 +63,27 @@ fn range(inner: &str) -> Result<Query, String> {
 }
 
 #[test]
-fn a_range_may_carry_a_name_and_refuses_a_relation_and_a_second_bound() {
+fn a_range_may_carry_a_name_and_a_relation_and_refuses_a_second_bound() {
     assert!(range(r#""gte":1,"_name":"r""#).is_ok());
-    let said = range(r#""gte":1,"relation":"within""#).expect_err("refused");
-    assert!(said.contains("[range] [relation]"), "{said}");
+    // docs/specs/query-range-relation AC-1: a relation is read and, off a range field, changes nothing.
+    for relation in ["within", "CONTAINS", "Intersects"] {
+        let with = range(&format!(r#""gte":1,"relation":"{relation}""#));
+        assert_eq!(with, range(r#""gte":1"#), "{relation}");
+    }
+    for (relation, said) in [
+        (
+            r#""disjoint""#,
+            "[range] query does not support relation [disjoint]",
+        ),
+        (r#""near""#, "near is not a valid relation"),
+        ("7", "7 is not a valid relation"),
+        ("null", "Can't get text on a VALUE_NULL at 1:44"),
+        (r#"{"x":1}"#, "Can't get text on a START_OBJECT at 1:44"),
+        (r#"["within"]"#, "Can't get text on a START_ARRAY at 1:44"),
+    ] {
+        let e = range(&format!(r#""gte":1,"relation":{relation}"#)).expect_err("refused");
+        assert_eq!(e, said, "{relation}");
+    }
     // a bound given twice, in either spelling, is refused
     assert!(range(r#""gt":1,"gte":2"#).is_err());
     assert!(range(r#""from":1,"gt":2"#).is_err());

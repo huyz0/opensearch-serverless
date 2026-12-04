@@ -220,6 +220,44 @@ pub(crate) fn non_negative(name: &str, n: i32) -> Result<usize, DslError> {
     })
 }
 
+/// `RangeQueryBuilder.relation`: a range query's `relation`, by
+/// `ShapeRelation.getRelationByName`. Only a range field reads it, and this
+/// node refuses searching one, so a relation it allows changes nothing.
+pub fn range_relation(text: Option<&str>) -> Result<(), DslError> {
+    let Some(text) = text else { return Ok(()) };
+    let is = |name: &str| text.eq_ignore_ascii_case(name);
+    if is("intersects") || is("contains") || is("within") {
+        return Ok(());
+    }
+    Err(DslError::illegal(if is("disjoint") {
+        // ALLOC: error path; one message.
+        format!("[range] query does not support relation [{text}]")
+    } else {
+        // ALLOC: error path; one message.
+        format!("{text} is not a valid relation")
+    }))
+}
+
+/// `parser.text()`: a value's text; `null` and structure have none.
+pub fn value_text<'r>(p: &Parser<'r>) -> Result<&'r str, DslError> {
+    match p.current_token() {
+        Some(k) if k.is_value() && k != Kind::Null => Ok(p.text()),
+        other => {
+            let at = p.location();
+            Err(DslError::Failure(crate::failure::Failure::plain(
+                "illegal_state_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "Can't get text on a {} at {}:{}",
+                    other.map_or("null", Kind::name),
+                    at.line,
+                    at.column
+                ),
+            )))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

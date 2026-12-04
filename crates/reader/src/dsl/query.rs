@@ -14,7 +14,9 @@ use crate::dsl::bool_query::{BoolQuery, parse_bool};
 use crate::dsl::error::DslError;
 pub use crate::dsl::registered::REGISTERED_QUERIES;
 use crate::dsl::tokens::{Kind, Parser};
-use crate::dsl::values::{Value, bool_value, float_value, name_value, object_value, suggest};
+use crate::dsl::values::{
+    Value, bool_value, float_value, name_value, object_value, suggest, value_text,
+};
 
 /// `Operator`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,7 +392,7 @@ fn parse_range(p: &mut Parser<'_>) -> Result<Query, DslError> {
     let (mut from, mut to) = (None, None);
     let (mut include_lower, mut include_upper): (Option<bool>, Option<bool>) = (None, None);
     let mut boost = 1.0;
-    let mut date = DateSpec::default();
+    let (mut date, mut relation) = (DateSpec::default(), None);
     let mut current = "";
     while let Some(token) = next_or_end(p, Kind::EndObject) {
         match token {
@@ -434,10 +436,7 @@ fn parse_range(p: &mut Parser<'_>) -> Result<Query, DslError> {
                         "time_zone" => date = range_zone(p, date)?,
                         "format" => date = range_format(p, date)?,
                         "_name" => name_value(p)?,
-                        "relation" => {
-                            // ALLOC: error path; one message.
-                            return Err(DslError::unsupported(&format!("[range] [{current}]")));
-                        }
+                        "relation" => relation = Some(value_text(p)?),
                         _ => return Err(does_not_support(p, "range", current)),
                     }
                 }
@@ -445,6 +444,7 @@ fn parse_range(p: &mut Parser<'_>) -> Result<Query, DslError> {
             _ => return Err(does_not_support(p, "range", current)),
         }
     }
+    crate::dsl::values::range_relation(relation)?;
     Ok(Query::Range {
         // ALLOC: one field name a clause, bounded by the body's recording.
         field: field.unwrap_or("").to_owned(),
