@@ -1,0 +1,30 @@
+// The gRPC plugin service (docs/plugin/contract.md). Each point's payload is
+// opaque bytes in the layout contract.md gives; the service does not interpret it.
+syntax = "proto3";
+
+package serverless.plugin.v1;
+
+service Plugin {
+  // The plugin's manifest.
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+  // One call on a point.
+  rpc Call(CallRequest) returns (CallResponse);
+}
+
+message DescribeRequest {}
+
+message DescribeResponse {
+  bytes manifest = 1; // at most 16 KiB
+}
+
+message CallRequest {
+  string point = 1;
+  bytes input = 2;
+  uint32 max_out = 3; // the most output bytes the host accepts
+}
+
+message CallResponse {
+  uint32 status = 1; // the ABI status without its sign; 0 is success
+  bytes output = 2;
+  bytes detail = 3; // at most 256 bytes
+}

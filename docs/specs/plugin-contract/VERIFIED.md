@@ -1,0 +1,3 @@
+- AC-1: `every_golden_vector_is_what_the_codec_writes_and_reads` in `crates/ext-grpc/tests/contract.rs`.
+- AC-2: `the_proto_names_the_service_and_the_fields_the_wire_reads` in `crates/ext-grpc/tests/contract.rs`.
+- AC-3: `the_point_and_status_tables_are_the_catalogue_and_the_status_codes` in `crates/ext-grpc/tests/contract.rs`, seen red with one ceiling changed in `contract.md`.

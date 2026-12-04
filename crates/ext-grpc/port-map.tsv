@@ -6,3 +6,4 @@ src/client.rs	new		the worker thread and the connection, started by the first ca
 src/plugin.rs	new		a gRPC plugin as a NativeInstance of the grpc tier
 src/tls.rs	new		mutual TLS settings for a plugin reached over TCP, read from PEM under a bound
 tests/tls.rs	new		tests of a plugin over TCP with mutual TLS
+tests/contract.rs	new		the published plugin contract under docs/plugin held to the codec, the wire and the catalogue
