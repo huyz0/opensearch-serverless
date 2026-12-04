@@ -50,3 +50,36 @@ restricted response and makes no new S3 request. Artificial-document analysis
 under DLS is refused explicitly. Multi term-vector items inherit the same check,
 including their per-item options. The safe alternative to these refusals is a
 future bounded filtered-statistics implementation, not silently ignoring DLS.
+
+The scope hook also revalidates a selected tenant against the same held policy
+used to choose index filters. An earlier global/DLS grant and a later
+unrestricted index grant without tenancy must not combine into a selected read
+that no complete policy allowed. Use the hook's existing configuration and the
+shared bounded raw-header tenant parser; no extra configuration read, cache,
+store request or snapshot-pinning mechanism is introduced. On failure, return
+the existing safe scope refusal before the read view is used. Requests
+overlapping updates may finish under a complete earlier policy; mixing
+permissions from incompatible policies is not covered by that allowance.
+
+SQL/PPL resolves statement indices in a later name guard, after its body route
+is authorized. Pass the same immutable tenant selection through `SqlGuard` and
+check it using the configuration the built-in name guard already holds before
+allowing index permissions. A selected tenant and an index grant from different
+policies must not combine into a statement neither complete policy allowed.
+The existing SQL 403 error and audit behavior remain; no extra policy read,
+store operation, cache or snapshot infrastructure is needed. No-header traffic
+and security-off behavior are unchanged, and SQL still does not accept a DLS-only
+index grant.
+
+The plugin search backend also carries no read-security view. Its whole-index
+guard therefore refuses masked fields as well as DLS queries and hidden fields;
+a mask-only scope is not an unfiltered grant. The principal-only host SDK has
+no REST tenant-selector argument: pass absent selection explicitly at that
+adapter, never derive it from the attribution name. The extended guard checks
+an actual supplied selector using its already-held configuration. Plugin REST
+invocation refuses supplied tenant selection and token identity before the SDK
+([plugin-rest-context-refusals](../specs/plugin-rest-context-refusals/SPEC.md)),
+protecting the explicit absent-selection adapter. All-access route permission
+alone cannot prove whole-index permission. The SDK does not propagate selected
+context through host callbacks. No extra store request, cache or SDK context
+mechanism is added.

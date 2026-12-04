@@ -92,8 +92,8 @@ fn a_refused_search_is_the_plugins_mistake_and_a_failed_one_the_nodes() {
     );
 }
 
-/// One question a guard was asked: the principal, the action, the names.
-type Asked = (Option<String>, String, Vec<String>);
+/// One question: the principal, requested tenant, action and index names.
+type Asked = (Option<String>, String, String, Vec<String>);
 
 /// A guard that lets `reader` search `open` alone, and records what it was asked.
 #[derive(Default)]
@@ -105,15 +105,18 @@ impl SqlGuard for Guard {
     fn allow(
         &self,
         principal: Option<&oss_rest::Identity>,
+        tenant: oss_rest::RequestedTenant<'_>,
         action: &str,
         names: &[&str],
     ) -> Result<(), String> {
         self.asked.lock().expect("lock").push((
             principal.map(|p| p.name().to_owned()),
+            format!("{tenant:?}"),
             action.to_owned(),
             names.iter().map(|n| (*n).to_owned()).collect(),
         ));
-        if principal.is_some_and(|p| p.name() == "reader" && p.token_roles().is_none())
+        if tenant == oss_rest::RequestedTenant::Absent
+            && principal.is_some_and(|p| p.name() == "reader" && p.token_roles().is_none())
             && names == ["open"]
         {
             Ok(())
@@ -164,21 +167,25 @@ fn a_search_is_judged_as_the_caller_and_a_refused_one_reaches_no_index() {
         [
             (
                 Some("reader".to_owned()),
+                "Absent".to_owned(),
                 "indices:data/read/search".to_owned(),
                 vec!["open".to_owned()]
             ),
             (
                 Some("reader".to_owned()),
+                "Absent".to_owned(),
                 "indices:data/read/search".to_owned(),
                 vec!["secret".to_owned()]
             ),
             (
                 Some("other".to_owned()),
+                "Absent".to_owned(),
                 "indices:data/read/search".to_owned(),
                 vec!["open".to_owned()]
             ),
             (
                 None,
+                "Absent".to_owned(),
                 "indices:data/read/search".to_owned(),
                 vec!["open".to_owned()]
             ),

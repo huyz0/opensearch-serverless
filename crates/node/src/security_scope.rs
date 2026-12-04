@@ -58,6 +58,12 @@ impl ReadScope for SecurityScope {
         let Ok(config) = self.state.config() else {
             return Err(refused(action));
         };
+        let user = who(identity);
+        // A policy can change after route authorization. This same snapshot
+        // must allow both the selected tenant and the index's read scope.
+        if crate::security_tenant::access(&config, user, req.tenant()).is_err() {
+            return Err(refused(action));
+        }
         // The route's own check already named what it allowed; this is the
         // same names again, so a route never rests on one check.
         let Some(expression) = req.path_param("index") else {
@@ -66,7 +72,7 @@ impl ReadScope for SecurityScope {
         let Some(names) = elements(&expression) else {
             return Err(refused(action));
         };
-        match config.index_scope(who(identity), action, &names) {
+        match config.index_scope(user, action, &names) {
             None => Err(refused(action)),
             Some(scope)
                 if scope.query.is_none() && scope.hidden.is_empty() && scope.masked.is_empty() =>

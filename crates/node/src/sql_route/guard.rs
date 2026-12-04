@@ -24,6 +24,7 @@ impl SqlGuard for NameGuard {
     fn allow(
         &self,
         principal: Option<&oss_rest::Identity>,
+        tenant: oss_rest::RequestedTenant<'_>,
         action: &str,
         names: &[&str],
     ) -> Result<(), String> {
@@ -31,7 +32,12 @@ impl SqlGuard for NameGuard {
             return Err(r#"{"error":{"type":"security_exception","reason":"The security configuration is unavailable"},"status":403}"#.to_owned());
         };
         let who = principal.map_or(Who::stored(""), crate::security_who::who);
-        if principal.is_some() && config.indices_allow(who, action, names) {
+        // The body route may have allowed an earlier policy. Tenancy and the
+        // named-index action must both be allowed by this held configuration.
+        if principal.is_some()
+            && crate::security_tenant::access(&config, who, tenant).is_ok()
+            && config.indices_allow(who, action, names)
+        {
             Ok(())
         } else {
             Err(forbidden(&config, who, action))
