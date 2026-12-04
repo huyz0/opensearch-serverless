@@ -23,6 +23,7 @@ use oss_writer::index::Fetched;
 
 use crate::departed::Departed;
 
+mod owner_cache;
 mod wire;
 use crate::forward::{BulkForwarder, ForwardError};
 use crate::push_link::Leases;
@@ -119,6 +120,7 @@ pub struct ClusterRoutes<S, L, B> {
     self_id: String,
     reads: Option<Arc<dyn GetSend>>,
     gone: Arc<Departed>,
+    owners: owner_cache::OwnerCache,
 }
 
 /// The kind a forward's failure carries when the owner refused the
@@ -138,6 +140,21 @@ impl<S: IndexSource, L: Leases, B: BulkSend> ClusterRoutes<S, L, B> {
             self_id: self_id.to_owned(),
             reads: None,
             gone: Arc::default(),
+            owners: owner_cache::OwnerCache::default(),
+        }
+    }
+
+    /// The owner of `shard` of `index` among the live writers of `leases`
+    /// that are not left out of placement.
+    fn place(&self, leases: &[NodeLease], index: &IndexInfo, shard: u32) -> Owner {
+        let key = ShardKey::new(&index.name, i32::try_from(shard).unwrap_or(i32::MAX));
+        let ids = leases
+            .iter()
+            .filter(|l| live_writer(l) && !self.gone.is(&l.node_id, &l.ephemeral_id))
+            .map(|l| l.node_id.as_str());
+        match owner(key, ids) {
+            Some(id) if id != self.self_id => Owner::Node(id.to_owned()),
+            _ => Owner::Local,
         }
     }
 
@@ -213,16 +230,17 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
     }
 
     fn owner(&self, index: &IndexInfo, shard: u32) -> Owner {
+        // Read before the view and the placement, so a departure that lands
+        // meanwhile is seen by the next lookup.
+        let marks = self.gone.marks();
+        let quiet = self.gone.quiet();
         let leases = self.leases.current();
-        let key = ShardKey::new(&index.name, i32::try_from(shard).unwrap_or(i32::MAX));
-        let ids = leases
-            .iter()
-            .filter(|l| live_writer(l) && !self.gone.is(&l.node_id, &l.ephemeral_id))
-            .map(|l| l.node_id.as_str());
-        match owner(key, ids) {
-            Some(id) if id != self.self_id => Owner::Node(id.to_owned()),
-            _ => Owner::Local,
+        if !quiet {
+            return self.place(&leases, index, shard);
         }
+        self.owners.owner(&leases, marks, (&index.name, shard), || {
+            self.place(&leases, index, shard)
+        })
     }
 
     fn refresh_remote(&self, node: &str, index: &IndexInfo, shard: u32) -> Result<(), String> {
@@ -416,6 +434,7 @@ impl<S: IndexSource, L: Leases, B: BulkSend> Routes for ClusterRoutes<S, L, B> {
                 Err(e) => {
                     let why = e.to_string();
                     let kind = if why.contains(NOT_OWNER_MARK) {
+                        self.owners.clear();
                         crate::writer::NOT_OWNER
                     } else {
                         "unavailable_shards_exception"
