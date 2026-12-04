@@ -156,3 +156,20 @@ fn the_helper_threads_carry_the_scope_of_the_request_that_asked() {
     });
     assert!(none.into_iter().all(|r| !r.expect("ok")));
 }
+
+// A request scope that splits its work over several requests reaches the helpers too.
+#[test]
+fn the_helper_threads_carry_a_splitting_scope() {
+    let (a, b) = (
+        oss_blob::cost::RequestCost::new(),
+        oss_blob::cost::RequestCost::new(),
+    );
+    let scope = oss_blob::cost::Scope::split(vec![(a, 1), (b, 1)], 2);
+    let _guard = oss_blob::cost::enter_scope(Some(scope));
+    let items: Vec<u32> = (0..8).collect();
+    let out = run(4, &items, |_| {
+        thread::sleep(Duration::from_millis(5));
+        Ok::<bool, ()>(oss_blob::cost::capture_scope().is_some())
+    });
+    assert!(out.into_iter().all(|r| r.expect("ok")));
+}

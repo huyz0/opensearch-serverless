@@ -295,7 +295,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             pipelines: source.pipelines.clone(),
             // ALLOC: one entry a `meta`, bounded by the request's.
             metas: source.metas.clone(),
-            concurrency: shards.min(8),
+            concurrency: shards.min(self.fanout_shards()),
             took_ms,
             skipped,
         };

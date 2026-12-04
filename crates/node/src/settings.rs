@@ -33,6 +33,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         crate::search::prune::SETTINGS,
         #[cfg(all(feature = "reader", feature = "coordinator"))]
         crate::search::cold_cap::SETTINGS,
+        #[cfg(feature = "coordinator")]
+        crate::search::fanout_cap::SETTINGS,
         #[cfg(all(feature = "writer", feature = "coordinator"))]
         crate::knn_setting::SETTINGS,
         #[cfg(all(feature = "writer", feature = "coordinator"))]

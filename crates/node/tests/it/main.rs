@@ -18,6 +18,8 @@ mod collapse;
 mod coordinate;
 mod count;
 mod default_pipeline_budget;
+#[cfg(feature = "coordinator")]
+mod fanout_setting;
 mod field_caps;
 mod frozen_search;
 mod function_score_random;
@@ -49,7 +51,6 @@ mod plugin_topics;
 mod plugin_wasm;
 #[cfg(feature = "coordinator")]
 mod prune;
-#[cfg(feature = "coordinator")]
 mod prune_kept;
 mod query_string_dashboards;
 mod rank_eval;

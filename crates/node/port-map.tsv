@@ -758,3 +758,4 @@ tests/server/plugin_settings.rs	new		a node with a plugin that declares settings
 src/cluster_owner/owner_cache.rs	new		the owner of each shard under one placement view, computed once (docs/specs/owner-cache)
 src/security_route/dashboards.rs	new		dashboardsinfo and the tenancy config routes Dashboards asks at login; multi-tenancy is off on this node
 src/boot/reaping.rs	new		the proactive takeover and the policy that lets a non-reaper read dead leases less often (docs/specs/dead-lease-read-backoff)
+src/search_fanout.rs	new		how many shards one search asks at once, a dynamic node setting (docs/specs/search-fanout-setting)
