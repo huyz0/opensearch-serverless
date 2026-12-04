@@ -13,6 +13,7 @@
 //! [`Mapping`], whatever their order. A mapping this writer cannot index (a type or parameter it
 //! does not support) is refused with [`MappingError::unsupported`].
 
+mod alias;
 mod copy_to;
 mod date_text;
 mod dates;
@@ -144,6 +145,7 @@ impl Mapping {
             mapping.check_new_knn_encoders()?;
         }
         mapping.check_nested(options)?;
+        mapping.check_aliases()?;
         mapping.check_geo(options)?;
         mapping.check_percolator(options)?;
         if !pinned {
@@ -330,6 +332,7 @@ impl Mapping {
             },
         };
         merged.check_join()?;
+        merged.check_aliases()?;
         merged.check_limits()?;
         Ok(merged)
     }

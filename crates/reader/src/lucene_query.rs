@@ -142,7 +142,8 @@ pub fn shard_failure(f: Failure, index: &str, uuid: &str) -> Failure {
 /// The query to search with: a top-level clause that is not boolean is the
 /// one `MUST` clause of one, which scores the same.
 pub fn to_lucene(query: &Query, cx: &QueryContext<'_>) -> Result<BooleanQuery, Failure> {
-    Ok(match build(query, cx)? {
+    let query = crate::alias_resolve::resolve_query(query, cx.mapping)?;
+    Ok(match build(&query, cx)? {
         Clause::Boolean(b) => *b,
         other => BooleanQuery {
             // ALLOC: one clause.

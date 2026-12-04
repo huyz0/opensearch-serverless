@@ -38,6 +38,8 @@ pub enum FieldType {
     /// `percolator`: a stored query, checked at index time and indexed as
     /// its extraction fields.
     Percolator,
+    /// `alias`: another field's path, searched and sorted by its name.
+    Alias,
 }
 
 impl FieldType {
@@ -63,6 +65,7 @@ impl FieldType {
             "join" => FieldType::Join,
             "percolator" => FieldType::Percolator,
             "ip" => FieldType::Ip,
+            "alias" => FieldType::Alias,
             _ => return None,
         })
     }
@@ -82,6 +85,7 @@ impl FieldType {
             FieldType::Join => "join",
             FieldType::Percolator => "percolator",
             FieldType::Ip => "ip",
+            FieldType::Alias => "alias",
         }
     }
 
@@ -101,6 +105,7 @@ impl FieldType {
             FieldType::Join => JOIN,
             FieldType::Percolator => PERCOLATOR,
             FieldType::Ip => IP,
+            FieldType::Alias => ALIAS,
         }
     }
 }
@@ -108,7 +113,6 @@ impl FieldType {
 /// Types OpenSearch knows that this writer does not index yet.
 pub(crate) const OTHER_TYPES: &[&str] = &[
     "nested",
-    "alias",
     "binary",
     "unsigned_long",
     "date_nanos",
@@ -382,6 +386,9 @@ pub(crate) const JOIN: &[Def] = &[
     p("eager_global_ordinals", Kind::Bool, Upd, D::Bool(true)),
     p("relations", Kind::Relations, Upd, D::Empty),
 ];
+
+/// `FieldAliasMapper.Builder`: the `path` of the field it names.
+pub(crate) const ALIAS: &[Def] = &[p("path", Kind::NullString, Upd, D::Null)];
 
 /// `PercolatorFieldMapper.Builder.getParameters` (modules/percolator): `meta` alone.
 pub(crate) const PERCOLATOR: &[Def] = &[p("meta", Kind::Meta, Upd, D::Empty)];

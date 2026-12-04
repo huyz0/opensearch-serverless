@@ -76,3 +76,5 @@ src/mapping/options.rs	new		what a caller of the mapping parse indexes beyond th
 src/mapping/knn_encoder.rs	new		refuse unsupported binary quantization on new mappings while retaining historical unquantized Lucene HNSW descriptors (ADR 0086)
 src/ip.rs	port	libs/common/src/main/java/org/opensearch/common/network/InetAddresses.java@3.10.0	ipStringToBytes and toAddrString, with Lucene's InetAddressPoint.encode and decode (16 bytes, IPv4 mapped into IPv6)
 src/ip_tests.rs	new		IP text parsed and written as InetAddresses and InetAddressPoint do
+src/mapping/alias.rs	port	server/src/main/java/org/opensearch/index/mapper/FieldAliasMapper.java@3.10.0	the alias path checks of FieldAliasMapper and MappingLookup.checkFieldAliases
+tests/field_alias.rs	new		alias fields in a mapping and a document (docs/specs/field-alias)
