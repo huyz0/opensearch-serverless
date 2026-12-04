@@ -6,6 +6,9 @@
 //! `oss_coordinator::cluster::settings`'s; this reads the register and writes
 //! it.
 
+#[path = "query_settings.rs"]
+mod query_settings;
+
 use std::io::Write;
 use std::sync::Arc;
 
@@ -248,10 +251,31 @@ impl ClusterService {
     pub fn update(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let flat = flag(req, "flat_settings", false);
         let body = Self::body(req)?;
+        self.update_with(&body, flat, req, resp)
+    }
+
+    /// `PUT /_plugins/_query/settings`: the SQL and PPL switches, written as the
+    /// cluster settings they are.
+    pub fn update_query(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let body = query_settings::translate_write(&Self::body(req)?)?;
+        self.update_with(&body, false, req, resp)
+    }
+
+    fn update_with(
+        &self,
+        body: &[u8],
+        flat: bool,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
         let none = crate::remote_roots::RemoteRoots::default();
         let remotes = self.remotes.as_ref().unwrap_or(&none);
         let (settings, mut warnings): (Vec<Setting>, Vec<String>) = parse_update_noted(
-            Some(&body),
+            Some(body),
             self.commit_period_millis,
             // Only the replication remotes are checked here.
             &|flat: &[Setting]| remotes.check(flat),
@@ -326,10 +350,14 @@ pub fn routes(router: Router, service: Arc<ClusterService>) -> Result<Router, Ro
             READ_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| read.read(req, resp),
         )?
+        .route(Method::Put, "/_cluster/settings", READ_PARAMS, {
+            let service = Arc::clone(&service);
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.update(req, resp)
+        })?
         .route(
             Method::Put,
-            "/_cluster/settings",
-            READ_PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.update(req, resp),
+            "/_plugins/_query/settings",
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.update_query(req, resp),
         )
 }

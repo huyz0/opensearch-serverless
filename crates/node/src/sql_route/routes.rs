@@ -49,5 +49,8 @@ pub fn routes(router: Router, service: &Arc<SqlService>) -> Result<Router, Route
             )?;
         }
     }
-    Ok(router)
+    router.route(Method::Get, "/_plugins/_query/settings", &[], {
+        let service = Arc::clone(service);
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| service.settings(req, resp)
+    })
 }
