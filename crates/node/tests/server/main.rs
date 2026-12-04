@@ -221,6 +221,7 @@ mod security_authz;
 mod security_builtin;
 mod security_config_api;
 mod security_dashboards;
+mod security_dashboards_capabilities;
 mod security_hardening;
 mod security_jwt;
 mod security_ldap;
