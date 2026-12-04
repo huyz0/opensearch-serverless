@@ -13,11 +13,12 @@ use oss_types::settings::{IntSetting, Scope, Setting};
 use super::SearchService;
 
 /// `serverless.search.fanout.shards`: the most shards one search asks at
-/// once. The default is the size the fan-out had before it was a setting.
-/// Dynamic.
+/// once. The default is 16, the size of the node's storage buffer pool: a
+/// wide cold search roughly halves, and searches queued behind it finish
+/// sooner too; past the pool a wider fan-out gains nothing. Dynamic.
 pub const FANOUT_SHARDS: IntSetting = IntSetting::new(
     "serverless.search.fanout.shards",
-    8,
+    16,
     1,
     64,
     Scope::Node,
@@ -32,8 +33,8 @@ pub static SETTINGS: &[&Setting] = &[FANOUT_SHARDS.setting()];
 
 impl<S: BlobStore + 'static> SearchService<S> {
     /// The most shards one search asks at once, by the setting: the
-    /// cluster register's, else the node's, else 8.
+    /// cluster register's, else the node's, else 16.
     pub(super) fn fanout_shards(&self) -> usize {
-        usize::try_from(self.node_int(&FANOUT_SHARDS)).map_or(8, |n| n.clamp(1, 64))
+        usize::try_from(self.node_int(&FANOUT_SHARDS)).map_or(16, |n| n.clamp(1, 64))
     }
 }

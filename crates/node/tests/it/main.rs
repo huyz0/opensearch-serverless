@@ -19,6 +19,7 @@ mod coordinate;
 mod count;
 mod default_pipeline_budget;
 #[cfg(feature = "coordinator")]
+mod fanout_measure;
 mod fanout_setting;
 mod field_caps;
 mod frozen_search;

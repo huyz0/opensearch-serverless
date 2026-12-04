@@ -8,3 +8,4 @@ Emulator, so any timing is provisional.
 - AC-4: `the_helper_threads_carry_a_splitting_scope` in crates/coordinator/tests/it/fanout.rs (seen red before the change)
 
 Not measured: the latency win at a wide index and the memory and thread cost of a wider fan-out; the default stays 8 until that is measured. Not run locally: gate.sh, coverage, mutation sweep.
+- AC-5: `the_default_width_is_sixteen_and_eight_is_still_available` in crates/node/tests/it/fanout_setting.rs (seen red with the default at 8)
