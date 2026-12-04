@@ -242,6 +242,7 @@ mod snapshot_restore_search;
 mod snapshot_route;
 mod snapshot_take;
 mod snapshot_take_size;
+mod sql_cursor;
 mod sql_names;
 mod stock_diff;
 mod stock_export;
