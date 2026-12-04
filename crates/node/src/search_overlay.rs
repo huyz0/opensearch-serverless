@@ -1,5 +1,6 @@
 //! The shard a search serves when an overlay source has finished an overlay.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use lucene_search::directory_reader::DirectoryReader;
@@ -49,8 +50,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
     pub(super) fn fresh_view(
         &self,
         held: &Arc<Held<S>>,
+        required: &Cell<i64>,
     ) -> Result<Option<Arc<OpenShard<S>>>, Box<SearchError>> {
-        self.fresh_check(held)?;
+        self.fresh_check(held, required)?;
         Ok(self.overlay_view(held))
     }
 
@@ -68,8 +70,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
     ) -> Result<FreshHeld<S>, super::Answer> {
         let mut held = held;
         let mut reopened = 0;
+        // One finite sequence floor per search, including every reopen.
+        // A later failed call cannot erase a claim this search learned.
+        let required = Cell::new(i64::MIN);
         loop {
-            match self.fresh_view(&held) {
+            match self.fresh_view(&held, &required) {
                 Ok(view) => return Ok((held, view)),
                 Err(e)
                     if e.status == 503
@@ -87,36 +92,42 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
     }
 
-    fn fresh_check(&self, held: &Arc<Held<S>>) -> Result<(), Box<SearchError>> {
+    fn fresh_check(
+        &self,
+        held: &Arc<Held<S>>,
+        required: &Cell<i64>,
+    ) -> Result<(), Box<SearchError>> {
         let Some(fresh) = self.fresh.get() else {
             return Ok(());
         };
-        let Some(writer) = held.stage.writer() else {
-            return Ok(());
-        };
         let uuid = &held.shard.meta.uuid;
-        // The engine is known to the source before the writer is asked for
-        // a subscription: a shard opened after refreshed writes would
-        // otherwise ask only how far they went, and never hold them.
-        if let Some(source) = self.overlay.get() {
-            let commit: Arc<dyn CommitAccess> = Arc::clone(held) as _;
-            let _ = source.ready(uuid, held.shard_no, &held.stage, &commit, self.now_millis());
-        }
-        let take = || {
+        let enough = if let Some(writer) = held.stage.writer() {
+            // The engine is known to the source before the writer is asked for
+            // a subscription: a shard opened after refreshed writes would
+            // otherwise ask only how far they went, and never hold them.
             if let Some(source) = self.overlay.get() {
                 let commit: Arc<dyn CommitAccess> = Arc::clone(held) as _;
-                source.apply_pending(uuid, held.shard_no, &held.stage, &commit);
+                let _ = source.ready(uuid, held.shard_no, &held.stage, &commit, self.now_millis());
             }
+            let take = || {
+                if let Some(source) = self.overlay.get() {
+                    let commit: Arc<dyn CommitAccess> = Arc::clone(held) as _;
+                    source.apply_pending(uuid, held.shard_no, &held.stage, &commit);
+                }
+            };
+            fresh.ensure_required(
+                &held.index,
+                uuid,
+                held.shard_no,
+                writer,
+                local_checkpoint(&held.shard.reader),
+                &take,
+                required,
+            ) && (!held.unpublished || fresh.holds_tail(uuid, held.shard_no, writer))
+        } else {
+            local_checkpoint(&held.shard.reader) >= required.get()
         };
-        if fresh.ensure_fresh(
-            &held.index,
-            uuid,
-            held.shard_no,
-            writer,
-            local_checkpoint(&held.shard.reader),
-            &take,
-        ) && (!held.unpublished || fresh.holds_tail(uuid, held.shard_no, writer))
-        {
+        if enough {
             // An empty commit stands for a first publish still to come: with
             // no complete tail from the writer (it did not answer, or its tail
             // has a gap because it published, so the register is lost) the

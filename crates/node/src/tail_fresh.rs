@@ -9,6 +9,7 @@
 //! refuses, so the search asks the next copy. Blocking: the ask is a round
 //! trip.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -191,8 +192,8 @@ impl TailFresh {
         )
     }
 
-    /// Round trips made to a writer for a grant before a search, searches
-    /// refused for want of one, and writers that did not answer.
+    /// Serialized grant asks (excluding supplemental CHECKs), searches
+    /// refused for want of a grant, and writers that did not answer.
     pub fn counts(&self) -> (u64, u64, u64) {
         (
             self.checks.load(Ordering::Relaxed),
@@ -258,6 +259,29 @@ impl TailFresh {
         commit_checkpoint: i64,
         apply_pending: &dyn Fn(),
     ) -> bool {
+        self.ensure_required(
+            index,
+            uuid,
+            shard,
+            writer,
+            commit_checkpoint,
+            apply_pending,
+            &Cell::new(i64::MIN),
+        )
+    }
+
+    /// The same check, retaining finite claims across one search's reopens.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ensure_required(
+        &self,
+        index: &str,
+        uuid: &str,
+        shard: u32,
+        writer: &str,
+        commit_checkpoint: i64,
+        apply_pending: &dyn Fn(),
+        required: &Cell<i64>,
+    ) -> bool {
         self.ensure_from(
             index,
             uuid,
@@ -266,6 +290,7 @@ impl TailFresh {
             commit_checkpoint,
             apply_pending,
             Asking::Stager,
+            required,
         )
     }
 
@@ -283,6 +308,7 @@ impl TailFresh {
         commit_checkpoint: i64,
         apply_pending: &dyn Fn(),
         asking: Asking,
+        required: &Cell<i64>,
     ) -> bool {
         let may_redirect = asking == Asking::Stager;
         let (grants, applies) = self.mode();
@@ -290,9 +316,13 @@ impl TailFresh {
             if applies {
                 apply_pending();
             }
+            if commit_checkpoint < required.get() {
+                self.refusals.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
             return true;
         }
-        if self.granted(uuid, shard, writer) {
+        if commit_checkpoint >= required.get() && self.granted(uuid, shard, writer) {
             apply_pending();
             if self.granted(uuid, shard, writer) {
                 return true;
@@ -311,7 +341,7 @@ impl TailFresh {
         );
         {
             let _asking = gate.lock().unwrap_or_else(PoisonError::into_inner);
-            if !self.granted(uuid, shard, writer) {
+            if commit_checkpoint < required.get() || !self.granted(uuid, shard, writer) {
                 let subscription = self.held.subscription_to_ask(uuid, shard, writer);
                 self.checks.fetch_add(1, Ordering::Relaxed);
                 let sent_at = (self.clock)();
@@ -320,6 +350,9 @@ impl TailFresh {
                 {
                     asked = true;
                     claimed_through = answer.claimed_through;
+                    if claimed_through != i64::MAX {
+                        required.set(required.get().max(claimed_through));
+                    }
                     if subscription != CHECK {
                         subscribed = true;
                         self.held
@@ -334,7 +367,10 @@ impl TailFresh {
         // The grant this search just asked for held every write acknowledged
         // when it was sent, which is every write this search must see: a slow
         // ask or build that outlasts the grant's own span does not undo it.
-        if self.granted(uuid, shard, writer) || (subscribed && self.held.holds(uuid, shard, writer))
+        if (self.granted(uuid, shard, writer)
+            || (subscribed && self.held.holds(uuid, shard, writer)))
+            && (commit_checkpoint >= required.get()
+                || (claimed_through != i64::MAX && claimed_through >= required.get()))
         {
             return true;
         }
@@ -354,6 +390,7 @@ impl TailFresh {
                 commit_checkpoint,
                 apply_pending,
                 Asking::DeadStagersOwner,
+                required,
             );
         }
         // The node a live writer handed the shard to did not answer: the
@@ -367,6 +404,9 @@ impl TailFresh {
             return refuse(self);
         }
         if unanswered {
+            if commit_checkpoint < required.get() {
+                return refuse(self);
+            }
             // The writer did not answer, or this node's leases show it gone:
             // treated as dead for the whole search. Asking again for how far
             // its writes went could find it alive a moment later (a lease
@@ -381,12 +421,18 @@ impl TailFresh {
                 if asking == Asking::HandedOwner {
                     return refuse(self);
                 }
+                if commit_checkpoint < required.get() {
+                    return refuse(self);
+                }
                 self.unreachable.fetch_add(1, Ordering::Relaxed);
                 return true;
             };
             claimed_through = answer.claimed_through;
+            if claimed_through != i64::MAX {
+                required.set(required.get().max(claimed_through));
+            }
         }
-        if commit_checkpoint >= claimed_through {
+        if commit_checkpoint >= claimed_through && commit_checkpoint >= required.get() {
             return true;
         }
         // "Not this node's to say" while the head names another node: the
@@ -408,12 +454,16 @@ impl TailFresh {
                 commit_checkpoint,
                 apply_pending,
                 Asking::HandedOwner,
+                required,
             );
         }
         // "Not this node's to say" with no node whose it is: the writer let
         // the shard go and its head is released, so nothing newer than the
         // commit was answered as refreshed.
-        if claimed_through == i64::MAX && self.is_unowned(index, uuid, shard) {
+        if claimed_through == i64::MAX
+            && commit_checkpoint >= required.get()
+            && self.is_unowned(index, uuid, shard)
+        {
             return true;
         }
         refuse(self)
@@ -430,3 +480,7 @@ enum Asking {
     /// The node the head names, the stager saying it handed the shard on.
     HandedOwner,
 }
+
+#[cfg(test)]
+#[path = "tail_fresh_observed_tests.rs"]
+mod observed_tests;
