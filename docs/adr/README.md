@@ -131,3 +131,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0122](0122-dashboards-login-routes-report-tenancy-off.md) | The Dashboards login routes report tenancy off | Accepted |
 | [0123](0123-the-width-of-a-searchs-shard-fanout-is-a-setting.md) | The width of a search's shard fan-out is a setting, default unchanged | Accepted |
 | [0124](0124-sql-cursors-hold-no-state.md) | SQL cursors hold no state on the node | Accepted |
+| [0126](0126-the-query-settings-route-reads-the-switches-and-writes-the-cluster-settings.md) | The query settings route reads the switches and writes the cluster settings | Accepted |

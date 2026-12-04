@@ -2,7 +2,7 @@
 //! `_cache/clear`), an index's `_stats`, `_recovery`, `_shard_stores` and
 //! `_segments`, the
 //! node attribute, pending task and field data tables, and the actions
-//! stock's security plugin names for them.
+//! stock's security plugin names for them, and the SQL plugin's settings.
 
 use oss_rest::Method;
 
@@ -66,5 +66,15 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
         &[Method::Get],
         "/{index}/_segments",
         Rule::Index("indices:monitor/segments"),
+    ),
+    (
+        &[Method::Get],
+        "/_plugins/_query/settings",
+        Rule::Cluster("cluster:monitor/state"),
+    ),
+    (
+        &[Method::Put],
+        "/_plugins/_query/settings",
+        Rule::Cluster("cluster:admin/settings/update"),
     ),
 ];

@@ -159,3 +159,27 @@ fn ism_ad_ltr_knn_and_nested_turn_off_and_on_while_the_node_runs() {
     wait_for("nested accepted", || creates(&node, "n-on", nested) == 200);
     assert_eq!(creates(&node, "v-on", vector), 200, "knn_vector accepted");
 }
+
+// docs/specs/sql-query-settings AC-2
+#[test]
+fn the_query_settings_write_turns_sql_off_and_on_and_refuses_the_rest() {
+    let dir = TempDir::new("query-settings");
+    let node = start(&config(dir.path(), "n1", "50")).expect("starts");
+    let put = |body: &str| call(&node, "PUT", "/_plugins/_query/settings", Some(body));
+    let enabled = || {
+        let r = call(&node, "GET", "/_plugins/_query/settings", None);
+        let v: serde_json::Value = serde_json::from_str(&r.text()).expect("json");
+        v["persistent"]["plugins"]["sql"]["enabled"].clone()
+    };
+    assert!(sql_served(&node));
+    let r = put(r#"{"persistent":{"plugins.sql.enabled":false}}"#);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(!sql_served(&node));
+    assert_eq!(enabled(), serde_json::json!(false));
+    let r = put(r#"{"transient":{"plugins":{"sql":{"enabled":true}}}}"#);
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(sql_served(&node));
+    let r = put(r#"{"persistent":{"plugins.query.size_limit":10}}"#);
+    assert_eq!(r.status, 501, "{}", r.text());
+    assert_eq!(put("[]").status, 400);
+}

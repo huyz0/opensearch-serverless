@@ -244,6 +244,7 @@ mod snapshot_take;
 mod snapshot_take_size;
 mod sql_cursor;
 mod sql_names;
+mod sql_settings;
 mod stock_diff;
 mod stock_export;
 mod stock_export_budget;
