@@ -90,6 +90,10 @@ fn patterns(key: &str, value: &Json) -> Result<Vec<String>, MappingError> {
 }
 
 impl Template {
+    pub(super) fn check_knn_encoder(&self) -> Result<(), MappingError> {
+        super::knn_encoder::check_template(&self.name, &self.mapping)
+    }
+
     /// Reads one `{"name": {...}}` entry of the list.
     ///
     /// # Errors
@@ -207,7 +211,9 @@ impl Template {
             )));
         }
         let field_type: FieldType = resolve_type(type_name, name, "No handler for type")?;
-        Leaf::parse(name, field_type, &members, false)
+        let leaf = Leaf::parse(name, field_type, &members, false)?;
+        super::knn_encoder::check_leaf(name, &leaf)?;
+        Ok(leaf)
     }
 
     /// The template as `toXContent` writes it.

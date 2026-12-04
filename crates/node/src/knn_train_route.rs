@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use oss_doc::mapping::{FieldType, Mapping, ParseOptions, Value as MappingValue};
+use oss_doc::mapping::{FieldType, Mapping, Value as MappingValue};
 use oss_meta::DescriptorStore;
 use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
 use serde_json::{Value, json};
@@ -139,17 +139,16 @@ impl KnnTrainService {
             .ok_or_else(|| invalid(format!("Index \"{index}\" does not exist.")))?;
         let missing = || invalid(format!("Field \"{field}\" does not exist."));
         let text = record.mapping.as_deref().ok_or_else(missing)?;
-        let options = ParseOptions {
-            knn: Some(true),
-            knn_models: false,
-            nested: true,
-            geo: true,
-            // The stored mapping was checked when it was accepted.
-            percolator: true,
-        };
-        let mapping = Mapping::parse_with(text.as_bytes(), options).map_err(|_| missing())?;
-        let leaf = mapping
-            .leaves()
+        let mapping = Mapping::from_descriptor(Some(text)).map_err(|_| missing())?;
+        let leaves = mapping.leaves();
+        // Training retains its existing refusal of model-mapped inputs.
+        if leaves.iter().any(|(_, leaf)| {
+            leaf.ty() == FieldType::Knn
+                && leaf.get("model_id").and_then(MappingValue::text).is_some()
+        }) {
+            return Err(missing());
+        }
+        let leaf = leaves
             .into_iter()
             .find(|(path, leaf)| path == field && leaf.ty() == FieldType::Knn)
             .map(|(_, leaf)| leaf)
