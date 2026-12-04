@@ -2,7 +2,7 @@
 
 ## Serves
 
-The owner's standing decision of 2026-12-02: the cluster-settings poll defaults to 10 s and stays configurable; 120 s was judged too late. Related: [live-plugin-switches](../live-plugin-switches/SPEC.md), [request-budgets](../../request-budgets.md) row `cluster_settings.read.requests`.
+The owner's standing decision of 2026-12-02: the cluster-settings poll defaults to 10 s and stays configurable; 120 s was judged too late. Related: [ADR 0013](../../adr/0013-settings-registry.md), [live-plugin-switches](../live-plugin-switches/SPEC.md), [request-budgets](../../request-budgets.md) row `cluster_settings.read.requests`.
 
 ## Change
 
