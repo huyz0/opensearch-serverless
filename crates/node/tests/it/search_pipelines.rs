@@ -74,6 +74,34 @@ fn a_parent_pipeline_aggregation_works_on_the_buckets_that_hold_it() {
     );
 }
 
+const NESTED: &str = r#"{"size":0,"aggs":{"outer":{"histogram":{"field":"year","interval":100},"aggs":{"inner":{"histogram":{"field":"year","interval":10},"aggs":{"s":{"sum":{"field":"year"}},"c":{"cumulative_sum":{"buckets_path":"_count"}}}}}}}}"#;
+
+/// docs/specs/nested-pipeline-aggs: a parent pipeline in a histogram nested
+/// in another bucket aggregation runs in every outer bucket.
+#[test]
+fn a_parent_pipeline_in_a_nested_histogram_runs_in_each_outer_bucket() {
+    let (status, plain) = post("", NESTED);
+    assert_eq!(status, 200, "{plain}");
+    assert!(plain.contains(r#""c":{"value":"#), "{plain}");
+    let (status, typed) = post("typed_keys=true", NESTED);
+    assert_eq!(status, 200, "{typed}");
+    assert!(typed.contains(r#""simple_value#c":{"value":"#), "{typed}");
+    // The cumulative count in the last inner bucket of an outer bucket is the outer bucket's own count.
+    let tree: serde_json::Value = serde_json::from_str(&plain).expect("json");
+    for outer in tree["aggregations"]["outer"]["buckets"]
+        .as_array()
+        .expect("buckets")
+    {
+        let inner = outer["inner"]["buckets"].as_array().expect("inner");
+        let last = inner.last().expect("one bucket");
+        assert_eq!(
+            last["c"]["value"].as_f64(),
+            outer["doc_count"].as_f64(),
+            "{outer}"
+        );
+    }
+}
+
 const SERIAL: &str = r#"{"size":0,"aggs":{"h":{"histogram":{"field":"year","interval":10},"aggs":{"s":{"sum":{"field":"year"}},"sd":{"serial_diff":{"buckets_path":"s","lag":1}}}}}}"#;
 
 /// docs/specs/pipeline-aggs-serial-diff AC-6: a `serial_diff` inside a

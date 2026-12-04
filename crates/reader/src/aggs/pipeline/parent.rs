@@ -31,11 +31,20 @@ pub fn apply(body: &[u8], pipelines: &[&PipelineAgg], typed: bool) -> io::Result
     let mut tree = parse(body).map_err(|_| {
         io::Error::other("the buckets of a pipeline aggregation's host are too large to read")
     })?;
-    let Json::Obj(members) = &mut tree else {
+    if !apply_tree(&mut tree, pipelines, typed)? {
         return Ok(body.to_vec()); // ALLOC: the body, unchanged.
+    }
+    Ok(tree.to_json().into_bytes())
+}
+
+/// [`apply`] over a body already read: `pipelines` run over the buckets of
+/// `tree`; whether it held buckets to run them over.
+fn apply_tree(tree: &mut Json, pipelines: &[&PipelineAgg], typed: bool) -> io::Result<bool> {
+    let Json::Obj(members) = tree else {
+        return Ok(false);
     };
     let Some(at) = members.iter().position(|(k, _)| k == "buckets") else {
-        return Ok(body.to_vec()); // ALLOC: as above.
+        return Ok(false);
     };
     let keyed = matches!(members[at].1, Json::Obj(_));
     let mut entries: Vec<Entry> = match std::mem::replace(&mut members[at].1, Json::Null) {
@@ -45,7 +54,7 @@ pub fn apply(body: &[u8], pipelines: &[&PipelineAgg], typed: bool) -> io::Result
         Json::Obj(items) => items.into_iter().map(|(k, b)| (Some(k), b)).collect(),
         other => {
             members[at].1 = other;
-            return Ok(body.to_vec()); // ALLOC: as above.
+            return Ok(false);
         }
     };
     let order = execution_order(pipelines)?;
@@ -73,7 +82,71 @@ pub fn apply(body: &[u8], pipelines: &[&PipelineAgg], typed: bool) -> io::Result
         // ALLOC: as above.
         Json::Arr(entries.into_iter().map(|(_, b)| b).collect())
     };
+    Ok(true)
+}
+
+/// `body`, the rendered body of a top-level bucket aggregation, with the
+/// parent pipelines inside the aggregations beneath it applied. Each sits in
+/// the aggregation its `host` path names (`top>inner>...`); it runs over that
+/// aggregation's buckets in every bucket of the ones above, the innermost
+/// first, as each aggregation reduces before the one holding it.
+///
+/// # Errors
+///
+/// As [`apply`].
+pub fn apply_nested(body: &[u8], pipelines: &[&PipelineAgg], typed: bool) -> io::Result<Vec<u8>> {
+    // ALLOC: the rendered buckets of one aggregation, read back whole; the parse refuses more than 8 MiB.
+    let mut tree = parse(body).map_err(|_| {
+        io::Error::other("the buckets of a pipeline aggregation's host are too large to read")
+    })?;
+    // ALLOC: one path a pipeline, bounded by the request's.
+    let mut hosts: Vec<&str> = pipelines.iter().filter_map(|p| p.host.as_deref()).collect();
+    hosts.sort_by_key(|h| std::cmp::Reverse(h.matches('>').count()));
+    hosts.dedup();
+    for host in hosts {
+        let held: Vec<&PipelineAgg> = pipelines
+            .iter()
+            .copied()
+            .filter(|p| p.host.as_deref() == Some(host))
+            // ALLOC: one entry a pipeline, bounded by the request's.
+            .collect();
+        // ALLOC: one name a level of nesting, bounded by the nesting limit.
+        let path: Vec<&str> = host.split('>').skip(1).collect();
+        run_at(&mut tree, &path, &held, typed)?;
+    }
     Ok(tree.to_json().into_bytes())
+}
+
+/// Runs `held` over the aggregation `path` names beneath `node`, in every
+/// bucket of `node` (or in `node` itself when it holds none).
+fn run_at(node: &mut Json, path: &[&str], held: &[&PipelineAgg], typed: bool) -> io::Result<()> {
+    let Some((first, rest)) = path.split_first() else {
+        return Ok(());
+    };
+    let visit = |container: &mut Json| -> io::Result<()> {
+        let Json::Obj(members) = container else {
+            return Ok(());
+        };
+        let found = members
+            .iter_mut()
+            .find(|(k, _)| k == first || k.split_once('#').is_some_and(|(_, n)| n == *first));
+        let Some((_, inner)) = found else {
+            return Ok(());
+        };
+        if rest.is_empty() {
+            apply_tree(inner, held, typed).map(|_| ())
+        } else {
+            run_at(inner, rest, held, typed)
+        }
+    };
+    let Json::Obj(members) = node else {
+        return Ok(());
+    };
+    match members.iter_mut().find(|(k, _)| k == "buckets") {
+        Some((_, Json::Arr(items))) => items.iter_mut().try_for_each(visit),
+        Some((_, Json::Obj(items))) => items.iter_mut().try_for_each(|(_, b)| visit(b)),
+        _ => visit(node),
+    }
 }
 
 /// The pipelines in the order they run: request order, except that one that
