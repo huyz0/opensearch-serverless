@@ -165,6 +165,10 @@ name = "it"
 path = "tests/it/main.rs"
 
 [[test]]
+name = "knn_validation"
+required-features = ["reader"]
+
+[[test]]
 name = "heartbeat_ping"
 required-features = ["reader", "writer"]
 
