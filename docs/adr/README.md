@@ -126,3 +126,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0117](0117-document-apis-resolve-an-alias-fresh-and-fence-its-member.md) | Document APIs resolve an alias fresh and fence its member | Accepted |
 | [0118](0118-a-replica-count-is-accepted-and-ignored-by-default.md) | A replica count above 0 is accepted and ignored by default | Accepted |
 | [0119](0119-index-templates-and-ingest-pipelines-are-served-by-default.md) | Index templates and ingest pipelines are served by default | Accepted |
+| [0120](0120-the-janitor-reuses-its-pin-snapshot-across-passes.md) | The janitor reuses its pin snapshot across passes, behind a setting default off | Accepted |

@@ -24,6 +24,14 @@ pub struct WholeIndexGuard {
 }
 
 impl WholeIndexGuard {
+    /// The guard a node uses: this one with security on, else none.
+    pub(crate) fn for_node(state: Option<&Arc<SecurityState>>) -> Arc<dyn SqlGuard> {
+        match state {
+            Some(state) => Arc::new(Self::new(Arc::clone(state))),
+            None => Arc::new(crate::sql_route::AllowAll),
+        }
+    }
+
     /// A guard reading roles from `state`.
     #[must_use]
     pub fn new(state: Arc<SecurityState>) -> Self {

@@ -32,6 +32,25 @@ impl PluginJobs {
         Self { jobs, runner }
     }
 
+    /// The plugins' own registry on `node_id`, running searches through `search`.
+    #[must_use]
+    #[cfg(all(feature = "reader", feature = "writer"))]
+    pub fn for_node(
+        node_id: &str,
+        budget: &oss_mem::MemoryBudget,
+        search: Arc<dyn crate::sql_route::SqlBackend>,
+    ) -> Self {
+        Self::new(
+            Jobs::new(
+                node_id,
+                budget,
+                crate::jobs::Limits::default(),
+                Arc::new(crate::clock::now_millis),
+            ),
+            Arc::new(crate::async_search::SearchRunner::new(search)),
+        )
+    }
+
     /// The registry the plugins' jobs run in.
     #[must_use]
     pub fn jobs(&self) -> &Arc<Jobs> {

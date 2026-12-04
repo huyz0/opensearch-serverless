@@ -43,6 +43,7 @@ pub struct ClusterService {
     commit_period_millis: u64,
     remotes: Option<crate::remote_roots::RemoteRoots>,
     registry: Option<Registry>,
+    plugin_settings: Option<std::sync::Arc<crate::plugin_gates::settings::PluginSettings>>,
     gates: Option<crate::plugin_gates::PluginGates>,
 }
 
@@ -69,6 +70,7 @@ fn is_remote_store(key: &str) -> bool {
 /// update; a key that nothing on this node reads is named in a warning.
 fn registry_check(
     registry: &Registry,
+    plugin: Option<&crate::plugin_gates::settings::PluginSettings>,
     settings: &[Setting],
     warnings: &mut Vec<String>,
 ) -> Result<(), RestError> {
@@ -76,7 +78,10 @@ fn registry_check(
         // Whether a setting may change while a node runs is not judged here:
         // the register is read by Java nodes too, which follow keys this
         // node reads once at boot.
-        let refused = match registry.get(key) {
+        let known = registry
+            .get(key)
+            .or_else(|| plugin.and_then(|p| p.get(key)));
+        let refused = match known {
             Some(setting) => value
                 .as_deref()
                 .and_then(|v| setting.check(v).err())
@@ -91,7 +96,7 @@ fn registry_check(
             // ALLOC: error path; the refusal's words.
             return Err(refuse(400, "illegal_argument_exception", message));
         }
-        if registry.get(key).is_some() || key.starts_with(oss_types::settings::INDEX_PREFIX) {
+        if known.is_some() || key.starts_with(oss_types::settings::INDEX_PREFIX) {
             continue;
         }
         if value.is_some() && !SHELL_KEYS.contains(&key.as_str()) && !is_remote_store(key) {
@@ -153,6 +158,7 @@ impl ClusterService {
             commit_period_millis,
             remotes: None,
             registry: None,
+            plugin_settings: None,
             gates: None,
         })
     }
@@ -171,6 +177,17 @@ impl ClusterService {
     #[must_use]
     pub fn with_registry(mut self, registry: Registry) -> Self {
         self.registry = Some(registry);
+        self
+    }
+
+    /// Also checks the keys the loaded plugins declare, as it checks the
+    /// registry's.
+    #[must_use]
+    pub fn with_plugin_settings(
+        mut self,
+        settings: std::sync::Arc<crate::plugin_gates::settings::PluginSettings>,
+    ) -> Self {
+        self.plugin_settings = Some(settings);
         self
     }
 
@@ -241,7 +258,12 @@ impl ClusterService {
         )
         .map_err(refused)?;
         if let Some(registry) = &self.registry {
-            registry_check(registry, &settings, &mut warnings)?;
+            registry_check(
+                registry,
+                self.plugin_settings.as_deref(),
+                &settings,
+                &mut warnings,
+            )?;
         }
         // ALLOC: one pair of references a setting, bounded by the body.
         let changes: Vec<(&str, Option<&str>)> = settings

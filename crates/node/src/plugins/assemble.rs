@@ -193,7 +193,11 @@ pub(crate) fn install_configured(
     sinks: HostSinks,
     bus: &crate::lifecycle_bus::Bus,
     modules: &HashMap<String, Arc<dyn NativeInstance>>,
-    (topics, store): (crate::meta_hint::Topics, Arc<dyn oss_blob::BlobStore>),
+    (topics, store, settings): (
+        crate::meta_hint::Topics,
+        Arc<dyn oss_blob::BlobStore>,
+        &crate::plugin_gates::settings::PluginSettings,
+    ),
 ) -> Result<Router, crate::assemble_error::AssembleError> {
     use crate::assemble_error::AssembleError;
     use oss_ext::doc_sink::{DocSink, DocSinkBackend};
@@ -242,6 +246,11 @@ pub(crate) fn install_configured(
     })?;
     match bus.registry() {
         Some(registry) => {
+            settings.declare(registry.plugins().iter().filter_map(|p| {
+                (*p.state() == State::Ready)
+                    .then(|| p.manifest().map(|m| (m.id(), m.settings())))
+                    .flatten()
+            }));
             super::mount_topics(router, &registry, hints).map_err(AssembleError::Route)
         }
         None => Ok(router),

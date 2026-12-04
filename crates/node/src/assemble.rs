@@ -59,6 +59,8 @@ pub struct Assembled {
     pub(crate) search_queue: Option<Arc<crate::search_queue::QueueAdmission>>,
     /// Where lifecycle events go, for the plugins that subscribe.
     pub(crate) events: crate::lifecycle_bus::Bus,
+    /// The settings the loaded plugins declare, and what each was told.
+    pub(crate) plugin_settings: Arc<crate::plugin_gates::settings::PluginSettings>,
     /// The sender alerting and ISM post through; none when notifications are off.
     pub notifier: Option<Arc<crate::notifications_route::Notifier>>,
     /// What the index state management runner's actions run through.
@@ -293,6 +295,7 @@ pub fn assemble(
     let router = crate::resolve_route::mount(router, &store, config)?;
     let router = crate::split_route::mount(router, config, &store, &role)?;
     let knn_models = crate::knn_model_cache::wire(config, &store, budget, &role);
+    let plugin_settings = Arc::new(crate::plugin_gates::settings::PluginSettings::default());
     let (router, sec) = crate::admin_assemble::register(
         router,
         &store,
@@ -300,6 +303,7 @@ pub fn assemble(
         budget,
         &script_source,
         knn_models.as_ref(),
+        &plugin_settings,
     )?;
     if let Some(state) = &sec {
         search.set_read_scope(Arc::new(crate::security_scope::SecurityScope::new(
@@ -318,10 +322,7 @@ pub fn assemble(
     let (router, notifier) = crate::notifications_assemble::mount(router, config, &store, budget)?;
     let router = crate::sql_route::mount(router, config, &search, &store, sec.as_ref())?;
     // A plugin's search is judged as its caller, on indexes granted whole.
-    let plugin_search_guard: Arc<dyn crate::sql_route::SqlGuard> = match &sec {
-        Some(state) => Arc::new(crate::plugins::WholeIndexGuard::new(Arc::clone(state))),
-        None => Arc::new(crate::sql_route::AllowAll),
-    };
+    let plugin_search_guard = crate::plugins::WholeIndexGuard::for_node(sec.as_ref());
     let (router, async_search) =
         crate::async_search::mount(router, config, budget, Arc::clone(&search) as _)?;
     let bus = crate::lifecycle_bus::Bus::default();
@@ -413,16 +414,10 @@ pub fn assemble(
         config.plugins_native_stuck,
     );
     // The plugins' own job registry, reserved from the plugin pool.
-    let plugin_jobs = Arc::new(crate::plugins::PluginJobs::new(
-        crate::jobs::Jobs::new(
-            &config.node_id,
-            budget,
-            crate::jobs::Limits::default(),
-            Arc::new(crate::clock::now_millis),
-        ),
-        Arc::new(crate::async_search::SearchRunner::new(
-            Arc::clone(&search) as _
-        )),
+    let plugin_jobs = Arc::new(crate::plugins::PluginJobs::for_node(
+        &config.node_id,
+        budget,
+        Arc::clone(&search) as _,
     ));
     #[cfg(all(feature = "writer", feature = "coordinator"))]
     crate::jobs::list_as_tasks(plugin_jobs.jobs(), async_search.as_ref(), &tasks);
@@ -455,7 +450,11 @@ pub fn assemble(
         },
         &bus,
         &modules,
-        (config.plugin_topics.clone(), Arc::clone(&store)),
+        (
+            config.plugin_topics.clone(),
+            Arc::clone(&store),
+            &plugin_settings,
+        ),
     )?;
     let timer = PublishTimer::spawn(Arc::clone(&role), config.publish_every);
     let pass = Arc::new(JanitorPass::new(
@@ -477,6 +476,7 @@ pub fn assemble(
         async_search,
         search_queue: None,
         events: bus,
+        plugin_settings,
         notifier,
         router,
         search,

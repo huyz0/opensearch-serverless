@@ -62,6 +62,24 @@ impl Bus {
                     tenant: String::new(),
                     index: index.to_owned(),
                     at_ms,
+                    data: String::new(),
+                },
+            );
+        }
+    }
+
+    /// Publishes one event of `kind` carrying `data` to the one plugin
+    /// `plugin` only, when it subscribed.
+    pub fn publish_data_to(&self, plugin: &str, kind: &str, data: &str, at_ms: u64) {
+        if let Some(events) = self.0.get() {
+            events.publish_to(
+                plugin,
+                &Event {
+                    kind: kind.to_owned(),
+                    tenant: String::new(),
+                    index: String::new(),
+                    at_ms,
+                    data: data.to_owned(),
                 },
             );
         }
@@ -76,6 +94,7 @@ impl Bus {
                 tenant: tenant.to_owned(),
                 index: index.to_owned(),
                 at_ms,
+                data: String::new(),
             });
         }
     }

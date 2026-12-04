@@ -5,6 +5,8 @@
 //! PPL answer with the plugin's own "setting is false" error, as stock does);
 //! turning it on serves them again. A switch costs one atomic load a request.
 
+pub mod settings;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 

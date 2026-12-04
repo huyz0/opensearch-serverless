@@ -24,6 +24,7 @@ pub mod manifest;
 mod manifest_native;
 mod manifest_routes;
 mod manifest_schedules;
+mod manifest_settings;
 mod manifest_topics;
 mod manifest_wasm;
 pub mod membership;
