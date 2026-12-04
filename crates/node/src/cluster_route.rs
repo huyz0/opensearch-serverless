@@ -258,7 +258,7 @@ impl ClusterService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let body = crate::sql_route::translate_write(&Self::body(req)?)?;
+        let body = crate::query_settings::translate_write(&Self::body(req)?)?;
         self.update_with(&body, false, req, resp)
     }
 

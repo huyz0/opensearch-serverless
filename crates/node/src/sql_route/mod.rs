@@ -15,7 +15,6 @@ mod mount;
 mod names;
 mod routes;
 mod settings;
-pub(crate) use settings::translate_write;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
