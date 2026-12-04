@@ -24,7 +24,6 @@ fn unsupported_types_and_parameters_are_refused_as_unsupported() {
         r#"{"properties":{"o":{"type":"object","disable_objects":true}}}"#,
         r#"{"dynamic_templates":[{"r":{"match":"x","match_pattern":"regex","mapping":{"type":"keyword"}}}]}"#,
         r#"{"_source":{"enabled":false}}"#,
-        r#"{"_meta":{"a":1}}"#,
     ] {
         let e = parse(json).unwrap_err();
         assert!(e.is_unsupported(), "{json}: {e:?}");
@@ -132,4 +131,29 @@ fn routing_and_detection_merge() {
         grown.to_json(),
         r#"{"_routing":{"required":true},"date_detection":false,"numeric_detection":true}"#
     );
+}
+
+// docs/specs/mapping-root-meta
+#[test]
+fn a_root_meta_is_kept_echoed_replaced_by_a_merge_and_must_be_an_object() {
+    let m = parse(r#"{"_meta":{"v":1,"o":{"x":"y"}},"properties":{"a":{"type":"long"}}}"#).unwrap();
+    assert_eq!(
+        m.to_json(),
+        r#"{"_meta":{"v":1,"o":{"x":"y"}},"properties":{"a":{"type":"long"}}}"#
+    );
+    let update = parse(r#"{"_meta":{"v":2}}"#).unwrap();
+    let merged = m.merge(&update).unwrap();
+    assert_eq!(
+        merged.to_json(),
+        r#"{"_meta":{"v":2},"properties":{"a":{"type":"long"}}}"#
+    );
+    // A merge that sets none keeps it.
+    let kept = m
+        .merge(&parse(r#"{"properties":{"b":{"type":"long"}}}"#).unwrap())
+        .unwrap();
+    assert!(kept.to_json().contains(r#""_meta":{"v":1,"o":{"x":"y"}}"#));
+    // It reads back from a descriptor.
+    assert_eq!(Mapping::from_descriptor(Some(&m.to_json())).unwrap(), m);
+    let e = parse(r#"{"_meta":[1]}"#).unwrap_err();
+    assert!(!e.is_unsupported(), "{e:?}");
 }
