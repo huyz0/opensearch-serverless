@@ -1,5 +1,5 @@
-//! Tests of `multi_match` with `fuzziness`; compiled only under
-//! `#[cfg(test)]` from `full_text_tests`.
+//! Tests of `multi_match` with `fuzziness` and of `match` with `lenient`;
+//! compiled only under `#[cfg(test)]` from `full_text_tests`.
 
 use lucene_analysis::Analyzer;
 use lucene_search::{BoostQuery, Clause, DisjunctionMaxQuery};
@@ -11,6 +11,11 @@ use crate::mapping::Mapping;
 
 /// The query `body` builds, as a clause of its own.
 fn one(body: &str) -> Clause {
+    tried(body).expect("builds")
+}
+
+/// What building `body` gives.
+fn tried(body: &str) -> Result<Clause, crate::failure::Failure> {
     let mapping = Mapping::from_json(MAPPING).expect("mapping");
     let analyzer = Analyzer::standard(None);
     let cx = QueryContext {
@@ -25,7 +30,7 @@ fn one(body: &str) -> Clause {
         unmapped: crate::unmapped::Unmapped::Lenient,
     };
     let source = parse_chunks([format!(r#"{{"query":{body}}}"#).as_bytes()]).expect("parses");
-    build(source.query.as_ref().expect("a query"), &cx).expect("builds")
+    build(source.query.as_ref().expect("a query"), &cx)
 }
 
 const FUZZY: &str =
@@ -130,4 +135,54 @@ fn a_fuzzy_multi_match_refuses_what_opensearch_refuses() {
             "{refused}"
         );
     }
+}
+
+#[test]
+fn a_lenient_match_matches_nothing_where_the_field_cannot_take_the_text() {
+    let refused = |body: &str| tried(body).expect_err("refused").reason;
+    // A number field that cannot read the text.
+    assert_eq!(
+        one(r#"{"match":{"year":{"query":"abc","lenient":true}}}"#),
+        none()
+    );
+    assert_eq!(
+        refused(r#"{"match":{"year":{"query":"abc"}}}"#),
+        "For input string: \"abc\""
+    );
+    // A fuzzy query on a field that takes none.
+    assert_eq!(
+        one(r#"{"match":{"year":{"query":"12","fuzziness":1,"lenient":true}}}"#),
+        none()
+    );
+    assert!(
+        refused(r#"{"match":{"year":{"query":"12","fuzziness":1}}}"#)
+            .contains("Can only use fuzzy queries on keyword and text fields")
+    );
+    // A geo field's exact search.
+    assert_eq!(
+        one(r#"{"match":{"geo":{"query":"1,2","lenient":true}}}"#),
+        none()
+    );
+    // A field that can read it is matched as without `lenient`.
+    for (lenient, plain) in [
+        (
+            r#"{"match":{"title":{"query":"quick fox","lenient":true}}}"#,
+            r#"{"match":{"title":{"query":"quick fox"}}}"#,
+        ),
+        (
+            r#"{"match":{"year":{"query":"12","lenient":true}}}"#,
+            r#"{"match":{"year":"12"}}"#,
+        ),
+        (
+            r#"{"match":{"tag":{"query":"Abc","lenient":false}}}"#,
+            r#"{"match":{"tag":"Abc"}}"#,
+        ),
+    ] {
+        assert_eq!(one(lenient), one(plain), "{lenient}");
+    }
+    // A text field's own failures, outside the term query, are not caught.
+    assert_eq!(
+        refused(r#"{"match":{"title":{"query":"a b","minimum_should_match":"x","lenient":true}}}"#),
+        "For input string: \"x\""
+    );
 }

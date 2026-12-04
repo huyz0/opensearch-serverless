@@ -85,3 +85,25 @@ fn a_misspelt_term_matches_over_several_fields_with_fuzziness() {
         "{text}"
     );
 }
+
+/// docs/specs/query-match-lenient AC-3.
+#[test]
+fn a_lenient_match_on_a_field_that_cannot_read_the_text_matches_nothing() {
+    let (status, text) = post(r#"{"query":{"match":{"year":{"query":"abc","lenient":true}}}}"#);
+    assert_eq!(status, 200, "{text}");
+    assert!(
+        text.contains(r#""total":{"value":0,"relation":"eq"}"#),
+        "{text}"
+    );
+    let (status, text) = post(r#"{"query":{"match":{"year":"abc"}}}"#);
+    assert_eq!(status, 400, "{text}");
+    // Beside a clause that matches, the search is served.
+    let (status, text) = post(
+        r#"{"query":{"bool":{"should":[{"match":{"title":"quick"}},{"match":{"year":{"query":"abc","lenient":true}}}]}}}"#,
+    );
+    assert_eq!(status, 200, "{text}");
+    assert!(
+        text.contains(r#""total":{"value":2,"relation":"eq"}"#),
+        "{text}"
+    );
+}

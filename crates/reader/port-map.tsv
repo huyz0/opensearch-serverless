@@ -62,7 +62,7 @@ src/dsl/queries/parse_tests.rs	new		tests of the module's term-level parsers, ag
 src/dsl/queries/compound_tests.rs	new		tests of the module's compound parsers, against messages recorded from OpenSearch
 src/dsl/queries/build_tests.rs	new		tests of build.rs
 src/dsl/queries/full_text_tests.rs	new		tests of full_text.rs and full_text_build.rs
-src/dsl/queries/full_text_fuzzy_tests.rs	new		tests of multi_match with fuzziness
+src/dsl/queries/full_text_fuzzy_tests.rs	new		tests of multi_match with fuzziness and match with lenient
 src/dsl/queries/query_string_tests.rs	new		tests of query_string.rs, against messages recorded from OpenSearch
 src/dsl/queries/query_string_build_tests.rs	new		tests of query_string_build.rs, against queries OpenSearch built
 src/dsl/queries/query_string_range_tests.rs	new		tests of query_string ranges over text and keyword fields
