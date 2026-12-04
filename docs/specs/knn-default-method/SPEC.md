@@ -15,10 +15,11 @@ Stock-client compatibility sweep, gap K-1 (high impact): `{"type":"knn_vector","
 
 - AC-1: a mapping with only `dimension` (and optionally a top-level `space_type`) parses; a method with a name and no engine parses; `mode` and `compression_level` stay unsupported; the default still meets the plugin's checks (a `hamming` space is refused).
 - AC-2: on a booted node, a dimension-only field with `space_type: innerproduct` is written, found by a `knn` query in inner-product order, and echoed without a `method`.
+- AC-3: the graph is built with the method's space, `m` and `ef_construction`, or, with no method, Lucene's defaults (16, 100) in the field's own `space_type`.
 
 ## Test plan
 
-`crates/doc/tests/knn_mapping.rs` (AC-1) and `crates/node/tests/server/boot_knn_default_method.rs` (AC-2, observed red without the space fix: it ranked by L2).
+`crates/doc/tests/knn_mapping.rs` (AC-1), `crates/doc/tests/knn_graph_spec.rs` (AC-3) and `crates/node/tests/server/boot_knn_default_method.rs` (AC-2, observed red without the space fix: it ranked by L2).
 
 ## S3 request budget
 
