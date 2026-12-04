@@ -219,6 +219,13 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// The node's memory budget, for a handler that reserves from a pool
+    /// later than the start of the request (a clone shares the pools).
+    #[must_use]
+    pub fn budget(&self) -> MemoryBudget {
+        self.budget.clone()
+    }
+
     /// Bytes reserved through [`Body::reserve`].
     pub fn reserved(&self) -> usize {
         self.retained.as_ref().map_or(0, Reservation::bytes)

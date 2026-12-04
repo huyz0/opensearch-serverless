@@ -12,6 +12,7 @@ use std::sync::Arc;
 use oss_blob::BlobStore;
 use oss_coordinator::ingest::{GeoLookup, Pipeline};
 use oss_format::DocKind;
+use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_meta::{DocSet, DocSetCache, DocSnapshot, MetaError};
 use oss_writer::bulk::{Ingest, IngestError};
 
@@ -103,13 +104,25 @@ impl IngestPipelines {
 
     /// What a run holds while it reads: its two buffers.
     pub fn reserve_bytes(&self) -> usize {
-        self.buffer_bytes.saturating_mul(2)
+        self.marker_bytes().saturating_add(self.body_bytes())
     }
 
-    /// A run for one request.
+    /// The marker buffer: the most a marker can be, or the buffer if less.
+    fn marker_bytes(&self) -> usize {
+        self.buffer_bytes.min(oss_format::MAX_DOC_SET_MARKER_BYTES)
+    }
+
+    /// The body buffer: the most a document can be, or the buffer if less.
+    fn body_bytes(&self) -> usize {
+        self.buffer_bytes.min(oss_format::MAX_DOC_BYTES)
+    }
+
+    /// A run for one request whose two buffers the caller has reserved.
     pub fn run(&self) -> Run<'_> {
         Run {
             set: self,
+            budget: None,
+            held: None,
             snapshot: None,
             // ALLOC: one entry a pipeline the request names.
             compiled: HashMap::new(),
@@ -118,9 +131,23 @@ impl IngestPipelines {
     }
 }
 
+impl IngestPipelines {
+    /// A run for one request that takes its two buffers from the
+    /// request-body pool of `budget` when it first reads the set, and gives
+    /// them back when it ends. A request that runs no pipeline holds
+    /// nothing, so turning pipelines on costs a write no memory.
+    pub fn run_in(&self, budget: MemoryBudget) -> Run<'_> {
+        let mut run = self.run();
+        run.budget = Some(budget);
+        run
+    }
+}
+
 /// One request's pipelines.
 pub struct Run<'a> {
     set: &'a IngestPipelines,
+    budget: Option<MemoryBudget>,
+    held: Option<Reservation>,
     snapshot: Option<Arc<DocSnapshot>>,
     compiled: HashMap<String, Option<Result<Pipeline, String>>>,
     geo: Option<Box<dyn RequestLookup>>,
@@ -132,18 +159,33 @@ impl Run<'_> {
         self.geo.as_ref().map_or(0, |g| g.skipped())
     }
 
-    fn snapshot(&mut self) -> Result<Arc<DocSnapshot>, MetaError> {
+    fn snapshot(&mut self) -> Result<Arc<DocSnapshot>, IngestError> {
         if let Some(held) = &self.snapshot {
             return Ok(Arc::clone(held));
         }
-        // ALLOC: two buffers a request that names a pipeline, reserved by the caller.
-        let mut marker = vec![0u8; self.set.buffer_bytes];
+        if let (Some(budget), None) = (&self.budget, &self.held) {
+            let bytes = self.set.reserve_bytes();
+            self.held = Some(
+                budget
+                    .try_reserve(Pool::RequestBodies, bytes)
+                    // ALLOC: error path; one message.
+                    .map_err(|e| {
+                        IngestError::Rejected(format!("ingest pipelines could not be read: {e}"))
+                    })?,
+            );
+        }
+        // ALLOC: two buffers a request that names a pipeline, reserved first read.
+        let mut marker = vec![0u8; self.set.marker_bytes()];
         // ALLOC: as above.
-        let mut body = vec![0u8; self.set.buffer_bytes];
+        let mut body = vec![0u8; self.set.body_bytes()];
         let read = self
             .set
             .docs
-            .snapshot(&self.set.cache, &mut marker, &mut body)?;
+            .snapshot(&self.set.cache, &mut marker, &mut body)
+            .map_err(|e: MetaError| {
+                // ALLOC: error path; one message.
+                IngestError::Unavailable(format!("ingest pipelines could not be read: {e}"))
+            })?;
         self.snapshot = Some(Arc::clone(&read));
         Ok(read)
     }
@@ -152,10 +194,7 @@ impl Run<'_> {
 impl Ingest for Run<'_> {
     fn run(&mut self, id: &str, source: &[u8]) -> Result<Vec<u8>, IngestError> {
         if !self.compiled.contains_key(id) {
-            let snapshot = self.snapshot().map_err(|e| {
-                // ALLOC: error path; one message.
-                IngestError::Unavailable(format!("ingest pipelines could not be read: {e}"))
-            })?;
+            let snapshot = self.snapshot()?;
             let made = snapshot.get(id).map(Pipeline::compile);
             // ALLOC: one entry a pipeline the request names.
             self.compiled.insert(id.to_owned(), made);
@@ -169,5 +208,49 @@ impl Ingest for Run<'_> {
             Some(Some(Err(reason))) => Err(IngestError::Failed(reason.clone())),
             _ => Err(IngestError::Missing),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oss_blob::Emulator;
+    use oss_mem::{BudgetConfig, MemoryBudget, Pool};
+
+    #[test]
+    fn a_run_holds_the_request_pool_only_from_its_first_read_to_its_end() {
+        let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+        let set = IngestPipelines::open(&store, "", 4096).expect("opens");
+        let budget = MemoryBudget::new(
+            &BudgetConfig::new(1 << 20)
+                .with_pool(Pool::RequestBodies, 64 << 10)
+                .expect("pool"),
+        );
+        let held = || budget.in_use(Pool::RequestBodies);
+        let mut run = set.run_in(budget.clone());
+        assert_eq!(held(), 0, "a run that has read nothing holds nothing");
+        assert!(matches!(run.run("none", b"{}"), Err(IngestError::Missing)));
+        assert_eq!(
+            held(),
+            set.reserve_bytes(),
+            "the first read takes its two buffers"
+        );
+        assert!(matches!(run.run("again", b"{}"), Err(IngestError::Missing)));
+        assert_eq!(held(), set.reserve_bytes(), "a later read takes no more");
+        drop(run);
+        assert_eq!(held(), 0, "the end of the request gives them back");
+    }
+
+    #[test]
+    fn a_full_pool_fails_the_read_not_the_run() {
+        let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+        let set = IngestPipelines::open(&store, "", 4096).expect("opens");
+        let budget = MemoryBudget::new(
+            &BudgetConfig::new(1 << 20)
+                .with_pool(Pool::RequestBodies, 4096)
+                .expect("pool"),
+        );
+        let mut run = set.run_in(budget);
+        assert!(matches!(run.run("p", b"{}"), Err(IngestError::Rejected(_))));
     }
 }

@@ -10,6 +10,8 @@ pub enum IngestError {
     Failed(String),
     /// The pipelines could not be read; the text says why.
     Unavailable(String),
+    /// The node's memory pool could not hold the read; retry later.
+    Rejected(String),
 }
 
 /// Runs ingest pipelines for one bulk. An implementation is made for the
@@ -22,6 +24,7 @@ pub trait Ingest {
     ///
     /// [`IngestError::Missing`] for an unknown pipeline, the failure of a
     /// processor, or [`IngestError::Unavailable`] when the pipelines cannot
-    /// be read; each fails that item alone.
+    /// be read, or [`IngestError::Rejected`] when the node's memory is full;
+    /// each fails that item alone.
     fn run(&mut self, id: &str, source: &[u8]) -> Result<Vec<u8>, IngestError>;
 }

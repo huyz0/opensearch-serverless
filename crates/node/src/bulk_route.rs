@@ -205,13 +205,10 @@ impl BulkService {
         // Its own generator: no lock is held while the request waits for
         // its log commit.
         let mut ids = self.ids.generator();
-        let mut pipelines = match &self.ingest {
-            Some(set) => {
-                req.body().reserve(set.reserve_bytes())?;
-                Some(set.run())
-            }
-            None => None,
-        };
+        let mut pipelines = self
+            .ingest
+            .as_ref()
+            .map(|set| set.run_in(req.body().budget()));
         let mut updates = RoleUpdates::new(&self.role, self.scripts.as_deref());
         let mut run =
             Bulk::new(&mut target, &mut ids, now_millis(), refresh).with_updates(&mut updates);

@@ -386,6 +386,9 @@ impl<'t, T: Target> Bulk<'t, T> {
                         IngestError::Unavailable(reason) => {
                             fail(500, Exception::new("illegal_state_exception", reason))
                         }
+                        IngestError::Rejected(reason) => {
+                            fail(429, Exception::new("rejected_execution_exception", reason))
+                        }
                     };
                     return (item, None);
                 }
