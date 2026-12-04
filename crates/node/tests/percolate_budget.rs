@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use lucene_store::directory::Directory;
 use lucene_store::page_cache::{PageCache, PageCacheConfig};
-use oss_blob::{BlobStore, PooledStore, Rounds, Shared};
+use oss_blob::{BlobStore, PooledStore, Rounds, S3Op, Shared};
 use oss_format::IndexRecord;
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool};
 use oss_node::writer::{RoleTarget, WriterRole};
@@ -156,95 +156,169 @@ fn pooled(store: Arc<dyn BlobStore>) -> Arc<PooledStore<Shared>> {
     Arc::new(PooledStore::new(Shared::new(store), buffers))
 }
 
-/// The percolate of a document with `tags`, its requests and round trips
-/// from a reader that opened the shard cold.
-fn cold_percolate(tags: &[String]) -> (u64, u64, String, u64) {
-    cold_search(&percolate_body(tags))
+/// One cold open followed by a percolate search, with its paging mode known.
+struct Measured {
+    requests: u64,
+    depth: u64,
+    detail: String,
+    total: u64,
+    demand: bool,
 }
 
-/// The search of `body`, its requests and round trips from a reader that
-/// opened the shard cold, and its total.
-fn cold_search(body: &str) -> (u64, u64, String, u64) {
+impl Measured {
+    fn check(&self, demand: [&str; 2], eager: [&str; 2]) {
+        let keys = if self.demand { demand } else { eager };
+        budget::check(keys[0], self.requests, &self.detail);
+        budget::check(keys[1], self.depth, &self.detail);
+    }
+}
+
+/// Always exercises eager reads, plus demand paging when the host supports it.
+/// Each mode opens with its own empty page cache and request meter.
+fn cold_search(body: &str) -> Vec<Measured> {
     let c = stored();
-    let rounds = Arc::new(Rounds::new(Shared::new(c.base())));
-    let dynrounds: Arc<dyn BlobStore> = rounds.clone();
-    let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("cache"));
-    let open = oss_reader::open_shard(pooled(dynrounds), cache, "", "logs", 0).expect("opens");
+    let available = lucene_store::page_cache::demand_paging_available();
+    assert!(
+        available || std::env::var_os("OSS_TEST_REQUIRE_DEMAND_PAGING").is_none(),
+        "OSS_TEST_REQUIRE_DEMAND_PAGING requires a host that permits userfaultfd"
+    );
     let source = parse(body);
-    let analyzer = lucene_analysis::Analyzer::standard(None);
-    rounds.reset(DELAY);
-    let before = rounds.meter().total();
-    let hits = oss_reader::search::search(&open, "logs", &source, &analyzer).expect("searches");
-    let requests = rounds.meter().total() - before;
-    let depth = rounds.depth() as u64;
-    (requests, depth, rounds.detail(), hits.total)
+    [false, true]
+        .into_iter()
+        .filter(|demand| !demand || available)
+        .map(|demand| {
+            let rounds = Arc::new(Rounds::new(Shared::new(c.base())));
+            let dynrounds: Arc<dyn BlobStore> = rounds.clone();
+            let cache = Arc::new(
+                PageCache::new(PageCacheConfig {
+                    demand_paging: demand,
+                    ..PageCacheConfig::default()
+                })
+                .expect("cache"),
+            );
+            let before_open = S3Op::ALL.map(|op| rounds.meter().count(op));
+            let before_bytes = rounds.meter().bytes_read();
+            let open =
+                oss_reader::open_shard(pooled(dynrounds), cache, "", "logs", 0).expect("opens");
+            let open_ops = S3Op::ALL.map(|op| rounds.meter().count(op) - before_open[op.index()]);
+            let open_bytes = rounds.meter().bytes_read() - before_bytes;
+            println!("PERCOLATE_OPEN demand={demand} ops={open_ops:?} bytes={open_bytes}");
+            if !demand {
+                assert_eq!(
+                    open_ops,
+                    [2, 5, 0, 0, 0, 0, 0],
+                    "cold eager open operation counts"
+                );
+                assert!(
+                    (4 << 20..=5 << 20).contains(&open_bytes),
+                    "eager open read {open_bytes} bytes; expected the fixture's 4–5 MiB"
+                );
+            }
+            rounds.reset(DELAY);
+            let before = S3Op::ALL.map(|op| rounds.meter().count(op));
+            let hits = oss_reader::search::search(
+                &open,
+                "logs",
+                &source,
+                &lucene_analysis::Analyzer::standard(None),
+            )
+            .expect("searches");
+            let ops = S3Op::ALL.map(|op| rounds.meter().count(op) - before[op.index()]);
+            if !demand {
+                assert_eq!(
+                    ops, [0; 7],
+                    "search uses files already fetched by the eager open"
+                );
+                assert_eq!(rounds.meter().bytes_read(), before_bytes + open_bytes);
+            }
+            Measured {
+                requests: ops.iter().sum(),
+                depth: rounds.depth() as u64,
+                detail: rounds.detail(),
+                total: hits.total,
+                demand,
+            }
+        })
+        .collect()
 }
 
 #[test]
 fn a_cold_percolate_of_one_term() {
-    let (requests, depth, detail, total) = cold_percolate(&[tag(12_345)]);
-    assert_eq!(total, 1);
-    budget::check("percolate.cold.one_term.requests", requests, &detail);
-    budget::check("percolate.cold.one_term.round_trips", depth, &detail);
+    for measured in cold_search(&percolate_body(&[tag(12_345)])) {
+        assert_eq!(measured.total, 1);
+        measured.check(
+            [
+                "percolate.cold.one_term.requests",
+                "percolate.cold.one_term.round_trips",
+            ],
+            [
+                "percolate.eager.one_term.requests",
+                "percolate.eager.one_term.round_trips",
+            ],
+        );
+    }
 }
 
 #[test]
 fn a_cold_percolate_of_1023_terms() {
-    // Three stored queries among them, the rest short words no query names.
     let mut tags: Vec<String> = (0..1_020).map(|i| format!("w{i}")).collect();
     tags.extend([tag(3), tag(10_000), tag(19_999)]);
-    let (requests, depth, detail, total) = cold_percolate(&tags);
-    assert_eq!(total, 3);
-    budget::check("percolate.cold.1023_terms.requests", requests, &detail);
-    budget::check("percolate.cold.1023_terms.round_trips", depth, &detail);
+    for measured in cold_search(&percolate_body(&tags)) {
+        assert_eq!(measured.total, 3);
+        measured.check(
+            [
+                "percolate.cold.1023_terms.requests",
+                "percolate.cold.1023_terms.round_trips",
+            ],
+            [
+                "percolate.eager.1023_terms.requests",
+                "percolate.eager.1023_terms.round_trips",
+            ],
+        );
+    }
 }
 
 #[test]
 fn a_cold_filtered_percolate_of_a_complete_match() {
-    // The one candidate is `complete`: no stored field is read.
-    let (requests, depth, detail, total) = cold_search(&filtered(&percolate_tags(&[tag(12_345)])));
-    assert_eq!(total, 1);
-    budget::check(
-        "percolate.cold.filtered_complete.requests",
-        requests,
-        &detail,
-    );
-    budget::check(
-        "percolate.cold.filtered_complete.round_trips",
-        depth,
-        &detail,
-    );
+    for measured in cold_search(&filtered(&percolate_tags(&[tag(12_345)]))) {
+        assert_eq!(measured.total, 1);
+        measured.check(
+            [
+                "percolate.cold.filtered_complete.requests",
+                "percolate.cold.filtered_complete.round_trips",
+            ],
+            [
+                "percolate.eager.filtered_complete.requests",
+                "percolate.eager.filtered_complete.round_trips",
+            ],
+        );
+    }
 }
 
 #[test]
 fn a_cold_filtered_percolate_of_a_partial_match() {
-    // The one candidate is `partial`: verified as when scored.
     let query = percolate_tags(&[PARTIAL.to_owned()]);
-    let (requests, depth, detail, total) = cold_search(&filtered(&query));
-    assert_eq!(total, 1);
-    let (scored_requests, scored_depth, _, scored_total) =
-        cold_search(&format!(r#"{{"size":10,"query":{query}}}"#));
-    assert_eq!(scored_total, 1);
-    assert!(
-        requests <= scored_requests && depth <= scored_depth,
-        "filtered {requests} in {depth}, scored {scored_requests} in {scored_depth}"
-    );
-    budget::check(
-        "percolate.cold.filtered_partial.requests",
-        requests,
-        &detail,
-    );
-    budget::check(
-        "percolate.cold.filtered_partial.round_trips",
-        depth,
-        &detail,
-    );
+    let scored = cold_search(&format!(r#"{{"size":10,"query":{query}}}"#));
+    for (measured, scored) in cold_search(&filtered(&query)).iter().zip(scored) {
+        assert_eq!(measured.total, 1);
+        assert_eq!(scored.total, 1);
+        assert_eq!(measured.demand, scored.demand);
+        assert!(measured.requests <= scored.requests && measured.depth <= scored.depth);
+        measured.check(
+            [
+                "percolate.cold.filtered_partial.requests",
+                "percolate.cold.filtered_partial.round_trips",
+            ],
+            [
+                "percolate.eager.filtered_partial.requests",
+                "percolate.eager.filtered_partial.round_trips",
+            ],
+        );
+    }
 }
 
 #[test]
 fn a_cold_percolate_of_three_documents_reads_no_more_for_their_slots() {
-    // Each hit's stored query runs again over the three documents for its
-    // slots, from the stored fields the candidates' read brought.
     let documents = format!(
         r#"{{"size":10,"query":{{"percolate":{{"field":"query","documents":[{{"tag":"{}"}},{{"tag":"{}"}},{{"tag":["{}","{}"]}}]}}}}}}"#,
         tag(3),
@@ -252,10 +326,19 @@ fn a_cold_percolate_of_three_documents_reads_no_more_for_their_slots() {
         tag(19_999),
         tag(3)
     );
-    let (requests, depth, detail, total) = cold_search(&documents);
-    assert_eq!(total, 3);
-    budget::check("percolate.cold.slots.requests", requests, &detail);
-    budget::check("percolate.cold.slots.round_trips", depth, &detail);
+    for measured in cold_search(&documents) {
+        assert_eq!(measured.total, 3);
+        measured.check(
+            [
+                "percolate.cold.slots.requests",
+                "percolate.cold.slots.round_trips",
+            ],
+            [
+                "percolate.eager.slots.requests",
+                "percolate.eager.slots.round_trips",
+            ],
+        );
+    }
 }
 
 /// Room for the reply's three sources and its framing, reserved as it is written.

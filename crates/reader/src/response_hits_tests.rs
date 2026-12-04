@@ -175,27 +175,50 @@ fn the_hits_of_each_segment_are_fetched_in_the_segments_own_round() {
     for (key, bytes) in blobs("", &spec) {
         store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
     }
-    let cache = Arc::new(
-        PageCache::new(PageCacheConfig {
-            page_size: 4096,
-            download_window: Some(4096),
-            ..PageCacheConfig::default()
-        })
-        .expect("page cache"),
+    let available = lucene_store::page_cache::demand_paging_available();
+    assert!(
+        available || std::env::var_os("OSS_TEST_REQUIRE_DEMAND_PAGING").is_none(),
+        "OSS_TEST_REQUIRE_DEMAND_PAGING requires a host that permits userfaultfd"
     );
-    let shard = open_shard(store.clone(), cache, "", "wide", 0).expect("opens");
-    let source = parse_chunks([br#"{"size":300,"query":{"term":{"tag":"t0"}}}"#.as_slice()])
-        .expect("parses");
-    let hits = search(&shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
-    store.store().reset(std::time::Duration::from_millis(20));
-    let mut out = Vec::new();
-    write_response(&mut out, &shard, "idx", "node", &hits, 0, &mut |_| Ok(())).expect("writes");
-    let rounds = store.store();
-    // 250 hits over two segments: the chunks of each segment come in the
-    // merged reads its announcement makes (three in all, the second segment
-    // having a chunk apart), and none is left for the hits themselves.
-    assert_eq!(rounds.calls().len(), 3, "{}", rounds.detail());
-    assert_eq!(rounds.depth(), 3, "{}", rounds.detail());
+    for demand in [false, true].into_iter().filter(|on| !on || available) {
+        let cache = Arc::new(
+            PageCache::new(PageCacheConfig {
+                page_size: 4096,
+                download_window: Some(4096),
+                demand_paging: demand,
+                ..PageCacheConfig::default()
+            })
+            .expect("page cache"),
+        );
+        let shard = open_shard(store.clone(), cache, "", "wide", 0).expect("opens");
+        let source = parse_chunks([br#"{"size":300,"query":{"term":{"tag":"t0"}}}"#.as_slice()])
+            .expect("parses");
+        let hits = search(&shard, "idx", &source, &Analyzer::standard(None)).expect("searches");
+        assert_eq!(hits.hits.len(), 250);
+        store.store().reset(std::time::Duration::from_millis(20));
+        let mut out = Vec::new();
+        write_response(&mut out, &shard, "idx", "node", &hits, 0, &mut |_| Ok(())).expect("writes");
+        let body = String::from_utf8(out).expect("JSON");
+        let mut ids = Vec::new();
+        for hit in body.split("\"_id\":\"doc.").skip(1) {
+            let (id, rest) = hit.split_once('"').expect("hit ID");
+            let doc: usize = id.parse().expect("numeric ID");
+            assert!(rest.contains(&format!("\"_source\":{}", doc_source(&spec, doc))));
+            ids.push(doc);
+        }
+        ids.sort_unstable();
+        assert_eq!(ids, (0..4000).step_by(16).collect::<Vec<_>>());
+        let rounds = store.store();
+        if demand {
+            // Three merged reads across the two segments, all announced.
+            assert_eq!(rounds.calls().len(), 3, "{}", rounds.detail());
+            assert_eq!(rounds.depth(), 3, "{}", rounds.detail());
+        } else {
+            // The open fetched the files eagerly; response fetching needs no call.
+            assert_eq!(rounds.calls().len(), 0, "{}", rounds.detail());
+            assert_eq!(rounds.depth(), 0, "{}", rounds.detail());
+        }
+    }
 }
 
 #[test]
