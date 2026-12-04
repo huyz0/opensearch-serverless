@@ -88,6 +88,24 @@ fn a_range_on_a_string_field_matches_the_terms_in_its_bounds() {
         want(&["d"])
     );
 
+    // docs/specs/query-range-relation AC-2: a relation off a range field changes nothing.
+    assert_eq!(
+        ids(
+            &cluster,
+            r#"{"range":{"tag":{"gte":"b","lt":"c","relation":"within"}}}"#
+        ),
+        want(&["b"])
+    );
+    let body = r#"{"query":{"range":{"tag":{"gte":"b","relation":"disjoint"}}}}"#;
+    let r = cluster.call(0, "POST", "/words/_search", Some(body));
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(
+        r.text()
+            .contains("[range] query does not support relation [disjoint]"),
+        "{}",
+        r.text()
+    );
+
     // AC-2: a text field's indexed terms, the bounds not analysed.
     assert_eq!(
         ids(&cluster, r#"{"range":{"title":{"gte":"c","lt":"e"}}}"#),
