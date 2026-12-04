@@ -61,11 +61,11 @@ where
     let next = AtomicUsize::new(0);
     let helpers = concurrency.max(1).min(items.len()).saturating_sub(1);
     // The request these calls are for, if it asked what it costs.
-    let request = oss_blob::cost::capture();
+    let request = oss_blob::cost::capture_scope();
     thread::scope(|scope| {
         for _ in 0..helpers {
             scope.spawn(|| {
-                let _scope = oss_blob::cost::enter(request.clone());
+                let _scope = oss_blob::cost::enter_scope(request.clone());
                 drain(&next, items, &slots, &call);
             });
         }

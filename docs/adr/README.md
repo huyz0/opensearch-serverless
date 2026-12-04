@@ -129,3 +129,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0120](0120-the-janitor-reuses-its-pin-snapshot-across-passes.md) | The janitor reuses its pin snapshot across passes, behind a setting default off | Accepted |
 | [0121](0121-a-node-reads-a-dead-lease-less-often-unless-it-may-reap-it.md) | A node reads a dead lease less often unless it may reap it, behind a switch default off | Accepted |
 | [0122](0122-dashboards-login-routes-report-tenancy-off.md) | The Dashboards login routes report tenancy off | Accepted |
+| [0123](0123-the-width-of-a-searchs-shard-fanout-is-a-setting.md) | The width of a search's shard fan-out is a setting, default unchanged | Accepted |

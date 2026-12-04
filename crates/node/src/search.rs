@@ -463,15 +463,16 @@ pub mod cold_cap;
 #[path = "coordinate.rs"]
 mod coordinate;
 #[cfg(feature = "coordinator")]
+#[path = "search_fanout.rs"]
+pub mod fanout_cap;
+#[cfg(feature = "coordinator")]
 #[path = "search_plan.rs"]
 mod plan;
 #[cfg(feature = "coordinator")]
 #[path = "search_prune.rs"]
 pub mod prune;
 #[cfg(feature = "coordinator")]
-pub use coordinate::ShardError;
-#[cfg(feature = "coordinator")]
-pub use plan::LayoutSource;
+pub use {coordinate::ShardError, plan::LayoutSource};
 #[path = "open_prefetch.rs"]
 pub mod open_prefetch;
 #[path = "search_stop.rs"]
