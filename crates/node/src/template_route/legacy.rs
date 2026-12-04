@@ -2,7 +2,7 @@
 //! clients and Dashboards ask for them.
 //!
 //! With index templates on, legacy (`_template`) templates are stored and
-//! served by [`super::legacy_store`]; with them off a legacy get answers
+//! served by `legacy_store`; with them off a legacy get answers
 //! what stock answers when there are none: `{}`, with 404 when a name was
 //! given. `_cat/templates` draws the legacy templates, then the composable
 //! ones, from the template set's cached snapshot; with templates off it
