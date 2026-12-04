@@ -190,3 +190,123 @@ fn narrow_search_under_wide_load() {
         }
     }
 }
+
+/// One `_msearch` of `items` identical one-shard searches, run twice (cold,
+/// then warm), against the same searches sent as `items` concurrent
+/// requests, the most a parallel `_msearch` could reach.
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn msearch_items_serial_and_as_concurrent_requests() {
+    println!("items  msearch_cold_ms msearch_warm_ms requests_warm concurrent_cold_ms");
+    for items in [1usize, 4, 16, 64] {
+        let body: String = (0..items).map(|_| format!("{{}}\n{IN}\n")).collect();
+        let fresh = || {
+            let store: Arc<PooledStore<Rounds<Emulator>>> = loaded_sized(
+                Rounds::new(Emulator::new(64 << 20, 1)),
+                64,
+                Duration::from_secs(5),
+            );
+            let on = node_with(1, false, |_| QUIET, store);
+            on.store.store().reset(Duration::from_millis(20));
+            on
+        };
+        let send = |on: &crate::prune::Node, path: &str, body: &str| {
+            let t = Instant::now();
+            let r = crate::support::request(
+                on.server.local_addr(),
+                "POST",
+                path,
+                Some(body.as_bytes()),
+            );
+            assert_eq!(r.status, 200, "{}", r.text());
+            t.elapsed()
+        };
+        let on = fresh();
+        let cold = send(&on, "/range3/_msearch", &body);
+        let before = on.store.store().calls().len() as u64;
+        let warm = send(&on, "/range3/_msearch", &body);
+        let warm_requests = on.store.store().calls().len() as u64 - before;
+        let on = fresh();
+        let on = &on;
+        let concurrent = std::thread::scope(|s| {
+            let t = Instant::now();
+            let hs: Vec<_> = (0..items)
+                .map(|_| s.spawn(move || send(on, "/range3/_search", IN)))
+                .collect();
+            for h in hs {
+                h.join().expect("joins");
+            }
+            t.elapsed()
+        });
+        println!(
+            "{items:5} {:15.0} {:15.0} {warm_requests:13} {:18.0}",
+            cold.as_secs_f64() * 1e3,
+            warm.as_secs_f64() * 1e3,
+            concurrent.as_secs_f64() * 1e3
+        );
+    }
+}
+
+/// One `_msearch` over `items` different one-shard indexes, all cold, and
+/// the same searches sent as concurrent requests.
+#[test]
+#[ignore = "a measurement, not a gate"]
+fn msearch_over_distinct_cold_indexes() {
+    println!("items  msearch_ms  requests  concurrent_ms");
+    for items in [1usize, 4, 16] {
+        let fresh = || {
+            let store: Arc<PooledStore<Rounds<Emulator>>> = loaded_sized(
+                Rounds::new(Emulator::new(64 << 20, 1)),
+                64,
+                Duration::from_secs(5),
+            );
+            for i in 0..items {
+                crate::support::put_variant(&store, "compat-range", &format!("n{i}"), |j| {
+                    j.to_owned()
+                });
+            }
+            let on = node_with(1, false, |_| QUIET, store);
+            on.store.store().reset(Duration::from_millis(20));
+            on
+        };
+        let send = |on: &crate::prune::Node, path: &str, body: &str| {
+            let t = Instant::now();
+            let r = crate::support::request(
+                on.server.local_addr(),
+                "POST",
+                path,
+                Some(body.as_bytes()),
+            );
+            assert_eq!(r.status, 200, "{}", r.text());
+            assert!(
+                !r.text().contains("error"),
+                "{}",
+                &r.text()[..r.text().len().min(300)]
+            );
+            t.elapsed()
+        };
+        let body: String = (0..items)
+            .map(|i| format!("{{\"index\":\"n{i}\"}}\n{IN}\n"))
+            .collect();
+        let on = fresh();
+        let took = send(&on, "/_msearch", &body);
+        let requests = on.store.store().calls().len();
+        let on = fresh();
+        let on = &on;
+        let concurrent = std::thread::scope(|s| {
+            let t = Instant::now();
+            let hs: Vec<_> = (0..items)
+                .map(|i| s.spawn(move || send(on, &format!("/n{i}/_search"), IN)))
+                .collect();
+            for h in hs {
+                h.join().expect("joins");
+            }
+            t.elapsed()
+        });
+        println!(
+            "{items:5} {:11.0} {requests:9} {:13.0}",
+            took.as_secs_f64() * 1e3,
+            concurrent.as_secs_f64() * 1e3
+        );
+    }
+}
