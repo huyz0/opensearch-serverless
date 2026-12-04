@@ -8,7 +8,7 @@ use super::NodeConfig;
 pub struct AuthoringConfig {
     /// `serverless.index_templates.enabled`: serve the template routes and apply a template at create. On by default: it costs one marker GET on a create.
     pub index_templates: bool,
-    /// `serverless.ingest.pipelines.enabled`: serve the pipeline routes and run the pipeline a write names. Off by default: with it on every write holds the run's two buffers of the request pool for its whole request, named pipeline or not, so write concurrency drops.
+    /// `serverless.ingest.pipelines.enabled`: serve the pipeline routes and run the pipeline a write names. On by default: a write holds the run's two buffers of the request pool only from its first read of the pipelines, which a write that names none never makes.
     pub ingest_pipelines: bool,
     /// `serverless.search.pipelines.enabled`: serve the search pipeline routes and run the pipeline a search names. Off by default; read from the cluster register at start and followed live.
     pub search_pipelines: bool,
@@ -22,7 +22,7 @@ pub(in crate::boot) fn read(
 ) -> Result<AuthoringConfig, String> {
     Ok(AuthoringConfig {
         index_templates: flag("OSS_INDEX_TEMPLATES", "true")?,
-        ingest_pipelines: flag("OSS_INGEST_PIPELINES", "false")?,
+        ingest_pipelines: flag("OSS_INGEST_PIPELINES", "true")?,
         search_pipelines: flag("OSS_SEARCH_PIPELINES", "false")?,
         notifications: flag("OSS_NOTIFICATIONS", "true")?,
     })
@@ -51,15 +51,15 @@ mod tests {
     }
 
     #[test]
-    fn templates_are_on_and_pipelines_off_until_set_and_each_stands_alone() {
+    fn templates_and_ingest_pipelines_are_on_and_each_stands_alone() {
         let defaults = config(&[]);
-        assert!(defaults.index_templates && !defaults.ingest_pipelines);
+        assert!(defaults.index_templates && defaults.ingest_pipelines);
         let off = config(&[("OSS_INDEX_TEMPLATES", "false")]);
-        assert!(!off.index_templates && !off.ingest_pipelines);
-        let pipelines = config(&[("OSS_INGEST_PIPELINES", "true")]);
-        assert!(pipelines.ingest_pipelines && pipelines.index_templates);
+        assert!(!off.index_templates && off.ingest_pipelines);
+        let pipelines = config(&[("OSS_INGEST_PIPELINES", "false")]);
+        assert!(!pipelines.ingest_pipelines && pipelines.index_templates);
         let search = config(&[("OSS_SEARCH_PIPELINES", "true")]);
-        assert!(search.search_pipelines && !search.ingest_pipelines && !defaults.search_pipelines);
+        assert!(search.search_pipelines && search.ingest_pipelines && !defaults.search_pipelines);
         for name in [
             "OSS_INDEX_TEMPLATES",
             "OSS_INGEST_PIPELINES",

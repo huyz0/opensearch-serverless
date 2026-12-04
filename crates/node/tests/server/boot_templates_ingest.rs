@@ -67,14 +67,17 @@ fn a_booted_node_serves_the_template_and_pipeline_routes_only_when_each_is_set()
 
 // docs/specs/templates-default-on AC-2
 #[test]
-fn a_booted_node_with_no_variable_serves_the_template_routes_and_not_the_pipeline_routes() {
+fn a_booted_node_with_no_variable_serves_the_template_and_pipeline_routes() {
     let dir = TempDir::new("boot-authoring-default");
     let node = boot(dir.path(), &[]);
     assert_eq!(
         status(&node, "PUT", "/_index_template/t", Some(TEMPLATE)),
         200
     );
-    assert!(status(&node, "PUT", "/_ingest/pipeline/p", Some(PIPELINE)) >= 400);
+    assert_eq!(
+        status(&node, "PUT", "/_ingest/pipeline/p", Some(PIPELINE)),
+        200
+    );
 }
 
 // docs/specs/index-default-pipelines AC-5 and AC-6

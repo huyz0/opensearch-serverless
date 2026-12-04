@@ -257,15 +257,12 @@ impl IndexService {
         }
         let asked = match &self.templates {
             Some(templates) => {
-                req.body().reserve(self.buffer_bytes.saturating_mul(2))?;
-                // ALLOC: two scratch buffers a create, buffer_bytes each, reserved above.
-                let mut marker = vec![0u8; self.buffer_bytes];
-                let mut doc = vec![0u8; self.buffer_bytes];
+                let (mut marker, mut doc, held) = self.template_scratch(req)?;
                 let applied = templates
                     .apply(index, asked, &mut marker, &mut doc)
                     .map_err(refusal);
                 drop((marker, doc));
-                self.unscratch(req);
+                req.body().release(held);
                 let asked = applied?;
                 crate::create_settings::refuse_others(&asked.settings, is_create_key)?;
                 asked

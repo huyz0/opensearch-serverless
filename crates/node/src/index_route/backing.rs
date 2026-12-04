@@ -83,6 +83,22 @@ impl IndexService {
         Ok((vec![0u8; self.buffer_bytes], vec![0u8; self.buffer_bytes]))
     }
 
+    /// A marker buffer and a document buffer for reading the template sets,
+    /// each as large as the format lets its object be (or the buffer, if
+    /// less), reserved from the request-body pool; the bytes held come last,
+    /// for `release`.
+    pub(crate) fn template_scratch(
+        &self,
+        req: &mut Request<'_>,
+    ) -> Result<(Vec<u8>, Vec<u8>, usize), RestError> {
+        let marker = self.buffer_bytes.min(oss_format::MAX_DOC_SET_MARKER_BYTES);
+        let doc = self.buffer_bytes.min(oss_format::MAX_DOC_BYTES);
+        let held = marker.saturating_add(doc);
+        req.body().reserve(held)?;
+        // ALLOC: a marker and a document buffer a create, reserved above.
+        Ok((vec![0u8; marker], vec![0u8; doc], held))
+    }
+
     /// Gives back what [`Self::scratch`] reserved, once its buffers are
     /// dropped.
     pub(crate) fn unscratch(&self, req: &mut Request<'_>) {

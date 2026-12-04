@@ -3,7 +3,6 @@
 #![cfg(all(feature = "reader", feature = "writer"))]
 
 use oss_blob::BlobStore;
-use oss_format::MAX_POINT_IN_TIME_BYTES;
 use oss_node::assemble::Config;
 
 use crate::assemble::{call, config, start, start_with};
@@ -97,20 +96,21 @@ fn a_write_runs_the_pipeline_it_names_only_when_pipelines_are_on() {
 }
 
 #[test]
-fn a_write_that_may_name_a_pipeline_reserves_the_run_s_buffers() {
+fn a_write_holds_the_run_s_buffers_only_once_it_reads_the_pipelines() {
     let on = Config {
         ingest_pipelines: true,
         ..config()
     };
-    // A pool that cannot hold the run's two buffers refuses a write that names a pipeline.
-    let (r, _) = start_with(on, MAX_POINT_IN_TIME_BYTES);
+    // A pool that cannot hold the run's buffers refuses a write that reads the
+    // pipelines, and leaves one that never reads them alone.
+    let (r, _) = start_with(on, 1 << 20);
     let bulk = call(
         &r,
         "POST",
         "/docs/_bulk",
         Some("{\"index\":{\"_id\":\"1\"}}\n{\"n\":1}\n"),
     );
-    assert_eq!(bulk.status, 429, "{}", bulk.text());
+    assert_eq!(bulk.status, 200, "{}", bulk.text());
     let single = call(&r, "PUT", "/docs/_doc/2?pipeline=p", Some(r#"{"n":2}"#));
     assert_eq!(single.status, 429, "{}", single.text());
 }
