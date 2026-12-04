@@ -36,6 +36,6 @@ mod error;
 
 pub use error::ClusterError;
 pub use lease::{
-    ConnectProbe, EarlyRevoke, LeaseClock, LeaseConfig, LivenessOracle, Membership,
+    ConnectProbe, DeadReadPolicy, EarlyRevoke, LeaseClock, LeaseConfig, LivenessOracle, Membership,
     MembershipDelta, Refreshed, SystemClock, TcpProbe, Verdict,
 };

@@ -182,6 +182,7 @@ impl Membership {
         // ALLOC: the dead members that name epochs, at most max_members.
         let dead: Vec<NodeLease> = dead.into_values().collect();
         view.last_read.clear();
+        view.dead_held.clear();
         for lease in &live {
             // ALLOC: one entry a member, at most max_members.
             view.last_read.insert(lease.node_id.clone(), lease.clone());

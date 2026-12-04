@@ -756,3 +756,4 @@ src/template_route/legacy_store.rs	port	server/src/main/java/org/opensearch/rest
 src/plugin_gates/settings.rs	new		the settings the loaded plugins declare, checked on PUT and delivered to them as settings.changed
 tests/server/plugin_settings.rs	new		a node with a plugin that declares settings: defaults, refusal, delivery
 src/cluster_owner/owner_cache.rs	new		the owner of each shard under one placement view, computed once (docs/specs/owner-cache)
+src/boot/reaping.rs	new		the proactive takeover and the policy that lets a non-reaper read dead leases less often (docs/specs/dead-lease-read-backoff)

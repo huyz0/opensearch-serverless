@@ -127,3 +127,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0118](0118-a-replica-count-is-accepted-and-ignored-by-default.md) | A replica count above 0 is accepted and ignored by default | Accepted |
 | [0119](0119-index-templates-and-ingest-pipelines-are-served-by-default.md) | Index templates and ingest pipelines are served by default | Accepted |
 | [0120](0120-the-janitor-reuses-its-pin-snapshot-across-passes.md) | The janitor reuses its pin snapshot across passes, behind a setting default off | Accepted |
+| [0121](0121-a-node-reads-a-dead-lease-less-often-unless-it-may-reap-it.md) | A node reads a dead lease less often unless it may reap it, behind a switch default off | Accepted |
