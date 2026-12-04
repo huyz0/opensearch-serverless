@@ -40,8 +40,7 @@ pub enum Rule {
     Bulk,
     /// An action on the indices the body names: the handler checks each name.
     Body(&'static str),
-    /// Decided by the handler, which answers the recorded `FORBIDDEN` of the
-    /// management API to a user without the administrator role.
+    /// Decided by the handler, which answers the management API's `FORBIDDEN` to non-admins.
     Handler,
     /// What `all_access` holds: the route's indices are not in its path, it
     /// lists or changes more than one index, or it is proxied.
@@ -60,8 +59,7 @@ const HEALTH: Rule = Rule::Cluster("cluster:monitor/health");
 const CLUSTER_STATE: Rule = Rule::Cluster("cluster:monitor/state");
 const WRITES: &[Method] = &[Method::Put, Method::Post];
 
-/// The rules: methods, pattern, rule. A pattern in [`ALL_ACCESS`] is
-/// `all_access` for every method.
+/// The rules: methods, pattern, rule; a pattern in [`ALL_ACCESS`] is `all_access`.
 const RULES: &[(&[Method], &str, Rule)] = &[
     (
         &[Method::Post],
@@ -70,6 +68,8 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     ),
     (GET, "/_plugins/_security/authinfo", Rule::Open),
     (GET, "/_plugins/_security/dashboardsinfo", Rule::Open),
+    (GET_POST, "/_plugins/_security/whoami", Rule::Open),
+    (GET_POST, "/_plugins/_security/health", Rule::Open),
     (
         &[Method::Get, Method::Put],
         "/_plugins/_security/api/account",
