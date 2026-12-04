@@ -37,7 +37,7 @@ fn the_shapes_this_writer_does_not_index_are_unsupported_not_invalid() {
         // A mode or compression level quantizes, which is not indexed.
         r#","mode":"on_disk""#,
         r#","compression_level":"16x""#,
-        r#","data_type":"byte","method":{"name":"hnsw","engine":"lucene"}"#,
+        r#","data_type":"binary","method":{"name":"hnsw","engine":"lucene"}"#,
         r#","data_type":"half_float","method":{"name":"hnsw","engine":"lucene"}"#,
         r#","store":true,"method":{"name":"hnsw","engine":"lucene"}"#,
         r#","doc_values":true,"method":{"name":"hnsw","engine":"lucene"}"#,

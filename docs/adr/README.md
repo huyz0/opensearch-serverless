@@ -133,3 +133,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0125](0125-whoami-and-health-answer-any-signed-in-caller.md) | whoami and health answer any signed-in caller | Accepted |
 | [0124](0124-sql-cursors-hold-no-state.md) | SQL cursors hold no state on the node | Accepted |
 | [0126](0126-the-query-settings-route-reads-the-switches-and-writes-the-cluster-settings.md) | The query settings route reads the switches and writes the cluster settings | Accepted |
+| [0127](0127-byte-knn-vectors-are-stored-as-lucene-byte-vectors.md) | Byte k-NN vectors are stored as Lucene byte vectors | Accepted |

@@ -417,7 +417,9 @@ impl Indexer {
         module: Option<&dyn Analyze>,
     ) -> Result<(), MappingError> {
         match (spec.shape, value) {
-            (Shape::Vector, FieldValue::Vector(components)) => out.vector(name, components),
+            (Shape::Vector, FieldValue::Vector(components)) => {
+                out.vector(name, components, spec.vector.is_some_and(|v| v.byte));
+            }
             (Shape::GeoPoint, FieldValue::GeoPoint { lat, lon }) => {
                 out.geo_point(number, spec, *lat, *lon)?;
             }

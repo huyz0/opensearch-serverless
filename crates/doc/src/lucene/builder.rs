@@ -52,10 +52,15 @@ impl Builder {
         });
     }
 
-    pub(super) fn vector(&mut self, name: &str, components: &[f32]) {
+    pub(super) fn vector(&mut self, name: &str, components: &[f32], byte: bool) {
         // ALLOC: one vector, at most one a vector field of the document; bounded by the dimension.
-        self.vectors
-            .push(DocumentVector::float32(name, components.to_vec()));
+        self.vectors.push(if byte {
+            // The components were checked whole and within the byte range when the value was read.
+            #[allow(clippy::cast_possible_truncation)]
+            DocumentVector::byte(name, components.iter().map(|c| *c as i8 as u8).collect())
+        } else {
+            DocumentVector::float32(name, components.to_vec())
+        });
     }
 
     pub(super) fn doc_value(&mut self, number: i32, value: i64) {
