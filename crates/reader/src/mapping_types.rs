@@ -151,9 +151,18 @@ pub struct KnnField {
     pub space: Space,
     /// The engine the field's method names.
     pub engine: Engine,
+    /// Whether the vectors are bytes (`data_type: byte`), not floats.
+    pub byte: bool,
 }
 
 impl KnnField {
+    /// The field with its `data_type` byte or float.
+    #[must_use]
+    pub fn with_byte(mut self, byte: bool) -> Self {
+        self.byte = byte;
+        self
+    }
+
     /// The field a mapping's `space_type` and method `engine` name; an
     /// unnamed or unknown space is `l2` and an unnamed engine `lucene`.
     pub fn named(dimension: u32, space: Option<&str>, engine: Option<&str>) -> Self {
@@ -169,6 +178,7 @@ impl KnnField {
             } else {
                 Engine::Lucene
             },
+            byte: false,
         }
     }
 }

@@ -37,6 +37,11 @@ impl Indexer {
         let Some(id) = leaf.get("model_id").and_then(Value::text) else {
             return Ok(None);
         };
+        if matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BYTE") {
+            return Err(MappingError::unsupported(
+                "knn_vector byte vectors with a model_id",
+            ));
+        }
         let Some(lookup) = &self.models else {
             return Err(MappingError::unsupported("knn_vector with a model_id"));
         };
@@ -65,6 +70,7 @@ impl Indexer {
             similarity,
             m: 0,
             beam_width: 0,
+            byte: false,
             model: Some(ModelSpec {
                 quantizer,
                 crc: model.crc(),

@@ -100,6 +100,13 @@ pub fn sample_shard<S: oss_blob::BlobStore + 'static>(
         else {
             continue;
         };
+        if info.vector_encoding != lucene_codecs::field_infos::VectorEncoding::Float32 {
+            return Err(Failure::plain(
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!("Field \"{field}\" holds byte vectors, which cannot train a model"),
+            ));
+        }
         if usize::try_from(info.vector_dimension).ok() != Some(reservoir.dimension) {
             // ALLOC: error path; one message.
             return Err(Failure::plain(

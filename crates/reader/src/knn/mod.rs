@@ -4,8 +4,7 @@
 //! of the whole shard, the filter applied while the graph is walked, the
 //! answer a fixed set of documents with their scores. So it is computed
 //! once, over the shard's open segments, before the query tree is built; the
-//! builder then takes each node's answer from [`KnnResults`] by the node's
-//! identity.
+//! builder takes each node's answer from [`KnnResults`] by the node's identity.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,7 +12,7 @@ use std::sync::Arc;
 use lucene_search::Clause;
 use lucene_search::extended_query::{DocAndScoreQuery, DocumentClause, ExtendedQuery};
 use lucene_search::knn_search::{
-    KnnLeafKind, KnnLeafQuery, KnnTarget, knn_top_hits_nested, knn_top_hits_with,
+    KnnLeafKind, KnnLeafQuery, knn_top_hits_nested, knn_top_hits_with,
 };
 use lucene_search::multi_segment::OpenSegment;
 
@@ -25,6 +24,7 @@ use crate::lucene_query::{QueryContext, build};
 use crate::mapping::{Engine, KnnField, Space};
 use model::{check_model_method, check_model_query, model_field};
 
+mod byte;
 pub mod explain;
 mod model;
 pub mod models;
@@ -217,6 +217,9 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
             knn.vector.len()
         )));
     }
+    if field.byte {
+        byte::check_query(knn)?;
+    }
     if knn.script_space.is_some_and(|space| space != field.space) {
         // ALLOC: error path; one message.
         return Err(illegal(format!(
@@ -364,7 +367,7 @@ pub fn run(
         let scope = results.scopes.get(&addr).map(String::as_str);
         check(knn, cx, scope)?;
         stats::record(knn.filter.is_some());
-        let target = KnnTarget::Float(knn.vector.clone());
+        let target = byte::target_of(knn, cx);
         // A nested field inside the `nested` query that parents it ranks the
         // best child of each parent.
         let nested = scope.filter(|_| cx.mapping.nested_parent(&knn.field).is_some());
@@ -475,7 +478,7 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     stats::record(knn.filter.is_some());
     let leaf = KnnLeafQuery::new(
         knn.field.clone(),
-        KnnTarget::Float(knn.vector.clone()),
+        byte::target_of(knn, cx),
         KnnLeafKind::Radial { min_score },
     )
     .map_err(engine)?;

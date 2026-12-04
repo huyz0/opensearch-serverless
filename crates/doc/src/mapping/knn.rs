@@ -110,16 +110,18 @@ pub fn parse_dimension(name: &str, node: &Json) -> Result<i32, MappingError> {
     Ok(value)
 }
 
-/// Reads `data_type`: `float` is the one indexed.
+/// Reads `data_type`: `float` and `byte` are indexed.
 ///
 /// # Errors
 ///
 /// `IllegalArgumentException` for an unknown type, or unsupported for another vector type.
 pub fn parse_data_type(node: &Json) -> Result<String, MappingError> {
     let text = node.java_string();
-    match text.as_str() {
+    // Stock keeps the type as its enum and echoes a byte field's as `BYTE`.
+    match text.to_ascii_lowercase().as_str() {
         "float" => Ok(text),
-        "byte" | "binary" | "half_float" => {
+        "byte" => Ok("BYTE".to_owned()),
+        "binary" | "half_float" => {
             // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
             Err(MappingError::unsupported(&format!(
                 "knn_vector data_type [{text}]"

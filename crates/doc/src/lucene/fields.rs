@@ -75,6 +75,8 @@ pub struct VectorSpec {
     pub beam_width: i32,
     /// The shared model the field is clustered by, for a field that names one.
     pub model: Option<ModelSpec>,
+    /// Whether the vectors are bytes (`data_type: byte`), not floats.
+    pub byte: bool,
 }
 
 /// What a model-mapped field records of its model: the format's quantizer and
@@ -124,6 +126,7 @@ impl VectorSpec {
             m,
             beam_width,
             model: None,
+            byte: matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BYTE"),
         }
     }
 }
@@ -326,7 +329,12 @@ impl Spec {
             info = info.with_doc_values(ty, skip, -1);
         }
         if let Some(v) = self.vector {
-            info = info.with_vectors(v.dimension, VectorEncoding::Float32, v.similarity);
+            let encoding = if v.byte {
+                VectorEncoding::Byte
+            } else {
+                VectorEncoding::Float32
+            };
+            info = info.with_vectors(v.dimension, encoding, v.similarity);
         }
         if self.points {
             let bytes = match self.shape {

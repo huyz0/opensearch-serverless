@@ -17,6 +17,34 @@ fn dimension(leaf: &Leaf) -> i32 {
     }
 }
 
+/// Whether the field is mapped `data_type: byte`.
+fn is_byte(leaf: &Leaf) -> bool {
+    matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BYTE")
+}
+
+/// `KNNVectorFieldMapperUtil.validateByteVectorValue`: a byte field's component is a whole
+/// number within the byte range.
+fn byte_checked(c: f32) -> Result<(), Failure> {
+    let field = "[data_type] field was set as [byte] in index mapping. But, KNN vector values";
+    if c.fract() != 0.0 {
+        return Err(fail(
+            // ALLOC: error path; one message.
+            MappingError::illegal_argument(&format!("{field} are floats instead of byte integers")),
+            "null",
+        ));
+    }
+    if !(-128.0..=127.0).contains(&c) {
+        return Err(fail(
+            // ALLOC: error path; one message.
+            MappingError::illegal_argument(&format!(
+                "{field} are not within in the byte range [-128, 127]"
+            )),
+            "null",
+        ));
+    }
+    Ok(())
+}
+
 /// Whether the field's space is cosine, which refuses a vector of zeros.
 fn cosine(leaf: &Leaf) -> bool {
     matches!(leaf.get("method"), Some(Value::Method(m)) if m.space.as_deref() == Some("cosinesimil"))
@@ -83,6 +111,9 @@ fn finish(leaf: &Leaf, vector: Vec<f32>) -> Result<Taken, Failure> {
             )),
             "null",
         ));
+    }
+    if is_byte(leaf) {
+        vector.iter().try_for_each(|c| byte_checked(*c))?;
     }
     if cosine(leaf) && vector.iter().all(|c| *c == 0.0) {
         return Err(fail(

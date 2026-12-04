@@ -22,6 +22,7 @@ pub(super) fn model_field(id: &str) -> Result<(KnnField, usize), Failure> {
             dimension,
             space,
             engine: Engine::Faiss,
+            byte: false,
         },
         model.nlist(),
     ))

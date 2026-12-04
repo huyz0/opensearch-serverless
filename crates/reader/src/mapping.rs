@@ -338,6 +338,7 @@ impl Mapping {
         let mut dimension = None;
         let mut scaling = None;
         let mut space = None;
+        let mut byte = false;
         let mut engine = None;
         let mut model = None;
         let mut positive = true;
@@ -354,6 +355,7 @@ impl Mapping {
                 "dimension" => dimension = text.parse::<u32>().ok(),
                 "scaling_factor" => scaling = text.parse::<f64>().ok(),
                 "space_type" => space = Some(text),
+                "data_type" => byte = text.eq_ignore_ascii_case("byte"),
                 "model_id" => model = Some(text),
                 "positive_score_impact" => positive = text != "false",
                 "relations" if p.current_token() == Some(Kind::StartObject) => {
@@ -482,6 +484,7 @@ impl Mapping {
                     .filter(|_| is_knn)
                     .map(|dimension| {
                         KnnField::named(dimension, space, model.map_or(engine, |_| Some("faiss")))
+                            .with_byte(byte)
                     }),
             },
         );
