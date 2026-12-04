@@ -165,10 +165,7 @@ impl DocService {
         // request names, so with pipelines on a write that is not a delete
         // holds the run's buffers, as a bulk does.
         let mut pipelines = match (&self.ingest, kind != Kind::Delete) {
-            (Some(set), true) => {
-                req.body().reserve(set.reserve_bytes())?;
-                Some(set.run())
-            }
+            (Some(set), true) => Some(set.run_in(req.body().budget())),
             _ => None,
         };
         let mut run = Bulk::new(&mut target, &mut ids, now_millis(), refresh);

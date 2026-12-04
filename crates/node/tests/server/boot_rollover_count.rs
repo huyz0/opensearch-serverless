@@ -17,7 +17,13 @@ fn boot(root: &std::path::Path, templates: bool) -> Node {
                 "OSS_STORE" => "fs",
                 "OSS_FS_ROOT" => root.as_str(),
                 "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
-                "OSS_INDEX_TEMPLATES" if templates => "true",
+                "OSS_INDEX_TEMPLATES" => {
+                    if templates {
+                        "true"
+                    } else {
+                        "false"
+                    }
+                }
                 _ => return None,
             }
             .to_owned(),

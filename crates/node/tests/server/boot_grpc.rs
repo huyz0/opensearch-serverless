@@ -137,7 +137,8 @@ fn grpc_all(
 }
 
 pub(crate) fn index(node: &Node, name: &str) {
-    assert_eq!(rest(node, "PUT", &format!("/{name}"), None).0, 200);
+    let (status, body) = rest(node, "PUT", &format!("/{name}"), None);
+    assert_eq!(status, 200, "{body}");
 }
 
 // AC-3
