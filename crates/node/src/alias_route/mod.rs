@@ -19,6 +19,10 @@ mod cat;
 mod change;
 mod parse;
 pub(crate) use change::add_alias;
+/// What an alias read takes: `local`, which asks for the node's own copy and
+/// means nothing here, where every node reads the same register.
+const READ_PARAMS: &[&str] = &["local"];
+
 use change::apply;
 use parse::{Change, literal, parse_actions, refuse, unsupported, write_flag};
 
@@ -422,25 +426,25 @@ pub fn routes(router: Router, service: Arc<AliasService>) -> Result<Router, Rout
         .route(
             Method::Get,
             "/_alias/{name}",
-            &[],
+            READ_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| one.read_alias(req, resp),
         )?
         .route(
             Method::Head,
             "/_alias/{name}",
-            &[],
+            READ_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| head.read_alias(req, resp),
         )?
         .route(
             Method::Get,
             "/{index}/_alias",
-            &[],
+            READ_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| idx.read_index(req, resp),
         )?
         .route(
             Method::Get,
             "/{index}/_alias/{name}",
-            &[],
+            READ_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| idx_one.read_index(req, resp),
         )
 }
