@@ -28,6 +28,7 @@ A Rust serverless OpenSearch: stateless reader, writer and coordinator nodes ove
 scripts/bootstrap.sh                 # fresh clone to green gate, hooks installed
 scripts/gate.sh                      # the whole gate (pre-push hook); run before calling work done
 scripts/tree-checks.sh               # the no-build checks alone (pre-commit hook), seconds
+python3 scripts/dev-check.py --plan   # inspect edit feedback; test-coverage skill, never sign-off
 scripts/coverage.sh --summary-only   # per-file coverage
 cargo test -p oss-blob               # one crate
 ```

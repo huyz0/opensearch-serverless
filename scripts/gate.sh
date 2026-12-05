@@ -22,7 +22,35 @@ for arg in "$@"; do
   esac
 done
 
-step() { echo "gate: $1"; }
+# Bash's SECONDS reports elapsed wall seconds and works on macOS Bash 3.2.
+# Reporting uses no pipelines and never changes the failing command's status.
+gate_started=$SECONDS
+phase_started=$SECONDS
+phase=
+timings=()
+finish_phase() {
+  if [ -n "$phase" ]; then
+    timings+=("$((SECONDS - phase_started))s  exit=$1  $phase")
+  fi
+}
+step() {
+  finish_phase 0
+  phase=$1
+  phase_started=$SECONDS
+  echo "gate: $phase"
+}
+summary() {
+  local status=$?
+  trap - EXIT
+  finish_phase "$status"
+  echo "gate: timing summary (wall seconds, includes child compile/link and tests)"
+  printf '  %s\n' "${timings[@]}"
+  echo "gate: total=$((SECONDS - gate_started))s exit=$status"
+  exit "$status"
+}
+trap summary EXIT
+echo "gate: head=$(git rev-parse HEAD) (working tree status follows)"
+git status --short
 
 step "cargo fmt --check"
 cargo fmt --all --check
