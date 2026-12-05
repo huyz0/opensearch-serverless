@@ -36,10 +36,10 @@ fn call(node: &Node, method: &str, target: &str, body: Option<&str>) -> support:
 fn builtin_analyzers_index_and_match_with_the_same_terms() {
     let dir = TempDir::new("boot-builtin-analyzers");
     let node = boot(dir.path());
-    let mapping = r#"{"mappings":{"properties":{"k":{"type":"text","analyzer":"keyword"},"w":{"type":"text","analyzer":"whitespace"},"s":{"type":"text","analyzer":"simple"},"t":{"type":"text","analyzer":"stop"},"std":{"type":"text"}}}}"#;
+    let mapping = r#"{"mappings":{"properties":{"k":{"type":"text","analyzer":"keyword"},"w":{"type":"text","analyzer":"whitespace"},"s":{"type":"text","analyzer":"simple"},"t":{"type":"text","analyzer":"stop"},"e":{"type":"text","analyzer":"english"},"std":{"type":"text"}}}}"#;
     let made = call(&node, "PUT", "/a", Some(mapping));
     assert_eq!(made.status, 200, "{}", made.text());
-    let doc = r#"{"k":"Foo Bar-1","w":"Foo Bar-1 baz","s":"Foo Bar-1 b2c","t":"The Quick and the dead","std":"Foo Bar-1"}"#;
+    let doc = r#"{"k":"Foo Bar-1","w":"Foo Bar-1 baz","s":"Foo Bar-1 b2c","t":"The Quick and the dead","e":"Running dogs of John's ponies","std":"Foo Bar-1"}"#;
     let r = call(&node, "PUT", "/a/_doc/1?refresh=true", Some(doc));
     assert!(r.status == 200 || r.status == 201, "{}", r.text());
     let total = |q: &str| -> String {
@@ -71,6 +71,12 @@ fn builtin_analyzers_index_and_match_with_the_same_terms() {
         !hits(r#"{"match":{"t":"the"}}"#)
             || total(r#"{"match":{"t":"the"}}"#).contains(r#""value":0"#)
     );
+    // english: possessives dropped, stop words removed, Porter stems.
+    assert!(hits(r#"{"match":{"e":"runs"}}"#));
+    assert!(hits(r#"{"match":{"e":"dog"}}"#));
+    assert!(hits(r#"{"match":{"e":"john"}}"#));
+    assert!(hits(r#"{"match":{"e":"pony"}}"#));
+    assert!(!hits(r#"{"match":{"e":"of"}}"#));
     // A query_string term goes through the field's analyzer too.
     assert!(hits(
         r#"{"query_string":{"query":"Bar-1","default_field":"w"}}"#
