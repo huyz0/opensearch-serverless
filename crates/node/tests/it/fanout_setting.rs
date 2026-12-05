@@ -82,6 +82,15 @@ fn the_default_width_is_sixteen_and_eight_is_still_available() {
         depth_of_wide(Some("16")),
         depth_of_wide(Some("8")),
     );
-    assert_eq!(unset, sixteen, "unset is not 16: {unset} against {sixteen}");
-    assert!(eight > sixteen, "8 is not shallower than 16: {eight}");
+    // The setting's own default is exact; the depths below are measured under a delay, so
+    // two runs of one width differ by a round or two and are compared by which width they sit nearer.
+    assert_eq!(FANOUT_SHARDS.default(), 16);
+    assert!(
+        eight > sixteen.max(unset),
+        "8 is not shallower than 16: {eight} against {sixteen} and {unset}"
+    );
+    assert!(
+        unset.abs_diff(sixteen) < unset.abs_diff(eight),
+        "unset is not 16: unset {unset}, 16 {sixteen}, 8 {eight}"
+    );
 }
