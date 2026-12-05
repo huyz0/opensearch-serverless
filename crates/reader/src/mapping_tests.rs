@@ -12,7 +12,7 @@ fn types_objects_and_multi_fields() {
         r#"{"dynamic":"strict","properties":{"title":{"type":"text","fields":{"raw":{"type":"keyword"}}},
         "year":{"type":"integer"},"n":{"type":"long","index":false},"b":{"type":"byte"},"s":{"type":"short","doc_values":false},
         "when":{"type":"date"},"user":{"properties":{"name":{"type":"keyword"},"meta":{"enabled":false}}},
-        "geo":{"type":"geo_point"},"en":{"type":"text","analyzer":"english"},"std":{"type":"text","analyzer":"standard"},
+        "geo":{"type":"geo_point"},"en":{"type":"text","analyzer":"french"},"std":{"type":"text","analyzer":"standard"},
         "lower":{"type":"keyword","normalizer":"lowercase"},"d2":{"type":"date","format":"basic_ordinal_date"}}}"#,
     )
     .expect("parses");
@@ -295,7 +295,7 @@ fn an_escaped_mapping_over_the_limit_is_refused_by_name() {
 
 #[test]
 fn analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard() {
-    let pins = ["english".to_owned()];
+    let pins = ["french".to_owned()];
     let read = |field: &str| {
         let json = format!(r#"{{"properties":{{"f":{field}}}}}"#);
         Mapping::from_json_pinned(&json, &pins).expect("reads")
@@ -304,12 +304,12 @@ fn analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard() {
     // pinned, with a search analyzer that is the pin or absent
     for extra in [
         "",
-        r#","search_analyzer":"english""#,
-        r#","search_quote_analyzer":"english""#,
+        r#","search_analyzer":"french""#,
+        r#","search_quote_analyzer":"french""#,
     ] {
-        let m = read(&format!(r#"{{"type":"text","analyzer":"english"{extra}}}"#));
+        let m = read(&format!(r#"{{"type":"text","analyzer":"french"{extra}}}"#));
         assert_eq!(f(&m).ty, FieldType::Text, "{extra}");
-        assert_eq!(f(&m).analyzer.as_deref(), Some("english"), "{extra}");
+        assert_eq!(f(&m).analyzer.as_deref(), Some("french"), "{extra}");
     }
     // another search analyzer or quote analyzer leaves the pin: the field is then
     // named by its analyzer, the first option that is not the default
@@ -317,7 +317,7 @@ fn analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard() {
         r#","search_analyzer":"whitespace""#,
         r#","search_quote_analyzer":"whitespace""#,
     ] {
-        let m = read(&format!(r#"{{"type":"text","analyzer":"english"{extra}}}"#));
+        let m = read(&format!(r#"{{"type":"text","analyzer":"french"{extra}}}"#));
         assert_eq!(
             f(&m).ty,
             FieldType::Unsupported("a [text] field with [analyzer]".into()),
@@ -339,7 +339,7 @@ fn analyzers_pin_or_mark_a_field_only_when_they_differ_from_standard() {
         FieldType::Unsupported("a [text] field with [search_analyzer]".into())
     );
     // a pin is only for text
-    let m = read(r#"{"type":"keyword","analyzer":"english"}"#);
+    let m = read(r#"{"type":"keyword","analyzer":"french"}"#);
     assert!(matches!(f(&m).ty, FieldType::Unsupported(_)));
 }
 
