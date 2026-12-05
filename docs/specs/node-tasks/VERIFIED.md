@@ -16,3 +16,4 @@ Run 2026-11-27 in a Linux cloud sandbox (emulator store, so numbers are provisio
 - AC-12: `a_listing_and_a_cancel_describe_the_node_from_its_lease_or_fall_back_to_its_id` in crates/node/src/by_query/tasks/tests.rs
 - AC-13: `a_by_query_task_is_its_submitters_while_running_and_when_finished` and `a_call_to_a_peer_names_the_user_who_asked` in crates/node/tests/server/tasks_route.rs, `a_peer_call_reaches_an_owned_task_only_as_its_owner` in crates/node/src/by_query/tasks/owner_tests.rs
 - AC-14: `a_cancel_that_waits_answers_once_the_task_has_ended_and_times_out_while_it_runs` in crates/node/tests/server/tasks_cancel_wait.rs (seen red, 400 unrecognized parameters)
+- AC-15: `a_listing_groups_by_nodes_by_default_flat_for_none_and_by_task_for_parents` in crates/node/tests/server/tasks_group_by.rs (seen red, 400 unrecognized parameter)
