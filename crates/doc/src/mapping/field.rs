@@ -357,13 +357,17 @@ impl Leaf {
                         .unwrap_or("default");
                     // A pin's name is admitted here by its form; `Mapping::parse_with`
                     // refuses it to a caller whose index does not pin analyzers.
-                    if !matches!(a, "default" | "standard") && !oss_ext::pin::is_pin_name(a) {
+                    if !matches!(a, "default" | "standard")
+                        && !oss_ext::pin::is_pin_name(a)
+                        && !crate::lucene::builtin::is_builtin(a)
+                    {
                         // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                         return Err(MappingError::unsupported(&format!(
                             "analyzer [{a}] on field [{name}]"
                         )));
                     }
                 }
+                self.check_builtin_analyzers(name)?;
             }
             FieldType::Alias => self.check_alias_path(name)?,
             FieldType::Date => {

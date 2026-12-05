@@ -560,3 +560,4 @@ src/mapping_alias.rs	new		the field aliases of a mapping and the path each names
 src/alias_resolve.rs	new		field aliases in a search resolved to their targets before the query is built (docs/specs/field-alias)
 src/mapping_dates.rs	new		the pattern formats of a date field, kept for range bounds (docs/specs/date-format-reader)
 src/date_bound.rs	new		a range bound read in a date field's pattern format (docs/specs/date-format-reader)
+src/lucene_text.rs	new		the analysed text of a query on one field, split out of lucene_query.rs

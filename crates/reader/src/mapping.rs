@@ -428,7 +428,10 @@ impl Mapping {
         // A pin the index holds, named by the analyzer and by no other
         // search analyzer, is how the field is searched.
         let pinned = analyzer
-            .filter(|a| ty == "text" && pins.iter().any(|p| p == a))
+            .filter(|a| {
+                ty == "text"
+                    && (pins.iter().any(|p| p == a) || oss_doc::lucene::builtin::is_builtin(a))
+            })
             .filter(|a| search.is_none_or(|s| s == *a) && quote.is_none_or(|q| q == *a));
         if pinned.is_none() {
             if analyzer.is_some_and(|a| a != "standard") {

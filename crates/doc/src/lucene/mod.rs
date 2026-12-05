@@ -11,6 +11,7 @@
 
 mod block;
 mod builder;
+pub mod builtin;
 pub mod derived;
 mod encode;
 pub(crate) mod fields;
@@ -58,6 +59,8 @@ struct Slot {
 /// its writer.
 pub struct Indexer {
     analyzer: Analyzer,
+    /// The built-in analyzers a field may name, by name.
+    builtin: HashMap<&'static str, Analyzer>,
     slots: HashMap<String, Slot>,
     /// Whether a document's `_source` is stored with its vectors masked, for
     /// a writer whose segments list the vector fields as derived.
@@ -82,6 +85,11 @@ impl Indexer {
         Indexer {
             // The `standard` analyzer as OpenSearch builds it: no stop words.
             analyzer: Analyzer::standard(None),
+            // ALLOC: one entry a built-in analyzer, at most four.
+            builtin: builtin::NAMES
+                .iter()
+                .filter_map(|n| builtin::analyzer(n).map(|a| (*n, a)))
+                .collect(),
             // ALLOC: one entry a field of the index, at most the mapping's total fields limit plus the metadata fields.
             slots: HashMap::new(),
             derived_source: false,
@@ -387,18 +395,20 @@ impl Indexer {
                 continue;
             }
             let number = self.slot_with(numbers, name, Some(spec), None, model.as_ref())?;
-            let module = leaf
-                .get("analyzer")
-                .and_then(Value::text)
+            let named = leaf.get("analyzer").and_then(Value::text);
+            let module = named
                 .and_then(|a| self.modules.get(a))
                 .map(|m| Metered::new(m.as_ref(), &spent));
+            let analyzer = named
+                .and_then(|a| self.builtin.get(a))
+                .unwrap_or(&self.analyzer);
             self.value(
                 out,
                 number,
                 name,
                 &spec,
                 value,
-                module.as_ref().map(|m| m as _),
+                (analyzer, module.as_ref().map(|m| m as _)),
             )?;
             if spec.field_names() {
                 self.field_names(numbers, out, name)?;
@@ -414,7 +424,7 @@ impl Indexer {
         name: &str,
         spec: &Spec,
         value: &FieldValue,
-        module: Option<&dyn Analyze>,
+        (analyzer, module): (&Analyzer, Option<&dyn Analyze>),
     ) -> Result<(), MappingError> {
         match (spec.shape, value) {
             (Shape::Vector, FieldValue::Vector(components)) => {
@@ -427,7 +437,7 @@ impl Indexer {
             (Shape::Text { gap }, FieldValue::Text(text)) => {
                 if spec.inverted() {
                     out.inverted(number, spec)
-                        .analyzed(&self.analyzer, module, text, gap)?;
+                        .analyzed(analyzer, module, text, gap)?;
                 }
                 if spec.store {
                     // ALLOC: one stored value, bounded by the document's bytes.

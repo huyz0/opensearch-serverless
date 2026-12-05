@@ -79,3 +79,5 @@ src/ip_tests.rs	new		IP text parsed and written as InetAddresses and InetAddress
 src/mapping/date_pattern.rs	port	server/src/main/java/org/opensearch/common/time/DateFormatters.java@3.10.0	java.time patterns and the strict named formats read to milliseconds, with the resolver defaults of DateFormatters.from
 src/mapping/alias.rs	port	server/src/main/java/org/opensearch/index/mapper/FieldAliasMapper.java@3.10.0	the alias path checks of FieldAliasMapper and MappingLookup.checkFieldAliases
 tests/field_alias.rs	new		alias fields in a mapping and a document (docs/specs/field-alias)
+src/lucene/builtin.rs	new		the keyword, whitespace, simple and stop analyzers a text field may name (docs/specs/builtin-analyzers)
+src/mapping/analyzers.rs	new		the check that a built-in analyzer reads and searches a field alike (docs/specs/builtin-analyzers)

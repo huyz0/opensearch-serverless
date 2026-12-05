@@ -19,7 +19,7 @@ fn a_pinned_name_is_refused_unless_the_caller_pins() {
 
 #[test]
 fn a_name_that_is_not_a_pin_name_is_refused_even_to_a_caller_that_pins() {
-    for bad in ["stem", "ext_", "ext_Up", "whitespace"] {
+    for bad in ["stem", "ext_", "ext_Up", "english"] {
         let m = format!(r#"{{"properties":{{"a":{{"type":"text","analyzer":"{bad}"}}}}}}"#);
         assert!(
             Mapping::parse_pinned(m.as_bytes(), ParseOptions::default()).is_err(),
