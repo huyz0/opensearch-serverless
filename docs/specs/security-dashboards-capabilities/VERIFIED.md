@@ -17,7 +17,7 @@ These are source-verified shapes, not new stock HTTP differential recordings.
 
 ## Historical slice validation
 
-`cargo llvm-cov nextest --no-report --test-threads 4 -p oss-node --all-features --test server -E 'test(security_)'` passed all 153 security tests. The private escaping/rendering unit also passed. The additional full-node POST authorization smoke passed for a user with no index/admin grants, with missing credentials 401 and tenancy-config 403. `scripts/gate.sh --no-coverage` passed both clippy configurations, all seven role builds, tree checks and rustdoc. No full workspace coverage success is claimed. Two independent security/quality reviews accepted the ADR amendment; their fixture finding was corrected without changing production name validation.
+`cargo llvm-cov nextest --no-report --test-threads 4 -p oss-node --all-features --test server -E 'test(security_)'` passed all 153 security tests. The private escaping/rendering unit also passed. The additional full-node POST authorization smoke passed for a user with no index/admin grants, with missing credentials 401 and tenancy-config 403. `scripts/gate.sh --no-coverage` passed both clippy configurations, all seven role builds, tree checks and rustdoc. That historical slice run did not measure full-workspace coverage. Two independent security/quality reviews accepted the ADR amendment; their fixture finding was corrected without changing production name validation.
 
 ## Official-image startup result
 
@@ -45,10 +45,18 @@ written bytes; it is not a UI budget. The same historical combined tree passed
 
 ## Publication qualification
 
-The historical demand-paging runner limitation predates the reviewed paging
-and readiness prerequisites now on main. That old blocker is not evidence
-against current main or a successful run of this new stack. Exact publication
-heads must pass the normal local gate and PR CI; those results belong in each
-delivery PR after execution. This packaging pass ran only normal pre-commit
-format/tree checks, with no build, runtime test or full gate. Fixed plugin
-context and Action follow-up runtime proof remains NOT-RUN here.
+Historical combined tree e5feafe0, with exact paging prerequisite
+5dc934d94f234fe2ab8359fa8c9d22a7b494febd, passed the complete local gate:
+9,719 tests, 88 existing skips and 95.14% overall line coverage against the
+unchanged 95% floor. All six paging-cost cases passed. The prerequisite then
+landed on main as 6bb10af2; this result qualified that disposable combined tree.
+
+The later clean combined tree e67e48df passed all 191 Security API regressions
+without retry, including plugin refusals, read-context and tenant revalidation,
+revocation, capabilities and their scoped request/byte budgets. This was a
+focused API run rather than a new full-workspace coverage measurement. The
+plugin and read-context follow-ups have since been independently qualified and
+merged. The delivery PR records this rebased slice's exact-head full local gate,
+hosted CI and automatic review after execution. No assertion, cost budget,
+coverage floor, hook or migration check is bypassed. The actual UI login and
+end-to-end UI budget remain unverified for the startup failure recorded above.
