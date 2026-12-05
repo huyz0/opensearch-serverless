@@ -25,15 +25,18 @@ mod intern;
 mod join;
 pub mod json;
 mod knn;
+mod knn_admission;
 mod knn_encoder;
 mod knn_faiss;
 mod knn_origin;
+mod knn_template_compare;
 mod merge;
 mod nested;
 mod numbers;
 mod object;
 mod options;
 mod params;
+mod parsing;
 mod read;
 mod render;
 mod root_options;
@@ -121,7 +124,7 @@ impl Mapping {
     ///
     /// As [`Mapping::parse`].
     pub fn parse_with(text: &[u8], options: ParseOptions) -> Result<Self, MappingError> {
-        Self::parse_inner(text, options, false, false)
+        Self::parse_inner(text, options, false, false, None)
     }
 
     /// As [`Mapping::parse_with`], for an index that pins analyzers (ADR
@@ -132,32 +135,7 @@ impl Mapping {
     ///
     /// As [`Mapping::parse`].
     pub fn parse_pinned(text: &[u8], options: ParseOptions) -> Result<Self, MappingError> {
-        Self::parse_inner(text, options, true, false)
-    }
-
-    fn parse_inner(
-        text: &[u8],
-        options: ParseOptions,
-        pinned: bool,
-        stored: bool,
-    ) -> Result<Self, MappingError> {
-        let mapping = Self::parse_unwrapped(text)
-            .and_then(|m| m.check_join().map(|()| m))
-            .map_err(MappingError::failed_to_parse)?;
-        mapping.check_knn(options)?;
-        if !stored {
-            mapping.check_new_knn_encoders()?;
-        }
-        mapping.check_nested(options)?;
-        mapping.check_aliases()?;
-        mapping.check_geo(options)?;
-        mapping.check_percolator(options)?;
-        if !pinned {
-            mapping.check_ext_analyzers()?;
-        }
-        // `MapperService` checks the limits after the parse, unwrapped.
-        mapping.check_limits()?;
-        Ok(mapping.preserve_stored_engine_omissions(stored))
+        Self::parse_inner(text, options, true, false, None)
     }
 
     /// A pinned analyzer name is accepted only by a caller whose index pins
@@ -254,7 +232,7 @@ impl Mapping {
     pub fn from_descriptor(text: Option<&str>) -> Result<Self, MappingError> {
         match text {
             None => Ok(Mapping::default()),
-            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, false, true),
+            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, false, true, None),
         }
     }
 
@@ -268,7 +246,7 @@ impl Mapping {
     pub fn from_descriptor_pinned(text: Option<&str>) -> Result<Self, MappingError> {
         match text {
             None => Ok(Mapping::default()),
-            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, true, true),
+            Some(t) => Self::parse_inner(t.as_bytes(), ParseOptions::STORED, true, true, None),
         }
     }
 

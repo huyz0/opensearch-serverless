@@ -1,4 +1,5 @@
 rust_path	kind	java_source	note
+tests/node_cluster/knn_faiss_admission.rs	new		unchanged stock Faiss create request explicitly differs200/400 and dependent observations are not run or claimed as parity
 src/lib.rs	new		crate root
 src/fixture.rs	new		the golden-fixture format; OpenSearch's REST YAML tests describe requests differently and have no recorded responses
 src/fixture_tests.rs	new		tests for the fixture format

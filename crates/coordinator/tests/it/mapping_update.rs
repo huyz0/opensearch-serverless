@@ -1,7 +1,10 @@
 //! docs/specs/coordinator-mapping-update: a mapping update is planned the way
 //! the shell merges it.
 
-use oss_coordinator::indices::mapping_update::{ATTEMPTS, MappingPlan, plan, status_of};
+use oss_coordinator::indices::mapping_update::{
+    ATTEMPTS, MappingPlan, plan, plan_with_reservation, status_of,
+};
+use oss_doc::mapping::{MappingError, ParseOptions};
 
 const A: &str = r#"{"properties":{"a":{"type":"keyword"}}}"#;
 
@@ -85,4 +88,44 @@ fn refusals_keep_their_type_and_message_with_their_status() {
 #[test]
 fn the_swap_is_tried_four_times() {
     assert_eq!(ATTEMPTS, 4);
+}
+
+#[test]
+fn a_valid_legacy_template_echo_denied_comparison_memory_is_a_retryable_refusal() {
+    let stored = r#"{"dynamic_templates":[{"v":{"match":"v*","mapping":{"type":"knn_vector","dimension":3,"method":{"engine":"faiss","name":"hnsw"}}}}]}"#;
+    let reordered = br#"{"dynamic_templates":[{"v":{"mapping":{"method":{"name":"hnsw","engine":"faiss"},"dimension":3,"type":"knn_vector"},"match":"v*"}}]}"#;
+    let mut charged = 0;
+    let refused = plan_with_reservation(
+        Some(stored),
+        Some(reordered),
+        ParseOptions::STORED,
+        &mut |bytes| {
+            charged = bytes;
+            Err(MappingError::of_kind(
+                "circuit_breaking_exception",
+                "comparison memory unavailable",
+            ))
+        },
+    )
+    .unwrap_err();
+    assert!(charged > 0);
+    assert_eq!(
+        (refused.status, refused.kind, refused.reason.as_str()),
+        (
+            429,
+            "circuit_breaking_exception",
+            "comparison memory unavailable"
+        )
+    );
+    let allowed = plan_with_reservation(
+        Some(stored),
+        Some(reordered),
+        ParseOptions::STORED,
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    assert!(
+        matches!(allowed, MappingPlan::Replace(_)),
+        "the same request is valid when admitted"
+    );
 }

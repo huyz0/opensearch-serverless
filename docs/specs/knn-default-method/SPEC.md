@@ -1,5 +1,10 @@
 # k-NN: a `knn_vector` with no method
 
+Fresh Faiss HNSW admission in this historical contract is superseded by
+[truthful admission](../knn-faiss-hnsw-admission/SPEC.md). New explicit/default
+Faiss methods refuse; existing native files/labels and methodless acceptance
+retain their separate behavior. Model-backed IVF is unchanged.
+
 ## Serves
 
 Stock-client compatibility sweep, gap K-1 (high impact): `{"type":"knn_vector","dimension":N}` is the most common minimal mapping in k-NN tutorials, opensearch-py examples and Dashboards sample data, and it answered 501 `knn_vector [f] without a method`.

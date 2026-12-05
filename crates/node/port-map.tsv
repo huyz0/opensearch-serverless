@@ -775,3 +775,6 @@ src/sql_route/stats.rs	new		the SQL statement counters and the _sql/stats read (
 src/rollover_route/size.rs	new		the committed bytes of each shard of the old index, for the size conditions (docs/specs/rollover-size)
 tests/server/rollover_size.rs	new		the size conditions over shards with known commit sizes (docs/specs/rollover-size)
 tests/server/tasks_cancel_wait.rs	new		a cancel that waits for the task to end (docs/specs/node-tasks AC-14)
+src/index_route/mapping_tests.rs	new		conditional mapping swaps and per-attempt admission; moved existing tests plus lost Faiss template eligibility after a rival update
+tests/server/index_route/knn_faiss_admission.rs	new		fresh engine refusals, exact metadata costs, mixed-update atomicity and ordinary large updates without comparison scratch
+tests/server/boot_knn_faiss_admission.rs	new		stored shared component definitions receive fresh Faiss HNSW admission at concrete index creation

@@ -1,5 +1,10 @@
 # k-NN plugin API and engines, native
 
+Fresh Faiss HNSW admission in this historical contract is superseded by
+[truthful admission](../knn-faiss-hnsw-admission/SPEC.md). New explicit/default
+Faiss methods refuse; existing native files/labels and methodless acceptance
+retain their separate behavior. Model-backed IVF is unchanged.
+
 ## Serves
 
 The owner's rule (2026-11-28): no Java in the runtime path ([java-dependencies](../../java-dependencies.md), k-NN row). The Lucene engine's mapping, index, `knn` query and derived source are native ([knn-query](../knn-query/SPEC.md)); this spec closes what the audit lists as not served: `/_plugins/_knn/*`, the query options the node refuses, and the Faiss and NMSLIB engines.

@@ -31,7 +31,7 @@ fn boot(root: &std::path::Path) -> Node {
     start(&config).expect("starts")
 }
 
-fn call(node: &Node, method: &str, path: &str, body: Option<&str>) -> support::Reply {
+pub(super) fn call(node: &Node, method: &str, path: &str, body: Option<&str>) -> support::Reply {
     support::request(node.addr(), method, path, body.map(str::as_bytes))
 }
 
@@ -101,16 +101,15 @@ fn public_creates_updates_and_resolved_templates_refuse_the_binary_encoder() {
         "mapper_parsing_exception",
     );
     let flat = mapping.replace("binary", "flat");
-    assert_eq!(
-        call(
-            &node,
-            "PUT",
-            "/flat",
-            Some(&format!(r#"{{"mappings":{flat}}}"#))
-        )
-        .status,
-        200
+    let refused_flat = call(
+        &node,
+        "PUT",
+        "/flat",
+        Some(&format!(r#"{{"mappings":{flat}}}"#)),
     );
+    assert_eq!(refused_flat.status, 400, "{}", refused_flat.text());
+    assert!(refused_flat.text().contains("native Faiss graph storage"));
+    assert_eq!(call(&node, "HEAD", "/flat", None).status, 404);
 }
 
 fn hits(node: &Node, phase: &str) -> Value {
@@ -139,7 +138,7 @@ fn hits(node: &Node, phase: &str) -> Value {
 
 /// Reconstruct the old accepted label over the same public writer's float
 /// HNSW files. Only the descriptor label changes; the segment bytes do not.
-fn seed_historical(root: &std::path::Path, binary: bool) -> Value {
+pub(super) fn seed_historical(root: &std::path::Path, binary: bool) -> Value {
     let root_text = root.display().to_string();
     let register = oss_node::boot::persisted::register(|key| match key {
         "OSS_NODE_ID" => Some("n1".to_owned()),
@@ -155,7 +154,13 @@ fn seed_historical(root: &std::path::Path, binary: bool) -> Value {
         )
         .expect("short test lease, before the first node starts");
     let node = boot(root);
-    let field = FIELD.replace("binary", "flat");
+    let mut native: Value = serde_json::from_str(FIELD).expect("field");
+    native["method"]["engine"] = json!("lucene");
+    native["method"]["parameters"]
+        .as_object_mut()
+        .expect("parameters")
+        .remove("encoder");
+    let field = native.to_string();
     let mapping = format!(r#"{{"mappings":{{"properties":{{"v":{field}}}}}}}"#);
     assert_eq!(call(&node, "PUT", "/legacy", Some(&mapping)).status, 200);
     let mut body = String::new();
@@ -170,9 +175,6 @@ fn seed_historical(root: &std::path::Path, binary: bool) -> Value {
     let before = hits(&node, "initial flat publication");
     drop(node);
 
-    if !binary {
-        return before;
-    }
     let store = Arc::new(FsStore::new(root).expect("store")) as Arc<dyn BlobStore>;
     let descriptors =
         DescriptorStore::new(store, "", DeleteMode::Conditional).expect("descriptors");
@@ -183,7 +185,14 @@ fn seed_historical(root: &std::path::Path, binary: bool) -> Value {
     };
     let mut mapping: Value =
         serde_json::from_str(record.mapping.as_deref().expect("mapping")).expect("mapping json");
-    mapping["properties"]["v"]["method"]["parameters"]["encoder"]["name"] = json!("binary");
+    // Reconstruct the historical Faiss label over unchanged native float
+    // files. A new public Faiss create deliberately refuses that contract.
+    let historical = if binary {
+        FIELD.to_owned()
+    } else {
+        FIELD.replace("binary", "flat")
+    };
+    mapping["properties"]["v"] = serde_json::from_str(&historical).expect("historical field");
     record.mapping = Some(Cow::Owned(mapping.to_string()));
     assert!(
         descriptors
