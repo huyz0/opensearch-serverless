@@ -206,6 +206,7 @@ mod restore_settings;
 mod rollover_names;
 mod rollover_route;
 mod rollover_shape;
+mod rollover_size;
 mod rustfs_rig;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod script_route;

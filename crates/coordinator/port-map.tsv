@@ -77,3 +77,4 @@ src/security/authz/tenants.rs	new		the tenants a role set may use and whether ea
 src/security/authz/permission.rs	new		a stored index permission read into the dls, hidden and masked fields the node enforces
 src/search_envelope.rs	new		the body of a search response, its took, _shards, hits and aggregations
 src/search_fuse.rs	new		the hybrid search fusion across shards, split from search.rs
+src/indices/byte_value.rs	new		parse and print a byte size as a rollover size condition reads one (docs/specs/rollover-size)
