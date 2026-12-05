@@ -24,7 +24,7 @@ Two independent security/quality reviews accepted the ADR 0100 amendment. Their
 findings led to the explicit shared-global accessor, full-node collision/write
 regressions and metadata-read exemptions. The older tenant spec and public
 compatibility contract are updated. All serving nodes must upgrade before the
-new refusal is dependable; no live policy, service, deployment or merge was used.
+new refusal is dependable; no live policy, service or deployment was used for the fixtures.
 
 Rebased unchanged onto main `28af1251` through the hook and action-scope
 prerequisites; the reviewed diff was preserved.
@@ -45,3 +45,14 @@ existing two-node warm-budget and unsupported-tenant audit regressions. This is
 not a full gate or a new stock recording. Two independent reviews accepted the
 revalidation and shared refusal rendering without findings. The final rebased
 slice's full gate and hosted review evidence are recorded in its delivery PR.
+
+## Publication qualification
+
+The reviewed combined Security tree `e5feafe0`, with exact paging prerequisite
+`5dc934d94f234fe2ab8359fa8c9d22a7b494febd`, passed the complete local gate:
+9,719 tests passed, 88 existing skips, and 95.14% overall line coverage against
+the unchanged 95% floor. All six paging-cost cases passed. That result qualified
+the disposable combined tree; it was not a separate gate of each original
+branch. PR #1646 subsequently landed on main as `6bb10af2`. The delivery PR
+records this slice's rebased exact-head local gate, hosted CI and review results.
+No test, cost budget, threshold or hook is bypassed.
