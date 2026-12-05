@@ -248,6 +248,12 @@ def run(tmp, argv):
 
 def main():
     failures = []
+    # These fixtures plant missing inputs and command failures in the edit runner
+    # and timed gate, without running a Rust build or the full gate recursively.
+    feedback = subprocess.run([sys.executable, str(HERE / "dev-feedback-test.py")],
+                              env=fixture_env(), capture_output=True, text=True)
+    if feedback.returncode:
+        failures.append(f"dev-feedback-test.py: {feedback.stdout}{feedback.stderr}")
     checks = sorted({c[0][0] for c in CASES})
     with tempfile.TemporaryDirectory() as d:
         tmp = pathlib.Path(d)

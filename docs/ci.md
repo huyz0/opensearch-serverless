@@ -23,6 +23,52 @@ AI writes code faster than a shared, free CI can build it, so CI is designed aro
 11. **If 20 slots are not enough:** move the repo to a free GitHub organisation for its own pool (unverified), then a third-party free tier. Never self-hosted.
 12. **Measure:** `ci-report.yml` writes a weekly summary of queue wait, minutes per run and the slowest jobs (`scripts/ci-report.py`).
 
+## Local edit loop
+
+Start with `scripts/bootstrap.sh --no-gate` on a fresh checkout. The optional edit runner needs `cargo install cargo-nextest --locked` once; the required gate retains its existing runner selection. Use Python 3.9+ (`python3`, or `python` where that is the working interpreter).
+
+```bash
+python3 scripts/dev-check.py --plan
+python3 scripts/dev-check.py
+```
+
+The script runs tree checks and formatting, then all-feature lint, nextest and doctests for the changed crates and their dependents using the same classifier as hosted CI. Selection includes the branch diff from the merge base of `origin/main`, the index, working tree, deletions and untracked nonignored files. Root/shared configuration and unrecognized inputs select the workspace. A missing base or an empty diff also selects the workspace. Refresh the base with `git fetch origin main`; `--base REF` selects another comparison. Plan output lists the actual commands without running checks.
+
+For a known regression, first use the package and test entry point that compiles it. For example:
+
+```bash
+python3 scripts/dev-check.py -p oss-doc
+python3 scripts/dev-check.py -p oss-doc --quick
+python3 scripts/dev-check.py -p oss-node --test server --filter security_authz --quick
+```
+
+Explicit packages narrow feedback; they do not automatically add dependents. A target requires exactly one explicit package. A filter requires an explicit package and matches a test-name substring; an empty test selection fails. Target/filter runs omit doctests. Lint covers every target of the selected packages. `--quick` requires explicit packages and omits tree checks and workspace formatting while retaining the identical selected lint/test commands; its banner states the omitted checks. Use it for repeated known code edits, then broaden before qualification. Without it, tree checks and formatting still run. No command in this loop invokes coverage, mutations, the full gate or a GitHub run. A docs/scripts-only automatic selection ends after tree checks and formatting.
+
+Choose scope in this order:
+
+1. During edits, reproduce the bug through its real entry point. Observe the intended failing assertion before the fix (or with a planted regression), then run the same command after it.
+2. Use the focused package/target while editing a known leaf behavior. Broaden to affected crates and dependents after shared code, fixture or feature changes. Use the workspace when dependencies, shared inputs or the scope are uncertain. An explicit narrow command cannot prove its own relevance.
+3. On the final relevant revision, follow the [git-workflow skill](../.agents/skills/git-workflow/SKILL.md). The required full local gate, hosted checks, mutation scope and independent reviews still apply. When pushing, let the existing pre-push hook supply the full gate; the edit loop adds no second qualification. A focused green run proves only that its selected assertions and lint passed, not coverage, each-role builds, demand-paging capability, S3 budgets outside its scope or review acceptance.
+
+Preserve a warm workspace across edits. Cargo validates incremental/artifact reuse against its own inputs. Keep target directory, profiles, features, flags and toolchain consistent between comparisons; changing them can require rebuilding. Cargo unifies features within an invocation, so changing the selected packages can rebuild dependencies even with `--all-features`. The edit script sets no cache/profile overrides, so it works with the contributor's existing Cargo setup. A cold checkout still pays for downloads, dependency compilation and linking; a narrow test-name filter alone does not reduce the binaries Cargo must build. `--test` selects an integration-test binary when that is the correct entry point. This change introduces no green-evidence cache, new cache keys or skip path. Missing or stale revision/tree, workflow, dependency/toolchain, features or runner capability evidence is never a sign-off.
+
+The full gate prints elapsed wall seconds per phase and the total, including a failed phase with its original exit status. Cargo's `Finished` lines report build time; nextest reports execution time. Retain logs to distinguish them:
+
+```bash
+mkdir -p target
+set -o pipefail
+scripts/gate.sh 2>&1 | tee target/gate.log
+python3 scripts/test-timings.py target/gate.log
+```
+
+When a push will supply qualification, retain `git push` output with the same `pipefail`/`tee` pattern instead of running a second gate first. A failed or partial log remains useful diagnostic evidence. The timing report never supplies a gate verdict. Per-test times are overlapping process wall durations, not CPU; use the shell's `time` around a command for aggregate user/system CPU and elapsed time. Build-only comparisons can use `cargo nextest run --no-run --locked --all-features --workspace --timings`, repeated with identical inputs, followed by the same run without `--no-run` for execution. Do not clean a shared workspace to manufacture a cold sample; use an isolated checkout/target and state which caches were populated.
+
+Read the per-file coverage table from the completed gate log. `scripts/coverage.sh --summary-only` starts a fresh test run; invoking it just to inspect that table repeats qualification.
+
+On a constrained Linux host, nextest's one-process-per-test coverage files can themselves exhaust disk. With cargo-llvm-cov 0.9.3 and verified ELF build IDs, the opt-in `LLVM_PROFILE_FILE_NAME='coverage-%b-%4m.profraw' scripts/gate.sh` uses LLVM's [build-ID keyed online merge pool](https://clang.llvm.org/docs/SourceBasedCodeCoverage.html#running-the-instrumented-program). It changes only the raw-data sink, not tests or the coverage floor. Validate tool support, binary IDs and identical per-file coverage on a small concurrent sample first; the [measured probe](test-feedback-measurements.md) records this check. Leave the existing profile layout on unverified platforms/linkers. Keep cargo-llvm-cov's normal cleanup: pooled profiles from an earlier revision are not evidence for a new run. No default is changed here, and this is not reuse of a prior verdict.
+
+Record the exact head and dirty changes (the commands print head/dirty state), base, commands and package/target/filter; toolchain, OS/CPU/memory, flags/profiles/target directory, cache state, runner capability assertions, sample count, elapsed/build/test/CPU timings, counts/skips and failures/retries. For hosted evidence, link the run/attempt and distinguish job-created-to-job-started queue, step duration, test execution, mutation qualification and PR-open-to-merge/review latency. Never describe process wall sums as CPU or infer a queue from workflow-start timestamps alone. Keep failed attempts alongside successful samples. [Measurements and next candidates](test-feedback-measurements.md) show the first investigation and its limits.
+
 ## What runs where
 
 | Where | When | What |
