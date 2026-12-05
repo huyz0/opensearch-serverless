@@ -102,11 +102,10 @@ fn search_field(
         let oracle = vectors(1536);
         for hit in hits {
             let id: usize = hit["_id"].as_str().expect("id").parse().expect("number");
-            let candidates = if nested.is_some() {
-                &oracle[id * 16..(id + 1) * 16]
-            } else {
-                &oracle[id..id + 1]
-            };
+            let candidates = oracle
+                .chunks_exact(if nested.is_some() { 16 } else { 1 })
+                .nth(id)
+                .expect("fixture parent or row");
             let distance = candidates
                 .iter()
                 .map(|vector| {
