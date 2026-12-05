@@ -67,12 +67,12 @@ impl WriterRole {
                 Err(refused) => return Err(refused.reason),
             },
         };
-        let (committed, max_seq_no) = {
+        let (committed, max_seq_no, tail_searchable) = {
             let mut held = lock(&slot);
             // ACKED: the raw mark is at least the acknowledged one, so a write
             // still in flight only makes the shard look unpublished, and the
             // skip below then errs toward publishing.
-            (held.refresh()?, held.max_seq_no())
+            (held.refresh()?, held.max_seq_no(), held.tail_searchable())
         };
         let Some(publishing) = &self.publishing else {
             return Ok(());
@@ -86,6 +86,8 @@ impl WriterRole {
             return Ok(());
         }
         let visibility = self.refresh_visibility();
+        // Keep the visibility wait and its grant revocation even when the
+        // current vector storage requires a published commit afterwards.
         if visibility.waits() {
             // Outside the shard lock: the wait is for readers, and writes
             // go on meanwhile.
@@ -93,7 +95,7 @@ impl WriterRole {
                 .tail
                 .get()
                 .is_some_and(|sink| sink.await_visible(&index.uuid, shard, visibility.grants()));
-            if confirmed {
+            if confirmed && tail_searchable {
                 return Ok(());
             }
         }

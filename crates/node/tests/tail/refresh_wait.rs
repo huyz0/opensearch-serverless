@@ -22,6 +22,10 @@ use oss_writer::log::{
 use oss_writer::mapping::Mapping;
 use oss_writer::publish::lazy::Policy;
 
+#[cfg(feature = "reader")]
+#[path = "../support/mod.rs"]
+mod support;
+
 struct Lease;
 
 impl EpochLease for Lease {
@@ -109,6 +113,14 @@ struct Rig {
 
 /// A role under `visibility` with `sink` installed.
 fn rig(visibility: RefreshVisibility, sink: Option<Arc<Sink>>) -> Rig {
+    rig_mapping(
+        visibility,
+        sink,
+        Mapping::parse(br#"{"properties":{"n":{"type":"integer"}}}"#).unwrap(),
+    )
+}
+
+fn rig_mapping(visibility: RefreshVisibility, sink: Option<Arc<Sink>>, mapping: Mapping) -> Rig {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let log =
         NodeLogStore::new(Arc::clone(&store) as Arc<dyn BlobStore>, "", "node-1").expect("names");
@@ -135,21 +147,19 @@ fn rig(visibility: RefreshVisibility, sink: Option<Arc<Sink>>) -> Rig {
         assert!(role.set_tail_sink(sink));
     }
     role.set_refresh_visibility(visibility);
-    open(&role);
+    open(&role, mapping);
     Rig { store, role }
 }
 
-fn open(role: &WriterRole) {
-    role.open_shard(
-        &info(),
-        0,
-        3,
-        Mapping::parse(br#"{"properties":{"n":{"type":"integer"}}}"#).expect("mapping"),
-    )
-    .expect("opens");
+fn open(role: &WriterRole, mapping: Mapping) {
+    role.open_shard(&info(), 0, 3, mapping).expect("opens");
 }
 
 fn write(role: &WriterRole) {
+    write_doc(role, r#"{"n":1}"#);
+}
+
+fn write_doc(role: &WriterRole, source: &str) {
     let defaults = Defaults {
         index: Some("logs".into()),
         ..Defaults::default()
@@ -163,7 +173,9 @@ fn write(role: &WriterRole) {
     let mut ids = IdGenerator::new(0, [0; 6]);
     let mut buffer = [0u8; 4096];
     let mut run = Bulk::new(&mut target, &mut ids, 1, false);
-    let mut body: &[u8] = b"{\"index\":{\"_id\":\"a\"}}\n{\"n\":1}\n";
+    // ALLOC: a fixed fixture bulk body under256 bytes.
+    let text = format!("{{\"index\":{{\"_id\":\"a\"}}}}\n{source}\n");
+    let mut body = text.as_bytes();
     stream(&mut body, &mut buffer, &defaults, &budget, config, &mut run).expect("streams");
     run.finish().expect("finishes");
 }
@@ -181,9 +193,13 @@ fn a_confirmed_wait_makes_the_refresh_publish_nothing() {
     let sink = Sink::new(true);
     let r = rig(RefreshVisibility::Serving, Some(Arc::clone(&sink)));
     write(&r.role);
-    let before = puts(&r);
+    let before = S3Op::ALL.map(|op| r.store.meter().count(op));
     r.role.refresh(&info(), 0).expect("refreshes");
-    assert_eq!(puts(&r), before, "no PUT");
+    assert_eq!(
+        S3Op::ALL.map(|op| r.store.meter().count(op)),
+        before,
+        "scalar confirmed refresh does no store work"
+    );
     assert!(r.role.newest_commit("logs-uuid", 0).is_none());
     assert!(found(&r), "the engine refreshed");
     assert_eq!(
@@ -259,4 +275,118 @@ fn a_refresh_does_not_wait_for_the_upload_of_a_publish_in_progress() {
         assert_eq!(publishing.join().expect("joins"), 1);
     });
     assert!(r.role.newest_commit("logs-uuid", 0).is_some());
+}
+
+// docs/specs/vector-refresh-publication AC-2 and AC-3
+#[test]
+fn vector_mappings_require_publication_even_when_the_tail_confirms_visibility() {
+    for properties in [
+        r#"{"v":{"type":"knn_vector","dimension":3}}"#,
+        r#"{"children":{"type":"nested","properties":{"v":{"type":"knn_vector","dimension":3}}}}"#,
+        r#"{"v":{"type":"knn_vector","model_id":"unloaded"}}"#,
+        r#"{"text":{"type":"text","fields":{"v":{"type":"knn_vector","dimension":3}}}}"#,
+    ] {
+        let text = format!(r#"{{"properties":{properties}}}"#);
+        let mapping = Mapping::from_descriptor(Some(&text)).unwrap();
+        let sink = Sink::new(true);
+        let r = rig_mapping(
+            RefreshVisibility::Everywhere,
+            Some(Arc::clone(&sink)),
+            mapping,
+        );
+        let root_vector = properties.starts_with("{\"v\":{\"type\":\"knn_vector\",\"dimension\"");
+        if root_vector {
+            write_doc(&r.role, r#"{"n":1,"v":[0,0,0]}"#);
+        } else {
+            write(&r.role);
+        }
+        let before = S3Op::ALL.map(|op| r.store.meter().count(op));
+        r.role.refresh(&info(), 0).unwrap();
+        let delta = S3Op::ALL.map(|op| r.store.meter().count(op));
+        let delta = std::array::from_fn::<_, 7, _>(|i| delta[i].saturating_sub(before[i]));
+        println!("VECTOR_REFRESH_OPERATIONS {delta:?}");
+        for (op, actual) in S3Op::ALL.into_iter().zip(delta) {
+            assert_eq!(
+                actual,
+                match op {
+                    S3Op::Get => 1,
+                    S3Op::Put => 2,
+                    _ => 0,
+                },
+                "{op:?}"
+            );
+        }
+        assert_eq!(
+            *sink.asked.lock().unwrap(),
+            [("logs-uuid".to_owned(), 0, true)],
+            "keep existing grant revocation/wait semantics"
+        );
+        assert!(r.role.newest_commit("logs-uuid", 0).is_some());
+        assert!(found(&r));
+        let settled = S3Op::ALL.map(|op| r.store.meter().count(op));
+        r.role.refresh(&info(), 0).unwrap();
+        assert_eq!(
+            S3Op::ALL.map(|op| r.store.meter().count(op)),
+            settled,
+            "an unchanged refresh adds no store work"
+        );
+        #[cfg(feature = "reader")]
+        if root_vector {
+            warm_search(&r, &text);
+        }
+    }
+}
+
+#[cfg(feature = "reader")]
+fn warm_search(r: &Rig, mapping: &str) {
+    let mut record = oss_format::IndexRecord::new("logs", "logs-uuid", 1);
+    record.mapping = Some(std::borrow::Cow::Borrowed(mapping));
+    let descriptors = oss_meta::DescriptorStore::new(
+        Arc::clone(&r.store) as Arc<dyn BlobStore>,
+        "",
+        oss_meta::DeleteMode::Conditional,
+    )
+    .unwrap();
+    // ALLOC: fixed64KiB fixture descriptor buffer.
+    descriptors
+        .create(&record, 1, &mut vec![0; 1 << 16])
+        .unwrap();
+    let budget = oss_mem::MemoryBudget::new(
+        &support::budget_config()
+            .with_pool(oss_mem::Pool::Transport, 8 << 20)
+            .unwrap(),
+    );
+    let buffers =
+        oss_mem::BufferPool::new(&budget, oss_mem::Pool::Transport, oss_mem::SMALL_BUFFER, 8)
+            .unwrap();
+    let store = Arc::new(oss_blob::PooledStore::new(
+        oss_blob::Shared::new(Arc::clone(&r.store) as Arc<dyn BlobStore>),
+        buffers,
+    ));
+    let (server, _) = oss_node::search::start_reader(
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+        support::server_config(),
+        store,
+        "",
+        "reader",
+        &budget,
+    )
+    .unwrap();
+    for body in [
+        br#"{"query":{"match_all":{}}}"#.as_slice(),
+        br#"{"query":{"knn":{"v":{"vector":[0,0,0],"k":1}}}}"#.as_slice(),
+    ] {
+        let search = || support::request(server.local_addr(), "POST", "/logs/_search", Some(body));
+        let first = search();
+        assert_eq!(first.status, 200, "{}", first.text());
+        let first: serde_json::Value = serde_json::from_str(&first.text()).unwrap();
+        assert_eq!(first["hits"]["total"]["value"], 1);
+        assert_eq!(first["hits"]["hits"][0]["_score"], 1.0);
+        let counts = S3Op::ALL.map(|op| r.store.meter().count(op));
+        let bytes = r.store.meter().bytes_read();
+        let again = search();
+        assert_eq!(again.status, 200, "{}", again.text());
+        assert_eq!(S3Op::ALL.map(|op| r.store.meter().count(op)), counts);
+        assert_eq!(r.store.meter().bytes_read(), bytes);
+    }
 }

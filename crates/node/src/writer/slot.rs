@@ -303,4 +303,24 @@ impl ShardSlot {
             Ok(shard.commit_generation() != before)
         })
     }
+
+    /// Whether this mapping can be represented by the current tail indexer.
+    /// Vector writes require publication until that indexer supports vectors.
+    pub(super) fn tail_searchable(&self) -> bool {
+        fn leaf_has_vectors(leaf: &oss_writer::mapping::Leaf) -> bool {
+            leaf.ty() == oss_writer::mapping::FieldType::Knn
+                || leaf
+                    .multi_fields()
+                    .iter()
+                    .any(|(_, sub)| leaf_has_vectors(sub))
+        }
+        fn has_vectors(object: &oss_writer::mapping::Object) -> bool {
+            object.children().iter().any(|(_, mapper)| match mapper {
+                oss_writer::mapping::Mapper::Object(child) => has_vectors(child),
+                oss_writer::mapping::Mapper::Leaf(leaf) => leaf_has_vectors(leaf),
+            })
+        }
+        self.cell
+            .with_dependent(|_, shard| !has_vectors(shard.mapping().root()))
+    }
 }
