@@ -9,7 +9,7 @@ The testing rules, once (emulators only, the 95% floor, never weaken a threshold
 
 ## Procedure
 
-- **During edits:** follow [the local edit loop](../../../docs/ci.md#local-edit-loop). Inspect `python3 scripts/dev-check.py --plan`, then run affected crates, or explicitly select the regression's package and target. Use a warm workspace with unchanged toolchain, features and profiles. Focused green is feedback, never qualification.
+- **During edits:** follow [the local edit loop](../../../docs/ci.md#local-edit-loop). Inspect `python3 scripts/dev-check.py --plan`, then run affected crates, or explicitly select the regression's package and target (`--quick` for lint/tests only during known edits). Use a warm workspace with unchanged toolchain, features and profiles. Focused green is feedback, never qualification.
 - **See it fail first:** write the test, break the code or run it before the fix, watch it go red, then make it pass.
 - **Broaden:** shared inputs, fixtures, dependencies, features, unknown paths or uncertain regression scope require affected dependents or the workspace. Explicit package/target/filter choices are your responsibility; the script cannot infer the right oracle.
 - **Finish:** follow the `git-workflow` skill on the final relevant revision. Let the normal pre-push hook run the full local gate when pushing; the edit loop does not invoke it. Record revision/dirty state, commands, environment/capabilities, scope, failures and timing as described in [CI evidence](../../../docs/ci.md#local-edit-loop), then obtain required hosted checks and independent reviews.

@@ -25,6 +25,8 @@ Job-created-to-started was 3–4 s in these nine samples. Run `47450736923` had 
 
 Durations below are observed per-test process wall ranges across the four full runs, not projected savings or CPU profiles. Source inspection identifies work/waits; a causal CPU split needs isolated `time` samples. No test is declared low-value solely because it is slow or overlaps another test's path.
 
+The latest full run's 9754 result rows have median 0.034 s and 90th percentile 0.200 s; 9260 tests are under 1 s, and 62 are at least 10 s. The slowest 100 account for 44.6% of the 3164.250 s summed process wall durations (which overlap). The `oss-node::server` binary alone contributes 1356.030 s across 1073 tests. These totals guide the sweep; they are neither CPU measurements nor predicted critical-path savings. Removing many cheap cases without auditing their distinct boundary assertions is a poor first trade.
+
 | Priority | Candidate and observed wall time | What can change safely; what must remain |
 |---|---|---|
 | First slice | Focused edit feedback; full warm hosted execution is 302–314 s plus compilation | Use existing affected-crate classification and an explicit package/target for repeated edits. Keep full local qualification, mutation scope, hosted capabilities and reviews. Record timings so the next optimization has a baseline. Implemented. |

@@ -38,10 +38,11 @@ For a known regression, first use the package and test entry point that compiles
 
 ```bash
 python3 scripts/dev-check.py -p oss-doc
-python3 scripts/dev-check.py -p oss-node --test server --filter security_authz
+python3 scripts/dev-check.py -p oss-doc --quick
+python3 scripts/dev-check.py -p oss-node --test server --filter security_authz --quick
 ```
 
-Explicit packages narrow feedback; they do not automatically add dependents. A target requires exactly one explicit package. A filter requires an explicit package and matches a test-name substring; an empty test selection fails. Target/filter runs omit doctests. Tree checks and formatting still run, and lint covers every target of the selected packages. No command in this loop invokes coverage, mutations, the full gate or a GitHub run. A docs/scripts-only automatic selection ends after tree checks and formatting.
+Explicit packages narrow feedback; they do not automatically add dependents. A target requires exactly one explicit package. A filter requires an explicit package and matches a test-name substring; an empty test selection fails. Target/filter runs omit doctests. Lint covers every target of the selected packages. `--quick` requires explicit packages and omits tree checks and workspace formatting while retaining the identical selected lint/test commands; its banner states the omitted checks. Use it for repeated known code edits, then broaden before qualification. Without it, tree checks and formatting still run. No command in this loop invokes coverage, mutations, the full gate or a GitHub run. A docs/scripts-only automatic selection ends after tree checks and formatting.
 
 Choose scope in this order:
 

@@ -49,7 +49,9 @@ def commands(args, paths, by_dir, deps):
         raise ValueError("--test/--filter require an explicit -p package")
     if args.test and len(packages) != 1:
         raise ValueError("--test requires exactly one package")
-    steps = [["bash", "scripts/tree-checks.sh"], ["cargo", "fmt", "--all", "--check"]]
+    if args.quick and not packages:
+        raise ValueError("--quick requires an explicit -p package; use the automatic loop for shared inputs")
+    steps = [] if args.quick else [["bash", "scripts/tree-checks.sh"], ["cargo", "fmt", "--all", "--check"]]
     if not packages and selected["rust"] == "false":
         return steps
     if packages:
@@ -73,6 +75,7 @@ def main():
     parser.add_argument("-p", "--package", action="append", default=[])
     parser.add_argument("--test", help="integration-test target in the explicit package")
     parser.add_argument("--filter", help="test-name substring; an empty selection fails")
+    parser.add_argument("--quick", action="store_true", help="explicit packages: lint/tests only, omit tree/fmt during edits")
     parser.add_argument("--plan", action="store_true")
     args = parser.parse_args()
     print("dev-check: EDIT FEEDBACK ONLY; run scripts/gate.sh for qualification", flush=True)
@@ -86,6 +89,8 @@ def main():
     dirty = bool(git("status", "--porcelain"))
     print(f"dev-check: head={head} dirty={str(dirty).lower()} base={args.base}", flush=True)
     print(f"dev-check: changed paths={len(paths) if paths is not None else 'unknown'}", flush=True)
+    if args.quick:
+        print("dev-check: --quick runs selected lint/tests only; tree checks and formatting omitted", flush=True)
     if not args.plan and any("nextest" in cmd for cmd in steps):
         if subprocess.run(["cargo", "nextest", "--version"], cwd=ROOT, capture_output=True).returncode:
             parser.error("install the test runner with: cargo install cargo-nextest --locked")

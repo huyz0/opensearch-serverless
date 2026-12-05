@@ -57,7 +57,7 @@ class Feedback(unittest.TestCase):
 
     def test_selection_keeps_dependents_and_falls_back_broadly(self):
         from argparse import Namespace
-        args = Namespace(package=[], test=None, filter=None)
+        args = Namespace(package=[], test=None, filter=None, quick=False)
         dirs = {"types": "oss-types", "node": "oss-node"}
         deps = {"oss-types": set(), "oss-node": {"oss-types"}}
         steps = dev.commands(args, ["crates/types/src/lib.rs"], dirs, deps)
@@ -69,6 +69,18 @@ class Feedback(unittest.TestCase):
         args.test = "it"
         with self.assertRaises(ValueError):
             dev.commands(args, [], dirs, deps)
+
+    def test_quick_feedback_keeps_selected_lint_tests_and_requires_explicit_scope(self):
+        from argparse import Namespace
+        args = Namespace(package=[], test=None, filter=None, quick=True)
+        with self.assertRaises(ValueError):
+            dev.commands(args, ["docs/ci.md"], {}, {"oss-types": set()})
+        args.package = ["oss-types"]
+        quick = dev.commands(args, [], {}, {"oss-types": set()})
+        args.quick = False
+        normal = dev.commands(args, [], {}, {"oss-types": set()})
+        self.assertEqual(quick, normal[2:])
+        self.assertEqual([cmd[:2] for cmd in quick], [["cargo", "clippy"], ["cargo", "nextest"], ["cargo", "test"]])
 
     def test_failure_stops_feedback_without_running_the_gate(self):
         args = ["dev-check.py", "-p", "oss-types"]
