@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
+use oss_coordinator::cat::table::Table;
 use oss_coordinator::repository_admin::{
     ACKNOWLEDGED, check_not_reserved, deletion, in_use, registration, render_verify,
     too_many_snapshots_to_check, unreadable,
@@ -32,6 +33,19 @@ const PARAMS: &[&str] = &[
     "ignore_unavailable",
     "verbose",
     "local",
+];
+
+/// What `_cat/repositories` takes: the cat table's options and the hints
+/// stock reads.
+const CAT_PARAMS: &[&str] = &[
+    "format",
+    "v",
+    "h",
+    "s",
+    "help",
+    "local",
+    "master_timeout",
+    "cluster_manager_timeout",
 ];
 
 /// What a repository registration takes besides the shell's hints.
@@ -223,6 +237,26 @@ impl SnapshotService {
         };
         resp.send(200, JSON, body.as_bytes())
     }
+
+    /// `GET /_cat/repositories`: each repository's `id` and `type`, from the
+    /// same read `GET /_snapshot` makes.
+    fn cat(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let format = req.param("format");
+        let verbose = crate::route_util::flag(req, "v", false);
+        req.body().reserve(MAX_REPOSITORY_RECORD_BYTES)?;
+        // ALLOC: one buffer a request, MAX_REPOSITORY_RECORD_BYTES, reserved above.
+        let mut buf = vec![0u8; MAX_REPOSITORY_RECORD_BYTES];
+        let records = self.reader.repositories(&mut buf).map_err(|e| failed(&e))?;
+        let mut table = Table::new(["id", "type"]).with_aliases(&[("t", "type")]);
+        for r in records {
+            // ALLOC: two short cells a repository, at most the listing cap.
+            table.row_opt([Some(r.name), Some(r.repo_type)]);
+        }
+        table
+            .shape(req.param("h").as_deref(), req.param("s").as_deref())
+            .map_err(RestError::illegal_argument)?;
+        crate::route_util::send_table(resp, &table.answer(format.as_deref(), verbose, None))
+    }
 }
 
 /// The snapshot routes: reads served, writes refused with 501.
@@ -249,6 +283,13 @@ pub fn routes(
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.read(req, resp),
         )?;
     }
+    let cat = Arc::clone(service);
+    router = router.route(
+        Method::Get,
+        "/_cat/repositories",
+        CAT_PARAMS,
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| cat.cat(req, resp),
+    )?;
     for method in [Method::Put, Method::Post] {
         let service = Arc::clone(service);
         router = router.route(

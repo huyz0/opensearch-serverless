@@ -72,3 +72,28 @@ fn the_variable_set_to_false_takes_the_snapshot_routes_away() {
     let read = call(&node, "GET", "/_snapshot/backups", None);
     assert_eq!(read.status, 400, "{}", read.text());
 }
+
+// docs/specs/cat-repositories AC-1
+#[test]
+fn cat_repositories_lists_each_repository_with_its_type() {
+    let dir = TempDir::new("boot-cat-repositories");
+    let node = boot(dir.path(), None);
+    let empty = call(&node, "GET", "/_cat/repositories?v", None);
+    assert_eq!(empty.status, 200, "{}", empty.text());
+    assert_eq!(empty.text().trim(), "id type");
+    let made = call(
+        &node,
+        "PUT",
+        "/_snapshot/backups",
+        Some(r#"{"type":"fs","settings":{"location":"x","remote_store_index_shallow_copy":true}}"#),
+    );
+    assert_eq!(made.status, 200, "{}", made.text());
+    let plain = call(&node, "GET", "/_cat/repositories", None);
+    assert_eq!(plain.text().trim(), "backups fs", "{}", plain.text());
+    let json = call(&node, "GET", "/_cat/repositories?format=json", None);
+    assert!(
+        json.text().contains(r#""id":"backups""#) && json.text().contains(r#""type":"fs""#),
+        "{}",
+        json.text()
+    );
+}
