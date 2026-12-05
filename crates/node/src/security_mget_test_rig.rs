@@ -228,6 +228,20 @@ pub(super) struct Rig {
 
 impl Rig {
     pub(super) fn new(names: &[&str], tenant: bool, install: bool) -> Self {
+        Self::with_audit(
+            names,
+            tenant,
+            install,
+            Audit::for_node(crate::security_setting::AuditSettings::none()).expect("audit"),
+        )
+    }
+
+    pub(super) fn with_audit(
+        names: &[&str],
+        tenant: bool,
+        install: bool,
+        audit: Arc<Audit>,
+    ) -> Self {
         let store = Arc::new(Emulator::new(1 << 28, 4));
         let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
         let budget = MemoryBudget::new(
@@ -345,7 +359,6 @@ impl Rig {
             &format!("{API}/rolesmapping/r"),
             &json!({"users":["u"],"backend_roles":["analyst"]}),
         );
-        let audit = Audit::for_node(crate::security_setting::AuditSettings::none()).expect("audit");
         if install {
             assert!(
                 gets.set_mget_authorizer(Arc::new(MultiGetSecurity::new(

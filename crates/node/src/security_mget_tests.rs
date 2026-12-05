@@ -208,3 +208,138 @@ fn the_maximum_batch_reserves_scratch_before_allocation_and_releases_it() {
     assert_eq!(got["docs"].as_array().expect("documents").len(), 10_000);
     assert_eq!(r.budget.in_use(oss_mem::Pool::RequestBodies), before);
 }
+
+// Exercise the resolution fallback itself with real authenticated requests,
+// including a caller which has not performed the initial name check.
+#[test]
+fn the_resolution_fallback_refuses_identity_without_policy_and_keeps_security_off() {
+    struct Fallback(Arc<crate::get_route::GetService>);
+    impl crate::get_route::MultiGetAuthorizer for Fallback {
+        fn authorize(
+            &self,
+            req: &oss_rest::Request<'_>,
+            _: &[&str],
+        ) -> Result<(), oss_rest::RestError> {
+            self.0.authorize_mget_resolution_error(req)
+        }
+        fn unresolved(&self, _: &oss_rest::Request<'_>) -> oss_rest::RestError {
+            oss_rest::RestError::simple(501, "fixture unresolved")
+        }
+    }
+    let r = Rig::new(&["docs"], false, true);
+    let empty = Arc::new(crate::get_route::GetService::new(Arc::clone(&r.data.role)));
+    let service = Arc::new(crate::get_route::GetService::new(Arc::clone(&r.data.role)));
+    assert!(service.set_mget_authorizer(Arc::new(Fallback(empty))));
+    for authenticated in [true, false] {
+        let mut router = crate::get_route::routes(oss_rest::Router::new(), Arc::clone(&service))
+            .expect("routes");
+        if authenticated {
+            let auth = crate::security_auth::Authenticator::new(
+                Arc::clone(&r.state),
+                Arc::new(|| 1_800_000_000_000),
+            );
+            router = router.with_guard(Arc::new(crate::security_auth::AuthGuard(
+                Arc::new(auth),
+                None,
+            )));
+        }
+        let server = oss_rest::Server::start(
+            std::net::TcpListener::bind("127.0.0.1:0").expect("listener"),
+            oss_rest::ServerConfig {
+                workers: 1,
+                body_buffers: 1,
+                max_connections: 2,
+                ..Default::default()
+            },
+            router,
+            &r.budget,
+        )
+        .expect("server");
+        let (status, body) = request(
+            server.local_addr(),
+            authenticated.then_some(USER),
+            "/docs/_mget",
+            &json!({"ids":["1"]}),
+            false,
+        );
+        assert_eq!(status, if authenticated { 403 } else { 200 }, "{body}");
+        if !authenticated {
+            assert_eq!(body["docs"][0]["_source"]["n"], 1);
+        }
+    }
+}
+
+#[test]
+fn policy_unavailability_is_not_a_missing_privileges_audit_event() {
+    use crate::security_audit::{Audit, Event};
+    use crate::security_setting::{AuditSettings, Category};
+    use std::io::Write;
+    use std::sync::Mutex;
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let mut sink = self.0.lock().expect("sink");
+            assert!(
+                sink.len()
+                    .checked_add(bytes.len())
+                    .is_some_and(|n| n <= 8192)
+            );
+            sink.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    // ALLOC: at most two small events, capped at 8 KiB in Capture::write.
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let audit = Audit::start(
+        AuditSettings::default(),
+        Some(Box::new(Capture(Arc::clone(&captured)))),
+        Box::new(|| 0),
+    )
+    .expect("audit");
+    assert!(audit.enabled(Category::MissingPrivileges));
+    let r = Rig::with_audit(&["view", "docs"], false, true, Arc::clone(&audit));
+    let addr = r.management.local_addr();
+    let store = Arc::clone(&r.store);
+    r.on_resolution(move || {
+        put(
+            addr,
+            &format!("{API}/roles/r"),
+            &role(&["view", "docs"], false),
+        );
+        store.fail_next(S3Op::Get, 1);
+    });
+    assert_eq!(r.get(false).0, 503);
+    // A sentinel drains all preceding queue entries without an idle-time guess.
+    audit.record(&Event {
+        category: Category::MissingPrivileges,
+        user: Some("sentinel"),
+        roles: None,
+        method: "GET",
+        path: "/sentinel",
+        pattern: None,
+        status: Some(403),
+        source: None,
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    loop {
+        let bytes = captured.lock().expect("sink").clone();
+        let text = std::str::from_utf8(&bytes).expect("audit utf8");
+        let events: Vec<Value> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        if events
+            .iter()
+            .any(|event| event["audit_rest_request_path"] == "/sentinel")
+        {
+            assert_eq!(events.len(), 1, "{text}");
+            assert_eq!(events[0]["audit_request_status"], 403);
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "audit deadline");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}

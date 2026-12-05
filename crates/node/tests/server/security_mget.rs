@@ -315,15 +315,26 @@ fn a_body_refusal_is_audited_without_credentials_query_or_body() {
             .unwrap_or(0);
         // ALLOC: the fixture reads at most 8 KiB of its two audit events.
         let text = String::from_utf8_lossy(&bytes[..n]).into_owned();
-        if text.contains("501") {
+        if text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|event| event["audit_request_status"] == 501)
+        {
             break text;
         }
         assert!(std::time::Instant::now() < deadline, "audit line deadline");
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
     assert!(text.contains("MISSING_PRIVILEGES"), "{text}");
-    assert!(text.contains("403"), "{text}");
-    assert!(text.contains("501"), "{text}");
+    for status in [403, 501] {
+        assert!(
+            text.lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .any(|event| event["audit_category"] == "MISSING_PRIVILEGES"
+                    && event["audit_request_status"] == status),
+            "{text}"
+        );
+    }
     assert!(text.contains("/_mget"), "{text}");
     for secret in [
         "Zz9!longEnough",

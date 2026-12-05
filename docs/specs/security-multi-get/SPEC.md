@@ -49,7 +49,8 @@ authorization. Admit the supported whole-document subset by checking the exact
   their existing behavior. Identity-bearing internal calls also require the
   installed body authorizer; a principal string never bypasses it.
 - AC-6: Audit-enabled body refusals produce a missing-privileges event without
-  request bodies or credentials. Existing admission audit behavior remains.
+  request bodies or credentials. A body-policy 503 is not misclassified as
+  missing privileges. Existing admission audit behavior remains.
 - AC-7: The maximum 10,000-item batch reserves its complete scratch capacity
   before allocation. Exhaustion is 429, with no leaked reservation after refusal
   or a successful maximum batch.
