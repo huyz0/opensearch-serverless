@@ -57,31 +57,31 @@ fn the_width_changes_the_depth_of_a_search_and_not_its_requests_or_answer() {
     );
 }
 
-/// The depth of one cold search over 128 shards, the width unset or `width`.
-fn depth_of_wide(width: Option<&str>) -> usize {
+/// The depth, requests and total hits of a cold search over 128 shards.
+fn depth_of_wide(width: &str) -> (usize, u64, serde_json::Value) {
     let store: Arc<PooledStore<Rounds<Emulator>>> = loaded_sized(
         Rounds::new(Emulator::new(64 << 20, 1)),
         64,
         Duration::from_secs(5),
     );
     let on = node_with(128, false, |_| QUIET, store);
-    if let Some(width) = width {
-        on.set(2, &[(FANOUT_SHARDS.key(), width)]);
-    }
+    on.set(2, &[(FANOUT_SHARDS.key(), width)]);
     on.store.store().reset(Duration::from_millis(20));
-    let (body, _) = on.search(IN);
+    let (body, requests) = on.search(IN);
     assert!(body.contains(r#""failed":0"#), "{body}");
-    on.store.store().depth()
+    let total =
+        serde_json::from_str::<serde_json::Value>(&body).expect("json")["hits"]["total"].clone();
+    (on.store.store().depth(), requests, total)
 }
 
-// AC-5: unset, the width is 16, and 8 stays one setting away.
+// AC-5: eight stays one setting away, with the same requests and hits.
 #[test]
-fn the_default_width_is_sixteen_and_eight_is_still_available() {
-    let (unset, sixteen, eight) = (
-        depth_of_wide(None),
-        depth_of_wide(Some("16")),
-        depth_of_wide(Some("8")),
+fn eight_remains_available_and_sixteen_has_fewer_rounds() {
+    let (sixteen, eight) = (depth_of_wide("16"), depth_of_wide("8"));
+    assert_eq!(sixteen.1, eight.1, "requests changed");
+    assert_eq!(sixteen.2, eight.2, "hits changed");
+    assert!(
+        eight.0 > sixteen.0,
+        "eight {eight:?} is not deeper than sixteen {sixteen:?}"
     );
-    assert_eq!(unset, sixteen, "unset is not 16: {unset} against {sixteen}");
-    assert!(eight > sixteen, "8 is not shallower than 16: {eight}");
 }

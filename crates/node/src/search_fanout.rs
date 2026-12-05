@@ -38,3 +38,45 @@ impl<S: BlobStore + 'static> SearchService<S> {
         usize::try_from(self.node_int(&FANOUT_SHARDS)).map_or(16, |n| n.clamp(1, 64))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use lucene_store::page_cache::{PageCache, PageCacheConfig};
+    use oss_blob::{Emulator, PooledStore};
+    use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
+    use oss_types::settings::{Live, Snapshot};
+
+    use super::*;
+
+    #[test]
+    fn the_default_width_is_sixteen_and_eight_is_still_available() {
+        let config = BudgetConfig::new(4 << 20)
+            .with_pool(Pool::Transport, 1 << 20)
+            .expect("fits");
+        let budget = MemoryBudget::new(&config);
+        let buffers =
+            BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 1).expect("one buffer");
+        let store = Arc::new(PooledStore::new(Emulator::new(1 << 20, 1), buffers));
+        let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("cache"));
+        let service = SearchService::new(store, cache, "", "n", &budget);
+        assert_eq!(service.fanout_shards(), 16);
+        let live = Arc::new(Live::new());
+        assert!(service.set_settings(Arc::clone(&live), BTreeMap::new()));
+        assert_eq!(service.fanout_shards(), 16);
+        for (generation, value, expected) in [(1, Some("8"), 8), (2, Some("16"), 16), (3, None, 16)]
+        {
+            live.replace(Snapshot {
+                generation,
+                values: value
+                    .map(|v| (FANOUT_SHARDS.key().to_owned(), v.to_owned()))
+                    .into_iter()
+                    .collect(),
+            });
+            assert_eq!(service.fanout_shards(), expected);
+        }
+        assert_eq!(service.store.store().meter().total(), 0);
+    }
+}
