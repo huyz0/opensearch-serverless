@@ -37,6 +37,7 @@ const PARSE_FACTOR: usize = 32;
 pub(crate) enum Object {
     FeatureSet,
     Model,
+    Feature,
 }
 
 impl Object {
@@ -44,6 +45,7 @@ impl Object {
         match self {
             Self::FeatureSet => DocKind::LtrFeatureSets,
             Self::Model => DocKind::LtrModels,
+            Self::Feature => DocKind::LtrFeatures,
         }
     }
 
@@ -51,6 +53,7 @@ impl Object {
         match self {
             Self::FeatureSet => "featureset",
             Self::Model => "model",
+            Self::Feature => "feature",
         }
     }
 }
@@ -127,6 +130,12 @@ impl LtrService {
     fn set(&self, store: &str, object: Object) -> Result<DocSet, RestError> {
         // ALLOC: one key prefix, once a request.
         let base = format!("{}ltr/{store}/", self.base);
+        // A store made before features existed has no marker for them: its
+        // feature set reads as empty and is made by the first put.
+        if object == Object::Feature {
+            return DocSet::new(Arc::clone(&self.store), &base, object.kind())
+                .map_err(|e| failed(&e));
+        }
         DocSet::new_created(Arc::clone(&self.store), &base, object.kind()).map_err(|e| failed(&e))
     }
 
@@ -173,6 +182,16 @@ impl LtrService {
         }
     }
 
+    /// Refuses a store that was never made: the feature set has no marker of
+    /// its own to say so, so the store's feature sets do.
+    fn require_store(&self, store: &str, marker: &mut [u8]) -> Result<(), RestError> {
+        match self.set(store, Object::FeatureSet)?.names(marker) {
+            Ok(_) => Ok(()),
+            Err(MetaError::NoSuchSet) => Err(missing(store)),
+            Err(e) => Err(failed(&e)),
+        }
+    }
+
     fn id(object: Object, name: &str) -> String {
         format!("{}-{name}", object.label())
     }
@@ -186,6 +205,9 @@ impl LtrService {
     ) -> Result<(), RestError> {
         let (store, name) = (Self::store_of(req)?, Self::name_of(req)?);
         let mut marker = self.marker(req, 0)?;
+        if object == Object::Feature {
+            self.require_store(&store, &mut marker)?;
+        }
         let mut doc = self.doc_buffer(req, object)?;
         let found = self.read(&store, object, &name, &mut marker, &mut doc)?;
         let id = Self::id(object, &name);
@@ -217,6 +239,9 @@ impl LtrService {
     ) -> Result<(), RestError> {
         let (store, name) = (Self::store_of(req)?, Self::name_of(req)?);
         let mut marker = self.marker(req, 0)?;
+        if object == Object::Feature {
+            self.require_store(&store, &mut marker)?;
+        }
         let id = Self::id(object, &name);
         let gone = match self.set(&store, object)?.delete(&name, &mut marker) {
             Ok(g) => g,
@@ -293,6 +318,20 @@ impl LtrService {
             &mut marker,
             resp,
         )
+    }
+
+    /// `PUT|POST /_ltr/_feature/{name}`.
+    pub(crate) fn put_feature(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+    ) -> Result<(), RestError> {
+        let (store, name) = (Self::store_of(req)?, Self::name_of(req)?);
+        let body = Self::body_json(req, Object::Feature)?;
+        let doc = objects::feature_from_put(&name, &body).map_err(bad)?;
+        let mut marker = self.marker(req, 0)?;
+        self.require_store(&store, &mut marker)?;
+        self.store_doc(Object::Feature, &store, &name, &doc, &mut marker, resp)
     }
 
     /// `POST /_ltr/_featureset/{name}/_addfeatures`: the body's features
@@ -409,6 +448,9 @@ impl LtrService {
         };
         let (from, size) = (number("from", 0)?, number("size", 20)?.min(100));
         let mut marker = self.marker(req, 0)?;
+        if object == Object::Feature {
+            self.require_store(&store, &mut marker)?;
+        }
         let names = match self.set(&store, object)?.names(&mut marker) {
             Ok(n) => n,
             Err(MetaError::NoSuchSet) => return Err(missing(&store)),

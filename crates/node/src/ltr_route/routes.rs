@@ -59,6 +59,14 @@ fn table() -> Vec<(&'static [Method], &'static str, Handler)> {
             s.delete(Object::Model, q, r)
         }),
         (&[Get], "/_model", |s, q, r| s.page(Object::Model, q, r)),
+        (&[Put, Post], "/_feature/{name}", LtrService::put_feature),
+        (&[Get], "/_feature/{name}", |s, q, r| {
+            s.get(Object::Feature, q, r)
+        }),
+        (&[Delete], "/_feature/{name}", |s, q, r| {
+            s.delete(Object::Feature, q, r)
+        }),
+        (&[Get], "/_feature", |s, q, r| s.page(Object::Feature, q, r)),
         (&[Post], "/_clearcache", LtrService::clear_cache),
     ]
 }

@@ -80,6 +80,9 @@ pub enum DocKind {
     /// A learning to rank store's models, `models/` under the store's own
     /// base.
     LtrModels,
+    /// A learning to rank store's standalone features, `features/` under the
+    /// store's own base.
+    LtrFeatures,
     /// The k-NN plugin's trained models, `knn/models/`.
     KnnModels,
     /// The indices that name one k-NN model, one document each, `refs/`
@@ -136,6 +139,7 @@ impl DocKind {
             Self::LtrStores => "ltr/stores/",
             Self::LtrFeatureSets => "featuresets/",
             Self::LtrModels => "models/",
+            Self::LtrFeatures => "features/",
             Self::KnnModels => "knn/models/",
             Self::KnnModelRefs => "refs/",
             Self::KnnModelTombstone => "tombstone/",
