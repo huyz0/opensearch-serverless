@@ -36,6 +36,12 @@ The by-query and reindex follow-up: `wait_for_completion=false` on `_delete_by_q
 
 `crates/node/src/by_query/tasks/tests.rs` unit tests for the registry bounds with an injected clock; `crates/node/tests/server/tasks_route.rs` over the by-query rig, the walk held on a gate the test opens so a running task and a cancel are observable.
 
+Cancellation wait tests acknowledge that the worker entered the closed match
+gate before expecting a timeout. Successful waits use a fresh held task and
+observe its cancellation while incomplete before releasing it. A task ID or a
+fixed sleep does not establish either execution state; the public deadlines
+and expected statuses remain unchanged.
+
 ## S3 request budget
 
 None added: no task state is read or written to a blob; the walk's own requests are as in the by-query specs.
