@@ -52,6 +52,8 @@ def commands(args, paths, by_dir, deps):
         raise ValueError("--test requires exactly one package")
     if args.quick and not packages:
         raise ValueError("--quick requires an explicit -p package; use the automatic loop for shared inputs")
+    if args.filter and args.filter.startswith("-"):
+        raise ValueError("--filter takes a Rust test-name substring, not a test-runner flag")
     steps = [] if args.quick else [["bash", "scripts/tree-checks.sh"], ["cargo", "fmt", "--all", "--check"]]
     if not packages and selected["rust"] == "false":
         return steps

@@ -20,7 +20,7 @@ The testing rules, once (emulators only, the 95% floor, never weaken a threshold
 - **Property tests** (`proptest`) for anything with an encode/decode or merge law.
 - **Unit tests** in `#[cfg(test)] mod tests` for boundaries and errors: truncated input, bad header, zero, one, many, the limit and one past it.
 - **No coverage theatre:** a test that calls code without asserting its result is deleted, not counted.
-- **Read the per-file view** (`scripts/coverage.sh --summary-only`), not only the total. A slow test (over a second) gets `#[ignore = "slow"]` and runs nightly.
+- **Read the per-file view** in the completed gate log, not only the total. `scripts/coverage.sh --summary-only` starts another test/coverage run; it is not report-only inspection. A slow test (over a second) gets `#[ignore = "slow"]` and runs nightly.
 
 ## Enforced by
 

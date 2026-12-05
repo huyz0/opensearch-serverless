@@ -15,6 +15,11 @@ def fixture_env():
     return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
 
 
+def write_lf(path, text):
+    with path.open("w", encoding="utf-8", newline="\n") as output:
+        output.write(text)
+
+
 def load(name):
     spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
@@ -36,22 +41,22 @@ class Feedback(unittest.TestCase):
             git("config", "user.email", "test@example.invalid")
             git("config", "user.name", "test")
             for name in ("committed", "staged", "unstaged", "deleted", "cancelled", "moved-old", "staged-old"):
-                (root / name).write_text(f"base-{name}")
+                write_lf(root / name, f"base-{name}")
             git("add", ".")
             git("commit", "-qm", "base")
             git("branch", "baseline")
-            (root / "committed").write_text("branch")
+            write_lf(root / "committed", "branch")
             git("mv", "moved-old", "moved-new")
             git("commit", "-qam", "branch")
-            (root / "staged").write_text("index")
+            write_lf(root / "staged", "index")
             git("add", "staged")
-            (root / "cancelled").write_text("index")
+            write_lf(root / "cancelled", "index")
             git("add", "cancelled")
-            (root / "cancelled").write_text("base-cancelled")
+            write_lf(root / "cancelled", "base-cancelled")
             git("mv", "staged-old", "staged-new")
-            (root / "unstaged").write_text("worktree")
+            write_lf(root / "unstaged", "worktree")
             (root / "deleted").unlink()
-            (root / "untracked name").write_text("new")
+            write_lf(root / "untracked name", "new")
             with patch.object(dev, "ROOT", root), patch.dict(os.environ, fixture_env(), clear=True):
                 self.assertEqual(dev.changed_paths("baseline"),
                                  ["cancelled", "committed", "deleted", "moved-new", "moved-old",
@@ -84,6 +89,9 @@ class Feedback(unittest.TestCase):
         normal = dev.commands(args, [], {}, {"oss-types": set()})
         self.assertEqual(quick, normal[2:])
         self.assertEqual([cmd[:2] for cmd in quick], [["cargo", "clippy"], ["cargo", "nextest"], ["cargo", "test"]])
+        args.filter = "--ignored"
+        with self.assertRaises(ValueError):
+            dev.commands(args, [], {}, {"oss-types": set()})
 
     def test_failure_stops_feedback_without_running_the_gate(self):
         args = ["dev-check.py", "-p", "oss-types"]
@@ -102,20 +110,20 @@ class Feedback(unittest.TestCase):
             root = pathlib.Path(directory)
             (root / "scripts/lib").mkdir(parents=True)
             (root / "bin").mkdir()
-            (root / "scripts/gate.sh").write_text((HERE / "gate.sh").read_text())
-            (root / "scripts/lib/py.sh").write_text("")
+            write_lf(root / "scripts/gate.sh", (HERE / "gate.sh").read_text())
+            write_lf(root / "scripts/lib/py.sh", "")
             fake = root / "bin/cargo"
-            fake.write_text("#!/bin/sh\nexit 17\n")
+            write_lf(fake, "#!/bin/sh\nexit 17\n")
             fake.chmod(0o755)
             subprocess.run(["git", "init", "-q"], cwd=root, env=fixture_env(), check=True)
-            env = {**fixture_env(), "PATH": f"{root / 'bin'}:{os.environ['PATH']}"}
+            env = {**fixture_env(), "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}"}
             result = subprocess.run(["bash", "scripts/gate.sh"], cwd=root, env=env,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 17)
             self.assertIn("exit=17  cargo fmt --check", result.stdout)
             self.assertNotIn("gate: ok", result.stdout)
             for sig, status in (("HUP", 129), ("INT", 130), ("TERM", 143)):
-                fake.write_text(f'#!/bin/sh\nkill -{sig} "$PPID"\nexit 0\n')
+                write_lf(fake, f'#!/bin/sh\nkill -{sig} "$PPID"\nexit 0\n')
                 result = subprocess.run(["bash", "scripts/gate.sh"], cwd=root, env=env,
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, status)
@@ -127,19 +135,19 @@ class Feedback(unittest.TestCase):
             root = pathlib.Path(directory)
             (root / "scripts/lib").mkdir(parents=True)
             (root / "bin").mkdir()
-            (root / "scripts/gate.sh").write_text((HERE / "gate.sh").read_text())
-            (root / "scripts/lib/py.sh").write_text('py() { printf "py %s\\n" "$*" >> "$CALLS"; }\n')
+            write_lf(root / "scripts/gate.sh", (HERE / "gate.sh").read_text())
+            write_lf(root / "scripts/lib/py.sh", 'py() { printf "py %s\\n" "$*" >> "$CALLS"; }\n')
             for name, content in {
                 "bin/cargo": 'printf "cargo %s\\n" "$*" >> "$CALLS"\n',
                 "scripts/tree-checks.sh": 'echo tree >> "$CALLS"\n',
                 "scripts/coverage.sh": 'printf "coverage %s\\n" "$*" >> "$CALLS"\nexit "${COVERAGE_EXIT:-0}"\n',
             }.items():
                 path = root / name
-                path.write_text("#!/usr/bin/env bash\n" + content)
+                write_lf(path, "#!/usr/bin/env bash\n" + content)
                 path.chmod(0o755)
             subprocess.run(["git", "init", "-q"], cwd=root, env=fixture_env(), check=True)
             calls = root / "calls"
-            env = {**fixture_env(), "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "CALLS": str(calls)}
+            env = {**fixture_env(), "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", "CALLS": calls.as_posix()}
             for status in (0, 23):
                 calls.unlink(missing_ok=True)
                 result = subprocess.run(["bash", "scripts/gate.sh"], cwd=root,
