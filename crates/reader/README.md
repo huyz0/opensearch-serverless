@@ -1,5 +1,12 @@
 # oss-reader
 
+Document `_explain` rejects vector queries reached by its prepared-query visitor
+before opening a shard, vector warming or ANN preparation. Direct reader callers
+run the same check before preparing their already-open shard. It already refuses these explanations;
+the earlier check can take precedence over shard lookup and vector mapping/effort errors. The
+separate supported `_search` explanation behavior is unchanged. See the
+[preflight contract](../../docs/specs/knn-explain-preflight/SPEC.md).
+
 Vector-query preflight also visits inline radial queries in k-NN filters,
 boosting, function filters and joins before query-triggered vector warming. A
 top-k placement without a prepared result is refused at that boundary.

@@ -159,7 +159,7 @@ fn scopes(query: &Query) -> HashMap<usize, String> {
 /// Whether `query` holds a `knn` query of either mode where a search reaches
 /// one: the places [`nodes`] looks. A search with one reads vectors, so the
 /// vector files are brought in before it starts.
-fn any(query: &Query) -> bool {
+pub(crate) fn any(query: &Query) -> bool {
     let mut found = false;
     visit(query, None, &mut |_, _| found = true);
     found
