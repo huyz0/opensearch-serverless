@@ -126,6 +126,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
         // Held to the end of the explain, then the permit, if any, goes back.
         let _admitted = self.slots.get().and_then(|slots| slots.admit(&index));
         req.body().reserve(EXPLAIN_BYTES).map_err(Answer::Rest)?;
+        oss_reader::explain_api::preflight(&source).map_err(|error| {
+            Answer::Rest(RestError::exception(
+                error.status,
+                oss_rest::Exception::new(error.failure.kind, error.failure.reason),
+            ))
+        })?;
         let (shard, held) = self.held_for(&index, &id, routing.as_deref())?;
         let (held, fresh) = self.fresh_held(held.0, held.1)?;
         let open = fresh.as_deref().unwrap_or(&held.shard);
