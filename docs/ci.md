@@ -69,6 +69,23 @@ On a constrained Linux host, nextest's one-process-per-test coverage files can t
 
 Record the exact head and dirty changes (the commands print head/dirty state), base, commands and package/target/filter; toolchain, OS/CPU/memory, flags/profiles/target directory, cache state, runner capability assertions, sample count, elapsed/build/test/CPU timings, counts/skips and failures/retries. For hosted evidence, link the run/attempt and distinguish job-created-to-job-started queue, step duration, test execution, mutation qualification and PR-open-to-merge/review latency. Never describe process wall sums as CPU or infer a queue from workflow-start timestamps alone. Keep failed attempts alongside successful samples. [Measurements and next candidates](test-feedback-measurements.md) show the first investigation and its limits.
 
+## Mutation feedback
+
+`scripts/mutants.sh` uses nextest's `mutants` profile when nextest is installed
+and `NEXTEST_PROFILE` was not supplied. It prioritizes library unit assertions;
+the same tests, ignored cases, groups, exclusive pool requirements, deadlines
+and retry rules remain selected. A caught mutant can then fail a cheap assertion
+before a real integration case waits for its deadline. Already running tests
+still finish under the existing fail-fast behavior. Nextest 0.9.91 or newer
+supports this priority; the [measurements](test-mutation-scheduling-measurements.md)
+record the tested toolchain and limitations.
+
+The existing wrapper commands remain unchanged. For a controlled ordering
+comparison, explicitly use `NEXTEST_PROFILE=default scripts/mutants.sh`; any
+explicit profile wins, and the Cargo fallback is unchanged. This adds no cache
+or green verdict reuse. Unit-first ordering changes mutation failure feedback,
+not the required full gate or the default/CI profiles used for qualification.
+
 ## What runs where
 
 | Where | When | What |
