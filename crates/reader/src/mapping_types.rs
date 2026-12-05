@@ -153,6 +153,11 @@ pub struct KnnField {
     pub engine: Engine,
     /// Whether the vectors are bytes (`data_type: byte`), not floats.
     pub byte: bool,
+    /// Whether stored metadata names Lucene HNSW with plain float storage.
+    /// The historical unnamed-engine enum default is preserved separately.
+    pub controls_qualified: bool,
+    /// Explicit mapping-level HNSW search depth, when the method names it.
+    pub ef_search: Option<usize>,
 }
 
 impl KnnField {
@@ -160,6 +165,7 @@ impl KnnField {
     #[must_use]
     pub fn with_byte(mut self, byte: bool) -> Self {
         self.byte = byte;
+        self.controls_qualified &= !byte;
         self
     }
 
@@ -179,6 +185,8 @@ impl KnnField {
                 Engine::Lucene
             },
             byte: false,
+            controls_qualified: engine == Some("lucene"),
+            ef_search: None,
         }
     }
 }

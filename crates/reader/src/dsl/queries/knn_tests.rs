@@ -149,16 +149,17 @@ fn method_parameters_fail_as_the_recorded_plugin_does() {
 
 #[test]
 fn rescore_is_a_bool_or_an_object_with_an_oversample_factor() {
-    for rescore in [
-        "true",
-        "false",
-        "{}",
-        r#"{"oversample_factor":2}"#,
-        r#"{"oversample_factor":100}"#,
+    for (rescore, expected) in [
+        ("true", knn::Rescore::Default),
+        ("false", knn::Rescore::Disabled),
+        ("{}", knn::Rescore::Factor(1.0)),
+        (r#"{"oversample_factor":2}"#, knn::Rescore::Factor(2.0)),
+        (r#"{"oversample_factor":100}"#, knn::Rescore::Factor(100.0)),
     ] {
-        knn(&format!(
+        let parsed = knn(&format!(
             r#"{{"knn":{{"v":{{"vector":[1],"k":1,"rescore":{rescore}}}}}}}"#
         ));
+        assert_eq!(parsed.rescore, Some(expected), "{rescore}");
     }
     assert_eq!(
         fail(r#""rescore":{"oversample_factor":0.5}"#).0,

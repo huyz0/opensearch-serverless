@@ -29,7 +29,7 @@ fn reason(params: &str) -> String {
 }
 
 #[test]
-fn options_the_lucene_engine_accepts_leave_the_answer_unchanged() {
+fn small_fixture_controls_keep_the_expected_ids_and_scores() {
     let plain = ids(&run(r#""k":3"#).expect("ok"));
     assert_eq!(plain.len(), 3);
     for extra in [
@@ -42,9 +42,26 @@ fn options_the_lucene_engine_accepts_leave_the_answer_unchanged() {
         let got = run(&format!(r#""k":3,{extra}"#)).expect("ok");
         assert_eq!(ids(&got), plain, "{extra}");
     }
-    let radial = ids(&run(r#""max_distance":1.5"#).expect("ok"));
-    let got = run(r#""max_distance":1.5,"rescore":true"#).expect("ok");
-    assert_eq!(ids(&got), radial);
+    let radial = run(r#""max_distance":64"#).expect("plain radial");
+    let expected: Vec<_> = super::tests::best([1.0, 2.0, 3.0], 40, |_| true)
+        .into_iter()
+        .filter(|score| *score >= 1.0 / 65.0)
+        .collect();
+    assert!(!expected.is_empty());
+    assert_eq!(
+        radial
+            .hits
+            .iter()
+            .map(|hit| hit.score.unwrap())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for rescore in ["true", "false", "{}", r#"{"oversample_factor":2}"#] {
+        assert!(
+            reason(&format!(r#""max_distance":1.5,"rescore":{rescore}"#))
+                .contains("radial traversal are not query-controlled")
+        );
+    }
 }
 
 #[test]

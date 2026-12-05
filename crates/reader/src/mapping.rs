@@ -14,6 +14,9 @@ use oss_rest::json::{Limits, Tokenizer};
 use crate::dsl::tokens::{Kind, Parser, Recorder};
 use crate::mapping_unescape::Unescape;
 
+#[path = "mapping_knn.rs"]
+mod knn_method;
+
 /// The most bytes a mapping's decoded text and tokens may take: the
 /// descriptor's own limit (`MAX_REGISTER_BYTES`) twice over.
 pub const MAX_MAPPING_BYTES: usize = 8 << 20;
@@ -316,11 +319,8 @@ impl Mapping {
         let mut indexed = true;
         let mut doc_values = true;
         let mut options = None;
-        let mut dimension = None;
+        let mut vector = knn_method::Metadata::default();
         let mut scaling = None;
-        let mut space = None;
-        let mut byte = false;
-        let mut engine = None;
         let mut model = None;
         let mut positive = true;
         let mut relations = None;
@@ -336,26 +336,18 @@ impl Mapping {
                 "path" => alias_path = Some(text),
                 "index" => indexed = text != "false",
                 "doc_values" => doc_values = text != "false",
-                "dimension" => dimension = text.parse::<u32>().ok(),
+                "dimension" => vector.dimension = text.parse::<u32>().ok(),
                 "scaling_factor" => scaling = text.parse::<f64>().ok(),
-                "space_type" => space = Some(text),
-                "data_type" => byte = text.eq_ignore_ascii_case("byte"),
+                "space_type" => vector.space = Some(text),
+                "data_type" => vector.data_type(text),
+                "mode" | "compression_level" => vector.plain_mode = false,
                 "model_id" => model = Some(text),
                 "positive_score_impact" => positive = text != "false",
                 "relations" if p.current_token() == Some(Kind::StartObject) => {
                     relations = Some(crate::mapping_types::read_relations(p));
                 }
                 "method" if p.current_token() == Some(Kind::StartObject) => {
-                    while let Some(Kind::FieldName) = p.next_token() {
-                        let inner = p.text();
-                        p.next_token();
-                        match inner {
-                            "space_type" => space = Some(p.text()),
-                            "engine" => engine = Some(p.text()),
-                            _ => {}
-                        }
-                        p.skip_children();
-                    }
+                    vector.method(p);
                 }
                 "analyzer" => analyzer = Some(text),
                 "search_analyzer" => search = Some(text),
@@ -479,13 +471,11 @@ impl Mapping {
                     ..fetch
                 },
                 // A model-mapped field holds no dimension: the model does.
-                knn: dimension
+                knn: vector
+                    .dimension
                     .or(model.map(|_| 0))
                     .filter(|_| is_knn)
-                    .map(|dimension| {
-                        KnnField::named(dimension, space, model.map_or(engine, |_| Some("faiss")))
-                            .with_byte(byte)
-                    }),
+                    .map(|dimension| vector.finish(dimension, model)),
             },
         );
         Ok(())
