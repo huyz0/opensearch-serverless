@@ -287,3 +287,21 @@ fn cat_aliases_draws_a_named_alias_a_row_a_member_and_refuses_listing_every_alia
     assert_eq!(call(&r, "GET", "/_cat/aliases/nope", None).text(), "");
     assert_eq!(call(&r, "GET", "/_cat/aliases", None).status, 501);
 }
+
+// docs/specs/alias-read-local AC-1
+#[test]
+fn an_alias_read_takes_local_and_it_changes_nothing() {
+    let r = rig();
+    call(&r, "PUT", "/a/_alias/all", None);
+    for target in ["/_alias/all", "/a/_alias", "/a/_alias/all"] {
+        let plain = call(&r, "GET", target, None);
+        let local = call(&r, "GET", &format!("{target}?local=true"), None);
+        assert_eq!(local.status, 200, "{target}: {}", local.text());
+        assert_eq!(local.text(), plain.text(), "{target}");
+    }
+    assert_eq!(call(&r, "HEAD", "/_alias/all?local=true", None).status, 200);
+    assert_eq!(
+        call(&r, "HEAD", "/_alias/none?local=true", None).status,
+        404
+    );
+}
