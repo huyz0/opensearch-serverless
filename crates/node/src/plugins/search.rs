@@ -58,11 +58,18 @@ impl SearchSink for NodeSearch {
         };
         // The call carries its principal's name only, so it is judged as the
         // stored user of that name; a call with no principal as no one.
+        // SDK Who::tenant is that attribution name, not a REST selector.
+        // SearchSink receives no requested-tenant metadata to pass onward.
         let principal =
             (!who.tenant.is_empty()).then(|| oss_rest::Identity::stored(who.tenant.into()));
         let judged: Vec<&str> = names.iter().map(String::as_str).collect(); // ALLOC: as `names`.
         self.guard
-            .allow(principal.as_deref(), ACTION, &judged)
+            .allow(
+                principal.as_deref(),
+                oss_rest::RequestedTenant::Absent,
+                ACTION,
+                &judged,
+            )
             .map_err(|_| HostError::Denied)?;
         self.backend.search(&names, &body).map_err(|e| match e {
             SqlFailure::Body(status, _) => refused(status),

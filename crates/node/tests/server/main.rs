@@ -212,6 +212,7 @@ mod search_default_pipeline_setting;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod search_pipeline_route;
 mod security_account;
+mod security_action_scopes;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_authn;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -229,6 +230,9 @@ mod security_patch;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_plugin_tenant;
 mod security_probes;
+mod security_read_scope_recheck;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod security_read_sql_recheck;
 mod security_revocation;
 mod security_route;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]

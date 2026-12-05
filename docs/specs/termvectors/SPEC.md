@@ -14,7 +14,7 @@ Stock compatibility for `GET|POST /{index}/_termvectors[/{id}]` (`client.termvec
 - The shard is the one a write of the id routes to, or `routing`, opened as a routed search opens it, through the same search admission; writes acknowledged and not yet published are seen.
 - A missing document answers 200 with `found: false` and no `term_vectors`, as stock does.
 - Refused with 400: `filter` and `per_field_analyzer`; a source the mapping refuses; a request with neither an id nor `doc`; a field whose analyzer is pinned; a field past 10,000 tokens (`index.analyze.max_token_count`'s default) or an answer past 100,000; a name that resolves to several indices; any other body key.
-- The routes are authorised as `indices:data/read/tv` on the index. Document-level security narrows the lookup, so a document the role does not see is not found. Where field-level security hides or masks a field the request is refused with 403.
+- The routes are authorised as `indices:data/read/tv` on the index. Document-level security permits only stored documents with field_statistics=false and term_statistics=false; statistics and artificial documents are refused 403 with security_exception. Within that subset the lookup is narrowed, so a document the role does not see is not found. Where field-level security hides or masks a field the request is refused with 403.
 
 ## Acceptance criteria
 
@@ -24,7 +24,7 @@ Stock compatibility for `GET|POST /{index}/_termvectors[/{id}]` (`client.termvec
 - AC-4: an artificial `doc` answers its analysed terms, `found: true`, `_version` 0 and no `_id`.
 - AC-5: `filter`, `per_field_analyzer`, a source the mapping refuses, a request with no id and no `doc`, and a field past 10,000 tokens are 400.
 - AC-6: once its shards are open, 60 calls send fewer than 20 store requests in all (the node's own lease and membership traffic) and no LIST.
-- AC-7: under document-level security a visible document is found and a hidden one is `found: false`, an index off the grant is 403, and a role whose field-level security hides a field is 403.
+- AC-7: under document-level security, stored requests with both statistics flags false find visible documents and hide others; default/explicit statistics and artificial documents are 403 security_exception. An index off the grant or a role hiding/masking fields is 403.
 
 ## Test plan
 

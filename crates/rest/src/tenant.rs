@@ -1,5 +1,5 @@
-//! The tenant a request names: the `securitytenant` header, read once, so
-//! that the guard and the handlers see one value.
+//! The tenant a request names: one shared raw-header parser keeps admission,
+//! authorization and handler checks consistent.
 
 /// The longest tenant name a request may carry.
 pub const MAX_TENANT_BYTES: usize = 256;

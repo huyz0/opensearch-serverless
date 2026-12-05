@@ -133,7 +133,11 @@ fn selected_plugin_requests_cannot_combine_tenant_and_index_snapshots() {
     );
     let guard = Arc::new(WholeIndexGuard::new(Arc::clone(&r.state)));
     let identity = Identity::stored("u".into());
-    assert!(guard.allow(Some(&identity), SEARCH, &["docs"]).is_err());
+    assert!(
+        guard
+            .allow(Some(&identity), RequestedTenant::Absent, SEARCH, &["docs"])
+            .is_err()
+    );
 
     let callbacks = Arc::new(AtomicUsize::new(0));
     let searches = Arc::new(AtomicUsize::new(0));

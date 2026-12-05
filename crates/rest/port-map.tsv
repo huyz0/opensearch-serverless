@@ -37,7 +37,7 @@ src/linger.rs	new		the graceful close of a connection, split from conn.rs
 src/cost.rs	new		the response header of a request that asked what its store requests cost (ADR 0061)
 src/error/tests.rs	new		tests of the error bodies and the root cause
 src/trusted.rs	new		the secret and header names a trusted front uses to vouch for a client-certificate name
-src/tenant.rs	new		the tenant a request names with its securitytenant header, read once and refused when malformed
+src/tenant.rs	new		the shared bounded raw-header tenant parser, consistent across admission, authorization and handlers
 src/head_tests.rs	new		tests for head.rs
 src/filter_path/mod.rs	port	libs/core/src/main/java/org/opensearch/core/xcontent/filtering/FilterPath.java@49f238ed	FilterPath's parsing and glob matching, includes and - excludes; applied to a document as it streams over the request tokenizer rather than inside a generator
 src/filter_path/sink.rs	port	libs/core/src/main/java/org/opensearch/core/xcontent/filtering/FilterPathBasedFilter.java@49f238ed	the include and exclude decisions token by token, the frames opened only once something in them is kept

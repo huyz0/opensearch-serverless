@@ -1,6 +1,6 @@
 //! The check a plugin's search goes through on a node with security on: the
 //! caller must be granted every index it names whole, with no document-level
-//! query and no hidden field, since the search a plugin runs carries no
+//! query and no hidden or masked field, since the search a plugin runs carries no
 //! security view to apply them.
 
 use std::sync::Arc;
@@ -11,11 +11,13 @@ use crate::security_state::SecurityState;
 use crate::sql_route::SqlGuard;
 
 /// Whether stored user `principal` may run `action` on every one of `names`
-/// with nothing filtered or hidden; a scope that filters or hides is refused.
+/// with nothing filtered, hidden or masked; a restricted scope is refused.
 pub(crate) fn whole(config: &Config, principal: &str, action: &str, names: &[&str]) -> bool {
     config
         .index_scope(Who::stored(principal), action, names)
-        .is_some_and(|scope| scope.query.is_none() && scope.hidden.is_empty())
+        .is_some_and(|scope| {
+            scope.query.is_none() && scope.hidden.is_empty() && scope.masked.is_empty()
+        })
 }
 
 /// [`SqlGuard`] over the security snapshot for plugins' searches.
@@ -43,13 +45,17 @@ impl SqlGuard for WholeIndexGuard {
     fn allow(
         &self,
         principal: Option<&oss_rest::Identity>,
+        tenant: oss_rest::RequestedTenant<'_>,
         action: &str,
         names: &[&str],
     ) -> Result<(), String> {
         let (Some(principal), Ok(config)) = (principal, self.state.config()) else {
             return Err(String::new());
         };
-        if whole(&config, principal.name(), action, names) {
+        let who = Who::stored(principal.name());
+        if crate::security_tenant::access(&config, who, tenant).is_ok()
+            && whole(&config, principal.name(), action, names)
+        {
             Ok(())
         } else {
             Err(String::new())
@@ -106,12 +112,31 @@ mod tests {
     #[test]
     fn the_guard_allows_the_administrator_and_refuses_no_one_and_a_stranger() {
         use crate::sql_route::SqlGuard;
+        use oss_rest::RequestedTenant::Absent;
         let g = guard();
         let admin = oss_rest::Identity::stored("admin".into());
         let stranger = oss_rest::Identity::stored("stranger".into());
-        assert_eq!(g.allow(Some(&admin), SEARCH, &["docs1"]), Ok(()));
-        assert!(g.allow(Some(&stranger), SEARCH, &["docs1"]).is_err());
-        assert!(g.allow(None, SEARCH, &["docs1"]).is_err());
+        assert_eq!(g.allow(Some(&admin), Absent, SEARCH, &["docs1"]), Ok(()));
+        assert!(
+            g.allow(Some(&stranger), Absent, SEARCH, &["docs1"])
+                .is_err()
+        );
+        assert!(g.allow(None, Absent, SEARCH, &["docs1"]).is_err());
+    }
+
+    #[test]
+    fn a_supplied_tenant_is_checked_before_a_whole_index_grant() {
+        use crate::sql_route::SqlGuard;
+        use oss_rest::RequestedTenant::{Malformed, Named};
+        let g = guard();
+        let admin = oss_rest::Identity::stored("admin".into());
+        assert_eq!(
+            g.allow(Some(&admin), Named("global"), SEARCH, &["docs1"]),
+            Ok(())
+        );
+        for selected in [Named("not-granted"), Malformed] {
+            assert!(g.allow(Some(&admin), selected, SEARCH, &["docs1"]).is_err());
+        }
     }
 
     #[test]
@@ -136,5 +161,17 @@ mod tests {
             SEARCH,
             &["docs1"]
         ));
+    }
+
+    #[test]
+    fn a_grant_with_only_masked_fields_is_not_a_whole_index_grant() {
+        let c = config(r#","masked_fields":["secret"]"#);
+        let scoped = c
+            .index_scope(super::Who::stored("u"), SEARCH, &["docs1"])
+            .expect("mask-only scope");
+        assert!(scoped.query.is_none());
+        assert!(scoped.hidden.is_empty());
+        assert_eq!(scoped.masked, ["secret"]);
+        assert!(!whole(&c, "u", SEARCH, &["docs1"]));
     }
 }

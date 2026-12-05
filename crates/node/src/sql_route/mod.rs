@@ -19,7 +19,7 @@ mod settings;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use oss_rest::RestError;
+use oss_rest::{RequestedTenant, RestError};
 use serde_json::Value;
 
 pub use guard::NameGuard;
@@ -70,8 +70,8 @@ pub enum SqlFailure {
 
 /// Decides whether a caller may read indices.
 pub trait SqlGuard: Send + Sync {
-    /// `Ok` when `principal` may run `action` on every one of `names`, else the
-    /// body of the refusal (403).
+    /// `Ok` when `principal` may select `tenant` and run `action` on every one
+    /// of `names` under the same policy, else the body of the refusal (403).
     ///
     /// # Errors
     ///
@@ -79,6 +79,7 @@ pub trait SqlGuard: Send + Sync {
     fn allow(
         &self,
         principal: Option<&oss_rest::Identity>,
+        tenant: RequestedTenant<'_>,
         action: &str,
         names: &[&str],
     ) -> Result<(), String>;
@@ -88,7 +89,13 @@ pub trait SqlGuard: Send + Sync {
 pub struct AllowAll;
 
 impl SqlGuard for AllowAll {
-    fn allow(&self, _: Option<&oss_rest::Identity>, _: &str, _: &[&str]) -> Result<(), String> {
+    fn allow(
+        &self,
+        _: Option<&oss_rest::Identity>,
+        _: RequestedTenant<'_>,
+        _: &str,
+        _: &[&str],
+    ) -> Result<(), String> {
         Ok(())
     }
 }

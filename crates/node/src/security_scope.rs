@@ -11,9 +11,6 @@ use crate::security_authz::elements;
 use crate::security_state::SecurityState;
 use crate::security_who::who;
 
-/// The action a filtered read is granted under.
-const READ: &str = "indices:data/read/search";
-
 /// A [`ReadScope`] over the security snapshot.
 pub struct SecurityScope {
     state: Arc<SecurityState>,
@@ -42,31 +39,41 @@ impl SecurityScope {
     }
 }
 
-fn refused() -> RestError {
+fn refused(action: &str) -> RestError {
     RestError::simple(
         403,
-        format!("no permissions for [{READ}] with the document-level security applied"),
+        format!("no permissions for [{action}] with the document-level security applied"),
     )
 }
 
 impl ReadScope for SecurityScope {
-    fn scope(&self, req: &Request<'_>) -> Result<Option<ReadView>, RestError> {
+    fn scope(
+        &self,
+        req: &Request<'_>,
+        action: &'static str,
+    ) -> Result<Option<ReadView>, RestError> {
         let Some(identity) = req.identity() else {
-            return Err(refused());
+            return Err(refused(action));
         };
         let Ok(config) = self.state.config() else {
-            return Err(refused());
+            return Err(refused(action));
         };
+        let user = who(identity);
+        // A policy can change after route authorization. This same snapshot
+        // must allow both the selected tenant and the index's read scope.
+        if crate::security_tenant::access(&config, user, req.tenant()).is_err() {
+            return Err(refused(action));
+        }
         // The route's own check already named what it allowed; this is the
         // same names again, so a route never rests on one check.
         let Some(expression) = req.path_param("index") else {
-            return Err(refused());
+            return Err(refused(action));
         };
         let Some(names) = elements(&expression) else {
-            return Err(refused());
+            return Err(refused(action));
         };
-        match config.index_scope(who(identity), READ, &names) {
-            None => Err(refused()),
+        match config.index_scope(user, action, &names) {
+            None => Err(refused(action)),
             Some(scope)
                 if scope.query.is_none() && scope.hidden.is_empty() && scope.masked.is_empty() =>
             {

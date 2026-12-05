@@ -13,6 +13,7 @@ use crate::head::Head;
 use crate::method::Method;
 use crate::query::{QueryParams, decode_component};
 use crate::router::PathParam;
+use crate::tenant::RequestedTenant;
 
 /// One request.
 #[derive(Debug)]
@@ -85,6 +86,17 @@ impl<'a> Request<'a> {
     /// Every header as a name and value, in the order sent.
     pub fn headers(&self) -> impl Iterator<Item = (&'a str, &'a str)> {
         self.head.all(self.head_buf)
+    }
+
+    /// The tenant named by the raw `securitytenant` headers, using the same
+    /// duplicate, encoding and length checks as admission and authorization.
+    pub fn tenant(&self) -> RequestedTenant<'a> {
+        let mut values = self.head.raw_values(self.head_buf, "securitytenant");
+        match (values.next(), values.next()) {
+            (None, _) => RequestedTenant::Absent,
+            (Some(one), None) => crate::tenant::requested(&[one]),
+            (Some(one), Some(two)) => crate::tenant::requested(&[one, two]),
+        }
     }
 
     /// The raw query string, without the `?`.

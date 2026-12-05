@@ -71,7 +71,8 @@ impl SqlService {
 
     /// Checks `names` against the caller's permissions before any search.
     pub(super) fn permit(&self, req: &Request<'_>, names: &[&str]) -> Result<(), String> {
-        self.guard.allow(req.identity(), ACTION, names)
+        self.guard
+            .allow(req.identity(), req.tenant(), ACTION, names)
     }
 
     /// `POST /_plugins/_sql`.

@@ -29,8 +29,10 @@ pub struct ReadView {
 pub trait ReadScope: Send + Sync {
     /// The view the request's reads carry; `None` when none applies. A
     /// refusal when the caller may not read what the request names, or when
-    /// the view cannot be made safely.
-    fn scope(&self, req: &Request<'_>) -> Result<Option<ReadView>, RestError>;
+    /// the view cannot be made safely. `action` is the exact action the route
+    /// authorizes; restrictions from another action must not replace it.
+    fn scope(&self, req: &Request<'_>, action: &'static str)
+    -> Result<Option<ReadView>, RestError>;
 }
 
 /// The keys that return field values by a route other than `_source`.
@@ -71,9 +73,12 @@ const FIELD_PARAMS: [&str; 8] = [
 ];
 
 fn refused() -> Answer {
-    Answer::Rest(RestError::simple(
+    Answer::Rest(RestError::exception(
         403,
-        "no permissions for [indices:data/read/search] with the field-level security applied",
+        oss_rest::Exception::new(
+            "security_exception",
+            "no permissions with the field-level security applied to this action",
+        ),
     ))
 }
 
@@ -229,8 +234,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
 
     /// The view the request's reads carry, when a scope is installed.
     pub(super) fn security_view(&self, req: &Request<'_>) -> Result<Option<ReadView>, Answer> {
+        self.security_view_for(req, "indices:data/read/search")
+    }
+
+    /// The view for the action this document-read route authorizes.
+    pub(super) fn security_view_for(
+        &self,
+        req: &Request<'_>,
+        action: &'static str,
+    ) -> Result<Option<ReadView>, Answer> {
         match self.scope.get() {
-            Some(scope) => scope.scope(req).map_err(Answer::Rest),
+            Some(scope) => scope.scope(req, action).map_err(Answer::Rest),
             None => Ok(None),
         }
     }
