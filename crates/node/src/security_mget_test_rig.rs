@@ -89,6 +89,23 @@ impl Routes for Names {
     }
 }
 
+fn read_reply(mut stream: TcpStream) -> Vec<u8> {
+    // ALLOC: fixture replies are capped at 1 MiB before extending the vector.
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let n = stream.read(&mut chunk).expect("reply");
+        if n == 0 {
+            return raw;
+        }
+        assert!(
+            raw.len().checked_add(n).is_some_and(|len| len <= 1 << 20),
+            "fixture reply bound"
+        );
+        raw.extend_from_slice(&chunk[..n]);
+    }
+}
+
 pub(super) fn request(
     addr: SocketAddr,
     who: Option<&str>,
@@ -126,8 +143,7 @@ pub(super) fn request(
         ""
     };
     write!(stream, "POST {path} HTTP/1.1\r\nHost: local\r\nConnection: close\r\nContent-Type: application/json\r\n{auth}{selected}Content-Length: {}\r\n\r\n{body}", body.len()).expect("write");
-    let mut raw = Vec::new();
-    stream.take(1 << 20).read_to_end(&mut raw).expect("reply");
+    let raw = read_reply(stream);
     let split = raw
         .windows(4)
         .position(|v| v == b"\r\n\r\n")
@@ -180,11 +196,7 @@ pub(super) fn put(addr: SocketAddr, path: &str, value: &Value) {
     let body = value.to_string();
     let auth = "YWRtaW46QWRtMW4hUGFzc3dvcmQ=";
     write!(stream, "PUT {path} HTTP/1.1\r\nHost: local\r\nConnection: close\r\nContent-Type: application/json\r\nAuthorization: Basic {auth}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).expect("write");
-    let mut reply = String::new();
-    stream
-        .take(1 << 20)
-        .read_to_string(&mut reply)
-        .expect("reply");
+    let reply = String::from_utf8(read_reply(stream)).expect("reply utf8");
     let status: u16 = reply
         .split_whitespace()
         .nth(1)
