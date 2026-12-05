@@ -143,6 +143,22 @@ impl SqlService {
         explain: bool,
         ppl: bool,
     ) -> Result<(), RestError> {
+        let out = self.handle_counted(req, resp, explain, ppl);
+        let status = match &out {
+            Err(e) => e.status(),
+            Ok(()) => resp.status(),
+        };
+        self.stats.record(status);
+        out
+    }
+
+    fn handle_counted(
+        &self,
+        req: &mut Request<'_>,
+        resp: &mut Response<'_>,
+        explain: bool,
+        ppl: bool,
+    ) -> Result<(), RestError> {
         if !self.enabled(ppl) {
             return Self::disabled(resp, ppl);
         }

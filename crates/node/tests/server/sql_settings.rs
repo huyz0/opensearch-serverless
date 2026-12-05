@@ -84,3 +84,36 @@ fn settings_read_the_live_switches_and_size_limit() {
     assert_eq!(get(&server), (200, want(false)));
     server.shutdown();
 }
+
+// docs/specs/sql-stats AC-1
+#[test]
+fn stats_count_statements_by_outcome() {
+    let (server, sql, _) = serve();
+    let stats = |path: &str| {
+        let r = support::request(server.local_addr(), "GET", path, None);
+        assert_eq!(r.status, 200);
+        serde_json::from_slice::<Value>(&r.body).expect("json")
+    };
+    let zero = json!({"failed_request_count_cb": 0, "failed_request_count_cuserr": 0,
+        "circuit_breaker": 0, "request_total": 0, "request_count": 0,
+        "failed_request_count_syserr": 0});
+    assert_eq!(stats("/_plugins/_sql/stats"), zero);
+    let post = |body: &str| {
+        support::request(
+            server.local_addr(),
+            "POST",
+            "/_plugins/_sql",
+            Some(body.as_bytes()),
+        )
+        .status
+    };
+    assert_eq!(post(r#"{"query":"select n from t"}"#), 200);
+    assert_eq!(post(r#"{"query":"selec"}"#), 400);
+    let want = json!({"failed_request_count_cb": 0, "failed_request_count_cuserr": 1,
+        "circuit_breaker": 0, "request_total": 2, "request_count": 2,
+        "failed_request_count_syserr": 0});
+    assert_eq!(stats("/_plugins/_sql/stats"), want);
+    assert_eq!(stats("/_opendistro/_sql/stats"), want);
+    sql.store(false, Ordering::Relaxed);
+    server.shutdown();
+}
