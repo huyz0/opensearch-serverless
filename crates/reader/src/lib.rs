@@ -33,6 +33,7 @@ pub mod knn;
 pub mod ltr;
 pub mod lucene_query;
 mod lucene_range;
+mod lucene_text;
 pub mod mapping;
 mod mapping_alias;
 mod mapping_dates;
