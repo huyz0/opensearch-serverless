@@ -565,3 +565,4 @@ src/lucene_text.rs	new		the analysed text of a query on one field, split out of 
 src/knn/controls.rs	port	src/main/java/org/opensearch/knn/index/query/rescore/RescoreContext.java@k-NN-3.10.0.0	bounded float HNSW candidate depth and precise unsupported controls
 src/mapping_knn.rs	new		read stored HNSW engine, type, mode and search-depth metadata without changing stored bytes
 src/knn/controls_tests.rs	new		hybrid prepared-filter reservation tests
+tests/it/knn_explain.rs	new		reader-package search explanation scores, stock tree and unsupported shapes
