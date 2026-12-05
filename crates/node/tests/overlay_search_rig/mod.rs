@@ -55,12 +55,23 @@ impl Writing<'_> {
     /// Indexes each `(id, source)`, refreshes, publishes, and gives the
     /// manifest a push would carry: one segment of those documents.
     pub fn publish_docs(&mut self, docs: &[(&str, &str)]) -> Vec<u8> {
+        self.publish_docs_with(docs, |_| {})
+    }
+
+    /// Adjusts fixture metadata after refresh, before the publisher reads any
+    /// file lengths or uploads bytes. Other fixtures use the unchanged path.
+    pub fn publish_docs_with(
+        &mut self,
+        docs: &[(&str, &str)],
+        before_publish: impl FnOnce(&ByteBuffersDirectory),
+    ) -> Vec<u8> {
         for (id, source) in docs {
             self.shard
                 .index(id, source.as_bytes(), false, &Expect::default())
                 .expect("indexed");
         }
         self.shard.refresh().expect("refresh");
+        before_publish(self.dir);
         let files = self.shard.committed_files().expect("files");
         self.ordinal = self.ordinal.saturating_add(1);
         self.publisher
