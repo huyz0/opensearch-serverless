@@ -103,6 +103,26 @@ fn a_model_mapped_index_is_written_searched_and_pins_its_model() {
     assert!(mapping.contains(r#""model_id":"bkmf-m1""#), "{mapping}");
     bulk(&node, "mi", 40);
 
+    // docs/specs/knn-hnsw-controls AC-2: codec reranking is not a query switch.
+    for rescore in [
+        serde_json::json!(true),
+        serde_json::json!(false),
+        serde_json::json!({"oversample_factor":2}),
+    ] {
+        let body =
+            serde_json::json!({"query":{"knn":{"v":{"vector":vector(0),"k":3,"rescore":rescore}}}})
+                .to_string();
+        let refused = call(&node, "POST", "/mi/_search", Some(&body));
+        assert_eq!(refused.status, 400, "{}", refused.text());
+        assert!(
+            refused
+                .text()
+                .contains("model codec reranking and radial traversal are not query-controlled"),
+            "{}",
+            refused.text()
+        );
+    }
+
     let top = search(&node, "mi", "");
     assert_eq!(top.status, 200, "{}", top.text());
     let body: serde_json::Value = serde_json::from_str(&top.text()).expect("json");

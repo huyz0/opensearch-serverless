@@ -36,6 +36,8 @@ lucene-suggest = { workspace = true }
 h3o = { workspace = true }
 
 [dev-dependencies]
+# Test-only codec fixture editing and independent request-oracle JSON.
+serde_json = "=1.0.145"
 oss-blob = { workspace = true, features = ["emulator"] }
 oss-mem = { workspace = true }
 lucene-vector-quant = { workspace = true }

@@ -2275,6 +2275,7 @@ dependencies = [
  "oss-rest",
  "oss-testkit",
  "oss-types",
+ "serde_json",
  "smallvec",
  "ureq",
 ]
@@ -2310,6 +2311,7 @@ dependencies = [
  "lucene-codecs",
  "lucene-index",
  "lucene-ivf",
+ "lucene-search",
  "lucene-store",
  "lucene-util",
 ]

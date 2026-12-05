@@ -127,13 +127,10 @@ pub use crate::search_window::reported;
 pub(crate) use crate::search_window::window_bytes;
 pub use crate::search_window::{MAX_TERM_BYTES, TERMS_BYTES_PER_VALUE};
 
-/// The most bytes a search of `source` on `shard` holds for its hits, which
-/// the caller reserves before searching: the engine's collected hits and this
-/// module's, each with its sort values, and the engine's collector queue and
-/// value slots, which live beside its collected hits while they are built
-/// (one more engine hit), for no more hits than the window or the shard's
-/// documents. A keyword sort value counts [`MAX_TERM_BYTES`] twice: the
-/// engine's slot and hit, then its hit and this module's, are alive at once.
+/// Search scratch reserved before execution: collected hits, their sort values,
+/// collector queue and value slots (one extra engine hit), limited by the window
+/// and document count. Keyword sort values count [`MAX_TERM_BYTES`] twice:
+/// engine slots coexist with engine hits, then engine hits with this module's.
 /// A full window of 10,000 hits sorted by a long was measured at 157 bytes a
 /// hit beyond a one-hit search; this counts 192.
 pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenShard<S>) -> usize {
@@ -180,6 +177,7 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
             })
         });
     window_bytes(window, &source.sort, shard)
+        .saturating_add(crate::knn::reserved(source, shard))
         .saturating_add(inner)
         .saturating_add(counted)
         .saturating_add(crate::aggs::bucket::significant_collect::reserved_all(
@@ -251,6 +249,7 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
 ) -> Result<Hits, ShardError> {
     let source = &*crate::alias_resolve::resolve_source(source, &shard.meta.mapping)
         .map_err(ShardError::bad_request)?;
+    crate::knn::refuse_explain(source, &shard.meta.mapping).map_err(ShardError::bad_request)?;
     if let Some(h) = crate::hybrid::of(source) {
         return crate::hybrid::search(shard, index, source, analyzer, pinned, h);
     }

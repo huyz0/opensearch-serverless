@@ -18,13 +18,16 @@ use lucene_search::multi_segment::OpenSegment;
 
 use crate::dsl::Query;
 use crate::dsl::queries::More;
-use crate::dsl::queries::knn::{Knn, MethodParameters, Mode};
+use crate::dsl::queries::knn::{Knn, Mode};
 use crate::failure::Failure;
 use crate::lucene_query::{QueryContext, build};
 use crate::mapping::{Engine, KnnField, Space};
 use model::{check_model_method, check_model_query, model_field};
 
 mod byte;
+mod controls;
+#[cfg(test)]
+mod controls_tests;
 pub mod explain;
 mod model;
 pub mod models;
@@ -32,6 +35,7 @@ mod nested;
 pub mod sample;
 pub mod stats;
 mod traversal;
+pub(crate) use controls::{refuse_explain, reserved};
 
 /// The answer of each `knn` node of a query.
 #[derive(Default)]
@@ -232,9 +236,10 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
     if let Some(method) = &knn.method_parameters {
         match nlist {
             Some(nlist) => check_model_method(method, nlist)?,
-            None => check_method(knn, method, field.engine)?,
+            None => controls::check_method(knn, method, field.engine)?,
         }
     }
+    controls::check_context(knn, field, nlist.is_some())?;
     // `expand_nested_docs` is the nested form of the query: a nested field
     // searched inside the `nested` query that parents it.
     if knn.expand_nested_docs
@@ -248,40 +253,6 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
         ));
     }
     Ok(field)
-}
-
-/// `method_parameters` against a Lucene `hnsw` field: only `ef_search`, and
-/// only for a top-k search, is a parameter of that combination.
-fn check_method(knn: &Knn, method: &MethodParameters, engine: Engine) -> Result<(), Failure> {
-    let radial = !matches!(knn.mode, Mode::TopK(_));
-    // ALLOC: error path; at most two names.
-    let mut unknown = Vec::new();
-    if radial && method.ef_search.is_some() {
-        unknown.push("ef_search");
-    }
-    if method.nprobes.is_some() {
-        unknown.push("nprobes");
-    }
-    let [only] = unknown.as_slice() else {
-        if unknown.is_empty() {
-            return Ok(());
-        }
-        return Err(Failure::plain(
-            "illegal_argument_exception",
-            "several unknown [knn] method parameters are not supported by this node yet",
-        ));
-    };
-    let mode = match knn.mode {
-        Mode::TopK(_) => "k",
-        Mode::MinScore(_) => "min_score",
-        Mode::MaxDistance(_) => "max_distance",
-    };
-    // ALLOC: error path; one message.
-    Err(illegal(format!(
-        "Parameters not valid for [{}]:[hnsw]:[{mode}] combination: [Validation Failed: 1: \
-         Unknown parameter '{only}' found;]",
-        engine.name()
-    )))
 }
 
 /// Runs the `knn` queries of `query`, if it has any, over `shard`'s segments:
@@ -359,7 +330,12 @@ pub fn run(
             continue;
         }
         let scope = results.scopes.get(&addr).map(String::as_str);
-        check(knn, cx, scope)?;
+        let field = check(knn, cx, scope)?;
+        let candidates = if cx.mapping.model_of(&knn.field).is_some() {
+            k
+        } else {
+            controls::candidates(knn, k, field.ef_search)?
+        };
         stats::record(knn.filter.is_some());
         let target = byte::target_of(knn, cx);
         // A nested field inside the `nested` query that parents it ranks the
@@ -377,7 +353,7 @@ pub fn run(
                     &knn.field,
                     &target,
                     k,
-                    k,
+                    candidates,
                     filter.as_ref(),
                     parents.producer(),
                     knn.expand_nested_docs,
@@ -401,7 +377,7 @@ pub fn run(
                     &knn.field,
                     &target,
                     k,
-                    k,
+                    candidates,
                     filter.as_ref(),
                     nprobes,
                 )
