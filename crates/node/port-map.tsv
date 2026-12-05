@@ -770,3 +770,4 @@ src/security_mget.rs	new	-	Exact mget action on all body names and resolved targ
 src/security_mget_test_rig.rs	new	-	Isolated policy and alias-change fixture over the real multi-get handler and emulator
 src/security_mget_tests.rs	new	-	Whole-batch identity, tenant, policy-race and warm request/byte regression tests
 src/sql_route/stats.rs	new		the SQL statement counters and the _sql/stats read (docs/specs/sql-stats)
+tests/server/tasks_cancel_wait.rs	new		a cancel that waits for the task to end (docs/specs/node-tasks AC-14)
