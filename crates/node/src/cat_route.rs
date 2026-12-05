@@ -67,6 +67,7 @@ const CAT_PARAMS: &[&str] = &[
     "sort",
     "size",
     "next_token",
+    "include_unloaded_segments",
 ];
 
 /// What a `_cat/shards` request takes: the table's options, and the hints
