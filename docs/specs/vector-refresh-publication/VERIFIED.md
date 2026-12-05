@@ -33,3 +33,12 @@ regression, not proof of a shared cause with the earlier warm-move assertion.
 
 Fresh whole-diff mutations, full local gate, latest-head automatic/independent
 review, hosted CI and merge/post-main verification remain pending.
+
+Whole current-main production diff:11mutation candidates, all11caught, no
+survivors, timeouts or compile-time unviable cases, in10minutes. Fresh baseline
+was58s build plus2s execution. This used only Node server/tail targets and the
+nine relevant oracles with ignored cases enabled. The complete unchanged
+source inventory is `/tmp/knn-vector-current-main-mutants-list.txt`; log
+`/tmp/knn-vector-current-main-mutants.log`. Two independent current-main
+integration reviews are clear with no blocking/minor findings. Full pre-push
+and hosted/automatic PR gates remain pending.
