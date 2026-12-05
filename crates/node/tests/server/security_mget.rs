@@ -309,7 +309,12 @@ fn a_body_refusal_is_audited_without_credentials_query_or_body() {
     assert_eq!(restricted.status, 501, "{}", restricted.text());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
     let text = loop {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut bytes = [0u8; 8192];
+        let n = std::fs::File::open(&path)
+            .and_then(|mut file| std::io::Read::read(&mut file, &mut bytes))
+            .unwrap_or(0);
+        // ALLOC: the fixture reads at most 8 KiB of its two audit events.
+        let text = String::from_utf8_lossy(&bytes[..n]).into_owned();
         if text.contains("501") {
             break text;
         }
