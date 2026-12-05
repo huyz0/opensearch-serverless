@@ -104,5 +104,9 @@ fn builtin_analyzers_index_and_match_with_the_same_terms() {
         ),
     );
     assert_eq!(bad.status, 400, "{}", bad.text());
-    assert!(bad.text().contains("differing from the analyzer"), "{}", bad.text());
+    assert!(
+        bad.text().contains("differing from the analyzer"),
+        "{}",
+        bad.text()
+    );
 }
