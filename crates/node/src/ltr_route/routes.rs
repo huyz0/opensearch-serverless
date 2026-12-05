@@ -103,6 +103,24 @@ pub fn routes(router: Router, service: &Arc<LtrService>) -> Result<Router, Route
         }
     }
     for root in ["/_ltr", "/_plugins/_ltr"] {
+        for tail in [
+            "/_featureset/{name}/_addfeatures/{query}",
+            "/{store}/_featureset/{name}/_addfeatures/{query}",
+        ] {
+            // ALLOC: the router keeps its patterns for the life of the process.
+            let path: &'static str = Box::leak(format!("{root}{tail}").into_boxed_str());
+            let service = Arc::clone(service);
+            router = router.route(
+                Method::Post,
+                path,
+                super::add_stored::PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| {
+                    LtrService::add_stored_features(&service, q, r)
+                },
+            )?;
+        }
+    }
+    for root in ["/_ltr", "/_plugins/_ltr"] {
         for tail in ["/_stats", "/_stats/{stat}"] {
             // ALLOC: the router keeps its patterns for the life of the process.
             let path: &'static str = Box::leak(format!("{root}{tail}").into_boxed_str());

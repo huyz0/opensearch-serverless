@@ -9,10 +9,14 @@ Stock learning to rank also stores single features apart from feature sets: `PUT
 - AC-3: a store that was never created answers 404 on every feature route, and a feature is only in its own store; deleting a store removes its features. A store made before this kind existed has no marker for it: its features read as none and the first put makes the set.
 - AC-4: a feature costs what a feature set costs (a marker read, then one blob; a put adds a blob PUT and a marker swap) and nothing lists.
 
+- AC-5: `POST /_ltr[/{store}]/_featureset/{name}/_addfeatures/{query}` copies the stored features whose names match `query` into the set (made when absent): a trailing `*` is a prefix, otherwise the whole name. A name already in the set is a 400, replaced in place with `merge=true`; a `query` matching no stored feature, or a store never made, is a 404; a `merge` that is not `true` or `false` is a 400. The match rule, the 404 and `merge` are read from the plugin's documentation from memory and not re-recorded against stock.
+
 ## Cost
 
 Per request as a feature set: the marker register and one content blob. Idle stores make no request. At most 1,000 features per store, the bound of every document set.
 
+`_addfeatures/{query}` reads the stored features' marker once and one blob for each match (at most the store's 1,000), then the set's marker and blob, and writes the set as a put does.
+
 ## Not covered
 
-`_featureset/{name}/_addfeatures/{query}` (copying stored features into a set) and the feature count in `_ltr/_stats`.
+The feature count in `_ltr/_stats`; `routing` and `version` on `_addfeatures`.

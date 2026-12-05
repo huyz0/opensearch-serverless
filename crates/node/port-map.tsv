@@ -305,6 +305,7 @@ src/search_shard_action/rare.rs	new		a rare_terms partial as the forwarded answe
 src/search_shard_action/multi.rs	new		a multi_terms partial as the forwarded answer
 src/search_shard_action/tests/rare_multi.rs	new		tests of rare.rs and multi.rs against the bytes Java wrote
 src/ltr_route/stats.rs	new		_stats and _clearcache of the learning to rank plugin, for this node
+src/ltr_route/add_stored.rs	new		_addfeatures/{query}: stored features copied into a feature set by name or prefix
 src/by_query/plan.rs	new		a validated by-query or reindex request, run inline or as a task
 src/by_query/tasks.rs	new		the node-local task registry, bounded, with no blob request
 src/by_query/tasks/slot.rs	new		the guard a background task holds and how scheduled runs register as tasks
