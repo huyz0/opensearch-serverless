@@ -77,6 +77,14 @@ fn a_background_request_answers_a_task_that_finishes_with_the_synchronous_counts
     assert!(!running.contains(r#""response""#), "{running}");
     let listing = call(&r, "GET", "/_tasks", None).text();
     assert!(listing.contains(&id), "{listing}");
+    // docs/specs/cat-tasks AC-1: the same task as a row of `_cat/tasks`.
+    let cat = call(&r, "GET", "/_cat/tasks?v", None).text();
+    assert!(
+        cat.contains(&id) && cat.contains("indices:data/write/delete/byquery"),
+        "{cat}"
+    );
+    let json = call(&r, "GET", "/_cat/tasks?format=json&h=task_id,action", None).text();
+    assert!(json.contains(&format!(r#""task_id":"{id}""#)), "{json}");
     let none = call(
         &r,
         "GET",

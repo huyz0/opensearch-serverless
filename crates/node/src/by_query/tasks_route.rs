@@ -75,6 +75,115 @@ fn wait_of(req: &Request<'_>, cancel: bool) -> Result<Option<Duration>, RestErro
     }
 }
 
+/// The `_cat/tasks` columns, as stock's `RestTasksAction` draws them.
+const CAT_COLUMNS: [&str; 14] = [
+    "id",
+    "action",
+    "task_id",
+    "parent_task_id",
+    "type",
+    "start_time",
+    "timestamp",
+    "running_time_ns",
+    "running_time",
+    "node_id",
+    "ip",
+    "port",
+    "node",
+    "x_opaque_id",
+];
+
+/// The columns shown when `h` names none.
+const CAT_DEFAULTS: &[&str] = &[
+    "id",
+    "action",
+    "task_id",
+    "parent_task_id",
+    "type",
+    "start_time",
+    "timestamp",
+    "running_time",
+    "ip",
+    "node",
+];
+
+const CAT_ALIASES: &[(&str, &str)] = &[
+    ("ac", "action"),
+    ("ti", "task_id"),
+    ("pti", "parent_task_id"),
+    ("ty", "type"),
+    ("start", "start_time"),
+    ("ts", "timestamp"),
+    ("hms", "timestamp"),
+    ("rt", "running_time_ns"),
+    ("time", "running_time"),
+    ("ni", "node_id"),
+    ("i", "ip"),
+    ("po", "port"),
+    ("n", "node"),
+    ("x", "x_opaque_id"),
+];
+
+/// The listing `listing` (the `_tasks` answer) as a cat table.
+fn cat_table(listing: &str) -> oss_coordinator::cat::table::Table<14> {
+    use oss_coordinator::cat::table::Table;
+    let mut table = Table::new(CAT_COLUMNS)
+        .with_defaults(CAT_DEFAULTS)
+        .with_aliases(CAT_ALIASES);
+    let parsed: serde_json::Value = serde_json::from_str(listing).unwrap_or_default();
+    let Some(nodes) = parsed.get("nodes").and_then(|n| n.as_object()) else {
+        return table;
+    };
+    for (node_id, node) in nodes {
+        let name = node.get("name").and_then(|n| n.as_str()).unwrap_or(node_id);
+        let Some(tasks) = node.get("tasks").and_then(|t| t.as_object()) else {
+            continue;
+        };
+        for (task_id, task) in tasks {
+            let text = |k: &str| task.get(k).and_then(|v| v.as_str()).map(str::to_owned);
+            let number = |k: &str| task.get(k).and_then(serde_json::Value::as_u64);
+            let start = number("start_time_in_millis").unwrap_or(0);
+            let nanos = number("running_time_in_nanos").unwrap_or(0);
+            let secs = start / 1000 % 86_400;
+            // ALLOC: fourteen short cells a task, one a running task (bounded by the task table).
+            table.row_opt([
+                Some(task_id.rsplit(':').next().unwrap_or(task_id).to_owned()),
+                text("action"),
+                Some(task_id.clone()),
+                Some("-".to_owned()),
+                text("type"),
+                Some(start.to_string()),
+                Some(format!(
+                    "{:02}:{:02}:{:02}",
+                    secs / 3600,
+                    secs / 60 % 60,
+                    secs % 60
+                )),
+                Some(nanos.to_string()),
+                Some(running(nanos)),
+                Some(node_id.clone()),
+                None,
+                None,
+                Some(name.to_owned()),
+                None,
+            ]);
+        }
+    }
+    table
+}
+
+/// A duration as stock's `TimeValue` prints it: the largest unit it fills.
+fn running(nanos: u64) -> String {
+    match nanos {
+        n if n >= 3_600_000_000_000 => format!("{:.1}h", n as f64 / 3.6e12),
+        n if n >= 60_000_000_000 => format!("{:.1}m", n as f64 / 6e10),
+        n if n >= 1_000_000_000 => format!("{:.1}s", n as f64 / 1e9),
+        n if n >= 1_000_000 => format!("{}ms", n / 1_000_000),
+        n if n >= 1_000 => format!("{}micros", n / 1_000),
+        n => format!("{n}nanos"),
+    }
+}
+
 /// The task routes added to `router`.
 ///
 /// # Errors
@@ -83,6 +192,7 @@ fn wait_of(req: &Request<'_>, cancel: bool) -> Result<Option<Duration>, RestErro
 pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Router, RouteError> {
     let listing = Arc::clone(&service);
     let cancels = Arc::clone(&service);
+    let cat = Arc::clone(&service);
     router
         .route(
             Method::Get,
@@ -122,9 +232,90 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
             },
         )?
         .route(
+            Method::Get,
+            "/_cat/tasks",
+            &[
+                "format",
+                "v",
+                "h",
+                "s",
+                "help",
+                "local",
+                "actions",
+                "nodes",
+                "detailed",
+                "parent_task_id",
+                "master_timeout",
+                "cluster_manager_timeout",
+            ],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                let user = req.principal().unwrap_or_default();
+                let listing = cat.tasks.listing_as(
+                    req.param("actions").as_deref(),
+                    false,
+                    Some(user),
+                    now_millis(),
+                );
+                let mut table = cat_table(&listing);
+                table
+                    .shape(req.param("h").as_deref(), req.param("s").as_deref())
+                    .map_err(RestError::illegal_argument)?;
+                let verbose = crate::route_util::flag(req, "v", false);
+                let format = req.param("format");
+                crate::route_util::send_table(resp, &table.answer(format.as_deref(), verbose, None))
+            },
+        )?
+        .route(
             Method::Post,
             "/_tasks/{task_id}/_cancel",
             &[],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| answer(&cancels, req, resp, true),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_listing_becomes_one_row_a_task() {
+        let listing = r#"{"nodes":{"n1":{"name":"n1","tasks":{"n1:7":{"node":"n1","id":7,"type":"transport","action":"indices:data/write/update/byquery","start_time_in_millis":3723000,"running_time_in_nanos":2500000000}}}}}"#;
+        let answer = cat_table(listing).answer(None, true, None);
+        let text = answer.body;
+        assert!(text.starts_with("id action"), "{text}");
+        let row: Vec<&str> = text
+            .lines()
+            .nth(1)
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        assert_eq!(
+            row,
+            [
+                "7",
+                "indices:data/write/update/byquery",
+                "n1:7",
+                "-",
+                "transport",
+                "3723000",
+                "01:02:03",
+                "2.5s",
+                "null",
+                "n1"
+            ],
+            "{text}"
+        );
+        let none = cat_table(r#"{"nodes":{}}"#).answer(None, false, None);
+        assert!(none.body.is_empty(), "{}", none.body);
+    }
+
+    #[test]
+    fn durations_print_in_their_largest_unit() {
+        assert_eq!(running(500), "500nanos");
+        assert_eq!(running(2_000), "2micros");
+        assert_eq!(running(42_000_000), "42ms");
+        assert_eq!(running(2_500_000_000), "2.5s");
+        assert_eq!(running(90_000_000_000), "1.5m");
+        assert_eq!(running(7_200_000_000_000), "2.0h");
+    }
 }
