@@ -169,7 +169,7 @@ fn what_the_constructing_parser_refuses_is_refused_with_its_message() {
 }
 
 const MAPPING: &str = r#"{"properties":{"t":{"type":"text"},"u":{"type":"text"},
-    "tag":{"type":"keyword"},"loc":{"type":"geo_point"},"year":{"type":"integer"},"fmt":{"type":"date","format":"yyyy"},
+    "tag":{"type":"keyword"},"loc":{"type":"geo_point"},"year":{"type":"integer"},"fmt":{"type":"date","format":"basic_ordinal_date"},
     "p":{"type":"text","analyzer":"ext_s"},"p2":{"type":"text","analyzer":"ext_s"}}}"#;
 
 /// Splits on spaces; `a|b` is `a` and its synonym `b` at one position.

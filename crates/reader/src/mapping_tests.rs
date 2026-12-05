@@ -13,7 +13,7 @@ fn types_objects_and_multi_fields() {
         "year":{"type":"integer"},"n":{"type":"long","index":false},"b":{"type":"byte"},"s":{"type":"short","doc_values":false},
         "when":{"type":"date"},"user":{"properties":{"name":{"type":"keyword"},"meta":{"enabled":false}}},
         "geo":{"type":"geo_point"},"en":{"type":"text","analyzer":"english"},"std":{"type":"text","analyzer":"standard"},
-        "lower":{"type":"keyword","normalizer":"lowercase"},"d2":{"type":"date","format":"yyyy"}}}"#,
+        "lower":{"type":"keyword","normalizer":"lowercase"},"d2":{"type":"date","format":"basic_ordinal_date"}}}"#,
     )
     .expect("parses");
     assert_eq!(ty(&m, "title"), Some(FieldType::Text));

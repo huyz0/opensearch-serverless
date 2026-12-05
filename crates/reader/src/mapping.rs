@@ -104,6 +104,8 @@ pub struct Fetch {
     pub strict_z: bool,
     /// `ignore_malformed: true`.
     pub ignore_malformed: bool,
+    /// A date field's `format` when it holds a pattern.
+    pub date_format: Option<std::sync::Arc<crate::mapping_dates::DateFormats>>,
 }
 
 pub use crate::mapping_types::{Engine, Join, KnnField, Space};
@@ -124,6 +126,8 @@ pub struct Mapping {
     join: Option<Join>,
     /// Each field alias's name and the path it names.
     pub(crate) aliases: BTreeMap<String, String>,
+    /// The date fields whose `format` is a pattern.
+    pub(crate) pattern_dates: BTreeSet<String>,
 }
 
 pub use crate::mapping_error::MappingError;
@@ -321,6 +325,7 @@ impl Mapping {
         let mut positive = true;
         let mut relations = None;
         let mut alias_path = None;
+        let mut format = None;
         let (mut analyzer, mut search, mut quote) = (None, None, None);
         while let Some(Kind::FieldName) = p.next_token() {
             let key = p.text();
@@ -355,9 +360,8 @@ impl Mapping {
                 "analyzer" => analyzer = Some(text),
                 "search_analyzer" => search = Some(text),
                 "search_quote_analyzer" => quote = Some(text),
-                "normalizer" | "format" => {
-                    options = Some(key);
-                }
+                "format" => format = Some(text),
+                "normalizer" => options = Some(key),
                 "ignore_above" => fetch.ignore_above = text.parse().ok(),
                 // A `geo_point`'s, as the writer keeps it: `{"lat":..,"lon":..}`. The
                 // `fields` API does not read it, so it is skipped.
@@ -386,6 +390,17 @@ impl Mapping {
                     self.properties(p, (&prefix, Some(name)), pins)?;
                 }
                 _ => p.skip_children(),
+            }
+        }
+        if let Some(text) = format {
+            match crate::mapping_dates::DateFormats::of(text).filter(|_| ty == Some("date")) {
+                Some(f) => {
+                    fetch.date_format = Some(f);
+                    fetch.unserved = Some("format");
+                    // ALLOC: one name a pattern date field, at most MAX_FIELDS.
+                    self.pattern_dates.insert(name.to_owned());
+                }
+                None => options = options.or(Some("format")),
             }
         }
         if ty == Some("alias") {

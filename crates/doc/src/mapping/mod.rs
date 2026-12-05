@@ -38,6 +38,7 @@ mod root_options;
 mod templates;
 mod types;
 
+pub use date_pattern::Pattern;
 pub use dates::{Format, Formats};
 pub use error::{JAVA_PARSE, MappingError, UNSUPPORTED};
 pub use field::Leaf;
