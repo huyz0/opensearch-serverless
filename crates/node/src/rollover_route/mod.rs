@@ -26,6 +26,7 @@ use crate::route_util::{read_body, refuse, refused};
 
 mod count;
 mod render;
+mod size;
 
 pub use count::DocCount;
 #[cfg(feature = "reader")]
@@ -168,7 +169,7 @@ impl RolloverService {
             .writes_to()
             .map(str::to_owned)
             .ok_or_else(|| refuse(500, "rollover_failure", "the target has no write index"))?;
-        let (created_at, shards, blocked) = self.old_index(&old)?;
+        let (created_at, shards, blocked, placement) = self.old_index(&old)?;
         let generation = before.generation.checked_add(1).ok_or_else(|| {
             refuse(
                 400,
@@ -194,12 +195,19 @@ impl RolloverService {
                 )
             })?,
         };
-        let evaluation = evaluate(&ask.conditions, &old, created_at, self.now(), &mut || {
-            self.counter
-                .as_ref()
-                .ok_or_else(max_docs_refusal)
-                .and_then(|c| c.count(&old, &shards))
-        })
+        let evaluation = evaluate(
+            &ask.conditions,
+            &old,
+            created_at,
+            self.now(),
+            &mut || {
+                self.counter
+                    .as_ref()
+                    .ok_or_else(max_docs_refusal)
+                    .and_then(|c| c.count(&old, &shards))
+            },
+            &mut || self.shard_bytes(&old, &placement, &shards),
+        )
         .map_err(refused)?;
         if dry_run || !evaluation.should_roll {
             let body = render::response(&old, &new_name, &evaluation.met, dry_run, false);
@@ -345,7 +353,7 @@ impl RolloverService {
 
     /// When the index `name` was created, in milliseconds, and the shards a
     /// count visits (the live units of a shard mode); 404 when it has no descriptor.
-    fn old_index(&self, name: &str) -> Result<(i64, Vec<u32>, bool), RestError> {
+    fn old_index(&self, name: &str) -> Result<(i64, Vec<u32>, bool, size::Placement), RestError> {
         // ALLOC: one buffer a rollover.
         let mut buf = vec![0u8; self.buffer_bytes];
         match self
@@ -360,6 +368,11 @@ impl RolloverService {
                     record.unit_layout,
                 ),
                 crate::metadata_block::holds_block(record.settings, crate::metadata_block::KEY),
+                size::Placement {
+                    // ALLOC: the names a shard's commit is read by.
+                    uuid: record.uuid.to_string(),
+                    bucket: record.bucket.as_deref().map(str::to_owned),
+                },
             )),
             None => Err(crate::get_route::index_not_found(name)),
         }
