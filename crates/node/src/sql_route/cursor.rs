@@ -27,6 +27,20 @@ pub(super) fn request_of(body: &[u8]) -> Result<Request0, Error> {
     if let Some(cursor) = v.get("cursor") {
         return decode(cursor.as_str().unwrap_or_default());
     }
+    // Neither is applied to the statement here, so answering without it
+    // would return rows the caller excluded.
+    if v.get("filter").is_some_and(|f| !f.is_null()) {
+        return Err(Error::unsupported(
+            "the request body [filter] is not supported; put the condition in the WHERE clause",
+        ));
+    }
+    if v.get("parameters")
+        .is_some_and(|p| !p.is_null() && p.as_array().is_none_or(|a| !a.is_empty()))
+    {
+        return Err(Error::unsupported(
+            "the request body [parameters] is not supported; write the values into the statement",
+        ));
+    }
     let fetch = match v.get("fetch_size") {
         None | Some(Value::Null) => 0,
         Some(n) => n
