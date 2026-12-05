@@ -34,6 +34,7 @@ use lucene_store::{ByteBuffersDirectory, Directory};
 mod builder;
 mod decimals;
 mod geo;
+mod hnsw;
 mod model;
 mod multi;
 mod nested;
@@ -129,6 +130,8 @@ pub struct Spec {
     pub vectors: Option<VectorSimilarityFunction>,
     /// The dimension of the `v` vector field: 3 ([`doc_vector`]) unless set.
     pub vector_dimension: usize,
+    /// Native graph parameters, when a test overrides the default.
+    pub vector_graph: Option<(i32, i32)>,
     /// The model the vector field `v` is mapped by ([`Spec::with_model`]).
     pub model: Option<std::sync::Arc<lucene_ivf::SharedModel>>,
     /// The index's settings, as the JSON object its descriptor holds.
@@ -160,6 +163,7 @@ impl Spec {
             texts: 0,
             vectors: None,
             vector_dimension: 3,
+            vector_graph: None,
             model: None,
             settings: "{}".to_owned(),
             nested: 0,
@@ -352,6 +356,7 @@ pub fn lucene_files(spec: &Spec) -> Vec<(String, Vec<u8>)> {
             .expect("text");
         }
         if let Some(similarity) = spec.vectors {
+            hnsw::configure(&mut w, spec);
             w.register_field(FieldInfo::new("v", vector_number(spec)).with_vectors(
                 i32::try_from(spec.vector_dimension).expect("dimension"),
                 VectorEncoding::Float32,

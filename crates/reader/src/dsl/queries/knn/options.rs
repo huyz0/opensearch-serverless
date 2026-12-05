@@ -5,7 +5,7 @@
 use super::{failed, wrong_type};
 use crate::dsl::error::DslError;
 use crate::dsl::tokens::{Kind, Parser};
-use crate::dsl::values::float_value;
+use crate::dsl::values::{bool_value, float_value};
 use oss_rest::json::Location;
 
 /// The smallest `rescore.oversample_factor` (`KNNConstants.MIN_OVERSAMPLE_FACTOR`).
@@ -20,6 +20,17 @@ pub struct MethodParameters {
     pub ef_search: Option<i32>,
     /// `nprobes`, which only an IVF method takes.
     pub nprobes: Option<i32>,
+}
+
+/// The caller's rescore choice, including stock's dimension-dependent default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rescore {
+    /// Explicitly disabled.
+    Disabled,
+    /// `true`: stock selects its factor from the vector dimension.
+    Default,
+    /// An object, with factor 1 when its factor was omitted.
+    Factor(f32),
 }
 
 /// Where the parser's current token ends, which is where OpenSearch's
@@ -121,16 +132,22 @@ pub fn method_parameters(p: &mut Parser<'_>) -> Result<MethodParameters, DslErro
 }
 
 /// The `rescore` value, whose first token the parser is on: `true`, `false`
-/// or an object with `oversample_factor`. The oversample factor, if one was
-/// given, is returned for its range check.
-pub fn rescore(p: &mut Parser<'_>, kind: Kind) -> Result<Option<f32>, DslError> {
+/// or an object with `oversample_factor`. A default-enabled choice stays
+/// distinct from an explicit factor for dimension-dependent execution.
+pub fn rescore(p: &mut Parser<'_>, kind: Kind) -> Result<Rescore, DslError> {
     match kind {
-        Kind::Bool => Ok(None),
+        Kind::Bool => Ok(if bool_value(p)? {
+            Rescore::Default
+        } else {
+            Rescore::Disabled
+        }),
         Kind::StartObject => {
             let mut factor = None;
             loop {
                 match p.next_token() {
-                    Some(Kind::EndObject) | None => return Ok(factor),
+                    Some(Kind::EndObject) | None => {
+                        return Ok(Rescore::Factor(factor.unwrap_or(1.0)));
+                    }
                     Some(Kind::FieldName) if p.text() == "oversample_factor" => {
                         if !matches!(p.next_token(), Some(Kind::Number)) {
                             return Err(DslError::unsupported(

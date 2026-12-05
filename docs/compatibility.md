@@ -285,3 +285,31 @@ With `OSS_WRITE_PIPELINE_DEPTH` above 1, several groups of one shard wait for th
 ## k-NN clear-cache method
 
 `POST /_plugins/_knn/clear_cache/{index}` follows the stock 3.10 method and recorded response. **Differs:** GET is retained for earlier Rust clients (stock answers 405). Both require the index action `indices:admin/knn_clear_cache_action`. The operation releases only this node's open shard handles; shared page-cache pages remain, and a search holding a handle finishes. A warm clear makes no object-store request, while a cold clear makes the normal open reads to discover shards. Literal and comma-separated index names are served; aliases and wildcard expansion are not served by this handler ([contract](specs/knn-clear-cache-post/SPEC.md)).
+
+**HNSW controls** ([knn-hnsw-controls](specs/knn-hnsw-controls/SPEC.md)): explicit
+Lucene full-float HNSW top-k `method_parameters.ef_search` and `rescore` alter
+bounded candidate effort, independently of final `k`; query depth is at most10000.
+Full-float candidates already carry exact scores and native final-k reduction
+retains them. **Differs:** legacy Faiss-labelled controls (including any explicit
+rescore false or stored mapping ef_search), model/radial rescore and byte-vector
+controls receive precise400 refusals. Untuned legacy searches retain their graph
+and existing defaults; reindex with an explicit Lucene method for supported tuning.
+This does not add stock quantized reranking, on_disk, native Faiss tuning or codec
+interchange. Explicit index-level ef_search is refused by existing create/settings
+validation. The existing no-query effort default is preserved, not claimed equal
+to stock Lucene's index-level/default100 effort. Main-query/hybrid preflight comes
+from the separately merged validation prerequisite; exact scripts are separate.
+
+HNSW control qualification uses stored plain Lucene HNSW metadata: explicit
+engine/name, float storage, no encoder or declared mode/compression. Implicit,
+typed/encoded and other-method cases receive precise refusals. Stored engine-omitted methods retain their genuine omission and parameters; fresh methods selecting the default Faiss engine are refused by the separate admission policy. Older already-serialized Lucene labels remain unchanged; original
+input provenance cannot be reconstructed, and this is not native Faiss parity.
+New control/explain combinations are refused before query-triggered preparation.
+Current flushes may omit tiny graphs, but supported tiny graph codecs still get
+the maximum-M scratch allowance ([contract](specs/knn-hnsw-controls/SPEC.md)).
+
+HNSW tuning during rolling upgrades is a receiving-Rust-frontend capability.
+Route tuned requests to upgraded nodes or upgrade every serving frontend; older
+binaries retain their prior ignored-control behavior. No new capability
+negotiation, wire-version bump or Java forwarded-query k-NN codec is provided.
+An already-qualified plain Lucene float field needs no format migration.

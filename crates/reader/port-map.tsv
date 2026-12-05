@@ -563,3 +563,7 @@ src/mapping_dates.rs	new		the pattern formats of a date field, kept for range bo
 src/date_bound.rs	new		a range bound read in a date field's pattern format (docs/specs/date-format-reader)
 src/lucene_text.rs	new		the analysed text of a query on one field, split out of lucene_query.rs
 tests/knn_explain_preflight.rs	new		unsupported document vector explanations preserve query counters and all warm object-store operations/bytes before and after lexical explanations
+src/knn/controls.rs	port	src/main/java/org/opensearch/knn/index/query/rescore/RescoreContext.java@k-NN-3.10.0.0	bounded float HNSW candidate depth and precise unsupported controls
+src/mapping_knn.rs	new		read stored HNSW engine, type, mode and search-depth metadata without changing stored bytes
+src/knn/controls_tests.rs	new		hybrid prepared-filter reservation tests
+tests/it/knn_explain.rs	new		reader-package search explanation scores, stock tree and unsupported shapes

@@ -179,25 +179,28 @@ fn replay_full(fixture: Fixture, knn: bool, security: bool, nested: bool) -> Vec
 
 /// [`replay_full`] with `geo_point` fields accepted on or off.
 fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bool) -> Vec<String> {
+    replay_geo_qualified(fixture, knn, security, nested, geo, &[])
+}
+
+fn replay_geo_qualified(
+    fixture: Fixture,
+    knn: bool,
+    security: bool,
+    nested: bool,
+    geo: bool,
+    refusals: &[(&str, &str)],
+) -> Vec<String> {
     let fixtures = vec![fixture];
     with_assembled(knn, security, nested, geo, |raw| {
-        let mut target = Shell(
+        let target = Shell(
             raw,
             security.then(|| format!("admin:{ADMIN_PASSWORD}")),
             geo,
         );
+        let mut target = knn_controls::RefusalTarget::new(target, &fixtures[0], refusals);
         let report = run_suite(&mut target, &fixtures);
-        let failed: Vec<String> = report
-            .fixtures
-            .iter()
-            .flat_map(|f| {
-                f.steps
-                    .iter()
-                    .filter(|s| s.outcome != StepOutcome::Passed)
-                    .map(move |s| format!("{} / {}: {:?}", f.name, s.name, s.outcome))
-            })
-            .collect();
-        failed
+        target.complete();
+        knn_controls::classify(&report, refusals)
     })
 }
 
@@ -357,6 +360,8 @@ mod geo;
 mod hybrid;
 #[path = "node_cluster/knn_admin.rs"]
 mod knn_admin;
+#[path = "node_cluster/knn_controls.rs"]
+mod knn_controls;
 #[path = "node_cluster/knn_faiss_admission.rs"]
 mod knn_faiss_admission;
 #[path = "node_cluster/knn_nested.rs"]

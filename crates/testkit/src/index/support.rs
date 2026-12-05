@@ -60,8 +60,11 @@ pub(super) fn vector_mapping(spec: &Spec, out: &mut String) {
             _ => "l2",
         };
         let dim = spec.vector_dimension;
+        let params = spec.vector_graph.map_or_else(String::new, |(m, ef)| {
+            format!(r#","parameters":{{"m":{m},"ef_construction":{ef}}}"#)
+        });
         out.push_str(&format!(
-            r#","v":{{"type":"knn_vector","dimension":{dim},"method":{{"name":"hnsw","engine":"lucene","space_type":"{space}"}}}}"#
+            r#","v":{{"type":"knn_vector","dimension":{dim},"method":{{"name":"hnsw","engine":"lucene","space_type":"{space}"{params}}}}}"#
         ));
     }
 }
