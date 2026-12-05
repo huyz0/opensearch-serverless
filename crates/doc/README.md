@@ -16,3 +16,8 @@ quantization. Historical descriptors load through `Mapping::from_descriptor`
 and retain their existing full-float Lucene HNSW semantics; request parsing
 cannot enable that historical exception. An old dynamic template cannot
 materialize another binary-labelled field. See [the contract](../../docs/specs/knn-binary-encoder/SPEC.md).
+
+Stored mappings retain omitted vector engine tokens and their method parameters
+when unrelated fields change. The internal origin marker is not a stored
+format; fixed-field echoes retain the stored interpretation. Fresh request
+validation/defaults remain separate. See `docs/specs/knn-stored-engine-origin`.

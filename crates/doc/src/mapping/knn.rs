@@ -53,9 +53,22 @@ impl KnnMethod {
     /// the space type, the name and the parameters in the order Java's
     /// `HashMap` holds the two this method takes.
     pub fn write_json(&self, out: &mut String) {
-        out.push_str("{\"engine\":");
-        super::json::write_str(out, self.engine.as_deref().unwrap_or("lucene"));
-        out.push_str(",\"space_type\":");
+        self.render(out, false);
+    }
+
+    pub(super) fn write_omitted_engine(&self, out: &mut String) {
+        self.render(out, true);
+    }
+
+    fn render(&self, out: &mut String, preserve_omission: bool) {
+        let omitted = preserve_omission && self.engine.is_none();
+        out.push('{');
+        if !omitted {
+            out.push_str("\"engine\":");
+            super::json::write_str(out, self.engine.as_deref().unwrap_or("lucene"));
+            out.push(',');
+        }
+        out.push_str("\"space_type\":");
         super::json::write_str(out, self.space.as_deref().unwrap_or("l2"));
         out.push_str(",\"name\":");
         super::json::write_str(out, &self.name);
@@ -66,7 +79,7 @@ impl KnnMethod {
                 out.push('{');
                 let mut first = true;
                 // The order Java's `HashMap` holds the keys in.
-                let order: &[&str] = if self.engine.as_deref() == Some("faiss") {
+                let order: &[&str] = if omitted || self.engine.as_deref() == Some("faiss") {
                     &["ef_search", "ef_construction", "m", "encoder"]
                 } else {
                     &["ef_construction", "m"]

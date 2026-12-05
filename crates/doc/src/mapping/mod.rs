@@ -1,5 +1,4 @@
-//! An index's mapping: read from a request or a descriptor, merged with an update, and written
-//! back in the form `MapperService` keeps.
+//! Mapping request/descriptor parsing, merge and rendering as `MapperService` keeps it.
 //!
 //! Ported from `MapperService.merge`, `DocumentMapperParser.parse`, `RootObjectMapper` and the
 //! field mappers in `field` (server, OpenSearch 3.10), for the field types this writer indexes.
@@ -28,6 +27,7 @@ pub mod json;
 mod knn;
 mod knn_encoder;
 mod knn_faiss;
+mod knn_origin;
 mod merge;
 mod nested;
 mod numbers;
@@ -35,6 +35,7 @@ mod object;
 mod options;
 mod params;
 mod read;
+mod render;
 mod root_options;
 mod templates;
 mod types;
@@ -156,7 +157,7 @@ impl Mapping {
         }
         // `MapperService` checks the limits after the parse, unwrapped.
         mapping.check_limits()?;
-        Ok(mapping)
+        Ok(mapping.preserve_stored_engine_omissions(stored))
     }
 
     /// A pinned analyzer name is accepted only by a caller whose index pins
