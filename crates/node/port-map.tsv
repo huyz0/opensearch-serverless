@@ -231,6 +231,7 @@ src/extension_host.rs	new		the node's one WASM host, shared by every user of mod
 src/search_modules.rs	new		what loads the modules an index pins for a search node
 src/writer/growth.rs	new		the writer role holds a group's new fields in the descriptor before the group is logged (MappingGrowthPath is the library), split out of the writer module to keep it under the size limit
 src/index_route/mapping.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/MappingUpdateHandler.java	the _mapping read of IndexAdminHandler and the update: one concrete index, the descriptor swap tried ATTEMPTS times over coordinator plan; the action gate and the reconciler refresh are not ported here
+tests/server/index_route/knn_engine_origin.rs	new		stored omitted-engine metadata round-trip and atomic refusal through public mapping routes; exact register operations and tagged-wire bytes
 src/search_queue.rs	new		the node side of the bounded search queue (ADR 0056); the shell has no queue off the workers
 src/boot/config/search_queue.rs	new		the search queue and connection settings
 src/boot/config/store_debug.rs	new		`StoreChoice`'s Debug, split out of config.rs to hold its size
@@ -770,4 +771,3 @@ src/security_mget.rs	new	-	Exact mget action on all body names and resolved targ
 src/security_mget_test_rig.rs	new	-	Isolated policy and alias-change fixture over the real multi-get handler and emulator
 src/security_mget_tests.rs	new	-	Whole-batch identity, tenant, policy-race and warm request/byte regression tests
 src/sql_route/stats.rs	new		the SQL statement counters and the _sql/stats read (docs/specs/sql-stats)
-tests/server/index_route/knn_engine_origin.rs	new		stored omitted-engine metadata round-trip and atomic refusal through public mapping routes; exact register operations and tagged-wire bytes
