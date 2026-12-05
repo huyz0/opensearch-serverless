@@ -20,5 +20,8 @@ lucene-store = { workspace = true, optional = true }
 lucene-util = { workspace = true, optional = true }
 lucene-ivf = { workspace = true, optional = true }
 
+[dev-dependencies]
+lucene-search = { workspace = true }
+
 [lints]
 workspace = true

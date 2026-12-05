@@ -24,3 +24,6 @@ pub(super) fn configure(writer: &mut IndexWriter<'_>, spec: &Spec) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;
