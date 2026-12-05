@@ -15,6 +15,7 @@ use oss_rest::{Router, Server};
 
 mod create_settings;
 mod get_index;
+mod knn_engine_origin;
 mod knn_setting;
 mod mapping_get;
 mod mapping_put;

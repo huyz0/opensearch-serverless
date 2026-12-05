@@ -81,3 +81,6 @@ src/mapping/alias.rs	port	server/src/main/java/org/opensearch/index/mapper/Field
 tests/field_alias.rs	new		alias fields in a mapping and a document (docs/specs/field-alias)
 src/lucene/builtin.rs	new		the keyword, whitespace, simple and stop analyzers a text field may name (docs/specs/builtin-analyzers)
 src/mapping/analyzers.rs	new		the check that a built-in analyzer reads and searches a field alike (docs/specs/builtin-analyzers)
+src/mapping/knn_origin.rs	new		borrow stored mapper trees to retain omitted-engine provenance without changing records
+tests/knn_engine_origin.rs	new		stored engine omission, parameter retention, fixed-field echoes and public privilege boundary
+src/mapping/render.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java	leaf parameter rendering moved unchanged from mapping/field.rs, with stored omitted-engine provenance
