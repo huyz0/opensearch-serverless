@@ -74,9 +74,11 @@ impl LtrService {
                 };
                 let featuresets = count(Object::FeatureSet)?;
                 let models = count(Object::Model)?;
+                let features = count(Object::Feature)?;
                 stores.insert(
                     index_name(&name),
-                    json!({"model_count": models, "featureset_count": featuresets, "status": "green"}),
+                    json!({"model_count": models, "featureset_count": featuresets,
+                        "feature_count": features, "status": "green"}),
                 );
             }
             body.insert("stores".to_owned(), Value::Object(stores));
