@@ -181,3 +181,26 @@ fn audit_none_writes_nothing() {
     let r = send(&n, ADMIN, "GET", &format!("{API}/audit"), None);
     assert!(r.1.contains(r#""enabled":false"#), "{r:?}");
 }
+
+#[test]
+fn an_unsupported_tenant_is_audited_without_credentials() {
+    let dir = TempDir::new("boot-audit-unsupported-tenant");
+    let (n, log) = boot(&dir, None);
+    let r = support::request_with(
+        n.addr(),
+        "PUT",
+        "/.kibana_1/_doc/1",
+        Some(b"{}"),
+        Some(ADMIN),
+        &[("securitytenant", "private")],
+    );
+    assert_eq!(r.status, 501, "{}", r.text());
+    let got = lines(&log, 1);
+    assert_eq!(got.len(), 1, "{got:?}");
+    let line: serde_json::Value = serde_json::from_str(&got[0]).expect("json");
+    assert_eq!(line["audit_category"], "MISSING_PRIVILEGES");
+    assert_eq!(line["audit_request_effective_user"], "admin");
+    assert_eq!(line["audit_request_status"], 501);
+    assert!(!got[0].contains("Adm1n!Password"), "{got:?}");
+    assert!(!got[0].contains("Authorization"), "{got:?}");
+}

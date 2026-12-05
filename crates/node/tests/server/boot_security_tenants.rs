@@ -1,6 +1,6 @@
 //! docs/specs/security-complete slice 10: the tenant a request names is
-//! checked against the caller's roles, echoed by `authinfo`, and a tenant
-//! held read-only refuses writes to the Dashboards indices.
+//! checked against the caller's roles. Only the shared global namespace is
+//! served; a read-only selection refuses all index writes.
 
 use super::boot_security_dls::{USER, admin, node_with};
 use crate::support;
@@ -15,7 +15,7 @@ const ROLE: &str = r#"{"index_permissions":[{"index_patterns":["docs*",".kibana*
         {"tenant_patterns":["team-a"],"allowed_actions":["kibana_all_write"]},
         {"tenant_patterns":["team-b","global_tenant"],"allowed_actions":["kibana_all_read"]}]}"#;
 
-fn node(dir: &TempDir) -> Node {
+pub(super) fn node(dir: &TempDir) -> Node {
     let n = node_with(dir, ROLE);
     for t in ["team-a", "team-b", "tmp"] {
         let r = admin(&n, "PUT", &format!("{API}/tenants/{t}"), Some("{}"));
@@ -30,7 +30,7 @@ fn node(dir: &TempDir) -> Node {
     n
 }
 
-fn with(
+pub(super) fn with(
     n: &Node,
     who: &str,
     method: &str,
@@ -54,20 +54,16 @@ const ADMIN: &str = "admin:Adm1n!Password";
 
 // docs/specs/security-complete AC-55
 #[test]
-fn global_private_and_named_tenants_are_served() {
+fn global_tenants_are_served_and_nonisolated_tenants_are_refused() {
     let dir = TempDir::new("boot-tenant-ok");
     let n = node(&dir);
-    for t in [
-        "",
-        "global",
-        "__global__",
-        "private",
-        "__user__",
-        "team-a",
-        "team-b",
-    ] {
+    for t in ["", "global", "__global__", "global_tenant"] {
         let r = with(&n, USER, "POST", "/docs/_count", &[t], Some("{}"));
         assert_eq!(r.0, 200, "{t:?}: {r:?}");
+    }
+    for t in ["private", "__user__", "team-a", "team-b"] {
+        let r = with(&n, USER, "POST", "/docs/_count", &[t], Some("{}"));
+        assert_eq!(r.0, 501, "{t:?}: {r:?}");
     }
 }
 
@@ -94,7 +90,7 @@ fn a_tenant_outside_the_set_is_refused_everywhere() {
     );
     assert_eq!(
         with(&n, ADMIN, "GET", "/docs/_count", &["team-b"], None).0,
-        200
+        501
     );
 }
 
@@ -121,15 +117,15 @@ fn authinfo_echoes_the_requested_tenant() {
     let dir = TempDir::new("boot-tenant-authinfo");
     let n = node(&dir);
     let path = "/_plugins/_security/authinfo";
-    let r = with(&n, USER, "GET", path, &["team-a"], None);
+    let r = with(&n, USER, "GET", path, &["global"], None);
     assert_eq!(r.0, 200, "{r:?}");
     let v: serde_json::Value = serde_json::from_str(&r.1).expect("json");
-    assert_eq!(v["user_requested_tenant"], "team-a");
+    assert_eq!(v["user_requested_tenant"], "global");
     assert!(
         v["user"]
             .as_str()
             .expect("label")
-            .contains("requestedTenant=team-a")
+            .contains("requestedTenant=global")
     );
     let none: serde_json::Value =
         serde_json::from_str(&with(&n, USER, "GET", path, &[], None).1).expect("json");
@@ -151,14 +147,11 @@ fn a_request_without_a_tenant_is_unchanged() {
 
 // docs/specs/security-complete AC-58
 #[test]
-fn a_read_only_tenant_refuses_saved_object_writes() {
+fn a_read_only_global_tenant_refuses_index_writes() {
     let dir = TempDir::new("boot-tenant-readonly");
     let n = node(&dir);
     let doc = Some(r#"{"a":1}"#);
-    assert_eq!(
-        with(&n, USER, "PUT", "/.kibana_1/_doc/1", &["team-a"], doc).0,
-        201
-    );
+    assert_eq!(with(&n, USER, "PUT", "/.kibana_1/_doc/1", &[], doc).0, 201);
     for (method, target, body) in [
         ("PUT", "/.kibana_1/_doc/2", doc),
         ("POST", "/.kibana_1/_doc", doc),
@@ -176,16 +169,16 @@ fn a_read_only_tenant_refuses_saved_object_writes() {
             Some("{\"index\":{\"_index\":\".kibana_1\"}}\n{\"a\":1}\n"),
         ),
     ] {
-        let r = with(&n, USER, method, target, &["team-b"], body);
+        let r = with(&n, USER, method, target, &["global"], body);
         assert_eq!(r.0, 403, "{method} {target}: {r:?}");
     }
-    // Reads stay reads under any verb, and other indices are still written.
+    // Reads stay reads under any verb. All index writes are refused.
     for (method, target) in [
         ("POST", "/.kibana_1/_search"),
         ("GET", "/.kibana_1/_doc/1"),
         ("POST", "/.kibana_1/_count"),
     ] {
-        let r = with(&n, USER, method, target, &["team-b"], Some("{}"));
+        let r = with(&n, USER, method, target, &["global"], Some("{}"));
         assert_eq!(r.0, 200, "{method} {target}: {r:?}");
     }
     assert_eq!(
@@ -194,16 +187,30 @@ fn a_read_only_tenant_refuses_saved_object_writes() {
             USER,
             "PUT",
             "/docs/_doc/9?refresh=true",
-            &["team-b"],
+            &["global"],
             doc
         )
         .0,
-        201
+        403
     );
-    // A writable tenant does everything, bulk included.
+    for (method, path, body) in [
+        ("GET", "/docs", None),
+        ("GET", "/docs/_mapping", None),
+        (
+            "POST",
+            "/docs/_analyze",
+            Some(r#"{"analyzer":"standard","text":"hello world"}"#),
+        ),
+        (
+            "POST",
+            "/docs/_validate/query",
+            Some(r#"{"query":{"match_all":{}}}"#),
+        ),
+    ] {
+        let r = with(&n, USER, method, path, &["global"], body);
+        assert_eq!(r.0, 200, "{method} {path}: {r:?}");
+    }
+    // A request without a selection retains its normal index permissions.
     let bulk = "{\"index\":{\"_index\":\".kibana_1\"}}\n{\"a\":1}\n";
-    assert_eq!(
-        with(&n, USER, "POST", "/_bulk", &["team-a"], Some(bulk)).0,
-        200
-    );
+    assert_eq!(with(&n, USER, "POST", "/_bulk", &[], Some(bulk)).0, 200);
 }

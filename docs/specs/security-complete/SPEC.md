@@ -117,17 +117,24 @@ Dashboards names the tenant a request works in by the `securitytenant` header. T
 
 **The requested tenant.** One bounded raw-header parser supplies admission, authorization and routed requests, so every route, including an unrouted path, is checked after authentication and before any handler runs; h2 and h3 reach the node through the same path. Later read-scope computation rechecks the same immutable selection against the policy snapshot selecting its index filters. Two `securitytenant` headers, a value that is not UTF-8, a value over 256 bytes or one with a control character: 400, never first-wins or truncation. The header name matches case-insensitively. No trimming. Aliases (`""`, `global`, `__global__` for `global_tenant`; `private`, `__user__` for the private tenant) are exact and case-sensitive and resolve before the check. A tenant outside the set, or one that was deleted, is 403. Admission-level refusals are audited as `MISSING_PRIVILEGES` naming the tenant; later read-scope or SQL/PPL name-guard refusals retain their existing error and audit behavior.
 
-**Read-only.** A tenant held read-only refuses a write on the Dashboards indices (names starting `.kibana`; fixed, not a setting). "Write" is the route's action as the authorizer classifies it, not the HTTP verb, so `_search`, `_count` and `_mget` stay reads under `POST`. On a route with an `{index}` in the path, a write is refused when the expression may name such an index (a name with the prefix, `_all`, or a wildcard whose fixed start is compatible), and served otherwise. A write whose indices the node cannot know before the body is read (`_bulk`, the SQL routes) and an all-access write are refused outright. An alias is not followed, as in the index-permission checks. Every rule of the route table is classified (an exhaustive match, so a new rule fails to compile until it is).
+**Effective selection (supersedes the original permission-only behavior).**
+[security-tenant-refusals](../security-tenant-refusals/SPEC.md) refuses an authorized
+named/private selection with 501 `unsupported_operation_exception`, even for an
+administrator. The shared global spellings remain served when granted, and
+`authinfo` echoes them. Multi-tenancy stays off; no isolation is claimed.
 
-**Alerting.** The alerting service keeps reading the raw header as its partition; the guard refuses a tenant outside the caller's set first, so a caller who sent an arbitrary name now gets 403, and header-less traffic is unchanged. Alias spellings still partition apart inside the permitted set (no bypass); aligning them is left.
-
-**Cost.** No store request. One set computation per request from the cached configuration, only when a tenant is named; its allocation is bounded by the 1,000-tenant cap (`// ALLOC:`). No switch: the check refuses only what stock refuses, and a request with no tenant is untouched.
+**Read-only.** A read-only global selection refuses every index write by route
+action, including aliases and non-Dashboards names, as well as bulk/body writes
+and all-access writes. POST search/count remain reads. No alias-target lookup,
+new cache, timer, storage format or policy-update fan-out is added. Membership
+uses the bounded existing cached tenant set. A request with no header is unchanged.
+All serving nodes must be upgraded before relying on the refusal.
 
 - AC-54: `tenant_access` unions role patterns, marks a tenant writable if any grant is, and leaves `tenants_of` output unchanged. Tests: `a_role_pattern_grants_matching_tenants_and_the_write_flag`, `a_token_identity_gets_its_roles_tenants`, `authinfo_tenants_are_unchanged`.
-- AC-55: A permitted global, private and named tenant are served; a tenant outside the set or deleted is 403 before any handler, on a security route, a data route and an unrouted path, and is audited. Tests: `global_private_and_named_tenants_are_served`, `a_tenant_outside_the_set_is_refused_everywhere` (including the alerting routes).
+- AC-55: A permitted shared global tenant is served, while an authorized named/private selection is typed 501; a tenant outside the set or deleted is 403 before any handler, on a security route, a data route and an unrouted path, and is audited. Tests: `global_tenants_are_served_and_nonisolated_tenants_are_refused`, `a_tenant_outside_the_set_is_refused_everywhere` (including the alerting routes).
 - AC-56: A repeated, over-long or control-character `securitytenant` header is 400, and a failed login is 401 whatever the tenant; the unit tests cover non-UTF-8 and the length bound. Tests: `malformed_tenant_requests_are_refused`, `anything_else_is_malformed`, `one_clean_value_is_the_tenant`.
 - AC-57: `authinfo` echoes the requested tenant in `user_requested_tenant` and null without one; a request with no tenant is unchanged. Tests: `authinfo_echoes_the_requested_tenant`, `a_request_without_a_tenant_is_unchanged`.
-- AC-58: A read-only tenant refuses writes by path, wildcard, comma list, bulk and delete-by-query on the Dashboards indices and serves reads under `POST`; a writable tenant serves both. Tests: `a_read_only_tenant_refuses_saved_object_writes`, `a_read_only_tenant_refuses_writes_it_cannot_place`, `dashboards_indices_are_recognised_by_name_and_wildcard`, `writes_are_by_action_not_verb`.
+- AC-58: A read-only global selection refuses every index write, including direct/alias paths, wildcard, comma list, bulk and delete-by-query, and serves reads under `POST`. No-header traffic is unchanged. Tests: `a_read_only_global_tenant_refuses_index_writes`, `a_read_only_global_tenant_refuses_an_alias_to_saved_objects`, `a_read_only_tenant_refuses_all_index_writes`, `writes_are_by_action_not_verb`.
 - AC-59: A token identity with the same backend roles gets the same tenants as a stored user (`a_token_identity_gets_its_roles_tenants`); a request naming a foreign tenant is 403 on the alerting routes too (`a_tenant_outside_the_set_is_refused_everywhere`).
 
 ## Slice 8c: masked fields

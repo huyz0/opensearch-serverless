@@ -1,15 +1,12 @@
 //! The tenant a request names: resolved to a name, checked against what the
-//! caller's roles grant, and refused writes to the Dashboards indices when the
-//! caller holds it read-only
+//! caller's roles grant. Nonisolated named/private namespaces are refused, and
+//! a shared global tenant held read-only refuses all index writes
 //! ([ADR 0100](../../../docs/adr/0100-the-requested-tenant-is-checked-at-the-guard-and-read-only-tenants-refuse-writes.md)).
 
 use oss_coordinator::security::{Config, Who};
 use oss_rest::RequestedTenant;
 
 use crate::security_authz::Rule;
-
-/// The prefix of the indices Dashboards keeps its saved objects in.
-const DASHBOARDS_PREFIX: &str = ".kibana";
 
 /// Why a request's tenant was refused.
 #[derive(Debug, PartialEq, Eq)]
@@ -18,10 +15,48 @@ pub enum Refusal {
     Malformed,
     /// The caller may not use the tenant named (resolved).
     Forbidden(String),
+    /// The selected namespace is not isolated by this node.
+    Unsupported,
 }
 
 /// What a request's tenant came to: no tenant, or one and whether it writes.
 pub type Access = Option<bool>;
+
+/// The same bounded tenant refusal at admission and route authorization.
+pub(crate) fn denial(refusal: Refusal) -> oss_rest::Denial {
+    match refusal {
+        Refusal::Malformed => oss_rest::Denial {
+            status: 400,
+            content_type: "text/plain; charset=UTF-8",
+            body: "Invalid securitytenant header".to_owned(),
+            challenge: None,
+        },
+        Refusal::Forbidden(_) => oss_rest::Denial {
+            status: 403,
+            content_type: "text/plain; charset=UTF-8",
+            body: "Forbidden".to_owned(),
+            challenge: None,
+        },
+        Refusal::Unsupported => {
+            let error = oss_rest::RestError::exception(
+                501,
+                oss_rest::Exception::new(
+                    "unsupported_operation_exception",
+                    "Named and private tenant namespaces are not isolated",
+                ),
+            );
+            // ALLOC: fixed bounded error body, on refusal only.
+            let mut body = Vec::new();
+            let _ = error.write_body(&mut body);
+            oss_rest::Denial {
+                status: 501,
+                content_type: oss_rest::JSON,
+                body: String::from_utf8_lossy(&body).into_owned(),
+                challenge: None,
+            }
+        }
+    }
+}
 
 /// The tenant `name` stands for, for a caller called `user`.
 fn resolve<'a>(name: &'a str, user: &'a str) -> &'a str {
@@ -38,57 +73,53 @@ pub fn access(
     who: Who<'_>,
     requested: RequestedTenant<'_>,
 ) -> Result<Access, Refusal> {
-    let name = match requested {
+    let raw = match requested {
         RequestedTenant::Absent => return Ok(None),
         RequestedTenant::Malformed => return Err(Refusal::Malformed),
-        RequestedTenant::Named(name) => resolve(name, who.name),
+        RequestedTenant::Named(name) => name,
     };
+    let name = resolve(raw, who.name);
+    if matches!(raw, "" | "global" | "__global__" | "global_tenant") {
+        return config
+            .global_tenant_access(who)
+            .map(Some)
+            // ALLOC: one refusal, fixed global name.
+            .ok_or_else(|| Refusal::Forbidden(name.to_owned()));
+    }
     config
         .tenant_access(who)
         .into_iter()
         .find(|(held, _)| held == name)
-        // ALLOC: one refusal, once.
-        .map_or_else(
-            || Err(Refusal::Forbidden(name.to_owned())),
-            |(_, w)| Ok(Some(w)),
-        )
+        // ALLOC: one refusal, bounded by the parsed tenant header.
+        .ok_or_else(|| Refusal::Forbidden(name.to_owned()))?;
+    Err(Refusal::Unsupported)
 }
 
 /// Whether `action` changes something.
 fn writes(action: &str) -> bool {
     !(action.starts_with("indices:data/read/")
         || action.starts_with("indices:monitor/")
-        || action.starts_with("cluster:monitor/"))
+        || action.starts_with("cluster:monitor/")
+        || matches!(
+            action,
+            "indices:admin/get"
+                | "indices:admin/exists"
+                | "indices:admin/mappings/get"
+                | "indices:admin/mappings/fields/get"
+                | "indices:admin/shards/search_shards"
+                | "indices:admin/validate/query"
+                | "indices:admin/analyze"
+        ))
 }
 
-/// Whether the index expression `expression` (a comma list) may name an
-/// index of Dashboards: a name that starts with its prefix, or a wildcard
-/// whose fixed start is compatible with it. An alias is not followed.
-fn may_touch(expression: &str) -> bool {
-    expression.split(',').any(|item| {
-        let item = item.trim().trim_start_matches('-');
-        if item.is_empty() || item == "_all" {
-            return true;
-        }
-        let fixed = item.split(['*', '?']).next().unwrap_or_default();
-        if item.contains(['*', '?']) {
-            DASHBOARDS_PREFIX.starts_with(fixed) || fixed.starts_with(DASHBOARDS_PREFIX)
-        } else {
-            item.starts_with(DASHBOARDS_PREFIX)
-        }
-    })
-}
-
-/// Whether a tenant held read-only refuses a request under `rule`: a write
-/// whose indices may include Dashboards' or are not known before the body is
-/// read. `expression` is the request's `{index}` path parameter, and `read`
-/// whether the method only reads.
-pub fn read_only_refuses(rule: Rule, expression: Option<&str>, read: bool) -> bool {
+/// Whether a tenant held read-only refuses a request under `rule`. Every index
+/// write is refused, since an arbitrary alias can target saved objects. `read`
+/// says whether the method only reads when the action is not known.
+pub fn read_only_refuses(rule: Rule, read: bool) -> bool {
     match rule {
         Rule::Bulk => true,
         Rule::Body(action) | Rule::Index(action) if !writes(action) => false,
-        Rule::Body(_) => true,
-        Rule::Index(_) => expression.is_none_or(may_touch),
+        Rule::Body(_) | Rule::Index(_) => true,
         Rule::AllAccess => !read,
         Rule::Open | Rule::Cluster(_) | Rule::Filtered(_) | Rule::Handler => false,
     }

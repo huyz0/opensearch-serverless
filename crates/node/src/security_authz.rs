@@ -349,13 +349,12 @@ impl RouteAuthorizer {
 }
 
 /// The audit category of a decision: granted when none refused it,
-/// missing privileges for a 403, and none for an outage (a 5xx is not a
-/// privilege decision).
+/// missing privileges for a 403 or unsupported tenant, and none for an outage.
 fn decision_category(refusal: Option<u16>) -> Option<crate::security_setting::Category> {
     use crate::security_setting::Category;
     match refusal {
         None => Some(Category::GrantedPrivileges),
-        Some(403) => Some(Category::MissingPrivileges),
+        Some(403 | 501) => Some(Category::MissingPrivileges),
         Some(_) => None,
     }
 }
@@ -425,18 +424,13 @@ fn allowed(
 
 /// The action a tenant held read-only refuses the request, if it does.
 fn read_only(
-    config: &Config,
-    user: Who<'_>,
+    tenant: crate::security_tenant::Access,
     rule: Rule,
     req: &Authorization<'_>,
 ) -> Option<String> {
-    let held = crate::security_tenant::access(config, user, req.tenant()).ok()??;
+    let held = tenant?;
     let read = matches!(req.method(), Some(Method::Get | Method::Head));
-    let expression = match req.path_param("index") {
-        Some(Some(e)) => Some(e),
-        _ => None,
-    };
-    if held || !crate::security_tenant::read_only_refuses(rule, expression.as_deref(), read) {
+    if held || !crate::security_tenant::read_only_refuses(rule, read) {
         return None;
     }
     Some(match rule {
@@ -478,6 +472,12 @@ impl RouteAuthorizer {
             });
         };
         let user = crate::security_who::who(identity);
+        // The guard may have admitted an earlier snapshot. Check the selected
+        // tenant against this same snapshot before considering any route grant.
+        let tenant = match crate::security_tenant::access(&config, user, req.tenant()) {
+            Ok(access) => access,
+            Err(refusal) => return Some(crate::security_tenant::denial(refusal)),
+        };
         let rule = rule_of(req.is_prefix(), req.method(), req.pattern());
         if rule == Rule::Handler {
             // The management API answers the plugin's own refusal body; the
@@ -491,7 +491,7 @@ impl RouteAuthorizer {
         }
         allowed(&config, user, rule, req)
             .err()
-            .or_else(|| read_only(&config, user, rule, req))
+            .or_else(|| read_only(tenant, rule, req))
             .map(|action| refuse(&config, user, &action))
     }
 }

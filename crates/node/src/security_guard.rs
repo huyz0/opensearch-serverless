@@ -73,30 +73,31 @@ impl AuthGuard {
                     crate::security_who::who(&identity),
                     req.tenant(),
                 )
-                .map_err(|refusal| match refusal {
-                    crate::security_tenant::Refusal::Malformed => Denial {
-                        status: 400,
-                        content_type: TEXT,
-                        body: "Invalid securitytenant header".to_owned(),
-                        challenge: None,
-                    },
-                    crate::security_tenant::Refusal::Forbidden(tenant) => {
-                        // ALLOC: one refusal, once.
-                        let note = format!("tenant {tenant}");
-                        self.audit(
-                            req,
-                            Category::MissingPrivileges,
-                            Some(&identity),
-                            Some(403),
-                            Some(&note),
-                        );
-                        Denial {
-                            status: 403,
-                            content_type: TEXT,
-                            body: "Forbidden".to_owned(),
-                            challenge: None,
+                .map_err(|refusal| {
+                    match &refusal {
+                        crate::security_tenant::Refusal::Malformed => {}
+                        crate::security_tenant::Refusal::Forbidden(tenant) => {
+                            // ALLOC: one refusal, once.
+                            let note = format!("tenant {tenant}");
+                            self.audit(
+                                req,
+                                Category::MissingPrivileges,
+                                Some(&identity),
+                                Some(403),
+                                Some(&note),
+                            );
+                        }
+                        crate::security_tenant::Refusal::Unsupported => {
+                            self.audit(
+                                req,
+                                Category::MissingPrivileges,
+                                Some(&identity),
+                                Some(501),
+                                Some("tenant namespace is not isolated"),
+                            );
                         }
                     }
+                    crate::security_tenant::denial(refusal)
                 })
             });
         match checked {
