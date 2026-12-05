@@ -69,6 +69,16 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
     ),
     (
         &[Method::Get],
+        "/_plugins/_sql/stats",
+        Rule::Cluster("cluster:monitor/state"),
+    ),
+    (
+        &[Method::Get],
+        "/_opendistro/_sql/stats",
+        Rule::Cluster("cluster:monitor/state"),
+    ),
+    (
+        &[Method::Get],
         "/_plugins/_query/settings",
         Rule::Cluster("cluster:monitor/state"),
     ),

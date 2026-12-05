@@ -12,7 +12,7 @@ Stock Dashboards and clients read `GET /_plugins/_query/settings` (compat report
 
 ## Not covered
 
-`plugins.query.memory_limit` and the other stock `plugins.query.*` names; `_plugins/_sql/stats` and `_ppl/stats` (per-node counters would be state the node does not otherwise keep).
+`plugins.query.memory_limit` and the other stock `plugins.query.*` names; `_plugins/_sql/stats` (see docs/specs/sql-stats).
 
 ## Notes
 

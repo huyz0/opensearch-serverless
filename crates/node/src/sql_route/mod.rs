@@ -15,6 +15,7 @@ mod mount;
 mod names;
 mod routes;
 mod settings;
+mod stats;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -135,6 +136,8 @@ pub struct SqlService {
     /// The SQL and PPL switches a running node follows, read in place of the
     /// limits' when set.
     live: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>,
+    /// The statements this node has answered, for `_sql/stats`.
+    stats: stats::Counters,
 }
 
 impl SqlService {
@@ -147,6 +150,7 @@ impl SqlService {
             limits,
             lister: None,
             live: None,
+            stats: stats::Counters::default(),
         }
     }
 

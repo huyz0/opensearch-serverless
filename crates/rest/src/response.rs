@@ -48,6 +48,8 @@ pub struct Response<'a> {
     buf: &'a mut [u8],
     len: usize,
     head_len: usize,
+    /// The status of the head written, 0 before it is.
+    status: u16,
     state: State,
     head_only: bool,
     http10: bool,
@@ -118,6 +120,7 @@ impl<'a> Response<'a> {
             buf,
             len: 0,
             head_len: 0,
+            status: 0,
             state: State::NotStarted,
             head_only,
             http10: false,
@@ -189,6 +192,7 @@ impl<'a> Response<'a> {
         }
         let max_echo = self.buf.len().checked_div(4).unwrap_or_default();
         let mut head = Cursor::new(&mut self.buf[..]);
+        self.status = status;
         head.write_all(b"HTTP/1.1 ")?;
         head.write_all(decimal(u64::from(status), &mut [0; 20]))?;
         head.write_all(b" ")?;
@@ -269,6 +273,12 @@ impl<'a> Response<'a> {
         let mut w = self.start(e.status(), content_type, Length::Known(counter.0), headers)?;
         e.write_body(&mut w)?;
         w.finish()
+    }
+
+    /// The status sent, or 0 while no head has been.
+    #[must_use]
+    pub fn status(&self) -> u16 {
+        self.status
     }
 
     /// Whether the status line has been sent.

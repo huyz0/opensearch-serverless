@@ -49,6 +49,15 @@ pub fn routes(router: Router, service: &Arc<SqlService>) -> Result<Router, Route
             )?;
         }
     }
+    for path in ["/_plugins/_sql/stats", "/_opendistro/_sql/stats"] {
+        let service = Arc::clone(service);
+        router = router.route(
+            Method::Get,
+            path,
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.stats(req, resp),
+        )?;
+    }
     router.route(Method::Get, "/_plugins/_query/settings", &[], {
         let service = Arc::clone(service);
         move |req: &mut Request<'_>, resp: &mut Response<'_>| service.settings(req, resp)
