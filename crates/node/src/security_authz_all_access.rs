@@ -80,6 +80,7 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/{index}/_settings/{name}",
     "/_settings",
     "/_snapshot",
+    "/_cat/repositories",
     "/_snapshot/{repo}",
     "/_snapshot/{repo}/_verify",
     "/_snapshot/{repo}/{name}/_restore",
