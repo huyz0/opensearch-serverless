@@ -63,7 +63,7 @@ rejected. Expanding multi-member aliases solely for authorization would add
 fan-out and is also rejected.
 
 Memory: the existing 1 MiB body and 10,000-item limits bound the borrowed-name
-vector to 20,000 string references (320 KiB on a 64-bit host), plus one retained
+vector to 20,000 string references (320,000 bytes, or 312.5 KiB, on a 64-bit host), plus one retained
 resolution per distinct name. The vector capacity is checked and charged to
 the request-body pool before allocation; exhaustion returns 429. No document
 source is buffered by this check.

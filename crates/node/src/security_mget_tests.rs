@@ -176,7 +176,7 @@ fn the_maximum_batch_reserves_scratch_before_allocation_and_releases_it() {
     let r = Rig::new(&["docs"], false, true);
     let body = json!({"ids":vec!["missing"; 10_000]});
     let available = r.budget.available(oss_mem::Pool::RequestBodies);
-    // The 100 KiB body and its final read chunk fit; 320 KiB of scratch does not.
+    // The 100 KiB body and its final read chunk fit; 320,000 bytes of scratch does not.
     let held = r
         .budget
         .try_reserve(

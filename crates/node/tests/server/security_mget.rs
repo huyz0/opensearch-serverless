@@ -42,6 +42,7 @@ fn node_with_audit(
     audit: oss_node::security_setting::AuditSettings,
 ) -> (Running, Arc<Emulator>) {
     let cfg = Config {
+        publish_every: std::time::Duration::from_secs(3600),
         security: true,
         security_admin: Some((
             "admin".into(),
