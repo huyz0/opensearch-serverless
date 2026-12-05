@@ -56,6 +56,7 @@ authorization. Admit the supported whole-document subset by checking the exact
 
 ## Evidence
 
-See VERIFIED.md. Successful saved-object reads and the final UI budget are
-pending verification with the real 3.10.0 Dashboards image. UI measurements are
-distinct from the exact-zero scoped authorization budget.
+See VERIFIED.md for the official 3.10.0 image login, Home and bootstrap multi-get
+observations and measured cold/warm windows. Optional API errors and incomplete
+feature parity are listed explicitly. UI measurements are distinct from the
+exact-zero scoped authorization budget.
