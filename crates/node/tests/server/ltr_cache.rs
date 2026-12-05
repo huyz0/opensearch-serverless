@@ -259,6 +259,20 @@ fn stats_count_the_caches_and_the_stores_and_a_clear_forgets_a_store() {
     assert_eq!(all["status"], "green");
     assert_eq!(all["stores"][".ltrstore"]["model_count"], 1);
     assert_eq!(all["stores"][".ltrstore"]["featureset_count"], 1);
+    assert_eq!(all["stores"][".ltrstore"]["feature_count"], 0);
+    let put = call(
+        &r,
+        "PUT",
+        "/_ltr/_feature/title",
+        Some(
+            r#"{"feature":{"name":"title","params":["q"],"template":{"match":{"title":"{{q}}"}}}}"#,
+        ),
+    );
+    assert_eq!(put.status, 201, "{}", put.text());
+    assert_eq!(
+        stats("/_ltr/_stats/stores")["stores"][".ltrstore"]["feature_count"],
+        1
+    );
     let node = &all["nodes"]["n1"];
     assert_eq!(node["cache"]["model"]["miss_count"], 1);
     assert_eq!(node["cache"]["model"]["hit_count"], 1);

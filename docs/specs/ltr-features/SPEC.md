@@ -10,6 +10,7 @@ Stock learning to rank also stores single features apart from feature sets: `PUT
 - AC-4: a feature costs what a feature set costs (a marker read, then one blob; a put adds a blob PUT and a marker swap) and nothing lists.
 
 - AC-5: `POST /_ltr[/{store}]/_featureset/{name}/_addfeatures/{query}` copies the stored features whose names match `query` into the set (made when absent): a trailing `*` is a prefix, otherwise the whole name. A name already in the set is a 400, replaced in place with `merge=true`; a `query` matching no stored feature, or a store never made, is a 404; a `merge` that is not `true` or `false` is a 400. The match rule, the 404 and `merge` are read from the plugin's documentation from memory and not re-recorded against stock.
+- AC-6: `GET /_ltr/_stats` reports each store's `feature_count` beside `model_count` and `featureset_count`, counted from the feature set's names as the others are (one more marker read; a store made before the kind existed counts 0).
 
 ## Cost
 
@@ -19,4 +20,4 @@ Per request as a feature set: the marker register and one content blob. Idle sto
 
 ## Not covered
 
-The feature count in `_ltr/_stats`; `routing` and `version` on `_addfeatures`.
+`routing` and `version` on `_addfeatures`.
