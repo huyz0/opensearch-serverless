@@ -1,6 +1,9 @@
 //! The analyzer modules a reader node loads for an index that pins them
 //! ([ADR 0053](../../../docs/adr/0053-the-analyzer-extension-point.md)).
 
+/// Native English analyzer construction and admission.
+pub mod native_english;
+
 use std::sync::Arc;
 
 use oss_ext::pin::{Pin, ResolvedLimits};

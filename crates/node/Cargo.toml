@@ -252,3 +252,11 @@ required-features = ["coordinator"]
 [[test]]
 name = "plugins_off_memory"
 required-features = ["reader", "writer", "coordinator"]
+
+[[test]]
+name = "english_analyze"
+path = "tests/english_analyze.rs"
+
+[[test]]
+name = "english_analyze_memory"
+path = "tests/english_analyze_memory.rs"

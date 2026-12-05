@@ -5,7 +5,7 @@
 //! (server/src/main/java/org/opensearch/rest/action/admin/indices/RestAnalyzeAction.java,
 //! server/src/main/java/org/opensearch/action/admin/indices/analyze/)
 //! at OpenSearch 3.10.0 for the `text` and `analyzer` keys over the
-//! `standard` and `keyword` analyzers, and for the name of an analyzer the
+//! `standard`, `keyword` and native `english` analyzers, and for the name of an analyzer the
 //! index pins, which runs the module and never falls back (`_analyze` of
 //! docs/specs/extension-analyzer).
 
@@ -229,10 +229,15 @@ impl<S: BlobStore + 'static> SearchService<S> {
         if asked.texts.is_empty() {
             return Err(validation("text is missing"));
         }
+        let max_text_bytes = asked.texts.iter().map(|s| s.len()).max().unwrap_or(0);
         let mut held = None;
         let analyzer = match (asked.analyzer, index.is_some()) {
             (None | Some("standard"), _) => Some(Analyzer::standard(None)),
             (Some("keyword"), _) => Some(Analyzer::keyword()),
+            (Some("english"), false) => Some(crate::search_modules::native_english::make_with(
+                max_text_bytes,
+                |bytes| req.body().reserve(bytes),
+            )?),
             (Some(name), _) if LACKING.contains(&name) => {
                 return Err(not_supported(&format!("the [{name}] analyzer")));
             }
@@ -248,6 +253,13 @@ impl<S: BlobStore + 'static> SearchService<S> {
                     Ok(h) if pins(&h, name) => {
                         held = Some(h);
                         None
+                    }
+                    Ok(h) if name == "english" => {
+                        held = Some(h);
+                        Some(crate::search_modules::native_english::make_with(
+                            max_text_bytes,
+                            |bytes| req.body().reserve(bytes),
+                        )?)
                     }
                     Ok(_) => {
                         return Err(RestError::illegal_argument(format!(
