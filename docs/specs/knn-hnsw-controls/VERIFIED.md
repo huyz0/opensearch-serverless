@@ -26,12 +26,19 @@ The native search reader is a test-only dev-dependency; production behavior is
 unchanged. Its initial compile lacked HnswGraphView, and its first256-document
 fixture had no physical graph under the native writer's heuristic; both setup
 failures are retained. The final test asserts actual graph presence/connectivity
-and mapping parameters. Complete Testkit mutation rerun, fresh full normal push,
+and mapping parameters. The complete actual default-policy Testkit rerun on
+4dc71d3c passed all10candidates:9caught/1semantic compiler-unviable, zero
+survivors/timeouts, in20s including its fresh21-test baseline. In particular,
+removing configure() now fails the physical graph connectivity assertion.
+Testkit all-target clippy passed29s. Both narrow independent closure reviews
+are clear with no blocking/minor findings. Fresh full normal push,
 automated/hosted review, merge and main verification remain pending.
 
 Both final committed source reviews cleared47e2c3a with no blockers; one minor
 stale-base evidence header is corrected here. The new fixture-scope regression
-and final evidence still require narrow independent closure.
+received narrow independent closure at4dc71d3c from both reviewers, with no
+blocking/minor findings. These source reviews are separate from actual automated
+PR review and required hosted checks.
 
 Current feedback:78 focused Reader cases passed0.221s; the explicitly selected
 allocator-limit case passed0.535s. All93 selected Node k-NN/HNSW cases, including
