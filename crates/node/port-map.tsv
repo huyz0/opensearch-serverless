@@ -773,3 +773,4 @@ src/sql_route/stats.rs	new		the SQL statement counters and the _sql/stats read (
 src/rollover_route/size.rs	new		the committed bytes of each shard of the old index, for the size conditions (docs/specs/rollover-size)
 tests/server/rollover_size.rs	new		the size conditions over shards with known commit sizes (docs/specs/rollover-size)
 tests/server/tasks_cancel_wait.rs	new		a cancel that waits for the task to end (docs/specs/node-tasks AC-14)
+tests/server/tasks_group_by.rs	new		a task listing grouped by node, flat or by parent (docs/specs/node-tasks AC-15)
