@@ -210,3 +210,35 @@ fn a_cursor_outside_jdbc_sql_is_400() {
     );
     server.shutdown();
 }
+
+// docs/specs/sql-body-keys AC-1
+#[test]
+fn a_filter_or_parameters_in_the_body_are_refused_not_ignored() {
+    let (server, searches) = serve();
+    for (key, value) in [
+        ("filter", json!({"term": {"n": 1}})),
+        ("parameters", json!([{"type": "long", "value": 1}])),
+    ] {
+        let (status, reply) = post(
+            &server,
+            "/_plugins/_sql",
+            &json!({"query": "SELECT n FROM t", key: value}),
+        );
+        assert_eq!(status, 400, "{key}: {reply}");
+        assert!(reply.to_string().contains(key), "{key}: {reply}");
+    }
+    assert_eq!(
+        searches.load(Ordering::SeqCst),
+        0,
+        "a refusal runs no search"
+    );
+    // Empty and null forms of the keys stock treats as absent still run.
+    for extra in [json!({"parameters": []}), json!({"filter": null})] {
+        let mut body = json!({"query": "SELECT n FROM t"});
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let (status, reply) = post(&server, "/_plugins/_sql", &body);
+        assert_eq!(status, 200, "{reply}");
+    }
+}
