@@ -26,3 +26,46 @@ Resolution here is per index and sits behind the coordinator's reads (descriptor
 - Limited users cannot use `_bulk`, `_msearch` or `_mget`; per-item checks need the body parsed before the decision and are not done. They can search, count, read and write single documents, and create, delete and read the indices their patterns name.
 - Tenants, document-level and field-level security, and `/regex/` patterns are not enforced; a role using them is read for its actions and indices only.
 - Adds a data file (the stock static action groups and roles) and a router API (`routes()`, an action on a route, an `Authorizer`).
+
+
+## Multi-get body authorization amendment (2026-12-05)
+
+Multi-get supersedes the `all_access` body-route and alias-only rules above for
+its four GET/POST routes. Normal Dashboards users need saved-object reads
+without receiving administration privileges. Admission authenticates and checks
+tenant context; the handler parses the existing bounded body, checks all
+requested names, resolves each distinct name once, then checks requested names
+and resolved targets together using one held security snapshot. Only the exact
+`indices:data/read/mget` action supplies its scope. Fetch and refresh begin only
+after this complete check. The retained resolution prevents an alias change
+from redirecting a later fetch to an unchecked target.
+
+A denied name refuses the complete batch with 403. DLS/FLS/masking cannot be
+applied by the writer get path and are refused with typed 501, including when
+`_source` is false. Conflicting scopes grant nothing. Non-404 resolution errors
+can contain alias members not granted to the caller; secured batches refuse
+those with generic 501 before any response or data fetch. The only retained
+per-item resolution error is the resolver's missing requested-name 404. These
+are intentionally stricter than stock partial responses. Unavailable security
+configuration is 503. Identity-bearing calls without an installed authorizer
+are refused; a string identifying an internal user is not a bypass. Security-off
+HTTP requests retain their existing behavior. Multi-tenancy remains off.
+
+Cost: two existing cached policy checks per batch, independent of its document
+count. There is no new cache, format, timer, invalidation mechanism, LIST, policy
+write, update fan-out or recovery scan. Local revocation, bounded cross-node
+staleness and failure recovery remain those of SecurityState. Existing alias
+resolution is reused once per distinct name; concrete data reads retain the
+get path's cost. Refusals are audited through the existing bounded local queue.
+An alternative per-item authorization/response loop could release documents
+before discovering a denied item and risks mixing policy snapshots; it is
+rejected. Expanding multi-member aliases solely for authorization would add
+fan-out and is also rejected.
+
+Memory: the existing 1 MiB body and 10,000-item limits bound the borrowed-name
+vector to 20,000 string references (320 KiB on a 64-bit host), plus one retained
+resolution per distinct name. The vector capacity is checked and charged to
+the request-body pool before allocation; exhaustion returns 429. No document
+source is buffered by this check.
+Qualification and measured request budgets are recorded in
+[security-multi-get/VERIFIED.md](../specs/security-multi-get/VERIFIED.md).

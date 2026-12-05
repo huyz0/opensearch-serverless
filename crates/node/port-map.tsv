@@ -764,3 +764,6 @@ src/security_route/probes.rs	new		whoami and health, the small answers clients a
 src/sql_route/cursor.rs	new		stateless SQL cursors: the statement, fetch size and offset in the cursor, each page re-runs the statement (docs/specs/sql-cursors)
 src/sql_route/settings.rs	new		the SQL plugin settings read, and the refused write (docs/specs/sql-query-settings)
 src/query_settings.rs	new		the translation of a query settings write into cluster settings (docs/specs/sql-query-settings)
+src/security_mget.rs	new	-	Exact mget action on all body names and resolved targets against one snapshot; whole-batch refusal for restrictions or unverifiable resolution; uses existing policy cache and audit queue
+src/security_mget_test_rig.rs	new	-	Isolated policy and alias-change fixture over the real multi-get handler and emulator
+src/security_mget_tests.rs	new	-	Whole-batch identity, tenant, policy-race and warm request/byte regression tests
