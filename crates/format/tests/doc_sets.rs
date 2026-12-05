@@ -213,6 +213,18 @@ fn the_learning_to_rank_sets_have_their_own_directories_and_a_model_may_be_large
         "ltr/shop/models/blob-k"
     );
     assert_eq!(
+        doc_set_marker_key("ltr/shop/", DocKind::LtrFeatures).unwrap(),
+        "ltr/shop/features/_version"
+    );
+    assert_eq!(
+        doc_content_key("ltr/shop/", DocKind::LtrFeatures, "k").unwrap(),
+        "ltr/shop/features/blob-k"
+    );
+    assert_eq!(
+        DocKind::LtrFeatures.max_doc_bytes(),
+        oss_format::MAX_DOC_BYTES
+    );
+    assert_eq!(
         DocKind::LtrFeatureSets.max_doc_bytes(),
         oss_format::MAX_DOC_BYTES
     );

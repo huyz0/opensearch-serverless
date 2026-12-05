@@ -19,6 +19,10 @@ impl LtrService {
         for object in [Object::FeatureSet, Object::Model] {
             made |= self.set(&store, object)?.create().map_err(|e| failed(&e))?;
         }
+        // Not counted: a store made before features existed gets its set now.
+        self.set(&store, Object::Feature)?
+            .create()
+            .map_err(|e| failed(&e))?;
         if store != DEFAULT {
             let mut marker = self.marker(req, 0)?;
             match self.registry()?.put(&store, b"{}", true, &mut marker) {
@@ -47,7 +51,7 @@ impl LtrService {
     ) -> Result<(), RestError> {
         let store = Self::store_of(req)?;
         let mut marker = self.marker(req, 0)?;
-        for object in [Object::FeatureSet, Object::Model] {
+        for object in [Object::FeatureSet, Object::Model, Object::Feature] {
             let set = self.set(&store, object)?;
             let names = match set.names(&mut marker) {
                 Ok(n) => n,

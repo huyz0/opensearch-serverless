@@ -297,3 +297,82 @@ fn a_put_costs_one_get_and_two_puts_a_read_two_gets_and_nothing_lists() {
     assert_eq!(total(&r, S3Op::Get) - gets, 2, "a read");
     assert_eq!(total(&r, S3Op::List), 0);
 }
+
+// docs/specs/ltr-features AC-1, AC-2, AC-3
+#[test]
+fn a_standalone_feature_is_put_read_listed_and_deleted_in_its_store() {
+    let r = rig();
+    let feature =
+        r#"{"feature":{"name":"title","params":["q"],"template":{"match":{"title":"{{q}}"}}}}"#;
+    // no store yet: 404, and nothing is written
+    let none = call(&r, "PUT", "/_ltr/_feature/title", Some(feature));
+    assert_eq!(none.status, 404, "{}", none.text());
+    assert_eq!(call(&r, "GET", "/_ltr/_feature/title", None).status, 404);
+    assert_eq!(call(&r, "GET", "/_ltr/_feature", None).status, 404);
+    assert_eq!(call(&r, "PUT", "/_ltr", None).status, 200);
+    let put = call(&r, "PUT", "/_ltr/_feature/title", Some(feature));
+    assert_eq!(put.status, 201, "{}", put.text());
+    let again = call(&r, "POST", "/_ltr/_feature/title", Some(feature));
+    assert_eq!(again.status, 200, "{}", again.text());
+    let got = call(&r, "GET", "/_ltr/_feature/title", None).text();
+    for part in [
+        r#""_id":"feature-title""#,
+        r#""found":true"#,
+        r#""type":"feature""#,
+        r#""template_language":"mustache""#,
+        r#""params":["q"]"#,
+    ] {
+        assert!(got.contains(part), "{part} in {got}");
+    }
+    let other = r#"{"feature":{"name":"views","template":{"match_all":{}}}}"#;
+    assert_eq!(
+        call(&r, "PUT", "/_ltr/_feature/views", Some(other)).status,
+        201
+    );
+    let page = call(&r, "GET", "/_ltr/_feature?prefix=ti", None).text();
+    assert!(
+        page.contains(r#""value":1"#) && page.contains("feature-title"),
+        "{page}"
+    );
+    assert!(!page.contains("feature-views"), "{page}");
+    // a name that disagrees with the path, or a bad feature, is a 400
+    let clash = call(&r, "PUT", "/_ltr/_feature/other", Some(feature));
+    assert_eq!(clash.status, 400, "{}", clash.text());
+    let empty = call(&r, "PUT", "/_ltr/_feature/x", Some(r#"{"feature":{}}"#));
+    assert_eq!(empty.status, 400, "{}", empty.text());
+    // features and feature sets are separate objects
+    assert_eq!(call(&r, "GET", "/_ltr/_featureset/title", None).status, 404);
+    let gone = call(&r, "DELETE", "/_ltr/_feature/title", None);
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    assert_eq!(call(&r, "GET", "/_ltr/_feature/title", None).status, 404);
+    // a named store holds its own
+    assert_eq!(call(&r, "PUT", "/_ltr/shop", None).status, 200);
+    assert_eq!(
+        call(&r, "PUT", "/_ltr/shop/_feature/title", Some(feature)).status,
+        201
+    );
+    assert_eq!(call(&r, "GET", "/_ltr/_feature/title", None).status, 404);
+    // deleting the store removes its features
+    assert_eq!(call(&r, "DELETE", "/_ltr/shop", None).status, 200);
+    assert_eq!(
+        call(&r, "GET", "/_ltr/shop/_feature/title", None).status,
+        404
+    );
+}
+
+// docs/specs/ltr-features AC-4
+#[test]
+fn a_feature_costs_what_a_feature_set_costs_and_nothing_lists() {
+    let r = rig();
+    let feature = r#"{"feature":{"name":"title","template":{"match_all":{}}}}"#;
+    assert_eq!(call(&r, "PUT", "/_ltr", None).status, 200);
+    let (lists, gets) = (total(&r, S3Op::List), total(&r, S3Op::Get));
+    assert_eq!(
+        call(&r, "PUT", "/_ltr/_feature/title", Some(feature)).status,
+        201
+    );
+    assert_eq!(call(&r, "GET", "/_ltr/_feature/title", None).status, 200);
+    assert_eq!(call(&r, "GET", "/_ltr/_feature", None).status, 200);
+    assert_eq!(total(&r, S3Op::List), lists, "no LIST");
+    assert!(total(&r, S3Op::Get) - gets <= 12, "a handful of reads");
+}

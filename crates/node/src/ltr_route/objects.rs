@@ -87,6 +87,29 @@ pub(super) fn features(value: &Value) -> Result<Vec<Value>, Reason> {
     Ok(out)
 }
 
+/// Reads a standalone feature put, `{"feature":{"name"?,"params"?,"template"..}}`; the
+/// name is the path's. Returns the stored document.
+pub(super) fn feature_from_put(name: &str, body: &Value) -> Result<Value, Reason> {
+    check_name("feature", name)?;
+    let Some(feature) = body.get("feature").and_then(Value::as_object) else {
+        return bad("the body must hold a [feature] object");
+    };
+    if let Some(inner) = feature.get("name").and_then(Value::as_str)
+        && inner != name
+    {
+        return bad(format!(
+            "the feature [{inner}] does not match the path name [{name}]"
+        ));
+    }
+    let mut one = feature.clone();
+    one.insert("name".to_owned(), json!(name));
+    let mut checked = features(&Value::Array(vec![Value::Object(one)]))?;
+    let Some(feature) = checked.pop() else {
+        return bad("the body must hold a [feature] object");
+    };
+    Ok(json!({"name": name, "type": "feature", "feature": feature}))
+}
+
 impl FeatureSet {
     /// Reads a put's body, `{"featureset":{"name"?,"features":[..]}}`; the
     /// name is the path's.
