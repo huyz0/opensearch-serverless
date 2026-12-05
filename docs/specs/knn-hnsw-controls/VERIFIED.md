@@ -17,3 +17,31 @@ Two independent final source/design reviews cleared the qualification-marker sim
 Local Linux lacks userfaultfd, so physical demand-paged cold-vector behavior remains hosted-capability qualification. The tiny graph is a valid native-codec reader fixture because flush heuristics omit tiny graphs; it is not a fresh32-doc production flush or Java interoperability proof. No general recall, quantized/PQ reranking, stock on_disk, native Faiss file/model interchange, extended IVF/disk ANN or unpublished vector-search claim is made. Alias rewriting/refusals remain separate candidates.
 
 Final lint feedback: the first full pre-push attempt stopped before push on three unchecked slice-arithmetic expressions in a new HTTP oracle. Replaced them with checked chunk selection; focused server clippy passed and all3affected HTTP regressions passed in1.801s. Library source and the114-mutant inventory are unchanged. The full pre-push gate must run again on the resulting head.
+
+## Reader-package explain follow-up
+
+Hosted code job145593627545 on b0fd9786 returned green but reported two
+MISSED `knn::explain::serves` mutations before its existing external budget
+expired. This was a merge blocker. The complete local qualification included
+Node/Doc/compatibility packages; hosted mutations test only the changed package.
+The original local result was valid for that broader scope.
+
+Default Reader integration tests now execute actual searches on untouched native
+Lucene files, with only the descriptor's historical engine label varied. They
+compare stock-recorded explanation descriptions/tree shape and independently
+computed squared-L2 scores, and require filtered, boosted, radial and Lucene
+explanations to refuse. Ordinary searches for those shapes succeed first.
+Warm explain/refusal adds zero of each of the seven BlobStore operations and
+zero read bytes. Both tests passed in0.016s. Two independent focused test-strength
+reviews cleared the fix; no production code or mutation budget was changed.
+
+Fresh `cargo mutants -p oss-reader --all-features --in-diff <whole-diff>
+--re serves --in-place --baseline run --test-tool nextest --timeout60
+--cargo-arg=--test=it -- -E test(knn_explain) --no-tests fail` tested only this
+Reader oracle: baseline passed, all3 relevant candidates caught in48s, no
+survivors/timeouts/unviable cases. This includes both hosted survivors.
+Logs: `/tmp/knn-reader-explain-tests.log` and
+`/tmp/knn-hnsw-reader-explain-mutants.log`. The114-entry production inventory
+is unchanged; all other prior outcomes remain scoped as above. Latest-head
+full local gate, automated review and hosted qualification remain required
+before merge and are recorded in the PR.
