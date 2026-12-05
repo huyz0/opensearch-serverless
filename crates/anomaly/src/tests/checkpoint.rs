@@ -6,6 +6,61 @@
 
 use super::*;
 
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn hash_from(mut state: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        state ^= u64::from(byte);
+        state = state.wrapping_mul(0x0100_0000_01b3);
+    }
+    state
+}
+
+/// Every original one-byte mutation, with a valid checksum. The unchanged
+/// prefix is hashed once as offsets advance; restore still reads the full blob.
+fn for_each_corruption(good: &[u8], mut check: impl FnMut(&[u8])) {
+    let end = good.len() - 8;
+    let mut damaged = good.to_vec();
+    let mut prefix = FNV_OFFSET;
+    let mut start = 0;
+    for at in (40..end).step_by(307) {
+        prefix = hash_from(prefix, &good[start..at]);
+        start = at;
+        for flip in [0xFFu8, 0x01, 0x80] {
+            damaged[at] ^= flip;
+            let sum = hash_from(prefix, &damaged[at..end]);
+            damaged[end..].copy_from_slice(&sum.to_le_bytes());
+            check(&damaged);
+            damaged[at] ^= flip;
+        }
+    }
+}
+
+#[test]
+fn corruption_inputs_match_independent_full_checksums() {
+    for len in [8, 48, 49, 355, 356, 1_349] {
+        let good: Vec<u8> = (0..len).map(|n| (n * 31 + 7) as u8).collect();
+        let end = len - 8;
+        let mut cases = 0;
+        for_each_corruption(&good, |damaged| {
+            let at = 40 + (cases / 3) * 307;
+            let flip = [0xFFu8, 0x01, 0x80][cases % 3];
+            let mut expected = good.clone();
+            expected[at] ^= flip;
+            // Independent full-body reference: no resumed hash or shared buffer.
+            let sum = expected[..end]
+                .iter()
+                .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+                    (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+                });
+            expected[end..].copy_from_slice(&sum.to_le_bytes());
+            assert_eq!(damaged, expected, "length {len}, offset {at}, flip {flip}");
+            cases += 1;
+        });
+        assert_eq!(cases, (40..end).step_by(307).count() * 3);
+    }
+}
+
 #[test]
 fn a_restored_model_scores_the_next_thousand_points_as_the_one_that_kept_running() {
     let mut n = Lcg(2);
@@ -50,35 +105,16 @@ fn a_checkpoint_that_is_wrong_in_any_way_is_an_error_never_a_panic() {
         assert!(Model::restore(&b).is_err(), "bit flip at {at}");
     }
     // structural damage with a valid checksum: must be refused or survivable, never a panic
-    let sum = |b: &mut Vec<u8>| {
-        let n = b.len() - 8;
-        let h = {
-            let mut h = 0xcbf2_9ce4_8422_2325u64;
-            for &x in &b[..n] {
-                h ^= u64::from(x);
-                h = h.wrapping_mul(0x0100_0000_01b3);
-            }
-            h
-        };
-        b[n..].copy_from_slice(&h.to_le_bytes());
-    };
     let mut refused = 0;
-    for at in (40..good.len() - 8).step_by(307) {
-        for flip in [0xFFu8, 0x01, 0x80] {
-            let mut b = good.clone();
-            b[at] ^= flip;
-            sum(&mut b);
-            match Model::restore(&b) {
-                Err(_) => refused += 1,
-                Ok(mut restored) => {
-                    let mut ws2 = Workspace::new(restored.params());
-                    for t in 700..720u64 {
-                        let _ = restored.feed(&mut ws2, t, Some(&[50.0]));
-                    }
-                }
+    for_each_corruption(&good, |b| match Model::restore(b) {
+        Err(_) => refused += 1,
+        Ok(mut restored) => {
+            let mut ws2 = Workspace::new(restored.params());
+            for t in 700..720u64 {
+                let _ = restored.feed(&mut ws2, t, Some(&[50.0]));
             }
         }
-    }
+    });
     assert!(
         refused > 20,
         "structural damage was mostly accepted: {refused}"
