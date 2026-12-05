@@ -1,5 +1,5 @@
 //! docs/specs/builtin-analyzers: a booted node indexes and searches a text field with the
-//! `keyword`, `whitespace`, `simple` and `stop` analyzers.
+//! `keyword`, `whitespace`, `simple`, `stop` and `english` analyzers.
 
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 
@@ -77,6 +77,11 @@ fn builtin_analyzers_index_and_match_with_the_same_terms() {
     assert!(hits(r#"{"match":{"e":"john"}}"#));
     assert!(hits(r#"{"match":{"e":"pony"}}"#));
     assert!(!hits(r#"{"match":{"e":"of"}}"#));
+    assert!(hits(r#"{"match_phrase":{"e":"runs dog"}}"#));
+    assert!(!hits(r#"{"match_phrase":{"e":"dog john"}}"#));
+    assert!(hits(
+        r#"{"query_string":{"query":"pony","default_field":"e"}}"#
+    ));
     // A query_string term goes through the field's analyzer too.
     assert!(hits(
         r#"{"query_string":{"query":"Bar-1","default_field":"w"}}"#
