@@ -1,12 +1,14 @@
-//! Field aliases in a search: a name in a query or a sort is replaced by the
-//! path it names before the query is built, and any other part of the body
-//! that names an alias is refused rather than read as an unmapped field.
+//! Field aliases and pattern date fields in a search: an alias in a query or a
+//! sort is replaced by the path it names before the query is built, and any
+//! other part of the body that names an alias, or a date field whose `format`
+//! is a pattern (its values print in the default format), is refused rather
+//! than read wrongly.
 //!
-//! The rewrite runs only for an index whose mapping has an alias, so an index
+//! The work runs only for an index whose mapping has either, so an index
 //! without one pays nothing. A part that is not rewritten is refused by
-//! finding an alias name among its parsed values, which can refuse a value
-//! that happens to equal an alias name: the refusal is clear and the
-//! request can name the target instead.
+//! finding the name among its parsed values, which can refuse a value that
+//! happens to equal a field name: the refusal is clear and the request can
+//! name the target instead.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -21,6 +23,8 @@ use crate::mapping::Mapping;
 struct Aliases<'m> {
     mapping: &'m Mapping,
     names: BTreeSet<&'m str>,
+    /// The date fields with a pattern format, whose values print in the default format.
+    dates: BTreeSet<&'m str>,
 }
 
 fn refusal(alias: &str, part: &str) -> Failure {
@@ -42,14 +46,28 @@ impl Aliases<'_> {
         }
     }
 
-    /// Refuses a part that names an alias.
+    /// Refuses a part that names an alias or a pattern date field.
     fn refuse_if_named(&self, part: &str, value: &impl Debug) -> Result<(), Failure> {
+        self.refuse_names(part, value, true)
+    }
+
+    /// Refuses a part that names an alias, and with `dates` a pattern date field.
+    fn refuse_names(&self, part: &str, value: &impl Debug, dates: bool) -> Result<(), Failure> {
         // ALLOC: the part's text, once a request on an index with aliases.
         let text = format!("{value:?}");
         // ALLOC: one quoted name an alias, once a part.
         let quoted = |a: &&&str| text.contains(&format!("\"{a}\""));
-        match self.names.iter().find(quoted) {
-            Some(a) => Err(refusal(a, part)),
+        if let Some(a) = self.names.iter().find(quoted) {
+            return Err(refusal(a, part));
+        }
+        match self.dates.iter().find(quoted).filter(|_| dates) {
+            Some(d) => Err(Failure::plain(
+                "illegal_argument_exception",
+                // ALLOC: error path; one message.
+                format!(
+                    "the date field [{d}] has a pattern [format], which is not supported in [{part}] yet"
+                ),
+            )),
             None => Ok(()),
         }
     }
@@ -100,16 +118,17 @@ impl Aliases<'_> {
             More::MatchPhrasePrefix(m, _) => self.rename(&mut m.field),
             More::MultiMatch(m, _) => m.fields.iter_mut().for_each(|(f, _)| self.rename(f)),
             More::Nested(n, _) => self.query(&mut n.query)?,
-            other => self.refuse_if_named("query", other)?,
+            other => self.refuse_names("query", other, false)?,
         }
         Ok(())
     }
 }
 
 fn aliases(mapping: &Mapping) -> Option<Aliases<'_>> {
-    mapping.has_aliases().then(|| Aliases {
+    (mapping.has_aliases() || mapping.has_pattern_dates()).then(|| Aliases {
         mapping,
         names: mapping.alias_names(),
+        dates: mapping.pattern_date_names(),
     })
 }
 
@@ -121,7 +140,7 @@ fn aliases(mapping: &Mapping) -> Option<Aliases<'_>> {
 /// `illegal_argument_exception` for a query kind that names an alias and is
 /// not rewritten.
 pub fn resolve_query<'q>(query: &'q Query, mapping: &Mapping) -> Result<Cow<'q, Query>, Failure> {
-    let Some(a) = aliases(mapping) else {
+    let Some(a) = aliases(mapping).filter(|_| mapping.has_aliases()) else {
         return Ok(Cow::Borrowed(query));
     };
     let mut resolved = query.clone();

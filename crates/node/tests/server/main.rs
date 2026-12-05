@@ -42,6 +42,7 @@ mod boot_boolean_search;
 mod boot_buckets;
 mod boot_cat_templates;
 mod boot_composite_date;
+mod boot_date_format_reader;
 mod boot_doc_alias;
 mod boot_field_alias;
 mod boot_follow_search;

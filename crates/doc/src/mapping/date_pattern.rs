@@ -144,10 +144,37 @@ impl Pattern {
 
     /// Milliseconds since the epoch for `text`, or `None`.
     pub fn parse_millis(&self, text: &str) -> Option<i64> {
-        let f = self.fields(text)?;
+        self.parse_bound(text, false)
+    }
+
+    /// As [`Pattern::parse_millis`] for a range bound: with `round_up`, a time
+    /// field the pattern lacks takes its largest value (the round-up parser's
+    /// defaults), as an `lte` bound reads.
+    pub fn parse_bound(&self, text: &str, round_up: bool) -> Option<i64> {
+        let has = |f: fn(&Part) -> bool| self.0.iter().any(f);
+        let mut f = self.fields(text)?;
+        if round_up {
+            if !has(|p| matches!(p, Part::Hour(_))) {
+                f.hour = 23;
+            }
+            if !has(|p| matches!(p, Part::Minute(_))) {
+                f.minute = 59;
+            }
+            if !has(|p| matches!(p, Part::Second(_))) {
+                f.second = 59;
+            }
+            if !has(|p| matches!(p, Part::Fraction(_))) {
+                f.millis = 999;
+            }
+        }
         to_millis(
             f.year, f.month, f.day, f.hour, f.minute, f.second, f.millis, f.offset,
         )
+    }
+
+    /// Whether the pattern carries its own offset, so a `time_zone` does not apply.
+    pub fn has_offset(&self) -> bool {
+        self.0.iter().any(|p| matches!(p, Part::Offset))
     }
 
     /// The year, month and day of `text` when every field is in range but a
@@ -249,6 +276,19 @@ mod tests {
             read("yyyy-MM-dd HH:mm:ss.SSSSSS", "2024-01-02 03:04:05.123456"),
             Some(1_704_164_645_123)
         );
+    }
+
+    #[test]
+    fn a_round_up_bound_fills_the_time_it_lacks_with_its_largest() {
+        let p = Pattern::parse("yyyy-MM-dd").unwrap();
+        assert_eq!(p.parse_bound("2024-01-02", false), Some(1_704_153_600_000));
+        assert_eq!(p.parse_bound("2024-01-02", true), Some(1_704_239_999_999));
+        let t = Pattern::parse("yyyy-MM-dd HH").unwrap();
+        assert_eq!(
+            t.parse_bound("2024-01-02 03", true),
+            Some(1_704_167_999_999)
+        );
+        assert!(!p.has_offset() && Pattern::parse("strict_date_time").unwrap().has_offset());
     }
 
     #[test]

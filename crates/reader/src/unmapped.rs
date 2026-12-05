@@ -74,6 +74,7 @@ static AS_TEXT: Field = Field {
         stored: false,
         strict_z: false,
         ignore_malformed: false,
+        date_format: None,
     },
 };
 

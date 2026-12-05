@@ -190,7 +190,7 @@ fn what_the_constructing_parser_refuses_is_refused_with_its_message() {
 }
 
 const MAPPING: &str = r#"{"properties":{"at":{"type":"date"},"g":{"type":"geo_point"},
-    "tag":{"type":"keyword"},"year":{"type":"integer"},"fmt":{"type":"date","format":"yyyy"},
+    "tag":{"type":"keyword"},"year":{"type":"integer"},"fmt":{"type":"date","format":"basic_ordinal_date"},
     "hidden":{"type":"date","index":false,"doc_values":false}}}"#;
 
 const NOW: i64 = 1_700_000_000_000;

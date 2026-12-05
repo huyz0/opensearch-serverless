@@ -37,14 +37,24 @@ pub(crate) fn date_range(
     {
         cx.mark_volatile();
     }
+    let formats = cx
+        .mapping
+        .get(field)
+        .and_then(|f| f.fetch.date_format.as_deref());
     let lower = match from {
-        Some(v) => date_math::lower_bound_with(v.text(), include_lower, cx.now_millis, spec)
-            .map_err(|e| e.into_failure_in(v.text(), spec.format))?,
+        Some(v) => {
+            let (text, spec) = crate::date_bound::read(formats, v.text(), !include_lower, spec)?;
+            date_math::lower_bound_with(&text, include_lower, cx.now_millis, spec)
+                .map_err(|e| e.into_failure_in(&text, spec.format))?
+        }
         None => i64::MIN,
     };
     let upper = match to {
-        Some(v) => date_math::upper_bound_with(v.text(), include_upper, cx.now_millis, spec)
-            .map_err(|e| e.into_failure_in(v.text(), spec.format))?,
+        Some(v) => {
+            let (text, spec) = crate::date_bound::read(formats, v.text(), include_upper, spec)?;
+            date_math::upper_bound_with(&text, include_upper, cx.now_millis, spec)
+                .map_err(|e| e.into_failure_in(&text, spec.format))?
+        }
         None => i64::MAX,
     };
     if lower > upper {
