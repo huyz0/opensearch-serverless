@@ -6,6 +6,7 @@
 mod rig;
 mod support;
 
+use lucene_store::{DataOutput, Directory};
 use oss_blob::BlobStore;
 use oss_format::{CommitManifest, ManifestEntry};
 use oss_node::overlay_builder::TailFetcher;
@@ -50,13 +51,81 @@ fn manifest(bytes: &[u8], writer: Option<&str>, stage: i64) -> Vec<u8> {
     .unwrap()
 }
 
+// Native segment diagnostics contain the host kernel release and wall-clock
+// timestamp. Fix these before publishing, so the real stored/read bytes have
+// the same exact budgets on local and hosted Linux runners.
+fn publish(writing: &mut rig::Writing<'_>, ids: &[&str]) -> Vec<u8> {
+    let docs: Vec<_> = ids.iter().map(|id| (*id, r#"{"n":1}"#)).collect();
+    let published = writing.publish_docs_with(&docs, |dir| {
+        for segment in lucene_index::segment_infos::read_latest(dir)
+            .unwrap()
+            .segments
+        {
+            let name = format!("{}.si", segment.segment_name);
+            let original = dir.open(&name).unwrap();
+            let mut info =
+                lucene_index::segment_info::parse_for_commit(&original, &segment).unwrap();
+            println!(
+                "CLAIM_FLOOR original {name} diagnostics={:?}",
+                info.diagnostics
+            );
+            for (key, value) in &mut info.diagnostics {
+                let fixed = match key.as_str() {
+                    "os" => "Linux",
+                    "os.arch" => "amd64",
+                    "os.version" => "6.18.64",
+                    "timestamp" => "1700000000000",
+                    _ => continue,
+                };
+                *value = fixed.to_owned();
+            }
+            let fixed = lucene_index::segment_info::write(&info, "");
+            println!(
+                "CLAIM_FLOOR canonical {name} original_bytes={} canonical_bytes={}",
+                original.len(),
+                fixed.len()
+            );
+            // Native re-encoding preserves the format and recomputes checksum.
+            let parsed = lucene_index::segment_info::parse_for_commit(&fixed, &segment).unwrap();
+            assert_eq!(parsed.doc_count, info.doc_count);
+            assert_eq!(parsed.files, info.files);
+            if fixed.as_slice() == original.as_ref() {
+                continue;
+            }
+            dir.delete_file(&name).unwrap();
+            let mut output = dir.create_output(&name).unwrap();
+            output.write_bytes(&fixed);
+            output.close().unwrap();
+        }
+    });
+    let parsed = CommitManifest::parse(&published).unwrap();
+    let layout: Vec<_> = parsed
+        .files()
+        .iter()
+        .map(|file| (file.name.as_ref(), file.length, file.location.range()))
+        .collect();
+    println!(
+        "CLAIM_FLOOR manifest_bytes={} layout={layout:?}",
+        published.len()
+    );
+    published
+}
+
 #[test]
 fn rest_count_and_search_retain_claims_after_unanswered_fetches() {
     for route in ["/logs/_count", "/logs/_search"] {
         for warm in [false, true] {
             let root = oss_testkit::TempDir::new("claim-floor-http");
             let dir = lucene_store::ByteBuffersDirectory::new();
-            let fx = rig::fixture(root.path(), &dir, &["a", "b"]);
+            let fx = rig::fixture_with(
+                root.path(),
+                &dir,
+                (rig::DESCRIPTOR, rig::MAPPING),
+                "reader-1",
+                |w| {
+                    publish(w, &["a", "b"]);
+                },
+            );
             if warm {
                 assert_eq!(fx.search().status, 200);
             }
@@ -106,15 +175,17 @@ fn rest_writerless_reopens_refuse_stale_commits_and_accept_covering_commits() {
                     (rig::DESCRIPTOR, rig::MAPPING),
                     "reader-1",
                     |w| {
-                        first = w.publish(&["a", "b"]);
+                        first = publish(w, &["a", "b"]);
                     },
                 );
                 if warm {
                     assert_eq!(fx.search().status, 200);
                 }
                 let current = if covers {
-                    fx.writing
-                        .publish(&["c", "d", "e", "f", "g", "h", "i", "j", "k", "l"])
+                    publish(
+                        &mut fx.writing,
+                        &["c", "d", "e", "f", "g", "h", "i", "j", "k", "l"],
+                    )
                 } else {
                     first.clone()
                 };
@@ -224,6 +295,7 @@ fn measured(
     {
         assert_eq!(actual, expected, "{route} {label} {op:?}");
     }
+    println!("CLAIM_FLOOR observed {route} {label} ops={delta:?} bytes={read}");
     assert_eq!(read, expected_bytes, "{route} {label} bytes");
     oss_testkit::budget::check(keys.0, delta.into_iter().sum(), route);
     oss_testkit::budget::check(keys.1, read, route);
