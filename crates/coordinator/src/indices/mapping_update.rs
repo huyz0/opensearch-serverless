@@ -22,6 +22,7 @@ pub enum MappingPlan {
 pub fn status_of(ty: &str) -> u16 {
     match ty {
         "mapper_exception" => 500,
+        "circuit_breaking_exception" => 429,
         oss_doc::mapping::UNSUPPORTED => 501,
         _ => 400,
     }
@@ -51,6 +52,20 @@ pub fn plan_with(
     body: Option<&[u8]>,
     options: ParseOptions,
 ) -> Result<MappingPlan, Refusal> {
+    plan_with_reservation(current, body, options, &mut |_| Ok(()))
+}
+
+/// As [`plan_with`], reserving temporary legacy-template comparison heap only
+/// when comparison is reached. A later callback may replace its earlier permit.
+///
+/// # Errors
+/// As [`plan_with`], including the callback's refusal.
+pub fn plan_with_reservation(
+    current: Option<&str>,
+    body: Option<&[u8]>,
+    options: ParseOptions,
+    reserve: &mut dyn FnMut(usize) -> Result<(), MappingError>,
+) -> Result<MappingPlan, Refusal> {
     let body = body.filter(|b| !b.is_empty());
     let Some(body) = body else {
         return Err(Refusal::new(
@@ -60,7 +75,9 @@ pub fn plan_with(
         ));
     };
     let stored = Mapping::from_descriptor(current).map_err(refusal)?;
-    let update = Mapping::parse_with(body, options).map_err(refusal)?;
+    let update = stored
+        .parse_update_with_reservation(body, options, reserve)
+        .map_err(refusal)?;
     let merged = stored.merge(&update).map_err(refusal)?.to_json();
     if current.is_some() && merged == stored.to_json() {
         return Ok(MappingPlan::Unchanged);

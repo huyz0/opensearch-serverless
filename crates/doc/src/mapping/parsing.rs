@@ -1,0 +1,32 @@
+//! Mapping parse policy for fresh requests, stored descriptors and updates.
+
+use super::{Mapping, MappingError, ParseOptions};
+
+impl Mapping {
+    pub(super) fn parse_inner(
+        text: &[u8],
+        options: ParseOptions,
+        pinned: bool,
+        stored: bool,
+        previous: Option<super::knn_admission::Update<'_>>,
+    ) -> Result<Self, MappingError> {
+        let mapping = Self::parse_unwrapped(text)
+            .and_then(|m| m.check_join().map(|()| m))
+            .map_err(MappingError::failed_to_parse)?;
+        mapping.check_knn(options)?;
+        if !stored {
+            mapping.check_new_knn_encoders()?;
+            mapping.check_new_faiss_hnsw(previous)?;
+        }
+        mapping.check_nested(options)?;
+        mapping.check_aliases()?;
+        mapping.check_geo(options)?;
+        mapping.check_percolator(options)?;
+        if !pinned {
+            mapping.check_ext_analyzers()?;
+        }
+        // `MapperService` checks the limits after the parse, unwrapped.
+        mapping.check_limits()?;
+        Ok(mapping.preserve_stored_engine_omissions(stored))
+    }
+}

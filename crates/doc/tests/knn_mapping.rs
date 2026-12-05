@@ -183,17 +183,18 @@ fn a_stored_mapping_with_a_vector_field_is_read_whatever_the_setting() {
     assert!(Mapping::from_descriptor(Some(text)).is_ok());
 }
 
-// docs/specs/knn-default-method AC-1: the plugin's default is Faiss HNSW.
 #[test]
-fn a_field_with_no_method_or_no_engine_is_the_default_faiss_hnsw() {
-    for extra in [
-        "",
-        r#","method":{"name":"hnsw"}"#,
-        r#","space_type":"innerproduct""#,
-    ] {
+fn methodless_mappings_remain_accepted_and_new_implicit_faiss_methods_refuse() {
+    for extra in ["", r#","space_type":"innerproduct""#] {
         let mapping = Mapping::parse_with(field(extra).as_bytes(), ON);
         assert!(mapping.is_ok(), "{extra}: {:?}", mapping.err());
     }
+    let implicit = field(r#","method":{"name":"hnsw"}"#);
+    let error = Mapping::parse_with(implicit.as_bytes(), ON).unwrap_err();
+    assert!(error.is_unsupported());
+    assert!(error.reason.contains("native Faiss graph storage"));
+    let legacy = Mapping::from_descriptor(Some(&implicit)).unwrap();
+    assert!(!legacy.to_json().contains("engine"));
     // The default still meets the plugin's checks.
     let reason = |extra: &str| {
         Mapping::parse_with(field(extra).as_bytes(), ON)

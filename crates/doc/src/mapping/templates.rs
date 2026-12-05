@@ -90,6 +90,30 @@ fn patterns(key: &str, value: &Json) -> Result<Vec<String>, MappingError> {
 }
 
 impl Template {
+    pub(super) fn selects_faiss_hnsw(&self) -> bool {
+        super::knn_admission::template_selects(&self.mapping)
+    }
+
+    pub(super) fn equivalent_with_reservation(
+        &self,
+        other: &Self,
+        reserve: &mut dyn FnMut(usize) -> Result<(), MappingError>,
+    ) -> Result<bool, MappingError> {
+        if self == other {
+            return Ok(true);
+        }
+        if self.name != other.name || self.source.len() != other.source.len() {
+            return Ok(false);
+        }
+        let bytes = super::knn_template_compare::comparison_bytes(&self.source)
+            .saturating_add(super::knn_template_compare::comparison_bytes(&other.source));
+        reserve(bytes)?;
+        Ok(super::knn_template_compare::equivalent(
+            &self.source,
+            &other.source,
+        ))
+    }
+
     pub(super) fn check_knn_encoder(&self) -> Result<(), MappingError> {
         super::knn_encoder::check_template(&self.name, &self.mapping)
     }

@@ -25,10 +25,14 @@ fn new_binary_encoders_are_refused_even_with_stored_parse_options() {
     }
     for encoder in [r#""flat""#, r#""binary""#] {
         let mapping = LEGACY.replace(r#""binary""#, encoder);
-        assert_eq!(
-            Mapping::parse_with(mapping.as_bytes(), on()).is_ok(),
-            encoder == r#""flat""#
-        );
+        let error = Mapping::parse_with(mapping.as_bytes(), on()).unwrap_err();
+        assert!(error.is_unsupported());
+        assert!(error.reason.contains(if encoder == r#""flat""# {
+            "native Faiss graph storage"
+        } else {
+            "binary quantization is not supported"
+        }));
+        assert!(Mapping::from_descriptor(Some(&mapping)).is_ok());
     }
     let minimal = br#"{"properties":{"v":{"type":"knn_vector","dimension":2}}}"#;
     assert!(Mapping::parse_with(minimal, on()).is_ok());
@@ -72,7 +76,10 @@ fn binary_dynamic_templates_cannot_create_unquantized_fields() {
             .is_unsupported()
     );
     let plain = text.replace("binary", "flat");
-    assert!(Mapping::parse_with(plain.as_bytes(), on()).is_ok());
+    let error = Mapping::parse_with(plain.as_bytes(), on()).unwrap_err();
+    assert!(error.reason.contains("native Faiss graph storage"));
+    let legacy = Mapping::from_descriptor(Some(&plain)).unwrap();
+    assert!(legacy.templates()[0].build("v1", DynType::Double).is_ok());
     let multi = r#"{"dynamic_templates":[{"numbers":{"match":"v*","mapping":{"type":"long","fields":{"v":{"type":"knn_vector","dimension":1,"method":{"name":"hnsw","engine":"faiss","parameters":{"encoder":{"name":"binary"}}}}}}}}]}"#;
     let err = Mapping::parse_with(multi.as_bytes(), on()).unwrap_err();
     assert!(err.is_unsupported(), "{multi}: {err:?}");

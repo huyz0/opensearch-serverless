@@ -63,7 +63,9 @@ fn unrelated_updates_preserve_omission_and_all_parameters_in_each_mapper_positio
 fn echoes_keep_stored_origin_and_changed_fixed_methods_still_refuse() {
     let raw = format!(r#"{{"properties":{{"v":{METHOD}}}}}"#);
     let stored = Mapping::from_descriptor(Some(&raw)).unwrap();
-    let incoming = public(&raw);
+    let incoming = stored
+        .parse_update(raw.as_bytes(), ParseOptions::STORED)
+        .unwrap();
     assert_eq!(stored, incoming, "origin is not a method value");
     let echo = stored.merge(&incoming).unwrap().to_json();
     let json = parse(echo.as_bytes()).unwrap();
@@ -72,7 +74,12 @@ fn echoes_keep_stored_origin_and_changed_fixed_methods_still_refuse() {
             .get("engine")
             .is_none()
     );
-    let changed = public(&raw.replace("\"m\":4", "\"m\":8"));
+    let changed = stored
+        .parse_update(
+            raw.replace("\"m\":4", "\"m\":8").as_bytes(),
+            ParseOptions::STORED,
+        )
+        .unwrap();
     assert_ne!(
         stored, changed,
         "different immutable methods are different mappings"

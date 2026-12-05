@@ -84,3 +84,8 @@ src/mapping/analyzers.rs	new		the check that a built-in analyzer reads and searc
 src/mapping/knn_origin.rs	new		borrow stored mapper trees to retain omitted-engine provenance without changing records
 tests/knn_engine_origin.rs	new		stored engine omission, parameter retention, fixed-field echoes and public privilege boundary
 src/mapping/render.rs	port	server/src/main/java/org/opensearch/index/mapper/ParametrizedFieldMapper.java	leaf parameter rendering moved unchanged from mapping/field.rs, with stored omitted-engine provenance
+src/mapping/knn_admission.rs	new		fresh Faiss HNSW refusal, borrowed exact-location legacy eligibility, retained dynamic-template prefixes and lazy comparison reservation
+src/mapping/parsing.rs	new		mapping parse policy moved from mapping/mod.rs, with a per-update legacy admission context
+src/mapping/knn_template_compare.rs	new		indexed borrowed-member comparison preserving duplicate-key relative order and array priority
+tests/knn_faiss_admission.rs	new		fresh refusals, legacy eligibility, conditional reservation, template priority and duplicate-key semantics
+tests/knn_faiss_compare_memory.rs	new		production comparator heap measured against its callback reservation for empty, wide and deep objects
