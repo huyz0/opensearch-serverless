@@ -79,36 +79,62 @@ impl Routes for Local {
     }
 }
 
+#[derive(Default)]
+struct Gate {
+    closed: bool,
+    held: bool,
+}
+
 /// The search half: the hits the test says match, and the queries asked.
 #[derive(Default)]
 pub(crate) struct Matches {
     pub(crate) hits: Mutex<Vec<Hit>>,
     pub(crate) queries: Mutex<Vec<String>>,
     /// While true the search waits, holding a walk where a test can see it.
-    gate: Mutex<bool>,
-    opened: Condvar,
+    gate: Mutex<Gate>,
+    changed: Condvar,
 }
 
 impl Matches {
-    /// Holds every walk at its first search until [`Matches::open`].
+    /// Holds walks at their first search; closing does not wait for a walk to arrive.
     pub(crate) fn close(&self) {
-        *self.gate.lock().unwrap() = true;
+        *self.gate.lock().unwrap() = Gate {
+            closed: true,
+            held: false,
+        };
+    }
+
+    /// Waits at most ten seconds for a walk to reach the closed search gate.
+    pub(crate) fn wait_until_held(&self) {
+        let gate = self.gate.lock().unwrap();
+        let (gate, _) = self
+            .changed
+            .wait_timeout_while(gate, Duration::from_secs(10), |gate| !gate.held)
+            .unwrap();
+        assert!(
+            gate.closed && gate.held,
+            "no walk reached the closed search gate"
+        );
     }
 
     /// Lets the held walks go.
     pub(crate) fn open(&self) {
-        *self.gate.lock().unwrap() = false;
-        self.opened.notify_all();
+        self.gate.lock().unwrap().closed = false;
+        self.changed.notify_all();
     }
 }
 
 impl ShardMatches for Matches {
     fn newest(&self, _: &str, _: u32, query: &str) -> Result<Option<i64>, RestError> {
-        let mut closed = self.gate.lock().unwrap();
-        while *closed {
-            closed = self.opened.wait(closed).unwrap();
+        let mut gate = self.gate.lock().unwrap();
+        if gate.closed {
+            gate.held = true;
+            self.changed.notify_all();
         }
-        drop(closed);
+        while gate.closed {
+            gate = self.changed.wait(gate).unwrap();
+        }
+        drop(gate);
         self.queries.lock().unwrap().push(query.to_owned());
         Ok(self.hits.lock().unwrap().iter().map(|h| h.seq_no).max())
     }

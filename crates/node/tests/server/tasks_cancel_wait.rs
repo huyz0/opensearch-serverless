@@ -20,6 +20,7 @@ fn a_cancel_that_waits_answers_once_the_task_has_ended_and_times_out_while_it_ru
         "/_reindex?wait_for_completion=false",
         Some(&reindex("")),
     ));
+    r.matches.wait_until_held();
     let cancel = |query: &str| call(&r, "POST", &format!("/_tasks/{id}/_cancel{query}"), None);
     // The task is held at the gate, so it has not ended: the wait runs out.
     let waited = cancel("?wait_for_completion=true&timeout=300ms");
