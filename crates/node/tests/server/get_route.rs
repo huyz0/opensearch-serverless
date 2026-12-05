@@ -221,6 +221,24 @@ fn a_get_sees_a_write_no_refresh_has_made_visible() {
     );
 }
 
+// docs/specs/get-preference AC-1
+#[test]
+fn a_get_takes_preference_and_it_changes_nothing() {
+    let r = rig();
+    put(&r, "/docs/_doc/a", r#"{"n":1}"#);
+    for target in [
+        "/docs/_doc/a?preference=_local",
+        "/docs/_source/a?preference=_primary",
+    ] {
+        let reply = call(&r, "GET", target, None);
+        assert_eq!(reply.status, 200, "{target}: {}", reply.text());
+    }
+    assert_eq!(
+        call(&r, "HEAD", "/docs/_doc/a?preference=x", None).status,
+        200
+    );
+}
+
 #[test]
 fn a_deleted_or_unknown_id_is_not_found_and_head_has_no_body() {
     let r = rig();
