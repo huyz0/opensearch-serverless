@@ -391,6 +391,29 @@ fn a_plugin_indexes_documents_through_the_bulk_service() {
     }
 }
 
+// docs/specs/bulk-source-params AC-1, AC-2
+#[test]
+fn a_bulk_takes_source_false_and_refuses_the_forms_that_would_return_documents() {
+    let r = rig(1 << 20);
+    let text = post(&r, "POST", "/docs/_bulk?_source=false", TWO).text();
+    assert!(text.contains(r#""errors":false"#), "{text}");
+    assert!(!text.contains(r#""get""#), "{text}");
+    for bad in [
+        "_source=true",
+        "_source=title",
+        "_source_includes=title",
+        "_source_excludes=body",
+    ] {
+        let reply = post(&r, "POST", &format!("/docs/_bulk?{bad}"), TWO);
+        assert_eq!(reply.status, 400, "{bad}: {}", reply.text());
+        assert!(
+            reply.text().contains("illegal_argument_exception") && reply.text().contains("_source"),
+            "{bad}: {}",
+            reply.text()
+        );
+    }
+}
+
 #[test]
 fn a_bulk_accepts_timeout_and_wait_for_active_shards() {
     let r = rig(1 << 20);
