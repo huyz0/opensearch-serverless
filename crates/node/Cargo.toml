@@ -252,6 +252,3 @@ required-features = ["coordinator"]
 [[test]]
 name = "plugins_off_memory"
 required-features = ["reader", "writer", "coordinator"]
-
-[[test]]
-name = "knn_hnsw_controls"

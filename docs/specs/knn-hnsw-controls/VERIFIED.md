@@ -45,3 +45,13 @@ Logs: `/tmp/knn-reader-explain-tests.log` and
 is unchanged; all other prior outcomes remain scoped as above. Latest-head
 full local gate, automated review and hosted qualification remain required
 before merge and are recorded in the PR.
+
+## Manifest integration
+
+Merging native English exposed an append-only conflict between explicit Node
+test registrations. The HNSW registration is redundant: Cargo auto-discovers
+`tests/knn_hnsw_controls.rs`. Removing that entry retains the same test target
+(`cargo metadata --no-deps` verified name/kind/source path) and permits a normal
+follow-up push without rewriting branch history. The latest full gate and hosted
+CI must requalify this manifest revision; the previous11e71690 gate passed all
+9792 tests without retry at95.13%lines in1300s.
