@@ -30,7 +30,6 @@ use crate::writer::{JanitorPass, JanitorTimer, PassLimits, PublishTimer, WriterR
 
 pub use crate::assemble_config::Config;
 pub use crate::assemble_error::AssembleError;
-
 pub use crate::assemble_writer::{Drain, Writer};
 
 /// A node built and not yet listening.
@@ -271,7 +270,7 @@ pub fn assemble(
     let router = doc_route::routes(router, docs).map_err(AssembleError::Route)?;
     let gets = Arc::new(GetService::new(Arc::clone(&role)));
     search.set_doc_source(Arc::clone(&gets) as _);
-    let router = get_route::routes(router, gets).map_err(AssembleError::Route)?;
+    let router = get_route::routes(router, Arc::clone(&gets)).map_err(AssembleError::Route)?;
     let router = update_route::routes(
         router,
         Arc::new(
@@ -295,7 +294,7 @@ pub fn assemble(
     let router = crate::split_route::mount(router, config, &store, &role)?;
     let knn_models = crate::knn_model_cache::wire(config, &store, budget, &role);
     let plugin_settings = Arc::new(crate::plugin_gates::settings::PluginSettings::default());
-    let (router, sec) = crate::admin_assemble::register(
+    let (router, security) = crate::admin_assemble::register(
         router,
         &store,
         config,
@@ -304,6 +303,7 @@ pub fn assemble(
         knn_models.as_ref(),
         &plugin_settings,
     )?;
+    let sec = get_route::security::install(&gets, security)?;
     if let Some(state) = &sec {
         search.set_read_scope(Arc::new(crate::security_scope::SecurityScope::new(
             Arc::clone(state),

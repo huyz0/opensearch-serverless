@@ -5,4 +5,4 @@ Run on 2026-12-03 in a Linux sandbox: `cargo test -p oss-node --all-features --t
 - AC-1: `cat_thread_pool_draws_the_asking_nodes_pools_with_stock_columns` in crates/node/tests/nodes_routes.rs
 - AC-2: `cat_thread_pool_draws_the_asking_nodes_pools_with_stock_columns` in crates/node/tests/nodes_routes.rs
 - AC-3: `cat_recovery_answers_no_recoveries_with_stock_columns` in crates/node/tests/nodes_routes.rs
-- AC-4: `the_discovery_routes_are_cluster_monitor_actions_and_a_multi_get_needs_all_access` in crates/node/src/security_authz/tests.rs
+- AC-4: `the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_body` in crates/node/src/security_authz/tests.rs

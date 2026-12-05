@@ -23,7 +23,7 @@ Not in this change: tenants' enforcement, document-level and field-level securit
 - AC-7: The administrator is allowed everything; a user name holding a wildcard voids a `${user.name}` pattern. Test: `the_administrator_may_do_everything_and_user_names_in_patterns_are_literal`.
 - AC-8: A refused request is refused before its parameters, content type and body are looked at (a bad query parameter is still 403), and a refused request with a body closes the connection. Tests: `crates/rest/tests/authorizer.rs`.
 - AC-9: With security off no authorizer is installed. Test: `with_security_off_no_guard_is_installed`.
-- AC-10: A prefix (plugin) route and every body-carried-index route is refused to a user without `all_access`, for every method. Test: `routes_whose_indices_are_in_the_body_or_that_are_proxied_need_all_access`.
+- AC-10: A prefix (plugin) route and body-carried-index routes without a dedicated body authorizer require `all_access`. Multi-get is the explicit exception: [security-multi-get](../security-multi-get/SPEC.md) checks every requested name and resolved target for the mget action before a fetch. Tests: `routes_whose_indices_are_in_the_body_or_that_are_proxied_need_all_access`, `the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_body`, and the multi-get security regressions.
 
 ## S3 request budget
 

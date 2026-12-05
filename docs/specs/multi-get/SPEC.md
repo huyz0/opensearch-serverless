@@ -10,7 +10,7 @@ The stock compatibility sweep (2026-12-02): opensearch-py's `mget`, opensearch-j
 - The URL parameters `realtime`, `refresh`, `routing`, `_source`, `_source_includes` and `_source_excludes` apply to every document that does not set its own; `preference` is taken and changes nothing.
 - An empty request, a document with no index or no id, and more than 10,000 documents are refused with 400, the first three with stock's `action_request_validation_exception` words. The body is read to at most 1 MiB, its growth reserved first.
 - Each document is one get of its shard's owner (`GetService::fetch`, shared with the document get), so a multi get costs what its gets cost. The routes register with the get routes, on a node built with both the reader and writer features.
-- With security on, the route needs `all_access`: the body names its indices and no handler checks them yet, so it fails closed.
+- With security on, each requested name and resolved alias target needs unrestricted `indices:data/read/mget`; denied or restricted batches fail in full ([security-multi-get](../security-multi-get/SPEC.md)).
 
 No switch: the old behaviour was a refusal, and a multi get makes the requests the same gets would.
 
@@ -19,7 +19,7 @@ No switch: the old behaviour was a refusal, and a multi get makes the requests t
 - AC-1: a `docs` multi get answers each document in order as a get does, with its own `_source` filter, `found: false` for a missing id, and an `error` naming `index_not_found_exception` for a missing index.
 - AC-2: an `ids` multi get under `/{index}/_mget` answers each id, the URL's `_source_excludes` applied to each.
 - AC-3: no documents, a document with no index, a document with no id, a bad `_source` and more than 10,000 documents are refused with 400.
-- AC-4: with security on, `/_mget` and `/{index}/_mget` need `all_access`.
+- AC-4: with security on, `/_mget` and `/{index}/_mget` check the exact mget action on every requested name and alias target before any fetch. DLS/FLS/masking and unverifiable resolution are explicit refusals.
 - AC-5: with `refresh=true`, each shard the items name is refreshed once, however many of its documents are asked for.
 
 ## Tests

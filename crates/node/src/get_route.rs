@@ -5,6 +5,8 @@
 use std::collections::HashSet;
 use std::io::Write;
 use std::sync::Arc;
+#[cfg(feature = "reader")]
+use std::sync::OnceLock;
 
 use oss_rest::filter_path::Filter;
 use oss_rest::{
@@ -16,6 +18,10 @@ use oss_writer::index::Fetched;
 
 use crate::bulk_route::refresh;
 use crate::writer::WriterRole;
+
+#[cfg(feature = "reader")]
+#[path = "security_mget.rs"]
+pub(crate) mod security;
 
 /// What a get takes.
 const DOC_PARAMS: &[&str] = &[
@@ -51,6 +57,15 @@ enum Api {
 /// Serves the document get APIs over a [`WriterRole`].
 pub struct GetService {
     role: Arc<WriterRole>,
+    #[cfg(feature = "reader")]
+    mget_authorizer: OnceLock<Arc<dyn MultiGetAuthorizer>>,
+}
+
+/// Checks the names a multi-get batch will read before any document fetch.
+#[cfg(feature = "reader")]
+pub(crate) trait MultiGetAuthorizer: Send + Sync {
+    fn authorize(&self, req: &Request<'_>, names: &[&str]) -> Result<(), RestError>;
+    fn unresolved(&self, req: &Request<'_>) -> RestError;
 }
 
 /// The reason for a name no index or alias carries. A pattern or `_all` is
@@ -232,7 +247,53 @@ pub(crate) fn write_doc(
 impl GetService {
     /// A service reading from `role`.
     pub fn new(role: Arc<WriterRole>) -> Self {
-        Self { role }
+        Self {
+            role,
+            #[cfg(feature = "reader")]
+            mget_authorizer: OnceLock::new(),
+        }
+    }
+
+    #[cfg(feature = "reader")]
+    pub(crate) fn set_mget_authorizer(&self, authorizer: Arc<dyn MultiGetAuthorizer>) -> bool {
+        self.mget_authorizer.set(authorizer).is_ok()
+    }
+
+    #[cfg(feature = "reader")]
+    pub(crate) fn authorize_mget(
+        &self,
+        req: &Request<'_>,
+        names: &[&str],
+    ) -> Result<(), RestError> {
+        match self.mget_authorizer.get() {
+            Some(authorizer) => authorizer.authorize(req, names),
+            None if req.identity().is_none() => Ok(()),
+            None => Err(RestError::exception(
+                403,
+                Exception::new(
+                    "security_exception",
+                    "multi get has no configured body authorizer",
+                ),
+            )),
+        }
+    }
+
+    #[cfg(feature = "reader")]
+    pub(crate) fn authorize_mget_resolution_error(
+        &self,
+        req: &Request<'_>,
+    ) -> Result<(), RestError> {
+        match self.mget_authorizer.get() {
+            Some(authorizer) => Err(authorizer.unresolved(req)),
+            None if req.identity().is_none() => Ok(()),
+            None => Err(RestError::exception(
+                403,
+                Exception::new(
+                    "security_exception",
+                    "multi get has no configured body authorizer",
+                ),
+            )),
+        }
     }
 
     /// The index `name` stands for and the live document `id` in it, from

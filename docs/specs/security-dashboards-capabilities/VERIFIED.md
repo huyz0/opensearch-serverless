@@ -60,3 +60,6 @@ merged. The delivery PR records this rebased slice's exact-head full local gate,
 hosted CI and automatic review after execution. No assertion, cost budget,
 coverage floor, hook or migration check is bypassed. The actual UI login and
 end-to-end UI budget remain unverified for the startup failure recorded above.
+
+
+Follow-up 2026-12-05: [security-multi-get evidence](../security-multi-get/VERIFIED.md) records the official image reaching Home as a nonadministrator, actual bootstrap reads and complete measured cost windows. The optional API errors and unverified broader workflows remain explicit there.

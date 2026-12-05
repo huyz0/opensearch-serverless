@@ -171,10 +171,46 @@ fn handle(
     SourceAsk::new(fetch, &includes, &excludes)?;
     let body = read_body(req, MAX_BODY, "a multi get body is at most 1 MiB")?;
     let items = items(&body, default.as_deref())?;
+    let slots = items
+        .len()
+        .checked_mul(2)
+        .ok_or_else(|| RestError::simple(500, "multi get scratch size overflow"))?;
+    let scratch = slots
+        .checked_mul(std::mem::size_of::<&str>())
+        .ok_or_else(|| RestError::simple(500, "multi get scratch size overflow"))?;
+    req.body().reserve(scratch)?;
+    // ALLOC: at most MAX_DOCS requested names and MAX_DOCS resolved targets,
+    // borrowing their text; the complete vector capacity is reserved above.
+    let mut names = Vec::with_capacity(slots);
+    names.extend(items.iter().map(|item| item.index.as_str()));
+    names.sort_unstable();
+    names.dedup();
+    service.authorize_mget(req, &names)?;
     // ALLOC: one entry a shard refreshed, bounded by the items.
     let mut refreshed = HashSet::new();
     // ALLOC: one entry a distinct index name the items give, bounded by the items.
     let mut resolved: HashMap<&str, Result<IndexInfo, RestError>> = HashMap::new();
+    for name in &names {
+        resolved.insert(*name, service.resolve(name));
+    }
+    if resolved
+        .values()
+        .any(|index| index.as_ref().is_err_and(|error| error.status() != 404))
+    {
+        // Resolution errors can contain ungranted alias member names. The
+        // 404 from GetService::resolve names only the caller's requested name.
+        service.authorize_mget_resolution_error(req)?;
+    }
+    names.extend(
+        resolved
+            .values()
+            .filter_map(|index| index.as_ref().ok().map(|index| index.name.as_str())),
+    );
+    names.sort_unstable();
+    names.dedup();
+    // One held policy must allow every requested and concrete name together.
+    // No fetch or refresh precedes this check, even for the first good item.
+    service.authorize_mget(req, &names)?;
     let mut out = resp.start(200, Some(JSON), Length::Chunked, &[])?;
     out.write_all(b"{\"docs\":[")?;
     for (i, item) in items.iter().enumerate() {
@@ -187,9 +223,9 @@ fn handle(
             None => SourceAsk::new(fetch, &includes, &excludes),
         };
         let index = resolved
-            .entry(item.index.as_str())
-            .or_insert_with(|| service.resolve(&item.index))
-            .clone();
+            .get(item.index.as_str())
+            .cloned()
+            .unwrap_or_else(|| Err(RestError::simple(500, "multi get index was not resolved")));
         let got = source.and_then(|s| {
             service
                 .fetch_refreshing(

@@ -70,3 +70,10 @@ SDK. The HTTP edge may still perform its existing bounded drain. The SDK carries
 stored-principal attribution, without REST selection or token backend roles;
 stored no-header calls and calls without an identity retain that contract
 ([contract](../../docs/specs/plugin-rest-context-refusals/SPEC.md)).
+
+Multi-get security is checked after bounded body parsing: every requested name
+and resolved alias target needs unrestricted `indices:data/read/mget` in one
+policy snapshot. A denied name refuses the whole batch; DLS/FLS/masking and
+unverifiable resolution are explicit 501 responses. It reuses the existing
+policy cache and local audit queue, with no new store calls or polling. See
+[security-multi-get](../../docs/specs/security-multi-get/SPEC.md).

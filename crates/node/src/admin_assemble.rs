@@ -10,6 +10,7 @@ use oss_rest::Router;
 use crate::assemble::{AssembleError, Config};
 use crate::cat_route::{self, CatService};
 use crate::cluster_route::{self, ClusterService};
+use crate::get_route::security::Security;
 use crate::ingest_run::IngestPipelines;
 use crate::pipeline_route::{self, PipelineService};
 use crate::security_auth::{AuthGuard, Authenticator};
@@ -48,7 +49,7 @@ pub(crate) fn register(
     source: &Arc<crate::stored_script_source::ScriptSource>,
     knn_models: Option<&Arc<crate::knn_model_cache::ModelCache>>,
     plugin_settings: &Arc<crate::plugin_gates::settings::PluginSettings>,
-) -> Result<(Router, Option<Arc<SecurityState>>), AssembleError> {
+) -> Result<(Router, Option<Security>), AssembleError> {
     let store_error = |e: oss_meta::MetaError| AssembleError::Store(e.to_string());
     let settings = ClusterService::new(Arc::clone(store), &config.base, config.publish_tick_millis)
         .map_err(store_error)?
@@ -267,14 +268,13 @@ pub(crate) fn ingest_pipelines(
     IngestPipelines::configured(config, store)
 }
 
-/// The security routes, the authinfo route, and the guard that authenticates
-/// every request, over one snapshot of the configuration.
+/// The security routes and request guards over one configuration snapshot.
 fn security(
     router: Router,
     store: &Arc<dyn BlobStore>,
     config: &Config,
     budget: &MemoryBudget,
-) -> Result<(Router, Arc<SecurityState>), AssembleError> {
+) -> Result<(Router, Security), AssembleError> {
     let admin = config.security_admin.clone().ok_or_else(|| {
         AssembleError::Security(
             "serverless.security.enabled needs an administrator (OSS_SECURITY_ADMIN_USER and OSS_SECURITY_ADMIN_HASH)"
@@ -336,12 +336,12 @@ fn security(
             crate::security_ldap::Ldap::new(settings.clone()).map_err(AssembleError::Security)?;
         authenticator = authenticator.with_directory(directory);
     }
-    let guard = AuthGuard(Arc::new(authenticator), Some(audit));
+    let guard = AuthGuard(Arc::new(authenticator), Some(Arc::clone(&audit)));
     let router = crate::security_guard::trust(router, config.trusted_secret.as_deref());
     let router = router
         .with_guard(Arc::new(guard))
         .with_authorizer(Arc::new(authorizer));
-    Ok((router, state))
+    Ok((router, Security { state, audit }))
 }
 
 /// The names a take and a restore refuse, as the node is configured.
@@ -378,7 +378,7 @@ mod tests {
         store: &Arc<dyn BlobStore>,
         config: &Config,
         budget: &MemoryBudget,
-    ) -> Result<(Router, Option<Arc<SecurityState>>), AssembleError> {
+    ) -> Result<(Router, Option<Security>), AssembleError> {
         let (source, none) = (script_source(store, config, budget)?, Arc::default());
         super::register(router, store, config, budget, &source, None, &none)
     }
