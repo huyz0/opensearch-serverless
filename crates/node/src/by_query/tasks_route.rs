@@ -26,7 +26,7 @@ fn answer(
         .ok_or_else(|| RestError::illegal_argument("a task id is required"))?;
     let user = req.principal().unwrap_or_default();
     let target = service.tasks.route(&text)?;
-    let read = || -> Result<(u16, String), RestError> {
+    let read_as = |cancel: bool| -> Result<(u16, String), RestError> {
         let (number, remote) = match &target {
             Target::Local(number) => (*number, None),
             Target::Remote { node, number } => (*number, Some(node)),
@@ -44,19 +44,28 @@ fn answer(
         };
         Ok((status, body))
     };
-    let (status, body) = match wait_of(req, cancel)? {
-        Some(timeout) => wait_for(&text, timeout, read)?,
-        None => read()?,
+    let wait = wait_of(req)?;
+    let (status, body) = match wait {
+        // A cancel answers with the task it cancelled once that task has ended: the waits read
+        // it without cancelling again, and a task gone from the finished set has ended too.
+        Some(timeout) if cancel => {
+            let cancelled = read_as(true)?;
+            if cancelled.0 != 200 {
+                cancelled
+            } else {
+                wait_for(&text, timeout, || read_as(false))?;
+                cancelled
+            }
+        }
+        Some(timeout) => wait_for(&text, timeout, || read_as(false))?,
+        None => read_as(cancel)?,
     };
     resp.send(status, JSON, body.as_bytes())
 }
 
-/// How long `GET /_tasks/{id}` waits for the task to end: none unless
+/// How long `GET /_tasks/{id}`, or a cancel, waits for the task to end: none unless
 /// `wait_for_completion=true`, then `timeout` (core's 30 s when not given).
-fn wait_of(req: &Request<'_>, cancel: bool) -> Result<Option<Duration>, RestError> {
-    if cancel {
-        return Ok(None);
-    }
+fn wait_of(req: &Request<'_>) -> Result<Option<Duration>, RestError> {
     let wait = match req.param("wait_for_completion").as_deref() {
         None | Some("false") => false,
         Some("true") => true,
@@ -268,7 +277,7 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
         .route(
             Method::Post,
             "/_tasks/{task_id}/_cancel",
-            &[],
+            &["wait_for_completion", "timeout", "reason"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| answer(&cancels, req, resp, true),
         )
 }
