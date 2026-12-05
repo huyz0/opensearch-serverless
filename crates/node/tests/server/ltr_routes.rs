@@ -376,3 +376,67 @@ fn a_feature_costs_what_a_feature_set_costs_and_nothing_lists() {
     assert_eq!(total(&r, S3Op::List), lists, "no LIST");
     assert!(total(&r, S3Op::Get) - gets <= 12, "a handful of reads");
 }
+
+// docs/specs/ltr-features AC-5
+#[test]
+fn stored_features_join_a_set_by_name_or_prefix_and_merge_replaces() {
+    let r = rig();
+    assert_eq!(call(&r, "PUT", "/_ltr", None).status, 200);
+    for (name, field) in [("title_a", "a"), ("title_b", "b"), ("views", "v")] {
+        let body = format!(
+            r#"{{"feature":{{"name":"{name}","template":{{"match":{{"{field}":"x"}}}}}}}}"#
+        );
+        assert_eq!(
+            call(&r, "PUT", &format!("/_ltr/_feature/{name}"), Some(&body)).status,
+            201
+        );
+    }
+    let by_prefix = call(&r, "POST", "/_ltr/_featureset/fs/_addfeatures/title*", None);
+    assert_eq!(by_prefix.status, 201, "{}", by_prefix.text());
+    let set = call(&r, "GET", "/_ltr/_featureset/fs", None).text();
+    assert!(set.contains("title_a") && set.contains("title_b"), "{set}");
+    assert!(!set.contains("views"), "{set}");
+    // a name already in the set is refused, unless merging
+    let dup = call(
+        &r,
+        "POST",
+        "/_ltr/_featureset/fs/_addfeatures/title_a",
+        None,
+    );
+    assert_eq!(dup.status, 400, "{}", dup.text());
+    let changed = r#"{"feature":{"name":"title_a","template":{"match":{"z":"x"}}}}"#;
+    assert_eq!(
+        call(&r, "PUT", "/_ltr/_feature/title_a", Some(changed)).status,
+        200
+    );
+    let merged = call(
+        &r,
+        "POST",
+        "/_ltr/_featureset/fs/_addfeatures/title_a?merge=true",
+        None,
+    );
+    assert_eq!(merged.status, 200, "{}", merged.text());
+    let set = call(&r, "GET", "/_ltr/_featureset/fs", None).text();
+    assert!(
+        set.contains(r#""z":"x""#) && set.matches("title_a").count() == 1,
+        "{set}"
+    );
+    // no match, or a store that was never made, is a 404
+    let none = call(&r, "POST", "/_ltr/_featureset/fs/_addfeatures/nope*", None);
+    assert_eq!(none.status, 404, "{}", none.text());
+    let gone = call(
+        &r,
+        "POST",
+        "/_ltr/other/_featureset/fs/_addfeatures/x",
+        None,
+    );
+    assert_eq!(gone.status, 404, "{}", gone.text());
+    // a bad merge flag is a 400
+    let bad = call(
+        &r,
+        "POST",
+        "/_ltr/_featureset/fs/_addfeatures/views?merge=maybe",
+        None,
+    );
+    assert_eq!(bad.status, 400, "{}", bad.text());
+}

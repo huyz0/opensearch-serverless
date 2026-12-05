@@ -7,6 +7,7 @@
 //! is the marker's read, the content's write and the marker's swap; a read
 //! the marker's read and the content's; nothing lists.
 
+mod add_stored;
 mod models;
 mod objects;
 mod routes;
