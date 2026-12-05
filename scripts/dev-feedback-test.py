@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Planted regressions for edit selection, failure propagation and timing reports."""
+"""Planted regressions for edit feedback, mutation profiles and timing reports."""
 import importlib.util
 import os
 import pathlib
@@ -178,6 +178,45 @@ class Feedback(unittest.TestCase):
         output = "\n".join(timing.summarize(retried))
         self.assertIn("9.100s FAIL,PASS", output)
         self.assertIn("observed attempts=2", output)
+
+    def test_mutation_profile_defaults_only_for_nextest_and_preserves_explicit_choice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "scripts/lib").mkdir(parents=True)
+            (root / "bin").mkdir()
+            write_lf(root / "scripts/mutants.sh", (HERE / "mutants.sh").read_text())
+            write_lf(root / "scripts/lib/py.sh", (HERE / "lib/py.sh").read_text())
+            fake = root / "bin/cargo"
+            write_lf(fake, '''#!/usr/bin/env bash
+if [ "$*" = "mutants --version" ]; then exit 0; fi
+if [ "$*" = "nextest --version" ]; then exit "$NEXTEST_STATUS"; fi
+printf '%s\\n' "${NEXTEST_PROFILE-unset}" > "$PROFILE_RECORD"
+printf '%s\\n' "$@" > "$ARGS_RECORD"
+exit "$MUTANTS_STATUS"
+''')
+            fake.chmod(0o755)
+            clean = {k: v for k, v in fixture_env().items()
+                     if k not in ("NEXTEST_PROFILE", "MUTANTS_IN_PLACE", "MUTANTS_BASELINE")}
+            env = {**clean, "PATH": f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                   "PROFILE_RECORD": str(root / "profile"), "ARGS_RECORD": str(root / "args")}
+            for status, explicit, expected in ((0, None, "mutants"), (0, "ci", "ci"),
+                                               (0, "default", "default"), (0, "custom", "custom"),
+                                               (0, "", ""), (1, None, "unset"), (1, "ci", "ci")):
+                wanted = ["mutants", "--workspace", "--all-features", "--exclude",
+                          "crates/*/src/main.rs", "--timeout-multiplier", "3",
+                          "--minimum-test-timeout", "60"]
+                if status == 0:
+                    wanted += ["--test-tool", "nextest"]
+                for code in (0, 2):
+                    with self.subTest(nextest_status=status, explicit=explicit, result=code):
+                        chosen = {**env, "NEXTEST_STATUS": str(status), "MUTANTS_STATUS": str(code)}
+                        if explicit is not None:
+                            chosen["NEXTEST_PROFILE"] = explicit
+                        result = subprocess.run(["bash", "scripts/mutants.sh", "--all"],
+                                                cwd=root, env=chosen, capture_output=True, text=True)
+                        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                        self.assertEqual((root / "profile").read_text().strip(), expected)
+                        self.assertEqual((root / "args").read_text().splitlines(), wanted)
 
 
 if __name__ == "__main__":

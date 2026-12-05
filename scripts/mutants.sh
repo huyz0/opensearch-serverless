@@ -29,7 +29,12 @@ fi
 # the longest single test (18 s) being the floor. Doctests are not run by it;
 # the PR's tests step runs them.
 test_tool=()
-if cargo nextest --version >/dev/null 2>&1; then test_tool=(--test-tool nextest); fi
+if cargo nextest --version >/dev/null 2>&1; then
+  test_tool=(--test-tool nextest)
+  # Let unit assertions reject a mutant before integration deadlines. An
+  # explicit profile still wins; the profile changes order, not selection.
+  export NEXTEST_PROFILE="${NEXTEST_PROFILE-mutants}"
+fi
 # A test timeout auto-set from a cached baseline can be a few seconds, which a
 # suite of socket tests with 5 s call deadlines outlasts when a mutant makes
 # every call wait for its deadline: such a mutant is caught, not hung.
