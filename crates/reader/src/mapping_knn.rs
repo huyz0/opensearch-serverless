@@ -80,6 +80,30 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn nonobject_method_metadata_does_not_consume_sibling_fields() {
+        for (method, engine) in [
+            ("null", Engine::Lucene),
+            ("12", Engine::Lucene),
+            (r#""unknown""#, Engine::Lucene),
+            ("[]", Engine::Lucene),
+            (
+                r#"{"name":"hnsw","parameters":null,"engine":"faiss","space_type":"innerproduct"}"#,
+                Engine::Faiss,
+            ),
+        ] {
+            let body = format!(
+                r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":3,"method":{method}}},"neighbor":{{"type":"keyword","doc_values":false}}}}}}"#
+            );
+            let mapping = Mapping::from_json(&body).unwrap();
+            let vector = mapping.get("v").unwrap().knn.unwrap();
+            assert_eq!(vector.dimension, 3, "{body}");
+            assert_eq!(vector.engine, engine, "{body}");
+            assert!(!vector.controls_qualified, "{body}");
+            assert!(!mapping.get("neighbor").unwrap().doc_values, "{body}");
+        }
+    }
+
+    #[test]
     fn a_replacement_method_does_not_inherit_previous_search_effort() {
         let mapping = Mapping::from_json(
             r#"{"properties":{"v":{"type":"knn_vector","dimension":3,"method":{"name":"hnsw","engine":"lucene","parameters":{"ef_search":123}},"method":{"name":"hnsw","engine":"lucene"}}}}"#,
@@ -96,6 +120,10 @@ mod tests {
             (json!({"method":{"name":"hnsw"}}), false),
             (json!({"method":{"name":"hnsw","engine":"faiss"}}), false),
             (json!({"method":{"name":"hnsw","engine":"lucene"}}), true),
+            (
+                json!({"model_id":"trained","method":{"name":"hnsw","engine":"lucene"}}),
+                false,
+            ),
             (
                 json!({"data_type":"half_float","method":{"name":"hnsw","engine":"lucene"}}),
                 false,

@@ -110,9 +110,9 @@ pub(crate) fn reserved<S: BlobStore + 'static>(
         let Some(field) = shard.meta.mapping.get(&knn.field).and_then(|f| f.knn) else {
             return;
         };
-        if shard.meta.mapping.model_of(&knn.field).is_some()
-            || field.byte
-            || (field.engine != Engine::Lucene || !field.controls_qualified)
+        // Stored qualification already excludes models, byte/typed formats
+        // and every non-plain engine, encoder or mode.
+        if !field.controls_qualified
             || usize::try_from(field.dimension).ok() != Some(knn.vector.len())
         {
             return;

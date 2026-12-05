@@ -99,6 +99,31 @@ fn measure(shard: &OpenShard<FsStore>, small: bool) {
             window.live_bytes()
         );
     }
+    if !small {
+        use lucene_codecs::hnsw::HnswGraphView;
+        // Check the fixture's persisted opt-in after the measured queries;
+        // validation must not move their cold setup out of the measurement.
+        for segment in shard.reader.segment_readers() {
+            let number = segment
+                .field_infos()
+                .fields
+                .iter()
+                .find(|f| f.name == "v")
+                .unwrap()
+                .number;
+            let (_, reader) = segment.knn_vectors_for(number).unwrap().unwrap();
+            let reader = reader.unwrap();
+            let graph = reader
+                .graph(number)
+                .unwrap()
+                .expect("large graph is present");
+            assert_eq!(
+                graph.max_conn(),
+                2,
+                "fixture graph settings must reach the codec"
+            );
+        }
+    }
 }
 
 #[test]
@@ -124,6 +149,8 @@ fn the_candidate_limit_fits_the_bytes_reserved_before_search() {
         if small {
             spec = spec.with_vector_graph(512, 32);
             spec.compound = false;
+        } else {
+            spec = spec.with_vector_graph(2, 4);
         }
         let mut files = blobs("", &spec);
         if small {

@@ -133,6 +133,7 @@ fn hnsw_controls_reserve_hybrid_filters_and_refuse_unsupported_options_before_ru
     };
     let small = serve(256 << 10);
     let large = serve(16 << 20);
+    let malformed = serve(1 << 20);
     let call = |server: &Server, body: Value| {
         support::request(
             server.local_addr(),
@@ -145,6 +146,18 @@ fn hnsw_controls_reserve_hybrid_filters_and_refuse_unsupported_options_before_ru
     assert_eq!(plain.status, 200, "{}", plain.text());
     let warm_large = call(&large, json!({"size":1,"query":{"term":{"tag":"t0"}}}));
     assert_eq!(warm_large.status, 200, "{}", warm_large.text());
+    let warm_malformed = call(&malformed, json!({"size":0}));
+    assert_eq!(warm_malformed.status, 200, "{}", warm_malformed.text());
+    let invalid = json!({"query":{"knn":{"v":{"vector":vec![0;16000],"k":3,"method_parameters":{"ef_search":10000}}}},"size":1});
+    let counts = S3Op::ALL.map(|op| store.store().meter().count(op));
+    let bytes = store.store().meter().bytes_read();
+    let executed = oss_reader::knn::stats::snapshot();
+    let refused = call(&malformed, invalid);
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(refused.text().contains("dimension"), "{}", refused.text());
+    assert_eq!(oss_reader::knn::stats::snapshot(), executed);
+    assert_eq!(S3Op::ALL.map(|op| store.store().meter().count(op)), counts);
+    assert_eq!(store.store().meter().bytes_read(), bytes);
     let query = controlled();
     for body in [
         json!({"query":query,"size":3}),
@@ -190,10 +203,13 @@ fn hnsw_controls_reserve_hybrid_filters_and_refuse_unsupported_options_before_ru
         "other-method",
     ] {
         let path = format!("/{index}/_search");
-        let warm = support::request(large.local_addr(), "POST", &path, Some(br#"{"size":0}"#));
-        assert_eq!(warm.status, 200, "{}", warm.text());
+        for server in [&small, &large] {
+            let warm = support::request(server.local_addr(), "POST", &path, Some(br#"{"size":0}"#));
+            assert_eq!(warm.status, 200, "{}", warm.text());
+        }
         for options in [
             json!({"method_parameters":{"ef_search":10}}),
+            json!({"method_parameters":{"ef_search":10000}}),
             json!({"rescore":false}),
             json!({"rescore":true}),
             json!({"rescore":{}}),
@@ -207,18 +223,21 @@ fn hnsw_controls_reserve_hybrid_filters_and_refuse_unsupported_options_before_ru
             let counts = S3Op::ALL.map(|op| store.store().meter().count(op));
             let bytes = store.store().meter().bytes_read();
             let executed = oss_reader::knn::stats::snapshot();
-            let reply = support::request(large.local_addr(), "POST", &path, Some(body.as_bytes()));
-            assert_eq!(reply.status, 400, "{}", reply.text());
-            assert!(
-                reply
-                    .text()
-                    .contains("require explicit [lucene] full-float storage"),
-                "{}",
-                reply.text()
-            );
-            assert_eq!(oss_reader::knn::stats::snapshot(), executed);
-            assert_eq!(S3Op::ALL.map(|op| store.store().meter().count(op)), counts);
-            assert_eq!(store.store().meter().bytes_read(), bytes);
+            for server in [&small, &large] {
+                let reply =
+                    support::request(server.local_addr(), "POST", &path, Some(body.as_bytes()));
+                assert_eq!(reply.status, 400, "{}", reply.text());
+                assert!(
+                    reply
+                        .text()
+                        .contains("require explicit [lucene] full-float storage"),
+                    "{}",
+                    reply.text()
+                );
+                assert_eq!(oss_reader::knn::stats::snapshot(), executed);
+                assert_eq!(S3Op::ALL.map(|op| store.store().meter().count(op)), counts);
+                assert_eq!(store.store().meter().bytes_read(), bytes);
+            }
         }
     }
     // Explicit Lucene explanation refusals precede both ordinary and hybrid preparation.
