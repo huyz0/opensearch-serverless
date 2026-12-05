@@ -32,3 +32,9 @@ Opening published commits, the page cache over ranged segment reads, tail-record
 `overlay::Ready` (a finished overlay with the commit's copies of its ids) and the `overlay::OverlaySource` trait are what a search asks for the overlay of the shard it serves: finished, or nothing (contract: [docs/specs/reader-overlay-source/SPEC.md](../../docs/specs/reader-overlay-source/SPEC.md)).
 
 `overlay::local_checkpoint` reads the local checkpoint a commit holds from its user data, and `IndexMeta::mapping_json` keeps the mapping's JSON source for the overlay builder (contract: [docs/specs/reader-overlay-checkpoint/SPEC.md](../../docs/specs/reader-overlay-checkpoint/SPEC.md)).
+
+Explicit full-float HNSW top-k controls preserve query `ef_search` and `rescore`
+choices, bound candidate depth separately from final k, and reserve scratch for
+prepared hybrid filters. Model/radial rescore and unserved radial depth receive
+explicit refusals. Stored codecs, engine defaults and unsupported storage modes
+are unchanged. See `docs/specs/knn-hnsw-controls`.

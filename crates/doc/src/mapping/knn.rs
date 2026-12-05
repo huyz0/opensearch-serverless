@@ -54,7 +54,7 @@ impl KnnMethod {
     /// `HashMap` holds the two this method takes.
     pub fn write_json(&self, out: &mut String) {
         out.push_str("{\"engine\":");
-        super::json::write_str(out, self.engine.as_deref().unwrap_or("lucene"));
+        super::json::write_str(out, self.engine.as_deref().unwrap_or("faiss"));
         out.push_str(",\"space_type\":");
         super::json::write_str(out, self.space.as_deref().unwrap_or("l2"));
         out.push_str(",\"name\":");
@@ -66,7 +66,7 @@ impl KnnMethod {
                 out.push('{');
                 let mut first = true;
                 // The order Java's `HashMap` holds the keys in.
-                let order: &[&str] = if self.engine.as_deref() == Some("faiss") {
+                let order: &[&str] = if self.engine.as_deref().unwrap_or("faiss") == "faiss" {
                     &["ef_search", "ef_construction", "m", "encoder"]
                 } else {
                     &["ef_construction", "m"]

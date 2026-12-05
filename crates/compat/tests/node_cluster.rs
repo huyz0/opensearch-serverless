@@ -179,6 +179,17 @@ fn replay_full(fixture: Fixture, knn: bool, security: bool, nested: bool) -> Vec
 
 /// [`replay_full`] with `geo_point` fields accepted on or off.
 fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bool) -> Vec<String> {
+    replay_geo_qualified(fixture, knn, security, nested, geo, &[])
+}
+
+fn replay_geo_qualified(
+    fixture: Fixture,
+    knn: bool,
+    security: bool,
+    nested: bool,
+    geo: bool,
+    refusals: &[(&str, &str)],
+) -> Vec<String> {
     let fixtures = vec![fixture];
     let store = Arc::new(Emulator::new(1 << 28, 9));
     let budget = MemoryBudget::new(
@@ -224,25 +235,17 @@ fn replay_geo(fixture: Fixture, knn: bool, security: bool, nested: bool, geo: bo
             &budget,
         )
         .expect("starts");
-    let mut target = Shell(
+    let target = Shell(
         HttpTarget {
             addr: running.addr(),
         },
         security.then(|| format!("admin:{ADMIN_PASSWORD}")),
         geo,
     );
+    let mut target = knn_controls::RefusalTarget::new(target, &fixtures[0], refusals);
     let report = run_suite(&mut target, &fixtures);
-    let failed: Vec<String> = report
-        .fixtures
-        .iter()
-        .flat_map(|f| {
-            f.steps
-                .iter()
-                .filter(|s| s.outcome != StepOutcome::Passed)
-                .map(move |s| format!("{} / {}: {:?}", f.name, s.name, s.outcome))
-        })
-        .collect();
-    failed
+    target.complete();
+    knn_controls::classify(&report, refusals)
 }
 
 #[test]
@@ -343,6 +346,8 @@ mod geo;
 mod hybrid;
 #[path = "node_cluster/knn_admin.rs"]
 mod knn_admin;
+#[path = "node_cluster/knn_controls.rs"]
+mod knn_controls;
 #[path = "node_cluster/knn_nested.rs"]
 mod knn_nested;
 #[path = "node_cluster/security.rs"]
@@ -402,7 +407,7 @@ fn an_assembled_node_answers_every_knn_search_fixture_as_the_stock_plugin_did() 
 }
 
 #[test]
-fn an_assembled_node_answers_the_faiss_search_options_as_the_stock_plugin_did() {
+fn an_assembled_node_preserves_untuned_faiss_search_and_refuses_unqualified_tuning() {
     let mut fixtures: Vec<Fixture> = load_dir(&root().join("compat/knn-options"))
         .expect("fixtures load")
         .into_iter()
@@ -412,9 +417,43 @@ fn an_assembled_node_answers_the_faiss_search_options_as_the_stock_plugin_did() 
     assert_eq!(fixtures.len(), 1);
     let mut fixture = fixtures.remove(0);
     // The plugin's stats, warmup, cache and model routes have their own tests.
-    fixture.steps.truncate(24);
+    let index = fixture.steps[0].request.path.clone();
+    fixture.steps.retain(|step| {
+        matches!(step.name.as_str(), "create" | "bulk")
+            || step.request.path == format!("{index}/_search")
+    });
+    assert_eq!(
+        fixture.steps.len(),
+        24,
+        "all recorded index-search steps are exercised"
+    );
     support::normalise_columns(&mut fixture);
-    let failed = replay_with(fixture, true);
+    let failed = replay_geo_qualified(
+        fixture,
+        true,
+        false,
+        false,
+        false,
+        &[
+            ("ef_search", "require explicit [lucene] full-float storage"),
+            (
+                "rescore true",
+                "require explicit [lucene] full-float storage",
+            ),
+            (
+                "rescore false",
+                "require explicit [lucene] full-float storage",
+            ),
+            (
+                "rescore oversample_factor",
+                "require explicit [lucene] full-float storage",
+            ),
+            (
+                "filter with ef_search",
+                "require explicit [lucene] full-float storage",
+            ),
+        ],
+    );
     assert!(
         failed.is_empty(),
         "{} differ:\n{}",

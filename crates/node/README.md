@@ -62,6 +62,9 @@ With `reader` and `writer`, `boot::start` starts a node from `OSS_*` environment
 
 Notifications email, SNS and SES sends read their credentials from the JSON file `OSS_NOTIFICATIONS_ACCOUNTS` names (format in [docs/specs/notifications/SPEC.md](../../docs/specs/notifications/SPEC.md)); with it unset, those sends are refused.
 
+The HNSW control REST regressions compare explicit Lucene full-float results against scalar L2 truth and retain final k under deeper search. Historical Faiss labels keep their stored graphs and refuse native tuning controls.
+See `docs/specs/knn-hnsw-controls`; native Faiss/quantizer parity is not claimed.
+
 The k-NN cache API serves `POST /_plugins/_knn/clear_cache/{index}` and keeps GET as a compatibility alias for earlier Rust clients. It releases local open shard handles and their memory charge; it leaves shared page-cache pages and in-flight searches intact. A warm clear reads nothing, while a cold clear opens shard zero to discover the shards before releasing it ([contract](../../docs/specs/knn-clear-cache-post/SPEC.md)).
 
 Plugin SDK REST routes refuse a supplied `securitytenant` header or token

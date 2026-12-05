@@ -12,3 +12,5 @@ src/index/support.rs	new		small encoders the index builder shares
 src/index/geo.rs	new		the geo_point field of a Spec::with_geo index
 src/index/multi.rs	new		the multi-valued long field of a Spec::with_multi_values index
 src/index/model.rs	new		a vector field mapped by a trained model
+
+src/index/hnsw.rs	new		opt-in native graph connectivity for allocator regressions

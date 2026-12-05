@@ -24,6 +24,7 @@ pub fn serves(query: Option<&Query>, cx: &QueryContext<'_>) -> bool {
     let field = cx.mapping.get(&knn.field).and_then(|f| f.knn);
     matches!(knn.mode, Mode::TopK(_))
         && knn.filter.is_none()
+        && knn.rescore.is_none()
         && (knn.boost - 1.0).abs() == 0.0
         && field.is_some_and(|f| f.engine == Engine::Faiss && f.space == Space::L2)
 }
