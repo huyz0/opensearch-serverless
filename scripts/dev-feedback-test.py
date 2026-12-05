@@ -35,24 +35,27 @@ class Feedback(unittest.TestCase):
             git("init", "-q")
             git("config", "user.email", "test@example.invalid")
             git("config", "user.name", "test")
-            for name in ("committed", "staged", "unstaged", "deleted", "cancelled"):
-                (root / name).write_text("base")
+            for name in ("committed", "staged", "unstaged", "deleted", "cancelled", "moved-old", "staged-old"):
+                (root / name).write_text(f"base-{name}")
             git("add", ".")
             git("commit", "-qm", "base")
             git("branch", "baseline")
             (root / "committed").write_text("branch")
+            git("mv", "moved-old", "moved-new")
             git("commit", "-qam", "branch")
             (root / "staged").write_text("index")
             git("add", "staged")
             (root / "cancelled").write_text("index")
             git("add", "cancelled")
-            (root / "cancelled").write_text("base")
+            (root / "cancelled").write_text("base-cancelled")
+            git("mv", "staged-old", "staged-new")
             (root / "unstaged").write_text("worktree")
             (root / "deleted").unlink()
             (root / "untracked name").write_text("new")
             with patch.object(dev, "ROOT", root), patch.dict(os.environ, fixture_env(), clear=True):
                 self.assertEqual(dev.changed_paths("baseline"),
-                                 ["cancelled", "committed", "deleted", "staged", "unstaged", "untracked name"])
+                                 ["cancelled", "committed", "deleted", "moved-new", "moved-old",
+                                  "staged", "staged-new", "staged-old", "unstaged", "untracked name"])
                 self.assertIsNone(dev.changed_paths("missing"))
 
     def test_selection_keeps_dependents_and_falls_back_broadly(self):
@@ -111,6 +114,13 @@ class Feedback(unittest.TestCase):
             self.assertEqual(result.returncode, 17)
             self.assertIn("exit=17  cargo fmt --check", result.stdout)
             self.assertNotIn("gate: ok", result.stdout)
+            for sig, status in (("HUP", 129), ("INT", 130), ("TERM", 143)):
+                fake.write_text(f'#!/bin/sh\nkill -{sig} "$PPID"\nexit 0\n')
+                result = subprocess.run(["bash", "scripts/gate.sh"], cwd=root, env=env,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, status)
+                self.assertIn(f"exit={status}  cargo fmt --check", result.stdout)
+                self.assertNotIn("gate: ok", result.stdout)
 
     def test_timed_gate_keeps_full_qualification_sequence(self):
         with tempfile.TemporaryDirectory() as directory:

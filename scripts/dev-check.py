@@ -29,9 +29,10 @@ def changed_paths(base):
     try:
         ancestor = git("merge-base", base, "HEAD").decode().strip()
         # Keep each layer: a worktree edit can cancel a staged/committed one.
-        files = git("diff", "--name-only", "-z", ancestor, "HEAD")
-        files += git("diff", "--cached", "--name-only", "-z")
-        files += git("diff", "--name-only", "-z")
+        # A rename changes both crates; name-only rename detection omits the source.
+        files = git("diff", "--no-renames", "--name-only", "-z", ancestor, "HEAD")
+        files += git("diff", "--no-renames", "--cached", "--name-only", "-z")
+        files += git("diff", "--no-renames", "--name-only", "-z")
         files += git("ls-files", "--others", "--exclude-standard", "-z")
         return sorted({os.fsdecode(p) for p in files.split(b"\0") if p})
     except subprocess.CalledProcessError:

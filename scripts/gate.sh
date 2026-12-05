@@ -49,6 +49,9 @@ summary() {
   exit "$status"
 }
 trap summary EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 echo "gate: head=$(git rev-parse HEAD) (working tree status follows)"
 git status --short
 
