@@ -48,9 +48,11 @@ fn corruption_inputs_match_independent_full_checksums() {
             let mut expected = good.clone();
             expected[at] ^= flip;
             // Independent full-body reference: no resumed hash or shared buffer.
-            let sum = expected[..end].iter().fold(FNV_OFFSET, |h, &b| {
-                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-            });
+            let sum = expected[..end]
+                .iter()
+                .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+                    (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+                });
             expected[end..].copy_from_slice(&sum.to_le_bytes());
             assert_eq!(damaged, expected, "length {len}, offset {at}, flip {flip}");
             cases += 1;
