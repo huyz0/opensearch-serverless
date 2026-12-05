@@ -289,6 +289,7 @@ src/dsl/queries/geo_distance_tests.rs	new		tests of geo_distance.rs
 src/dsl/queries/knn.rs	new		the k-NN plugin's knn query parser, written to the answers the stock 3.10.0 node recorded (fixtures/compat/knn-search); its Java source is not in this repository
 src/dsl/queries/knn_tests.rs	new		tests of knn.rs, against messages recorded from the stock node
 src/knn/mod.rs	new		the knn query run over a shard's segments as Lucene's AbstractKnnVectorQuery.rewrite does; lucene-rust holds the search
+src/knn/traversal.rs	new		validate prepared and inline vector query locations before warming, retaining the existing top-k executor boundary
 src/knn/tests.rs	new		knn queries over a three-segment shard with vectors
 src/empty_commit.rs	new		the commit of an index nobody wrote to, built once by the engine and served from memory; the Java shell has no reader for it
 src/shared_mapping.rs	new		no Java counterpart: the Java shell holds a MapperService per index; this keeps one parsed mapping per distinct mapping text

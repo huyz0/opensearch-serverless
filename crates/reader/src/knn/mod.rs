@@ -31,6 +31,7 @@ pub mod models;
 mod nested;
 pub mod sample;
 pub mod stats;
+mod traversal;
 
 /// The answer of each `knn` node of a query.
 #[derive(Default)]
@@ -303,15 +304,8 @@ pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
 > {
     let nodes = query.map(self::nodes).unwrap_or_default();
     let scopes = query.map(self::scopes).unwrap_or_default();
-    // A query the mapping refuses reads nothing: validate before warming.
-    for knn in nodes.iter().filter(|k| !ignored(k, cx)) {
-        check(
-            knn,
-            cx,
-            scopes
-                .get(&std::ptr::from_ref(*knn).addr())
-                .map(String::as_str),
-        )?;
+    if let Some(query) = query {
+        traversal::validate(query, cx)?;
     }
     if query.is_some_and(any) {
         crate::vector_warm::warm(shard);
