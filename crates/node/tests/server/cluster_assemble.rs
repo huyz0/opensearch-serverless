@@ -169,6 +169,17 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
         read.text()
     );
     assert_eq!(call(&bare, "GET", "/_cat/indices", None).status, 200);
+    // docs/specs/cat-indices-unloaded AC-1
+    assert_eq!(
+        call(
+            &bare,
+            "GET",
+            "/_cat/indices?include_unloaded_segments=true",
+            None
+        )
+        .status,
+        200
+    );
     assert_eq!(call(&bare, "GET", "/_list/indices", None).status, 200);
     assert_ne!(
         call(&bare, "GET", "/_cluster/health", None).status,
