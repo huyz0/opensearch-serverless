@@ -22,6 +22,7 @@ Parity plan R7.6, node assembly: until now each route family was built by hand i
 - AC-4: a budget with no `open_indexes` bytes is refused at assembly, as `start_reader` refuses it.
 - AC-5: the janitor timer sweeps the held shards: a blob of an older term nothing names is deleted without a caller running a pass, when the sweep is live.
 - AC-6: a node set to a dry run keeps the blob through passes that would have deleted it; the default is live ([janitor-default-live](../janitor-default-live/SPEC.md)).
+- AC-7: the janitor worker honors a stop flag already set before its next wait without waiting out the janitor interval. An interval that expires while the worker is live can still run its pass; the shutdown check introduces no store request.
 
 ## Test plan
 
