@@ -42,6 +42,10 @@ An outlier PR test, `security_authz::every_registered_route_has_an_action_row`, 
 
 The highest-cost tests reviewed have distinct oracles. No uniquely covered integration case was removed, no test was combined merely because it shares setup, and no fixed negative-observation window was shortened. The next fixture substitution needs before/after repetitions and the same planted regression caught through the original and replacement entry points. Lower required coverage, narrower final selection, changed mutation limits and budget tolerances are separate policy proposals, not performance fixes.
 
+## Reproduced metadata assertion failure
+
+[The segment-count investigation](test-metadata-count-measurements.md) found a valid CRC footer that fools the nested-index helper's byte-pattern search into returning zero documents. Native metadata parsing and a deterministic serializer fixture remove that counterexample while preserving the original count, field and term assertions. Both old and new helpers still catch missing nested children through the existing caller. This is a reliability fix; no faster successful-suite execution or failure frequency is inferred from the probes.
+
 ## Local reproduction and limits
 
 Use the same pinned toolchain, profile, flags, features, target directory and data cache for warm comparisons. Keep logs of failed samples as well as successful ones. The edit helper's banner distinguishes its smaller scope from sign-off. Gate phase reporting is diagnostic only and preserves the first failing command's status. `dev-feedback-test.py`, run by `selftest-checks.py`, plants missing/unknown inputs, a failing command and duplicate failure output; it proves fallback, failure propagation and timing parsing without recursively running qualification.
