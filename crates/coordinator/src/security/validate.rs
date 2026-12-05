@@ -5,7 +5,8 @@ use oss_doc::mapping::json::{Json, parse, write_str};
 use super::schema::{MAPPING_ONE_OF, Shape, keys, mandatory};
 use super::{Answer, Kind};
 
-/// The shortest password the plugin's default policy accepts.
+/// The shortest password this node accepts. Stock's stronger default also
+/// requires character classes; that rule is not implemented here.
 pub const MIN_PASSWORD_CHARS: usize = 8;
 
 fn error(status: u16, body: String) -> Answer {

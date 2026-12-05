@@ -757,7 +757,7 @@ src/template_route/legacy_store.rs	port	server/src/main/java/org/opensearch/rest
 src/plugin_gates/settings.rs	new		the settings the loaded plugins declare, checked on PUT and delivered to them as settings.changed
 tests/server/plugin_settings.rs	new		a node with a plugin that declares settings: defaults, refusal, delivery
 src/cluster_owner/owner_cache.rs	new		the owner of each shard under one placement view, computed once (docs/specs/owner-cache)
-src/security_route/dashboards.rs	new		dashboardsinfo and the tenancy config routes Dashboards asks at login; multi-tenancy is off on this node
+src/security_route/dashboards.rs	port	security@45ba0787d56b0958c6ab39c984ed83f8ec064c8a/src/main/java/org/opensearch/security/rest/DashboardsInfoAction.java; security@45ba0787d56b0958c6ab39c984ed83f8ec064c8a/src/main/java/org/opensearch/security/dlic/rest/api/MultiTenancyConfigApiAction.java	GET/POST response fields; truthful node capabilities, tenancy off, bodies refused
 src/boot/reaping.rs	new		the proactive takeover and the policy that lets a non-reaper read dead leases less often (docs/specs/dead-lease-read-backoff)
 src/search_fanout.rs	new		how many shards one search asks at once, a dynamic node setting (docs/specs/search-fanout-setting)
 src/security_route/probes.rs	new		whoami and health, the small answers clients and probes ask (docs/specs/security-probes)

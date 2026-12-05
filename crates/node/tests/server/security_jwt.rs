@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 const TOKENS: &str = include_str!("../../../../fixtures/security-jwt/tokens.json");
 
-fn tokens() -> Value {
+pub(super) fn tokens() -> Value {
     serde_json::from_str(TOKENS).expect("tokens.json")
 }
 
@@ -42,7 +42,7 @@ fn text(v: &Value) -> &str {
     v.as_str().expect("string")
 }
 
-fn secret_rig() -> Rig {
+pub(super) fn secret_rig() -> Rig {
     rig_for(Key::secret(text(&tokens()["hs_secret"])).expect("secret"))
 }
 

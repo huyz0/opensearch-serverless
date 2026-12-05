@@ -66,7 +66,7 @@ const RULES: &[(&[Method], &str, Rule)] = &[
         Rule::Cluster("cluster:admin/plugins/topic_changed"),
     ),
     (GET, "/_plugins/_security/authinfo", Rule::Open),
-    (GET, "/_plugins/_security/dashboardsinfo", Rule::Open),
+    (GET_POST, "/_plugins/_security/dashboardsinfo", Rule::Open),
     (GET_POST, "/_plugins/_security/whoami", Rule::Open),
     (GET_POST, "/_plugins/_security/health", Rule::Open),
     (
