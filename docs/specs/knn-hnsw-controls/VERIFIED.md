@@ -1,11 +1,37 @@
 # Current integration qualification
 
-Local replacement work, not shipped. Provisional base adf1948b is the exact
-reviewed head of prerequisite#1713, still awaiting hosted code CI. No global
-Doc serializer or main document-explain guard change is carried. Full normal
-push gate, complete latest-diff mutations, automatic review, hosted/main checks
-are NOT-RUN for this replacement. Older qualification below describes#1691
-only and is not a current passing gate claim.
+Local replacement, not shipped. Main prerequisite #1713 is merged as f4254c78
+and follow-up main deaa49c8 passed9,848tests/100skips with docs/Pages green after
+#1715 corrected an unrelated task-test readiness race. The replacement was
+normally rebased from47e2c3a onto deaa49c8 as b9363d7b; all42 feature-file hashes
+were unchanged. No global Doc serializer or main document-explain guard change
+is carried. Older qualification below describes#1691 only.
+
+The complete112-name broader local inventory on unchanged feature code is
+100caught/12compile-time-unviable, zero survivors/timeouts. It was completed
+across preserved36+23+53 runs, each continuation retaining a fresh baseline.
+All12 unviables were checked for semantic compiler errors (missing Default or
+invalid let-chain operators), not resource exhaustion. Exact-name reconciliation
+matches every candidate once. The last continuation's raw prior list printed95
+rows due to duplicates; there were59 unique retained names plus53 remaining,
+not95 qualified candidates. Mutation profiles do not qualify line coverage.
+
+A real default-policy Reader-only discriminator passed its1,812-test baseline
+and caught the bool-rescore dimension mutation in the existing Reader unit test.
+A real Testkit-only discriminator then passed20baseline tests but MISSED removing
+fixture graph configuration. This was a qualification blocker despite the
+broader Node oracle catching it. A package-local physical graph/mapping
+regression now passes0.037s for two nondefault configurations over1,536documents.
+The native search reader is a test-only dev-dependency; production behavior is
+unchanged. Its initial compile lacked HnswGraphView, and its first256-document
+fixture had no physical graph under the native writer's heuristic; both setup
+failures are retained. The final test asserts actual graph presence/connectivity
+and mapping parameters. Complete Testkit mutation rerun, fresh full normal push,
+automated/hosted review, merge and main verification remain pending.
+
+Both final committed source reviews cleared47e2c3a with no blockers; one minor
+stale-base evidence header is corrected here. The new fixture-scope regression
+and final evidence still require narrow independent closure.
 
 Current feedback:78 focused Reader cases passed0.221s; the explicitly selected
 allocator-limit case passed0.535s. All93 selected Node k-NN/HNSW cases, including

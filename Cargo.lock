@@ -2311,6 +2311,7 @@ dependencies = [
  "lucene-codecs",
  "lucene-index",
  "lucene-ivf",
+ "lucene-search",
  "lucene-store",
  "lucene-util",
 ]
