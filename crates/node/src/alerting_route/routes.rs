@@ -147,5 +147,7 @@ pub fn install(
     let service = AlertingService::new(store, &config.base)
         .with_descriptors(descriptors, config.pit_buffer_bytes)
         .with_search(search);
-    routes(router, &Arc::new(service)).map_err(AssembleError::Route)
+    router
+        .mount_for("alerting", |router| routes(router, &Arc::new(service)))
+        .map_err(AssembleError::Route)
 }

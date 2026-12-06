@@ -79,6 +79,7 @@ pub(crate) struct Route {
     prefix: bool,
     /// While this reads false the route is absent, as if never registered.
     gate: Option<Arc<AtomicBool>>,
+    owner: Option<&'static str>,
 }
 
 impl std::fmt::Debug for Route {
@@ -143,6 +144,7 @@ pub struct Router {
     cost: Option<Arc<dyn crate::cost::CostScope>>,
     trusted: Option<crate::trusted::TrustedSecret>,
     gate: Option<Arc<AtomicBool>>,
+    owner: Option<&'static str>,
 }
 
 /// Where a path and method lead.
@@ -170,6 +172,23 @@ impl Router {
     pub fn gated(mut self, gate: Option<Arc<AtomicBool>>) -> Self {
         self.gate = gate;
         self
+    }
+
+    /// Registers a group of routes under `owner` and restores the previous
+    /// owner afterward. Ownership is metadata and does not affect dispatch.
+    ///
+    /// # Errors
+    ///
+    /// Returns the registration error from `mount`.
+    pub fn mount_for<E>(
+        mut self,
+        owner: &'static str,
+        mount: impl FnOnce(Self) -> Result<Self, E>,
+    ) -> Result<Self, E> {
+        let previous = self.owner.replace(owner);
+        let mut mounted = mount(self)?;
+        mounted.owner = previous;
+        Ok(mounted)
     }
 
     /// Puts `guard` in front of every request this router serves.
@@ -335,6 +354,7 @@ impl Router {
             handler: Arc::new(handler),
             prefix: false,
             gate: self.gate.clone(),
+            owner: self.owner,
         });
         Ok(self)
     }
@@ -374,6 +394,7 @@ impl Router {
             handler: Arc::new(handler),
             prefix: true,
             gate: self.gate.clone(),
+            owner: self.owner,
         });
         Ok(self)
     }
@@ -468,7 +489,7 @@ fn under(route: &Route, path: &str) -> bool {
 
 #[path = "router_list.rs"]
 mod router_list;
-pub use router_list::GatedRoute;
+pub use router_list::{GatedRoute, RouteRegistration};
 #[path = "router_split.rs"]
 mod router_split;
 pub(crate) use router_split::split;

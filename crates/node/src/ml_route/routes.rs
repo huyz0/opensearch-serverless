@@ -417,7 +417,8 @@ pub(crate) fn mount(
         .with_search(search)
         .with_agent_limits(super::AgentLimits::from_env());
     let router = router.gated(Some(Arc::clone(&config.live.ml)));
-    routes(router, &Arc::new(ml))
+    router
+        .mount_for("ml", |router| routes(router, &Arc::new(ml)))
         .map(|router| router.gated(None))
         .map_err(crate::assemble::AssembleError::Route)
 }

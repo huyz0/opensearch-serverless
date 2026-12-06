@@ -22,6 +22,32 @@ fn paths_split_like_java() {
     assert_eq!(segs("/a/b///"), ["a", "b"]);
 }
 
+#[test]
+fn a_route_group_restores_its_previous_owner_after_a_nested_mount() {
+    let router = Router::new()
+        .mount_for("outer", |router| {
+            router
+                .route(Method::Get, "/before", &[], ok)?
+                .mount_for("inner", |router| router.prefix("/nested", ok))?
+                .route(Method::Get, "/after", &[], ok)
+        })
+        .and_then(|router| router.route(Method::Get, "/unowned", &[], ok))
+        .expect("routes register");
+    let registrations: Vec<_> = router
+        .registrations()
+        .map(|route| (route.pattern, route.owner, route.method))
+        .collect();
+    assert_eq!(
+        registrations,
+        [
+            ("/before", Some("outer"), Some(Method::Get)),
+            ("/after", Some("outer"), Some(Method::Get)),
+            ("/unowned", None, Some(Method::Get)),
+            ("/nested", Some("inner"), None),
+        ]
+    );
+}
+
 /// Whether `a` is preferred over `b`: at the first position where one has a
 /// literal and the other a parameter, the literal wins.
 fn more_explicit(a: &Route, b: &Route) -> bool {

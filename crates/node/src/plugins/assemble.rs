@@ -4,11 +4,10 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use oss_ext::host::Backend;
 use oss_ext::native::NativeInstance;
-use oss_rest::{Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{Method, Request, Response, RestError, RouteError, RouteRegistration, Router};
 
 use super::builtin::Builtin;
 #[cfg(feature = "plugins-native")]
@@ -32,12 +31,12 @@ pub enum InstallError {
 }
 
 /// The built-in plugins with a route served now, and how many each has.
-pub(super) fn served(routes: &[oss_rest::GatedRoute]) -> Vec<(&'static Builtin, usize)> {
+pub(super) fn served(routes: &[RouteRegistration]) -> Vec<(&'static Builtin, usize)> {
     super::builtin::present(
         routes
             .iter()
-            .filter(|(_, _, gate)| gate.as_ref().is_none_or(|g| g.load(Ordering::Relaxed)))
-            .map(|(_, pattern, _)| *pattern),
+            .filter(|route| route.live())
+            .filter_map(|route| route.owner),
     )
 }
 
@@ -63,15 +62,15 @@ pub fn install(
     };
     // Every built-in route stays taken whatever its switch says: it is
     // registered, and the switch can turn it on while the node runs.
-    let routes = router.gated_routes();
+    let routes: Vec<_> = router.registrations().collect();
     let builtin: Vec<Taken> = routes
         .iter()
-        .map(|(method, pattern, _)| Taken {
-            method: method.map(|m| m.as_str().to_owned()),
-            pattern: (*pattern).to_owned(),
-            holder: super::builtin::holder(pattern).map_or_else(
+        .map(|route| Taken {
+            method: route.method.map(|m| m.as_str().to_owned()),
+            pattern: route.pattern.to_owned(),
+            holder: route.owner.map_or_else(
                 || "a built-in route".to_owned(),
-                |b| format!("the built-in plugin {}", b.id),
+                |owner| format!("the built-in plugin {owner}"),
             ),
         })
         .collect();
