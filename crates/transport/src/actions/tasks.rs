@@ -4,6 +4,8 @@
 //! `GET /_tasks/{id}` that reaches another node is sent to the one the id
 //! names. The call is this project's own: no Java node sends or answers it.
 
+pub mod bulk_cancel;
+
 use crate::error::WireError;
 use crate::stream::{Input, Output};
 
