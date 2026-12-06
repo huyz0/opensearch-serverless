@@ -4,6 +4,7 @@ Every check, what it enforces, the planted violation that proves it can fail, an
 
 | Check | Enforces | Planted violation | Cannot catch |
 |---|---|---|---|
+| `slow-tests-test.py` (from `selftest-checks.py`) | the slow tier selects exact explicitly slow tests in shared binaries, checks their compiled names, propagates failures and keeps manual tests separately runnable | two modules in one binary with equally named slow/manual tests; missing compiled name; failing target; mixed ignore reasons | the behavior of a real slow test (run `scripts/slow-tests.sh`) |
 | `cargo fmt --check` | formatting | | |
 | `cargo clippy -D warnings` (all features, then default) | the lint set, `unsafe_code = "deny"`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_docs = "deny"`, `arithmetic_side_effects` | an undocumented `pub fn` (run by hand) | a doc comment that says nothing |
 | `cargo check -p oss-node`, each role alone (`scripts/gate.sh`) | a module that builds only with another role's features: a workspace build unifies features, so `--workspace` clippy hid `forward_call` (writer-only imports, ungated) breaking the default build | `mod forward_call;` ungated, as it stood on main from the one-call forwarders until this step | a role combination the loop does not list |
