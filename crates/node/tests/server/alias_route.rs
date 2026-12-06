@@ -117,6 +117,9 @@ fn plural_alias_mutations_match_singular_responses_and_store_costs() {
 }
 
 // AC-1
+#[path = "alias_route/write_identifiers.rs"]
+mod write_identifiers;
+
 #[test]
 fn an_add_creates_the_alias_and_it_reads_back() {
     let r = rig();
