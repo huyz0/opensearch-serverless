@@ -3,6 +3,8 @@
 //! Every name is literal: a pattern, `_all` or a comma list would need a
 //! listing, and a request's cost never depends on how many aliases exist. A
 //! change goes through [`AliasMutations`], whose steps are all compare-and-swap.
+//! The named index-scoped alias HEAD method follows OpenSearch's
+//! server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetAliasesAction.java (3.10.0).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -219,7 +221,7 @@ impl AliasService {
         }
     }
 
-    /// `GET /{index}/_alias` and `GET /{index}/_alias/{name}`.
+    /// `GET /{index}/_alias` and `GET|HEAD /{index}/_alias/{name}`.
     pub fn read_index(
         &self,
         req: &mut Request<'_>,
@@ -365,14 +367,13 @@ pub fn routes(router: Router, service: Arc<AliasService>) -> Result<Router, Rout
         Arc::clone(&service),
     );
     let cat = Arc::clone(&service);
-    let (acts, one, head, idx, idx_one) = (
+    let (acts, one, head, idx) = (
         Arc::clone(&service),
         Arc::clone(&service),
         Arc::clone(&service),
         Arc::clone(&service),
-        service,
     );
-    router
+    let mut router = router
         .route(
             Method::Put,
             "/{index}/_alias/{name}",
@@ -440,11 +441,15 @@ pub fn routes(router: Router, service: Arc<AliasService>) -> Result<Router, Rout
             "/{index}/_alias",
             READ_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| idx.read_index(req, resp),
-        )?
-        .route(
-            Method::Get,
+        )?;
+    for method in [Method::Get, Method::Head] {
+        let service = Arc::clone(&service);
+        router = router.route(
+            method,
             "/{index}/_alias/{name}",
             READ_PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| idx_one.read_index(req, resp),
-        )
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.read_index(req, resp),
+        )?;
+    }
+    Ok(router)
 }

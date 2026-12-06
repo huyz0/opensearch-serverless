@@ -2,10 +2,12 @@
 
 use crate::support;
 
+use std::borrow::Cow;
 use std::net::TcpListener;
 use std::sync::Arc;
 
 use oss_blob::{BlobStore, Emulator, S3Op};
+use oss_format::IndexRecord;
 use oss_mem::MemoryBudget;
 use oss_meta::{DeleteMode, DescriptorStore, PitClock};
 use oss_node::alias_route::{AliasService, routes};
@@ -175,6 +177,47 @@ fn an_index_reads_its_own_aliases() {
     assert_eq!(got, serde_json::json!({"a": {"aliases": {"two": {}}}}));
     assert_eq!(call(&r, "GET", "/c/_alias/two", None).status, 404);
     assert_eq!(call(&r, "GET", "/nope/_alias", None).status, 404);
+}
+
+#[test]
+fn index_scoped_alias_head_checks_status_body_and_store_cost() {
+    let r = rig();
+    assert_eq!(call(&r, "PUT", "/a/_alias/live", None).status, 200);
+    assert_eq!(call(&r, "PUT", "/b/_alias/other", None).status, 200);
+    let descriptors = DescriptorStore::new(
+        Arc::clone(&r.store) as Arc<dyn BlobStore>,
+        "",
+        DeleteMode::Conditional,
+    )
+    .expect("names");
+    let mut stale = IndexRecord::new("stale", "stale-uuid", 1);
+    stale.aliased_by.push(Cow::Borrowed("other"));
+    descriptors
+        .create(&stale, 1, &mut vec![0; BUF])
+        .expect("index with a stale alias hint");
+    let meter = r.store.meter();
+
+    for (path, status, gets) in [
+        ("/a/_alias/live?local=true", 200, 2),
+        ("/c/_alias/live", 404, 1),
+        ("/a/_alias/other", 404, 1),
+        ("/stale/_alias/other", 404, 2),
+        ("/missing/_alias/live", 404, 1),
+        ("/a/_alias/live?unknown=true", 400, 0),
+    ] {
+        let before = S3Op::ALL.map(|operation| meter.count(operation));
+        let reply = call(&r, "HEAD", path, None);
+        assert_eq!(reply.status, status, "{path}");
+        assert!(reply.body.is_empty(), "{path}");
+        for (operation, before) in S3Op::ALL.into_iter().zip(before) {
+            let expected = if operation == S3Op::Get { gets } else { 0 };
+            assert_eq!(
+                meter.count(operation) - before,
+                expected,
+                "{path} {operation:?}"
+            );
+        }
+    }
 }
 
 // AC-6
