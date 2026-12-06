@@ -66,10 +66,7 @@ pub(crate) fn prepare<S: BlobStore + 'static>(
         if !crate::percolate::nodes(sub, false).is_empty() {
             return Err(refused("a percolate sub-query"));
         }
-        if crate::knn::prepare(shard, Some(sub), &cx, false)
-            .map_err(|f| ShardError::bad_request(shard_failure(f, index, &meta.uuid)))?
-            .is_some()
-        {
+        if crate::knn::reaches_vector(sub, &meta.mapping) {
             return Err(refused("a knn sub-query"));
         }
         let query = to_lucene(sub, &cx)

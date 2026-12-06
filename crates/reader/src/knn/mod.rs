@@ -32,6 +32,7 @@ mod nested;
 pub mod sample;
 pub mod stats;
 mod traversal;
+pub(crate) use traversal::reaches_vector;
 
 /// The answer of each `knn` node of a query.
 #[derive(Default)]

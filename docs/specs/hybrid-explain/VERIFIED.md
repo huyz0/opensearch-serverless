@@ -6,3 +6,4 @@ Run on 2026-12-03 in a Linux cloud sandbox (emulator store, so numbers are provi
 - AC-1 (placement): `an_explain_stays_with_its_hit_over_a_page_a_depth_a_collapse_and_a_min_score`, `an_explain_with_no_page_gives_no_explanation_and_a_missing_one_is_refused_up_front`
 - AC-2: `an_explain_of_a_sub_query_the_node_cannot_explain_is_refused_by_name`
 - AC-3: `an_explain_adds_no_object_store_request_to_a_cold_hybrid_search`
+- AC-4: `cargo test --locked -p oss-node --test knn_validation -- --nocapture` passed on WSL. The new regression reported two ANN executions on main. With the fix, direct top-k, inline radial, and bad-dimension queries returned 501 with unchanged ANN counters, operations, and read bytes. A subsequent query-only search read the still-cold vector pages.
