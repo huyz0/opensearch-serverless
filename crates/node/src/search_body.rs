@@ -57,6 +57,35 @@ pub(super) fn parse_recorded_source(
     view: Option<&ReadView>,
     docs: Docs<'_>,
 ) -> Result<SearchSource, Answer> {
+    let mut source = parse_recorded(req, rec, view, docs, SearchSource::parse_hosted)?;
+    let from = req.param("from");
+    let size = req.param("size");
+    source
+        .apply_params(from.as_deref(), size.as_deref())
+        .map_err(bad_request)?;
+    Ok(source)
+}
+
+/// Parses a Count request body before applying URL options.
+pub(super) fn parse_recorded_count_source(
+    req: &mut Request<'_>,
+    rec: &Recorder,
+    view: Option<&ReadView>,
+    docs: Docs<'_>,
+) -> Result<SearchSource, Answer> {
+    parse_recorded(req, rec, view, docs, SearchSource::parse_count_hosted)
+}
+
+type BodyParser =
+    for<'r> fn(&'r Recorder, &'r RefCell<dyn ParseHost + 'r>) -> Result<SearchSource, DslError>;
+
+fn parse_recorded(
+    req: &mut Request<'_>,
+    rec: &Recorder,
+    view: Option<&ReadView>,
+    docs: Docs<'_>,
+    parse: BodyParser,
+) -> Result<SearchSource, Answer> {
     if let Some(view) = view {
         view.check(rec, req)?;
     }
@@ -66,25 +95,19 @@ pub(super) fn parse_recorded_source(
         refused: None,
         status: None,
     });
-    let parsed = SearchSource::parse_hosted(rec, &host);
+    let parsed = parse(rec, &host);
     let host = host.into_inner();
     if let Some(refused) = host.refused {
         return Err(Answer::Rest(refused));
     }
-    let mut source = parsed.map_err(|e| match host.status {
+    parsed.map_err(|e| match host.status {
         // ALLOC: error path; one box.
         Some(status) => Answer::Search(Box::new(oss_reader::failure::SearchError::request(
             status,
             e.into_failure(),
         ))),
         None => bad_request(e),
-    })?;
-    let from = req.param("from");
-    let size = req.param("size");
-    source
-        .apply_params(from.as_deref(), size.as_deref())
-        .map_err(bad_request)?;
-    Ok(source)
+    })
 }
 
 /// Where a search's `terms` lookups read their documents.
@@ -128,6 +151,8 @@ pub(super) enum Docs<'a> {
     Read(&'a dyn DocSource),
     /// None: a lookup is refused, as this names it.
     Refused(&'static str),
+    /// Parse a request that will be rejected without reading any documents.
+    SyntaxOnly,
 }
 
 impl<S: BlobStore + 'static> super::SearchService<S> {
@@ -186,6 +211,7 @@ impl ParseHost for SearchHost<'_, '_> {
     ) -> Result<Option<Vec<u8>>, DslError> {
         let docs = match self.docs {
             Docs::Read(docs) => docs,
+            Docs::SyntaxOnly => return Ok(None),
             Docs::Refused(what) => return Err(DslError::unsupported(what)),
         };
         docs.source(index, id, routing).map_err(|e| {
@@ -205,6 +231,7 @@ impl ParseHost for SearchHost<'_, '_> {
     ) -> Result<Option<(Vec<u8>, i64)>, DslError> {
         let docs = match self.docs {
             Docs::Read(docs) => docs,
+            Docs::SyntaxOnly => return Ok(None),
             Docs::Refused(_) => {
                 return Err(DslError::unsupported(
                     "percolating an indexed document here",

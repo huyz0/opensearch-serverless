@@ -300,3 +300,21 @@ fn an_unparseable_dls_refuses_the_read() {
     let r = send(&n, USER, "POST", "/docs/_search", Some("{}"));
     assert_eq!(r.0, 403, "{r:?}");
 }
+
+#[test]
+fn count_preserves_the_resolved_index_document_scope() {
+    let dir = TempDir::new("boot-dls-count-alias");
+    let n = node_with(&dir, OWNED);
+    let alias = admin(&n, "PUT", "/docs/_alias/docs-read", None);
+    assert_eq!(alias.0, 200, "{alias:?}");
+    for path in [
+        "/docs/_count",
+        "/docs-read/_count",
+        "/docs-read/_count?terminate_after=20",
+    ] {
+        let reply = send(&n, USER, "GET", path, None);
+        assert_eq!(reply.0, 200, "{path}: {reply:?}");
+        let body: serde_json::Value = serde_json::from_str(&reply.1).expect("JSON");
+        assert_eq!(body["count"], 2, "{path}: {body}");
+    }
+}

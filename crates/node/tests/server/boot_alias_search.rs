@@ -60,3 +60,32 @@ fn a_booted_node_searches_an_alias_of_one_index_and_of_several() {
         assert_eq!(body["hits"]["total"]["value"], hits, "{name}: {body}");
     }
 }
+
+#[test]
+fn count_uses_the_resolved_single_index() {
+    let dir = TempDir::new("boot-alias-count");
+    let node = boot(dir.path());
+    assert_eq!(call(&node, "PUT", "/docs", None).status, 200);
+    let put = call(
+        &node,
+        "PUT",
+        "/docs/_doc/1?refresh=true",
+        Some(r#"{"n":1}"#),
+    );
+    assert_eq!(put.status, 201, "{}", put.text());
+    assert_eq!(call(&node, "PUT", "/docs/_alias/one", None).status, 200);
+    let concrete = call(&node, "GET", "/docs/_count?terminate_after=1", None);
+    assert_eq!(concrete.status, 200, "{}", concrete.text());
+    let expected: serde_json::Value = serde_json::from_str(&concrete.text()).expect("JSON");
+    for path in [
+        "/one/_count?terminate_after=1",
+        "/docs,absent/_count?ignore_unavailable=true&terminate_after=1",
+    ] {
+        let response = call(&node, "GET", path, None);
+        assert_eq!(response.status, 200, "{path}: {}", response.text());
+        let body: serde_json::Value = serde_json::from_str(&response.text()).expect("JSON");
+        assert_eq!(body["count"], 1, "{path}: {body}");
+        assert!(body["terminated_early"].is_boolean(), "{path}: {body}");
+        assert_eq!(body, expected, "{path}: {body}");
+    }
+}

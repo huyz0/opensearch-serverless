@@ -17,7 +17,7 @@ Not here: `/_count` without an index (as `/_search` without one), the URL parame
 - AC-3: no body, `{}` and `{"query":{"match_all":{}}}` count every document; `GET` answers as `POST` does.
 - AC-4: an unknown index answers the 404 `index_not_found_exception` a search does.
 - AC-5: a query the search refuses (an unknown query type) answers the same status and error type as the search.
-- AC-6: a body key other than `query` (`size`, `sort`, `aggs`, `from`) answers 400 `illegal_argument_exception` saying a `_count` body takes only `query`; an unknown URL parameter answers the router's 400.
+- AC-6: a body key other than `query` (`size`, `sort`, `aggs`, `from`) answers 400 `parsing_exception` at the field name. An unknown URL parameter returns 400.
 - AC-7: a count of a warm open index makes no object-store request.
 - AC-8: the URL parameter `min_score` counts only matches scoring at least it, over one shard and over two; `-1` means no minimum, as `RestCountAction` reads it; a value that is not a finite float answers 400 `illegal_argument_exception`.
 
