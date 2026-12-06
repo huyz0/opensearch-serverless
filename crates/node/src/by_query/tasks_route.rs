@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
+use oss_rest::{Exception, JSON, Method, Request, Response, RestError, RouteError, Router};
 
 use oss_transport::actions::tasks::{TaskRequest, TaskResponse};
 
@@ -61,6 +61,46 @@ fn answer(
         None => read_as(cancel)?,
     };
     resp.send(status, JSON, body.as_bytes())
+}
+
+/// Stock DELETE parses the task number as a signed long. Split from the
+/// right so a configured Rust node id can still contain a colon.
+fn delete_task_id(text: &str) -> Result<(&str, i64), RestError> {
+    let required = || {
+        RestError::exception(
+            400,
+            Exception::new(
+                "action_request_validation_exception",
+                "Validation Failed: 1: task id is required;",
+            ),
+        )
+    };
+    if text == "unset" {
+        return Err(required());
+    }
+    let malformed = || {
+        // ALLOC: one bounded path value in a validation error.
+        Exception::new(
+            "illegal_argument_exception",
+            format!("malformed task id {text}"),
+        )
+    };
+    let (node, number) = text
+        .rsplit_once(':')
+        .ok_or_else(|| RestError::exception(400, malformed()))?;
+    let number = number.parse::<i64>().map_err(|_| {
+        // ALLOC: one bounded task number in the Java parse cause.
+        let cause = Exception::new(
+            "number_format_exception",
+            format!("For input string: \"{number}\""),
+        )
+        .plain();
+        RestError::exception(400, malformed().caused_by(cause))
+    })?;
+    if number == -1 {
+        return Err(required());
+    }
+    Ok((node, number))
 }
 
 /// How long `GET /_tasks/{id}`, or a cancel, waits for the task to end: none unless
@@ -201,6 +241,7 @@ fn running(nanos: u64) -> String {
 pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Router, RouteError> {
     let listing = Arc::clone(&service);
     let cancels = Arc::clone(&service);
+    let deletes = Arc::clone(&service);
     let cat = Arc::clone(&service);
     router
         .route(
@@ -238,6 +279,28 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
             &["wait_for_completion", "timeout"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 answer(&service, req, resp, false)
+            },
+        )?
+        .route(
+            Method::Delete,
+            "/_tasks/{task_id}",
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                let text = req
+                    .path_param("task_id")
+                    .ok_or_else(|| RestError::illegal_argument("a task id is required"))?;
+                let (node, number) = delete_task_id(&text)?;
+                let viewer = Some(req.principal().unwrap_or_default());
+                let reply = if node == deletes.tasks.node() {
+                    deletes.tasks.delete_result(number, viewer, now_millis())
+                } else {
+                    deletes.tasks.delete_remote_result(node, number, viewer)?
+                };
+                if reply.status == 200 {
+                    resp.send(200, JSON, reply.body.as_bytes())
+                } else {
+                    resp.send_serialized_error(reply.status, reply.body.as_bytes())
+                }
             },
         )?
         .route(

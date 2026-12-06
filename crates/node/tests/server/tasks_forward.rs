@@ -12,7 +12,7 @@ use oss_format::NodeLease;
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::by_query::{TaskForwarder, TaskHandler};
 use oss_node::push_link::Leases;
-use oss_transport::actions::tasks::TASKS_ACTION;
+use oss_transport::actions::tasks::{TASK_DELETE_RESULT_ACTION, TASKS_ACTION};
 use oss_transport::auth::{AuthConfig, Authenticator, Guarded, SecretSource, Secrets, identity};
 use oss_transport::client::{Client, ClientConfig};
 use oss_transport::node::{DiscoveryNode, NodeRole, TransportAddress};
@@ -70,13 +70,15 @@ fn transport_budget() -> MemoryBudget {
 /// The transport door of `owner`'s tasks, as node `owner`.
 fn door(owner: &Rig) -> Server {
     let mut handlers: Handlers = HashMap::new();
-    handlers.insert(
-        TASKS_ACTION.into(),
-        Arc::new(Guarded::new(
-            auth(&identity("owner", "eph")),
-            TaskHandler::new(Arc::clone(&owner.tasks)),
-        )),
-    );
+    for action in [TASKS_ACTION, TASK_DELETE_RESULT_ACTION] {
+        handlers.insert(
+            action.into(),
+            Arc::new(Guarded::new(
+                auth(&identity("owner", "eph")),
+                TaskHandler::new(Arc::clone(&owner.tasks)),
+            )),
+        );
+    }
     let node = DiscoveryNode {
         name: "owner".into(),
         id: "owner".into(),
@@ -185,4 +187,78 @@ fn a_node_that_cannot_be_reached_is_not_found() {
     let other = call(&asker, "GET", "/_tasks/stranger:5", None);
     assert_eq!(other.status, 404, "{}", other.text());
     assert!(other.text().contains("cannot reach"), "{}", other.text());
+}
+
+#[test]
+fn task_delete_relays_to_the_owner_and_returns_the_stock_envelopes() {
+    use oss_blob::{BlobStore, S3Op};
+
+    let owner = rig_as("owner");
+    let door = door(&owner);
+    let asker = asker_for(Some(&door));
+    let id = start_task(&owner);
+    let path = format!("/_tasks/{id}");
+    let filtered = format!("{path}?filter_path=acknowledged");
+    let pending = call(&asker, "DELETE", &filtered, None);
+    assert_eq!(pending.status, 409, "{}", pending.text());
+    assert!(pending.text().contains("use the cancel tasks API"));
+
+    owner.matches.open();
+    let done = call(
+        &asker,
+        "GET",
+        &format!("{path}?wait_for_completion=true"),
+        None,
+    );
+    assert_eq!(done.status, 200, "{}", done.text());
+    assert!(done.text().contains(r#""completed":true"#));
+
+    let counts = |r: &Rig| S3Op::ALL.map(|op| r.store.meter().count(op));
+    let before = (counts(&asker), counts(&owner));
+    let unknown = call(&asker, "DELETE", &format!("{path}?timeout=1s"), None);
+    assert_eq!(unknown.status, 400, "{}", unknown.text());
+    assert!(unknown.text().contains("unrecognized parameter: [timeout]"));
+    let invalid = call(&asker, "DELETE", "/_tasks/not-a-task", None);
+    assert_eq!(invalid.status, 400, "{}", invalid.text());
+    assert!(invalid.text().contains("malformed task id not-a-task"));
+    let removed = call(&asker, "DELETE", &path, None);
+    assert_eq!(
+        (removed.status, removed.text().as_str()),
+        (200, r#"{"acknowledged":true}"#)
+    );
+    let absent = call(&asker, "DELETE", &filtered, None);
+    assert_eq!(absent.status, 404, "{}", absent.text());
+    assert!(
+        absent
+            .text()
+            .contains("isn't running and hasn't stored its results")
+    );
+    assert_eq!(call(&owner, "GET", &path, None).status, 404);
+    let overflow = call(&asker, "DELETE", "/_tasks/owner:9223372036854775808", None);
+    assert_eq!(overflow.status, 400, "{}", overflow.text());
+    assert!(
+        overflow.text().contains("number_format_exception"),
+        "{}",
+        overflow.text()
+    );
+    let negative = call(&asker, "DELETE", "/_tasks/owner:-2", None);
+    assert_eq!(negative.status, 404, "{}", negative.text());
+    assert!(
+        negative.text().contains("task [owner:-2]"),
+        "{}",
+        negative.text()
+    );
+    for missing in ["/_tasks/unset", "/_tasks/owner:-1"] {
+        let id = call(&asker, "DELETE", missing, None);
+        assert_eq!(id.status, 400, "{}", id.text());
+        assert!(
+            id.text().contains("action_request_validation_exception"),
+            "{}",
+            id.text()
+        );
+    }
+    let missing_owner = call(&asker, "DELETE", "/_tasks/absent:23", None);
+    assert_eq!(missing_owner.status, 404, "{}", missing_owner.text());
+    assert!(missing_owner.text().contains(r#""caused_by""#));
+    assert_eq!((counts(&asker), counts(&owner)), before);
 }

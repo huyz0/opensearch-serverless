@@ -486,3 +486,11 @@ fn a_multi_get_with_refresh_refreshes_each_shard_once() {
         1
     );
 }
+
+#[test]
+fn a_missing_document_still_applies_filter_path() {
+    let r = rig();
+    let reply = call(&r, "GET", "/docs/_doc/missing?filter_path=found", None);
+    assert_eq!(reply.status, 404, "{}", reply.text());
+    assert_eq!(json_of(&reply), json!({"found":false}));
+}

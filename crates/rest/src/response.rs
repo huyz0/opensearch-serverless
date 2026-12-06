@@ -277,6 +277,17 @@ impl<'a> Response<'a> {
             .finish()
     }
 
+    /// Sends a small JSON error already serialized by another node or handler.
+    /// The exception envelope is independent of the caller's response filter.
+    ///
+    /// # Errors
+    ///
+    /// The response has already started or the socket cannot be written.
+    pub fn send_serialized_error(&mut self, status: u16, body: &[u8]) -> Result<(), RestError> {
+        self.filter = None;
+        self.send(status, JSON, body)
+    }
+
     /// Sends `e` with its status, headers and body.
     pub fn send_error(&mut self, e: &RestError) -> Result<(), RestError> {
         if e.closes_connection() {

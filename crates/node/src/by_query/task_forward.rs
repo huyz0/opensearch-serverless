@@ -5,7 +5,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use oss_transport::actions::tasks::{TASKS_ACTION, TaskRequest, TaskResponse};
+use oss_transport::actions::tasks::{
+    DeleteTaskResultRequest, TASK_DELETE_RESULT_ACTION, TASKS_ACTION, TaskRequest, TaskResponse,
+};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 use oss_transport::exception::RemoteException;
@@ -37,19 +39,24 @@ impl TaskHandler {
 
 impl Handler for TaskHandler {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
-        let call = TaskRequest::read(&mut Input::new(request.message)).map_err(|e| {
-            // ALLOC: error path; one message.
-            RemoteException::status(&format!("bad task request: {e}"), "BAD_REQUEST")
-        })?;
-        // The caller's own node vouches for the user it names: the peer link
-        // is signed.
-        let viewer = call.viewer.clone();
-        self.tasks
-            .call_as(call, viewer.as_deref(), now_millis())
-            .write(out)
-            .map_err(|_| {
-                RemoteException::status("the answer is too large to send", "INTERNAL_SERVER_ERROR")
-            })
+        let failure = |error| {
+            // ALLOC: one error describing a malformed internal task call.
+            RemoteException::status(&format!("bad task request: {error}"), "BAD_REQUEST")
+        };
+        let mut input = Input::new(request.message);
+        let reply = if request.action == TASK_DELETE_RESULT_ACTION {
+            let call = DeleteTaskResultRequest::read(&mut input).map_err(failure)?;
+            self.tasks
+                .delete_result(call.number, call.viewer.as_deref(), now_millis())
+        } else {
+            let call = TaskRequest::read(&mut input).map_err(failure)?;
+            // ALLOC: the decoded viewer, kept across the task call.
+            let viewer = call.viewer.clone();
+            self.tasks.call_as(call, viewer.as_deref(), now_millis())
+        };
+        reply.write(out).map_err(|_| {
+            RemoteException::status("the answer is too large to send", "INTERNAL_SERVER_ERROR")
+        })
     }
 }
 
@@ -74,6 +81,20 @@ pub trait TaskSend: Send + Sync {
         _timeout: Duration,
     ) -> Result<TaskResponse, ForwardError> {
         self.call(node_id, request)
+    }
+
+    /// Removes the viewer's stored result for a task on another node.
+    ///
+    /// # Errors
+    ///
+    /// The owner could not be reached or its answer could not be read.
+    fn delete_result(
+        &self,
+        _node_id: &str,
+        _number: i64,
+        _viewer: Option<&str>,
+    ) -> Result<TaskResponse, ForwardError> {
+        Err(ForwardError::BadAnswer)
     }
 
     /// The fields that describe node `node_id` in a task listing, from its
@@ -133,15 +154,43 @@ impl<L: Leases> TaskSend for TaskForwarder<L> {
         request: TaskRequest,
         timeout: Duration,
     ) -> Result<TaskResponse, ForwardError> {
+        self.send(node_id, TASKS_ACTION, timeout, |out| request.write(out))
+    }
+
+    fn delete_result(
+        &self,
+        node_id: &str,
+        number: i64,
+        viewer: Option<&str>,
+    ) -> Result<TaskResponse, ForwardError> {
+        let request = DeleteTaskResultRequest {
+            number,
+            // ALLOC: at most one already bounded request identity.
+            viewer: viewer.map(str::to_owned),
+        };
+        self.send(node_id, TASK_DELETE_RESULT_ACTION, TASK_TIMEOUT, |out| {
+            request.write(out)
+        })
+    }
+}
+
+impl<L: Leases> TaskForwarder<L> {
+    fn send(
+        &self,
+        node_id: &str,
+        action: &'static str,
+        timeout: Duration,
+        write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::WireError>,
+    ) -> Result<TaskResponse, ForwardError> {
         let (lease, address) = owner_of(&self.leases, node_id)?;
         let answer = signed_call(
             &self.client,
             &self.auth,
-            TASKS_ACTION,
+            action,
             (&lease, address),
             timeout,
             16,
-            |out| request.write(out),
+            write,
         )?;
         TaskResponse::read(&mut Input::new(answer.message())).map_err(|_| ForwardError::BadAnswer)
     }
