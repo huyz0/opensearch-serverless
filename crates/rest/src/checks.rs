@@ -59,7 +59,22 @@ pub(crate) fn check_params(
         decode_component(&path[r.clone()], false)?;
     }
     params.parse(query, path)?;
-    let accepted = |n: &str| route.accepts(n) || GLOBAL_PARAMS.contains(&n);
+    if route.defers_query_check() {
+        return Ok(());
+    }
+    check_allowed(params, route, path, query, &[])
+}
+
+/// Refuses every parameter outside the effective allowlist in one response.
+pub(crate) fn check_allowed(
+    params: &QueryParams,
+    route: &Route,
+    path: &str,
+    query: &str,
+    excluded: &[&str],
+) -> Result<(), RestError> {
+    let accepted =
+        |n: &str| !excluded.contains(&n) && (route.accepts(n) || GLOBAL_PARAMS.contains(&n));
     if params.names(query).all(|n| accepted(&n)) {
         return Ok(());
     }
@@ -70,7 +85,10 @@ pub(crate) fn check_params(
     Err(params::unrecognized(
         &shown,
         &invalids,
-        route.candidates().chain(GLOBAL_PARAMS),
+        route
+            .candidates()
+            .chain(GLOBAL_PARAMS)
+            .filter(|n| !excluded.contains(n)),
     ))
 }
 

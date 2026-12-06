@@ -47,8 +47,18 @@ pub(super) fn read_source(
     docs: Docs<'_>,
 ) -> Result<SearchSource, Answer> {
     let rec = record_body(req)?;
+    parse_recorded_source(req, &rec, view, docs)
+}
+
+/// Parses a recorded body, reading any documents its query needs.
+pub(super) fn parse_recorded_source(
+    req: &mut Request<'_>,
+    rec: &Recorder,
+    view: Option<&ReadView>,
+    docs: Docs<'_>,
+) -> Result<SearchSource, Answer> {
     if let Some(view) = view {
-        view.check(&rec, req)?;
+        view.check(rec, req)?;
     }
     let host = RefCell::new(SearchHost {
         body: req.body(),
@@ -56,7 +66,7 @@ pub(super) fn read_source(
         refused: None,
         status: None,
     });
-    let parsed = SearchSource::parse_hosted(&rec, &host);
+    let parsed = SearchSource::parse_hosted(rec, &host);
     let host = host.into_inner();
     if let Some(refused) = host.refused {
         return Err(Answer::Rest(refused));

@@ -8,17 +8,20 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::body::Body;
+use crate::checks::check_allowed;
+use crate::error::RestError;
 use crate::guard::Identity;
 use crate::head::Head;
 use crate::method::Method;
 use crate::query::{QueryParams, decode_component};
-use crate::router::PathParam;
+use crate::router::{PathParam, Route};
 use crate::tenant::RequestedTenant;
 
 /// One request.
 #[derive(Debug)]
 pub struct Request<'a> {
     pub(crate) method: Method,
+    pub(crate) route: &'a Route,
     pub(crate) path: &'a str,
     pub(crate) query: &'a str,
     pub(crate) params: &'a QueryParams,
@@ -66,6 +69,16 @@ impl<'a> Request<'a> {
     /// A query parameter, percent-decoded; the last one wins when repeated.
     pub fn param(&self, name: &str) -> Option<Cow<'a, str>> {
         self.params.get(self.query, name)
+    }
+
+    /// Checks the route's declared query parameters after excluding the ones
+    /// that do not apply to this request.
+    ///
+    /// # Errors
+    ///
+    /// A 400 naming all the unknown and excluded parameters supplied.
+    pub fn check_query_params(&self, excluded: &[&str]) -> Result<(), RestError> {
+        check_allowed(self.params, self.route, self.path, self.query, excluded)
     }
 
     /// Who the request acts as, when a guard admitted it with a name.

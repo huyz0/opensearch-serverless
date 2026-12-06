@@ -4,9 +4,9 @@
 //! (server/src/main/java/org/opensearch/rest/action/RestActions.java) at OpenSearch 3.10.0: the
 //! text and its companions become one `query_string` query.
 
-use oss_reader::dsl::SearchSource;
 use oss_reader::dsl::uri_query::UriQuery;
 use oss_reader::dsl::url_params::UrlParams;
+use oss_reader::dsl::{Query, SearchSource};
 use oss_rest::Request;
 
 use super::scope::ReadView;
@@ -16,7 +16,7 @@ use super::{Answer, bad_request, read_source};
 pub(crate) mod route;
 
 /// Sets the source's query from `q` when the request has one. `keep_body_query` leaves a query the
-/// body already gave (a `_count` body wins over `q`); a `_search` `q` replaces it.
+/// body already gave.
 pub(super) fn apply(
     req: &Request<'_>,
     source: &mut SearchSource,
@@ -28,13 +28,39 @@ pub(super) fn apply(
     if keep_body_query && source.query.is_some() {
         return Ok(());
     }
+    source.query = Some(build_q(req, &q)?);
+    Ok(())
+}
+
+/// Checks the count's effective URL parameter set after reading its body.
+/// Builds the URL query only when there was no decoded body content.
+pub(super) fn count_query(req: &mut Request<'_>) -> Result<Option<Query>, Answer> {
+    const QUERY_PARAMS: &[&str] = &[
+        "q",
+        "df",
+        "default_operator",
+        "analyzer",
+        "analyze_wildcard",
+        "lenient",
+    ];
+    let query = if req.body().has_read_content() {
+        None
+    } else {
+        req.param("q").map(|q| build_q(req, &q)).transpose()?
+    };
+    let excluded = if query.is_some() { &[] } else { QUERY_PARAMS };
+    req.check_query_params(excluded).map_err(Answer::Rest)?;
+    Ok(query)
+}
+
+fn build_q(req: &Request<'_>, q: &str) -> Result<Query, Answer> {
     let df = req.param("df");
     let operator = req.param("default_operator");
     let analyzer = req.param("analyzer");
     let wildcard = req.param("analyze_wildcard");
     let lenient = req.param("lenient");
-    let query = UriQuery {
-        q: &q,
+    UriQuery {
+        q,
         df: df.as_deref(),
         default_operator: operator.as_deref(),
         analyzer: analyzer.as_deref(),
@@ -42,9 +68,7 @@ pub(super) fn apply(
         lenient: lenient.as_deref(),
     }
     .to_query()
-    .map_err(bad_request)?;
-    source.query = Some(query);
-    Ok(())
+    .map_err(bad_request)
 }
 
 /// The query parameters `_search` takes.
