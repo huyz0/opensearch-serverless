@@ -62,6 +62,9 @@ fn grant_role(r: &Running, role: &str) {
     put("rolesmapping/r", r#"{"users":["u"]}"#);
 }
 
+#[path = "security_authz/list_shards.rs"]
+mod list_shards;
+
 #[test]
 fn plural_alias_mutations_require_all_access() {
     let role = r#"{"cluster_permissions":[],"index_permissions":[{

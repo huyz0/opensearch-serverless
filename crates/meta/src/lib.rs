@@ -78,6 +78,7 @@ mod stock_export;
 mod stock_export_fence;
 mod stock_export_take;
 mod stock_fan;
+pub use stock_fan::fan_out;
 mod stock_plan;
 mod stock_read;
 mod stock_restore;

@@ -69,6 +69,11 @@ src/cat_help.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestCat
 src/node_tests.rs	new		unit tests for role selection and role names
 tests/server/security_authz/cat_help.rs	new		authorization socket assertions for the endpoint
 src/cat_shards.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestShardsAction.java@3.10.0	_cat/shards over the descriptors: a started primary a live shard, store read from each live commit only when drawn; and the shared commit reads of the cat tables
+src/cat_shards/listing.rs	port	server/src/main/java/org/opensearch/rest/action/list/RestShardsListAction.java@3.10.0	List inventory and metered logical shard pages
+src/cat_shards/descriptor_reads.rs	new		bounded descriptor fan-out with pooled register buffers and decode admission
+src/cat_shards/selection.rs	new		bounded index selector and alias member planning
+src/cat_shards/params.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestShardsAction.java@3.10.0	validation of shard listing options before descriptor reads
+tests/server/security_authz/list_shards.rs	new		assembled list authorization checks
 src/cluster_state_index.rs	port	server/src/main/java/org/opensearch/cluster/metadata/IndexMetadata.java@3.10.0	_cluster/state index sections: an index's metadata (API context), its blocks and its routing entries, from the descriptor
 src/cluster_state_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterStateAction.java@3.10.0	_cluster/state from the leases and the index descriptors: no manager, every live shard a started primary on no node, no shard read
 src/cluster_plugin_defaults.rs	new		the defaults block of include_defaults for the plugins this node runs; the Java answers it from the plugin's registered settings

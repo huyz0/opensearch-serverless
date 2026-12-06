@@ -20,6 +20,54 @@ use crate::error::MetaError;
 use crate::names::validate_prefix;
 
 impl DescriptorStore {
+    /// Lists one bounded page of raw catalog names and its exclusive next position.
+    /// Nested keys count against the page but are omitted from its candidate names.
+    ///
+    /// # Errors
+    ///
+    /// The prefix, capacity or object-store listing is invalid.
+    pub fn raw_names_after(
+        &self,
+        prefix: &str,
+        after: Option<&str>,
+        cap: usize,
+    ) -> Result<(Vec<String>, Option<String>, usize), MetaError> {
+        validate_prefix(prefix)?;
+        if cap == 0 || cap > MAX_LIST_KEYS {
+            return Err(MetaError::InvalidArgument(
+                "raw page capacity must fit one LIST",
+            ));
+        }
+        let names = self.names_prefix();
+        // ALLOC: one bounded object-store prefix and continuation.
+        let listing = [names.as_str(), prefix].concat();
+        // ALLOC: one key for the supplied continuation, if any.
+        let after = after.map(|name| [names.as_str(), name].concat());
+        // ALLOC: at most cap raw object-store keys.
+        let mut keys = Vec::with_capacity(cap);
+        // LIST: one bounded raw catalog page with no descriptor probes.
+        let truncated = self.list_keys(&listing, after.as_deref(), cap, &mut keys)?;
+        let next = if truncated {
+            // ALLOC: one raw name to resume after.
+            keys.last()
+                .and_then(|key| key.get(names.len()..))
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        // ALLOC: at most cap bounded descriptor names.
+        let inspected = keys.len();
+        let found = keys
+            .into_iter()
+            .filter(|key| !nested(key, names.len()))
+            .filter_map(|key| key.get(names.len()..).map(str::to_owned))
+            // ALLOC: the bounded list of names from this single page.
+            .collect();
+        Ok((found, next, inspected))
+    }
+}
+
+impl DescriptorStore {
     /// One page of the indexes whose names start with `prefix` and sort
     /// after `after`, in name order: at most `limit`, each handed to `visit`
     /// borrowing `buf`. Answers the name to resume after, or `None` when the
