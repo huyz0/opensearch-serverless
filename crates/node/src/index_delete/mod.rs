@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use oss_blob::BlobStore;
 use oss_coordinator::indices::admin::{
-    BACKING_INDEX_PREFIX, check_name, delete_ack, delete_failed, no_such_index, write_index_refusal,
+    BACKING_INDEX_PREFIX, DELETE_ACK, check_name, delete_failed, no_such_index, write_index_refusal,
 };
 use oss_coordinator::route::resolve::Refusal;
 use oss_meta::{
@@ -178,7 +178,7 @@ impl DeleteService {
             Err(e) if ignore_unavailable && e.status() == 404 => {}
             Err(e) => return Err(e),
         }
-        resp.send(200, JSON, delete_ack(&index).as_bytes())
+        resp.send(200, JSON, DELETE_ACK.as_bytes())
     }
 
     /// Deletes `index` as the route does, for the index state management

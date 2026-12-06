@@ -1,7 +1,7 @@
 //! docs/specs/coordinator-index-admin: the index calls that read and delete.
 
 use oss_coordinator::indices::admin::{
-    View, alias_failed_after_create, check_name, create_ack, delete_ack, delete_check,
+    DELETE_ACK, View, alias_failed_after_create, check_name, create_ack, delete_check,
     delete_failed, no_such_index, view_of,
 };
 use oss_coordinator::route::resolve::Refusal;
@@ -94,19 +94,16 @@ fn a_failed_delete_is_a_conflict_or_not_found() {
 }
 
 #[test]
-fn acknowledgements_are_the_shells_bodies() {
+fn acknowledgements_have_the_stock_fields_and_escape_the_created_name() {
     assert_eq!(
-        create_ack("logs", 3),
-        r#"{"acknowledged":true,"shards_acknowledged":true,"index":"logs","shards":3}"#
+        create_ack("logs"),
+        r#"{"acknowledged":true,"shards_acknowledged":true,"index":"logs"}"#
     );
     assert_eq!(
-        delete_ack("logs"),
-        r#"{"acknowledged":true,"index":"logs"}"#
+        create_ack("we\"ird\\name"),
+        r#"{"acknowledged":true,"shards_acknowledged":true,"index":"we\"ird\\name"}"#
     );
-    assert_eq!(
-        delete_ack("we\"ird\\name"),
-        r#"{"acknowledged":true,"index":"we\"ird\\name"}"#
-    );
+    assert_eq!(DELETE_ACK, r#"{"acknowledged":true}"#);
 }
 
 #[test]

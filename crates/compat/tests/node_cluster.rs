@@ -38,12 +38,9 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
 
-/// The node as OpenSearch's clients see it: its create-index answer also
-/// names the shard count, and its delete answer the index, which stock
-/// OpenSearch's do not (docs/compatibility.md, "Differs"), so the replay
-/// compares the rest. With
-/// its last field set, the hits of an unsorted search that returns every
-/// match are listed by `_id` (see `geo::by_id`).
+/// The node as OpenSearch's clients see it. With the last field set, the
+/// hits of an unsorted search that returns every match are listed by
+/// _id (see geo::by_id).
 struct Shell(HttpTarget, Option<String>, bool);
 
 impl Target for Shell {
@@ -61,18 +58,6 @@ impl Target for Shell {
         }
         let request = &sent;
         let mut response = self.0.send(request)?;
-        let create = request.method.as_str() == "PUT"
-            && request.path.matches('/').count() == 1
-            && response.status == 200;
-        if create && let Some(object) = response.body.as_mut().and_then(|b| b.as_object_mut()) {
-            object.remove("shards");
-        }
-        let delete = request.method.as_str() == "DELETE"
-            && request.path.matches('/').count() == 1
-            && response.status == 200;
-        if delete && let Some(object) = response.body.as_mut().and_then(|b| b.as_object_mut()) {
-            object.remove("index");
-        }
         if self.2 && request.path.ends_with("/_search") {
             geo::by_id(request, &mut response);
         }

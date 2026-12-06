@@ -24,4 +24,4 @@ A refresh with publishing costs one blob PUT and one register swap (the publish)
 
 ## Risks
 
-- The create-index acknowledgement carries a `shards` field stock OpenSearch's does not (documented); the replay removes it, and removes the column offsets of parse errors, which the recordings carry from the stock node's different framing.
+- The replay removes parse-error column offsets because the stock recordings used different framing.
