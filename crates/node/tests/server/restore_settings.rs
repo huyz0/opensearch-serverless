@@ -123,10 +123,14 @@ fn a_restore_cannot_add_an_analyzer_pin() {
 const PIN: &str = r#"{"index.analysis.analyzer.ext_tok.type":"ext_tok","index.analysis.analyzer.ext_tok.module":"tok","index.analysis.analyzer.ext_tok.version":"3"}"#;
 
 fn pin_the_analyzer(r: &crate::snapshot_restore::Rig) {
+    set_source_settings(r, PIN);
+}
+
+fn set_source_settings(r: &crate::snapshot_restore::Rig, settings: &str) {
     let mut buf = vec![0u8; 1 << 16];
     let generation = r.descriptors.generation_of("logs", &mut buf).unwrap();
     let mut record = oss_format::IndexRecord::new("logs", "u1", 2);
-    record.settings = PIN.as_bytes();
+    record.settings = settings.as_bytes();
     let mut out = vec![0u8; 1 << 16];
     assert!(
         r.descriptors
@@ -134,6 +138,34 @@ fn pin_the_analyzer(r: &crate::snapshot_restore::Rig) {
             .unwrap()
             .is_some()
     );
+}
+
+#[test]
+fn a_restore_keeps_both_routing_counts_when_other_index_settings_change() {
+    let r = crate::snapshot_restore::taken_with_aliases(true, false, |r| {
+        set_source_settings(
+            r,
+            r#"{"index.number_of_routing_shards":1024,"index.serverless.routing.shards":1024}"#,
+        );
+    });
+    let body = format!(
+        r#"{{{RENAME},"index_settings":{{"index.refresh_interval":"7s"}},"ignore_index_settings":["index.serverless.*","index.number_*" ]}}"#
+    );
+    let response = send(&r, "POST", RESTORE, Some(&body));
+    assert_eq!(response.status, 200, "{}", response.text());
+    let restored: serde_json::Value = serde_json::from_str(&settings_of(&r, "copy")).unwrap();
+    assert_eq!(restored["index.refresh_interval"], "7s");
+    assert_eq!(restored["index.number_of_routing_shards"], "1024");
+    assert_eq!(restored["index.serverless.routing.shards"], "1024");
+
+    let remove = r#"{"rename_pattern":"logs","rename_replacement":"remove","ignore_index_settings":"index.number_of_routing_shards"}"#;
+    let response = send(&r, "POST", RESTORE, Some(remove));
+    assert_eq!(response.status, 400, "{}", response.text());
+    assert!(response.text().contains("cannot remove setting"));
+    let modify = r#"{"rename_pattern":"logs","rename_replacement":"modify","index_settings":{"index.number_of_routing_shards":2}}"#;
+    let response = send(&r, "POST", RESTORE, Some(modify));
+    assert_eq!(response.status, 400, "{}", response.text());
+    assert!(response.text().contains("cannot modify setting"));
 }
 
 #[test]

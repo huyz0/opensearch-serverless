@@ -73,7 +73,11 @@ impl Xgboost {
     }
 
     pub(super) fn rescore(&self, vector: &[f32]) -> f32 {
-        self.score_with_missing(vector, self.missing_as_zero.unwrap_or(true))
+        self.score_with_missing(vector, self.rescore_missing_as_zero())
+    }
+
+    pub(super) fn rescore_missing_as_zero(&self) -> bool {
+        self.missing_as_zero.unwrap_or(true)
     }
 
     fn score_with_missing(&self, vector: &[f32], missing_as_zero: bool) -> f32 {

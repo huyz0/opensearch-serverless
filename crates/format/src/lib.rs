@@ -114,7 +114,9 @@ pub use doc_set::{
     doc_set_marker_key,
 };
 pub use error::FormatError;
-pub use index_record::{EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord};
+pub use index_record::{
+    EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord, ROUTING_SHARDS, SHARED_ROUTING_SHARDS,
+};
 pub use key_owner::index_of_key;
 pub use keys::{
     CHANGES_PREFIX, CLUSTER_CONFIG_KEY, DESCRIPTORS_PREFIX, FileExtent, MANIFEST, MARKERS_PREFIX,
@@ -201,7 +203,8 @@ pub use stock::{
     ShardGeneration as StockShardGeneration, StockFile, StockFileCheck, StockIndex,
     StockIndexMetadata, StockNative, StockRefusal, StockShardSnapshot, StockSnapshot,
     StockSnapshotInfo, VERSION_ID as STOCK_VERSION_ID, checksum_string as stock_checksum_string,
-    from_json as stock_blob_from_json, global_metadata_json as stock_global_metadata_json,
+    default_routing_shards as stock_default_routing_shards, from_json as stock_blob_from_json,
+    global_metadata_json as stock_global_metadata_json,
     index_metadata_json as stock_index_metadata_json, is_blob_name, lucene_version_of,
     shard_snapshot_json as stock_shard_snapshot_json,
     snapshot_info_json as stock_snapshot_info_json, to_json as stock_blob_to_json,

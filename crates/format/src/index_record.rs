@@ -31,6 +31,12 @@ pub const MAX_SHARDS: u32 = 4096;
 /// The settings of a record that has none: an empty object.
 pub const EMPTY_SETTINGS: &[u8] = b"{}";
 
+/// The public setting holding the count used for scaled-shard routing.
+pub const ROUTING_SHARDS: &str = "index.number_of_routing_shards";
+
+/// The same count in a new ordinary descriptor, recognized by the Java shell.
+pub const SHARED_ROUTING_SHARDS: &str = "index.serverless.routing.shards";
+
 /// What the register under a name holds, read whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NameRecord<'a> {

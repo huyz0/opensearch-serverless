@@ -22,7 +22,7 @@ use oss_reader::ltr::Evaluator;
 use oss_reader::ltr::models::{Charge, Feature, FeatureSet, Models, ResolveError, Resolved};
 use serde_json::Value;
 
-use super::{DEFAULT, objects};
+use super::{DEFAULT, normalizers, objects};
 use lookup::Flight;
 
 /// The retained charge per byte of stored JSON, before the parameter slots.
@@ -322,7 +322,17 @@ fn resolved(
     let names: Vec<String> = features.iter().map(|f| f.name.clone()).collect();
     let evaluator = Evaluator::parse(kind, definition, &names)
         .map_err(|e| ResolveError::Failed(format!("a stored model no longer parses: {e}")))?;
-    Ok(Resolved::new(evaluator, features, Some(held)))
+    // ALLOC: one transform per configured feature, covered by the retained JSON charge.
+    let mut transforms = Vec::new();
+    normalizers::visit(
+        model.get("feature_normalizers"),
+        |name| names.iter().position(|feature| feature == name),
+        |_, transform, _, _| transforms.push(transform),
+    )
+    .map_err(|e| {
+        ResolveError::Failed(format!("a stored model's normalizers are unreadable: {e}"))
+    })?;
+    Ok(Resolved::new(evaluator, features, Some(held)).with_normalizers(transforms))
 }
 
 impl Models for StoreModels {
@@ -350,6 +360,15 @@ impl Models for StoreModels {
 
     fn max_window(&self) -> usize {
         self.cache.max_window
+    }
+
+    fn reserve_query(&self, bytes: usize) -> Result<Option<Charge>, ResolveError> {
+        let held = self
+            .budget
+            .try_reserve(Pool::RequestBodies, bytes)
+            .map_err(|e| ResolveError::TooBig(e.to_string()))?;
+        // ALLOC: one reservation guard for the requested allocation.
+        Ok(Some(Box::new(held)))
     }
 }
 

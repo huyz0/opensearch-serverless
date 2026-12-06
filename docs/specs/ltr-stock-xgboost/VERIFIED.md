@@ -1,5 +1,7 @@
 # Verification
 
+These results describe the initial migration release. The follow-up [LTR workflow parity verification](../ltr-workflow-parity/VERIFIED.md) covers named scores, model export, normalization and three-shard order.
+
 Stock OpenSearch 3.10.0 build `b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea` with LTR 3.10.0.0 ran the [workflow](../../../fixtures/stock-plugins/ltr-xgboost.json) twice. The recordings matched. The stock dump scored the missing feature 5.0 and the explicit zero 2.0. The model with `missing_as_zero` scored both 2.0.
 
 The same 14 recorded requests ran unchanged against one assembled serverless node backed by a local RustFS bucket. All 14 HTTP statuses matched. Both reranks and the named feature-set search returned the same ordered IDs, scores and `_ltrlog` values, including tied scores and raw missing features. Serverless omits `matched_queries` for the named `sltr` filter. Its model export returns the definition as JSON text and omits the empty `feature_normalizers` object. Index and store bookkeeping, invalid-definition error details, and delete metadata also differ.

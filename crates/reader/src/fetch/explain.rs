@@ -17,6 +17,11 @@ use crate::search::Hit;
 pub fn refusal(query: &BooleanQuery) -> Option<&'static str> {
     fn clause(c: &Clause) -> Option<&'static str> {
         match c {
+            Clause::Extended(e)
+                if let lucene_search::extended_query::ExtendedQuery::Function(q) = &**e =>
+            {
+                q.value_source().queries().into_iter().find_map(clause)
+            }
             Clause::Extended(_) | Clause::PointsRange(_) => Some("a range or other points query"),
             Clause::Exists(_) => Some("an exists query"),
             Clause::TermInSet(t) if t.field == "_id" => Some("an ids query"),

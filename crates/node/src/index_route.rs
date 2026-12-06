@@ -287,13 +287,16 @@ impl IndexService {
         let mode = shard_mode(&mut asked.settings)?;
         let (bucket_off, bucket_group) = bucket_settings(&asked.settings)?;
         let cost = cost_settings(&asked.settings)?;
-        let read = crate::create_settings::checked(
+        let mut read = crate::create_settings::checked(
             &asked.settings,
             asked.shards,
             self.pipelines,
             self.search_pipelines
                 .load(std::sync::atomic::Ordering::Relaxed),
         )?;
+        if mode.is_none() {
+            crate::create_settings::record_routing_default(&mut read, asked.shards);
+        }
         let (canonical, models) = match asked.mapping.as_deref() {
             Some(text) => {
                 let knn = crate::create_settings::knn_of(&asked.settings)?;

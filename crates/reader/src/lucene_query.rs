@@ -30,6 +30,7 @@ pub(crate) use crate::lucene_range::{date_range, range_in};
 pub(crate) use crate::lucene_text::text_query;
 
 /// What a query is built against.
+#[derive(Clone, Copy)]
 pub struct QueryContext<'a> {
     /// The index's fields.
     pub mapping: &'a Mapping,
