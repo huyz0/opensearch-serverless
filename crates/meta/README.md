@@ -10,3 +10,5 @@ Index and alias name rules, the descriptor store (create, read, update and delet
 
 ## Entry points
 `src/lib.rs`: `DescriptorStore`, `AliasMutations`, `RoutingCache`, `ChangeStripes`, `ClusterConfig`, `DocSet`, `DocSetCache`, `AlertRegistry`, `Monitors`, `IndexLifecycle`, `ReclaimQueue` and `PointInTimeStore` over any `BlobStore`, and `validate_index_or_alias`. Tested on the emulator, S3 over loopback and the filesystem store with exact request counts (`tests/descriptors/`). Spec: [docs/specs/descriptor-store](../../docs/specs/descriptor-store/SPEC.md).
+
+A caller with a request budget can use `DocSet::snapshot_reserving` to charge snapshot copies before allocation. It uses the same immutable cache, derived keys and bounded retry as the ordinary snapshot read.

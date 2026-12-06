@@ -18,6 +18,7 @@ use crate::route_util::{read_body, refuse, refused};
 
 pub mod legacy;
 mod legacy_store;
+mod simulation;
 
 /// The query parameters a template request accepts and has nothing to do
 /// for: there is no cluster manager to time out against.
@@ -274,5 +275,5 @@ pub fn routes(router: Router, service: &Arc<TemplateService>) -> Result<Router, 
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.handle(kind, req, resp),
         )?;
     }
-    Ok(router)
+    simulation::routes(router, service)
 }

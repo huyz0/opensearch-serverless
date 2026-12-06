@@ -235,6 +235,22 @@ fn java_floating(v: f64, sci: String) -> String {
 /// A [`MappingError`] of type `parse_exception` for malformed JSON, a
 /// duplicate key or text past the limits.
 pub fn parse(text: &[u8]) -> Result<Json, MappingError> {
+    parse_bounded(text, None)
+}
+
+/// Reads one JSON document while charging duplicate-key checks to
+/// `remaining`. The budget counts bytes that can be compared, across all
+/// objects in this document, and can be shared across several documents.
+///
+/// # Errors
+///
+/// A malformed document or a `circuit_breaking_exception` when checking
+/// an object would exceed the remaining budget.
+pub fn parse_with_key_budget(text: &[u8], remaining: &mut usize) -> Result<Json, MappingError> {
+    parse_bounded(text, Some(remaining))
+}
+
+fn parse_bounded(text: &[u8], remaining: Option<&mut usize>) -> Result<Json, MappingError> {
     if text.len() > MAX_MAPPING_BYTES {
         return Err(MappingError::parse("the mapping is larger than its limit"));
     }
@@ -249,6 +265,7 @@ pub fn parse(text: &[u8]) -> Result<Json, MappingError> {
         key: None,
         piece: None,
         root: None,
+        remaining,
     };
     tokenizer.feed(text, &mut tree)?;
     tokenizer.finish(&mut tree)?;
@@ -264,14 +281,15 @@ impl From<JsonError> for MappingError {
 }
 
 /// Builds the tree from tokens.
-struct Builder {
+struct Builder<'a> {
     stack: Vec<(Option<String>, Json)>,
     key: Option<String>,
     piece: Option<String>,
     root: Option<Json>,
+    remaining: Option<&'a mut usize>,
 }
 
-impl Builder {
+impl Builder<'_> {
     fn value(&mut self, value: Json) -> Result<(), MappingError> {
         let key = self.key.take();
         match self.stack.last_mut() {
@@ -279,6 +297,15 @@ impl Builder {
             Some((_, Json::Arr(items))) => items.push(value),
             Some((_, Json::Obj(members))) => {
                 let key = key.ok_or_else(|| MappingError::parse("a value without a key"))?;
+                if let Some(remaining) = self.remaining.as_deref_mut() {
+                    let cost = members.len().saturating_mul(key.len().max(1));
+                    *remaining = remaining.checked_sub(cost).ok_or_else(|| {
+                        MappingError::of_kind(
+                            "circuit_breaking_exception",
+                            "JSON object member checks exceed the request budget",
+                        )
+                    })?;
+                }
                 if members.iter().any(|(k, _)| *k == key) {
                     // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                     return Err(MappingError::parse(&format!("Duplicate field '{key}'")));
@@ -291,7 +318,7 @@ impl Builder {
     }
 }
 
-impl TokenSink for Builder {
+impl TokenSink for Builder<'_> {
     type Error = MappingError;
 
     fn token(&mut self, token: Token<'_>) -> Result<(), MappingError> {
