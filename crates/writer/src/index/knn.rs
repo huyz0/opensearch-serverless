@@ -1,11 +1,14 @@
 //! The engine of a shard whose mapping has `knn_vector` fields: the k-NN
-//! plugin's codec over the default one, with the vector fields listed as
+//! plugin's codec over the selected stored-field codec, with the vector fields listed as
 //! derived, so the plugin and the reader here put a vector back into
 //! `_source` (`KNN1040Codec`, `KNN10010DerivedSourceStoredFieldsFormat`).
 
 use std::sync::Arc;
 
-use lucene_codecs::codec::{DefaultLucene104Codec, Lucene104Codec, NamedLucene104Codec};
+use lucene_codecs::codec::{
+    DefaultLucene104Codec, Lucene104Codec, NamedLucene104Codec, ZstdLucene104Codec,
+};
+use lucene_codecs::stored_fields::ZstdMode;
 use lucene_index::index_writer::IndexWriter;
 use lucene_index::segment_info::LuceneVersion;
 use lucene_search::derived_source::{DERIVED_VECTOR_FIELDS, NESTED_DERIVED_VECTOR_FIELDS};
@@ -18,6 +21,18 @@ pub const KNN_CODEC: &str = "KNN1040Codec";
 /// The `.si` attribute naming the codec whose stored fields a k-NN segment
 /// holds.
 pub const KNN_DELEGATE_CODEC_ATTRIBUTE: &str = "knn_delegate_stored_fields_codec_key";
+
+/// Stored-field compression for newly written segments.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum StoredFieldsCodec {
+    /// Lucene's default LZ4 format.
+    #[default]
+    Default,
+    /// OpenSearch's Zstd format with a dictionary per chunk.
+    Zstd,
+    /// OpenSearch's Zstd format without a dictionary.
+    ZstdNoDict,
+}
 
 const VERSION: LuceneVersion = LuceneVersion {
     major: 10,
@@ -37,19 +52,49 @@ pub fn open_writer<'d>(
     dir: &'d dyn Directory,
     mapping: &Mapping,
 ) -> Result<(IndexWriter<'d>, bool), String> {
+    open_writer_with_codec(dir, mapping, StoredFieldsCodec::Default)
+}
+
+/// Opens an index writer using the index's stored-field codec.
+///
+/// # Errors
+///
+/// The engine's message when the writer or its codec does not open.
+pub fn open_writer_with_codec<'d>(
+    dir: &'d dyn Directory,
+    mapping: &Mapping,
+    compression: StoredFieldsCodec,
+) -> Result<(IndexWriter<'d>, bool), String> {
+    // OpenSearch's default level for both custom-codecs formats.
+    const LEVEL: i32 = 3;
+    let mode = match compression {
+        StoredFieldsCodec::Default => None,
+        StoredFieldsCodec::Zstd => Some(ZstdMode::zstd(LEVEL)),
+        StoredFieldsCodec::ZstdNoDict => Some(ZstdMode::zstd_no_dict(LEVEL)),
+    };
+    // ALLOC: one codec per opted-in shard open; one message on failure.
+    let delegate: Option<Arc<dyn Lucene104Codec>> = mode
+        // ALLOC: one codec when Zstd is selected.
+        .map(|mode| ZstdLucene104Codec::new(mode).map(|codec| Arc::new(codec) as _))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     // ALLOC: one name a vector field, once a shard open.
     let mut vectors = mapping.knn_fields();
     // ALLOC: one name a nested vector field, once a shard open.
     let nested = mapping.nested_knn_fields();
     vectors.retain(|f| !nested.contains(f));
     let knn = !vectors.is_empty() || !nested.is_empty();
-    let name = if knn { KNN_CODEC } else { "Lucene104" };
+    let name = if knn {
+        KNN_CODEC
+    } else {
+        delegate.as_ref().map_or("Lucene104", |codec| codec.name())
+    };
     // ALLOC: the engine's writer, once a shard open; its message on a failed open.
     let mut writer =
         IndexWriter::open(dir, Vec::new(), name, VERSION).map_err(|e| e.to_string())?;
     if knn {
         // ALLOC: one codec, once a shard open.
-        let delegate: Arc<dyn Lucene104Codec> = Arc::new(DefaultLucene104Codec);
+        let delegate = delegate.unwrap_or_else(|| Arc::new(DefaultLucene104Codec));
         writer.set_segment_attribute(KNN_DELEGATE_CODEC_ATTRIBUTE, delegate.name());
         // ALLOC: one codec, once a shard open; its message on a failure.
         let codec = NamedLucene104Codec::new(KNN_CODEC, delegate);
@@ -72,6 +117,9 @@ pub fn open_writer<'d>(
         for field in &nested {
             writer.add_segment_list_value(NESTED_DERIVED_VECTOR_FIELDS, field);
         }
+    } else if let Some(codec) = delegate {
+        // ALLOC: error path; one message.
+        writer.set_codec(Some(codec)).map_err(|e| e.to_string())?;
     }
     // ALLOC: error path; one message.
     writer

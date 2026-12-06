@@ -86,7 +86,17 @@ impl SplitContext {
     ///
     /// The store's failure, or the index gone, recreated or without a
     /// layout.
-    pub(super) fn read(&self, index: &IndexInfo) -> Result<(UnitLayout, Mapping), String> {
+    pub(super) fn read(
+        &self,
+        index: &IndexInfo,
+    ) -> Result<
+        (
+            UnitLayout,
+            Mapping,
+            oss_writer::index::knn::StoredFieldsCodec,
+        ),
+        String,
+    > {
         // ALLOC: one descriptor read a split, at most a register.
         let mut buf = vec![0u8; MAX_REGISTER_BYTES];
         let found = self
@@ -107,7 +117,11 @@ impl SplitContext {
         let layout = UnitLayout::parse(bytes).map_err(|e| e.to_string())?;
         let mapping =
             Mapping::from_descriptor(record.mapping.as_deref()).map_err(|e| e.to_string())?;
-        Ok((layout, mapping))
+        Ok((
+            layout,
+            mapping,
+            super::super::stored_codec::of(record.settings),
+        ))
     }
 }
 

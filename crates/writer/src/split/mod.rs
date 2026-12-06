@@ -23,7 +23,7 @@ use oss_blob::BlobStore;
 use oss_cluster::routing::{Split, UnitLayout};
 use oss_format::ShardRef;
 
-use crate::index::knn::open_writer;
+use crate::index::knn::{StoredFieldsCodec, open_writer_with_codec};
 use crate::index::{LOCAL_CHECKPOINT_KEY, MergeGate};
 use crate::mapping::Mapping;
 use crate::publish::{PublishError, ShardPublisher};
@@ -149,6 +149,40 @@ pub fn build(
     now_millis: u64,
     admit: &mut dyn FnMut(u64, u64) -> Result<(), String>,
 ) -> Result<Built, SplitError> {
+    build_with_codec(
+        store,
+        base,
+        index,
+        layout,
+        split,
+        (mapping, StoredFieldsCodec::Default),
+        scratch,
+        buf,
+        gate,
+        now_millis,
+        admit,
+    )
+}
+
+/// Builds a split using its index's stored-field compression.
+///
+/// # Errors
+///
+/// The same as [`build`].
+#[allow(clippy::too_many_arguments)]
+pub fn build_with_codec(
+    store: &Arc<dyn BlobStore>,
+    base: &str,
+    index: SplitIndex<'_>,
+    layout: &UnitLayout,
+    split: Split,
+    (mapping, codec): (&Mapping, StoredFieldsCodec),
+    scratch: &Path,
+    buf: &mut [u8],
+    gate: &dyn MergeGate,
+    now_millis: u64,
+    admit: &mut dyn FnMut(u64, u64) -> Result<(), String>,
+) -> Result<Built, SplitError> {
     let old = split.retired.id;
     if !layout.units().contains(&split.retired) {
         return Err(SplitError::NotAUnit(old));
@@ -202,7 +236,7 @@ pub fn build(
             &source_dir,
             keep,
             &infos.user_data,
-            mapping,
+            (mapping, codec),
             scratch,
             now_millis,
         )
@@ -251,14 +285,15 @@ fn build_half(
     source: &dyn Directory,
     keep: &[keep::Bits],
     user_data: &[(String, String)],
-    mapping: &Mapping,
+    (mapping, codec): (&Mapping, StoredFieldsCodec),
     scratch: &Path,
     now_millis: u64,
 ) -> Result<BuiltHalf, SplitError> {
     let dir = directory(scratch, unit)?;
     let docs = keep.iter().map(keep::Bits::count).sum();
     let files = {
-        let (mut writer, _) = open_writer(&dir, mapping).map_err(SplitError::Engine)?;
+        let (mut writer, _) =
+            open_writer_with_codec(&dir, mapping, codec).map_err(SplitError::Engine)?;
         let kept = |_source: usize, segment: usize, doc: i32| {
             keep.get(segment).is_some_and(|bits| bits.get(doc))
         };

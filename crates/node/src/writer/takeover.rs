@@ -57,6 +57,8 @@ pub(super) struct Opening<'a> {
     pub(super) modules: Option<&'a dyn PinnedModules>,
     /// Its `index.percolator.map_unmapped_fields_as_text`.
     pub(super) unmapped_as_text: bool,
+    /// The stored-field codec for new segments.
+    pub(super) codec: oss_writer::index::knn::StoredFieldsCodec,
 }
 
 /// Puts a set of modules back to live writes when a replay ends, however it
@@ -102,6 +104,7 @@ impl WriterRole {
                 mapping: mapping.into(),
                 modules: None,
                 unmapped_as_text: false,
+                codec: Default::default(),
             },
             |_| Ok(()),
             |_| Ok(None),
@@ -150,7 +153,7 @@ impl WriterRole {
         let mut slot = ShardSlot::open(
             key,
             term,
-            (opening.mapping, opening.unmapped_as_text),
+            (opening.mapping, opening.unmapped_as_text, opening.codec),
             (opening.modules, models),
             now_millis,
             self.merging_for_open(),
