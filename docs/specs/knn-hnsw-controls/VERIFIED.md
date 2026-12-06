@@ -115,6 +115,22 @@ fixture also passed all three cases in0.441s. These feedback records are under
 `.knn-evidence/diagnostics/default-policy/`; a new complete exact-head sweep and
 all final gates are required after committing this test-only closure.
 
+The completed clean2420711f sweep covered all112 candidates:99 caught,
+12 semantic compiler rejections and one survivor in stored ef_search parsing,
+with zero timeouts. This was not a qualified pass. All12 compiler logs were
+inspected: missing Default implementations or an invalid let-chain operator;
+none was resource exhaustion. Source restoration and a clean tree were verified.
+
+The mapping regression now checks explicit stored ef_search, graph-only m and
+ef_construction, and both mixed parameter orders. The exact surviving equality
+fault fails this test (exit100,8.708s including build), and byte-exact restoration
+passes (exit0,8.537s). An initial default-feature command selected zero tests;
+the recorded red/green command uses all features and the actual test leaf name.
+Production code is unchanged by this closure. Records and logs are retained in
+`.knn-evidence/diagnostics/metadata-effort/`. A fresh complete exact-head sweep,
+the normal full gate, formal independent and automated reviews, hosted CI and
+main/post-main verification remain required; none is claimed by this feedback.
+
 # Historical integration qualification
 
 Local replacement, not shipped. Main prerequisite #1713 is merged as f4254c78

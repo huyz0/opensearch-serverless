@@ -114,6 +114,30 @@ mod tests {
     }
 
     #[test]
+    fn stored_search_effort_is_distinct_from_graph_construction_parameters() {
+        for (parameters, expected) in [
+            (r#"{"ef_search":123}"#, Some(123)),
+            (r#"{"m":16,"ef_construction":64}"#, None),
+            (
+                r#"{"ef_search":123,"m":16,"ef_construction":64}"#,
+                Some(123),
+            ),
+            (
+                r#"{"ef_construction":64,"m":16,"ef_search":123}"#,
+                Some(123),
+            ),
+        ] {
+            let body = format!(
+                r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":3,"method":{{"name":"hnsw","engine":"lucene","parameters":{parameters}}}}}}}}}"#
+            );
+            let mapping = Mapping::from_json(&body).unwrap();
+            let field = mapping.get("v").unwrap().knn.unwrap();
+            assert!(field.controls_qualified, "{body}");
+            assert_eq!(field.ef_search, expected, "{body}");
+        }
+    }
+
+    #[test]
     fn controls_require_declared_plain_lucene_hnsw_without_rewriting_legacy_defaults() {
         for (extra, qualified) in [
             (json!({}), false),
