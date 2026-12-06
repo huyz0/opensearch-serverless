@@ -138,9 +138,7 @@ pub use crate::search_window::{MAX_TERM_BYTES, TERMS_BYTES_PER_VALUE};
 /// hit beyond a one-hit search; this counts 192.
 pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenShard<S>) -> usize {
     let docs = usize::try_from(shard.reader.max_doc()).unwrap_or(0);
-    let window = source
-        .from
-        .saturating_add(source.size)
+    let window = crate::search_terminate::collection_window(source)
         .min(MAX_RESULT_WINDOW)
         .min(docs);
     let window = crate::search_window::held_window(source, docs, window);
@@ -180,6 +178,7 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
             })
         });
     window_bytes(window, &source.sort, shard)
+        .saturating_add(crate::search_terminate::count_scratch(source, shard))
         .saturating_add(inner)
         .saturating_add(counted)
         .saturating_add(crate::aggs::bucket::significant_collect::reserved_all(
@@ -281,8 +280,11 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     let all = crate::dsl::Query::MatchAll { boost: 1.0 };
     let query = to_lucene(source.query.as_ref().unwrap_or(&all), &cx)
         .map_err(|f| ShardError::of_query(shard_failure(f, index, &meta.uuid)))?;
-    let window = source.from.saturating_add(source.size);
-    search_options::check_window(window, meta.max_result_window())?;
+    search_options::check_window(
+        source.from.saturating_add(source.size),
+        meta.max_result_window(),
+    )?;
+    let window = crate::search_terminate::collection_window(source);
     let knn_explained = source.explain && crate::knn::explain::serves(source.query.as_ref(), &cx);
     crate::search_explain::refuse(source, knn_explained, &query)?;
     let query = crate::dsl::queries::nested_build::skip_nested(query, &meta.mapping);
