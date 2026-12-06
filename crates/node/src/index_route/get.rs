@@ -345,6 +345,7 @@ pub(super) fn routes(router: Router, service: &Arc<IndexService>) -> Result<Rout
         ("/{index}", View::Full),
         ("/{index}/_settings", View::Settings),
         ("/{index}/_settings/{name}", View::Settings),
+        ("/{index}/_setting/{name}", View::Settings),
     ] {
         let read = Arc::clone(service);
         router = router.route(

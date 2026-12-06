@@ -96,7 +96,7 @@ enum Chosen {
 impl NodesService {
     /// `/_nodes[/{node_id}]/stats[/{metric}]`, given the path's node names
     /// and metrics.
-    pub(super) fn stats(
+    fn stats(
         &self,
         resp: &mut Response<'_>,
         path: &str,
@@ -372,24 +372,27 @@ fn epoch_millis() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// Registers `GET /_nodes/{node_id}/stats/{metric}`, `GET /_cluster/stats`
-/// and `GET /_cluster/stats/nodes/{node_id}`; the shorter stats paths are the
-/// nodes info routes'.
+/// Registers the node stats and cluster stats routes.
 ///
 /// # Errors
 ///
 /// A route registered twice.
 pub(super) fn routes(router: Router, service: &Arc<NodesService>) -> Result<Router, RouteError> {
     let mut router = router;
-    {
+    for path in [
+        "/_nodes/stats",
+        "/_nodes/stats/{metric}",
+        "/_nodes/{node_id}/stats",
+        "/_nodes/{node_id}/stats/{metric}",
+    ] {
         let service = Arc::clone(service);
         router = router.route(
             Method::Get,
-            "/_nodes/{node_id}/stats/{metric}",
+            path,
             INFO_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
-                let nodes = req.path_param("node_id").map(|n| n.into_owned());
-                let metrics = req.path_param("metric").map(|m| m.into_owned());
+                let nodes = req.path_param("node_id");
+                let metrics = req.path_param("metric");
                 service.stats(resp, req.raw_path(), nodes.as_deref(), metrics.as_deref())
             },
         )?;

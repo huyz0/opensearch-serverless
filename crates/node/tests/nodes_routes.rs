@@ -85,6 +85,30 @@ fn nodes_info_filters_by_node_and_metric_as_stock_reads_the_path() {
     );
 }
 
+#[test]
+fn node_info_read_path_alias_selects_the_same_nodes_and_metrics() {
+    let r = two_nodes();
+    assert_eq!(
+        json(&r, "/_nodes/_local/info/http"),
+        json(&r, "/_nodes/_local/http"),
+    );
+    assert_eq!(
+        json(&r, "/_nodes/n2/info/transport"),
+        json(&r, "/_nodes/n2/transport"),
+    );
+}
+
+#[test]
+fn the_explicit_info_path_keeps_node_selectors_and_metrics_separate() {
+    let r = two_nodes();
+    let info = json(&r, "/_nodes/n1/info/stats");
+    assert_eq!(info["nodes"]["n1"]["version"], "3.10.0");
+    assert!(info["nodes"]["n1"].get("timestamp").is_none());
+    assert!(info["nodes"]["n1"].get("indices").is_none());
+    let absent = json(&r, "/_nodes/stats/info/http");
+    assert_eq!(absent["_nodes"]["total"], 0);
+}
+
 // docs/specs/stock-discovery AC-12
 #[test]
 fn the_nodes_apis_not_served_are_refused_not_read_as_a_node_name() {

@@ -25,28 +25,10 @@ use crate::route_util::{flag, refuse, send_table};
 pub(crate) mod roles;
 use roles::{abbreviations, shown_roles};
 
+mod path;
 #[path = "nodes_stats.rs"]
 mod stats;
-
-/// The nodes APIs stock serves under the same paths that this does not:
-/// read as a node name they would answer an empty list, so they are refused.
-const NOT_SERVED: &[&str] = &["usage", "hot_threads", "reload_secure_settings"];
-
-/// The metrics stock's nodes info takes.
-const METRICS: &[&str] = &[
-    "settings",
-    "os",
-    "process",
-    "jvm",
-    "thread_pool",
-    "transport",
-    "http",
-    "plugins",
-    "ingest",
-    "aggregations",
-    "indices",
-    "search_pipelines",
-];
+use path::split;
 
 /// What the nodes info and stats routes take; stats' options change nothing.
 const INFO_PARAMS: &[&str] = &[
@@ -146,27 +128,46 @@ impl NodesService {
     }
 
     fn info(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let first = req.path_param("node_id");
-        let second = req.path_param("metric");
-        match (first.as_deref(), second.as_deref()) {
-            (Some("stats"), metrics) => return self.stats(resp, req.raw_path(), None, metrics),
-            (Some(nodes), Some("stats")) => {
-                return self.stats(resp, req.raw_path(), Some(nodes), None);
-            }
-            _ => {}
-        }
         let (nodes, metrics) = split(
             req.raw_path(),
             req.path_param("node_id").as_deref(),
             req.path_param("metric").as_deref(),
         )?;
+        self.send_info(resp, nodes.as_deref(), metrics.as_deref())
+    }
+
+    fn explicit_info(&self, req: &Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+        let names = |value: &str| {
+            // ALLOC: node or metric names, bounded by the request line.
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let nodes = req.path_param("node_id").as_deref().map(names);
+        let metrics = req
+            .path_param("metric")
+            .as_deref()
+            .map(names)
+            .filter(|ms| ms.is_empty() || ms.iter().any(|m| m != "_all"));
+        self.send_info(resp, nodes.as_deref(), metrics.as_deref())
+    }
+
+    fn send_info(
+        &self,
+        resp: &mut Response<'_>,
+        nodes: Option<&[String]>,
+        metrics: Option<&[String]>,
+    ) -> Result<(), RestError> {
         let members = self.members()?;
         let chosen: Vec<&NodeLease> = members
             .iter()
-            .filter(|lease| self.selected(lease, nodes.as_deref()))
+            .filter(|lease| self.selected(lease, nodes))
             // ALLOC: one reference a live node, bounded by the cluster's nodes.
             .collect();
-        let wants = |m: &str| metrics.as_ref().is_none_or(|ms| ms.iter().any(|x| x == m));
+        let wants = |m: &str| metrics.is_none_or(|ms| ms.iter().any(|x| x == m));
         // ALLOC: the body, bounded by the cluster's nodes.
         let mut out = Vec::with_capacity(chosen.len().saturating_mul(512).saturating_add(256));
         write!(
@@ -302,58 +303,6 @@ impl NodesService {
     }
 }
 
-/// Names from a request's path: node ids or metrics, none when not given.
-type Names = Option<Vec<String>>;
-
-/// The node filter and the metrics of a request: one path segment is
-/// metrics when every name in it is one, else node ids, as stock reads it.
-fn split(
-    path: &str,
-    first: Option<&str>,
-    second: Option<&str>,
-) -> Result<(Names, Names), RestError> {
-    if let Some(api) = [first, second]
-        .into_iter()
-        .flatten()
-        .find(|p| NOT_SERVED.contains(p))
-    {
-        // ALLOC: error path; one message.
-        return Err(refuse(
-            501,
-            "unsupported_nodes_api",
-            format!(
-                "[_nodes/{api}] is not served: each node's measures are at its own \
-                 GET /_prometheus/metrics, scraped where it runs, so no request fans out \
-                 to every node"
-            ),
-        ));
-    }
-    // ALLOC: the names in the request's path.
-    let names = |s: &str| s.split(',').map(str::to_owned).collect::<Vec<_>>();
-    let (nodes, metrics) = match (first, second) {
-        (None, _) => (None, None),
-        (Some(one), None) if one.split(',').all(|m| METRICS.contains(&m) || m == "_all") => {
-            (None, Some(names(one)))
-        }
-        (Some(one), None) => (Some(names(one)), None),
-        (Some(one), Some(two)) => (Some(names(one)), Some(names(two))),
-    };
-    let metrics = metrics.filter(|ms| !ms.iter().any(|m| m == "_all"));
-    if let Some(bad) = metrics
-        .iter()
-        .flatten()
-        .find(|m| !METRICS.contains(&m.as_str()))
-    {
-        // ALLOC: error path; one message.
-        return Err(refuse(
-            400,
-            "illegal_argument_exception",
-            format!("request [{path}] contains unrecognized metric: [{bad}]"),
-        ));
-    }
-    Ok((nodes, metrics))
-}
-
 /// A node's description as a task listing writes it, core's
 /// `DiscoveryNode` fields: `"name":..,"transport_address":..,"host":..,
 /// "ip":..,"roles":[..]` and `"attributes":{..}` when the node has any.
@@ -421,6 +370,13 @@ pub fn routes(router: Router, service: Arc<NodesService>) -> Result<Router, Rout
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.info(req, resp),
         )?;
     }
+    let explicit = Arc::clone(&service);
+    router = router.route(
+        Method::Get,
+        "/_nodes/{node_id}/info/{metric}",
+        INFO_PARAMS,
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| explicit.explicit_info(req, resp),
+    )?;
     router = stats::routes(router, &service)?;
     for path in ["/_cat/cluster_manager", "/_cat/master"] {
         let service = Arc::clone(&service);

@@ -37,16 +37,20 @@ fn send(r: &Running, who: &str, method: &str, target: &str, body: Option<&str>) 
 /// A node with user `u` holding `role`.
 fn node_with(role: &str) -> Running {
     let (r, _) = start_with(secured(), 256 << 20);
+    grant_role(&r, role);
+    let made = send(&r, ADMIN, "PUT", "/payroll", None);
+    assert_eq!(made.0, 200, "{made:?}");
+    r
+}
+
+fn grant_role(r: &Running, role: &str) {
     let put = |path: &str, body: &str| {
-        let reply = send(&r, ADMIN, "PUT", &format!("{API}/{path}"), Some(body));
+        let reply = send(r, ADMIN, "PUT", &format!("{API}/{path}"), Some(body));
         assert!(reply.0 == 200 || reply.0 == 201, "{path}: {reply:?}");
     };
     put("internalusers/u", r#"{"password":"Zz9!longEnough"}"#);
     put("roles/r", role);
     put("rolesmapping/r", r#"{"users":["u"]}"#);
-    let made = send(&r, ADMIN, "PUT", "/payroll", None);
-    assert_eq!(made.0, 200, "{made:?}");
-    r
 }
 
 const LOGS_RW: &str = r#"{"cluster_permissions":["indices:data/write/bulk"],
@@ -65,6 +69,63 @@ fn knn_cache_clear_checks_the_index_permission_for_post_and_get() {
         assert_eq!(denied.0, 403, "{denied:?}");
         assert!(
             denied.1.contains("indices:admin/knn_clear_cache_action"),
+            "{denied:?}"
+        );
+    }
+}
+
+#[test]
+fn an_info_only_user_gets_info_and_has_no_stats_permission() {
+    let role = r#"{"cluster_permissions":["cluster:monitor/nodes/info"],"index_permissions":[]}"#;
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    use oss_coordinator::cluster::health::IndexInput;
+    use oss_format::NodeLease;
+    use oss_node::health_route::HealthSource;
+
+    struct LocalMember;
+    impl HealthSource for LocalMember {
+        fn nodes(&self) -> Option<usize> {
+            Some(1)
+        }
+
+        fn index(&self, _: &str) -> IndexInput {
+            IndexInput::Missing
+        }
+
+        fn members(&self) -> Option<Vec<NodeLease>> {
+            Some(vec![NodeLease::new(
+                "node-1",
+                "epoch-1",
+                "127.0.0.1:9300",
+                i64::MAX,
+            )])
+        }
+    }
+
+    let (node, _store, budget) = assembled_with(&secured(), 256 << 20);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let r = node
+        .with_health(
+            Arc::new(LocalMember),
+            ("node-1", "test", listener.local_addr().expect("address")),
+        )
+        .expect("registers node routes")
+        .start(listener, support::server_config(), &budget)
+        .expect("starts");
+    grant_role(&r, role);
+    let (status, body) = send(&r, USER, "GET", "/_nodes/_local/info/stats", None);
+    assert_eq!(status, 200, "{body}");
+    let info: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+    let nodes = info["nodes"].as_object().expect("nodes");
+    assert_eq!(nodes.len(), 1);
+    assert!(nodes.values().all(|node| node.get("timestamp").is_none()));
+    for path in ["/_nodes/stats", "/_nodes/stats/os", "/_nodes/_local/stats"] {
+        let denied = send(&r, USER, "GET", path, None);
+        assert_eq!(denied.0, 403, "{path}: {denied:?}");
+        assert!(
+            denied.1.contains("cluster:monitor/nodes/stats"),
             "{denied:?}"
         );
     }

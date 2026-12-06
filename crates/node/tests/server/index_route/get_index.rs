@@ -59,6 +59,21 @@ fn flat_settings_and_a_named_setting_narrow_the_answer() {
     assert_eq!(none.text(), "{}");
 }
 
+#[test]
+fn named_settings_read_path_alias_selects_the_same_settings() {
+    let r = rig();
+    made(&r);
+    let selection = "number_of_*,index.priority?flat_settings=true";
+    let canonical = call(&r, "GET", &format!("/a/_settings/{selection}"), None);
+    let before = ops(&r);
+    let alias = call(&r, "GET", &format!("/a/_setting/{selection}"), None);
+    assert_eq!(alias.status, 200, "{}", alias.text());
+    assert_eq!(alias.text(), canonical.text());
+    for ((operation, previous), (_, current)) in before.into_iter().zip(ops(&r)) {
+        assert_eq!(current - previous, u64::from(operation == S3Op::Get));
+    }
+}
+
 // docs/specs/index-get-settings AC-3
 #[test]
 fn an_index_read_answers_aliases_mappings_and_settings() {
