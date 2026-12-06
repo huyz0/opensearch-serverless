@@ -47,6 +47,11 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
     ),
     (
         &[Method::Get],
+        "/_remote/info",
+        Rule::Cluster("cluster:monitor/remote/info"),
+    ),
+    (
+        &[Method::Get],
         "/_cluster/pending_tasks",
         Rule::Cluster("cluster:monitor/task"),
     ),

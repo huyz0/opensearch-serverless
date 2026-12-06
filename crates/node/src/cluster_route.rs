@@ -336,7 +336,7 @@ impl ClusterService {
     }
 }
 
-/// The routes of the cluster settings.
+/// The routes of cluster settings and remote transport information.
 ///
 /// # Errors
 ///
@@ -344,6 +344,15 @@ impl ClusterService {
 pub fn routes(router: Router, service: Arc<ClusterService>) -> Result<Router, RouteError> {
     let read = Arc::clone(&service);
     router
+        .route(
+            Method::Get,
+            "/_remote/info",
+            &[],
+            |_: &mut Request<'_>, response: &mut Response<'_>| {
+                // Replication reads remote object stores without a cluster transport connection.
+                response.send(200, JSON, b"{}")
+            },
+        )?
         .route(
             Method::Get,
             "/_cluster/settings",

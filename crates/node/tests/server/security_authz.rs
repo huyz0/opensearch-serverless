@@ -453,3 +453,22 @@ fn a_pin_in_any_spelling_needs_all_access_to_create() {
     let plain = send(&r, USER, "PUT", "/pinsplain", Some("{}"));
     assert_eq!(plain.0, 200, "{plain:?}");
 }
+
+#[test]
+fn remote_transport_info_requires_the_remote_info_cluster_action() {
+    let denied =
+        node_with(r#"{"cluster_permissions":["cluster:monitor/main"],"index_permissions":[]}"#);
+    let response = send(&denied, USER, "GET", "/_remote/info", None);
+    assert_eq!(response.0, 403, "{response:?}");
+    assert!(
+        response.1.contains("cluster:monitor/remote/info"),
+        "{response:?}"
+    );
+    let allowed = node_with(
+        r#"{"cluster_permissions":["cluster:monitor/remote/info"],"index_permissions":[]}"#,
+    );
+    assert_eq!(
+        send(&allowed, USER, "GET", "/_remote/info", None),
+        (200, "{}".to_owned())
+    );
+}
