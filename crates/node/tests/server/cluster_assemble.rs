@@ -195,6 +195,20 @@ fn the_settings_and_cat_routes_are_always_served_and_health_once_a_source_is_giv
             )
             .expect("registers"),
     );
+    let help = call(&healthy, "GET", "/_cat", None);
+    assert_eq!(help.status, 200, "{}", help.text());
+    let path_list = help.text();
+    for late in [
+        "/_cat/health",
+        "/_cat/nodes",
+        "/_cat/cluster_manager",
+        "/_cat/plugins",
+    ] {
+        assert!(
+            path_list.lines().any(|entry| entry == late),
+            "{late}: {path_list}"
+        );
+    }
     let health = call(&healthy, "GET", "/_cluster/health/docs", None);
     assert_eq!(health.status, 200, "{}", health.text());
     assert!(

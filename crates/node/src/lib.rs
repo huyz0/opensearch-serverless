@@ -42,6 +42,8 @@ pub mod bulk_route;
 mod bulk_sink;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod by_query;
+#[cfg(feature = "reader")]
+mod cat_help;
 #[cfg(feature = "writer")]
 pub mod cat_node_route;
 #[cfg(feature = "writer")]
@@ -478,23 +480,5 @@ pub fn enabled_roles() -> Vec<Role> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roles_follow_the_build_switches() {
-        let roles = enabled_roles();
-        assert_eq!(roles.contains(&Role::Reader), cfg!(feature = "reader"));
-        assert_eq!(roles.contains(&Role::Writer), cfg!(feature = "writer"));
-        assert_eq!(
-            roles.contains(&Role::Coordinator),
-            cfg!(feature = "coordinator")
-        );
-    }
-
-    #[test]
-    fn names_are_distinct() {
-        let names = [Role::Reader, Role::Writer, Role::Coordinator].map(Role::name);
-        assert_eq!(names, ["reader", "writer", "coordinator"]);
-    }
-}
+#[path = "node_tests.rs"]
+mod tests;
