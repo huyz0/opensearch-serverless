@@ -1,4 +1,44 @@
-# Current integration qualification
+# Recovery qualification — pending
+
+The published #1716 head3156b0ba is not merge-qualified: its hosted mutation
+output missed deleting `!` in `controls::check_context`, despite an operational
+green conclusion. The earlier unpublished follow-up and its workspace are
+unavailable after restart. Their recorded results do not qualify this candidate.
+The older checkout and published refs are preserved. This isolated recovery
+replays the published feature onto maina963fadb and adds only the missing
+Reader-package admission regression; no earlier local feature or gate patch is
+reconstructed here. Earlier sections below are historical evidence.
+
+The standalone integration target `knn_controls_admission` exercises actual
+Reader search over unchanged native float files, including descriptor-only
+legacy Faiss and omitted-engine fixtures. It asserts untuned search and scalar
+L2 top-three scores, qualified plain/explicit-float Lucene controls, typed400
+refusal with its illegal-argument cause for unqualified controls, unchanged
+execution counters on refusal, and zero warm operations of all seven store
+kinds and zero read bytes. The single discoverable test isolates process-wide
+counters under both nextest and ordinary cargo test. These are Reader tests,
+not native Faiss codec interchange or a replacement for public REST checks.
+
+Fresh focused feedback on3156b0ba passed one test in0.033s. The actual documented
+delete-`!` fault then failed the refusal assertion (exit100,15.816s including
+build); byte-exact restoration passed (exit0,14.808s including build). The
+production file was restored in a finally block and hash-checked. The first
+test execution exposed an incorrect wrapper expectation in the recovered test;
+the assertion now checks both the shard exception and its illegal-argument
+cause, matching the existing Reader entry point. Initial setup also stopped
+before tests on Gradle's direct download DNS; all eight dependency-data jars
+were obtained from Maven Central and checked against the pinned manifest via
+the supported offline cache. Dependency pins and sources are unchanged.
+
+Focused logs and source/argv/timing record are retained under
+`.knn-evidence/feedback/admission-{baseline,delete-not-fault,restored}.log` and
+`admission-fault-record.json` in the recovery workspace. A git bundle of the
+published base and the unqualified source patch were saved before testing.
+Fresh integrated mutation checks, REST/lifecycle checks, independent reviews,
+normal full gate, automated review, required CI and exact main/post-main
+verification remain pending. No merge or delivery is claimed.
+
+# Historical integration qualification
 
 Local replacement, not shipped. Main prerequisite #1713 is merged as f4254c78
 and follow-up main deaa49c8 passed9,848tests/100skips with docs/Pages green after
