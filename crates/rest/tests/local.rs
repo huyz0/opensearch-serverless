@@ -80,6 +80,26 @@ fn a_local_call_runs_the_route_with_its_path_query_and_body() {
 }
 
 #[test]
+fn a_local_head_can_omit_the_representation_length() {
+    let router = Router::new()
+        .route(
+            Method::Head,
+            "/exists",
+            &[],
+            |_: &mut Request<'_>, resp: &mut Response<'_>| resp.send_head(200, JSON),
+        )
+        .expect("HEAD route");
+    let server = start(small(), router);
+    let reply = server
+        .local(&[(Method::Head, "/exists")])
+        .call(Method::Head, "/exists", None, b"")
+        .expect("reply");
+    assert_eq!(reply.status, 200);
+    assert!(reply.body.is_empty());
+    server.shutdown();
+}
+
+#[test]
 fn a_local_call_is_refused_as_a_request_is() {
     let server = start(small(), router());
     let local = server.local(OPEN);

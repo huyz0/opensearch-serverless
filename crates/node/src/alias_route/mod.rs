@@ -221,7 +221,7 @@ impl AliasService {
         }
     }
 
-    /// `GET /{index}/_alias` and `GET|HEAD /{index}/_alias/{name}`.
+    /// The index-scoped alias listing and existence routes.
     pub fn read_index(
         &self,
         req: &mut Request<'_>,
@@ -241,6 +241,9 @@ impl AliasService {
             .map_err(read_failed)?
             .target
         {
+            Target::Index(_) if req.method() == Method::Head && only.is_none() => {
+                return resp.send_head(200, JSON);
+            }
             Target::Index(record) => record.aliased_by.iter().map(|n| n.to_string()).collect(),
             Target::Alias(_) | Target::Absent => {
                 return Err(refuse(
@@ -367,8 +370,7 @@ pub fn routes(router: Router, service: Arc<AliasService>) -> Result<Router, Rout
         Arc::clone(&service),
     );
     let cat = Arc::clone(&service);
-    let (acts, one, head, idx) = (
-        Arc::clone(&service),
+    let (acts, one, head) = (
         Arc::clone(&service),
         Arc::clone(&service),
         Arc::clone(&service),
@@ -435,21 +437,17 @@ pub fn routes(router: Router, service: Arc<AliasService>) -> Result<Router, Rout
             "/_alias/{name}",
             READ_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| head.read_alias(req, resp),
-        )?
-        .route(
-            Method::Get,
-            "/{index}/_alias",
-            READ_PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| idx.read_index(req, resp),
         )?;
-    for method in [Method::Get, Method::Head] {
-        let service = Arc::clone(&service);
-        router = router.route(
-            method,
-            "/{index}/_alias/{name}",
-            READ_PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.read_index(req, resp),
-        )?;
+    for path in ["/{index}/_alias", "/{index}/_alias/{name}"] {
+        for method in [Method::Get, Method::Head] {
+            let service = Arc::clone(&service);
+            router = router.route(
+                method,
+                path,
+                READ_PARAMS,
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| service.read_index(req, resp),
+            )?;
+        }
     }
     Ok(router)
 }

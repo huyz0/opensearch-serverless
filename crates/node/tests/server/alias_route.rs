@@ -220,6 +220,38 @@ fn index_scoped_alias_head_checks_status_body_and_store_cost() {
     }
 }
 
+#[test]
+fn unnamed_index_alias_head_does_not_read_alias_records() {
+    let r = rig();
+    assert_eq!(call(&r, "PUT", "/a/_alias/one", None).status, 200);
+    assert_eq!(call(&r, "PUT", "/a/_alias/two", None).status, 200);
+    let meter = r.store.meter();
+
+    for (path, status, gets) in [
+        ("/a/_alias?local=true", 200, 1),
+        ("/c/_alias", 200, 1),
+        ("/missing/_alias", 404, 1),
+        ("/a/_alias?unknown=true", 400, 0),
+    ] {
+        let before = S3Op::ALL.map(|operation| meter.count(operation));
+        let reply = call(&r, "HEAD", path, None);
+        assert_eq!(reply.status, status, "{path}");
+        assert!(reply.body.is_empty(), "{path}");
+        if status == 200 {
+            assert_eq!(reply.header("content-length"), None);
+            assert_eq!(reply.header("transfer-encoding"), None);
+        }
+        for (operation, before) in S3Op::ALL.into_iter().zip(before) {
+            let expected = if operation == S3Op::Get { gets } else { 0 };
+            assert_eq!(
+                meter.count(operation) - before,
+                expected,
+                "{path} {operation:?}"
+            );
+        }
+    }
+}
+
 // AC-6
 #[test]
 fn what_is_not_supported_is_refused_and_changes_nothing() {
