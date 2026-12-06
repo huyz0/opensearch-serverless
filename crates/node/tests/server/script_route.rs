@@ -190,3 +190,118 @@ fn the_requests_are_the_document_sets() {
     assert_eq!(total(&r, S3Op::Get), 3);
     assert_eq!(total(&r, S3Op::List), 0);
 }
+
+#[test]
+fn script_discovery_reports_the_enabled_languages_and_context_methods() {
+    let _switch = support::PAINLESS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let r = rig();
+    let before = S3Op::ALL.map(|op| total(&r, op));
+    let languages = call(&r, "GET", "/_script_language?human=true", None);
+    assert_eq!(languages.status, 200, "{}", languages.text());
+    let languages: serde_json::Value =
+        serde_json::from_slice(&languages.body).expect("language description");
+    assert_eq!(
+        languages["types_allowed"],
+        serde_json::json!(["inline", "stored"])
+    );
+    let enabled = languages["language_contexts"]
+        .as_array()
+        .expect("languages");
+    assert_eq!(enabled[0]["language"], "expression");
+    assert_eq!(
+        enabled[0]["contexts"],
+        serde_json::json!(["field", "number_sort", "score"])
+    );
+    assert_eq!(
+        enabled[2],
+        serde_json::json!({"language":"mustache","contexts":["template"]})
+    );
+
+    let contexts = call(&r, "GET", "/_script_context", None);
+    assert_eq!(contexts.status, 200, "{}", contexts.text());
+    let contexts: serde_json::Value =
+        serde_json::from_slice(&contexts.body).expect("context descriptions");
+    let contexts = contexts["contexts"].as_array().expect("contexts");
+    let score = contexts
+        .iter()
+        .find(|ctx| ctx["name"] == "score")
+        .expect("score context");
+    assert_eq!(
+        score["methods"][0],
+        serde_json::json!({
+            "name":"execute","return_type":"double",
+            "params":[{"type":"org.opensearch.script.ScoreScript$ExplanationHolder","name":"explanation"}]
+        })
+    );
+    for engine in enabled {
+        for name in engine["contexts"].as_array().expect("language contexts") {
+            assert!(contexts.iter().any(|ctx| ctx["name"] == *name), "{name}");
+        }
+    }
+    for endpoint in ["/_script_language", "/_script_context"] {
+        let unknown = call(&r, "GET", &format!("{endpoint}?bogus=true"), None);
+        assert_eq!(unknown.status, 400, "{}", unknown.text());
+        assert!(unknown.text().contains("unrecognized parameter: [bogus]"));
+    }
+    assert_eq!(S3Op::ALL.map(|op| total(&r, op)), before);
+}
+
+#[test]
+fn script_discovery_reports_the_assembled_ingest_and_alerting_capabilities() {
+    use oss_reader::painless_switch::{native_compile, set_native_compile};
+
+    struct RestoreCompiler(bool);
+    impl Drop for RestoreCompiler {
+        fn drop(&mut self) {
+            set_native_compile(self.0);
+        }
+    }
+
+    let _switch = support::PAINLESS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let _restore = RestoreCompiler(native_compile());
+    set_native_compile(true);
+    for ingest_pipelines in [false, true] {
+        let config = oss_node::assemble::Config {
+            ingest_pipelines,
+            ..crate::assemble::config()
+        };
+        let (node, _) = crate::assemble::start_with(config, 32 << 20);
+        let call = |target| {
+            let reply = support::request(node.addr(), "GET", target, None);
+            assert_eq!(reply.status, 200, "{target}: {}", reply.text());
+            serde_json::from_slice::<serde_json::Value>(&reply.body).expect("discovery")
+        };
+        let languages = call("/_script_language");
+        let painless = languages["language_contexts"]
+            .as_array()
+            .expect("languages")
+            .iter()
+            .find(|item| item["language"] == "painless")
+            .expect("painless");
+        let contexts = painless["contexts"].as_array().expect("contexts");
+        assert_eq!(
+            contexts.iter().any(|name| name == "ingest"),
+            ingest_pipelines
+        );
+        assert!(contexts.iter().any(|name| name == "trigger"));
+        let descriptions = call("/_script_context");
+        let contexts = descriptions["contexts"].as_array().expect("descriptions");
+        assert_eq!(
+            contexts.iter().any(|ctx| ctx["name"] == "ingest"),
+            ingest_pipelines
+        );
+        let trigger = contexts
+            .iter()
+            .find(|ctx| ctx["name"] == "trigger")
+            .expect("trigger");
+        assert_eq!(trigger["methods"][0]["params"][0]["name"], "ctx");
+        assert_eq!(
+            trigger["methods"][0]["params"][0]["type"],
+            "org.opensearch.alerting.script.QueryLevelTriggerExecutionContext",
+        );
+    }
+}
