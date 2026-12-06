@@ -168,6 +168,7 @@ impl Local {
         let mut source = Slice { data: body, at: 0 };
         let mut req = Request {
             method,
+            route,
             path,
             query,
             params: &params,

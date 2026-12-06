@@ -416,6 +416,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
     let body = plan.body(inbound, buffer, &shared.config, &shared.budget);
     let mut req = Request {
         method: method.unwrap_or(Method::Get),
+        route,
         path,
         query,
         params,

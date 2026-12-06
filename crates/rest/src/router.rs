@@ -20,6 +20,8 @@
 //! "explicit beats pattern, earlier beats later" rule. Walking allocates
 //! nothing.
 
+mod query_check;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -71,6 +73,7 @@ pub(crate) struct Route {
     pattern: &'static str,
     segments: Vec<Segment>,
     params: &'static [&'static str],
+    defer_query_check: bool,
     handler: Arc<dyn Handler>,
     /// A prefix route: any method, any path under its segments, any parameter.
     prefix: bool,
@@ -78,27 +81,18 @@ pub(crate) struct Route {
     gate: Option<Arc<AtomicBool>>,
 }
 
+impl std::fmt::Debug for Route {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Route")
+            .field("method", &self.method)
+            .field("pattern", &self.pattern)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Route {
     fn live(&self) -> bool {
         self.gate.as_ref().is_none_or(|g| g.load(Ordering::Relaxed))
-    }
-
-    /// The query parameters the route takes, and its path parameters; a
-    /// prefix route takes every one, its handler being the judge.
-    pub(crate) fn accepts(&self, name: &str) -> bool {
-        self.prefix || self.params.contains(&name) || self.path_param_names().any(|p| p == name)
-    }
-
-    /// The declared and path parameter names, the "did you mean" candidates.
-    pub(crate) fn candidates(&self) -> impl Iterator<Item = &'static str> + Clone + '_ {
-        self.params.iter().copied().chain(self.path_param_names())
-    }
-
-    fn path_param_names(&self) -> impl Iterator<Item = &'static str> + Clone + '_ {
-        self.segments.iter().filter_map(|s| match s {
-            Segment::Param(p) => Some(*p),
-            Segment::Literal(_) => None,
-        })
     }
 
     pub(crate) fn handler(&self) -> &dyn Handler {
@@ -251,11 +245,22 @@ impl Router {
     /// Registers `handler` for `method` on `pattern` (such as
     /// `/{index}/_search`), taking the query parameters in `params`.
     pub fn route(
+        self,
+        method: Method,
+        pattern: &'static str,
+        params: &'static [&'static str],
+        handler: impl Handler + 'static,
+    ) -> Result<Self, RouteError> {
+        self.register(method, pattern, params, handler, false)
+    }
+
+    fn register(
         mut self,
         method: Method,
         pattern: &'static str,
         params: &'static [&'static str],
         handler: impl Handler + 'static,
+        defer_query_check: bool,
     ) -> Result<Self, RouteError> {
         // ALLOC: startup only; one entry per segment, at most MAX_SEGMENTS.
         let mut segments = Vec::new();
@@ -325,6 +330,7 @@ impl Router {
             pattern,
             segments,
             params,
+            defer_query_check,
             // ALLOC: startup only; one handler per route.
             handler: Arc::new(handler),
             prefix: false,
@@ -363,6 +369,7 @@ impl Router {
             pattern: prefix,
             segments,
             params: &[],
+            defer_query_check: false,
             // ALLOC: startup only; one handler per prefix.
             handler: Arc::new(handler),
             prefix: true,

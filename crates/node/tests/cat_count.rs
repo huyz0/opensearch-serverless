@@ -56,6 +56,12 @@ fn cat_count_draws_what_count_answers_in_stock_columns() {
     assert_eq!(get("/_cat/count/one?v=1&h=dc").text(), "dc\n1\n");
     // Stock's cat count takes the `q` family alone.
     assert_eq!(get("/_cat/count/one?min_score=1").status, 400);
+    let companion = get("/_cat/count/one?df=k");
+    assert_eq!(companion.status, 400, "{}", companion.text());
+    assert!(companion.text().contains("unrecognized parameter: [df]"));
+    let with_body = cluster.call(0, "GET", "/_cat/count/one?q=k:v0", Some("{}"));
+    assert_eq!(with_body.status, 400, "{}", with_body.text());
+    assert!(with_body.text().contains("unrecognized parameter: [q]"));
     // A query that does not parse answers as `_count` does.
     let bad = get("/_cat/count/events?q=k:(");
     let plain = get("/events/_count?q=k:(");

@@ -203,6 +203,11 @@ impl<'a> Body<'a> {
         self.read
     }
 
+    /// Whether any decoded content has been read from the body so far.
+    pub fn has_read_content(&self) -> bool {
+        self.inflate.as_ref().map_or(self.read, |i| i.produced) != 0
+    }
+
     /// Reserves `bytes` more from the request-body pool for data the handler
     /// keeps past the current chunk; released when the request ends. Refused
     /// with 429 when the pool cannot hold them.

@@ -18,8 +18,9 @@ use oss_reader::search::{hits_bytes, search_with};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 use std::sync::Arc;
 
+use super::body::{parse_recorded_source, record_body};
 use super::multi::Targets;
-use super::{Answer, SearchService, read_source, send, uri_query};
+use super::{Answer, SearchService, send, uri_query};
 
 /// The URL parameters `_count` takes.
 const COUNT_PARAMS: &[&str] = &[
@@ -69,7 +70,7 @@ pub(super) fn routes<S: BlobStore + 'static>(
         let mut router = router;
         for path in ["/_cat/count", "/_cat/count/{index}"] {
             let cat = Arc::clone(&service);
-            router = router.route(
+            router = router.route_with_deferred_query_params(
                 Method::Get,
                 path,
                 CAT_COUNT_PARAMS,
@@ -85,13 +86,13 @@ pub(super) fn routes<S: BlobStore + 'static>(
     let router = super::explain::termvectors::routes(router, &service)?;
     let get = Arc::clone(&service);
     router
-        .route(
+        .route_with_deferred_query_params(
             Method::Get,
             "/{index}/_count",
             COUNT_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| get.handle_count(req, resp),
         )?
-        .route(
+        .route_with_deferred_query_params(
             Method::Post,
             "/{index}/_count",
             COUNT_PARAMS,
@@ -216,17 +217,22 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     fn count_answer(&self, req: &mut Request<'_>) -> Result<Vec<u8>, Answer> {
+        let rec = record_body(req)?;
+        let url_query = uri_query::count_query(req)?;
         let targets = self.resolve_targets(req).map_err(Answer::Rest)?;
         #[cfg(feature = "coordinator")]
         let started = Instant::now();
         let view = self.security_view(req)?;
-        let mut source = read_source(req, view.as_ref(), self.lookup_docs())?;
+        let mut source = parse_recorded_source(req, &rec, view.as_ref(), self.lookup_docs())?;
+        drop(rec);
         let Some(index) = req.path_param("index") else {
             return Err(Answer::Rest(RestError::illegal_argument(
                 "_count without an index is not supported by this node yet",
             )));
         };
-        uri_query::apply(req, &mut source, true)?;
+        if let Some(query) = url_query {
+            source.query = Some(query);
+        }
         let query_only = SearchSource {
             query: source.query.clone(),
             ..SearchSource::default()
