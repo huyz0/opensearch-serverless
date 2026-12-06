@@ -73,10 +73,21 @@ pub struct VectorSpec {
     pub m: i32,
     /// The graph's beam width while building (`ef_construction`).
     pub beam_width: i32,
+    /// The explicit native segment format, if selected.
+    pub native: Option<NativeVectorFormat>,
     /// The shared model the field is clustered by, for a field that names one.
     pub model: Option<ModelSpec>,
     /// Whether the vectors are bytes (`data_type: byte`), not floats.
     pub byte: bool,
+}
+
+/// Segment formats offered by the explicit extended mapping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeVectorFormat {
+    /// Segment-trained inverted file index.
+    Ivf,
+    /// Page-aligned HNSW graph layout.
+    DiskHnsw,
 }
 
 /// What a model-mapped field records of its model: the format's quantizer and
@@ -125,6 +136,16 @@ impl VectorSpec {
             similarity,
             m,
             beam_width,
+            native: match leaf.get("method") {
+                Some(Value::Method(method)) if method.engine.as_deref() == Some("extended") => {
+                    match method.name.as_str() {
+                        "ivf" => Some(NativeVectorFormat::Ivf),
+                        "disk_hnsw" => Some(NativeVectorFormat::DiskHnsw),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
             model: None,
             byte: matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BYTE"),
         }

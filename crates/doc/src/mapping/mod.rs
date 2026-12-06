@@ -286,6 +286,8 @@ impl Mapping {
     /// # Errors
     ///
     /// The Java's messages for conflicting fields and exceeded limits.
+    /// Changes to a native ANN index mapping require a new index so the
+    /// accepted WAL records can still be parsed under the same mapping.
     pub fn merge(&self, update: &Mapping) -> Result<Mapping, MappingError> {
         let root = self.root.merge(&update.root, "")?;
         let routing_required = match (self.routing_required, update.routing_required) {
@@ -316,6 +318,14 @@ impl Mapping {
         merged.check_join()?;
         merged.check_aliases()?;
         merged.check_limits()?;
+        // Takeover parses the logged source against the current mapping.
+        // Explicit and automatic growth can index previously ignored values
+        // and put an accepted block over the portable native flush ceiling.
+        if self != &merged && self.has_native_ann() && self.to_json() != merged.to_json() {
+            return Err(MappingError::illegal_argument(
+                "native ANN index mappings are fixed for WAL replay; create a new index and reindex",
+            ));
+        }
         Ok(merged)
     }
 

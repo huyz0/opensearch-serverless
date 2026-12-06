@@ -228,17 +228,21 @@ pub fn open_located_with<S: BlobStore + 'static>(
     let namespace = format!("{base}/{index}/{shard}/t={}", files.term);
     let fetch_store = Arc::clone(&store);
     let engine = EngineStore::new(store, files);
-    let directory = Arc::new(CachedBlobDirectory::new(engine, cache, &namespace));
+    let stage_disk_hnsw = prefetch::stages_disk_hnsw(&cache);
+    let directory = CachedBlobDirectory::new(engine, cache, &namespace);
+    let directory = Arc::new(if stage_disk_hnsw {
+        directory.with_deferred_local_inputs()
+    } else {
+        directory
+    });
     if prefetch.enabled {
-        let page = u64::try_from(directory.cache().config().page_size).unwrap_or(u64::MAX);
         // A file the disk tier holds is read from it, not fetched again.
         let resident =
             |n: &str| prefetch.skip_resident && directory.is_resident(n).unwrap_or(false);
-        let ranges = prefetch::plan_skipping(
+        let ranges = prefetch::plan_for_cache(
             directory.store().files(),
-            &|n| directory.cache().is_pinned_name(n),
+            directory.cache(),
             &resident,
-            page,
             prefetch,
         );
         directory

@@ -47,6 +47,14 @@ pub(super) struct ShardSlot {
 }
 
 impl ShardSlot {
+    pub(super) fn set_native_flush(
+        &mut self,
+        gate: Arc<dyn oss_writer::index::FlushGate>,
+    ) -> Result<(), String> {
+        self.cell
+            .with_dependent_mut(|_, shard| shard.set_native_flush(gate))
+    }
+
     /// Opens a shard of `key` under `term`, its documents read against
     /// `mapping`, over the files `fill` puts in its directory first: none
     /// for an empty shard, a commit's for a shard taken over. A stored

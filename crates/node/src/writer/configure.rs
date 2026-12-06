@@ -1,9 +1,40 @@
 //! What the node's configuration sets on the writer role.
 
-use oss_mem::MemoryBudget;
+use std::sync::Arc;
+
+use oss_mem::{MemoryBudget, Pool, Reservation};
+use oss_writer::index::{FlushCredit, FlushGate};
 
 use super::{ShardCap, WriterRole};
 use crate::assemble::Config;
+
+struct WriteBufferGate(MemoryBudget);
+struct WriteBufferCredit(Reservation);
+
+impl FlushCredit for WriteBufferCredit {
+    fn try_grow(&mut self, extra: u64) -> bool {
+        usize::try_from(extra).is_ok_and(|bytes| self.0.try_grow(bytes).is_ok())
+    }
+}
+
+impl FlushGate for WriteBufferGate {
+    fn limit(&self) -> u64 {
+        u64::try_from(self.0.limit(Pool::WriteBuffers)).unwrap_or(u64::MAX)
+    }
+
+    fn block_limit(&self) -> u64 {
+        let minimum =
+            (crate::boot::MIN_MEMORY_BYTES / 100).saturating_mul(crate::boot::WRITE_BUFFER_PERCENT);
+        self.limit().min(u64::try_from(minimum).unwrap_or(u64::MAX))
+    }
+
+    fn reserve(&self, bytes: u64) -> Option<Box<dyn FlushCredit>> {
+        let bytes = usize::try_from(bytes).ok()?;
+        let hold = self.0.try_reserve(Pool::WriteBuffers, bytes).ok()?;
+        // ALLOC: one guard per pending batch, after its pool charge.
+        Some(Box::new(WriteBufferCredit(hold)))
+    }
+}
 
 impl WriterRole {
     /// Applies the write limit, hand-off, shard cap and merging settings of
@@ -19,6 +50,37 @@ impl WriterRole {
             evict_after_millis: config.evict_after_millis,
         });
         self.set_merging(&config.merge, budget);
+        // ALLOC: one shared reservation gate, once per writer node.
+        self.native_flush = Some(Arc::new(WriteBufferGate(budget.clone())));
         self.set_standby_budget(budget);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oss_mem::BudgetConfig;
+
+    #[test]
+    fn native_batch_credits_share_the_pool_and_use_a_portable_block_limit() {
+        let budget = MemoryBudget::new(
+            &BudgetConfig::new(1 << 30)
+                .with_pool(Pool::WriteBuffers, 150 << 20)
+                .unwrap(),
+        );
+        let gate = WriteBufferGate(budget.clone());
+        assert!(
+            gate.block_limit() < gate.limit(),
+            "the block ceiling must fit a writer at the minimum memory setting"
+        );
+        let mut first = gate.reserve(96 << 20).unwrap();
+        assert_eq!(budget.in_use(Pool::WriteBuffers), 96 << 20);
+        assert!(gate.reserve(64 << 20).is_none());
+        assert!(!first.try_grow(64 << 20));
+        assert!(first.try_grow(32 << 20));
+        assert_eq!(budget.in_use(Pool::WriteBuffers), 128 << 20);
+        drop(first);
+        assert_eq!(budget.in_use(Pool::WriteBuffers), 0);
+        assert!(gate.reserve(64 << 20).is_some());
     }
 }

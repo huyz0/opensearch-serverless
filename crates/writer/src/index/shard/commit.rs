@@ -12,6 +12,7 @@ impl Shard<'_> {
     ///
     /// The commit or the new reader failing.
     pub fn refresh(&mut self) -> Result<(), String> {
+        self.flush_native().map_err(|e| message(&e))?;
         // A primary's writes complete in order, so the local checkpoint is
         // the highest sequence number given.
         let mut data: Vec<(String, String)> = self

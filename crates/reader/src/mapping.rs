@@ -22,48 +22,6 @@ pub const MAX_MAPPING_BYTES: usize = 8 << 20;
 /// default.
 pub const MAX_FIELDS: usize = 1000;
 
-/// How a field is searched.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FieldType {
-    /// `text`, analysed with the standard analyzer.
-    Text,
-    /// `keyword`, without a normalizer.
-    Keyword,
-    /// `byte`, `short` or `integer`: `IntPoint`s and sorted numeric doc
-    /// values. The bounds are the type's range.
-    Int {
-        /// The type's name.
-        name: &'static str,
-        /// The smallest value.
-        min: i64,
-        /// The largest value.
-        max: i64,
-    },
-    /// `long`: `LongPoint`s and sorted numeric doc values.
-    Long,
-    /// `date` in the default format (`strict_date_optional_time||epoch_millis`),
-    /// as epoch milliseconds in `LongPoint`s and sorted numeric doc values.
-    Date,
-    /// `float`: `FloatPoint`s and doc values of the sortable int.
-    Float,
-    /// `double`: `DoublePoint`s and doc values of the sortable long.
-    Double,
-    /// `half_float`: 2-byte `HalfFloatPoint`s and doc values of the sortable short.
-    HalfFloat,
-    /// `scaled_float`: `LongPoint`s and doc values of `Math.round(value * scaling_factor)`;
-    /// holds the bits of the factor.
-    Scaled(u64),
-    /// `geo_point`: `LatLonPoint`s and sorted numeric doc values of the packed point.
-    GeoPoint,
-    /// `ip`: 16-byte `InetAddressPoint`s and sorted-set doc values of the same
-    /// bytes (`oss_doc::ip`).
-    Ip,
-    /// `boolean`: the terms `T` and `F`, and sorted numeric doc values of 1 and 0.
-    Boolean,
-    /// A type, or an option, this reader does not search yet.
-    Unsupported(String),
-}
-
 /// One field: its type and whether it is indexed and has doc values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
@@ -108,7 +66,7 @@ pub struct Fetch {
     pub date_format: Option<std::sync::Arc<crate::mapping_dates::DateFormats>>,
 }
 
-pub use crate::mapping_types::{Engine, Join, KnnField, Space};
+pub use crate::mapping_types::{Engine, FieldType, Join, KnnField, Space};
 
 /// An index's fields by full name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -198,6 +156,25 @@ impl Mapping {
     /// The ids of the models its `knn_vector` fields name.
     pub fn model_ids(&self) -> impl Iterator<Item = &str> {
         self.models.values().map(String::as_str)
+    }
+
+    /// Minimum bytes of a vector plus its eight-byte slot table entry in `.ivv`.
+    /// A model's dimension can be absent from the mapping. The smallest encoded
+    /// vector component uses one byte.
+    pub(crate) fn min_ivf_slot_bytes(&self) -> usize {
+        let dimension = if self.models.is_empty() {
+            self.fields
+                .values()
+                .filter_map(|field| field.knn)
+                .filter(|field| field.engine == Engine::Extended && !field.disk_hnsw)
+                .map(|field| usize::try_from(field.dimension).unwrap_or(usize::MAX))
+                .min()
+                .unwrap_or(1)
+                .max(1)
+        } else {
+            1
+        };
+        dimension.saturating_add(8)
     }
 
     /// Whether `path` is an object field, `nested` or not.
@@ -321,6 +298,7 @@ impl Mapping {
         let mut space = None;
         let mut byte = false;
         let mut engine = None;
+        let mut method = None;
         let mut model = None;
         let mut positive = true;
         let mut relations = None;
@@ -352,6 +330,7 @@ impl Mapping {
                         match inner {
                             "space_type" => space = Some(p.text()),
                             "engine" => engine = Some(p.text()),
+                            "name" => method = Some(p.text()),
                             _ => {}
                         }
                         p.skip_children();
@@ -483,8 +462,15 @@ impl Mapping {
                     .or(model.map(|_| 0))
                     .filter(|_| is_knn)
                     .map(|dimension| {
-                        KnnField::named(dimension, space, model.map_or(engine, |_| Some("faiss")))
-                            .with_byte(byte)
+                        let mut field = KnnField::named(
+                            dimension,
+                            space,
+                            model.map_or(engine, |_| Some("faiss")),
+                        )
+                        .with_byte(byte);
+                        field.disk_hnsw =
+                            field.engine == Engine::Extended && method == Some("disk_hnsw");
+                        field
                     }),
             },
         );

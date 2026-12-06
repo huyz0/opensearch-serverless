@@ -210,6 +210,8 @@ pub struct WriterRole {
         oss_writer::index::MergeSettings,
         Arc<merging::NodeMergeGate>,
     )>,
+    /// The node-wide write buffer pool used during a native segment flush.
+    native_flush: Option<Arc<dyn oss_writer::index::FlushGate>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -253,6 +255,7 @@ impl WriterRole {
             pipeline_depth: AtomicUsize::new(1),
             fanout_threads: AtomicUsize::new(0),
             merging: OnceLock::new(),
+            native_flush: None,
         }
     }
 

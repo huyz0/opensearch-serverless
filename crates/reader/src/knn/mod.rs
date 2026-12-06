@@ -32,6 +32,7 @@ mod nested;
 pub mod sample;
 pub mod stats;
 mod traversal;
+pub use traversal::native_ann_bytes;
 pub(crate) use traversal::reaches_vector;
 
 /// The answer of each `knn` node of a query.
@@ -211,6 +212,7 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
         }
         None => (field, None),
     };
+    traversal::check_extended(knn, scope, cx, field.engine)?;
     let dimension = field.dimension;
     if usize::try_from(dimension).ok() != Some(knn.vector.len()) {
         // ALLOC: error path; one message.
@@ -308,7 +310,8 @@ pub fn prepare<'s, S: oss_blob::BlobStore + 'static>(
     if let Some(query) = query {
         traversal::validate(query, cx)?;
     }
-    if query.is_some_and(any) {
+    traversal::require_disk_staging(&nodes, cx.mapping, shard.directory.cache())?;
+    if query.is_some_and(|q| traversal::uses_legacy_warm(q, cx)) {
         crate::vector_warm::warm(shard);
     }
     let percolates = query

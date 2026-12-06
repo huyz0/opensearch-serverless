@@ -181,6 +181,7 @@ pub fn hits_bytes<S: BlobStore + 'static>(source: &SearchSource, shard: &OpenSha
         .saturating_add(crate::search_terminate::count_scratch(source, shard))
         .saturating_add(inner)
         .saturating_add(counted)
+        .saturating_add(crate::knn::native_ann_bytes(source, shard))
         .saturating_add(crate::aggs::bucket::significant_collect::reserved_all(
             shard,
             &source.aggs,

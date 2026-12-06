@@ -1,10 +1,9 @@
 //! The files of a shard's commit, held apart from the engine's directory so
 //! a publish can upload them after the shard's lock is let go.
 //!
-//! An in-memory directory hands out a file as a reference to its bytes, so
-//! taking the snapshot costs a reference count a file, and the bytes of a
-//! file the engine deletes meanwhile (a merged-away segment) stay until the
-//! publish is done.
+//! Keep the opened inputs until the publish ends. This retains a shared
+//! buffer or a local file mapping even when the engine deletes a merged
+//! segment before the upload finishes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error as IoError, ErrorKind};
@@ -14,7 +13,7 @@ use lucene_store::{Directory, Error, FsIndexOutput, Input, Lock, Result};
 
 /// The files of one commit, readable and nothing else.
 pub(super) struct Snapshot {
-    files: BTreeMap<String, Arc<[u8]>>,
+    files: BTreeMap<String, Arc<Input>>,
     /// The commit's files in the order the engine listed them.
     names: Vec<String>,
 }
@@ -29,12 +28,9 @@ impl Snapshot {
         // ALLOC: one entry a file of the commit, at most manifest::MAX_FILES.
         let mut files = BTreeMap::new();
         for name in names {
-            let bytes = match dir.open(name).map_err(|e| format!("{name}: {e}"))? {
-                Input::Shared(bytes) => bytes,
-                // ALLOC: only a directory that does not share its bytes copies them; the engine's does.
-                other => Arc::from(other.as_ref()),
-            };
-            files.insert(name.clone(), bytes);
+            let input = dir.open(name).map_err(|e| format!("{name}: {e}"))?;
+            // ALLOC: one input handle per commit file.
+            files.insert(name.clone(), Arc::new(input));
         }
         Ok(Self {
             files,
@@ -62,10 +58,11 @@ impl Directory for Snapshot {
     }
 
     fn open(&self, name: &str) -> Result<Input> {
-        self.files
+        let input = self
+            .files
             .get(name)
-            .map(|bytes| Input::Shared(Arc::clone(bytes)))
-            .ok_or_else(|| Error::Io(IoError::new(ErrorKind::NotFound, name.to_owned())))
+            .ok_or_else(|| Error::Io(IoError::new(ErrorKind::NotFound, name.to_owned())))?;
+        Input::slice_of(input, 0, input.len())
     }
 
     fn file_length(&self, name: &str) -> Result<u64> {
@@ -138,6 +135,21 @@ mod tests {
         let snapshot = Snapshot::of(&dir, &["_0.cfs".to_owned()]).expect("takes");
         dir.delete_file("_0.cfs").expect("deletes");
         assert_eq!(snapshot.open("_0.cfs").expect("opens").as_ref(), b"abc");
+    }
+
+    #[test]
+    fn a_snapshot_keeps_a_local_mapping_without_copying_the_file() {
+        let temp = oss_testkit::TempDir::new("snapshot-mapped");
+        let dir = lucene_store::MmapDirectory::with_read_threshold(temp.path(), 0);
+        let mut output = dir.create_output("_0.cfs").expect("creates");
+        output.write_bytes(b"mapped segment bytes");
+        output.close().expect("closes");
+
+        let snapshot = Snapshot::of(&dir, &["_0.cfs".to_owned()]).expect("takes");
+        dir.delete_file("_0.cfs").expect("deletes");
+        let input = snapshot.open("_0.cfs").expect("opens");
+        assert_eq!(input.as_ref(), b"mapped segment bytes");
+        assert!(matches!(input, Input::Slice { base, .. } if matches!(&*base, Input::Mapped(_))));
     }
 
     #[test]

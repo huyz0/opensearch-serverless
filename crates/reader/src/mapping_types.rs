@@ -2,7 +2,49 @@
 //! the `join` field's relations.
 
 use crate::dsl::tokens::{Kind, Parser};
-use crate::mapping::{Fetch, Field, FieldType, MAX_FIELDS};
+use crate::mapping::{Fetch, Field, MAX_FIELDS};
+
+/// How a field is searched.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldType {
+    /// `text`, analysed with the standard analyzer.
+    Text,
+    /// `keyword`, without a normalizer.
+    Keyword,
+    /// `byte`, `short` or `integer`: `IntPoint`s and sorted numeric doc
+    /// values. The bounds are the type's range.
+    Int {
+        /// The type's name.
+        name: &'static str,
+        /// The smallest value.
+        min: i64,
+        /// The largest value.
+        max: i64,
+    },
+    /// `long`: `LongPoint`s and sorted numeric doc values.
+    Long,
+    /// `date` in the default format (`strict_date_optional_time||epoch_millis`),
+    /// as epoch milliseconds in `LongPoint`s and sorted numeric doc values.
+    Date,
+    /// `float`: `FloatPoint`s and doc values of the sortable int.
+    Float,
+    /// `double`: `DoublePoint`s and doc values of the sortable long.
+    Double,
+    /// `half_float`: 2-byte `HalfFloatPoint`s and doc values of the sortable short.
+    HalfFloat,
+    /// `scaled_float`: `LongPoint`s and doc values of `Math.round(value * scaling_factor)`;
+    /// holds the bits of the factor.
+    Scaled(u64),
+    /// `geo_point`: `LatLonPoint`s and sorted numeric doc values of the packed point.
+    GeoPoint,
+    /// `ip`: 16-byte `InetAddressPoint`s and sorted-set doc values of the same
+    /// bytes (`oss_doc::ip`).
+    Ip,
+    /// `boolean`: the terms `T` and `F`, and sorted numeric doc values of 1 and 0.
+    Boolean,
+    /// A type, or an option, this reader does not search yet.
+    Unsupported(String),
+}
 
 impl FieldType {
     /// How a refusal names a type this reader does not serve in some place
@@ -130,6 +172,8 @@ pub enum Engine {
     Lucene,
     /// `faiss`.
     Faiss,
+    /// An explicit lucene-rust native ANN method.
+    Extended,
 }
 
 impl Engine {
@@ -138,6 +182,7 @@ impl Engine {
         match self {
             Engine::Lucene => "LUCENE",
             Engine::Faiss => "FAISS",
+            Engine::Extended => "EXTENDED",
         }
     }
 }
@@ -153,6 +198,8 @@ pub struct KnnField {
     pub engine: Engine,
     /// Whether the vectors are bytes (`data_type: byte`), not floats.
     pub byte: bool,
+    /// Whether the extended method is Disk HNSW.
+    pub disk_hnsw: bool,
 }
 
 impl KnnField {
@@ -173,12 +220,13 @@ impl KnnField {
                 Some("innerproduct") => Space::InnerProduct,
                 _ => Space::L2,
             },
-            engine: if engine == Some("faiss") {
-                Engine::Faiss
-            } else {
-                Engine::Lucene
+            engine: match engine {
+                Some("faiss") => Engine::Faiss,
+                Some("extended") => Engine::Extended,
+                _ => Engine::Lucene,
             },
             byte: false,
+            disk_hnsw: false,
         }
     }
 }
