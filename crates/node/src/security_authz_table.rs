@@ -30,6 +30,16 @@ const DISCOVERY: &[(&[Method], &str, Rule)] = &[
     (GET, "/_nodes/{node_id}/stats/{metric}", NODES_STATS),
     (GET, "/_cluster/stats", CLUSTER_STATS),
     (GET, "/_cluster/stats/nodes/{node_id}", CLUSTER_STATS),
+    (
+        GET,
+        "/_cluster/stats/{metric}/nodes/{node_id}",
+        CLUSTER_STATS,
+    ),
+    (
+        GET,
+        "/_cluster/stats/{metric}/{index_metric}/nodes/{node_id}",
+        CLUSTER_STATS,
+    ),
     (GET, "/_cat/nodes", NODES_INFO),
     (GET, "/_cat/plugins", NODES_INFO),
     (GET, "/_cat/thread_pool", NODES_INFO),

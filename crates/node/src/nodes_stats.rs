@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, write_json_str};
 
-use super::{INFO_PARAMS, NodesService, host_of};
+use super::{NodesService, host_of};
 use crate::info_route::STOCK_VERSION;
 use crate::proc_stats::Sample;
 use crate::route_util::refuse;
@@ -22,6 +22,9 @@ use crate::route_util::refuse;
 mod projection;
 
 use projection::Projection;
+
+#[path = "nodes_stats/cluster/mod.rs"]
+mod cluster;
 
 /// The metrics stock's nodes stats takes. The ones past the sections this
 /// node draws select nothing more.
@@ -268,75 +271,6 @@ impl NodesService {
         out.push(b'}');
         Ok(())
     }
-
-    /// `GET /_cluster/stats[/nodes/{node_id}]`: the live leases' counts and
-    /// the answering node's figures.
-    pub(super) fn cluster_stats(
-        &self,
-        req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
-        let _ = req;
-        let members = self.members()?;
-        let now = epoch_millis();
-        let s = self.sampler.sample();
-        let shards = members
-            .iter()
-            .filter_map(|l| u64::try_from(l.held).ok())
-            .fold(0u64, u64::saturating_add);
-        let n = members.len();
-        let count = |role: &str| {
-            members
-                .iter()
-                .filter(|l| l.roles().iter().any(|r| r == role))
-                .count()
-        };
-        // ALLOC: the answer, a few kilobytes.
-        let mut out = Vec::with_capacity(4 << 10);
-        write!(
-            out,
-            "{{\"_nodes\":{{\"total\":{n},\"successful\":{n},\"failed\":0}},\"cluster_name\":"
-        )?;
-        write_json_str(&mut out, &self.cluster)?;
-        write!(
-            out,
-            ",\"cluster_uuid\":\"_na_\",\"timestamp\":{now},\"status\":\"green\",\"indices\":{{\"count\":0,\
-             \"shards\":{{\"total\":{shards},\"primaries\":{shards},\"replication\":0.0}},\
-             \"docs\":{{\"count\":0,\"deleted\":0}},\"store\":{{\"size_in_bytes\":0,\"reserved_in_bytes\":0}},\
-             \"fielddata\":{{\"memory_size_in_bytes\":0,\"evictions\":0}},\
-             \"query_cache\":{{\"memory_size_in_bytes\":0,\"total_count\":0,\"hit_count\":0,\"miss_count\":0,\"cache_size\":0,\"cache_count\":0,\"evictions\":0}},\
-             \"completion\":{{\"size_in_bytes\":0}},\"segments\":{{\"count\":0,\"memory_in_bytes\":0}}}},\
-             \"nodes\":{{\"count\":{{\"total\":{n}"
-        )?;
-        for role in [
-            "cluster_manager",
-            "data",
-            "ingest",
-            "remote_cluster_client",
-            "search",
-            "warm",
-            "ml",
-        ] {
-            write!(out, ",\"{role}\":{}", count(role))?;
-        }
-        let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-        write!(
-            out,
-            "}},\"versions\":[\"{STOCK_VERSION}\"],\"os\":{{\"available_processors\":{cpus},\"allocated_processors\":{cpus},\
-             \"mem\":{{\"total_in_bytes\":{t},\"free_in_bytes\":{f},\"used_in_bytes\":{u},\"free_percent\":{fp},\"used_percent\":{up}}}}},\
-             \"process\":{{\"cpu\":{{\"percent\":{c}}},\"open_file_descriptors\":{{\"min\":{d},\"max\":{d},\"avg\":{d}}}}},\
-             \"jvm\":{{\"max_uptime_in_millis\":0,\"versions\":[],\"mem\":{{\"heap_used_in_bytes\":0,\"heap_max_in_bytes\":0}},\"threads\":0}},\
-             \"fs\":{{\"total_in_bytes\":0,\"free_in_bytes\":0,\"available_in_bytes\":0}},\"plugins\":[]}}}}",
-            t = s.mem_total,
-            f = s.mem_available,
-            u = s.mem_total.saturating_sub(s.mem_available),
-            fp = percent(s.mem_available, s.mem_total),
-            up = percent(s.mem_total.saturating_sub(s.mem_available), s.mem_total),
-            c = s.cpu_percent,
-            d = s.open_fds,
-        )?;
-        resp.send(200, JSON, &out)
-    }
 }
 
 /// The `os` section, from the host's figures.
@@ -423,12 +357,17 @@ pub(super) fn routes(router: Router, service: &Arc<NodesService>) -> Result<Rout
         STATS_PARAMS,
         move |req: &mut Request<'_>, resp: &mut Response<'_>| stats.stats(req, resp, Some("stats")),
     )?;
-    for path in ["/_cluster/stats", "/_cluster/stats/nodes/{node_id}"] {
+    for path in [
+        "/_cluster/stats",
+        "/_cluster/stats/nodes/{node_id}",
+        "/_cluster/stats/{metric}/nodes/{node_id}",
+        "/_cluster/stats/{metric}/{index_metric}/nodes/{node_id}",
+    ] {
         let service = Arc::clone(service);
         router = router.route(
             Method::Get,
             path,
-            INFO_PARAMS,
+            &["timeout", "nodeId", "metric", "index_metric"],
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.cluster_stats(req, resp),
         )?;
     }

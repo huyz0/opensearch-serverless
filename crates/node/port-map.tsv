@@ -806,3 +806,7 @@ tests/server/boot_knn_faiss_admission.rs	new		stored shared component definition
 src/writer/stored_codec.rs	new		selects the shard stored-field codec from its descriptor
 src/writer/delete_retention.rs	new		selects the in-memory delete version age from the index descriptor
 src/nodes_route/dangling.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/dangling/RestListDanglingIndicesAction.java@3.10.0	dangling inventory envelope from cached live-node membership
+src/nodes_stats/cluster/mod.rs	port	server/src/main/java/org/opensearch/action/admin/cluster/stats/ClusterStatsResponse.java@3.10.0	cluster response projection over the held membership
+src/nodes_stats/cluster/selection.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterStatsAction.java@3.10.0	metric validation and selection for cluster statistics
+tests/nodes_routes/cluster_stats_selectors.rs	new		cluster stats selector and validation wire fixtures
+src/nodes_stats/cluster/node_selectors.rs	port	server/src/main/java/org/opensearch/cluster/node/DiscoveryNodes.java@3.10.0	resolves ordered node name, host, attribute and role selectors over held leases

@@ -45,6 +45,8 @@ pub(crate) const LATE_METRIC_ROUTES: &[&str] = &[
     "/_nodes/{node_id}/stats/{metric}/{index_metric}",
     "/_nodes/stats/stats/{metric}",
     "/_nodes/stats/info/{metric}",
+    "/_cluster/stats/{metric}/nodes/{node_id}",
+    "/_cluster/stats/{metric}/{index_metric}/nodes/{node_id}",
 ];
 
 /// What the nodes info and stats routes take; stats' options change nothing.

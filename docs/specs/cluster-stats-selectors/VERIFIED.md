@@ -1,0 +1,6 @@
+# Verification
+
+- AC-1: `cluster_stats_route_projections_use_only_selected_held_members` checks both paths and path precedence. `the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_body` checks the monitor action for all four routes. `each_late_metric_route_is_reserved_before_configured_plugins_load` exercises startup route ownership with a plugin that claims the paths.
+- AC-2: `cluster_stats_selector_validation_matches_stock_and_never_reads_storage` checks OpenSearch 3.10.0 error messages and spellings. `cluster_stats_resolves_ordered_node_selectors_over_held_leases` reproduced the old name-glob miss and checks names, exact IDs, addresses, zone attributes and ordered role filters.
+- AC-3: `cluster_stats_route_projections_use_only_selected_held_members` checks metric selection, per-node membership and an empty answer. `cluster_stats_resolves_ordered_node_selectors_over_held_leases` checks scoped status and that excluding the answering node excludes its host measurements.
+- AC-4: `cluster_stats_selector_validation_matches_stock_and_never_reads_storage` and `cluster_stats_resolves_ordered_node_selectors_over_held_leases` verify zero store operations. Review checked the held-lease snapshot and admission of the escaped cluster name and bounded sampling scratch.
