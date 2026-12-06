@@ -14,6 +14,7 @@ mod capacity;
 mod configure;
 mod dead_log_pass;
 mod dead_logs;
+mod delete_retention;
 mod fanout;
 mod gate;
 mod get;

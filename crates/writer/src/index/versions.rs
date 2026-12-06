@@ -39,10 +39,24 @@ impl VersionMap {
     /// last refresh set it, or a delete less than `gc_deletes_millis` old
     /// (`resolveDocVersion` drops an older one at lookup).
     pub fn get(&self, id: &str, now_millis: u64, gc_deletes_millis: u64) -> Option<Current> {
-        self.entries
-            .get(id)
-            .filter(|e| !e.current.deleted || !expired(e, now_millis, gc_deletes_millis))
-            .map(|e| e.current)
+        self.lookup_with_retention(id, now_millis, Some(gc_deletes_millis))
+            .flatten()
+    }
+
+    /// A known expired delete masks the previous reader's document.
+    pub(super) fn lookup_with_retention(
+        &self,
+        id: &str,
+        now_millis: u64,
+        retention: Option<u64>,
+    ) -> Option<Option<Current>> {
+        self.entries.get(id).map(|e| {
+            (!e.current.deleted || !expired(e, now_millis, retention)).then_some(e.current)
+        })
+    }
+
+    pub(super) fn latest(&self, id: &str) -> Option<Current> {
+        self.entries.get(id).map(|e| e.current)
     }
 
     /// The heap the entries hold, which counts toward the indexing buffer.
@@ -83,8 +97,12 @@ impl VersionMap {
     /// Drops the deletes written `gc_deletes_millis` or more before
     /// `now_millis`.
     pub fn prune_deletes(&mut self, now_millis: u64, gc_deletes_millis: u64) {
+        self.prune_with_retention(now_millis, Some(gc_deletes_millis));
+    }
+
+    pub(super) fn prune_with_retention(&mut self, now_millis: u64, retention: Option<u64>) {
         self.entries
-            .retain(|_, e| !e.current.deleted || !expired(e, now_millis, gc_deletes_millis));
+            .retain(|_, e| !e.current.deleted || !expired(e, now_millis, retention));
         self.recount();
     }
 
@@ -100,8 +118,8 @@ impl VersionMap {
 }
 
 /// `canRemoveTombstone`: a delete written more than `gc_deletes` ago.
-fn expired(e: &Entry, now_millis: u64, gc_deletes_millis: u64) -> bool {
-    now_millis.saturating_sub(e.at_millis) > gc_deletes_millis
+fn expired(e: &Entry, now_millis: u64, retention: Option<u64>) -> bool {
+    retention.is_none_or(|millis| now_millis.saturating_sub(e.at_millis) > millis)
 }
 
 #[cfg(test)]

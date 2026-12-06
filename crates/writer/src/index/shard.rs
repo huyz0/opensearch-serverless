@@ -108,6 +108,7 @@ pub struct Shard<'d> {
     mapping: Arc<Mapping>,
     growth: Option<Mapping>,
     versions: VersionMap,
+    gc_deletes_millis: Option<u64>,
     reader: Option<DirectoryReader>,
     merging: Option<merge::Merging>,
     merge_failures: u64,
@@ -153,6 +154,7 @@ impl<'d> Shard<'d> {
             mapping: mapping.into(),
             growth: None,
             versions: VersionMap::default(),
+            gc_deletes_millis: Some(GC_DELETES_MILLIS),
             reader: None,
             merging: None,
             merge_failures: 0,
@@ -164,6 +166,14 @@ impl<'d> Shard<'d> {
         };
         shard.open_reader()?;
         Ok(shard)
+    }
+
+    /// Keeps delete versions for the configured time. `None` expires them
+    /// immediately, matching `index.gc_deletes: -1`.
+    #[must_use]
+    pub fn with_gc_deletes(mut self, millis: Option<u64>) -> Self {
+        self.gc_deletes_millis = millis;
+        self
     }
 
     /// Stores each document's `_source` with its vectors masked when `on`:
@@ -239,9 +249,16 @@ impl<'d> Shard<'d> {
     }
 
     fn current(&self, id: &str, uid: &[u8]) -> Result<Option<Current>, Refused> {
-        if let Some(c) = self.versions.get(id, (self.clock)(), GC_DELETES_MILLIS) {
-            return Ok(Some(c));
+        if let Some(current) =
+            self.versions
+                .lookup_with_retention(id, (self.clock)(), self.gc_deletes_millis)
+        {
+            return Ok(current);
         }
+        self.committed_current(uid)
+    }
+
+    fn committed_current(&self, uid: &[u8]) -> Result<Option<Current>, Refused> {
         match &self.reader {
             Some(r) => {
                 lookup::find(r, uid).map_err(|e| Refused::Mapping(MappingError::illegal_state(&e)))
