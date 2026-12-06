@@ -148,14 +148,7 @@ pub fn to_clause(m: &More, cx: &QueryContext<'_>) -> Result<Clause, Failure> {
         More::Common(q, _) => super::common::build(cx, q),
         More::Intervals(q, _) => super::intervals_build::build(cx, q),
         More::Span(q, _) => super::spans_build::build(cx, q),
-        // A logging query matches every document and adds nothing to a score.
-        More::Sltr(q) if q.featureset.is_some() => {
-            // ALLOC: one box a logging query.
-            Ok(Clause::ConstantScore(Box::new(ConstantScoreQuery::new(
-                crate::lucene_query::match_all(cx),
-                0.0,
-            ))))
-        }
+        More::Sltr(q) if q.featureset.is_some() => crate::search_ltr::feature_set_clause(q, cx),
         More::Sltr(_) => Err(unsupported(
             "an [sltr] query with a [model] anywhere but as the rescore_query of a rescore",
         )),

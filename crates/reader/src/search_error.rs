@@ -44,7 +44,12 @@ impl ShardError {
         } else if failure.kind == "extension_unavailable" {
             503
         } else {
-            400
+            match failure.kind {
+                "resource_not_found_exception" => 404,
+                "circuit_breaking_exception" => 429,
+                "ltr_store_failure" => 500,
+                _ => 400,
+            }
         };
         Self { status, failure }
     }

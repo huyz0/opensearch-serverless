@@ -137,3 +137,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0128](0128-field-aliases-resolve-at-the-query-builder.md) | Field aliases resolve at the query builder and refuse elsewhere | Accepted |
 | [0129](0129-built-in-analyzers-ride-the-field-analyzer-name.md) | Built-in analyzers ride the field's analyzer name | Accepted |
 | [0130](0130-ltr-features-are-a-third-document-set.md) | LTR features are a third document set | Accepted |
+| [0132](0132-new-ordinary-indexes-record-stock-routing-shards.md) | New ordinary indexes record stock routing shards | Accepted |

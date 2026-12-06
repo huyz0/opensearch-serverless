@@ -9,6 +9,8 @@ pub struct ShardRef<'a> {
     pub uuid: &'a str,
     /// The shard's number.
     pub shard: u32,
+    /// The feature-set query behavior for this builder.
+    pub(crate) ltr: crate::search_ltr::LtrScope<'a>,
 }
 
 impl<'a> ShardRef<'a> {
@@ -21,6 +23,7 @@ impl<'a> ShardRef<'a> {
             index,
             uuid: &shard.meta.uuid,
             shard: shard.shard,
+            ltr: crate::search_ltr::LtrScope::Unresolved,
         }
     }
 

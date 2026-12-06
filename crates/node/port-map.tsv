@@ -71,7 +71,7 @@ src/cluster_plugin_defaults.rs	new		the defaults block of include_defaults for t
 src/cluster_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterSettingsHandler.java@429b4cbc	the register read and write; the plugin check and the node-local apply are not here
 src/health_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterHealthHandler.java@429b4cbc	the route, the wait loop and the answer; the judging is oss-coordinator; the source reads the membership and heads
 src/route_util.rs	new		a refusal as the edge error, a flag, a table sent: shared by the cluster, health and cat routes
-src/index_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	the create and exists routes over the descriptor store; delete is not here; GET /{index} and the settings reads are in index_route/get.rs, the mapping routes in index_route/mapping.rs
+src/index_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	create and exists over descriptors; ordinary multi-shard creates record MetadataCreateIndexService.calculateNumRoutingShards via oss-format; get and mapping routes are separate
 src/index_delete/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	the delete route over IndexLifecycle, and the reclaim drain
 src/index_delete/heads.rs	new		ShardHeads over the shard head registers
 src/index_delete/pins.rs	new		ShardPins over the live points in time, with a snapshot source hook
@@ -299,6 +299,8 @@ src/search_shard_action/tests/ranges.rs	new		tests of the forwarded range answer
 src/ltr_setting.rs	new		serverless.ltr.enabled
 src/ltr_route/mod.rs	new		the learning to rank feature store service over document sets; the Java plugin (o19s) is ported natively by ADR 0071
 src/ltr_route/objects.rs	new		the feature set and model objects as the plugin shapes them
+src/ltr_route/retrieve.rs	new		reads and pages stored features, feature sets, and stock-shaped model exports
+src/ltr_route/normalizers.rs	port	src/main/java/com/o19s/es/ltr/feature/store/StoredFeatureNormalizers.java	OpenSearch LTR 3.10.0.0 standard and min-max definitions, validation and export
 src/ltr_route/stores.rs	new		create, delete and list the stores
 src/ltr_route/routes.rs	new		the route table under /_ltr and /_plugins/_ltr
 src/ltr_route/models.rs	new		the node model cache: a TTL, marker version check and byte budget over the stored models

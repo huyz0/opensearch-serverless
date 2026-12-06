@@ -2,6 +2,8 @@
 
 Accept the XGBoost tree dump used by OpenSearch LTR 3.10.0.0 under `model/xgboost+json`. Reuse the existing evaluator and storage paths. The stock parser is [XGBoostJsonParser.java](https://github.com/opensearch-project/opensearch-learning-to-rank-base/blob/89d1f174e366e3273461d3d53c6539579fb28380/src/main/java/com/o19s/es/ltr/ranker/parser/XGBoostJsonParser.java).
 
+The [LTR workflow parity spec](../ltr-workflow-parity/SPEC.md) extends this release's model export and normalizer behavior.
+
 ## Acceptance criteria
 
 - AC-1: Accept a nonempty array of named trees and the stock `splits` envelope through model creation. Evaluate numerical splits using the feature set's ordinals, a strict less-than threshold, and a zero base margin. Recognize stock margin and sigmoid objectives.

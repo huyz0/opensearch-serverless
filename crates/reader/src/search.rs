@@ -256,6 +256,9 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
     }
     let meta = &shard.meta;
     crate::knn::models::ensure(&meta.mapping).map_err(ShardError::engine)?;
+    let ltr_sets = crate::search_ltr::LtrSets::default();
+    let mut shard_reference = crate::shard_ref::ShardRef::of(shard, index);
+    shard_reference.ltr = crate::search_ltr::LtrScope::Shard(&ltr_sets);
     let mut cx = QueryContext {
         mapping: &meta.mapping,
         analyzer,
@@ -263,7 +266,7 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         knn: None,
         pinned,
         now_millis: source.now_millis,
-        shard: Some(crate::shard_ref::ShardRef::of(shard, index)),
+        shard: Some(shard_reference),
         volatile: None,
         unmapped: crate::unmapped::Unmapped::Lenient,
     };
@@ -477,14 +480,7 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
         };
     }
     if !hits.hits.is_empty() {
-        let mut queries: Vec<&crate::dsl::Query> = source
-            .query
-            .iter()
-            .chain(&source.post_filter)
-            .chain(source.rescore.iter().map(|r| &r.query))
-            // ALLOC: one reference a query of the search: the query, post filter and rescores.
-            .collect();
-        crate::search_named::aggregation_filters(&source.aggs, &mut queries);
+        let queries = crate::search_named::queries(source);
         let searcher = IndexSearcher::new(&segments, &norms).map_err(ShardError::engine)?;
         hits.matched =
             crate::search_named::matched((&searcher, &shard.reader), &queries, &cx, &hits.hits)

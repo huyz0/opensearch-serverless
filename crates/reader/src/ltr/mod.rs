@@ -126,4 +126,11 @@ impl Evaluator {
             _ => self.score(vector),
         }
     }
+
+    pub(crate) fn rescore_missing_as_zero(&self) -> bool {
+        match self {
+            Self::Xgboost(model) => model.rescore_missing_as_zero(),
+            _ => true,
+        }
+    }
 }
