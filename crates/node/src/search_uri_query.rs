@@ -32,9 +32,16 @@ pub(super) fn apply(
     Ok(())
 }
 
-/// Checks the count's effective URL parameter set after reading its body.
-/// Builds the URL query only when there was no decoded body content.
+/// The Count URL query, available when the request has no decoded body.
 pub(super) fn count_query(req: &mut Request<'_>) -> Result<Option<Query>, Answer> {
+    if req.body().has_read_content() {
+        return Ok(None);
+    }
+    req.param("q").map(|q| build_q(req, &q)).transpose()
+}
+
+/// Checks the Count URL parameters after the recognized parameters are parsed.
+pub(super) fn check_count_query_params(req: &Request<'_>, uses_query: bool) -> Result<(), Answer> {
     const QUERY_PARAMS: &[&str] = &[
         "q",
         "df",
@@ -43,14 +50,8 @@ pub(super) fn count_query(req: &mut Request<'_>) -> Result<Option<Query>, Answer
         "analyze_wildcard",
         "lenient",
     ];
-    let query = if req.body().has_read_content() {
-        None
-    } else {
-        req.param("q").map(|q| build_q(req, &q)).transpose()?
-    };
-    let excluded = if query.is_some() { &[] } else { QUERY_PARAMS };
-    req.check_query_params(excluded).map_err(Answer::Rest)?;
-    Ok(query)
+    let excluded = if uses_query { &[] } else { QUERY_PARAMS };
+    req.check_query_params(excluded).map_err(Answer::Rest)
 }
 
 fn build_q(req: &Request<'_>, q: &str) -> Result<Query, Answer> {
