@@ -325,6 +325,7 @@ impl HeadOpener {
             mapping,
             modules: pinned.as_deref(),
             unmapped_as_text,
+            codec: super::stored_codec::of(record.settings),
         };
         let adopting = self
             .takeover

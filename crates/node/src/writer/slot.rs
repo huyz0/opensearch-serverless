@@ -51,11 +51,15 @@ impl ShardSlot {
     /// `mapping`, over the files `fill` puts in its directory first: none
     /// for an empty shard, a commit's for a shard taken over. A stored
     /// percolator query over a field the mapping lacks is refused, or read
-    /// as text when `unmapped_as_text`.
+    /// as text when `unmapped_as_text`. New segments use `codec`.
     pub(super) fn open(
         key: ShardKey,
         term: i64,
-        (mapping, unmapped_as_text): (Arc<Mapping>, bool),
+        (mapping, unmapped_as_text, codec): (
+            Arc<Mapping>,
+            bool,
+            oss_writer::index::knn::StoredFieldsCodec,
+        ),
         (modules, models): (
             Option<&dyn super::takeover::PinnedModules>,
             Option<Arc<dyn oss_doc::lucene::ModelLookup>>,
@@ -72,7 +76,8 @@ impl ShardSlot {
         let owner = ByteBuffersDirectory::new();
         fill(&owner)?;
         let cell = Cell::try_new(owner, |dir| {
-            let (w, derived) = oss_writer::index::knn::open_writer(dir, &mapping)?;
+            let (w, derived) =
+                oss_writer::index::knn::open_writer_with_codec(dir, &mapping, codec)?;
             Shard::new(dir, w, mapping, term, Box::new(clock)).map(|s| {
                 let mut s = s.with_derived_source(derived);
                 if let Some(models) = models {
