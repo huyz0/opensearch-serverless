@@ -65,6 +65,8 @@ Stock turns a plugin's feature on or off with a cluster setting (`plugins.sql.en
 
 The lease lifetime is the cluster setting `serverless.lease.ttl_millis` (the shell's key, 60 s by default, at least 3 s since each renewal is one register swap), read when a node starts: a change rolls out with a rolling restart. `OSS_LEASE_TTL_MS` is ignored with a warning.
 
+**Dangling indices.** `GET /_dangling` reports the live fleet count and an empty inventory. Index state lives in object storage and the fleet has no durable local shards to import or delete through the dangling-index mutation APIs. [Dangling index inventory](specs/dangling-index-inventory/SPEC.md).
+
 ## `_count` on a reader node
 
 `GET|POST /{index}/_count` with a body of `query` alone, or none, answers `count` (the exact total of that query's search) and the search's `_shards`, over one shard or several ([count-api](specs/count-api/SPEC.md)). The URL parameter `min_score` counts only matches scoring at least it (`-1` is none), and `q` with `df`, `default_operator`, `analyzer`, `analyze_wildcard` and `lenient` counts a Lucene query string when the request has no body ([count request query source](specs/count-uri-query-source/SPEC.md)). The wildcard options `allow_no_indices`, `ignore_throttled` and `expand_wildcards=open` are accepted and change nothing, here and on `_search` ([count-pit-url-params](specs/count-pit-url-params/SPEC.md)). **Refused:** `/_count` without an index, every URL parameter but `min_score`, the `q` family, `routing`, `preference`, `ignore_unavailable` and those (`terminate_after` and the rest), and any body key other than `query`, as 400 `illegal_argument_exception` where OpenSearch answers a `parsing_exception` for an unknown key.

@@ -5,6 +5,7 @@
 //! `revoke`, `enrol`, `release`, `read`, `enrolledIds`, `forgetNodeLog`,
 //! `selfLeaseValidAt`, `selfLeaseLapsedAt`, `current`).
 
+mod count;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -477,7 +478,6 @@ fn jitter(attempt: u32) -> Duration {
     let random = std::collections::hash_map::RandomState::new().hash_one(attempt);
     Duration::from_millis(1u64.saturating_add(random.checked_rem(upper).unwrap_or(0)))
 }
-
 #[cfg(test)]
 mod tests {
     use super::jitter;

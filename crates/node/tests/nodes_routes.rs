@@ -495,3 +495,6 @@ fn the_role_that_says_a_node_answers_heartbeats_is_shown_on_no_route() {
     assert_eq!(rows[0]["node.roles"], "ingest,search");
     assert_eq!(rows[0]["node.role"], "is");
 }
+
+#[path = "nodes_routes/dangling.rs"]
+mod dangling;
