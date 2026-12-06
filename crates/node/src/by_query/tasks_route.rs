@@ -243,7 +243,7 @@ pub(super) fn routes(router: Router, service: Arc<ByQueryService>) -> Result<Rou
     let cancels = Arc::clone(&service);
     let deletes = Arc::clone(&service);
     let cat = Arc::clone(&service);
-    router
+    super::task_cancel_route::routes(router, Arc::clone(&service))?
         .route(
             Method::Get,
             "/_tasks",

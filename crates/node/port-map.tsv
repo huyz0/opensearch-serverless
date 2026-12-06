@@ -328,9 +328,15 @@ src/ltr_route/stats.rs	new		_stats and _clearcache of the learning to rank plugi
 src/ltr_route/add_stored.rs	new		_addfeatures/{query}: stored features copied into a feature set by name or prefix
 src/by_query/plan.rs	new		a validated by-query or reindex request, run inline or as a task
 src/by_query/tasks.rs	new		the node-local task registry, bounded, with no blob request
+src/by_query/tasks/bulk_cancel.rs	new		node-local cancellation of matching registered tasks
+src/by_query/tasks/bulk_cancel/tests.rs	new		coverage of cancellation admission, owner scope and retained responses
 src/by_query/tasks/slot.rs	new		the guard a background task holds and how scheduled runs register as tasks
 src/by_query/tasks_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestDeleteTaskAction.java@3.10.0	stock read, cancel and delete task routes over the node-local registry
 tests/server/security_authz/task_result_delete.rs	new		stock REST socket regression fixtures
+src/by_query/task_cancel_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCancelTasksAction.java@3.10.0	bulk cancellation route and stock task response groups
+src/by_query/task_cancel_route/selectors.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCancelTasksAction.java@3.10.0	task, node and action selector parsing
+src/by_query/node_selectors.rs	port	server/src/main/java/org/opensearch/cluster/node/DiscoveryNodes.java@3.10.0	ordered lease selection and validated role filters
+src/by_query/task_cancel_route/report.rs	new		streamed task grouping and per-node failure envelopes
 src/by_query/tasks_all.rs	new		GET /_tasks?nodes=_all: every node's running tasks in one body, with the peers that did not answer named
 src/by_query/tasks_all/tests.rs	new		the cluster-wide listing over fake peers
 src/by_query/tasks/tests.rs	new		the registry bounds, with the clock passed in
