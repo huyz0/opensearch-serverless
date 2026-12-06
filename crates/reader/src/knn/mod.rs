@@ -361,7 +361,7 @@ pub fn run(
         }
         let scope = results.scopes.get(&addr).map(String::as_str);
         check(knn, cx, scope)?;
-        stats::record(knn.filter.is_some());
+        stats::record(knn.mode, knn.filter.is_some());
         let target = byte::target_of(knn, cx);
         // A nested field inside the `nested` query that parents it ranks the
         // best child of each parent.
@@ -470,7 +470,9 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     let scope = cx.knn.and_then(|r| r.scope(knn));
     let field = check(knn, cx, scope)?;
     let min_score = threshold(knn.mode, field.space)?;
-    stats::record(knn.filter.is_some());
+    if knn.script_space.is_none() {
+        stats::record(knn.mode, knn.filter.is_some());
+    }
     let leaf = KnnLeafQuery::new(
         knn.field.clone(),
         byte::target_of(knn, cx),

@@ -1,0 +1,35 @@
+{
+  "opensearch": "3.10.0",
+  "knn": "3.10.0.0",
+  "queries": [
+    {
+      "parameters": {
+        "k": 1
+      },
+      "status": 200
+    },
+    {
+      "parameters": {
+        "min_score": 0.5
+      },
+      "status": 200
+    },
+    {
+      "parameters": {
+        "max_distance": 1,
+        "filter": {
+          "match_all": {}
+        }
+      },
+      "status": 200
+    }
+  ],
+  "counter_deltas": {
+    "knn_query_requests": 1,
+    "knn_query_with_filter_requests": 0,
+    "min_score_query_requests": 1,
+    "min_score_query_with_filter_requests": 0,
+    "max_distance_query_requests": 1,
+    "max_distance_query_with_filter_requests": 1
+  }
+}

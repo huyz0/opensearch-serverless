@@ -3,7 +3,7 @@ Fresh Faiss HNSW admission is superseded by [the truthful-admission contract](..
 
 - AC-1: `stats_answer_the_plugins_names_under_this_node` in crates/node/tests/server/knn_api.rs (shapes from the plugin's documentation, provisional: no stock recording yet)
 - AC-2: `a_knn_search_is_counted_and_a_filtered_one_is_counted_as_filtered` in crates/node/tests/server/knn_api.rs, `a_knn_node_run_is_counted_and_a_search_without_one_is_not` in crates/reader/src/knn/stats_tests.rs, `a_filtered_query_counts_as_a_query_and_as_filtered` in crates/reader/src/knn/stats.rs
-- AC-3: `a_named_stat_answers_alone_an_unknown_one_is_400_and_another_node_is_404` in crates/node/tests/server/knn_api.rs
+- AC-3: `stats_selectors_filter_the_local_response_without_storage`. See [selector verification](../knn-stats-selection/VERIFIED.md).
 - AC-4: `warmup_opens_every_shard_and_an_unknown_index_is_404` in crates/node/tests/server/knn_api.rs (the prefetch itself is the reader-vector-warm one; not asserted per range here)
 - AC-5: `clear_cache_closes_the_open_shards_returns_the_charge_and_asks_for_nothing` in crates/node/tests/server/knn_api.rs
 - AC-6: `clear_cache_closes_the_open_shards_returns_the_charge_and_asks_for_nothing` in crates/node/tests/server/knn_api.rs (stats and a warm clear make no requests; cold-clear evidence is tracked in [knn-clear-cache-post](../knn-clear-cache-post/VERIFIED.md)); the warmup request count is NOT-RUN: not metered separately from the open

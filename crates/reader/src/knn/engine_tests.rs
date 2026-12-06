@@ -50,7 +50,9 @@ mod script {
 
     #[test]
     fn a_knn_script_scores_every_document_with_a_vector_exactly() {
+        let before = super::super::stats::thread_queries();
         let hits = run(&knn_script("l2", r#"{"match_all":{}}"#));
+        assert_eq!(super::super::stats::thread_queries(), before);
         let scores: Vec<f32> = hits.hits.iter().filter_map(|h| h.score).collect();
         assert!(!scores.is_empty());
         assert_eq!(scores, best([3.0, 2.0, 1.0], scores.len(), |_| true));
