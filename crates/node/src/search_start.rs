@@ -33,7 +33,10 @@ pub fn start_reader<S: BlobStore + 'static>(
         node_id,
         budget,
     ));
-    let router = routes(Router::new(), Arc::clone(&service)).map_err(StartError::Route)?;
+    let (router, cat_help) = routes(Router::new(), Arc::clone(&service))
+        .and_then(crate::cat_help::reserve)
+        .map_err(StartError::Route)?;
+    cat_help.capture(&router);
     let server =
         oss_rest::Server::start(listener, config, router, budget).map_err(StartError::Server)?;
     Ok((server, service))

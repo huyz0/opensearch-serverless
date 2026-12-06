@@ -66,6 +66,9 @@ fn plural_alias_mutations_require_all_access() {
     }
 }
 
+#[path = "security_authz/cat_help.rs"]
+mod cat_help;
+
 const LOGS_RW: &str = r#"{"cluster_permissions":["indices:data/write/bulk"],
     "index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read","write"]}]}"#;
 

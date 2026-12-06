@@ -26,7 +26,7 @@ use crate::refresh_route::{self, RefreshService};
 use crate::search::{self, SearchService};
 use crate::tail_node::{self, TailError, TailNode, TailParts};
 use crate::update_route::{self, UpdateService};
-use crate::writer::{JanitorPass, JanitorTimer, PassLimits, PublishTimer, WriterRole};
+use crate::writer::{JanitorTimer, PublishTimer, WriterRole};
 
 pub use crate::assemble_config::Config;
 pub use crate::assemble_error::AssembleError;
@@ -35,6 +35,7 @@ pub use crate::assemble_writer::{Drain, Writer};
 /// A node built and not yet listening.
 pub struct Assembled {
     pub(crate) router: Router,
+    cat_help: Arc<crate::cat_help::Help>,
     /// The search service every `_search` goes through.
     pub search: Arc<SearchService<Shared>>,
     /// The role the write routes write through.
@@ -148,6 +149,7 @@ impl Assembled {
         config: ServerConfig,
         budget: &MemoryBudget,
     ) -> Result<Running, AssembleError> {
+        self.cat_help.capture(&self.router);
         let server =
             Server::start(listener, config, self.router, budget).map_err(AssembleError::Server)?;
         // The runner's route calls need the running server.
@@ -427,6 +429,7 @@ pub fn assemble(
         Arc::new(oss_ext::host::NoBackend),
     ));
     let schedules = crate::plugins::PluginSchedules::for_node(&store, &config.base, &bus);
+    let (router, cat_help) = crate::cat_help::reserve(router).map_err(AssembleError::Route)?;
     let router = crate::plugins::install_configured(
         router,
         &config.plugin_policy,
@@ -456,21 +459,7 @@ pub fn assemble(
         ),
     )?;
     let timer = PublishTimer::spawn(Arc::clone(&role), config.publish_every);
-    let pass = Arc::new(JanitorPass::new(
-        Arc::clone(&store),
-        &config.base,
-        Arc::clone(&role),
-        janitor_pits,
-        budget,
-        PassLimits {
-            buffer_bytes: config.pit_buffer_bytes,
-            max_views: config.janitor_max_views,
-        },
-        Box::new(|| i64::try_from(now_millis()).unwrap_or(i64::MAX)),
-    ));
-    pass.set_pin_reuse_millis(config.janitor_pin_reuse_millis);
-    let sweep = config.sweep;
-    let janitor = JanitorTimer::spawn(pass, config.janitor_every, Box::new(move || sweep));
+    let janitor = config.janitor(store, Arc::clone(&role), janitor_pits, budget);
     Ok(Assembled {
         get_hedge,
         async_search,
@@ -479,6 +468,7 @@ pub fn assemble(
         plugin_settings,
         notifier,
         router,
+        cat_help,
         search,
         role,
         bulk,
