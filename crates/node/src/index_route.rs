@@ -227,8 +227,8 @@ impl IndexService {
             "the body of a create is larger than 1 MiB",
         )?;
         let asked = parse(1, Some(&body)).map_err(refusal)?;
-        let (_, shards) = self.create_asked(req, &index, asked)?;
-        resp.send(200, JSON, create_ack(&index, shards).as_bytes())
+        self.create_asked(req, &index, asked)?;
+        resp.send(200, JSON, create_ack(&index).as_bytes())
     }
 
     /// Creates `index` as the request `asked` says: the pins split off, the

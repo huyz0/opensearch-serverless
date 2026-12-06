@@ -3,8 +3,6 @@
 //! how a failed one is told, the acknowledgement bodies, and the words of an
 //! alias that failed after its index was created.
 
-use std::fmt::Write as _;
-
 use oss_doc::mapping::json::write_str;
 
 use crate::route::resolve::Refusal;
@@ -111,22 +109,16 @@ pub fn no_such_index(index: &str) -> Refusal {
 }
 
 /// The body of a successful create.
-pub fn create_ack(index: &str, shards: u32) -> String {
+pub fn create_ack(index: &str) -> String {
     // ALLOC: one small body, bounded by the name.
     let mut out = String::from(r#"{"acknowledged":true,"shards_acknowledged":true,"index":"#);
-    write_str(&mut out, index);
-    let _ = write!(out, r#","shards":{shards}}}"#);
-    out
-}
-
-/// The body of a successful delete.
-pub fn delete_ack(index: &str) -> String {
-    // ALLOC: one small body, bounded by the name.
-    let mut out = String::from(r#"{"acknowledged":true,"index":"#);
     write_str(&mut out, index);
     out.push('}');
     out
 }
+
+/// The body of a successful delete.
+pub const DELETE_ACK: &str = r#"{"acknowledged":true}"#;
 
 /// An alias refusal after its index was created, said so that the caller
 /// knows the index is there.

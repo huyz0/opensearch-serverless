@@ -137,7 +137,7 @@ fn a_delete_removes_the_descriptor_heads_and_unowned_bytes() {
     let h0 = head(&r, "logs", "u1", 0, None);
     let reply = delete(&r, "/logs");
     assert_eq!(reply.status, 200, "{}", reply.text());
-    assert_eq!(reply.text(), r#"{"acknowledged":true,"index":"logs"}"#);
+    assert_eq!(reply.text(), r#"{"acknowledged":true}"#);
     assert!(descriptor_gone(&r, "logs"));
     assert!(!present(&r, &b0) && !present(&r, &b1));
     let mut buf = [0u8; 4096];
@@ -194,7 +194,9 @@ fn a_missing_index_is_404_and_several_names_are_refused() {
     let r = rig();
     assert_eq!(delete(&r, "/nope").status, 404);
     assert_eq!(delete(&r, "/nope?ignore_unavailable=false").status, 404);
-    assert_eq!(delete(&r, "/nope?ignore_unavailable=true").status, 200);
+    let skipped = delete(&r, "/nope?ignore_unavailable=true");
+    assert_eq!(skipped.status, 200);
+    assert_eq!(skipped.text(), r#"{"acknowledged":true}"#);
     assert_eq!(delete(&r, "/a,b").status, 400);
     assert_eq!(delete(&r, "/a*").status, 400);
 }

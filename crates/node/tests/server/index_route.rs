@@ -101,7 +101,7 @@ fn a_create_writes_the_descriptor_and_acknowledges() {
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert_eq!(
         reply.text(),
-        r#"{"acknowledged":true,"shards_acknowledged":true,"index":"logs","shards":3}"#
+        r#"{"acknowledged":true,"shards_acknowledged":true,"index":"logs"}"#
     );
     let (uuid, shards, mapping, created) = record(&r, "logs").expect("created");
     assert_eq!(uuid.len(), 22);
