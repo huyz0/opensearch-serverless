@@ -51,3 +51,46 @@ fn wkt_reads_as_the_java_reads_it() {
     assert!(cases >= 80, "only {cases} fixture rows");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[test]
+fn the_deep_wkt_fixture_validates_and_prepares_on_the_test_thread() {
+    let (wkt, _) = FIXTURES
+        .lines()
+        .filter_map(|row| row.strip_prefix("false true\t"))
+        .filter_map(|row| row.split_once('\t'))
+        .filter(|(_, expected)| expected.starts_with("COLLECTION<"))
+        .max_by_key(|(_, expected)| expected.len())
+        .expect("deep accepted WKT fixture");
+    let parsed = geometry::parse(
+        &Json::Str(unescape(wkt)),
+        Options {
+            ignore_z: false,
+            ..geometry_common::DEFAULT
+        },
+    )
+    .expect("valid WKT without altitudes")
+    .expect("has geometry");
+    assert!(!parsed.has_z());
+    let prepared = geometry::prepare(&parsed, true).expect("deep WKT prepares");
+    assert_eq!(dump(&prepared), "POINT(1.0 2.0 NaN)");
+}
+
+#[test]
+fn nested_wkt_validation_reports_the_first_altitude() {
+    let geometry = Json::Str(
+        "GEOMETRYCOLLECTION (GEOMETRYCOLLECTION (POINT (1 2 3)), POINT (4 5 6))".to_owned(),
+    );
+    let error = geometry::parse(
+        &geometry,
+        Options {
+            ignore_z: false,
+            ..geometry_common::DEFAULT
+        },
+    )
+    .expect_err("altitudes are disallowed");
+    assert_eq!(error.ty, "illegal_argument_exception");
+    assert_eq!(
+        error.reason,
+        "found Z value [3.0] but [ignore_z_value] parameter is [false]"
+    );
+}

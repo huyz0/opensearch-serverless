@@ -16,6 +16,7 @@ mod normalize;
 mod polygon_split;
 mod prepare;
 pub(crate) mod query;
+mod traversal;
 mod validate;
 mod wkt;
 
@@ -343,29 +344,16 @@ pub enum Geometry {
 }
 
 impl Geometry {
-    /// `hasZ`.
-    #[must_use]
-    pub fn has_z(&self) -> bool {
-        match self {
-            Geometry::Point(p) => p.has_z(),
-            Geometry::Line(l) => l.has_z(),
-            Geometry::Polygon(p) => p.shell.has_z(),
-            Geometry::Rectangle(r) => !r.max_z.is_nan(),
-            Geometry::Circle(c) => !c.z.is_nan(),
-            Geometry::MultiPoint(v) => v.first().is_some_and(Point::has_z),
-            Geometry::MultiLine(v) => v.first().is_some_and(Line::has_z),
-            Geometry::MultiPolygon(v) => v.first().is_some_and(|p| p.shell.has_z()),
-            Geometry::Collection(v) => v.first().is_some_and(Geometry::has_z),
-        }
-    }
-
     /// `new GeometryCollection<>(shapes)` and the multi-geometries built on
     /// it: not empty, and every member of the first one's dimensions.
     fn collection<T>(shapes: &[T], has_z: impl Fn(&T) -> bool) -> Result<(), MappingError> {
-        let Some(first) = shapes.first() else {
-            return Err(MappingError::illegal_argument(EMPTY_COLLECTION));
+        let (first, rest) = match shapes {
+            [] => return Err(MappingError::illegal_argument(EMPTY_COLLECTION)),
+            [_] => return Ok(()),
+            [first, rest @ ..] => (first, rest),
         };
-        if shapes.iter().any(|s| has_z(s) != has_z(first)) {
+        let first_has_z = has_z(first);
+        if rest.iter().any(|s| has_z(s) != first_has_z) {
             return Err(MappingError::illegal_argument(
                 "all elements of the collection should have the same number of dimension",
             ));
