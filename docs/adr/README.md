@@ -139,3 +139,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0130](0130-ltr-features-are-a-third-document-set.md) | LTR features are a third document set | Accepted |
 | [0132](0132-new-ordinary-indexes-record-stock-routing-shards.md) | New ordinary indexes record stock routing shards | Accepted |
 | [0133](0133-zstd-stored-fields-follow-the-index-codec.md) | Zstd stored fields follow the index codec | Accepted |
+| [0134](0134-index-gc-deletes-controls-writer-version-retention.md) | Index gc_deletes controls writer version retention | Accepted |

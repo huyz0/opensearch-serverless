@@ -783,3 +783,4 @@ src/index_route/mapping_tests.rs	new		conditional mapping swaps and per-attempt 
 tests/server/index_route/knn_faiss_admission.rs	new		fresh engine refusals, exact metadata costs, mixed-update atomicity and ordinary large updates without comparison scratch
 tests/server/boot_knn_faiss_admission.rs	new		stored shared component definitions receive fresh Faiss HNSW admission at concrete index creation
 src/writer/stored_codec.rs	new		selects the shard stored-field codec from its descriptor
+src/writer/delete_retention.rs	new		selects the in-memory delete version age from the index descriptor

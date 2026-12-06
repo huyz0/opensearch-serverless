@@ -26,8 +26,15 @@ impl Shard<'_> {
     pub fn replay(&mut self, record: &WalRecord<'_>) -> Result<bool, Refused> {
         let id = record.id();
         let key = uid(id).map_err(Refused::Mapping)?;
-        let current = self.current(id, &key)?;
         let sequenced = record.has_sequence_identity();
+        let current = if sequenced {
+            match self.versions.latest(id) {
+                Some(current) => Some(current),
+                None => self.committed_current(&key)?,
+            }
+        } else {
+            self.current(id, &key)?
+        };
         if sequenced && current.is_some_and(|c| c.seq_no >= record.seq_no()) {
             // Stale or already held: only the high-water mark may move.
             self.max_seq_no = self.max_seq_no.max(record.seq_no());

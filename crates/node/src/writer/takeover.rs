@@ -59,6 +59,8 @@ pub(super) struct Opening<'a> {
     pub(super) unmapped_as_text: bool,
     /// The stored-field codec for new segments.
     pub(super) codec: oss_writer::index::knn::StoredFieldsCodec,
+    /// How long an in-memory delete version survives.
+    pub(super) gc_deletes: Option<u64>,
 }
 
 /// Puts a set of modules back to live writes when a replay ends, however it
@@ -105,6 +107,7 @@ impl WriterRole {
                 modules: None,
                 unmapped_as_text: false,
                 codec: Default::default(),
+                gc_deletes: Some(oss_writer::index::GC_DELETES_MILLIS),
             },
             |_| Ok(()),
             |_| Ok(None),
@@ -153,7 +156,12 @@ impl WriterRole {
         let mut slot = ShardSlot::open(
             key,
             term,
-            (opening.mapping, opening.unmapped_as_text, opening.codec),
+            (
+                opening.mapping,
+                opening.unmapped_as_text,
+                opening.codec,
+                opening.gc_deletes,
+            ),
             (opening.modules, models),
             now_millis,
             self.merging_for_open(),

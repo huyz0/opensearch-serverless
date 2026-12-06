@@ -55,10 +55,11 @@ impl ShardSlot {
     pub(super) fn open(
         key: ShardKey,
         term: i64,
-        (mapping, unmapped_as_text, codec): (
+        (mapping, unmapped_as_text, codec, gc_deletes): (
             Arc<Mapping>,
             bool,
             oss_writer::index::knn::StoredFieldsCodec,
+            Option<u64>,
         ),
         (modules, models): (
             Option<&dyn super::takeover::PinnedModules>,
@@ -79,7 +80,7 @@ impl ShardSlot {
             let (w, derived) =
                 oss_writer::index::knn::open_writer_with_codec(dir, &mapping, codec)?;
             Shard::new(dir, w, mapping, term, Box::new(clock)).map(|s| {
-                let mut s = s.with_derived_source(derived);
+                let mut s = s.with_derived_source(derived).with_gc_deletes(gc_deletes);
                 if let Some(models) = models {
                     s = s.with_models(models);
                 }

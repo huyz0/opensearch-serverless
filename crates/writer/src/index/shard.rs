@@ -23,6 +23,7 @@ mod growth;
 mod merge;
 mod percolate;
 mod replay;
+mod retention;
 mod soft;
 
 pub use get::Fetched;
@@ -108,6 +109,7 @@ pub struct Shard<'d> {
     mapping: Arc<Mapping>,
     growth: Option<Mapping>,
     versions: VersionMap,
+    gc_deletes_millis: Option<u64>,
     reader: Option<DirectoryReader>,
     merging: Option<merge::Merging>,
     merge_failures: u64,
@@ -153,6 +155,7 @@ impl<'d> Shard<'d> {
             mapping: mapping.into(),
             growth: None,
             versions: VersionMap::default(),
+            gc_deletes_millis: Some(GC_DELETES_MILLIS),
             reader: None,
             merging: None,
             merge_failures: 0,
@@ -236,18 +239,6 @@ impl<'d> Shard<'d> {
         self.writer
             .ram_bytes_used()
             .saturating_add(self.versions.ram_bytes())
-    }
-
-    fn current(&self, id: &str, uid: &[u8]) -> Result<Option<Current>, Refused> {
-        if let Some(c) = self.versions.get(id, (self.clock)(), GC_DELETES_MILLIS) {
-            return Ok(Some(c));
-        }
-        match &self.reader {
-            Some(r) => {
-                lookup::find(r, uid).map_err(|e| Refused::Mapping(MappingError::illegal_state(&e)))
-            }
-            None => Ok(None),
-        }
     }
 
     fn next_seq_no(&mut self) -> i64 {
