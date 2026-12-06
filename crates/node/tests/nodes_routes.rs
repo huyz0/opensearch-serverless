@@ -6,6 +6,9 @@ mod cluster_support;
 #[path = "nodes_routes/index_metrics.rs"]
 mod index_metrics;
 
+#[path = "nodes_routes/cluster_stats_selectors.rs"]
+mod cluster_stats_selectors;
+
 use std::sync::atomic::Ordering;
 
 use cluster_support::{Rig, call, get, rig, sent};
@@ -312,34 +315,6 @@ fn node_stats_answer_the_asking_node_alone_with_every_section_and_no_store_reque
             "{n1}"
         );
     }
-}
-
-// docs/specs/node-stats AC-3, AC-4
-// docs/specs/node-stats AC-5
-#[test]
-fn cluster_stats_count_the_live_nodes_from_their_leases() {
-    let r = two_nodes();
-    {
-        let mut members = r.fake.members.lock().expect("lock");
-        members[0].held = 3;
-        members[1].held = 4;
-    }
-    let v = json(&r, "/_cluster/stats");
-    assert_eq!(v["_nodes"]["total"], 2, "{v}");
-    assert_eq!(v["cluster_name"], "test-cluster");
-    assert_eq!(v["status"], "green");
-    assert_eq!(v["nodes"]["count"]["total"], 2, "{v}");
-    assert_eq!(v["nodes"]["count"]["search"], 2, "{v}");
-    assert_eq!(v["nodes"]["count"]["ingest"], 1, "{v}");
-    assert_eq!(v["nodes"]["count"]["data"], 0, "{v}");
-    assert_eq!(v["nodes"]["versions"], serde_json::json!(["3.10.0"]));
-    assert_eq!(v["indices"]["shards"]["total"], 7, "{v}");
-    assert_eq!(v["indices"]["count"], 0, "{v}");
-    assert!(v["indices"]["docs"]["count"].is_u64(), "{v}");
-    assert!(v["indices"]["store"]["size_in_bytes"].is_u64(), "{v}");
-    r.fake.unreadable.store(true, Ordering::SeqCst);
-    let down = get(&r, "/_cluster/stats");
-    assert_eq!(down.status, 503, "{}", down.text());
 }
 
 fn text(r: &Rig, target: &str) -> String {

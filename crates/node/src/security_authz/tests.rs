@@ -97,7 +97,12 @@ fn the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_bod
     ] {
         assert_eq!(rule_of(false, Some(Method::Get), pattern), NODES_STATS);
     }
-    for pattern in ["/_cluster/stats", "/_cluster/stats/nodes/{node_id}"] {
+    for pattern in [
+        "/_cluster/stats",
+        "/_cluster/stats/nodes/{node_id}",
+        "/_cluster/stats/{metric}/nodes/{node_id}",
+        "/_cluster/stats/{metric}/{index_metric}/nodes/{node_id}",
+    ] {
         assert_eq!(
             rule_of(false, Some(Method::Get), pattern),
             Rule::Cluster("cluster:monitor/stats")

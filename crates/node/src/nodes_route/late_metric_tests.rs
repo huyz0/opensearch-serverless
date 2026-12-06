@@ -44,7 +44,7 @@ impl HealthSource for Source {
 fn each_late_metric_route_is_reserved_before_configured_plugins_load() {
     for &path in LATE_METRIC_ROUTES {
         let policy = serde_json::json!({
-            "plugins":[{"id":"claimer","tier":"native","claim":["/_nodes"]}]
+            "plugins":[{"id":"claimer","tier":"native","claim":["/_nodes","/_cluster/stats"]}]
         })
         .to_string();
         let bus = crate::lifecycle_bus::Bus::default();
