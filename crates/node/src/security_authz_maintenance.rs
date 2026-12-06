@@ -42,6 +42,11 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
     (&[Method::Get], "/_cat/nodeattrs", NODES_INFO),
     (
         &[Method::Get],
+        "/_dangling",
+        Rule::Cluster("cluster:admin/indices/dangling/list"),
+    ),
+    (
+        &[Method::Get],
         "/_cat/pending_tasks",
         Rule::Cluster("cluster:monitor/task"),
     ),

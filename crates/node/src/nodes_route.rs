@@ -25,6 +25,7 @@ use crate::route_util::{flag, refuse, send_table};
 pub(crate) mod roles;
 use roles::{abbreviations, shown_roles};
 
+pub(crate) mod dangling;
 mod path;
 #[path = "nodes_stats.rs"]
 mod stats;
@@ -377,6 +378,7 @@ pub fn routes(router: Router, service: Arc<NodesService>) -> Result<Router, Rout
         INFO_PARAMS,
         move |req: &mut Request<'_>, resp: &mut Response<'_>| explicit.explicit_info(req, resp),
     )?;
+    router = dangling::route(router, Arc::clone(&service))?;
     router = stats::routes(router, &service)?;
     for path in ["/_cat/cluster_manager", "/_cat/master"] {
         let service = Arc::clone(&service);

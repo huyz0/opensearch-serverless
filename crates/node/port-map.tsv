@@ -785,3 +785,4 @@ tests/server/index_route/knn_faiss_admission.rs	new		fresh engine refusals, exac
 tests/server/boot_knn_faiss_admission.rs	new		stored shared component definitions receive fresh Faiss HNSW admission at concrete index creation
 src/writer/stored_codec.rs	new		selects the shard stored-field codec from its descriptor
 src/writer/delete_retention.rs	new		selects the in-memory delete version age from the index descriptor
+src/nodes_route/dangling.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/dangling/RestListDanglingIndicesAction.java@3.10.0	dangling inventory envelope from cached live-node membership

@@ -107,13 +107,7 @@ impl StoreHealth {
 impl HealthSource for StoreHealth {
     fn nodes(&self) -> Option<usize> {
         let now = self.clock.now_millis();
-        Some(
-            self.membership
-                .current()
-                .iter()
-                .filter(|lease| !lease.is_expired_at(now))
-                .count(),
-        )
+        Some(self.membership.live_count_at(now))
     }
 
     fn members(&self) -> Option<Vec<oss_format::NodeLease>> {
