@@ -1,5 +1,6 @@
 rust_path	kind	java_source	note
 src/lib.rs	new		role selection by Cargo feature; the shell selects roles by node settings
+src/health_route/params.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterHealthAction.java@3.10.0	shared health options and separate CAT response formatting
 src/open_indexes.rs	new		the open indexes, least recently searched closed first, one first open an index at a time (ADR 0014); the Java's ShardReaders keeps every reader
 src/main.rs	new		process entry point
 src/search.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestSearchAction.java@3.10.0	prepareRequest's size and from parameters and the index lookup's IndexNotFoundException; open shards are kept, never polled, each charged to the open_indexes pool
@@ -105,6 +106,7 @@ src/writer/publish_age.rs	port	serverless/shell/src/main/java/org/opensearch/ser
 src/search_count.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestCountAction.java	_count reads the URL query family only without content and returns the exact total of a size-0 search
 src/search_explain.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestExplainAction.java	_explain of one document on its routed shard, its answer and 404
 tests/knn_explain_preflight.rs	new		GET and POST document explain refuse reachable vector query forms before execution or warm BlobStore reads; lexical explanations still work
+tests/nodes_routes/response_format.rs	new		cluster health and CAT response format socket fixtures
 src/search_uri_query.rs	port	server/src/main/java/org/opensearch/rest/action/RestActions.java	urlParamsToQueryBuilder: the q URL parameter and its companions as one query_string query
 src/search_validate.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestValidateQueryAction.java	_validate/query as whether the query builds over the mapping, with no explanation
 src/writer/dead_logs.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/shard/ShardSettlement.java	collectNodeLog reads: the fenced epochs, the shard names in the headers, the commit checkpoint

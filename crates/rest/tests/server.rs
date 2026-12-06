@@ -480,3 +480,6 @@ fn a_dropped_server_stops_its_threads_and_frees_its_routes() {
         "nothing listens"
     );
 }
+
+#[path = "server/response_format.rs"]
+mod response_format;
