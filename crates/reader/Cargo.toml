@@ -51,3 +51,8 @@ workspace = true
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+
+# Private child for the query-memory integration test, built by cargo test.
+[[example]]
+name = "knn_controls_memory"
+test = false

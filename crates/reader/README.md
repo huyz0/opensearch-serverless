@@ -45,3 +45,9 @@ choices, bound candidate depth separately from final k, and reserve scratch for
 prepared hybrid filters. Model/radial rescore and unserved radial depth receive
 explicit refusals. Stored codecs, engine defaults and unsupported storage modes
 are unchanged. See `docs/specs/knn-hnsw-controls`.
+
+The query-memory integration test launches the private `knn_controls_memory`
+example as a plain process, keeping libtest monitor allocations outside its
+unchanged query cap. Normal `cargo test` builds the helper. For a focused
+`--test knn_controls_peak` run, first build the example with the same features
+and profile: `cargo build -p oss-reader --example knn_controls_memory`.

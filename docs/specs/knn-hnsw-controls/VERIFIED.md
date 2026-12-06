@@ -49,6 +49,47 @@ closure. Their only wording minor is fixed: explicit float is supported, while
 non-float storage is unqualified. An optional review refinement makes the exact
 script case use its actual MinScore mode. No production logic changed.
 
+The completed default Reader admission sweep catches all18 conditions, with
+zero survivors/timeouts; production source restoration is hash-verified. This
+uses the four admission library tests, separately from the fresh1,815-pass/
+9-skip default Reader baseline. The standalone integration also passes ordinary
+cargo test with eight test threads. Reader-only HTTP passed0.276s, including
+its coordinator-role refusal and unchanged no-work assertions.
+
+The first fresh all-role selection passed263/264 and failed the small high-M
+memory child's cap on a4096-byte allocation. Two isolated checks (including the
+same unified features) and an unchanged264-case repeat passed; that did not
+explain the failure. A safe zero-query control, doing only a25ms spin with its
+heap capped at baseline, demonstrated libtest monitor interference: one of32
+default-harness processes and six of32 one-thread processes rejected148/48-byte
+allocations. The identical plain-main control passed32/32. This demonstrates a
+measurement confound, not the original4096-byte allocation's precise stack.
+
+The private `knn_controls_memory` example now runs the measurement as a plain
+process. Its `measure()` is byte-identical to the previous test function: caps,
+workloads,32-document high-M and30,000-document fixtures, graph assertions and
+all six required markers are unchanged. Both independent final source reviews
+clear the split. Removing the completed named helper and running ordinary
+cargo test rebuilt it automatically. A fresh revised all-role REST/stock/
+lifecycle selection passed264/264 in38.107s, including the heap case1.756s.
+The unchanged stock replays and legacy append/merge/reopen assertions passed.
+
+A planted one-byte cap in the actual helper failed the parent's assertion
+(exit100,6.277s including build), proving the default nextest path rebuilt and
+executed the changed helper and enforced its cap. Byte-exact restoration and
+the same command passed (exit0,3.736s). Eight further parent processes, four at
+a time, each passed all six markers in0.512–0.765s. No cap, query work, request,
+byte, durability or coverage threshold was relaxed. The temporary zero-query
+diagnostic was removed before this candidate.
+
+Failed setup evidence remains retained: an invalid nextest binary selector
+stopped before tests; a local command wrapper lacking stop-on-error continued
+after its dirty-tree check, so that mutation attempt was explicitly stopped
+and is not qualification. Subsequent orchestration uses explicit status checks
+and stop-on-error. The complete clean112-candidate diff sweep, normal full push
+gate, automated review, required hosted checks and main verification remain
+pending. Earlier interrupted and historical mutation results do not replace it.
+
 # Historical integration qualification
 
 Local replacement, not shipped. Main prerequisite #1713 is merged as f4254c78
