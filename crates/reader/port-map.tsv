@@ -95,6 +95,7 @@ src/lucene_query_tests.rs	new		tests of lucene_query.rs
 src/mapping.rs	port	server/src/main/java/org/opensearch/index/mapper/MapperService.java@3.10.0	field types and dotted names from the descriptor's mapping, for the subset's types only; the Java builds full mappers; an object, typed or not, as ObjectMapper.TypeParser (server/src/main/java/org/opensearch/index/mapper/ObjectMapper.java@3.10.0) reads it
 src/numbers.rs	port	server/src/main/java/org/opensearch/index/mapper/NumberFieldMapper.java@3.10.0	INTEGER and LONG parse, termQuery and rangeQuery bounds, objectToDouble, hasDecimalPart and signum; Numbers.toLong
 src/response.rs	port	server/src/main/java/org/opensearch/search/SearchHit.java@3.10.0	SearchResponse, SearchHits and SearchHit toXContent with FetchPhase's _id and _source; Uid.decodeId; Float.toString
+src/response_prefetch.rs	new		groups stored-field prefetches by segment for the serverless blob reader
 src/response_hits_tests.rs	new		tests of response.rs's hits over a real index
 src/search_tests.rs	new		tests of search.rs
 src/search_sort_tests.rs	new		tests of search_sort.rs
