@@ -17,7 +17,7 @@ mod stores;
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
-use oss_format::{DocKind, MAX_DOC_BYTES, MAX_DOC_NAME_BYTES};
+use oss_format::{DocKind, MAX_DOC_NAME_BYTES};
 use oss_meta::{DocSet, MetaError, Put};
 use oss_rest::{JSON, Request, Response, RestError};
 use serde_json::{Value, json};
@@ -29,9 +29,6 @@ pub use routes::routes;
 
 /// The default store's directory name.
 const DEFAULT: &str = "_default_";
-/// What a model put's definition may add to the bytes a request holds: the
-/// recorded tokens of a definition cost at most this many times its size.
-const PARSE_FACTOR: usize = 32;
 
 /// Which kind of object a route reads or writes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -377,8 +374,7 @@ impl LtrService {
         )
     }
 
-    /// `PUT|POST /_ltr/_model/{name}` (the set embedded in the body) and
-    /// `POST /_ltr/_featureset/{set}/_createmodel` (the set stored).
+    /// Uploads a model with an embedded or stored feature set.
     pub(crate) fn put_model(
         &self,
         from_set: bool,
@@ -391,18 +387,31 @@ impl LtrService {
         } else {
             Some(Self::name_of(req)?)
         };
-        let body = Self::body_json(req, Object::Model)?;
-        let (model, embedded) = Model::from_body(path_name.as_deref(), &body).map_err(bad)?;
-        // The recorded tokens of the definition, reserved before they are made.
+        let body = read_body(
+            req,
+            DocKind::LtrModels.max_doc_bytes(),
+            "the body is over the limit for this object",
+        )?;
+        // Embedded templates can coexist with their normalized and serialized forms.
+        let copies = if from_set { 1 } else { 3 };
         req.body()
-            .reserve(model_bytes(&body).saturating_mul(PARSE_FACTOR))?;
+            .reserve(objects::model_json_bytes(&body).saturating_mul(copies))?;
+        // ALLOC: the upload envelope and its owned JSON, reserved above.
+        let parsed =
+            serde_json::from_slice(&body).map_err(|e| bad(format!("invalid body: {e}")))?;
+        let (model, embedded) = Model::from_body(path_name.as_deref(), parsed).map_err(bad)?;
+        drop(body);
         let mut marker = self.marker(req, 0)?;
         let set = if from_set {
             let set_name = Self::name_of(req)?;
-            let mut doc = vec![0u8; MAX_DOC_BYTES];
-            req.body().reserve(MAX_DOC_BYTES)?;
-            let stored = self
-                .read(&store, Object::FeatureSet, &set_name, &mut marker, &mut doc)?
+            let mut doc = self.doc_buffer(req, Object::FeatureSet)?;
+            let stored_bytes = self
+                .set(&store, Object::FeatureSet)?
+                .get(&set_name, &mut marker, &mut doc)
+                .map_err(|e| match e {
+                    MetaError::NoSuchSet => missing(&store),
+                    other => failed(&other),
+                })?
                 .ok_or_else(|| {
                     refuse(
                         404,
@@ -410,6 +419,12 @@ impl LtrService {
                         format!("feature set [{set_name}] does not exist"),
                     )
                 })?;
+            let stored_json = doc.get(..stored_bytes).unwrap_or_default();
+            req.body()
+                .reserve(objects::model_json_bytes(stored_json).saturating_mul(2))?;
+            // ALLOC: the stored feature set and its normalized copy, reserved above.
+            let stored = serde_json::from_slice(stored_json)
+                .map_err(|_| refuse(500, "ltr_store_failure", "a stored object is unreadable"))?;
             FeatureSet::from_stored(&stored).map_err(bad)?
         } else {
             let Some(embedded) = embedded else {
@@ -417,6 +432,7 @@ impl LtrService {
             };
             FeatureSet::from_embedded(&embedded).map_err(bad)?
         };
+        model.reserve_parse(set.features.len(), |bytes| req.body().reserve(bytes))?;
         model.check(&set).map_err(bad)?;
         self.store_doc(
             Object::Model,
@@ -469,15 +485,6 @@ impl LtrService {
         let body = json!({"took": 0, "timed_out": false, "hits": {
             "total": {"value": matching.len(), "relation": "eq"}, "max_score": 1.0, "hits": hits}});
         resp.send(200, JSON, body.to_string().as_bytes())
-    }
-}
-
-/// The bytes of a model body's definition.
-fn model_bytes(body: &Value) -> usize {
-    match body.pointer("/model/model/definition") {
-        Some(Value::String(s)) => s.len(),
-        Some(v) => v.to_string().len(),
-        None => 0,
     }
 }
 

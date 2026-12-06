@@ -13,6 +13,35 @@ pub(super) struct FeatureSet {
 /// A refusal's reason, the `illegal_argument_exception` of a 400.
 pub(super) type Reason = String;
 
+/// Bounds one materialization of JSON and its serialized strings.
+pub(super) fn model_json_bytes(body: &[u8]) -> usize {
+    // Each object can allocate a full map node. Arrays start with a handful
+    // of Value slots, and each separator can grow a map or an array.
+    let mut bytes = body.len().saturating_mul(8);
+    let mut quoted = false;
+    let mut escaped = false;
+    for &byte in body {
+        if quoted {
+            if byte == b'"' && !escaped {
+                quoted = false;
+            }
+            escaped = byte == b'\\' && !escaped;
+        } else {
+            let extra = match byte {
+                b'"' => {
+                    quoted = true;
+                    0
+                }
+                b'{' => 1024,
+                b'[' | b',' => 192,
+                _ => 0,
+            };
+            bytes = bytes.saturating_add(extra);
+        }
+    }
+    bytes
+}
+
 fn bad<T>(reason: impl Into<String>) -> Result<T, Reason> {
     Err(reason.into())
 }
@@ -189,6 +218,7 @@ pub(super) struct Model {
     pub(super) name: String,
     kind: String,
     definition: String,
+    has_normalizers: bool,
 }
 
 impl Model {
@@ -196,9 +226,9 @@ impl Model {
     /// is the path's when given, else the body's.
     pub(super) fn from_body(
         path_name: Option<&str>,
-        body: &Value,
+        mut body: Value,
     ) -> Result<(Self, Option<Value>), Reason> {
-        let Some(outer) = body.get("model").and_then(Value::as_object) else {
+        let Some(outer) = body.get_mut("model").and_then(Value::as_object_mut) else {
             return bad("the body must hold a [model] object");
         };
         let body_name = outer.get("name").and_then(Value::as_str);
@@ -221,24 +251,49 @@ impl Model {
         let definition = match inner.get("definition") {
             Some(Value::String(s)) => s.clone(),
             Some(v @ Value::Object(_)) => v.to_string(),
+            Some(v @ Value::Array(_)) if kind == "model/xgboost+json" => v.to_string(),
             _ => return bad("a model needs a [definition], a string or an object"),
         };
+        let has_normalizers = inner
+            .get("feature_normalizers")
+            .is_some_and(|value| !value.as_object().is_some_and(Map::is_empty));
         // ALLOC: two strings, once, bounded by the body.
         Ok((
             Self {
                 name: name.to_owned(),
                 kind: kind.to_owned(),
                 definition,
+                has_normalizers,
             },
-            outer.get("feature_set").cloned(),
+            outer.remove("feature_set"),
         ))
+    }
+
+    /// The temporary memory needed to validate the definition.
+    pub(super) fn reserve_parse<E>(
+        &self,
+        features: usize,
+        mut reserve: impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if self.kind == "model/xgboost+json" {
+            reserve(oss_reader::ltr::parse_tokenizer_bytes())?;
+            reserve(oss_reader::ltr::parse_scratch_bytes(
+                &self.definition,
+                features,
+            ))
+        } else {
+            reserve(self.definition.len().saturating_mul(32))
+        }
     }
 
     /// Checks that the definition parses against the set's features.
     pub(super) fn check(&self, set: &FeatureSet) -> Result<(), Reason> {
-        Evaluator::parse(&self.kind, &self.definition, &set.names())
-            .map(|_| ())
-            .map_err(|e: ModelError| e.reason().to_owned())
+        let evaluator = Evaluator::parse(&self.kind, &self.definition, &set.names())
+            .map_err(|e: ModelError| e.reason().to_owned())?;
+        if self.has_normalizers && evaluator.is_xgboost_dump() {
+            return bad("XGBoost dumps do not support [feature_normalizers]");
+        }
+        Ok(())
     }
 
     /// The stored document, the set embedded as the plugin keeps it.

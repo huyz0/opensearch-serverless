@@ -25,6 +25,24 @@ pub const MAX_DEPTH: usize = 64;
 /// The most features a feature set may have.
 pub const MAX_FEATURES: usize = 10_000;
 
+/// The model tokenizer's fixed key and string buffers, number buffer and stack.
+pub fn parse_tokenizer_bytes() -> usize {
+    let limits = oss_rest::json::Limits::default();
+    limits
+        .max_key_bytes
+        .saturating_add(limits.string_chunk)
+        .saturating_add(limits.max_number_bytes.saturating_mul(2))
+        .saturating_add(limits.max_depth.saturating_mul(2))
+}
+
+/// Additional temporary memory to decode an XGBoost definition and resolve its ordinals.
+/// The caller reserves [parsing buffers](parse_tokenizer_bytes) before measuring.
+pub fn parse_scratch_bytes(definition: &str, features: usize) -> usize {
+    json::recorder_bytes(definition)
+        .saturating_add(1 << 12)
+        .saturating_add(features.saturating_mul(64))
+}
+
 /// Why a model was refused; the message is the `reason` of a 400.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelError(String);
@@ -78,7 +96,7 @@ impl Evaluator {
         match kind {
             "model/linear" => linear::Linear::parse(definition, features).map(Self::Linear),
             "model/xgboost+json" => {
-                xgboost::Xgboost::parse(definition, features.len()).map(Self::Xgboost)
+                xgboost::Xgboost::parse(definition, features).map(Self::Xgboost)
             }
             "model/ranklib" => {
                 ranklib::Ranklib::parse(definition, features.len()).map(Self::Ranklib)
@@ -94,6 +112,18 @@ impl Evaluator {
             Self::Linear(m) => m.score(vector),
             Self::Xgboost(m) => m.score(vector),
             Self::Ranklib(m) => m.score(vector),
+        }
+    }
+
+    /// Whether the evaluator came from the stock XGBoost dump format.
+    pub fn is_xgboost_dump(&self) -> bool {
+        matches!(self, Self::Xgboost(model) if model.is_dump())
+    }
+
+    pub(crate) fn rescore(&self, vector: &[f32]) -> f32 {
+        match self {
+            Self::Xgboost(model) => model.rescore(vector),
+            _ => self.score(vector),
         }
     }
 }
