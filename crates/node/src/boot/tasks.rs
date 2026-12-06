@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use oss_transport::actions::tasks::TASKS_ACTION;
+use oss_transport::actions::tasks::{TASK_DELETE_RESULT_ACTION, TASKS_ACTION};
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 use oss_transport::server::Handler;
@@ -20,7 +20,8 @@ pub(super) fn register(
     let late = Late::default();
     let slot = late.slot();
     registry
-        .add(TASKS_ACTION, late)
+        .add(TASKS_ACTION, late.clone())
+        .and_then(|()| registry.add(TASK_DELETE_RESULT_ACTION, late))
         .map_err(|e| BootError::Cluster(e.to_string()))?;
     Ok(slot)
 }

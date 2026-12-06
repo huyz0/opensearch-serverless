@@ -26,7 +26,6 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_cache/clear",
     "/_tasks",
     "/_cat/tasks",
-    "/_tasks/{task_id}",
     "/_tasks/{task_id}/_cancel",
     "/_cat",
     "/_cat/aliases",

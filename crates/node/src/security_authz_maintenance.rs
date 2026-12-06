@@ -9,6 +9,12 @@ use oss_rest::Method;
 use super::{GET_POST, NODES_INFO, NODES_STATS, Rule};
 
 pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
+    (&[Method::Get], "/_tasks/{task_id}", Rule::AllAccess),
+    (
+        &[Method::Delete],
+        "/_tasks/{task_id}",
+        Rule::Cluster("cluster:admin/tasks/delete"),
+    ),
     (
         GET_POST,
         "/{index}/_refresh",

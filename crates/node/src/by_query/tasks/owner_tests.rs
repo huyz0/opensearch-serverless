@@ -94,3 +94,55 @@ fn a_listing_of_every_node_shows_the_viewers_tasks_only() {
         );
     }
 }
+
+#[test]
+fn task_delete_frees_only_a_completed_result_with_the_same_owner() {
+    use super::ENTRY_BYTES;
+
+    let config = BudgetConfig::new(64 << 20)
+        .with_pool(Pool::RequestBodies, ENTRY_BYTES)
+        .expect("fits");
+    let t = Tasks::new("n1", &MemoryBudget::new(&config), 1_000);
+    let (id, cancelled) = t
+        .start_as("indices:data/write/delete/byquery", "d", Some("alice"), 0)
+        .expect("one entry fits");
+    let number = i64::try_from(id).expect("signed task number");
+    let delete = |viewer| t.delete_result(number, viewer, 5);
+    for viewer in [None, Some("bob")] {
+        assert_eq!(delete(viewer).status, 404);
+    }
+    let running = delete(Some("alice"));
+    assert_eq!(running.status, 409, "{}", running.body);
+    assert!(running.body.contains("use the cancel tasks API"));
+    assert!(!cancelled.load(std::sync::atomic::Ordering::Relaxed));
+
+    t.finish(id, Ok("{}".into()), 3);
+    assert_eq!(delete(Some("bob")).status, 404);
+    assert_eq!(
+        t.start("next", "d", 5).expect_err("still held").status(),
+        429
+    );
+    let done = delete(Some("alice"));
+    assert_eq!(
+        (done.status, done.body.as_str()),
+        (200, r#"{"acknowledged":true}"#)
+    );
+    assert_eq!(delete(Some("alice")).status, 404);
+    assert_eq!(
+        t.get_as(id, Some("alice"), 5).expect_err("gone").status(),
+        404
+    );
+    t.start("next", "d", 5).expect("reservation released");
+}
+
+#[test]
+fn a_delete_only_task_view_does_not_expose_ownerless_jobs() {
+    let t = tasks();
+    let (id, _) = t
+        .start_scheduled("cluster:scheduled/maintenance", "job", None, 0)
+        .expect("started");
+    let number = i64::try_from(id).expect("signed task number");
+    for viewer in [None, Some("operator"), Some("")] {
+        assert_eq!(t.delete_result(number, viewer, 1).status, 404);
+    }
+}

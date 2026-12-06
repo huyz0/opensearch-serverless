@@ -1,5 +1,8 @@
 //! Authorization at the route (docs/specs/security-authz/SPEC.md).
 
+#[path = "security_authz/task_result_delete.rs"]
+mod task_result_delete;
+
 use crate::assemble::{assembled_with, config, start_with};
 use crate::security_authn::{API, call as call_rig, make_user, rig};
 use crate::support;
