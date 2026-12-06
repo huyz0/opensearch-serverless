@@ -19,9 +19,12 @@ fn router(knn: Arc<AtomicBool>) -> Router {
     };
     Router::new()
         .gated(Some(knn))
-        .route(Method::Get, "/_plugins/_knn/stats", &[], ok)
+        .mount_for("knn", |r| {
+            r.route(Method::Get, "/_plugins/_knn/stats", &[], ok)
+        })
         .map(|r| r.gated(None))
-        .and_then(|r| r.route(Method::Get, "/_ltr", &[], ok))
+        .and_then(|r| r.mount_for("ltr", |r| r.route(Method::Get, "/_ranking_status", &[], ok)))
+        .and_then(|r| r.prefix("/_plugins/_sql", ok))
         .and_then(|r| r.route(Method::Get, "/_search", &[], ok))
         .expect("routes")
 }

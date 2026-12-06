@@ -56,7 +56,7 @@ pub use parked::QueueStats;
 pub use query::decode_component;
 pub use request::Request;
 pub use response::{BodyWriter, JSON, Length, Response};
-pub use router::{GatedRoute, Handler, MAX_SEGMENTS, RouteError, Router};
+pub use router::{GatedRoute, Handler, MAX_SEGMENTS, RouteError, RouteRegistration, Router};
 pub use server::{Server, StartError};
 pub use tenant::{MAX_TENANT_BYTES, RequestedTenant};
 pub use trusted::{SECRET_HEADER, SUBJECT_HEADER, TrustedSecret};

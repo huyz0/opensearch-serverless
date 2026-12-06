@@ -49,97 +49,98 @@ type Handler = fn(&AdService, &mut Request<'_>, &mut Response<'_>) -> Result<(),
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<AdService>) -> Result<Router, RouteError> {
-    let table: [(Method, &'static str, Handler); 22] = [
-        (Method::Post, "/detectors", AdService::create),
-        (Method::Put, "/detectors/{id}", AdService::replace),
-        (Method::Get, "/detectors/{id}", AdService::get),
-        (Method::Delete, "/detectors/{id}", AdService::delete),
-        (Method::Get, "/detectors/_search", AdService::search),
-        (Method::Post, "/detectors/_search", AdService::search),
-        (Method::Get, "/detectors/_count", AdService::count),
-        (Method::Post, "/detectors/_count", AdService::count),
-        (Method::Post, "/detectors/_validate", AdService::validate),
-        (
-            Method::Post,
-            "/detectors/_validate/{type}",
-            AdService::validate,
-        ),
-        (Method::Post, "/detectors/_preview", AdService::preview),
-        (Method::Post, "/detectors/{id}/_preview", AdService::preview),
-        (Method::Post, "/detectors/{id}/_start", AdService::start),
-        (Method::Post, "/detectors/{id}/_stop", AdService::stop),
-        (Method::Get, "/detectors/{id}/_profile", AdService::profile),
-        (
-            Method::Get,
-            "/detectors/{id}/_profile/{type}",
-            AdService::profile,
-        ),
-        (Method::Get, "/detectors/tasks/_search", AdService::tasks),
-        (Method::Post, "/detectors/tasks/_search", AdService::tasks),
-        (
-            Method::Get,
-            "/detectors/results/_search",
-            AdService::results,
-        ),
-        (
-            Method::Post,
-            "/detectors/results/_search",
-            AdService::results,
-        ),
-        (
-            Method::Get,
-            "/detectors/results/_search/{result_index}",
-            AdService::results,
-        ),
-        (
-            Method::Post,
-            "/detectors/results/_search/{result_index}",
-            AdService::results,
-        ),
-    ];
-    let mut router = router;
-    for root in [
-        "/_plugins/_anomaly_detection",
-        "/_opendistro/_anomaly_detection",
-    ] {
-        for (method, tail, handler) in table {
-            // ALLOC: the router keeps its patterns for the life of the process.
-            let path: &'static str = Box::leak(format!("{root}{tail}").into_boxed_str());
-            let service = Arc::clone(service);
-            let params = if tail.starts_with("/detectors/results/_search") {
-                RESULT_PARAMS
-            } else if tail.starts_with("/detectors/tasks/_search") {
-                TASK_PARAMS
-            } else {
-                PARAMS
-            };
-            router = router.route(
-                method,
-                path,
-                params,
-                move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
-            )?;
+    router.mount_for("anomaly_detection", |mut router| {
+        let table: [(Method, &'static str, Handler); 22] = [
+            (Method::Post, "/detectors", AdService::create),
+            (Method::Put, "/detectors/{id}", AdService::replace),
+            (Method::Get, "/detectors/{id}", AdService::get),
+            (Method::Delete, "/detectors/{id}", AdService::delete),
+            (Method::Get, "/detectors/_search", AdService::search),
+            (Method::Post, "/detectors/_search", AdService::search),
+            (Method::Get, "/detectors/_count", AdService::count),
+            (Method::Post, "/detectors/_count", AdService::count),
+            (Method::Post, "/detectors/_validate", AdService::validate),
+            (
+                Method::Post,
+                "/detectors/_validate/{type}",
+                AdService::validate,
+            ),
+            (Method::Post, "/detectors/_preview", AdService::preview),
+            (Method::Post, "/detectors/{id}/_preview", AdService::preview),
+            (Method::Post, "/detectors/{id}/_start", AdService::start),
+            (Method::Post, "/detectors/{id}/_stop", AdService::stop),
+            (Method::Get, "/detectors/{id}/_profile", AdService::profile),
+            (
+                Method::Get,
+                "/detectors/{id}/_profile/{type}",
+                AdService::profile,
+            ),
+            (Method::Get, "/detectors/tasks/_search", AdService::tasks),
+            (Method::Post, "/detectors/tasks/_search", AdService::tasks),
+            (
+                Method::Get,
+                "/detectors/results/_search",
+                AdService::results,
+            ),
+            (
+                Method::Post,
+                "/detectors/results/_search",
+                AdService::results,
+            ),
+            (
+                Method::Get,
+                "/detectors/results/_search/{result_index}",
+                AdService::results,
+            ),
+            (
+                Method::Post,
+                "/detectors/results/_search/{result_index}",
+                AdService::results,
+            ),
+        ];
+        for root in [
+            "/_plugins/_anomaly_detection",
+            "/_opendistro/_anomaly_detection",
+        ] {
+            for (method, tail, handler) in table {
+                // ALLOC: the router keeps its patterns for the life of the process.
+                let path: &'static str = Box::leak(format!("{root}{tail}").into_boxed_str());
+                let service = Arc::clone(service);
+                let params = if tail.starts_with("/detectors/results/_search") {
+                    RESULT_PARAMS
+                } else if tail.starts_with("/detectors/tasks/_search") {
+                    TASK_PARAMS
+                } else {
+                    PARAMS
+                };
+                router = router.route(
+                    method,
+                    path,
+                    params,
+                    move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
+                )?;
+            }
         }
-    }
-    for root in [
-        "/_plugins/_anomaly_detection",
-        "/_opendistro/_anomaly_detection",
-    ] {
-        for method in [Method::Get, Method::Post] {
-            // ALLOC: the router keeps its patterns for the life of the process.
-            let path: &'static str = Box::leak(
-                format!("{root}/detectors/{{id}}/results/_topAnomalies").into_boxed_str(),
-            );
-            let service = Arc::clone(service);
-            router = router.route(
-                method,
-                path,
-                TOP_PARAMS,
-                move |q: &mut Request<'_>, r: &mut Response<'_>| {
-                    AdService::top_anomalies(&service, q, r)
-                },
-            )?;
+        for root in [
+            "/_plugins/_anomaly_detection",
+            "/_opendistro/_anomaly_detection",
+        ] {
+            for method in [Method::Get, Method::Post] {
+                // ALLOC: the router keeps its patterns for the life of the process.
+                let path: &'static str = Box::leak(
+                    format!("{root}/detectors/{{id}}/results/_topAnomalies").into_boxed_str(),
+                );
+                let service = Arc::clone(service);
+                router = router.route(
+                    method,
+                    path,
+                    TOP_PARAMS,
+                    move |q: &mut Request<'_>, r: &mut Response<'_>| {
+                        AdService::top_anomalies(&service, q, r)
+                    },
+                )?;
+            }
         }
-    }
-    Ok(router)
+        Ok(router)
+    })
 }

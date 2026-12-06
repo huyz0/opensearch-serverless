@@ -38,7 +38,9 @@ pub(crate) fn mount(
     let service = NotificationsService::new(store, &config.base, config.pit_buffer_bytes)
         .with_senders(Arc::clone(&senders));
     let gate = Arc::clone(&config.live.notifications);
-    let router = routes(router.gated(Some(Arc::clone(&gate))), &Arc::new(service))
+    let router = router
+        .gated(Some(Arc::clone(&gate)))
+        .mount_for("notifications", |router| routes(router, &Arc::new(service)))
         .map_err(AssembleError::Route)?
         .gated(None);
     let notifier = Arc::new(

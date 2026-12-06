@@ -181,41 +181,42 @@ pub fn routes<S: BlobStore + 'static>(
     router: Router,
     service: &Arc<SearchService<S>>,
 ) -> Result<Router, RouteError> {
-    let mut router = router;
-    for path in [
-        "/_plugins/_knn/stats",
-        "/_plugins/_knn/stats/{stat}",
-        "/_plugins/_knn/{node}/stats",
-        "/_plugins/_knn/{node}/stats/{stat}",
-    ] {
-        let service = Arc::clone(service);
-        router = router.route(
-            Method::Get,
-            path,
-            PARAMS,
-            move |q: &mut Request<'_>, r: &mut Response<'_>| service.knn_stats(q, r),
-        )?;
-    }
-    let warm = Arc::clone(service);
-    let clear = Arc::clone(service);
-    let clear_post = Arc::clone(service);
-    router
-        .route(
-            Method::Get,
-            "/_plugins/_knn/warmup/{index}",
-            PARAMS,
-            move |q: &mut Request<'_>, r: &mut Response<'_>| warm.knn_warmup(q, r),
-        )?
-        .route(
-            Method::Post,
-            "/_plugins/_knn/clear_cache/{index}",
-            PARAMS,
-            move |q: &mut Request<'_>, r: &mut Response<'_>| clear_post.knn_clear(q, r),
-        )?
-        .route(
-            Method::Get,
-            "/_plugins/_knn/clear_cache/{index}",
-            PARAMS,
-            move |q: &mut Request<'_>, r: &mut Response<'_>| clear.knn_clear(q, r),
-        )
+    router.mount_for("knn", |mut router| {
+        for path in [
+            "/_plugins/_knn/stats",
+            "/_plugins/_knn/stats/{stat}",
+            "/_plugins/_knn/{node}/stats",
+            "/_plugins/_knn/{node}/stats/{stat}",
+        ] {
+            let service = Arc::clone(service);
+            router = router.route(
+                Method::Get,
+                path,
+                PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| service.knn_stats(q, r),
+            )?;
+        }
+        let warm = Arc::clone(service);
+        let clear = Arc::clone(service);
+        let clear_post = Arc::clone(service);
+        router
+            .route(
+                Method::Get,
+                "/_plugins/_knn/warmup/{index}",
+                PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| warm.knn_warmup(q, r),
+            )?
+            .route(
+                Method::Post,
+                "/_plugins/_knn/clear_cache/{index}",
+                PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| clear_post.knn_clear(q, r),
+            )?
+            .route(
+                Method::Get,
+                "/_plugins/_knn/clear_cache/{index}",
+                PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| clear.knn_clear(q, r),
+            )
+    })
 }
