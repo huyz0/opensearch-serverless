@@ -34,12 +34,11 @@ impl Geometry {
         let mut parents = Vec::new();
         loop {
             match members.next() {
-                Some(Self::Collection(shapes)) if !shapes.is_empty() => {
+                Some(Self::Collection(shapes)) => {
                     // ALLOC: one borrowed iterator per collection level, bounded by the parsed value.
                     parents.push(members);
                     members = shapes.iter();
                 }
-                Some(Self::Collection(_)) => {}
                 Some(leaf) => visit(leaf)?,
                 None => {
                     let Some(parent) = parents.pop() else {
