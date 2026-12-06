@@ -70,6 +70,46 @@ fn members(r: &Rig, alias: &str) -> serde_json::Value {
     serde_json::from_str(&reply.text()).expect("json")
 }
 
+#[test]
+fn plural_alias_mutations_match_singular_responses_and_store_costs() {
+    let mutate = |segment: &str| {
+        let r = rig();
+        let path = format!("/a/{segment}/sample");
+        let mut costs = Vec::new();
+        for (method, body) in [
+            ("PUT", None),
+            ("POST", Some(r#"{"is_write_index":true}"#)),
+            ("DELETE", None),
+        ] {
+            let before = S3Op::ALL.map(|op| r.store.meter().count(op));
+            let reply = call(&r, method, &path, body);
+            assert_eq!(
+                (reply.status, reply.text().as_str()),
+                (200, ACK),
+                "{method} {path}"
+            );
+            let after = S3Op::ALL.map(|op| r.store.meter().count(op));
+            costs.push(
+                after
+                    .into_iter()
+                    .zip(before)
+                    .map(|(a, b)| a - b)
+                    .collect::<Vec<_>>(),
+            );
+            assert_eq!(r.store.meter().count(S3Op::List), 0);
+            if method == "POST" {
+                assert_eq!(
+                    members(&r, "sample"),
+                    serde_json::json!({"a": {"aliases": {"sample": {"is_write_index": true}}}}),
+                );
+            }
+        }
+        assert_eq!(call(&r, "GET", "/_alias/sample", None).status, 404);
+        costs
+    };
+    assert_eq!(mutate("_aliases"), mutate("_alias"));
+}
+
 // AC-1
 #[test]
 fn an_add_creates_the_alias_and_it_reads_back() {

@@ -53,6 +53,19 @@ fn grant_role(r: &Running, role: &str) {
     put("rolesmapping/r", r#"{"users":["u"]}"#);
 }
 
+#[test]
+fn plural_alias_mutations_require_all_access() {
+    let role = r#"{"cluster_permissions":[],"index_permissions":[{
+        "index_patterns":["payroll"],"allowed_actions":["indices:admin/aliases"]}]}"#;
+    let r = node_with(role);
+    for method in ["PUT", "POST", "DELETE"] {
+        let denied = send(&r, USER, method, "/payroll/_aliases/summary", None);
+        assert_eq!(denied.0, 403, "{method} {denied:?}");
+        let allowed = send(&r, ADMIN, method, "/payroll/_aliases/summary", None);
+        assert_eq!(allowed.0, 200, "{method} {allowed:?}");
+    }
+}
+
 const LOGS_RW: &str = r#"{"cluster_permissions":["indices:data/write/bulk"],
     "index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read","write"]}]}"#;
 
