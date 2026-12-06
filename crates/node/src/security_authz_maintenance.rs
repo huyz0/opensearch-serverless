@@ -83,6 +83,7 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
         "/{index}/_segments",
         Rule::Index("indices:monitor/segments"),
     ),
+    (&[Method::Delete], "/", Rule::AllAccess),
     (
         &[Method::Get],
         "/_plugins/_sql/stats",

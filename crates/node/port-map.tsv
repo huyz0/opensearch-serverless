@@ -77,7 +77,10 @@ tests/cluster_routes/describe.rs	new		stock settings definition wire selection a
 src/health_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterHealthHandler.java@429b4cbc	the route, the wait loop and the answer; the judging is oss-coordinator; the source reads the membership and heads
 src/route_util.rs	new		a refusal as the edge error, a flag, a table sent: shared by the cluster, health and cat routes
 src/index_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	create and exists over descriptors; ordinary multi-shard creates record MetadataCreateIndexService.calculateNumRoutingShards via oss-format; get and mapping routes are separate
-src/index_delete/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	the delete route over IndexLifecycle, and the reclaim drain
+src/index_delete/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	the delete route over IndexLifecycle, and the reclaim drain; root query index uses the stock RestDeleteIndexAction route
+tests/server/index_delete/options.rs	new		stock root delete and destructive parameter refusal socket tests
+src/index_delete/params.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestDeleteIndexAction.java@3.10.0	checks acknowledgement and index options before either delete path mutates storage
+tests/server/security_authz/root_delete.rs	new		authorization socket assertions for the endpoint
 src/index_delete/heads.rs	new		ShardHeads over the shard head registers
 src/index_delete/pins.rs	new		ShardPins over the live points in time, with a snapshot source hook
 src/index_delete/timer.rs	new		the thread that drains the reclaim queue each interval

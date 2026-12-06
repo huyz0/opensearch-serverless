@@ -13,6 +13,9 @@ use oss_node::security_authz::{HANDLER, rule};
 const ADMIN: &str = "admin:Adm1n!Password";
 const USER: &str = "u:Zz9!longEnough";
 
+#[path = "security_authz/root_delete.rs"]
+mod root_delete;
+
 fn secured() -> Config {
     let c = Config {
         index_templates: true,

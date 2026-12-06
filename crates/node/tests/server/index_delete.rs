@@ -496,3 +496,5 @@ fn a_missing_index_and_a_remove_of_another_incarnation_leave_nothing() {
     assert!(r.service.remove("a", "ua").expect("removes"));
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
+
+mod options;
