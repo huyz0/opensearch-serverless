@@ -1,8 +1,8 @@
-//! Stock index selection options for deployment refresh.
+//! Stock request flags and errors for index selection.
 
 use oss_rest::{Exception, Meta, Request, RestError};
 
-pub(in crate::refresh_route) const PARAMS: &[&str] = &[
+pub(crate) const PARAMS: &[&str] = &[
     "index",
     "ignore_unavailable",
     "allow_no_indices",
@@ -10,7 +10,7 @@ pub(in crate::refresh_route) const PARAMS: &[&str] = &[
     "ignore_throttled",
 ];
 
-pub(super) struct Options {
+pub(crate) struct Options {
     pub(super) open: bool,
     pub(super) closed: bool,
     pub(super) hidden: bool,
@@ -19,10 +19,12 @@ pub(super) struct Options {
 }
 
 impl Options {
-    pub(super) fn from_request(req: &Request<'_>) -> Result<Self, RestError> {
-        let ignore_missing = flag(req, "ignore_unavailable", false)?;
-        let allow_empty = flag(req, "allow_no_indices", true)?;
-        flag(req, "ignore_throttled", false)?;
+    /// Whether an index that disappears during resolution can be skipped.
+    pub(crate) fn ignores_missing(&self) -> bool {
+        self.ignore_missing
+    }
+
+    pub(crate) fn from_request(req: &Request<'_>) -> Result<Self, RestError> {
         let raw = req.param("expand_wildcards");
         let (mut open, mut closed, mut hidden) = (raw.is_none(), false, false);
         if let Some(raw) = raw.as_deref() {
@@ -45,6 +47,9 @@ impl Options {
                 }
             }
         }
+        let ignore_missing = flag(req, "ignore_unavailable", false)?;
+        let allow_empty = flag(req, "allow_no_indices", true)?;
+        flag(req, "ignore_throttled", false)?;
         // Resolve the option before constructing any shard work.
         Ok(Self {
             open,

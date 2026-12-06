@@ -9,6 +9,9 @@
 //! read a mapping read makes, and `GET /{index}` one register read more for
 //! each alias the descriptor says names it.
 
+#[path = "metadata.rs"]
+mod metadata;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
@@ -355,7 +358,7 @@ pub(super) fn routes(router: Router, service: &Arc<IndexService>) -> Result<Rout
             move |req: &mut Request<'_>, resp: &mut Response<'_>| read.get_index(req, resp, view),
         )?;
     }
-    Ok(router)
+    metadata::routes(router, service)
 }
 
 #[cfg(test)]

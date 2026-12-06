@@ -56,7 +56,7 @@ src/update_bulk.rs	new		the bulk update items resolved over the writer role
 src/get_route.rs	new		the _doc and _source get routes over the writer role; the Java has the REST actions in OpenSearch core
 src/refresh_route.rs	new		the _refresh route over the writer role's shards; the Java has the REST action in OpenSearch core
 src/refresh_route/root.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestRefreshAction.java@3.10.0	bounded deployment descriptor selection before refreshing shard owners
-src/refresh_route/root/options.rs	port	server/src/main/java/org/opensearch/action/support/IndicesOptions.java@3.10.0	refresh index expansion flags and missing selector errors
+src/route_util/index_catalog/options.rs	port	server/src/main/java/org/opensearch/action/support/IndicesOptions.java@3.10.0	index expansion flags and missing selector errors
 tests/server/get_route/root_refresh.rs	new		root Refresh wire fixtures
 src/refresh_route/broadcast.rs	port	server/src/main/java/org/opensearch/action/support/replication/TransportBroadcastReplicationAction.java@3.10.0	refresh shard success and failure counts, grouped diagnostics and availability
 src/maintenance_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestFlushAction.java@3.10.0	the paths and parameters of RestFlushAction, RestForceMergeAction and RestClearIndicesCacheAction and the _shards answer; nothing is done (an acked write is durable, merges run after each commit, no cache is stale)
@@ -90,6 +90,7 @@ tests/cluster_routes/describe.rs	new		stock settings definition wire selection a
 src/health_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterHealthHandler.java@429b4cbc	the route, the wait loop and the answer; the judging is oss-coordinator; the source reads the membership and heads
 src/route_util.rs	new		a refusal as the edge error, a flag, a table sent: shared by the cluster, health and cat routes
 src/route_util/descriptor_reads.rs	new		request-admitted descriptor reads using the existing metered worker fan-out
+src/route_util/index_catalog.rs	new		selects bounded index descriptor projections for deployment-wide requests
 src/route_util/writer.rs	new		a refusal as the edge error, a flag, a table sent: shared by the cluster, health and cat routes
 src/index_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	create and exists over descriptors; ordinary multi-shard creates record MetadataCreateIndexService.calculateNumRoutingShards via oss-format; get and mapping routes are separate
 src/index_delete/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	the delete route over IndexLifecycle, and the reclaim drain; root query index uses the stock RestDeleteIndexAction route
@@ -328,7 +329,7 @@ src/snapshot_global_capture.rs	new		reads the global state a take records (ADR 0
 src/snapshot_restore_global.rs	new		the global-state step of a restore (ADR 0068); the Java shell makes the matching change on its own branch
 src/stored_template_source.rs	new		reads the mustache script a template request names out of the stored-script set; stock resolves it through ScriptService over the cluster state, the Java shell over its StoredScriptStore
 src/search_alias.rs	new		the alias source of a search and its registry-backed reader; stock resolves an alias to its indexes in the index-name expression resolver
-src/search_alias/visibility.rs	new		bounded extraction of an index descriptor's hidden visibility setting
+src/route_util/descriptor_visibility.rs	new		bounded extraction of an index descriptor's hidden visibility setting
 src/search_alias/catalog.rs	new		bounded deployment Count descriptor selection
 src/search_multi.rs	new		a search over a list of indexes or an alias of several, merged by the coordinator; stock resolves the index-name expression to the shards of every index
 src/coordinate_plan.rs	new		which shards a search visits (routing narrowing); stock resolves the shards from the routing values in OperationRouting
@@ -700,6 +701,9 @@ src/info_route.rs	port	server/src/main/java/org/opensearch/rest/action/RestMainA
 src/mget_route.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestMultiGetAction.java@3.10.0	MultiGetRequest#add's docs and ids, each answered by the document get's fetch and writer; failures in place as MultiGetResponse writes them
 src/boot/config/activation.rs	new		the pinned indexes setting parsed beside the rest of the configuration
 src/index_route/get.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexDescriptorRendering.java	GET /{index} and the index settings reads rendered from the descriptor; wildcards and _all are 501, include_defaults lists the registered index settings; the stock singular named setting path shares the settings handler
+src/index_route/metadata.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetMappingAction.java@3.10.0	deployment mapping, field mapping and settings over admitted descriptor projections
+src/index_route/metadata/output.rs	new		bounded metadata response serialization and memory admission
+tests/server/index_route/root_metadata.rs	new		root index mapping, fields and settings socket contracts
 src/writer/prepare.rs	new		the new owner remembering the term and generation a holder asked it to prepare, bounded and expiring; the shell has no warm move
 src/prepare_handler.rs	new		the new owner's handler of a placement prepare; a Java node knows no such action
 src/boot/placement.rs	new		the placement prepare handler slot, filled once the writer role exists

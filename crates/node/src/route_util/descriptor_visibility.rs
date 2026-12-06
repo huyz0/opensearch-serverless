@@ -4,13 +4,13 @@ use oss_rest::RestError;
 use oss_rest::json::{Limits, Token, TokenSink, Tokenizer};
 
 /// Allocation bound for the visibility tokenizer and its capped buffers.
-pub(super) fn scratch_bytes(settings: &[u8]) -> usize {
+pub(crate) fn scratch_bytes(settings: &[u8]) -> usize {
     (32usize << 10).saturating_add(settings.len().clamp(1, 50_000).saturating_mul(4))
 }
 
 /// Reads the flat or object-shaped hidden setting without materializing the
 /// rest of the descriptor settings.
-pub(super) fn hidden(settings: &[u8]) -> Result<bool, RestError> {
+pub(crate) fn hidden(settings: &[u8]) -> Result<bool, RestError> {
     // ALLOC: one tokenizer bounded by the already reserved descriptor buffer.
     let mut tokenizer = Tokenizer::new(Limits {
         max_depth: 64,

@@ -37,6 +37,7 @@ fn geo_point_defaults(stored: &Map<String, Value>) -> Map<String, Value> {
         ("meta", Value::Object(Map::new())),
         ("ignore_malformed", Value::Bool(false)),
         ("ignore_z_value", Value::Bool(true)),
+        ("null_value", Value::Null),
     ] {
         out.insert(key.into(), stored.get(key).cloned().unwrap_or(default));
     }
@@ -149,6 +150,88 @@ pub(super) fn routes(router: Router, service: &Arc<IndexService>) -> Result<Rout
         )?;
     }
     Ok(router)
+}
+
+/// Visits matching stored field definitions without copying the selected mappings.
+pub(super) fn project_fields(
+    mapping: &str,
+    expressions: &[&str],
+    defaults: bool,
+    mut visit: impl FnMut(&str, &str, &Map<String, Value>) -> Result<(), RestError>,
+) -> Result<(), RestError> {
+    if expressions.is_empty() {
+        return Ok(());
+    }
+    // ALLOC: one parsed descriptor mapping, admitted by the metadata projection.
+    let mapping: Value = serde_json::from_str(mapping)
+        .map_err(|error| refuse(500, "mapping_failure", error.to_string()))?;
+    if expressions
+        .iter()
+        .any(|pattern| oss_doc::mapping::simple_match(pattern, "_routing"))
+        && let Some(routing) = mapping.get("_routing").and_then(Value::as_object)
+        && routing.get("required").and_then(Value::as_bool) == Some(true)
+    {
+        visit("_routing", "_routing", routing)?;
+    }
+    let Some(properties) = mapping.get("properties").and_then(Value::as_object) else {
+        return Ok(());
+    };
+    walk_fields(
+        properties,
+        &mut String::new(),
+        &mut |name, leaf, definition| {
+            if !expressions
+                .iter()
+                .any(|expression| oss_doc::mapping::simple_match(expression, name))
+            {
+                return Ok(());
+            }
+            if defaults {
+                if definition.get("type").and_then(Value::as_str) != Some("geo_point") {
+                    return Err(refuse(
+                        400,
+                        "illegal_argument_exception",
+                        "include_defaults is served for geo_point fields only by this node yet",
+                    ));
+                }
+                visit(name, leaf, &geo_point_defaults(definition))
+            } else {
+                visit(name, leaf, definition)
+            }
+        },
+    )
+}
+
+fn walk_fields(
+    definitions: &Map<String, Value>,
+    path: &mut String,
+    visit: &mut impl FnMut(&str, &str, &Map<String, Value>) -> Result<(), RestError>,
+) -> Result<(), RestError> {
+    for (name, definition) in definitions {
+        let Some(definition) = definition.as_object() else {
+            continue;
+        };
+        let prefix = path.len();
+        if prefix != 0 {
+            path.push('.');
+        }
+        // ALLOC: one reusable qualified field name, at most the raw mapping length.
+        path.push_str(name);
+        if definition
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| !matches!(kind, "object" | "nested"))
+        {
+            visit(path, name.rsplit('.').next().unwrap_or(name), definition)?;
+        }
+        for key in ["properties", "fields"] {
+            if let Some(children) = definition.get(key).and_then(Value::as_object) {
+                walk_fields(children, path, visit)?;
+            }
+        }
+        path.truncate(prefix);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

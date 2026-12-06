@@ -235,7 +235,7 @@ pub fn render_snapshot(s: &SnapshotSummary) -> String {
 /// with `.SSS` when the millis are not zero.
 // ARITH: civil-date arithmetic over a bounded day count; values stay far inside i64.
 #[allow(clippy::arithmetic_side_effects)]
-fn instant(millis: i64) -> String {
+pub fn instant(millis: i64) -> String {
     let days = millis.div_euclid(86_400_000);
     let ms_of_day = millis.rem_euclid(86_400_000);
     // Howard Hinnant's civil-from-days.

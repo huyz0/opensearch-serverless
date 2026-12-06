@@ -107,10 +107,6 @@ pub(super) const GLOBAL_COUNT_CANDIDATES: usize = 256;
 #[path = "search_alias/catalog.rs"]
 mod catalog;
 
-#[cfg(feature = "coordinator")]
-#[path = "search_alias/visibility.rs"]
-mod visibility;
-
 /// The bytes one alias read may take.
 const READ_BYTES: usize = 64 << 10;
 

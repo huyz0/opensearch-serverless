@@ -21,6 +21,7 @@ mod knn_setting;
 mod mapping_get;
 mod mapping_put;
 mod model_refs;
+mod root_metadata;
 const BUF: usize = 1 << 16;
 const NOW: u64 = 1_234_567;
 
