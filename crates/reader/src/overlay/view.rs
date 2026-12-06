@@ -148,9 +148,11 @@ impl<S: oss_blob::BlobStore + 'static> OpenShard<S> {
     ///
     /// As [`Overlay::view_of`].
     pub fn with_overlay(&self, overlay: &Overlay, copies: &Copies) -> Result<Self, BuildError> {
+        let reader = overlay.view_of(&self.reader, copies)?;
+        crate::query_cache_setting::apply(&reader, &self.meta);
         Ok(Self {
             directory: Arc::clone(&self.directory),
-            reader: overlay.view_of(&self.reader, copies)?,
+            reader,
             meta: self.meta.clone(),
             shard: self.shard,
         })

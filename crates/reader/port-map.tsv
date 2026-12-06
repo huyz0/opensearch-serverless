@@ -567,3 +567,4 @@ src/lucene_text.rs	new		the analysed text of a query on one field, split out of 
 tests/knn_explain_preflight.rs	new		unsupported document vector explanations preserve query counters and all warm object-store operations/bytes before and after lexical explanations
 src/ltr/xgboost/dump.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/ranker/parser/XGBoostJsonParser.java@3.10.0.0	named numeric tree dumps and missing feature routing
 src/search_cutoff_tests.rs	new		stock-shaped cutoff checks over numeric, scored and composite query leaves
+src/query_cache_setting.rs	new		applies the index's static query-cache opt-out to shard segment cores

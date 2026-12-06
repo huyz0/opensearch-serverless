@@ -55,6 +55,7 @@ pub mod pin_settings;
 pub mod pinned;
 pub mod prefetch;
 pub mod prune_judge;
+mod query_cache_setting;
 pub mod rank_eval;
 pub mod response;
 mod result_window;
@@ -250,6 +251,7 @@ pub fn open_located_with<S: BlobStore + 'static>(
         .and_then(|r| r.soft_deletes_wrapper(SOFT_DELETES_FIELD));
     directory.store().release();
     let reader = opened?;
+    query_cache_setting::apply(&reader, &meta);
     Ok(OpenShard {
         directory,
         reader,
