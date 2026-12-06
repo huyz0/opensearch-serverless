@@ -6,6 +6,7 @@
 //! `oss_coordinator::cluster::settings`'s; this reads the register and writes
 //! it.
 
+mod describe;
 #[path = "query_settings.rs"]
 mod query_settings;
 
@@ -358,6 +359,15 @@ pub fn routes(router: Router, service: Arc<ClusterService>) -> Result<Router, Ro
             "/_cluster/settings",
             READ_PARAMS,
             move |req: &mut Request<'_>, resp: &mut Response<'_>| read.read(req, resp),
+        )?
+        .route(
+            Method::Get,
+            "/_cluster/settings/_describe",
+            &["settings"],
+            {
+                let service = Arc::clone(&service);
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| service.describe(req, resp)
+            },
         )?
         .route(Method::Put, "/_cluster/settings", READ_PARAMS, {
             let service = Arc::clone(&service);

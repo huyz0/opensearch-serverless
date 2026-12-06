@@ -69,6 +69,8 @@ src/cluster_state_index.rs	port	server/src/main/java/org/opensearch/cluster/meta
 src/cluster_state_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterStateAction.java@3.10.0	_cluster/state from the leases and the index descriptors: no manager, every live shard a started primary on no node, no shard read
 src/cluster_plugin_defaults.rs	new		the defaults block of include_defaults for the plugins this node runs; the Java answers it from the plugin's registered settings
 src/cluster_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterSettingsHandler.java@429b4cbc	the register read and write; the plugin check and the node-local apply are not here
+src/cluster_route/describe.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterDescribeSettingsAction.java@3.10.0	describes declared setting metadata from this node's registries
+tests/cluster_routes/describe.rs	new		stock settings definition wire selection and validation fixtures
 src/health_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/ClusterHealthHandler.java@429b4cbc	the route, the wait loop and the answer; the judging is oss-coordinator; the source reads the membership and heads
 src/route_util.rs	new		a refusal as the edge error, a flag, a table sent: shared by the cluster, health and cat routes
 src/index_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/IndexAdminHandler.java	create and exists over descriptors; ordinary multi-shard creates record MetadataCreateIndexService.calculateNumRoutingShards via oss-format; get and mapping routes are separate

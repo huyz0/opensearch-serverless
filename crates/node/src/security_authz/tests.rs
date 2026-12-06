@@ -57,6 +57,10 @@ fn a_route_with_no_row_and_a_prefix_route_need_all_access() {
 // actions, as stock's are; multi get checks its body before reading documents.
 #[test]
 fn the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_body() {
+    assert_eq!(
+        rule_of(false, Some(Method::Get), "/_cluster/settings/_describe"),
+        Rule::Cluster("cluster:monitor/settings/describe")
+    );
     for method in [Method::Get, Method::Head] {
         assert_eq!(
             rule_of(false, Some(method), "/"),
