@@ -27,6 +27,10 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router, w
 use crate::route_util::{flag, refuse as error, send_table};
 use crate::time_value::time_millis;
 
+#[path = "health_route/params.rs"]
+mod params;
+use params::{CAT_PARAMS, CLUSTER_PARAMS};
+
 /// How long a health wait lasts when the caller does not say.
 const DEFAULT_TIMEOUT_MILLIS: u64 = 30_000;
 
@@ -35,32 +39,6 @@ const POLL: Duration = Duration::from_millis(200);
 
 /// The most bytes a descriptor read holds.
 const DESCRIPTOR_BUFFER: usize = 1 << 20;
-
-/// What a health request takes: the waits, the level, the cat table's options
-/// and the hints the shell reads and ignores.
-const PARAMS: &[&str] = &[
-    "wait_for_status",
-    "wait_for_nodes",
-    "wait_for_active_shards",
-    "wait_for_events",
-    "wait_for_no_relocating_shards",
-    "wait_for_no_initializing_shards",
-    "level",
-    "timeout",
-    "local",
-    "master_timeout",
-    "cluster_manager_timeout",
-    "expand_wildcards",
-    "awareness_attribute",
-    "ensure_node_weighed_in",
-    "ts",
-    "time",
-    "help",
-    "format",
-    "v",
-    "h",
-    "s",
-];
 
 mod source;
 pub use source::{HealthSource, LiveMembers};
@@ -442,7 +420,7 @@ pub fn routes(router: Router, service: Arc<HealthService>) -> Result<Router, Rou
         router = router.route(
             Method::Get,
             path,
-            PARAMS,
+            if cat { CAT_PARAMS } else { CLUSTER_PARAMS },
             move |req: &mut Request<'_>, resp: &mut Response<'_>| service.handle(req, resp, cat),
         )?;
     }

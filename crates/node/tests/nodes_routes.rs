@@ -166,6 +166,9 @@ fn cat_nodes_draws_stock_columns_and_refuses_when_the_membership_is_unreadable()
     assert_eq!(get(&r, "/_nodes").status, 503);
 }
 
+#[path = "nodes_routes/response_format.rs"]
+mod response_format;
+
 #[test]
 fn filter_path_keeps_the_named_keys_on_any_route_and_leaves_errors_whole() {
     let r = two_nodes();
@@ -231,17 +234,6 @@ fn the_root_answers_the_stock_info_body_and_head_with_no_store_request() {
     assert_eq!(head.status, 200);
     assert!(head.text().is_empty(), "{}", head.text());
     assert!(requests.is_empty(), "{requests:?}");
-}
-
-#[test]
-fn error_trace_is_taken_on_any_route_and_changes_nothing() {
-    let r = rig();
-    for target in ["/", "/_cluster/settings", "/_cluster/health"] {
-        let plain = get(&r, target);
-        let traced = get(&r, &format!("{target}?error_trace=true"));
-        assert_eq!(traced.status, plain.status, "{target}: {}", traced.text());
-        assert_eq!(traced.text(), plain.text(), "{target}");
-    }
 }
 
 // docs/specs/node-stats AC-1, AC-2

@@ -58,6 +58,8 @@ The root `DELETE /?index=<name>` uses the same literal-index deletion and acknow
 
 `filter_path` is taken on every route and filters every JSON answer that is not an error, with names, `*` globs, `**` and `-` exclusions, streamed token by token; the same filter serves `_source`, `_source_includes` and `_source_excludes` on a document get ([filter-path](specs/filter-path/SPEC.md)).
 
+Routes using the shared response format accept JSON and use the same JSON default when the format value is empty or unrecognized. Routes that declare their own format keep their existing encoders. The shared response layer refuses YAML, CBOR and Smile pending support for those encoders. [Shared JSON response format](specs/json-response-format-param/SPEC.md).
+
 `GET /_cluster/health` with no index takes `wait_for_status=green|yellow` and waits on the control-plane status, and answers the shard counters true without reading an index (0 relocating, initializing, unassigned and delayed, 100 percent active); **differs:** it leaves out `active_shards` and `active_primary_shards`, which would read every index; ask `/_cluster/health/{index}` for them. `_cat/health` draws stock's columns, `shards` and `pri` `-`.
 
 **CAT help** ([cat-help](specs/cat-help/SPEC.md)): `GET /_cat` lists the node's registered stock CAT routes in plain text, with the deployed feature switches applied. The request makes no object-store calls.

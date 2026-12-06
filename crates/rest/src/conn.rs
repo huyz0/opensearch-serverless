@@ -42,8 +42,10 @@ use crate::timed::Timed;
 /// Query parameters every route takes: they only change how a response is
 /// formatted. `pretty` indentation and `human` units are not applied yet,
 /// `error_trace` adds nothing (stock adds a Java stack trace to an error, and
-/// there is none to add), and `filter_path` filters a JSON answer.
-pub(crate) const GLOBAL_PARAMS: [&str; 4] = ["pretty", "human", "error_trace", "filter_path"];
+/// there is none to add), `filter_path` filters a JSON answer, and
+/// `format` can select the default JSON response.
+pub(crate) const GLOBAL_PARAMS: [&str; 5] =
+    ["pretty", "human", "error_trace", "filter_path", "format"];
 
 /// The most unread body bytes read and dropped after a handler to keep the
 /// connection open; past this it closes instead.

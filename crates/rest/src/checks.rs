@@ -11,7 +11,7 @@ use crate::body::{Body, BodyBuffer, Chunk, Framing};
 use crate::body_encoding::Encoding;
 use crate::config::ServerConfig;
 use crate::conn::GLOBAL_PARAMS;
-use crate::error::RestError;
+use crate::error::{Exception, RestError};
 use crate::head::{Head, Version};
 use crate::inbound::Source;
 use crate::params;
@@ -60,7 +60,7 @@ pub(crate) fn check_params(
     }
     params.parse(query, path)?;
     if route.defers_query_check() {
-        return Ok(());
+        return check_response_format(params, route, query);
     }
     check_allowed(params, route, path, query, &[])
 }
@@ -76,7 +76,7 @@ pub(crate) fn check_allowed(
     let accepted =
         |n: &str| !excluded.contains(&n) && (route.accepts(n) || GLOBAL_PARAMS.contains(&n));
     if params.names(query).all(|n| accepted(&n)) {
-        return Ok(());
+        return check_response_format(params, route, query);
     }
     // ALLOC: error path; at most `max_query_params` names.
     let names: Vec<_> = params.names(query).filter(|n| !accepted(n)).collect();
@@ -90,6 +90,35 @@ pub(crate) fn check_allowed(
             .chain(GLOBAL_PARAMS)
             .filter(|n| !excluded.contains(n)),
     ))
+}
+
+/// Lets routes with format-specific responses choose their own format.
+fn check_response_format(
+    params: &QueryParams,
+    route: &Route,
+    query: &str,
+) -> Result<(), RestError> {
+    if route.accepts("format") {
+        return Ok(());
+    }
+    // ALLOC: one format value bounded by the parsed query string.
+    let Some(format) = params.get(query, "format") else {
+        return Ok(());
+    };
+    if ["yaml", "cbor", "smile"]
+        .iter()
+        .any(|name| format.eq_ignore_ascii_case(name))
+    {
+        return Err(RestError::exception(
+            501,
+            Exception::new(
+                "unsupported_response_format",
+                // ALLOC: one error with the bounded format value.
+                format!("response format [{format}] is not supported"),
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Whether `java.net.URI` parses `target`: `RestController#handleBadRequest`
