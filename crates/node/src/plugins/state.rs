@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
+use oss_ext::Capability;
 use oss_ext::host::{Backend, HostError, Who};
 use oss_ext::state::{decode_key, decode_put, encode_found};
 use oss_format::{DocKind, MAX_DOC_SET_MARKER_BYTES, MAX_PLUGIN_STATE_BYTES};
@@ -104,6 +105,11 @@ fn refused(e: MetaError) -> HostError {
 }
 
 impl Backend for StateBackend {
+    fn supports(&self, capability: &Capability) -> bool {
+        matches!(capability, Capability::StateRead | Capability::StateWrite)
+            || self.inner.supports(capability)
+    }
+
     fn call(&self, who: &Who<'_>, op: &str, input: &[u8]) -> Result<Vec<u8>, HostError> {
         if op.starts_with("state.") {
             self.run(who, op, input)

@@ -208,6 +208,10 @@ impl DocSinkBackend {
 }
 
 impl Backend for DocSinkBackend {
+    fn supports(&self, capability: &crate::Capability) -> bool {
+        matches!(capability, crate::Capability::IndexWrite) || self.rest.supports(capability)
+    }
+
     fn call(&self, who: &Who<'_>, op: &str, input: &[u8]) -> Result<Vec<u8>, HostError> {
         if op != "index.docs" {
             return self.rest.call(who, op, input);

@@ -2,6 +2,8 @@
 //! ([ADR 0080](../../../docs/adr/0080-one-plugin-system-three-tiers.md),
 //! section 4).
 
+use std::fmt;
+
 use crate::catalogue::Tier;
 
 /// The most of any one budget item a call may declare.
@@ -38,6 +40,24 @@ pub enum Capability {
     Log,
     /// Add plugin-labelled counters.
     Metrics,
+}
+
+impl fmt::Display for Capability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::StateRead => "state.read",
+            Self::StateWrite => "state.write",
+            Self::Search => "search",
+            Self::IndexWrite => "index.write",
+            Self::Job => "job",
+            Self::Egress(host) => return write!(f, "egress:{host}"),
+            Self::Identity => "identity",
+            Self::MetaTopics => "meta.topics",
+            Self::Schedule => "schedule",
+            Self::Log => "log",
+            Self::Metrics => "metrics",
+        })
+    }
 }
 
 impl Capability {

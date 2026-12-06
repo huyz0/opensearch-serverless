@@ -51,6 +51,7 @@ mod search_tests;
 mod state;
 #[cfg(test)]
 mod state_tests;
+mod status;
 mod stuck;
 #[cfg(test)]
 mod tests;
