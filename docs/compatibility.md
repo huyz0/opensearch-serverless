@@ -326,3 +326,7 @@ With `OSS_WRITE_PIPELINE_DEPTH` above 1, several groups of one shard wait for th
 ## k-NN clear-cache method
 
 `POST /_plugins/_knn/clear_cache/{index}` follows the stock 3.10 method and recorded response. **Differs:** GET is retained for earlier Rust clients (stock answers 405). Both require the index action `indices:admin/knn_clear_cache_action`. The operation releases only this node's open shard handles; shared page-cache pages remain, and a search holding a handle finishes. A warm clear makes no object-store request, while a cold clear makes the normal open reads to discover shards. Literal and comma-separated index names are served; aliases and wildcard expansion are not served by this handler ([contract](specs/knn-clear-cache-post/SPEC.md)).
+
+## k-NN stats selection
+
+The stats endpoint reads a comma-separated selection from the path or query. Node selectors apply to the answering reader's published ID. Its local counters require zero object-store requests. [Stats selection contract](specs/knn-stats-selection/SPEC.md).
