@@ -20,6 +20,7 @@ use crate::route_util::read_body;
 mod cat;
 mod change;
 mod parse;
+mod read_selector;
 pub(crate) use change::add_alias;
 /// What an alias read takes: `local`, which asks for the node's own copy and
 /// means nothing here, where every node reads the same register.
@@ -235,16 +236,22 @@ impl AliasService {
         req.body().reserve(self.buffer_bytes)?;
         // ALLOC: one buffer a request, buffer_bytes, reserved above.
         let mut buf = vec![0u8; self.buffer_bytes];
-        let hinted: Vec<String> = match self
-            .descriptors
-            .resolve(&index, &mut buf)
-            .map_err(read_failed)?
-            .target
-        {
+        let target = if req.method() == Method::Head {
+            self.admitted_head_target(req, &index, &mut buf)?
+        } else {
+            self.descriptors
+                .resolve(&index, &mut buf)
+                .map_err(read_failed)?
+                .target
+        };
+        let hinted: Vec<String> = match target {
             Target::Index(_) if req.method() == Method::Head && only.is_none() => {
                 return resp.send_head(200, JSON);
             }
             Target::Index(record) => record.aliased_by.iter().map(|n| n.to_string()).collect(),
+            Target::Alias(record) if req.method() == Method::Head && !record.data_stream => {
+                return self.head_alias_selector(req, resp, &record, only.as_deref());
+            }
             Target::Alias(_) | Target::Absent => {
                 return Err(refuse(
                     404,
