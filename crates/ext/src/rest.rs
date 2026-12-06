@@ -339,3 +339,25 @@ impl RestResponse {
         Ok(resp)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CodecError, RestResponse};
+
+    #[test]
+    fn bounded_response_accepts_its_full_size_and_refuses_one_byte_less() {
+        let response = RestResponse {
+            status: 200,
+            headers: vec![("x-kind".into(), "test".into())],
+            body: b"ok".to_vec(),
+        };
+        let bytes = response.encode();
+        let size = bytes.len();
+
+        assert_eq!(response.encode_bounded(size), Ok(bytes));
+        assert_eq!(
+            response.encode_bounded(size.saturating_sub(1)),
+            Err(CodecError::Bound)
+        );
+    }
+}
