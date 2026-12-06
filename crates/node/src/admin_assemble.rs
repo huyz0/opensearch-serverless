@@ -120,12 +120,7 @@ pub(crate) fn register(
     };
     let router = extensions(router, store, config, budget)?;
     let router = plugin_routes(config, router)?;
-    let scripts =
-        crate::script_route::ScriptService::new(store, &config.base, config.pit_buffer_bytes)
-            .map_err(store_error)?
-            .with_source(Arc::clone(source));
-    let router =
-        crate::script_route::routes(router, &Arc::new(scripts)).map_err(AssembleError::Route)?;
+    let router = crate::script_route::mount(router, store, config, source)?;
     let router = {
         let models = Arc::new(crate::ltr_route::StoreModels::new(
             store,

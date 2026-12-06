@@ -222,6 +222,9 @@ src/rollover_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/ser
 src/rollover_route/count.rs	new		the document count `max_docs` asks of the old index, over this node's search
 src/rollover_route/render.rs	new		the body of a rollover answer as core renders it
 src/script_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/StoredScriptHandler.java	the put, get and delete routes over the scripts document set; the Java compiles a script at put, this node stores it uncompiled and refuses a named context
+src/script_route/discovery.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestGetScriptLanguageAction.java@3.10.0	capabilities of the installed native script engines
+src/script_route/discovery_catalog.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestGetScriptContextAction.java@3.10.0	stock method signatures for the matching serverless execution contexts
+tests/server/security_authz/script_discovery.rs	new		tests of the separate script discovery permissions in assembly
 src/boot/config/tests/proactive.rs	new		tests for the proactive takeover reaper switch
 src/settings_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/SettingsUpdateHandler.java	the update of one index: the registry behind the coordinator's decisions, the descriptor swap and the settings version; the all-indices form is the second route
 src/extension_modules.rs	new		the analyzers an index's pins name, loaded once a distinct module when a shard opens, called under the recorded limits or a replay's
