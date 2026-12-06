@@ -32,6 +32,7 @@ members = [
     "crates/ext-native",
     "crates/plugin-sdk",
     "plugins/echo",
+    "plugins/preferences",
     "plugins/sdk-echo",
 ]
 

@@ -184,6 +184,8 @@ mod pinned_shard;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod pipeline_assemble;
 mod pipeline_geo;
+#[cfg(all(unix, feature = "plugins-native"))]
+mod plugin_preferences;
 mod plugin_settings;
 mod plugins_builtin;
 mod plugins_idle;

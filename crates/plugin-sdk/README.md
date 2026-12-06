@@ -10,3 +10,5 @@ What a Rust plugin library links to speak the C ABI of `oss_ext::c_abi`: impleme
 
 ## Entry points
 `Plugin`, `Host::call`, `export_plugin!`. `HostAllocator` is a global allocator a plugin opts into: it serves memory from the host's `alloc` and `free` once `oss_plugin_init` ran, so the host counts it (a refusal aborts the library's process, so the limit is a ceiling). Spec: [docs/specs/plugin-system](../../docs/specs/plugin-system/SPEC.md); decision: [ADR 0080](../../docs/adr/0080-one-plugin-system-three-tiers.md), section 1a.
+
+Use `PointNames::parse` at startup to resolve a call's ordinal to a manifest point name. `serve_rest` wraps the shared REST codec around a typed handler. `Host::state_get`, `state_put` and `state_delete` call the host's existing state operations under the plugin's grants and budget. The [preferences example](../../plugins/preferences/README.md) shows the complete build and deployment.

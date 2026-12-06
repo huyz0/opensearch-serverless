@@ -273,10 +273,43 @@ impl RestRequest {
 impl RestResponse {
     /// The response's bytes.
     pub fn encode(&self) -> Vec<u8> {
-        let size = 3usize
+        self.encode_with_capacity(self.encoded_len())
+    }
+
+    /// Validate the response and encode it only when the complete message,
+    /// including headers and length fields, fits in `max_bytes`.
+    ///
+    /// # Errors
+    ///
+    /// The status is invalid or a codec or caller bound would be exceeded.
+    pub fn encode_bounded(&self, max_bytes: usize) -> Result<Vec<u8>, CodecError> {
+        if !(100..=599).contains(&self.status) {
+            return Err(CodecError::Value);
+        }
+        if self.headers.len() > MAX_PAIRS
+            || self
+                .headers
+                .iter()
+                .any(|(name, value)| name.len() > MAX_PART_BYTES || value.len() > MAX_PART_BYTES)
+            || u32::try_from(self.body.len()).is_err()
+        {
+            return Err(CodecError::Bound);
+        }
+        let size = self.encoded_len();
+        if size > max_bytes {
+            return Err(CodecError::Bound);
+        }
+        Ok(self.encode_with_capacity(size))
+    }
+
+    fn encoded_len(&self) -> usize {
+        3usize
             .saturating_add(pairs_len(&self.headers))
             .saturating_add(4)
-            .saturating_add(self.body.len());
+            .saturating_add(self.body.len())
+    }
+
+    fn encode_with_capacity(&self, size: usize) -> Vec<u8> {
         // ALLOC: one call's bytes, sized exactly, bounded by the point's ceiling on the host.
         let mut buf = Vec::with_capacity(size);
         buf.push(VERSION);

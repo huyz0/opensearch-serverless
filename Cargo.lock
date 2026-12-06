@@ -2224,6 +2224,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-plugin-preferences"
+version = "0.1.0"
+dependencies = [
+ "oss-plugin-sdk",
+]
+
+[[package]]
 name = "oss-plugin-sdk"
 version = "0.1.0"
 dependencies = [
