@@ -202,6 +202,16 @@ impl Routes for DescriptorRoutes {
 /// The index a descriptor describes; none for one a restore has not
 /// finished, or whose layout does not read.
 fn info(record: &IndexRecord<'_>) -> Option<IndexInfo> {
+    descriptor_info(record, true).map(|(info, _)| info)
+}
+
+/// Index options used by refresh, which does not route document IDs.
+/// The decoded visibility also controls wildcard refresh selection.
+pub(crate) fn refresh_info(record: &IndexRecord<'_>) -> Option<(IndexInfo, bool)> {
+    descriptor_info(record, false)
+}
+
+fn descriptor_info(record: &IndexRecord<'_>, documents: bool) -> Option<(IndexInfo, bool)> {
     // An index a restore has not finished takes no write.
     if oss_format::is_restoring(record.settings) {
         return None;
@@ -211,12 +221,14 @@ fn info(record: &IndexRecord<'_>) -> Option<IndexInfo> {
         _ => Vec::new(),
     };
     let shards = record.number_of_shards;
-    let routing_required = record
-        .mapping
-        .as_deref()
-        .and_then(|text| Mapping::from_descriptor(Some(text)).ok())
-        .is_some_and(|m| m.routing_required());
-    Some(IndexInfo {
+    let routing_required = documents
+        && record
+            .mapping
+            .as_deref()
+            .and_then(|text| Mapping::from_descriptor(Some(text)).ok())
+            .is_some_and(|m| m.routing_required());
+    let hidden = !documents && is_on(&settings, "index.hidden");
+    let info = IndexInfo {
         // ALLOC: two names a lookup.
         name: record.name.to_string(),
         uuid: record.uuid.to_string(),
@@ -236,7 +248,8 @@ fn info(record: &IndexRecord<'_>) -> Option<IndexInfo> {
         split_max_bytes: split_max_bytes(&settings),
         default_pipeline: text(&settings, "index.default_pipeline"),
         final_pipeline: text(&settings, "index.final_pipeline"),
-    })
+    };
+    Some((info, hidden))
 }
 
 #[cfg(all(feature = "reader", feature = "coordinator"))]

@@ -292,7 +292,7 @@ pub mod restore_background;
 pub(crate) mod restore_settings;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub mod rollover_route;
-#[cfg(feature = "writer")]
+#[cfg(any(feature = "writer", all(feature = "reader", feature = "coordinator")))]
 pub(crate) mod route_util;
 #[cfg(feature = "writer")]
 pub mod script_route;

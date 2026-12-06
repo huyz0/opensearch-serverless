@@ -3,6 +3,9 @@
 
 use crate::support;
 
+#[path = "get_route/root_refresh.rs"]
+mod root_refresh;
+
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
@@ -76,25 +79,20 @@ impl Routes for Cluster {
     }
 
     fn owner(&self, index: &IndexInfo, shard: u32) -> Owner {
-        if index.name == "remote" && shard == 1 {
-            Owner::Node("node-2".into())
-        } else if index.name == "counted" {
-            Owner::Node("node-4".into())
-        } else if index.name == "dead" {
-            Owner::Node("node-3".into())
-        } else {
-            Owner::Local
-        }
+        root_refresh::owner_of(index, shard)
     }
 
     fn refresh_remote(&self, node: &str, _: &IndexInfo, _: u32) -> Result<(), String> {
-        if node == "node-4" {
-            COUNTED_REFRESHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            return Ok(());
-        }
-        (node == "node-2")
-            .then_some(())
-            .ok_or_else(|| "no answer".to_owned())
+        root_refresh::legacy_remote(node)
+    }
+
+    fn refresh_remote_outcome(
+        &self,
+        node: &str,
+        _: &IndexInfo,
+        _: u32,
+    ) -> Result<(), oss_node::writer::RefreshFailure> {
+        root_refresh::remote_outcome(node)
     }
 
     fn get_remote(
@@ -124,11 +122,17 @@ impl Routes for Cluster {
 
 struct Rig {
     server: Server,
+    store: Arc<Emulator>,
 }
 
 fn rig() -> Rig {
+    rig_with_refresh_catalog(false)
+}
+
+fn rig_with_refresh_catalog(global: bool) -> Rig {
     let store = Arc::new(Emulator::new(1 << 30, 7));
-    let log = NodeLogStore::new(store as Arc<dyn BlobStore>, "", "node-1").expect("names");
+    let log =
+        NodeLogStore::new(Arc::clone(&store) as Arc<dyn BlobStore>, "", "node-1").expect("names");
     let committer = Arc::new(NodeLogCommitter::new(
         log,
         7,
@@ -160,8 +164,11 @@ fn rig() -> Rig {
     )
     .expect("doc routes");
     let router = get_routes(router, Arc::new(GetService::new(Arc::clone(&role)))).expect("gets");
-    let router =
-        refresh_routes(router, Arc::new(RefreshService::new(role))).expect("refresh routes");
+    let mut refresh = RefreshService::new(role);
+    if global {
+        refresh = root_refresh::with_catalog(refresh, &store);
+    }
+    let router = refresh_routes(router, Arc::new(refresh)).expect("refresh routes");
     let server = Server::start(
         TcpListener::bind("127.0.0.1:0").expect("binds"),
         support::server_config(),
@@ -169,7 +176,7 @@ fn rig() -> Rig {
         &MemoryBudget::new(&support::budget_config()),
     )
     .expect("starts");
-    Rig { server }
+    Rig { server, store }
 }
 
 fn call(r: &Rig, method: &str, target: &str, body: Option<&str>) -> support::Reply {
@@ -329,31 +336,6 @@ fn an_unknown_index_is_not_found_and_routing_picks_the_shard() {
         json_of(&refused)["error"]["type"],
         "routing_missing_exception"
     );
-}
-
-#[test]
-fn refresh_makes_every_shard_visible_and_counts_them() {
-    let r = rig();
-    for i in 0..9 {
-        put(&r, &format!("/wide/_doc/{i}"), r#"{"n":1}"#);
-    }
-    for i in 0..9 {
-        let t = format!("/wide/_doc/{i}?realtime=false");
-        assert_eq!(call(&r, "GET", &t, None).status, 404);
-    }
-    for method in ["POST", "GET"] {
-        let reply = call(&r, method, "/wide/_refresh", None);
-        assert_eq!(reply.status, 200, "{}", reply.text());
-        assert_eq!(
-            json_of(&reply),
-            json!({"_shards":{"total":3,"successful":3,"failed":0}})
-        );
-    }
-    for i in 0..9 {
-        let t = format!("/wide/_doc/{i}?realtime=false");
-        assert_eq!(call(&r, "GET", &t, None).status, 200, "{i}");
-    }
-    assert_eq!(call(&r, "POST", "/nope/_refresh", None).status, 404);
 }
 
 #[test]

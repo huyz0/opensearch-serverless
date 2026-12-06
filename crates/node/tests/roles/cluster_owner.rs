@@ -2,6 +2,8 @@
 
 #![cfg(feature = "writer")]
 
+mod refresh;
+
 use std::sync::{Arc, Mutex};
 
 use oss_cluster::placement::{ROLE_INGEST, ROLE_SEARCH, ShardKey, owner};
