@@ -7,3 +7,4 @@ Recipes for the changes people make most often. Each names the files to touch, t
 - [Add a setting](add-a-setting.md)
 - [Add a REST endpoint](add-a-rest-endpoint.md)
 - [Add an extension point](add-an-extension-point.md)
+- [Move stock k-NN templates to Lucene HNSW](migrate-knn-templates.md)
