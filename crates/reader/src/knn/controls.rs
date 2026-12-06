@@ -71,7 +71,7 @@ pub(super) fn check_context(knn: &Knn, field: super::KnnField, model: bool) -> R
         && requested
     {
         return Err(crate::lucene_query::unsupported(
-            "HNSW query controls require explicit [lucene] full-float storage: implicit/default, [faiss], typed or encoded mappings are unqualified for these controls; native Faiss tuning is not implemented; reindex with an explicit Lucene method",
+            "HNSW query controls require explicit [lucene] full-float storage: implicit/default, [faiss], non-float or encoded mappings are unqualified for these controls; native Faiss tuning is not implemented; reindex with an explicit Lucene method",
         ));
     }
     if knn.rescore.is_some() && (model || !matches!(knn.mode, Mode::TopK(_))) {
@@ -260,6 +260,90 @@ mod tests {
             rescore,
             expand_nested_docs: false,
             script_space: None,
+        }
+    }
+
+    // docs/specs/knn-hnsw-controls AC-2
+    #[test]
+    fn byte_admission_names_the_unserved_type_for_each_control_alone() {
+        let field = super::super::KnnField::named(3, None, Some("lucene")).with_byte(true);
+        check_context(&query(3, 3, None, None), field, false).expect("untuned byte route");
+        for q in [
+            query(3, 3, Some(Rescore::Disabled), None),
+            query(3, 3, Some(Rescore::Default), None),
+            query(3, 3, Some(Rescore::Factor(2.0)), None),
+            query(3, 3, None, Some(4)),
+        ] {
+            let error = check_context(&q, field, false).expect_err("byte tuning is unserved");
+            assert_eq!(error.kind, "illegal_argument_exception");
+            assert!(
+                error
+                    .reason
+                    .starts_with("query controls over byte vectors:")
+            );
+        }
+        let mapped = super::super::KnnField {
+            ef_search: Some(128),
+            ..field
+        };
+        let error = check_context(&query(3, 3, None, None), mapped, false)
+            .expect_err("mapping depth alone is also unserved");
+        assert!(
+            error
+                .reason
+                .starts_with("query controls over byte vectors:")
+        );
+        let mut exact = query(3, 3, None, None);
+        exact.mode = Mode::MinScore(0.0);
+        exact.script_space = Some(crate::mapping::Space::L2);
+        check_context(&exact, mapped, false).expect("exact scoring does not tune the graph");
+    }
+
+    // docs/specs/knn-hnsw-controls AC-2
+    #[test]
+    fn mapping_depth_and_rescore_follow_the_stored_method_and_query_mode() {
+        for engine in [None, Some("faiss")] {
+            let field = super::super::KnnField {
+                ef_search: Some(128),
+                ..super::super::KnnField::named(3, None, engine)
+            };
+            let error = check_context(&query(3, 3, None, None), field, false)
+                .expect_err("legacy mapping depth is not silently ignored");
+            assert!(
+                error
+                    .reason
+                    .contains("require explicit [lucene] full-float storage")
+            );
+        }
+        let field = super::super::KnnField::named(3, None, Some("lucene"));
+        let mut radial = query(3, 3, None, None);
+        radial.mode = Mode::MaxDistance(1.0);
+        check_context(&radial, field, false).expect("untuned radial route");
+        let mapped = super::super::KnnField {
+            ef_search: Some(128),
+            ..field
+        };
+        check_context(&query(3, 3, None, None), mapped, false)
+            .expect("qualified top-k mapping depth");
+        let error = check_context(&radial, mapped, false).expect_err("radial mapping depth");
+        assert!(
+            error
+                .reason
+                .contains("mapping [ef_search] for radial search")
+        );
+        let model = super::super::KnnField::named(3, None, Some("faiss"));
+        check_context(&query(3, 3, None, None), model, true).expect("untuned trained model");
+        for rescore in [Rescore::Disabled, Rescore::Default, Rescore::Factor(2.0)] {
+            let error = check_context(&query(3, 3, Some(rescore), None), model, true)
+                .expect_err("model codec reranking is unserved");
+            assert!(error.reason.contains("model codec reranking"));
+            radial.rescore = Some(rescore);
+            let error = check_context(&radial, field, false).expect_err("radial rescore");
+            assert!(
+                error
+                    .reason
+                    .contains("radial traversal are not query-controlled")
+            );
         }
     }
 

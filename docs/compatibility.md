@@ -302,7 +302,7 @@ from the separately merged validation prerequisite; exact scripts are separate.
 
 HNSW control qualification uses stored plain Lucene HNSW metadata: explicit
 engine/name, float storage, no encoder or declared mode/compression. Implicit,
-typed/encoded and other-method cases receive precise refusals. Stored engine-omitted methods retain their genuine omission and parameters; fresh methods selecting the default Faiss engine are refused by the separate admission policy. Older already-serialized Lucene labels remain unchanged; original
+non-float/encoded and other-method cases receive precise refusals. Stored engine-omitted methods retain their genuine omission and parameters; fresh methods selecting the default Faiss engine are refused by the separate admission policy. Older already-serialized Lucene labels remain unchanged; original
 input provenance cannot be reconstructed, and this is not native Faiss parity.
 New control/explain combinations are refused before query-triggered preparation.
 Current flushes may omit tiny graphs, but supported tiny graph codecs still get

@@ -15,7 +15,7 @@ converted. Quantized, on_disk and IVF controls remain separate.
   distinct from an object with default factor one. Candidates never replace
   final k, including filtered and nested HNSW.
 - AC-2: in the main query tree (the validation prerequisite scope), query depth above 10000 is explicitly refused; unserved radial depth
-  and model/radial rescore, byte/typed/encoded controls, implicit/default or legacy-Faiss tuning and explicit-control explain combinations get precise refusals before query-triggered warming or partial vector
+  and model/radial rescore, byte/non-float/encoded controls, implicit/default or legacy-Faiss tuning and explicit-control explain combinations get precise refusals before query-triggered warming or partial vector
   execution. Storage modes previously refused remain refused. Absence of both stored and query
   controls preserves existing defaults, stored files and mapping engine defaults.
 - AC-3: reserve bounded candidate/frontier/visited/target scratch before engine

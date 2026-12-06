@@ -38,6 +38,17 @@ Fresh integrated mutation checks, REST/lifecycle checks, independent reviews,
 normal full gate, automated review, required CI and exact main/post-main
 verification remain pending. No merge or delivery is claimed.
 
+Fresh default Reader mutation feedback on b13009bf passed its1,813-test baseline
+but exposed two further survivors: changing either byte-specific control OR at
+lines52/53 to AND. The known-failing run was interrupted for a test fix; it is
+not a completed inventory. Additional admission unit cases now require the
+specific byte refusal for each independent query control and mapping depth,
+preserve exact-script bypass, and check mapped legacy/model/radial boundaries.
+Both independent source reviews cleared the initial recovery and this focused
+closure. Their only wording minor is fixed: explicit float is supported, while
+non-float storage is unqualified. An optional review refinement makes the exact
+script case use its actual MinScore mode. No production logic changed.
+
 # Historical integration qualification
 
 Local replacement, not shipped. Main prerequisite #1713 is merged as f4254c78
