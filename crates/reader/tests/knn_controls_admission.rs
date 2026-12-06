@@ -11,8 +11,8 @@ use lucene_codecs::field_infos::VectorSimilarityFunction;
 use lucene_store::page_cache::{PageCache, PageCacheConfig};
 use oss_blob::{BlobStore, Emulator, PooledStore, S3Op, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
-use oss_reader::dsl::parse_chunks;
-use oss_reader::search::{Hits, ShardError, search};
+use oss_reader::dsl::{SearchSource, parse_chunks};
+use oss_reader::search::{Hits, ShardError, hits_bytes, search};
 use oss_reader::{OpenShard, open_shard};
 use oss_testkit::index::{Spec, blobs, doc_vector};
 use serde_json::{Value, json};
@@ -61,13 +61,17 @@ fn shard(
     (shard, store)
 }
 
-fn run(shard: &OpenShard<Emulator>, controls: &Value) -> Result<Hits, ShardError> {
-    let mut options = json!({"vector":[0,0,0],"k":3});
+fn request(controls: &Value, vector: &[f32]) -> SearchSource {
+    let mut options = json!({"vector":vector,"k":3});
     for (name, value) in controls.as_object().unwrap() {
         options[name] = value.clone();
     }
     let body = json!({"_source":false,"size":3,"query":{"knn":{"v":options}}}).to_string();
-    let source = parse_chunks([body.as_bytes()]).unwrap();
+    parse_chunks([body.as_bytes()]).unwrap()
+}
+
+fn run(shard: &OpenShard<Emulator>, controls: &Value) -> Result<Hits, ShardError> {
+    let source = request(controls, &[0.0; 3]);
     search(shard, "knn-admission", &source, &Analyzer::standard(None))
 }
 
@@ -116,12 +120,53 @@ fn stored_method_admission_preserves_untuned_search_and_refuses_unqualified_cont
     ] {
         let (shard, store) = shard(engine, typed_float);
         correct_hits(&run(&shard, &json!({})).expect("historical untuned search remains usable"));
+        let plain = request(&json!({}), &[0.0; 3]);
+        let tuned = request(&json!({"method_parameters":{"ef_search":4}}), &[0.0; 3]);
+        let base = hits_bytes(&plain, &shard);
+        if qualified {
+            assert!(
+                hits_bytes(&tuned, &shard) > base,
+                "served controls reserve scratch"
+            );
+            let invalid = request(&json!({}), &[0.0; 4]);
+            let invalid_tuned = request(&json!({"method_parameters":{"ef_search":4}}), &[0.0; 4]);
+            assert_eq!(
+                hits_bytes(&invalid_tuned, &shard),
+                hits_bytes(&invalid, &shard),
+                "invalid dimensions must not acquire candidate scratch"
+            );
+        } else {
+            assert_eq!(
+                hits_bytes(&tuned, &shard),
+                base,
+                "unqualified controls must not acquire candidate scratch"
+            );
+        }
         for control in &controls {
             let before = meter(&store);
             let executed = oss_reader::knn::stats::snapshot();
             if qualified {
                 correct_hits(&run(&shard, control).expect("explicit Lucene float controls"));
                 assert!(oss_reader::knn::stats::snapshot().queries > executed.queries);
+                let executed = oss_reader::knn::stats::snapshot();
+                let mut explanation = request(control, &[0.0; 3]);
+                explanation.explain = true;
+                let error = search(
+                    &shard,
+                    "knn-admission",
+                    &explanation,
+                    &Analyzer::standard(None),
+                )
+                .expect_err("controlled explanation must refuse before ANN");
+                assert_eq!(error.status, 400);
+                assert_eq!(error.failure.kind, "illegal_argument_exception");
+                assert!(
+                    error
+                        .failure
+                        .reason
+                        .contains("[explain] with Lucene HNSW query controls")
+                );
+                assert_eq!(oss_reader::knn::stats::snapshot(), executed);
             } else {
                 let error = run(&shard, control).expect_err("unqualified controls must refuse");
                 assert_eq!(error.status, 400, "{engine:?}: {control}: {error:?}");

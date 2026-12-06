@@ -90,6 +90,31 @@ and stop-on-error. The complete clean112-candidate diff sweep, normal full push
 gate, automated review, required hosted checks and main verification remain
 pending. Earlier interrupted and historical mutation results do not replace it.
 
+The fresh default-policy sweep on9eb6724e found six additional weak oracles:
+the reservation qualification OR, the fixed graph-scratch left shift, and four
+early-explain conditions (whole refusal, accumulation, byte guard and requested
+control OR). Its completed prefix and continuation are retained, but this was
+not a qualified complete sweep. Nextest's documented1:immediate shutdown was
+used in the continuation after observing a failed assertion0.083s followed by
+18.449s waiting for an unrelated running aggregation test. It changes only
+shutdown after failure; passing baselines and mutation test scopes stay full.
+
+The standalone Reader regression now asserts candidate-scratch deltas for
+qualified versus legacy mappings and zero extra scratch for invalid dimensions.
+Every qualified controlled explanation must report the specific early refusal
+with zero ANN execution and unchanged warm store operations/bytes. The fast
+tiny/high-connectivity graph cap is a separate default test; the original large
+fixture remains a separate slow test. Both retain their original cases, caps
+and four/two completion markers. No memory assertion is weakened or removed.
+
+All six exact faults were planted individually with a fresh helper build and
+the default Reader test selection (no ignored tests enabled). Each failed
+exit100 in17.768–20.453s including build. Byte-exact production restoration and
+the same default selection passed. The explicit selection including the large
+fixture also passed all three cases in0.441s. These feedback records are under
+`.knn-evidence/diagnostics/default-policy/`; a new complete exact-head sweep and
+all final gates are required after committing this test-only closure.
+
 # Historical integration qualification
 
 Local replacement, not shipped. Main prerequisite #1713 is merged as f4254c78
