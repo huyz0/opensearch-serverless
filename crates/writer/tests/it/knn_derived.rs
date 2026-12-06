@@ -292,7 +292,11 @@ fn a_nested_vector_is_masked_listed_and_read_back_from_its_child() {
     assert_eq!(read, r#"{"v":[7.0,8.0],"items":[{"w":[2.0,2.0]}]}"#);
 }
 
-fn zstd_segment(dir: &dyn Directory, commit: &SegmentCommitInfo, data_codec: &str) -> SegmentInfo {
+fn compressed_segment(
+    dir: &dyn Directory,
+    commit: &SegmentCommitInfo,
+    data_codec: &str,
+) -> SegmentInfo {
     let name = &commit.segment_name;
     let bytes = dir.open(&format!("{name}.si")).expect("segment info file");
     let info = parse_for_commit(&bytes, commit).expect("segment info");
@@ -311,13 +315,18 @@ fn zstd_segment(dir: &dyn Directory, commit: &SegmentCommitInfo, data_codec: &st
 }
 
 #[test]
-fn zstd_codecs_write_stock_names_and_read_back_stored_source() {
+fn compressed_codecs_write_stock_names_and_read_back_stored_source() {
     use lucene_codecs::codecs::{ZSTD_CODEC, ZSTD_NO_DICT_CODEC};
     use lucene_codecs::stored_fields::{DATA_CODEC_ZSTD, DATA_CODEC_ZSTD_NO_DICT};
     use oss_writer::index::knn::KNN_DELEGATE_CODEC_ATTRIBUTE;
 
     let fixture = fixture("knn-l2");
     for (codec, name, data_codec) in [
+        (
+            StoredFieldsCodec::BestCompression,
+            "Lucene104",
+            "Lucene90StoredFieldsHighData",
+        ),
         (StoredFieldsCodec::Zstd, ZSTD_CODEC, DATA_CODEC_ZSTD),
         (
             StoredFieldsCodec::ZstdNoDict,
@@ -346,7 +355,7 @@ fn zstd_codecs_write_stock_names_and_read_back_stored_source() {
         }
         let reader = DirectoryReader::open(&ordinary).expect("reader");
         assert_eq!(reader.segment_infos.segments.len(), 2);
-        zstd_segment(&ordinary, &reader.segment_infos.segments[1], data_codec);
+        compressed_segment(&ordinary, &reader.segment_infos.segments[1], data_codec);
         for ((info, segment), (expected_codec, expected_source)) in reader
             .segment_infos
             .segments
@@ -368,7 +377,7 @@ fn zstd_codecs_write_stock_names_and_read_back_stored_source() {
         let infos = lucene_index::segment_infos::read_latest(&dir).expect("commit");
         let si = &infos.segments[0];
         assert_eq!(si.codec_name, KNN_CODEC);
-        let info = zstd_segment(&dir, si, data_codec);
+        let info = compressed_segment(&dir, si, data_codec);
         assert!(
             info.attributes
                 .iter()
