@@ -100,7 +100,9 @@ The lease lifetime is the cluster setting `serverless.lease.ttl_millis` (the she
 
 `GET|POST [/{index}]/_search_shards` lists the shards a search of the indices visits, each a STARTED primary on `"node": null` with `nodes` `{}`, as `_cluster/state` draws them, narrowed by `routing` and a `preference` of `_shards:` as a search is ([search-shards](specs/search-shards/SPEC.md)). It reads only the index descriptors, as `_cat/indices` does. **Differs:** no node holds a shard, so none is named and `allocation_id` is left out; an index is always `{}`, without the `aliases` stock writes for an index reached through an alias; past 5,000 shards it is refused (400 `too_many_shards`).
 
-`GET /_cat/count/{index}` draws the count `_count` answers for the same request as stock's `epoch timestamp count` row, with `h`, `s`, `v` and `format` ([cat-count](specs/cat-count/SPEC.md)). **Differs:** `_cat/count` without an index is refused, as `/_count` without one is.
+`GET /_cat/count/{index}` draws the count `_count` answers for the same request as stock's `epoch timestamp count` row, with `h`, `s`, `v` and `format` ([cat-count](specs/cat-count/SPEC.md)).
+
+The coordinator also serves `GET|POST /_count` and `GET /_cat/count` across visible indices and data stream members. A request without an explicit index uses one LIST and reads at most 256 raw descriptor keys. It refuses a truncated catalog before reading descriptor values. A concrete index parameter uses the existing indexed path without discovery. Help and invalid selector flags perform no catalog work. [Deployment-wide Count](specs/unscoped-count/SPEC.md).
 
 ## `q` on `_search` and `_count`
 

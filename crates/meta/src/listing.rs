@@ -153,6 +153,72 @@ impl DescriptorStore {
         }
     }
 
+    /// The names in one unpaged raw listing, including deleted names. A
+    /// truncated result is refused before reading any descriptor. Callers
+    /// that need an all-or-error set use this to bound the work independently
+    /// of how many live names or tombstones the prefix holds.
+    ///
+    /// # Errors
+    ///
+    /// A bad prefix or cap outside 1 through MAX_LIST_KEYS, a truncated
+    /// page, or a failed store request.
+    pub fn names_in_raw_page(&self, prefix: &str, cap: usize) -> Result<Vec<String>, MetaError> {
+        // ALLOC: at most one name per raw listing entry.
+        self.raw_page(prefix, cap, |name, _| name.to_owned())
+    }
+
+    /// One bounded raw descriptor page with each name's listed object size.
+    ///
+    /// The sizes are admission hints. A concurrent mutation may change a
+    /// register by the time the caller reads it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::names_in_raw_page`].
+    pub fn raw_page_name_sizes(
+        &self,
+        prefix: &str,
+        cap: usize,
+    ) -> Result<Vec<(String, u64)>, MetaError> {
+        // ALLOC: at most one name and size per raw listing entry.
+        self.raw_page(prefix, cap, |name, size| (name.to_owned(), size))
+    }
+
+    fn raw_page<T>(
+        &self,
+        prefix: &str,
+        cap: usize,
+        project: impl Fn(&str, u64) -> T,
+    ) -> Result<Vec<T>, MetaError> {
+        validate_prefix(prefix)?;
+        if cap == 0 || cap > MAX_LIST_KEYS {
+            return Err(MetaError::InvalidArgument(
+                "raw page capacity must fit one LIST",
+            ));
+        }
+        let names = self.names_prefix();
+        // ALLOC: one listing prefix and at most cap names.
+        let listing = [names.as_str(), prefix].concat();
+        let mut keys = Vec::new();
+        // LIST: one bounded page, with no follow-up page or descriptor probes.
+        let page = self
+            .store
+            .list_prefix(&listing, None, cap, &mut |key, size| {
+                if let Some(name) = key.get(names.len()..).filter(|name| !name.contains('/')) {
+                    // ALLOC: one projected result per bounded raw page entry.
+                    keys.push(project(name, size));
+                }
+            })?;
+        if page.truncated {
+            return Err(MetaError::TooManyMatches {
+                // ALLOC: the bounded prefix in a single error.
+                prefix: prefix.to_owned(),
+                cap,
+            });
+        }
+        Ok(keys)
+    }
+
     /// The names that start with `prefix`, in order, at most `cap`: what an
     /// index pattern such as `logs-*` matches, at a cost set by the cap.
     ///
