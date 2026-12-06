@@ -85,6 +85,9 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
         query
     };
     if options.terminate_after > 0 {
+        if window == 0 {
+            return collect_count_cutoff(segments, norms, query, limit, options);
+        }
         return collect_terminated(
             segments,
             shard,
@@ -188,6 +191,33 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
             })
         }
     }
+}
+
+/// Counts through one match beyond the cutoff to distinguish a full count
+/// from early termination. Min-score filtering precedes the cutoff.
+fn collect_count_cutoff(
+    segments: &[OpenSegment<'_>],
+    norms: &[Option<&HashMap<String, FieldNorms<'_>>>],
+    query: &BooleanQuery,
+    limit: u64,
+    options: TopOptions,
+) -> Result<Top, ShardError> {
+    let (observed, terminated) = crate::search_terminate::count(
+        segments,
+        norms,
+        query,
+        options.min_score,
+        options.terminate_after,
+    )?;
+    let (total, exact) = reported(observed, TotalHitsRelation::EqualTo, limit);
+    Ok(Top {
+        total,
+        exact,
+        terminated: Some(terminated),
+        max_score: None,
+        // ALLOC: empty.
+        hits: Vec::new(),
+    })
 }
 
 /// The top `window` of the first `n` matches in index order, by score:

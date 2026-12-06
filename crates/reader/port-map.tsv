@@ -223,7 +223,8 @@ src/aggs/bucket/parse_arms.rs	new		parses the body of each bucket aggregation in
 src/aggs/bucket/terms_subs_tests.rs	new		tests of sub-aggregations of a numeric terms on a real index and across shards
 src/fetch/hit_meta.rs	port	server/src/main/java/org/opensearch/search/fetch/subphase/SeqNoPrimaryTermPhase.java@3.10.0	version and seq_no_primary_term: FetchVersionPhase and SeqNoPrimaryTermPhase read the numeric doc values of a hit; SearchHit.toInnerXContent orders them between _id and _score
 src/fetch/hit_meta_tests.rs	new		tests of hit_meta.rs
-src/search_terminate.rs	port	server/src/main/java/org/opensearch/search/query/QueryPhase.java@3.10.0	which terminate_after searches this node serves; the rest is refused
+src/search_terminate.rs	port	server/src/main/java/org/opensearch/search/query/QueryPhase.java@3.10.0	the supported terminate_after shapes and the zero-window cutoff over live segments
+src/search_terminate/weight_count.rs	port	lucene/core/src/java/org/apache/lucene/search/BooleanWeight.java@10.6.0	per-segment BooleanWeight counts using exact metadata for terms, existence and points
 src/search_options.rs	new		the search options this node serves only in some combinations, refused as one rule set
 src/search_post_filter.rs	port	server/src/main/java/org/opensearch/search/query/QueryPhase.java@3.10.0	post_filter: the hits query holds the filter unscored, the aggregations keep the query
 src/aggs/bucket/sub_order.rs	port	server/src/main/java/org/opensearch/search/aggregations/support/AggregationPath.java@3.10.0	AggregationPath.parse, the sort path's checks of Aggregator and the metrics' bucket comparators, InternalOrder.Aggregation's sort value and Comparators.compareDiscardNaN
@@ -565,3 +566,4 @@ src/date_bound.rs	new		a range bound read in a date field's pattern format (docs
 src/lucene_text.rs	new		the analysed text of a query on one field, split out of lucene_query.rs
 tests/knn_explain_preflight.rs	new		unsupported document vector explanations preserve query counters and all warm object-store operations/bytes before and after lexical explanations
 src/ltr/xgboost/dump.rs	port	opensearch-learning-to-rank-base/src/main/java/com/o19s/es/ltr/ranker/parser/XGBoostJsonParser.java@3.10.0.0	named numeric tree dumps and missing feature routing
+src/search_cutoff_tests.rs	new		stock-shaped cutoff checks over numeric, scored and composite query leaves

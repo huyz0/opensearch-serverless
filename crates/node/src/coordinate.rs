@@ -301,8 +301,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
         };
         // Each shard keeps its own top `from + size`; the merge applies `from`.
         let mut per_shard = source.clone();
-        per_shard.size = source.from.saturating_add(source.size);
-        per_shard.from = 0;
+        if source.size != 0 || source.terminate_after == 0 {
+            per_shard.size = source.from.saturating_add(source.size);
+            per_shard.from = 0;
+        }
         let local = Local {
             service: self,
             index,
