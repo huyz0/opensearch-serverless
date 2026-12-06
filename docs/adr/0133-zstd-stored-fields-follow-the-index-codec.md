@@ -10,6 +10,8 @@ The descriptor already stores the OpenSearch Zstd codec names. Serverless writer
 
 Use the Lucene Rust implementations of OpenSearch's `zstd` and `zstd_no_dict` stored-field formats at stock level 3 when explicitly selected. Retain the default for other descriptors. Reuse this choice in takeovers and split builds, and retain the k-NN wrapper with the chosen codec as its stored-fields delegate.
 
+For `best_compression` and `zlib`, use Lucene104's existing BEST_COMPRESSION mode and keep the `Lucene104` segment name. Both aliases select that mode in stock OpenSearch.
+
 Using a Rust-only format would introduce a segment format the OpenSearch custom-codecs plugin cannot open. Changing the default would alter CPU and space usage for every index.
 
 ## Consequences

@@ -9,6 +9,9 @@ pub(super) fn of(settings: &[u8]) -> StoredFieldsCodec {
         return StoredFieldsCodec::Default;
     };
     match super::publish_age::find(&members, "index.codec") {
+        Some(Json::Str(name)) if matches!(name.as_str(), "best_compression" | "zlib") => {
+            StoredFieldsCodec::BestCompression
+        }
         Some(Json::Str(name)) if name == "zstd" => StoredFieldsCodec::Zstd,
         Some(Json::Str(name)) if name == "zstd_no_dict" => StoredFieldsCodec::ZstdNoDict,
         _ => StoredFieldsCodec::Default,
@@ -31,5 +34,14 @@ mod tests {
             StoredFieldsCodec::Default
         );
         assert_eq!(of(b""), StoredFieldsCodec::Default);
+        assert_eq!(
+            of(br#"{"index.codec":"best_compression"}"#),
+            StoredFieldsCodec::BestCompression
+        );
+        assert_eq!(
+            of(br#"{"index":{"codec":"zlib"}}"#),
+            StoredFieldsCodec::BestCompression
+        );
+        assert_eq!(of(br#"{"index.codec":"lz4"}"#), StoredFieldsCodec::Default);
     }
 }

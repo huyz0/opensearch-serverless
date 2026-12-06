@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use lucene_codecs::codec::{
-    DefaultLucene104Codec, Lucene104Codec, NamedLucene104Codec, ZstdLucene104Codec,
+    BestCompressionLucene104Codec, DefaultLucene104Codec, Lucene104Codec, NamedLucene104Codec,
+    ZstdLucene104Codec,
 };
 use lucene_codecs::stored_fields::ZstdMode;
 use lucene_index::index_writer::IndexWriter;
@@ -28,6 +29,8 @@ pub enum StoredFieldsCodec {
     /// Lucene's default LZ4 format.
     #[default]
     Default,
+    /// Lucene's best-compression DEFLATE format.
+    BestCompression,
     /// OpenSearch's Zstd format with a dictionary per chunk.
     Zstd,
     /// OpenSearch's Zstd format without a dictionary.
@@ -67,17 +70,19 @@ pub fn open_writer_with_codec<'d>(
 ) -> Result<(IndexWriter<'d>, bool), String> {
     // OpenSearch's default level for both custom-codecs formats.
     const LEVEL: i32 = 3;
-    let mode = match compression {
-        StoredFieldsCodec::Default => None,
-        StoredFieldsCodec::Zstd => Some(ZstdMode::zstd(LEVEL)),
-        StoredFieldsCodec::ZstdNoDict => Some(ZstdMode::zstd_no_dict(LEVEL)),
+    let zstd = |mode| -> Result<Arc<dyn Lucene104Codec>, String> {
+        // ALLOC: error path; one message.
+        let codec = ZstdLucene104Codec::new(mode).map_err(|e| e.to_string())?;
+        // ALLOC: one codec once a shard opens.
+        Ok(Arc::new(codec))
     };
-    // ALLOC: one codec per opted-in shard open; one message on failure.
-    let delegate: Option<Arc<dyn Lucene104Codec>> = mode
-        // ALLOC: one codec when Zstd is selected.
-        .map(|mode| ZstdLucene104Codec::new(mode).map(|codec| Arc::new(codec) as _))
-        .transpose()
-        .map_err(|e| e.to_string())?;
+    let delegate: Option<Arc<dyn Lucene104Codec>> = match compression {
+        StoredFieldsCodec::Default => None,
+        // ALLOC: one codec once a shard opens.
+        StoredFieldsCodec::BestCompression => Some(Arc::new(BestCompressionLucene104Codec)),
+        StoredFieldsCodec::Zstd => Some(zstd(ZstdMode::zstd(LEVEL))?),
+        StoredFieldsCodec::ZstdNoDict => Some(zstd(ZstdMode::zstd_no_dict(LEVEL))?),
+    };
     // ALLOC: one name a vector field, once a shard open.
     let mut vectors = mapping.knn_fields();
     // ALLOC: one name a nested vector field, once a shard open.
