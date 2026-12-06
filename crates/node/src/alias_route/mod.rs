@@ -150,7 +150,7 @@ impl AliasService {
         })
     }
 
-    /// `PUT|POST /{index}/_alias/{name}`.
+    /// `PUT|POST /{index}/_alias/{name}` and its plural spelling.
     pub fn put(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let (index, alias) = names(req)?;
         let body = read_body(req, MAX_BODY_BYTES, "the body is larger than 64 KiB")?;
@@ -177,7 +177,7 @@ impl AliasService {
         resp.send(200, JSON, ACK)
     }
 
-    /// `DELETE /{index}/_alias/{name}`.
+    /// `DELETE /{index}/_alias/{name}` and its plural spelling.
     pub fn delete(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let (index, alias) = names(req)?;
         let change = Change {
@@ -361,11 +361,24 @@ pub(crate) fn body_alias(
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: Arc<AliasService>) -> Result<Router, RouteError> {
-    let (put, post, del) = (
-        Arc::clone(&service),
-        Arc::clone(&service),
-        Arc::clone(&service),
-    );
+    let mut router = router;
+    for path in ["/{index}/_alias/{name}", "/{index}/_aliases/{name}"] {
+        for method in [Method::Put, Method::Post, Method::Delete] {
+            let service = Arc::clone(&service);
+            router = router.route(
+                method,
+                path,
+                CHANGE_PARAMS,
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                    if method == Method::Delete {
+                        service.delete(req, resp)
+                    } else {
+                        service.put(req, resp)
+                    }
+                },
+            )?;
+        }
+    }
     let cat = Arc::clone(&service);
     let (acts, one, head, idx) = (
         Arc::clone(&service),
@@ -374,24 +387,6 @@ pub fn routes(router: Router, service: Arc<AliasService>) -> Result<Router, Rout
         Arc::clone(&service),
     );
     let mut router = router
-        .route(
-            Method::Put,
-            "/{index}/_alias/{name}",
-            CHANGE_PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| put.put(req, resp),
-        )?
-        .route(
-            Method::Post,
-            "/{index}/_alias/{name}",
-            CHANGE_PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| post.put(req, resp),
-        )?
-        .route(
-            Method::Delete,
-            "/{index}/_alias/{name}",
-            CHANGE_PARAMS,
-            move |req: &mut Request<'_>, resp: &mut Response<'_>| del.delete(req, resp),
-        )?
         .route(
             Method::Post,
             "/_aliases",
