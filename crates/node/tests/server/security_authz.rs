@@ -405,6 +405,9 @@ fn only_an_administrator_may_upload_a_module() {
 // docs/specs/stock-snapshot-export AC-8: registering a repository is a cluster
 // administrator's act, so a user with index permissions is refused and
 // nothing is registered.
+#[path = "security_authz/template_preview.rs"]
+mod template_preview;
+
 #[test]
 fn only_an_administrator_may_register_or_delete_a_repository() {
     let r = node_with(LOGS_RW);
