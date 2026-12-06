@@ -70,15 +70,31 @@ pub fn rig() -> Rig {
 
 /// The rig, its cluster state answers refused past `state_bytes` when given.
 pub fn rig_with(state_bytes: Option<usize>) -> Rig {
+    rig_with_settings(state_bytes, None)
+}
+
+/// The rig with a plugin's loaded setting declarations.
+pub fn rig_with_plugin_settings(
+    settings: Arc<oss_node::plugin_gates::settings::PluginSettings>,
+) -> Rig {
+    rig_with_settings(None, Some(settings))
+}
+
+fn rig_with_settings(
+    state_bytes: Option<usize>,
+    settings: Option<Arc<oss_node::plugin_gates::settings::PluginSettings>>,
+) -> Rig {
     let store: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 28, 5));
     let fake = Arc::new(Fake::default());
     fake.nodes.store(3, Ordering::SeqCst);
     let names = || DescriptorStore::new(Arc::clone(&store), "", DeleteMode::Conditional);
-    let cluster = Arc::new(
-        ClusterService::new(Arc::clone(&store), "", 250)
-            .expect("cluster")
-            .with_registry(oss_node::settings::registry().expect("registry")),
-    );
+    let cluster = ClusterService::new(Arc::clone(&store), "", 250)
+        .expect("cluster")
+        .with_registry(oss_node::settings::registry().expect("registry"));
+    let cluster = Arc::new(match settings {
+        Some(settings) => cluster.with_plugin_settings(settings),
+        None => cluster,
+    });
     let cat = Arc::new(CatService::new(names().expect("names")));
     let health = Arc::new(HealthService::new(
         Arc::clone(&fake) as Arc<dyn HealthSource>,

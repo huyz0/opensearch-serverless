@@ -75,6 +75,11 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     ),
     (GET, "/_cluster/health", HEALTH),
     (GET, "/_cluster/settings", CLUSTER_STATE),
+    (
+        GET,
+        "/_cluster/settings/_describe",
+        Rule::Cluster("cluster:monitor/settings/describe"),
+    ),
     (GET_HEAD, "/", Rule::Cluster("cluster:monitor/main")),
     (GET, "/_cat/cluster_manager", CLUSTER_STATE),
     (GET, "/_cat/master", CLUSTER_STATE),

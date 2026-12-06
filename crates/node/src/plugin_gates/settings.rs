@@ -98,6 +98,15 @@ impl PluginSettings {
             .map(|d| d.setting)
     }
 
+    /// Iterates the loaded plugins' setting definitions.
+    pub(crate) fn definitions(&self) -> impl Iterator<Item = &'static Setting> + '_ {
+        self.declared
+            .get()
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.setting)
+    }
+
     /// The value in force for `setting` in `source`: the register's when it
     /// parses, else the default.
     fn effective(setting: &Setting, source: &dyn Source) -> String {
