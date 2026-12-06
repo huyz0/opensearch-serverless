@@ -35,6 +35,29 @@ pub(crate) fn visit_ordered<T: Send>(
     limits: ReadBudget<'_>,
     failure: impl Fn(MetaError) -> RestError + Sync,
     read: impl Fn(Target<'_>) -> Result<T, RestError> + Sync,
+    visit: impl FnMut(&str, T) -> Result<(), RestError>,
+) -> Result<(), RestError> {
+    visit_ordered_with_key(
+        store,
+        names,
+        limits,
+        failure,
+        |_, target| read(target),
+        visit,
+    )
+}
+
+/// Runs the same bounded reads when the projection needs the lookup key.
+///
+/// # Errors
+///
+/// A failed storage read, admission, projection or ordered visit.
+pub(crate) fn visit_ordered_with_key<T: Send>(
+    store: &DescriptorStore,
+    names: &[&str],
+    limits: ReadBudget<'_>,
+    failure: impl Fn(MetaError) -> RestError + Sync,
+    read: impl Fn(&str, Target<'_>) -> Result<T, RestError> + Sync,
     mut visit: impl FnMut(&str, T) -> Result<(), RestError>,
 ) -> Result<(), RestError> {
     if names.is_empty() {
@@ -86,7 +109,7 @@ pub(crate) fn visit_ordered<T: Send>(
                 },
                 &failure,
             )?;
-            let result = read(record.target);
+            let result = read(name, record.target);
             drop(scratch);
             drop(decode_turn);
             result
