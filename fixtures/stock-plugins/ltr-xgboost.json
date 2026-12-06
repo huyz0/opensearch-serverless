@@ -1,0 +1,775 @@
+{
+  "name": "Stock XGBoost LTR migration",
+  "description": "Named store, ordered Mustache features, XGBoost tree dump and logging",
+  "setup": "",
+  "recorded_from": {
+    "distribution": "opensearch",
+    "version": "3.10.0",
+    "build_hash": "b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea"
+  },
+  "placeholders": "`{label}` in a request is the value the step that captured it received; `<label>` in a response is where that value appeared. `<volatile>` is a time, a counter or a generated value that differs on every run.",
+  "steps": [
+    {
+      "name": "create index",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-ltr-xgboost",
+        "body": {
+          "settings": {
+            "number_of_shards": 1,
+            "number_of_replicas": 0
+          },
+          "mappings": {
+            "properties": {
+              "tag": {
+                "type": "keyword"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": "compat-ltr-xgboost"
+        }
+      }
+    },
+    {
+      "name": "index matching document",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-ltr-xgboost/_doc/match",
+        "query": {
+          "refresh": "true"
+        },
+        "body": {
+          "tag": "present"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": "compat-ltr-xgboost",
+          "_id": "match",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "index missing document",
+      "request": {
+        "method": "PUT",
+        "path": "/compat-ltr-xgboost/_doc/missing",
+        "query": {
+          "refresh": "true"
+        },
+        "body": {
+          "tag": "other"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": "compat-ltr-xgboost",
+          "_id": "missing",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "create named store",
+      "request": {
+        "method": "PUT",
+        "path": "/_ltr/compat-ltr-xgboost"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "acknowledged": true,
+          "shards_acknowledged": true,
+          "index": ".ltrstore_compat-ltr-xgboost"
+        }
+      }
+    },
+    {
+      "name": "create standalone feature",
+      "request": {
+        "method": "PUT",
+        "path": "/_ltr/compat-ltr-xgboost/_feature/unused",
+        "body": {
+          "feature": {
+            "name": "unused",
+            "template": {
+              "match_all": {}
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-xgboost",
+          "_id": "feature-unused",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "create ordered feature set",
+      "request": {
+        "method": "PUT",
+        "path": "/_ltr/compat-ltr-xgboost/_featureset/scoring",
+        "body": {
+          "featureset": {
+            "features": [
+              {
+                "name": "unused",
+                "template": {
+                  "match_all": {}
+                }
+              },
+              {
+                "name": "present",
+                "params": [
+                  "name"
+                ],
+                "template": {
+                  "constant_score": {
+                    "filter": {
+                      "term": {
+                        "tag": "{{name}}"
+                      }
+                    },
+                    "boost": 0
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-xgboost",
+          "_id": "featureset-scoring",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "upload dump",
+      "request": {
+        "method": "POST",
+        "path": "/_ltr/compat-ltr-xgboost/_featureset/scoring/_createmodel",
+        "body": {
+          "model": {
+            "name": "dump",
+            "model": {
+              "type": "model/xgboost+json",
+              "definition": [
+                {
+                  "nodeid": 0,
+                  "depth": 0,
+                  "split": "present",
+                  "split_condition": 1,
+                  "yes": 4,
+                  "no": 8,
+                  "missing": 8,
+                  "children": [
+                    {
+                      "nodeid": 4,
+                      "leaf": 2
+                    },
+                    {
+                      "nodeid": 8,
+                      "leaf": 5
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-xgboost",
+          "_id": "model-dump",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "upload zero",
+      "request": {
+        "method": "POST",
+        "path": "/_ltr/compat-ltr-xgboost/_featureset/scoring/_createmodel",
+        "body": {
+          "model": {
+            "name": "zero",
+            "model": {
+              "type": "model/xgboost+json",
+              "definition": {
+                "splits": [
+                  {
+                    "nodeid": 0,
+                    "depth": 0,
+                    "split": "present",
+                    "split_condition": 1,
+                    "yes": 4,
+                    "no": 8,
+                    "missing": 8,
+                    "children": [
+                      {
+                        "nodeid": 4,
+                        "leaf": 2
+                      },
+                      {
+                        "nodeid": 8,
+                        "leaf": 5
+                      }
+                    ]
+                  }
+                ],
+                "objective": "rank:pairwise",
+                "missing_as_zero": true
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-xgboost",
+          "_id": "model-zero",
+          "_version": "<volatile>",
+          "result": "created",
+          "forced_refresh": true,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    },
+    {
+      "name": "read model",
+      "request": {
+        "method": "GET",
+        "path": "/_ltr/compat-ltr-xgboost/_model/dump"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-xgboost",
+          "_id": "model-dump",
+          "_version": "<volatile>",
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>",
+          "found": true,
+          "_source": {
+            "name": "dump",
+            "type": "model",
+            "model": {
+              "name": "dump",
+              "feature_set": {
+                "name": "scoring",
+                "features": [
+                  {
+                    "name": "unused",
+                    "params": [],
+                    "template_language": "mustache",
+                    "template": {
+                      "match_all": {}
+                    }
+                  },
+                  {
+                    "name": "present",
+                    "params": [
+                      "name"
+                    ],
+                    "template_language": "mustache",
+                    "template": {
+                      "constant_score": {
+                        "filter": {
+                          "term": {
+                            "tag": "{{name}}"
+                          }
+                        },
+                        "boost": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              "model": {
+                "type": "model/xgboost+json",
+                "definition": [
+                  {
+                    "nodeid": 0,
+                    "depth": 0,
+                    "split": "present",
+                    "split_condition": 1,
+                    "yes": 4,
+                    "no": 8,
+                    "missing": 8,
+                    "children": [
+                      {
+                        "nodeid": 4,
+                        "leaf": 2
+                      },
+                      {
+                        "nodeid": 8,
+                        "leaf": 5
+                      }
+                    ]
+                  }
+                ],
+                "feature_normalizers": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "log named feature set",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-xgboost/_search",
+        "body": {
+          "_source": false,
+          "query": {
+            "bool": {
+              "filter": [
+                {
+                  "match_all": {}
+                },
+                {
+                  "sltr": {
+                    "_name": "logged",
+                    "store": "compat-ltr-xgboost",
+                    "featureset": "scoring",
+                    "params": {
+                      "name": "present"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "named_query": "logged"
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 0.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-xgboost",
+                "_id": "match",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "unused",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "present",
+                          "value": 0.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": [
+                  "logged"
+                ]
+              },
+              {
+                "_index": "compat-ltr-xgboost",
+                "_id": "missing",
+                "_score": 0.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "unused",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "present"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "matched_queries": [
+                  "logged"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "rescore dump",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-xgboost/_search",
+        "body": {
+          "_source": false,
+          "query": {
+            "match_all": {}
+          },
+          "rescore": {
+            "window_size": 10,
+            "query": {
+              "rescore_query": {
+                "sltr": {
+                  "store": "compat-ltr-xgboost",
+                  "model": "dump",
+                  "params": {
+                    "name": "present"
+                  }
+                }
+              },
+              "query_weight": 0
+            }
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "rescore_index": 0
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 5.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-xgboost",
+                "_id": "missing",
+                "_score": 5.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "unused",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "present"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-xgboost",
+                "_id": "match",
+                "_score": 2.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "unused",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "present",
+                          "value": 0.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "rescore zero",
+      "request": {
+        "method": "POST",
+        "path": "/compat-ltr-xgboost/_search",
+        "body": {
+          "_source": false,
+          "query": {
+            "match_all": {}
+          },
+          "rescore": {
+            "window_size": 10,
+            "query": {
+              "rescore_query": {
+                "sltr": {
+                  "store": "compat-ltr-xgboost",
+                  "model": "zero",
+                  "params": {
+                    "name": "present"
+                  }
+                }
+              },
+              "query_weight": 0
+            }
+          },
+          "ext": {
+            "ltr_log": {
+              "log_specs": {
+                "name": "training",
+                "rescore_index": 0
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "took": "<volatile>",
+          "timed_out": false,
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "skipped": 0,
+            "failed": 0
+          },
+          "hits": {
+            "total": {
+              "value": 2,
+              "relation": "eq"
+            },
+            "max_score": 2.0,
+            "hits": [
+              {
+                "_index": "compat-ltr-xgboost",
+                "_id": "match",
+                "_score": 2.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "unused",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "present",
+                          "value": 0.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "_index": "compat-ltr-xgboost",
+                "_id": "missing",
+                "_score": 2.0,
+                "fields": {
+                  "_ltrlog": [
+                    {
+                      "training": [
+                        {
+                          "name": "unused",
+                          "value": 1.0
+                        },
+                        {
+                          "name": "present"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "upload invalid",
+      "request": {
+        "method": "POST",
+        "path": "/_ltr/compat-ltr-xgboost/_featureset/scoring/_createmodel",
+        "body": {
+          "model": {
+            "name": "invalid",
+            "model": {
+              "type": "model/xgboost+json",
+              "definition": [
+                {
+                  "nodeid": 0,
+                  "depth": 0,
+                  "split": "present",
+                  "split_condition": 1,
+                  "yes": 4,
+                  "no": 8,
+                  "missing": 9,
+                  "children": [
+                    {
+                      "nodeid": 4,
+                      "leaf": 2
+                    },
+                    {
+                      "nodeid": 8,
+                      "leaf": 5
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "error": {
+            "root_cause": [
+              {
+                "type": "illegal_argument_exception",
+                "reason": "Error while parsing model [invalid] with type [model/xgboost+json]"
+              }
+            ],
+            "type": "illegal_argument_exception",
+            "reason": "Error while parsing model [invalid] with type [model/xgboost+json]",
+            "caused_by": {
+              "type": "parsing_exception",
+              "reason": "Split structure is invalid, yes, no and/or missing branches does not point to the proper children.",
+              "line": 1,
+              "col": 145
+            }
+          },
+          "status": 400
+        }
+      }
+    },
+    {
+      "name": "delete model",
+      "request": {
+        "method": "DELETE",
+        "path": "/_ltr/compat-ltr-xgboost/_model/dump"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_index": ".ltrstore_compat-ltr-xgboost",
+          "_id": "model-dump",
+          "_version": "<volatile>",
+          "result": "deleted",
+          "_shards": {
+            "total": 1,
+            "successful": 1,
+            "failed": 0
+          },
+          "_seq_no": "<volatile>",
+          "_primary_term": "<volatile>"
+        }
+      }
+    }
+  ]
+}

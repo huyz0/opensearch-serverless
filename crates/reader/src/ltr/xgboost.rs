@@ -1,5 +1,6 @@
-//! `model/xgboost+json`: a gbtree model as XGBoost saves it with
-//! `save_model("model.json")`.
+//! XGBoost numeric trees from stock LTR dumps and saved gbtree models.
+
+mod dump;
 
 use super::json::{at, each_field, number, numbers, record};
 use super::{MAX_DEPTH, MAX_TREES, ModelError};
@@ -12,6 +13,8 @@ enum Objective {
     Margin,
     /// `reg:logistic` and `binary:logistic`: the sigmoid of the margin.
     Logistic,
+    /// The stock dump evaluates its sigmoid in double precision.
+    StockLogistic,
 }
 
 #[derive(Debug, Default)]
@@ -27,43 +30,76 @@ struct Tree {
 /// A parsed gbtree.
 #[derive(Debug)]
 pub struct Xgboost {
-    trees: Vec<Tree>,
+    forest: Forest,
     base_margin: f32,
     objective: Objective,
+    /// Saved models use the legacy serverless missing-value behavior in rescore.
+    missing_as_zero: Option<bool>,
+}
+
+#[derive(Debug)]
+enum Forest {
+    Saved(Vec<Tree>),
+    Dump { nodes: Tree, roots: Vec<usize> },
 }
 
 impl Xgboost {
-    pub(super) fn parse(definition: &str, features: usize) -> Result<Self, ModelError> {
+    pub(super) fn is_dump(&self) -> bool {
+        matches!(self.forest, Forest::Dump { .. })
+    }
+
+    pub(super) fn parse(definition: &str, features: &[String]) -> Result<Self, ModelError> {
         let rec = record(definition)?;
         let mut p = rec.parser();
         p.next_token();
+        if p.current_token() == Some(Kind::StartArray) {
+            return dump::parse(&mut p, features);
+        }
+        let mut start = p.clone();
         let mut learner: Option<Self> = None;
         each_field(&mut p, |name, p| {
             if name == "learner" {
-                learner = Some(learner_of(p, features)?);
+                learner = Some(learner_of(p, features.len())?);
             } else {
                 p.skip_children();
             }
             Ok(())
         })?;
-        learner.ok_or_else(|| ModelError::new("the XGBoost model has no [learner]"))
+        learner.map_or_else(|| dump::parse(&mut start, features), Ok)
     }
 
     pub(super) fn score(&self, vector: &[f32]) -> f32 {
+        self.score_with_missing(vector, self.missing_as_zero.unwrap_or(false))
+    }
+
+    pub(super) fn rescore(&self, vector: &[f32]) -> f32 {
+        self.score_with_missing(vector, self.missing_as_zero.unwrap_or(true))
+    }
+
+    fn score_with_missing(&self, vector: &[f32], missing_as_zero: bool) -> f32 {
         let mut margin = self.base_margin;
-        for tree in &self.trees {
-            margin += tree.leaf(vector);
+        match &self.forest {
+            Forest::Saved(trees) => {
+                for tree in trees {
+                    margin += tree.leaf(0, vector, missing_as_zero);
+                }
+            }
+            Forest::Dump { nodes, roots } => {
+                for &root in roots {
+                    margin += nodes.leaf(root, vector, missing_as_zero);
+                }
+            }
         }
         match self.objective {
             Objective::Margin => margin,
             Objective::Logistic => 1.0 / (1.0 + (-margin).exp()),
+            Objective::StockLogistic => (1.0 / (1.0 + (-f64::from(margin)).exp())) as f32,
         }
     }
 }
 
 impl Tree {
-    fn leaf(&self, vector: &[f32]) -> f32 {
-        let mut node = 0usize;
+    fn leaf(&self, mut node: usize, vector: &[f32], missing_as_zero: bool) -> f32 {
         // The depth was checked at parse, so this ends.
         for _ in 0..=MAX_DEPTH {
             let left = self.left.get(node).copied().unwrap_or(-1);
@@ -72,9 +108,10 @@ impl Tree {
             }
             let feature = usize::try_from(self.index.get(node).copied().unwrap_or(0)).unwrap_or(0);
             let x = vector.get(feature).copied().unwrap_or(f32::NAN);
-            let goes_left = if x.is_nan() {
+            let goes_left = if x.is_nan() && !missing_as_zero {
                 self.default_left.get(node).copied().unwrap_or(true)
             } else {
+                let x = if x.is_nan() { 0.0 } else { x };
                 x < self.value.get(node).copied().unwrap_or(0.0)
             };
             let next = if goes_left {
@@ -188,7 +225,7 @@ fn learner_of(p: &mut Parser<'_>, features: usize) -> Result<Xgboost, ModelError
     }
     let base_margin = match objective {
         Objective::Margin => base_score,
-        Objective::Logistic => {
+        Objective::Logistic | Objective::StockLogistic => {
             if !(base_score > 0.0 && base_score < 1.0) {
                 return Err(ModelError::new(
                     "the XGBoost base_score of a logistic objective must lie between 0 and 1",
@@ -198,9 +235,10 @@ fn learner_of(p: &mut Parser<'_>, features: usize) -> Result<Xgboost, ModelError
         }
     };
     Ok(Xgboost {
-        trees,
+        forest: Forest::Saved(trees),
         base_margin,
         objective,
+        missing_as_zero: None,
     })
 }
 

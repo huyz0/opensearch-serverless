@@ -440,3 +440,50 @@ fn stored_features_join_a_set_by_name_or_prefix_and_merge_replaces() {
     );
     assert_eq!(bad.status, 400, "{}", bad.text());
 }
+
+#[test]
+fn stock_xgboost_model_upload_uses_the_existing_store_budget() {
+    let dump = r#"{"model":{"name":"stock","model":{"type":"model/xgboost+json",
+            "feature_normalizers":{},
+            "definition":[{"nodeid":0,"depth":0,"split":"title","split_condition":1,
+                           "yes":1,"no":2,"missing":2,"children":[
+                               {"nodeid":1,"leaf":2},{"nodeid":2,"leaf":5}]}]}}}"#;
+    let r = rig();
+    assert_eq!(call(&r, "PUT", "/_ltr/shop", None).status, 200);
+    assert_eq!(
+        call(&r, "PUT", "/_ltr/shop/_featureset/fs", Some(SET)).status,
+        201
+    );
+    let (gets, puts) = (total(&r, S3Op::Get), total(&r, S3Op::Put));
+    let put = call(
+        &r,
+        "POST",
+        "/_ltr/shop/_featureset/fs/_createmodel",
+        Some(dump),
+    );
+    assert_eq!(put.status, 201, "{}", put.text());
+    assert_eq!(total(&r, S3Op::Get).saturating_sub(gets), 3);
+    assert_eq!(total(&r, S3Op::Put).saturating_sub(puts), 2);
+    assert_eq!(total(&r, S3Op::List), 0);
+    let read = call(&r, "GET", "/_ltr/shop/_model/stock", None);
+    assert_eq!(read.status, 200, "{}", read.text());
+    assert!(read.text().contains("split_condition"), "{}", read.text());
+
+    let normalized = dump.replace(
+        r#""feature_normalizers":{}"#,
+        r#""feature_normalizers":{"title":{"standard":{"mean":2,"standard_deviation":1}}}"#,
+    );
+    let refused = call(
+        &r,
+        "POST",
+        "/_ltr/shop/_featureset/fs/_createmodel",
+        Some(&normalized),
+    );
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(
+        refused.text().contains("feature_normalizers"),
+        "{}",
+        refused.text()
+    );
+    assert_eq!(total(&r, S3Op::Put).saturating_sub(puts), 2);
+}

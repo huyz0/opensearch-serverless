@@ -7,6 +7,9 @@ use std::sync::{Arc, RwLock};
 
 use super::Evaluator;
 
+/// A node's accounting guard released when the last resolved reference drops.
+pub type Charge = Box<dyn fmt::Debug + Send + Sync>;
+
 /// One feature of a model's feature set.
 #[derive(Debug)]
 pub struct Feature {
@@ -25,6 +28,18 @@ pub struct Resolved {
     pub evaluator: Evaluator,
     /// The features, in the order the model reads them.
     pub features: Vec<Feature>,
+    _held: Option<Charge>,
+}
+
+impl Resolved {
+    /// A model and its ordered features, optionally charged to a node pool.
+    pub fn new(evaluator: Evaluator, features: Vec<Feature>, held: Option<Charge>) -> Self {
+        Self {
+            evaluator,
+            features,
+            _held: held,
+        }
+    }
 }
 
 /// A stored feature set: what a log reads when it names no model.
@@ -32,6 +47,17 @@ pub struct Resolved {
 pub struct FeatureSet {
     /// The features, in the set's order.
     pub features: Vec<Feature>,
+    _held: Option<Charge>,
+}
+
+impl FeatureSet {
+    /// A feature set, optionally charged to a node pool.
+    pub fn new(features: Vec<Feature>, held: Option<Charge>) -> Self {
+        Self {
+            features,
+            _held: held,
+        }
+    }
 }
 
 /// Why a model could not be resolved.

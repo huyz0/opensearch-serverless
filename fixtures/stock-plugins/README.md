@@ -10,6 +10,7 @@ Answers of the stock OpenSearch 3.10.0 plugins, recorded from a real node. Java 
 | `ml.json` | ML Commons: models, remote predict, deploy, agents, stats | `ml.py` |
 | `ad-results.json` | anomaly detection after historical and real time runs: result documents, `_topAnomalies` (orders, sizes, category fields, every refusal), profile of every type, tasks, category detector preview and validate | `ad_results.py` |
 | `knn-train.json` | k-NN `_train`, model routes and states | `knn_train.py` |
+| `ltr-xgboost.json` | LTR named store, ordered features, XGBoost uploads, reranking and feature logs | `ltr_xgboost.py` |
 
 The k-NN, notifications, observability and security-API recordings are in `fixtures/compat/` (the `oss-compat` format), async search in `fixtures/async-search/`, SQL and PPL in `fixtures/sql/`.
 
@@ -30,6 +31,8 @@ These plugins generate ids, so a scenario is a list of steps whose requests and 
 2. For k-NN with Faiss, set `LD_LIBRARY_PATH` and `-Djava.library.path` to `plugins/opensearch-knn/lib`.
 3. Webhook and notification scenarios send to `python3 fixtures/stock-plugins/webhook_target.py` (127.0.0.1:18080; `/<status>` answers that status, `/redir` a 302, `/json` a JSON body).
 4. Run a recorder: `python3 fixtures/stock-plugins/alerting.py --url http://localhost:9200 /tmp/alerting.json`, twice, compare with `cmp.py`, then copy the result here. ISM takes about eight minutes a run (job interval). `ad_results.py` takes about two minutes and wants a fresh node for each run (a node that already ran it answers its first result searches with 500s); keep only `opensearch-anomaly-detection` and `opensearch-job-scheduler`. Stock 3.10.0 answers `_topAnomalies` with 500 `Fail to search` while the result index's segments are compound files (the script reads `_source`); the recording merges them to plain segments first, as its step names say.
+
+For LTR, install LTR 3.10.0.0 on OpenSearch 3.10.0. Run `python3 fixtures/stock-plugins/ltr_xgboost.py --url http://localhost:9200 /tmp/ltr-xgboost.json`. The recorder creates and deletes its own `compat-ltr-xgboost` index and named store. Use an isolated cluster for each replay. The [verification](../../docs/specs/ltr-stock-xgboost/VERIFIED.md) lists the serverless response differences.
 
 ## Security
 

@@ -2,9 +2,8 @@
 //! `LtrRescorer` over a stored model.
 //!
 //! Each feature's template renders with the query's `params`, parses as a
-//! query and is scored against the window's hits; the vector of scores, 0
-//! for a feature that did not match, goes to the model, and the model's score
-//! joins the first pass's as a rescore query's does.
+//! query and is scored against the window's hits. The evaluator handles
+//! missing features and its result combines with the first-pass score.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -175,16 +174,11 @@ impl Built {
         }
         let vectors = vectors(ctx, hits.get(..top).unwrap_or_default(), &self.queries)?;
         let width = self.queries.len();
-        // ALLOC: one row, reused for every hit of the window.
-        let mut row = vec![0.0f32; width];
         for (i, hit) in hits.iter_mut().take(top).enumerate() {
             let seen = vectors
                 .get(i.saturating_mul(width)..i.saturating_add(1).saturating_mul(width))
                 .unwrap_or_default();
-            for (cell, v) in row.iter_mut().zip(seen) {
-                *cell = if v.is_nan() { 0.0 } else { *v };
-            }
-            let model = self.model.evaluator.score(&row);
+            let model = self.model.evaluator.rescore(seen);
             hit.score = self.mode.combine(
                 hit.score * self.query_weight,
                 model * self.rescore_query_weight,
