@@ -302,6 +302,10 @@ impl JobBackend {
 }
 
 impl Backend for JobBackend {
+    fn supports(&self, capability: &crate::Capability) -> bool {
+        matches!(capability, crate::Capability::Job) || self.rest.supports(capability)
+    }
+
     fn call(&self, who: &Who<'_>, op: &str, input: &[u8]) -> Result<Vec<u8>, HostError> {
         let bad = |_| HostError::Invalid;
         match op {

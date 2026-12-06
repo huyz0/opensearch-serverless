@@ -41,6 +41,10 @@ impl SearchBackend {
 }
 
 impl Backend for SearchBackend {
+    fn supports(&self, capability: &crate::Capability) -> bool {
+        matches!(capability, crate::Capability::Search) || self.rest.supports(capability)
+    }
+
     fn call(&self, who: &Who<'_>, op: &str, input: &[u8]) -> Result<Vec<u8>, HostError> {
         if op != "search" {
             return self.rest.call(who, op, input);

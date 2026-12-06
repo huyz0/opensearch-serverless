@@ -215,7 +215,7 @@ fn library() -> std::path::PathBuf {
 /// A WASM module that declares one route and answers every call with nothing.
 #[cfg(feature = "plugins-native")]
 fn module() -> Vec<u8> {
-    let d = r#"{"name":"idlewasm","version":"1.0.0","abi":"1.0","io_bytes":4096,"max_concurrent_calls":4,"points":[{"id":"rest","version":"1.0.0"}],"plugin":{"api":"1.0","routes":[{"method":"POST","path":"/_plugins/idlewasm/{word}","action":"echo"}]}}"#;
+    let d = r#"{"name":"idlewasm","version":"1.0.0","abi":"1.0","io_bytes":4096,"max_concurrent_calls":4,"points":[{"id":"rest","version":"1.0.0"}],"plugin":{"api":"1.0","capabilities":["search","log"],"routes":[{"method":"POST","path":"/_plugins/idlewasm/{word}","action":"echo"}]}}"#;
     let escaped: String = d.bytes().map(|b| format!("\\{b:02x}")).collect();
     wat::parse_str(format!(
         r#"(module
@@ -305,7 +305,7 @@ fn an_idle_node_with_a_plugin_of_every_tier_makes_no_request_of_any_kind() {
     let lib_hash =
         oss_ext_native::trust::hash_reader(std::fs::File::open(&lib).expect("open")).expect("hash");
     let policy = format!(
-        r#"{{"plugins":[{{"id":"idle","tier":"grpc","socket":"{}"}},{{"id":"idlewasm","tier":"wasm","sha256":"{wasm_hash}"}},{{"id":"echolib","tier":"native","library":"{}","sha256":"{lib_hash}","allow_unmetered":true}}]}}"#,
+        r#"{{"plugins":[{{"id":"idle","tier":"grpc","socket":"{}"}},{{"id":"idlewasm","tier":"wasm","sha256":"{wasm_hash}","grants":["search","log"]}},{{"id":"echolib","tier":"native","library":"{}","sha256":"{lib_hash}","allow_unmetered":true}}]}}"#,
         socket.display(),
         lib.display()
     );
@@ -327,6 +327,20 @@ fn an_idle_node_with_a_plugin_of_every_tier_makes_no_request_of_any_kind() {
         "the GETs a native, a WASM and a gRPC plugin add to a node's start",
     );
     let (blob_before, plugin_before) = (counts(&server), seen.requests.load(Ordering::SeqCst));
+    let (status, body) = rest(&node, "GET", "/_plugins/_serverless/plugins", None);
+    assert_eq!(status, 200, "{body}");
+    let wasm = body["plugins"]
+        .as_array()
+        .and_then(|plugins| plugins.iter().find(|p| p["id"] == "idlewasm"))
+        .expect("the WASM plugin is listed");
+    assert_eq!(
+        wasm["capabilities"],
+        serde_json::json!([
+            {"name": "search", "implemented": true},
+            {"name": "log", "implemented": false}
+        ])
+    );
+    assert_eq!(counts(&server), blob_before, "status makes no blob request");
     std::thread::sleep(Duration::from_millis(1500));
     let idle: u64 = counts(&server)
         .iter()

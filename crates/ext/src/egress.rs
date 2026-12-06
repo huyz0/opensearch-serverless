@@ -192,6 +192,10 @@ impl EgressBackend {
 }
 
 impl Backend for EgressBackend {
+    fn supports(&self, capability: &Capability) -> bool {
+        matches!(capability, Capability::Egress(_)) || self.rest.supports(capability)
+    }
+
     fn call(&self, who: &Who<'_>, op: &str, input: &[u8]) -> Result<Vec<u8>, HostError> {
         if op != "egress" {
             return self.rest.call(who, op, input);

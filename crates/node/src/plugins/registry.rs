@@ -64,6 +64,10 @@ impl Plugin {
         self.manifest.as_ref()
     }
 
+    pub(super) fn supports(&self, capability: &Capability) -> bool {
+        self.entry.tier != PolicyTier::Grpc && self.backend.supports(capability)
+    }
+
     /// The code to call, when it loaded.
     pub fn instance(&self) -> Option<&Arc<dyn NativeInstance>> {
         self.instance.as_ref()
@@ -177,10 +181,7 @@ fn judge(
     }
     for c in manifest.capabilities() {
         if !entry.grants.contains(c) {
-            return refuse(format!(
-                "asks for {} which the policy does not grant",
-                name_of(c)
-            ));
+            return refuse(format!("asks for {c} which the policy does not grant"));
         }
     }
     let home = format!("/_plugins/{}", entry.id);
@@ -216,22 +217,6 @@ fn judge(
         }
     }
     Ok((manifest, Arc::clone(instance)))
-}
-
-fn name_of(c: &Capability) -> String {
-    match c {
-        Capability::StateRead => "state.read".to_owned(),
-        Capability::StateWrite => "state.write".to_owned(),
-        Capability::Search => "search".to_owned(),
-        Capability::Job => "job".to_owned(),
-        Capability::Egress(h) => format!("egress:{h}"),
-        Capability::Identity => "identity".to_owned(),
-        Capability::IndexWrite => "index.write".to_owned(),
-        Capability::MetaTopics => "meta.topics".to_owned(),
-        Capability::Schedule => "schedule".to_owned(),
-        Capability::Log => "log".to_owned(),
-        Capability::Metrics => "metrics".to_owned(),
-    }
 }
 
 fn seed_of(id: &str) -> u64 {

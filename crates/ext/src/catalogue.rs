@@ -41,6 +41,28 @@ pub enum Determinism {
     Effectful,
 }
 
+/// How the node reaches a point in the current plugin system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointActivation {
+    /// The plugin registry dispatches this point.
+    Registry,
+    /// Index pins dispatch directly to a WASM module.
+    PinnedWasm,
+    /// The manifest accepts the point, but the node never dispatches it.
+    Reserved,
+}
+
+impl PointActivation {
+    /// The name used in the public contract and plugin status response.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Registry => "registry",
+            Self::PinnedWasm => "pinned_wasm",
+            Self::Reserved => "reserved",
+        }
+    }
+}
+
 /// One point of the catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PointSpec {
@@ -62,6 +84,15 @@ impl PointSpec {
     /// Whether `tier` may serve this point.
     pub fn served_on(&self, tier: Tier) -> bool {
         self.tiers.contains(&tier)
+    }
+
+    /// How the node dispatches the point, independently of manifest validation.
+    pub fn activation(&self) -> PointActivation {
+        match self.name {
+            "rest" | "lifecycle" | "job_run" | "membership" => PointActivation::Registry,
+            "analyzer" => PointActivation::PinnedWasm,
+            _ => PointActivation::Reserved,
+        }
     }
 }
 
@@ -162,7 +193,20 @@ pub fn point(name: &str) -> Option<&'static PointSpec> {
 
 #[cfg(test)]
 mod tests {
-    use super::{POINTS, point};
+    use super::{POINTS, PointActivation, point};
+
+    #[test]
+    fn activation_separates_registry_points_pinned_analyzers_and_reserved_points() {
+        for p in POINTS {
+            let expected = match p.name {
+                "rest" | "lifecycle" | "job_run" | "membership" => PointActivation::Registry,
+                "analyzer" => PointActivation::PinnedWasm,
+                "ingest" | "query" | "pipeline_agg" | "script" | "agg" => PointActivation::Reserved,
+                name => panic!("classify {name}"),
+            };
+            assert_eq!(p.activation(), expected, "{}", p.name);
+        }
+    }
 
     /// Every point is found by its own name and no name is listed twice,
     /// however many points there are.
