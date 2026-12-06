@@ -142,6 +142,35 @@ fn run_preflight_fixture(nested: bool) {
     let before = S3Op::ALL.map(|op| store.store().meter().count(op));
     let bytes = store.store().meter().bytes_read();
     let queries_before = query_count();
+    if !nested {
+        let mut invalid = top();
+        invalid["knn"]["v"]["vector"] = json!([1, 2]);
+        let inline = json!({"boosting":{
+            "positive":{"knn":{"v":{"vector":[1,2,3],"min_score":0.1}}},
+            "negative":{"match_all":{}},"negative_boost":0.5
+        }});
+        for vector in [top(), inline, invalid] {
+            let explained = json!({
+                "query":{"hybrid":{"queries":[{"match_all":{}}, vector]}},
+                "explain":true,
+            })
+            .to_string();
+            let source = oss_reader::dsl::parse_chunks([explained.as_bytes()]).expect("query");
+            let Err(error) = service.query_shard("kn", 0, &source) else {
+                panic!("hybrid knn explanations are unsupported");
+            };
+            assert_eq!(error.status, 501);
+            assert!(
+                error
+                    .failure
+                    .reason
+                    .contains("[explain with a knn sub-query]")
+            );
+            assert_eq!(query_count(), queries_before);
+            assert_eq!(S3Op::ALL.map(|op| store.store().meter().count(op)), before);
+            assert_eq!(store.store().meter().bytes_read(), bytes);
+        }
+    }
     let mut wrong_dimension = radial();
     wrong_dimension["knn"]["v"]["vector"] = json!([1, 2]);
     wrong_dimension["knn"]["v"]
@@ -198,9 +227,23 @@ fn run_preflight_fixture(nested: bool) {
         assert_eq!(S3Op::ALL.map(|op| store.store().meter().count(op)), before);
         assert_eq!(query_count(), queries_before);
     }
+    if !nested {
+        let before = store.store().meter().count(S3Op::GetRange);
+        let body = json!({"query":top(),"size":3}).to_string();
+        let source = oss_reader::dsl::parse_chunks([body.as_bytes()]).expect("query");
+        let result = service
+            .query_shard("kn", 0, &source)
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(result.hits.hits.len(), 3);
+        if lucene_store::page_cache::demand_paging_available() {
+            assert!(
+                store.store().meter().count(S3Op::GetRange) > before,
+                "the query-only search must read still-cold vectors"
+            );
+        }
+    }
     let mut valid = top();
     valid["knn"]["v"]["filter"] = json!({"knn":{"v":{"vector":[1,2,3],"min_score":0.01}}});
-    let range_before = store.store().meter().count(S3Op::GetRange);
     let reply = call(valid);
     assert_eq!(reply.status, 200, "{}", reply.text());
     let response: Value = serde_json::from_str(&reply.text()).expect("json");
@@ -208,12 +251,6 @@ fn run_preflight_fixture(nested: bool) {
         response["hits"]["hits"].as_array().expect("hits").len(),
         if nested { 0 } else { 3 }
     );
-    if !nested && lucene_store::page_cache::demand_paging_available() {
-        assert!(
-            store.store().meter().count(S3Op::GetRange) > range_before,
-            "the valid search must read still-cold vectors"
-        );
-    }
     let ignored = json!({"knn":{"missing":{"vector":[1,2,3],"k":3,"ignore_unmapped":true,"filter":radial()}}});
     let reply = call(ignored);
     assert_eq!(reply.status, 200, "{}", reply.text());
