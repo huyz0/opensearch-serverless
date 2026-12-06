@@ -63,11 +63,13 @@ pub fn install(
     // Every built-in route stays taken whatever its switch says: it is
     // registered, and the switch can turn it on while the node runs.
     let routes: Vec<_> = router.registrations().collect();
-    // The membership-backed handler only mounts on writer builds.
-    const LATE_ROUTES: &[(Method, &str)] = &[
-        #[cfg(feature = "writer")]
-        (Method::Get, crate::nodes_route::dangling::PATH),
-    ];
+    // The membership-backed handlers only mount on writer builds.
+    #[cfg(feature = "writer")]
+    let late_get_routes = [crate::nodes_route::dangling::PATH]
+        .into_iter()
+        .chain(crate::nodes_route::LATE_METRIC_ROUTES.iter().copied());
+    #[cfg(not(feature = "writer"))]
+    let late_get_routes = std::iter::empty::<&str>();
     let builtin: Vec<Taken> = routes
         .iter()
         .map(|route| Taken {
@@ -78,10 +80,10 @@ pub fn install(
                 |owner| format!("the built-in plugin {owner}"),
             ),
         })
-        .chain(LATE_ROUTES.iter().map(|(method, path)| Taken {
-            // ALLOC: the startup reservation for one built-in method and path.
-            method: Some(method.as_str().to_owned()),
-            pattern: (*path).to_owned(),
+        .chain(late_get_routes.map(|path| Taken {
+            // ALLOC: one startup reservation for each late built-in route.
+            method: Some(Method::Get.as_str().to_owned()),
+            pattern: path.to_owned(),
             holder: "a built-in route".to_owned(),
         }))
         .collect();

@@ -23,10 +23,22 @@ pub(crate) fn unrecognized<'a>(
     invalids: &BTreeSet<&str>,
     candidates: impl Iterator<Item = &'a str> + Clone,
 ) -> RestError {
+    unrecognized_names(path, "parameter", invalids, candidates)
+}
+
+/// Returns stock's unknown-name error for a route option or a value list.
+/// `kind` is the singular label used by the stock route, such as `"metric"`.
+/// The bad names are sorted and candidates are used for spelling suggestions.
+pub fn unrecognized_names<'a>(
+    path: &str,
+    kind: &str,
+    invalids: &BTreeSet<&str>,
+    candidates: impl Iterator<Item = &'a str> + Clone,
+) -> RestError {
     let plural = if invalids.len() > 1 { "s" } else { "" };
     // ALLOC: error path; bounded by the request line and the route's
     // declared parameters.
-    let mut message = format!("request [{path}] contains unrecognized parameter{plural}: ");
+    let mut message = format!("request [{path}] contains unrecognized {kind}{plural}: ");
     for (i, invalid) in invalids.iter().enumerate() {
         // ALLOC: error path; at most the route's declared parameters.
         let mut scored: Vec<(f32, &str)> = candidates

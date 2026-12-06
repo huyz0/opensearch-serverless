@@ -62,17 +62,8 @@ const PARAMS: &[&str] = &[
     "s",
 ];
 
-/// What a health answer is made from.
-pub trait HealthSource: Send + Sync {
-    /// The live nodes, or nothing when the control plane cannot be read.
-    fn nodes(&self) -> Option<usize>;
-
-    /// What the heads of `name` say.
-    fn index(&self, name: &str) -> IndexInput;
-
-    /// The live nodes' leases, or nothing when the control plane cannot be read.
-    fn members(&self) -> Option<Vec<oss_format::NodeLease>>;
-}
+mod source;
+pub use source::{HealthSource, LiveMembers};
 
 /// A [`HealthSource`] over the stores: the node count from the membership's
 /// last refresh (no request), each index from its descriptor and one head
@@ -121,6 +112,18 @@ impl HealthSource for StoreHealth {
                 // ALLOC: one lease a live node, bounded by the cluster's nodes.
                 .collect(),
         )
+    }
+
+    fn visit_members(&self, read: &mut dyn FnMut(LiveMembers<'_>)) -> bool {
+        let now = self.clock.now_millis();
+        self.membership.with_current(|observed, local| {
+            read(LiveMembers {
+                observed: &observed,
+                local,
+                now: Some(now),
+            });
+        });
+        true
     }
 
     fn index(&self, name: &str) -> IndexInput {

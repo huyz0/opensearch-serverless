@@ -708,6 +708,10 @@ src/by_query/tasks/progress.rs	new		a running by-query task's counts for core's 
 src/by_query/tasks/text.rs	new		task registry helpers: action filter, 404, kept-answer bound, node description
 src/search_shards_route.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestClusterSearchShardsAction.java@3.10.0	_search_shards: each shard a search of the indices visits, a started primary on no node, as ClusterSearchShardsResponse#toXContent writes it
 src/nodes_stats.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesStatsAction.java@3.10.0	_nodes/stats for the asking node alone and _cluster/stats from the leases, in the shape of NodesStatsResponse and ClusterStatsResponse, with what is not measured as zeros of stock's types
+src/nodes_stats/projection.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestNodesStatsAction.java@3.10.0	metric and index metric validation and projection over the local scrape
+src/health_route/source.rs	new		health source definitions and a borrowed live membership view
+src/nodes_route/late_metric_tests.rs	new		configured plugin collision test for core stats routes
+tests/nodes_routes/index_metrics.rs	new		socket fixtures for stock Nodes Stats index metrics
 src/proc_stats.rs	new		the process's and host's figures read from /proc for the stats routes, where stock reads them from the JVM
 src/by_query/tasks/answer.rs	new		a node's answer to a task call and the forwarding of a call to the node a task id names
 src/by_query/tasks/owner_tests.rs	new		the owner-only reach of a peer's call and of a listing of every node

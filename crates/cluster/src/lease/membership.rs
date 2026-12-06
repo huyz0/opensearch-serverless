@@ -17,6 +17,8 @@ use oss_format::{
     lease_digest_key, lease_key, members_index_key,
 };
 
+mod view;
+
 use super::refresh::View;
 use super::{
     ENROL_ATTEMPTS, GENERATION_PROBE_INTERVAL, LeaseClock, LeaseConfig, SKEW_MARGIN_DIVISOR, lock,
@@ -450,23 +452,6 @@ impl Membership {
     /// This node's own lease as last written, while it is enrolled.
     pub fn own(&self) -> Option<NodeLease> {
         lock(&self.own_lease).clone()
-    }
-
-    /// The members as last refreshed, and this node itself while its own
-    /// lease is unexpired, even before a refresh has seen it.
-    pub fn current(&self) -> Arc<[NodeLease]> {
-        let seen = Arc::clone(&lock(&self.observed));
-        let own = lock(&self.own_lease);
-        match own.as_ref() {
-            Some(own)
-                if !own.is_expired_at(self.clock.now_millis())
-                    && !seen.iter().any(|m| m.node_id == own.node_id) =>
-            {
-                // ALLOC: the members and this node, once a call that adds it.
-                seen.iter().cloned().chain([own.clone()]).collect()
-            }
-            _ => seen,
-        }
     }
 }
 
