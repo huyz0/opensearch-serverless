@@ -29,6 +29,14 @@ The goal is real compatibility with OpenSearch, scoped to the serverless capabil
 - **Out of scope:** cluster administration a serverless deployment does not expose (node, shard allocation and snapshot management APIs), and plugins not yet ported.
 - Each endpoint and parameter is listed in a compatibility matrix with one of: **matches**, **differs** (with the difference and why), or **refused** (with the error returned). Unknown parameters fail explicitly; they are never ignored silently.
 
+### Core administration differences
+
+| Stock OpenSearch 3.10.0 contract | Serverless behavior |
+| --- | --- |
+| `POST /_cluster/voting_config_exclusions`, `POST /_cluster/voting_config_exclusions/{node_name}` and `DELETE /_cluster/voting_config_exclusions` change cluster-manager election membership. | The fleet derives membership from expiring leases. Conditional object writes fence metadata changes. There is no cluster-manager voting configuration to change. [Membership and fencing](adr/0015-cluster-crate-and-node-leases.md) |
+| `POST /_dangling/{index_uuid}` imports an index found on a node's disk, and `DELETE /_dangling/{index_uuid}` removes that local copy. | Index descriptors and durable shard data live in object storage. Node disks hold replaceable caches, so there is no durable copy on a node to import or remove. [Storage architecture](architecture.md) |
+| A completed background task stores its result in the `.tasks` system index and remains available after the coordinating node restarts. | The coordinating node keeps recent results in a bounded memory pool. Results can expire and are lost on restart. Durable results would add an object write per completed task. [Task storage decision](adr/0072-tasks-are-node-local-memory-with-no-blob-requests.md) |
+
 ## How compatibility is tested
 
 - **Golden fixtures** recorded from stock OpenSearch at the version the Java shell builds on (3.10.0, built from upstream's `3.10` branch until it is released): requests, the recorded responses, and normalisation rules for fields that legitimately vary (took, generated ids and uuids). They live in `fixtures/compat/<suite>/`; the format and the recording procedure are in [fixtures/compat/README.md](../fixtures/compat/README.md).
