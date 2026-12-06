@@ -10,7 +10,7 @@ type Slot<T> = Mutex<Option<Option<T>>>;
 /// Calls `call` on each of `items` from at most `width` threads (the caller
 /// is one of them) and returns the answers in item order; `None` for a call
 /// that panicked. Each helper counts its requests to the caller's request.
-pub(crate) fn fan_out<I, T, F>(width: usize, items: &[I], call: F) -> Vec<Option<T>>
+pub fn fan_out<I, T, F>(width: usize, items: &[I], call: F) -> Vec<Option<T>>
 where
     I: Sync,
     T: Send,
