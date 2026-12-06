@@ -5,6 +5,8 @@
 //! The decisions and the renderings are `oss_coordinator::snapshot_admin`'s,
 //! the reads `oss_meta::SnapshotReader`'s; a write route answers 501.
 
+mod status;
+
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
@@ -269,7 +271,7 @@ pub fn routes(
     service: &Arc<SnapshotService>,
     take: Option<&Arc<SnapshotTakeService>>,
 ) -> Result<Router, RouteError> {
-    let mut router = router;
+    let mut router = status::routes(router, service)?;
     for path in [
         "/_snapshot",
         "/_snapshot/{repo}",

@@ -8,6 +8,8 @@ use oss_rest::Method;
 
 use super::{GET_POST, NODES_INFO, NODES_STATS, Rule};
 
+const SNAPSHOT_STATUS: Rule = Rule::Cluster("cluster:admin/snapshot/status");
+
 pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
     (&[Method::Get], "/_tasks/{task_id}", Rule::AllAccess),
     (
@@ -60,6 +62,22 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
         &[Method::Get],
         "/_remote/info",
         Rule::Cluster("cluster:monitor/remote/info"),
+    ),
+    (&[Method::Get], "/_snapshot/_status", SNAPSHOT_STATUS),
+    (
+        &[Method::Get],
+        "/_snapshot/{repository}/_status",
+        SNAPSHOT_STATUS,
+    ),
+    (
+        &[Method::Get],
+        "/_snapshot/{repository}/{snapshot}/_status",
+        SNAPSHOT_STATUS,
+    ),
+    (
+        &[Method::Get],
+        "/_snapshot/{repository}/{snapshot}/{index}/_status",
+        SNAPSHOT_STATUS,
     ),
     (
         &[Method::Get],

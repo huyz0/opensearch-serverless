@@ -190,7 +190,7 @@ pub use snapshot_keys::{
     snapshot_state_key_of_hash,
 };
 pub use snapshot_pins::{MAX_SNAPSHOT_RECORD_BYTES, snapshot_pinned_indexes};
-pub use snapshot_record::{SnapshotIndex, SnapshotSummary};
+pub use snapshot_record::{SnapshotIndex, SnapshotSummary, visit_snapshot_file_totals};
 pub use snapshot_restore::{RestoreIndex, RestoreShard};
 pub use snapshot_state::SnapshotState;
 pub use snapshot_write::{IndexCapture, ShardCapture, SnapshotDraft};

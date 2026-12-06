@@ -5,6 +5,10 @@
 //! `snapshot-states/<sha256 of "<repo>#<name>">`, with the legacy record
 //! `snapshots/<repo>#<name>` read only when the register is absent.
 
+mod status;
+
+pub use status::{MAX_SNAPSHOT_STATUS_CANDIDATES, SnapshotStatusRecord};
+
 use std::sync::Arc;
 
 use oss_blob::{BlobError, BlobStore, ByteRange, MAX_LIST_KEYS};
@@ -30,6 +34,8 @@ pub enum SnapshotReadError {
     KeyMismatch,
     /// More repositories than [`MAX_REPOSITORIES`].
     TooManyRepositories,
+    /// More published snapshot markers than the status API can inspect.
+    TooManyStatusCandidates,
     /// The store failed.
     Blob(BlobError),
 }
@@ -41,6 +47,7 @@ impl std::fmt::Display for SnapshotReadError {
             Self::Unreadable(e) => write!(f, "an unreadable record: {e}"),
             Self::KeyMismatch => f.write_str("a record that does not match its key"),
             Self::TooManyRepositories => write!(f, "more than {MAX_REPOSITORIES} repositories"),
+            Self::TooManyStatusCandidates => f.write_str("too many snapshot status candidates"),
             Self::Blob(e) => write!(f, "the store: {e}"),
         }
     }
