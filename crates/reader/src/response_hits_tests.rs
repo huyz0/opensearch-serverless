@@ -65,7 +65,8 @@ fn each_hit_s_source_is_written_whole_filtered_or_not_at_all() {
         whole.contains(&format!(r#""_source":{first},"sort""#)),
         "{whole}"
     );
-    let (none, _) = respond(&shard, &format!(r#"{{{sorted},"_source":false}}"#));
+    let (none, grants) = respond(&shard, &format!(r#"{{{sorted},"_source":false}}"#));
+    assert!(grants.iter().all(|&n| n < first.len()), "{grants:?}");
     assert!(!none.contains("_source"), "{none}");
     assert!(none.contains(r#""_score":null,"sort":[0]"#), "{none}");
     let (some, _) = respond(&shard, &format!(r#"{{{sorted},"_source":"n"}}"#));

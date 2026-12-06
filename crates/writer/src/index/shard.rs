@@ -345,16 +345,18 @@ impl<'d> Shard<'d> {
         };
         // The plan reads the source when it can; whatever it declines, and every error, is the
         // complete path's. An empty id has no key, and takes the complete path's error order.
-        let fast = uid(id)
+        let key = uid(id);
+        let fast = key
+            .as_ref()
             .ok()
             .filter(|_| routing.is_none())
-            .and_then(|k| self.fast.prepare(&self.indexer, &self.mapping, source, &k));
+            .and_then(|k| self.fast.prepare(&self.indexer, &self.mapping, source, k));
         let trusted = fast.is_some();
         let parsed = match fast {
             Some(_) => None,
             None => Some(self.parse_new(id, routing, source)?),
         };
-        let key = uid(id).map_err(Refused::Mapping)?;
+        let key = key.map_err(Refused::Mapping)?;
         // The Java publishes a document's mapping update before the engine
         // plans it, so the update holds even when the write conflicts.
         if let Some(grown) = parsed.as_ref().and_then(|p| p.grown.as_ref()) {
