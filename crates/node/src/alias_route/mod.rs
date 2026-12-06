@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::metadata_block;
-use oss_doc::mapping::json::{Json, parse as parse_json};
+use oss_doc::mapping::json::Json;
 use oss_format::AliasRecord;
 use oss_meta::{AliasClock, AliasMutations, DescriptorStore, MetaError, PitClock, Target};
 use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
@@ -27,13 +27,20 @@ pub(crate) use change::add_alias;
 const READ_PARAMS: &[&str] = &["local"];
 
 use change::apply;
-use parse::{Change, literal, parse_actions, refuse, unsupported, write_flag};
+use parse::{Change, literal, parse_actions, parse_put, refuse, unsupported, write_flag};
 
 /// The most bytes of a change body.
 const MAX_BODY_BYTES: usize = 64 << 10;
 
 /// Query parameters a change accepts and has nothing to do for.
 const CHANGE_PARAMS: &[&str] = &["timeout", "master_timeout", "cluster_manager_timeout"];
+const PUT_PARAMS: &[&str] = &[
+    "index",
+    "name",
+    "timeout",
+    "master_timeout",
+    "cluster_manager_timeout",
+];
 
 const ACK: &[u8] = br#"{"acknowledged":true}"#;
 
@@ -153,24 +160,8 @@ impl AliasService {
 
     /// `PUT|POST /{index}/_alias/{name}` and its plural spelling.
     pub fn put(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
-        let (index, alias) = names(req)?;
         let body = read_body(req, MAX_BODY_BYTES, "the body is larger than 64 KiB")?;
-        let write = if body.iter().all(u8::is_ascii_whitespace) {
-            None
-        } else {
-            let parsed = parse_json(&body)
-                .map_err(|e| RestError::illegal_argument(format!("invalid body: {e}")))?;
-            let Json::Obj(object) = parsed else {
-                return Err(RestError::illegal_argument("the body must be an object"));
-            };
-            write_flag(&object)?
-        };
-        let change = Change {
-            add: true,
-            index,
-            alias,
-            write,
-        };
+        let change = parse_put(req, &body)?;
         self.mutate(req, |m| {
             self.unblocked(&[change.index.as_str()])?;
             apply(m, &change)
@@ -372,22 +363,35 @@ pub(crate) fn body_alias(
 /// A route registered twice.
 pub fn routes(router: Router, service: Arc<AliasService>) -> Result<Router, RouteError> {
     let mut router = router;
+    for (method, path) in [
+        (Method::Put, "/{index}/_alias/{name}"),
+        (Method::Post, "/{index}/_alias/{name}"),
+        (Method::Put, "/{index}/_aliases/{name}"),
+        (Method::Post, "/{index}/_aliases/{name}"),
+        (Method::Put, "/_alias/{name}"),
+        (Method::Post, "/_alias/{name}"),
+        (Method::Put, "/_aliases/{name}"),
+        (Method::Post, "/_aliases/{name}"),
+        (Method::Put, "/{index}/_alias"),
+        (Method::Put, "/{index}/_aliases"),
+        (Method::Put, "/_alias"),
+    ] {
+        let service = Arc::clone(&service);
+        router = router.route(
+            method,
+            path,
+            PUT_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.put(req, resp),
+        )?;
+    }
     for path in ["/{index}/_alias/{name}", "/{index}/_aliases/{name}"] {
-        for method in [Method::Put, Method::Post, Method::Delete] {
-            let service = Arc::clone(&service);
-            router = router.route(
-                method,
-                path,
-                CHANGE_PARAMS,
-                move |req: &mut Request<'_>, resp: &mut Response<'_>| {
-                    if method == Method::Delete {
-                        service.delete(req, resp)
-                    } else {
-                        service.put(req, resp)
-                    }
-                },
-            )?;
-        }
+        let service = Arc::clone(&service);
+        router = router.route(
+            Method::Delete,
+            path,
+            CHANGE_PARAMS,
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| service.delete(req, resp),
+        )?;
     }
     let cat = Arc::clone(&service);
     let (acts, one, head) = (

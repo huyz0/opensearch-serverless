@@ -226,6 +226,8 @@ src/alias_route/read_selector.rs	port	server/src/main/java/org/opensearch/rest/a
 tests/server/alias_route/head_selectors.rs	new		stock REST socket regression fixtures
 src/alias_route/change.rs	new		one alias change: add or remove a member by compare-and-swap, retried while another writer swaps the alias
 src/alias_route/parse.rs	new		the names, write flag and action list an alias request asks for
+tests/server/alias_route/write_identifiers.rs	new		stock alias identifier socket assertions
+tests/server/security_authz/write_identifiers.rs	new		stock alias identifier socket assertions
 src/alias_route/cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestAliasAction.java@3.10.0	the columns and aliases of the cat alias table for one named alias, from the alias read; the bare route needs a listing and is refused
 src/boot/config/tests/resident.rs	new		tests for the resident page bound and search queue settings
 src/data_stream_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/DataStreamHandler.java	the put, get and delete routes over the stream's alias record; names are literal, the Java's patterns and comma lists need a listing, and the backing index has no `_data_stream_timestamp` mapper

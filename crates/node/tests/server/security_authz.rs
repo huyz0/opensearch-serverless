@@ -372,20 +372,8 @@ fn an_index_list_longer_than_the_cap_is_refused() {
 }
 
 // docs/specs/security-authz AC-2: creating an index grants no alias, so an alias in the body stays refused.
-#[test]
-fn an_index_created_with_an_alias_is_not_made_for_a_user_who_may_only_create() {
-    let r = node_with(
-        r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["indices:admin/create"]}]}"#,
-    );
-    let reply = send(
-        &r,
-        USER,
-        "PUT",
-        "/docsnew",
-        Some(r#"{"aliases":{"payroll_alias":{}}}"#),
-    );
-    assert!(reply.0 != 200 && reply.0 != 201, "{reply:?}");
-}
+#[path = "security_authz/write_identifiers.rs"]
+mod write_identifiers;
 
 // docs/specs/extension-abi: uploading a module is an administrator's act.
 #[cfg(feature = "extensions")]
