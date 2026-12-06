@@ -1,5 +1,8 @@
 //! docs/specs/alias-routes: add, remove and read the aliases of named indices.
 
+#[path = "alias_route/head_selectors.rs"]
+mod head_selectors;
+
 use crate::support;
 
 use std::borrow::Cow;
@@ -24,6 +27,10 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_with_alias_buffer(BUF, MemoryBudget::new(&support::budget_config()))
+}
+
+fn rig_with_alias_buffer(alias_bytes: usize, budget: MemoryBudget) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let clock: PitClock = Arc::new(|| 1_234_567);
     let descriptors = || {
@@ -35,11 +42,10 @@ fn rig() -> Rig {
         .expect("names")
     };
     let indices = Arc::new(IndexService::new(descriptors(), Arc::clone(&clock), BUF));
-    let aliases = Arc::new(AliasService::new(descriptors(), clock, BUF, TTL));
+    let aliases = Arc::new(AliasService::new(descriptors(), clock, alias_bytes, TTL));
     let router = index_routes(Router::new(), indices).expect("routes");
     let router = routes(router, Arc::clone(&aliases)).expect("routes");
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-    let budget = MemoryBudget::new(&support::budget_config());
     let server =
         Server::start(listener, support::server_config(), router, &budget).expect("starts");
     let r = Rig {

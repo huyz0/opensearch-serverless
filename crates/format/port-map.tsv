@@ -1,5 +1,6 @@
 rust_path	kind	java_source	note
 src/lib.rs	new		crate root: the read path from descriptor to file ranges
+src/index_record/admission.rs	new		bounds decode allocation from the stored fields before constructing a descriptor
 src/error.rs	new		decode failures as one enum with static messages; the Java throws IOException with built messages
 src/json.rs	new		a bounded JSON pull reader over a byte slice, standing in for the Jackson-backed XContentParser the shell reads its records with
 src/register.rs	port	server/src/main/java/org/opensearch/common/blobstore/fs/FsBlobRegisters.java@49f238ed	a register body is a big-endian generation then the value (S3BlobContainer frames it the same)

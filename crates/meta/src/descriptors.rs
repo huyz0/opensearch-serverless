@@ -15,6 +15,7 @@
 //! Every call takes the caller's buffer, which bounds the record it reads or
 //! writes; nothing here allocates on the request path.
 
+mod admission;
 use std::sync::Arc;
 
 use oss_blob::{BlobError, BlobStore, SliceSource, SwapOutcome};

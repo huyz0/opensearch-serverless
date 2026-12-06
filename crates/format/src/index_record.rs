@@ -12,6 +12,7 @@
 //! the bytes older shells wrote. The settings and the unit layout are held as
 //! the JSON object bytes they were read from and written back unchanged.
 
+mod admission;
 use std::borrow::Cow;
 
 use crate::alias_record::{ALIAS_DISCRIMINATOR, AliasRecord};
