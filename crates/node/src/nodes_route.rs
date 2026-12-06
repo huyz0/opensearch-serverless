@@ -31,6 +31,22 @@ mod path;
 mod stats;
 use path::split;
 
+fn membership_unavailable() -> RestError {
+    refuse(
+        503,
+        "cluster_state_unavailable",
+        "the membership could not be read",
+    )
+}
+
+/// Paths that must be reserved before the membership routes are mounted.
+pub(crate) const LATE_METRIC_ROUTES: &[&str] = &[
+    "/_nodes/stats/{metric}/{index_metric}",
+    "/_nodes/{node_id}/stats/{metric}/{index_metric}",
+    "/_nodes/stats/stats/{metric}",
+    "/_nodes/stats/info/{metric}",
+];
+
 /// What the nodes info and stats routes take; stats' options change nothing.
 const INFO_PARAMS: &[&str] = &[
     "flat_settings",
@@ -137,7 +153,12 @@ impl NodesService {
         self.send_info(resp, nodes.as_deref(), metrics.as_deref())
     }
 
-    fn explicit_info(&self, req: &Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
+    fn explicit_info(
+        &self,
+        req: &Request<'_>,
+        resp: &mut Response<'_>,
+        fixed_node: Option<&str>,
+    ) -> Result<(), RestError> {
         let names = |value: &str| {
             // ALLOC: node or metric names, bounded by the request line.
             value
@@ -147,7 +168,8 @@ impl NodesService {
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         };
-        let nodes = req.path_param("node_id").as_deref().map(names);
+        let path_node = req.path_param("node_id");
+        let nodes = fixed_node.or(path_node.as_deref()).map(names);
         let metrics = req
             .path_param("metric")
             .as_deref()
@@ -282,13 +304,7 @@ impl NodesService {
     }
 
     fn members(&self) -> Result<Vec<NodeLease>, RestError> {
-        self.source.members().ok_or_else(|| {
-            refuse(
-                503,
-                "cluster_state_unavailable",
-                "the membership could not be read",
-            )
-        })
+        self.source.members().ok_or_else(membership_unavailable)
     }
 
     /// Whether `lease` is one of `nodes`: every node when none are named.
@@ -376,7 +392,20 @@ pub fn routes(router: Router, service: Arc<NodesService>) -> Result<Router, Rout
         Method::Get,
         "/_nodes/{node_id}/info/{metric}",
         INFO_PARAMS,
-        move |req: &mut Request<'_>, resp: &mut Response<'_>| explicit.explicit_info(req, resp),
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+            explicit.explicit_info(req, resp, None)
+        },
+    )?;
+    // Stock gives the explicit info path precedence when the node is
+    // literally named "stats", even with the two stats segments present.
+    let info = Arc::clone(&service);
+    router = router.route(
+        Method::Get,
+        "/_nodes/stats/info/{metric}",
+        INFO_PARAMS,
+        move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+            info.explicit_info(req, resp, Some("stats"))
+        },
     )?;
     router = dangling::route(router, Arc::clone(&service))?;
     router = stats::routes(router, &service)?;
@@ -436,3 +465,6 @@ mod tests {
         assert_eq!(abbreviations(&all.map(str::to_owned)), "mdrwl");
     }
 }
+
+#[cfg(all(test, feature = "reader", feature = "writer"))]
+mod late_metric_tests;

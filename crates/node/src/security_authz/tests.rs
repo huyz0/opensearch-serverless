@@ -72,6 +72,7 @@ fn the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_bod
         "/_nodes/{node_id}",
         "/_nodes/{node_id}/{metric}",
         "/_nodes/{node_id}/info/{metric}",
+        "/_nodes/stats/info/{metric}",
         "/_cat/nodes",
         "/_cat/plugins",
         "/_cat/thread_pool",
@@ -88,6 +89,9 @@ fn the_discovery_routes_are_cluster_monitor_actions_and_multi_get_checks_its_bod
     for pattern in [
         "/_nodes/stats",
         "/_nodes/stats/{metric}",
+        "/_nodes/stats/stats/{metric}",
+        "/_nodes/stats/{metric}/{index_metric}",
+        "/_nodes/{node_id}/stats/{metric}/{index_metric}",
         "/_nodes/{node_id}/stats",
         "/_nodes/{node_id}/stats/{metric}",
     ] {

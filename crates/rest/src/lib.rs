@@ -52,6 +52,7 @@ pub use head::Version;
 pub use json_out::write_str as write_json_str;
 pub use local::{Local, Reply};
 pub use method::{Method, MethodSet};
+pub use params::unrecognized_names;
 pub use parked::QueueStats;
 pub use query::decode_component;
 pub use request::Request;

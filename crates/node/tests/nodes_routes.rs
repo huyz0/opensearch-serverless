@@ -3,6 +3,9 @@
 #[path = "cluster_support/mod.rs"]
 mod cluster_support;
 
+#[path = "nodes_routes/index_metrics.rs"]
+mod index_metrics;
+
 use std::sync::atomic::Ordering;
 
 use cluster_support::{Rig, call, get, rig, sent};
@@ -320,34 +323,6 @@ fn node_stats_answer_the_asking_node_alone_with_every_section_and_no_store_reque
 }
 
 // docs/specs/node-stats AC-3, AC-4
-#[test]
-fn node_stats_filter_by_metric_and_refuse_a_peer() {
-    let r = two_nodes();
-    let two = json(&r, "/_nodes/stats/jvm,os");
-    let n1 = two["nodes"]["n1"].as_object().expect("n1");
-    assert!(n1.contains_key("jvm") && n1.contains_key("os"), "{two}");
-    assert!(
-        !n1.contains_key("indices") && !n1.contains_key("process"),
-        "{two}"
-    );
-    let local = json(&r, "/_nodes/_local/stats/process");
-    assert!(local["nodes"]["n1"]["process"].is_object(), "{local}");
-    assert!(local["nodes"]["n1"].get("jvm").is_none(), "{local}");
-    let bad = get(&r, "/_nodes/_local/stats/nope");
-    assert_eq!(bad.status, 400, "{}", bad.text());
-    assert!(bad.text().contains("unrecognized metric"), "{}", bad.text());
-    let none = json(&r, "/_nodes/nosuch/stats");
-    assert_eq!(none["_nodes"]["total"], 0);
-    assert_eq!(none["nodes"], serde_json::json!({}));
-    let peer = get(&r, "/_nodes/n2/stats");
-    assert_eq!(peer.status, 501, "{}", peer.text());
-    assert!(
-        peer.text().contains("_nodes/_local/stats"),
-        "{}",
-        peer.text()
-    );
-}
-
 // docs/specs/node-stats AC-5
 #[test]
 fn cluster_stats_count_the_live_nodes_from_their_leases() {
