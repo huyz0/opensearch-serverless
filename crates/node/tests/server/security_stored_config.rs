@@ -13,7 +13,9 @@ use oss_format::DocKind;
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_meta::DocSet;
 use oss_node::security_auth::{AuthGuard, Authenticator};
-use oss_node::security_route::{SecurityService, account_routes, config_routes, routes};
+use oss_node::security_route::{
+    SecurityService, account_routes, compat_routes, config_routes, routes,
+};
 use oss_node::security_runtime::SecurityRuntime;
 use oss_node::security_state::{Clock, SecurityState};
 use oss_rest::{Router, Server};
@@ -83,6 +85,7 @@ pub(crate) fn rig() -> Rig {
     .expect("audit");
     let auth = Arc::new(Authenticator::new(Arc::clone(&state), clock));
     let router = routes(Router::new(), &service).expect("routes");
+    let router = compat_routes(router, &service, Some(&state)).expect("compat routes");
     let router = config_routes(router, &service, &state).expect("config routes");
     let router =
         oss_node::security_route::audit_routes(router, &service, &audit).expect("audit routes");
@@ -397,6 +400,14 @@ fn a_disabled_endpoint_refuses_the_role_but_never_the_static_administrator() {
             "plugins.security.restapi.endpoints_disabled.all_access.INTERNALUSERS",
             "*",
         ),
+        (
+            "plugins.security.restapi.endpoints_disabled.ops.ROLES",
+            "PUT,PATCH",
+        ),
+        (
+            "plugins.security.restapi.endpoints_disabled.ops.ACTIONGROUPS",
+            "GET",
+        ),
     ]));
     r.now.fetch_add(INTERVAL + 1, Ordering::SeqCst);
     let user = "u:Zz9!longEnough";
@@ -413,4 +424,13 @@ fn a_disabled_endpoint_refuses_the_role_but_never_the_static_administrator() {
         403
     );
     assert_eq!(call(&r, ADMIN, "GET", "/internalusers", None).0, 200);
+    // The whole-kind write and read forms of a disabled endpoint are refused too
+    // (docs/specs/security-parity AC-13, AC-12).
+    let role = r#"{"x":{"cluster_permissions":["cluster_monitor"]}}"#;
+    assert_eq!(call(&r, user, "PUT", "/roles", Some(role)).0, 403);
+    let add = r#"[{"op":"add","path":"/x","value":{"cluster_permissions":["cluster_monitor"]}}]"#;
+    assert_eq!(call(&r, user, "PATCH", "/roles", Some(add)).0, 403);
+    assert_eq!(call(&r, user, "GET", "/actiongroup", None).0, 403);
+    assert_eq!(call(&r, user, "GET", "/actiongroups", None).0, 403);
+    assert_eq!(call(&r, ADMIN, "PUT", "/roles", Some(role)).0, 200);
 }

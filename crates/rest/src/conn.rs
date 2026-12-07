@@ -359,6 +359,9 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             return refuse(&mut resp, &e, wants_open, has_body);
         }
     };
+    if let Some(warning) = shared.router.deprecation(path) {
+        resp.set_warning(warning);
+    }
     if let Some(authorizer) = shared.router.authorizer() {
         let authorization = Authorization {
             identity: principal.as_deref(),
