@@ -6,7 +6,7 @@ use super::MAX_CONFIRM_KEY_BYTES;
 use super::{MAX_CONFIRM_BYTES, MAX_CONFIRM_FILES};
 
 /// One extent of a blob a holder copies.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct CopyFile {
     /// The blob's key.
     pub key: String,
