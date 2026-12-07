@@ -10,6 +10,9 @@ use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 
 pub mod index_sink;
+mod reload;
+
+pub use reload::Reload;
 pub mod webhook;
 
 use crate::security_runtime::SecurityRuntime;

@@ -180,3 +180,157 @@ fn every_node_lists_the_certificates_its_edge_loaded() {
     assert_eq!(legacy.status, 200, "{}", legacy.text());
     assert_eq!(json(&legacy), s);
 }
+
+fn set(n: &Node, key: &str, value: bool) {
+    let body = format!(r#"{{"persistent":{{"{key}":{value}}}}}"#);
+    let r = call(n, ADMIN, "PUT", "/_cluster/settings", Some(&body));
+    assert_eq!(r.status, 200, "{key}: {}", r.text());
+}
+
+fn reload(n: &Node, who: &str, cert_type: &str) -> support::Reply {
+    call(
+        n,
+        who,
+        "PUT",
+        &format!("{API}/ssl/{cert_type}/reloadcerts"),
+        None,
+    )
+}
+
+fn leaf_serial(n: &Node) -> String {
+    let v = json(&call(
+        n,
+        ADMIN,
+        "GET",
+        &format!("{API}/certificates/_local"),
+        None,
+    ));
+    v["nodes"]["n1"]["certificates"]["http"][1]["serial_number"]
+        .as_str()
+        .expect("serial")
+        .to_owned()
+}
+
+fn write_server(pki: &crate::boot_security_cert::Pki, name: &str) {
+    let server = rcgen::generate_simple_self_signed(vec![name.to_owned()]).expect("cert");
+    std::fs::write(&pki.cert, server.cert.pem()).expect("cert");
+    std::fs::write(&pki.key, server.key_pair.serialize_pem()).expect("key");
+}
+
+// docs/specs/security-parity AC-66
+// docs/specs/security-parity AC-67
+#[test]
+fn a_reload_serves_new_files_only_when_the_settings_allow_it() {
+    let dir = TempDir::new("certs-reload");
+    let pki = pki(&dir);
+    let n = boot(&dir, &pki);
+    setup(&n);
+    let r = reload(&n, ADMIN, "http");
+    assert_eq!(r.status, 403, "closed by default: {}", r.text());
+    set(&n, "plugins.security.restapi.admin.enabled", true);
+    let r = reload(&n, READER, "http");
+    assert_eq!(r.status, 403, "the info role does not reload: {}", r.text());
+    let r = reload(&n, ADMIN, "http");
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert_eq!(
+        json(&r)["message"],
+        "no handler found for uri [/_plugins/_security/api/ssl/http/reloadcerts] and method \
+         [PUT]. In order to use SSL reload functionality set \
+         plugins.security.ssl_cert_reload_enabled to true"
+    );
+    set(&n, "plugins.security.ssl_cert_reload_enabled", true);
+    let first = leaf_serial(&n);
+    let r = reload(&n, ADMIN, "HTTP");
+    assert_eq!(
+        (r.status, r.text().as_str()),
+        (200, r#"{"message":"updated http certs"}"#),
+        "unchanged files"
+    );
+    assert_eq!(leaf_serial(&n), first);
+    let r = reload(&n, ADMIN, "transport");
+    assert_eq!(
+        (r.status, r.text().as_str()),
+        (
+            400,
+            r#"{"status":"BAD_REQUEST","message":"SSL for transport is disabled"}"#
+        )
+    );
+    let r = reload(&n, ADMIN, "transport_client");
+    assert_eq!(r.status, 403, "{}", r.text());
+    assert!(
+        r.text().contains("invalid uri path, please use"),
+        "{}",
+        r.text()
+    );
+    write_server(&pki, "localhost");
+    let r = reload(&n, ADMIN, "http");
+    assert_eq!(r.status, 200, "same names: {}", r.text());
+    let second = leaf_serial(&n);
+    assert_ne!(second, first, "the view follows the reload");
+    write_server(&pki, "other.example");
+    let r = reload(&n, ADMIN, "http");
+    assert_eq!(r.status, 500, "{}", r.text());
+    assert!(
+        r.text().contains("differ from the loaded ones"),
+        "{}",
+        r.text()
+    );
+    assert_eq!(leaf_serial(&n), second, "a refusal keeps the view");
+    set(
+        &n,
+        "plugins.security.ssl.http.enforce_cert_reload_dn_verification",
+        false,
+    );
+    let r = reload(&n, ADMIN, "http");
+    assert_eq!(r.status, 200, "names unchecked: {}", r.text());
+    assert_ne!(leaf_serial(&n), second);
+    let legacy = call(
+        &n,
+        ADMIN,
+        "PUT",
+        "/_opendistro/_security/api/ssl/http/reloadcerts",
+        None,
+    );
+    assert_eq!(legacy.status, 200, "{}", legacy.text());
+    let outcomes = reload_outcomes(&dir, 6);
+    assert_eq!(
+        outcomes,
+        [
+            "unchanged",
+            "SSL for transport is disabled",
+            "updated",
+            "the new certificates' subject DNs, issuer DNs or SANs differ from the loaded ones",
+            "updated",
+            "unchanged",
+        ],
+        "every reload past the settings is audited by the route"
+    );
+}
+
+/// The outcomes of the audited reloads, once `count` are written.
+// The test reads its own small audit file whole.
+#[allow(clippy::disallowed_methods)]
+fn reload_outcomes(dir: &TempDir, count: usize) -> Vec<String> {
+    let until = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(10))
+        .expect("deadline");
+    loop {
+        let text = std::fs::read_to_string(dir.path().join("audit.log")).unwrap_or_default();
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .filter(|l| l.contains("SSL_CERTS_RELOAD"))
+            .map(|l| serde_json::from_str(l).expect("json"))
+            .collect();
+        if lines.len() >= count || std::time::Instant::now() > until {
+            for l in &lines {
+                assert_eq!(l["audit_request_effective_user"], "admin", "{l}");
+                assert_eq!(l["audit_node_id"], "n1", "{l}");
+            }
+            return lines
+                .iter()
+                .map(|l| l["outcome"].as_str().expect("outcome").to_owned())
+                .collect();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}

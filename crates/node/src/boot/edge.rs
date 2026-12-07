@@ -122,7 +122,29 @@ pub(super) fn start(
     if let Some(loaded) = edge.certificates() {
         certs.set_http(loaded.iter().map(entry_of).collect());
     }
+    if let Some(reloader) = edge.reloader() {
+        certs.set_reload(std::sync::Arc::new(EdgeReload(reloader)));
+    }
     Ok(Front { edge: Some(edge) })
+}
+
+/// The edge's reloader, as the node's view asks it.
+#[cfg(feature = "edge")]
+struct EdgeReload(std::sync::Arc<oss_edge::reload::Reloader>);
+
+#[cfg(feature = "edge")]
+impl crate::security_certs::CertReload for EdgeReload {
+    fn reload(
+        &self,
+        same_names: bool,
+    ) -> Result<Option<Vec<crate::security_certs::CertEntry>>, String> {
+        Ok(match self.0.reload(same_names)? {
+            oss_edge::reload::Outcome::Unchanged => None,
+            oss_edge::reload::Outcome::Updated { new, .. } => {
+                Some(new.iter().map(entry_of).collect())
+            }
+        })
+    }
 }
 
 /// A certificate as the node's view holds it.

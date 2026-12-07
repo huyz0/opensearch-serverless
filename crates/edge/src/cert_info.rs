@@ -44,38 +44,20 @@ pub fn describe(der: &[u8], has_private_key: bool) -> Option<CertInfo> {
     })
 }
 
-/// The certificates the HTTP listener loaded, as the certificates API lists them: the client-CA
-/// certificates first (no private key), then the key material's chain.
-///
-/// # Errors
-///
-/// A file that cannot be read or holds a certificate that does not parse.
-pub(crate) fn of_files(
-    cert: &std::path::Path,
-    client_ca: Option<&std::path::Path>,
-) -> Result<Vec<CertInfo>, String> {
-    use rustls::pki_types::CertificateDer;
-    use rustls::pki_types::pem::PemObject;
-    // ALLOC: one entry a certificate in the files the edge loaded, once at start.
-    let mut out = Vec::new();
-    let files = client_ca
-        .map(|ca| (ca, false))
+/// The certificates the HTTP listener serves, as the certificates API lists them: the client-CA
+/// certificates first (no private key), then the key material's chain; `None` when one does not
+/// parse.
+pub(crate) fn of_ders<D: AsRef<[u8]>>(
+    chain: &[D],
+    client_ca: Option<&[D]>,
+) -> Option<Vec<CertInfo>> {
+    client_ca
         .into_iter()
-        .chain(std::iter::once((cert, true)));
-    for (path, key) in files {
-        for der in CertificateDer::pem_file_iter(path)
-            // ALLOC: error text at start, once.
-            .map_err(|e| format!("edge certificate {}: {e}", path.display()))?
-        {
-            // ALLOC: error text at start, once.
-            let der = der.map_err(|e| format!("edge certificate {}: {e}", path.display()))?;
-            out.push(describe(&der, key).ok_or_else(|| {
-                // ALLOC: error text at start, once.
-                format!("edge certificate {} does not parse", path.display())
-            })?);
-        }
-    }
-    Ok(out)
+        .flatten()
+        .map(|der| describe(der.as_ref(), false))
+        .chain(chain.iter().map(|der| describe(der.as_ref(), true)))
+        // ALLOC: one entry a certificate the edge loaded, at a load only.
+        .collect()
 }
 
 /// The subject alternative names as `SanParser` prints them: `[type, value]` pairs sorted by

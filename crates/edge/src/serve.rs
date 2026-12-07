@@ -16,6 +16,10 @@ use crate::grpc;
 use crate::preface::{self, Client, Transport};
 use crate::stream::{self, Shared};
 
+/// The TCP listeners' acceptor, replaced whole by a reload; a handshake takes the one current
+/// when it starts.
+pub(crate) type Tls = Arc<std::sync::RwLock<TlsAcceptor>>;
+
 /// What a listener speaks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -28,7 +32,7 @@ pub(crate) enum Kind {
 /// Accepts on `listener` until `stop` fires; a connection past `max_connections` is closed unread.
 pub(crate) async fn accept_loop(
     listener: TcpListener,
-    tls: Option<TlsAcceptor>,
+    tls: Option<Tls>,
     kind: Kind,
     alt_svc: Option<HeaderValue>,
     shared: Arc<Shared>,
@@ -65,14 +69,19 @@ pub(crate) async fn accept_loop(
 async fn connection(
     socket: TcpStream,
     peer: std::net::SocketAddr,
-    tls: Option<TlsAcceptor>,
+    tls: Option<Tls>,
     kind: Kind,
     alt_svc: Option<HeaderValue>,
     shared: Arc<Shared>,
 ) {
     let _ = socket.set_nodelay(true);
     let handshake = shared.config.handshake_timeout;
-    let Some(acceptor) = tls else {
+    let current = tls.map(|t| {
+        t.read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    });
+    let Some(acceptor) = current else {
         h2_connection(socket, kind, alt_svc, shared, Arc::new(Client::at(peer))).await;
         return;
     };

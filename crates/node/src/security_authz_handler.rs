@@ -39,7 +39,7 @@ pub const HANDLER: &[&str] = &[
 ];
 
 /// The certificate APIs, open to any authenticated user here: stock lets a non-administrator
-/// whose role grants `restapi:admin/ssl/certs/info` read them once
+/// whose role grants `restapi:admin/ssl/certs/info` read them (`.../reload` reload them) once
 /// `plugins.security.restapi.admin.enabled` is set, so the handler decides, and it refuses
 /// everyone else with the management API's own answers
 /// ([ADR 0145](../../../docs/adr/0145-certificate-info-reload-and-upgrade-check.md)).
@@ -51,4 +51,9 @@ pub(super) const SSL: &[(&[Method], &str, Rule)] = &[
         Rule::Open,
     ),
     (GET, "/_plugins/_security/api/ssl/certs", Rule::Open),
+    (
+        &[Method::Put],
+        "/_plugins/_security/api/ssl/{certType}/reloadcerts",
+        Rule::Open,
+    ),
 ];

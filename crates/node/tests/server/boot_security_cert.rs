@@ -26,8 +26,8 @@ const API: &str = "/_plugins/_security/api";
 pub(crate) struct Pki {
     ca: (rcgen::Certificate, KeyPair),
     server_der: rustls::pki_types::CertificateDer<'static>,
-    cert: PathBuf,
-    key: PathBuf,
+    pub(crate) cert: PathBuf,
+    pub(crate) key: PathBuf,
     ca_pem: PathBuf,
 }
 

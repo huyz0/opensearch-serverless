@@ -58,27 +58,18 @@ fn dates_and_addresses_are_javas_forms() {
 
 // docs/specs/security-parity AC-61
 #[test]
-fn the_loaded_files_list_the_client_ca_first_then_the_key_material() {
-    let dir = std::env::temp_dir().join(format!("oss-cert-info-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
-    let pem = include_str!("../../../fixtures/x500-names/cert-info/c.pem");
-    let cert = dir.join("cert.pem");
-    let ca = dir.join("ca.pem");
-    std::fs::write(&cert, pem).expect("cert");
-    std::fs::write(&ca, format!("{pem}{pem}")).expect("ca");
-    let listed = of_files(&cert, Some(&ca)).expect("loads");
+fn the_client_ca_comes_first_then_the_key_material() {
+    let pem = include_bytes!("../../../fixtures/x500-names/cert-info/c.pem");
+    let der = CertificateDer::from_pem_slice(pem).expect("pem");
+    let chain = [der.clone()];
+    let ca = [der.clone(), der];
+    let listed = of_ders(&chain, Some(&ca)).expect("parses");
     let keys: Vec<bool> = listed.iter().map(|c| c.has_private_key).collect();
     assert_eq!(keys, [false, false, true]);
-    assert_eq!(of_files(&cert, None).expect("loads").len(), 1);
-    std::fs::write(
-        &cert,
-        "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
-    )
-    .expect("bad");
+    assert_eq!(of_ders(&chain, None).expect("parses").len(), 1);
+    let bad = [CertificateDer::from(vec![0u8; 3])];
     assert!(
-        of_files(&cert, None).is_err(),
+        of_ders(&bad, None).is_none(),
         "a certificate that does not parse"
     );
-    assert!(of_files(&dir.join("missing.pem"), None).is_err());
-    let _ = std::fs::remove_dir_all(&dir);
 }
