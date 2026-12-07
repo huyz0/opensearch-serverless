@@ -45,6 +45,8 @@ pub struct PluginGates {
     /// `serverless.search.pipelines.enabled`: the search pipeline routes, the
     /// pipeline a search runs and `index.search.default_pipeline`.
     pub search_pipelines: Arc<AtomicBool>,
+    /// The `plugins.security.*` settings the security routes follow.
+    pub security: Arc<crate::security_runtime::SecurityRuntime>,
     /// The `serverless.split.*` settings: unit splits and their size.
     #[cfg(feature = "writer")]
     pub split: crate::writer::SplitSwitch,
@@ -107,6 +109,7 @@ impl PluginGates {
         if let Ok(on) = crate::ism_setting::ISM_NOOP_ACTIONS.get(held) {
             crate::ism_setting::set_noop_accepted(on);
         }
+        self.security.apply(held);
         #[cfg(feature = "coordinator")]
         if let Ok(on) = crate::settings::replicas::REPLICAS_ACCEPT.get(held) {
             oss_coordinator::indices::replicas::set_accepted(on);

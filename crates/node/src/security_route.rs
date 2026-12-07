@@ -9,9 +9,8 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_coordinator::security::{
-    ALL_ACCESS, Answer, Config, Kind, Who, authinfo_in, builtin, deleted, missing,
-    needs_credentials, password_ok, protection, read_builtin, render, saved, validate,
-    weak_password, with_hash,
+    Answer, Config, Kind, Who, authinfo_in, builtin, deleted, missing, needs_credentials,
+    password_ok, protection, read_builtin, render, saved, validate, weak_password, with_hash,
 };
 use oss_doc::mapping::json::{Json, parse};
 use oss_format::{DocKind, MAX_DOC_BYTES};
@@ -24,6 +23,7 @@ mod audit;
 mod dashboards;
 mod patch;
 mod probes;
+mod stored;
 
 pub use account::account_routes;
 pub use admin::config_routes;
@@ -59,6 +59,9 @@ pub struct SecurityService {
     jwt: Option<oss_coordinator::security::Rules>,
     openid: Option<(oss_coordinator::security::Rules, String)>,
     ldap: Option<crate::security_ldap::LdapSettings>,
+    /// The sixth set, where `securityconfig` is stored.
+    stored: Option<DocSet>,
+    runtime: Option<Arc<crate::security_runtime::SecurityRuntime>>,
 }
 
 impl SecurityService {
@@ -90,6 +93,8 @@ impl SecurityService {
             jwt: None,
             openid: None,
             ldap: None,
+            stored: None,
+            runtime: None,
         })
     }
 
@@ -135,27 +140,6 @@ impl SecurityService {
     pub fn with_ldap(mut self, settings: crate::security_ldap::LdapSettings) -> Self {
         self.ldap = Some(settings);
         self
-    }
-
-    /// The `securityconfig` answer for the domains this node has.
-    pub(super) fn securityconfig(&self) -> String {
-        let config = match &self.openid {
-            Some((rules, url)) => oss_coordinator::security::securityconfig_openid(rules, url),
-            None => oss_coordinator::security::securityconfig(self.jwt.as_ref()),
-        };
-        let Some(l) = &self.ldap else { return config };
-        let host = format!("{}:{}", l.address.host, l.address.port);
-        oss_coordinator::security::securityconfig_ldap(
-            &config,
-            &oss_coordinator::security::LdapView {
-                host: &host,
-                tls: l.address.tls,
-                bind_dn: l.bind_dn.as_deref(),
-                user_base: &l.user_base,
-                user_search: &l.user_search,
-                username_attribute: &l.username_attribute,
-            },
-        )
     }
 
     pub(super) fn changed(&self) {
@@ -268,6 +252,9 @@ impl SecurityService {
                 if !password_ok(&password) {
                     return Err(weak_password());
                 }
+                if let Some(refused) = self.password_rule(&password) {
+                    return Err(refused);
+                }
                 let hashed = bcrypt::hash(&password, self.cost).map_err(|_| refused_hash())?;
                 Some(hashed)
             }
@@ -292,6 +279,9 @@ impl SecurityService {
             .map(|n| n.into_owned())
             .ok_or_else(|| RestError::illegal_argument("a name is required"))?;
         if let Some(refused) = self.admin_only(req)? {
+            return resp.send(refused.status, JSON, refused.body.as_bytes());
+        }
+        if let Some(refused) = self.endpoint_disabled(req, kind)? {
             return resp.send(refused.status, JSON, refused.body.as_bytes());
         }
         if req.method() != Method::Get
@@ -481,7 +471,7 @@ pub(crate) fn who_of<'r>(req: &'r Request<'_>) -> Who<'r> {
 pub fn admin_refusal(config: &Config, who: Who<'_>) -> Option<Answer> {
     let name = who.name;
     let roles = config.roles_of(who);
-    if roles.iter().any(|r| r == ALL_ACCESS) {
+    if config.is_admin(who) || config.grants_admin(&roles) {
         return None;
     }
     // ALLOC: one message on a refused request.

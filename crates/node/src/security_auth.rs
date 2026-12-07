@@ -6,7 +6,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use oss_coordinator::security::{admissible, basic};
+use oss_coordinator::security::{DomainKind, admissible, basic};
 use oss_rest::Identity;
 
 use crate::security_jwt::Jwt;
@@ -70,6 +70,8 @@ pub struct Authenticator {
     capacity: usize,
     clock: Clock,
     jwt: Option<Jwt>,
+    /// Which stored domain kind the token domain answers to.
+    jwt_kind: DomainKind,
     directory: Option<crate::security_ldap::Ldap>,
     directory_running: AtomicUsize,
     directory_passed: Mutex<HashMap<(String, u64), Directed>>,
@@ -115,6 +117,7 @@ impl Authenticator {
             capacity: MAX_CACHED,
             clock,
             jwt: None,
+            jwt_kind: DomainKind::Jwt,
             directory: None,
             directory_running: AtomicUsize::new(0),
             directory_passed: Mutex::new(HashMap::new()),
@@ -143,8 +146,13 @@ impl Authenticator {
         match settings {
             None => self,
             Some(s) => {
+                let mut this = self;
+                this.jwt_kind = match &s.keys {
+                    crate::security_setting::Keys::Discovered(_) => DomainKind::Openid,
+                    crate::security_setting::Keys::Fixed(_) => DomainKind::Jwt,
+                };
                 let now: crate::security_jwt::WallClock = Arc::new(crate::security_jwt::wall_secs);
-                self.with_jwt(domain(s, &crate::security_fetch::http_fetch(), &now, true))
+                this.with_jwt(domain(s, &crate::security_fetch::http_fetch(), &now, true))
             }
         }
     }
@@ -280,6 +288,8 @@ impl Authenticator {
         let slot = self.slot().ok_or(Refusal::Throttled)?;
         let verified = jwt.verify(token);
         drop(slot);
+        // A stored configuration may switch the token domain off, or skip a subject.
+        let verified = verified.filter(|c| config.stored().allows(self.jwt_kind, Some(&c.subject)));
         match verified.filter(|c| admissible(&config, c)) {
             Some(claims) => Ok(Identity::token(Arc::from(claims.subject), claims.roles)),
             None => {
@@ -313,11 +323,21 @@ impl Authenticator {
     /// other against the directory when there is one.
     fn admit_basic(&self, header: Option<&str>) -> Result<Arc<Identity>, Refusal> {
         let (user, password) = header.and_then(basic).ok_or(Refusal::Unauthorized)?;
-        if let Some(directory) = &self.directory {
-            let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
-            if config.user(&user).is_none() && !config.is_admin(user.as_str()) {
-                return self.admit_directory(directory, &config, &user, &password);
+        let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
+        // The static administrator is no stored domain's: it signs in whatever is stored.
+        if config.is_admin(user.as_str()) {
+            return self.authenticate(&user, &password).map(Identity::stored);
+        }
+        if let Some(directory) = &self.directory
+            && config.user(&user).is_none()
+        {
+            if !config.stored().allows(DomainKind::Ldap, Some(&user)) {
+                return Err(Refusal::Unauthorized);
             }
+            return self.admit_directory(directory, &config, &user, &password);
+        }
+        if !config.stored().allows(DomainKind::Basic, Some(&user)) {
+            return Err(Refusal::Unauthorized);
         }
         self.authenticate(&user, &password).map(Identity::stored)
     }
