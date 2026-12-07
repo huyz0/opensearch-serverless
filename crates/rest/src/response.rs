@@ -418,6 +418,30 @@ pub struct BodyWriter<'r, 'a> {
 }
 
 impl BodyWriter<'_, '_> {
+    /// Flushes one complete, prebuilt piece on a chunked response.
+    ///
+    /// # Errors
+    ///
+    /// The response is filtered, not chunked, or the connection fails.
+    pub fn write_transport_chunk(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let resp = &mut self.resp;
+        if resp.state != State::Chunked || resp.filter.is_some() || resp.head_only {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a transport chunk needs an unfiltered chunked body",
+            ));
+        }
+        if !bytes.is_empty() {
+            resp.flush_body()?;
+            resp.out.write_all(hex(bytes.len(), &mut [0; 16]))?;
+            resp.out.write_all(b"\r\n")?;
+            resp.out.write_all(bytes)?;
+            resp.out.write_all(b"\r\n")?;
+            resp.out.flush()?;
+        }
+        Ok(())
+    }
+
     /// Sends what is buffered and ends the body. A known-length body must
     /// have been written in full.
     pub fn finish(self) -> Result<(), RestError> {

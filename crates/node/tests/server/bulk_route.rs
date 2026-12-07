@@ -2,6 +2,7 @@
 
 use crate::support;
 
+mod duplex;
 mod streaming;
 
 use std::net::TcpListener;
@@ -81,6 +82,10 @@ fn rig(slice_bytes: usize) -> Rig {
 }
 
 fn rig_in(slice_bytes: usize, memory: &MemoryBudget) -> Rig {
+    rig_mode(slice_bytes, memory, false)
+}
+
+fn rig_mode(slice_bytes: usize, memory: &MemoryBudget, streaming: bool) -> Rig {
     let store = Arc::new(Emulator::new(1 << 30, 7));
     let log =
         NodeLogStore::new(Arc::clone(&store) as Arc<dyn BlobStore>, "", "node-1").expect("names");
@@ -103,15 +108,18 @@ fn rig_in(slice_bytes: usize, memory: &MemoryBudget) -> Rig {
     )
     .expect("opens");
     let budget = BulkBudget::new(1 << 20, 2);
-    let service = Arc::new(BulkService::new(
-        role,
-        budget.clone(),
-        StreamConfig {
-            slice_bytes,
-            max_wait: Duration::from_secs(5),
-        },
-        [0; 6],
-    ));
+    let service = Arc::new(
+        BulkService::new(
+            role,
+            budget.clone(),
+            StreamConfig {
+                slice_bytes,
+                max_wait: Duration::from_secs(5),
+            },
+            [0; 6],
+        )
+        .with_streaming(streaming),
+    );
     let router = routes(Router::new(), Arc::clone(&service)).expect("routes");
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let server = Server::start(listener, support::server_config(), router, memory).expect("starts");

@@ -120,7 +120,10 @@ fn serve_requests(
         query,
         bound,
     } = w;
-    let mut inbound = Inbound::new(&timed, &mut read_buf[..]);
+    let mut inbound = Inbound::new(&timed, &mut read_buf[..]).with_batch_timer(
+        |timed, deadline| timed.set_batch_deadline(deadline),
+        |timed| timed.batch_elapsed(),
+    );
     let mut served = false;
     // The permit a resumed request already holds, used by its first request.
     let mut reserved = None;

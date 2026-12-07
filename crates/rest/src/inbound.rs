@@ -6,6 +6,7 @@
 //! body passes through this buffer only for chunk framing.
 
 use std::io::{self, Read};
+use std::time::Instant;
 
 /// A connection's buffered read side.
 pub(crate) trait Source {
@@ -18,6 +19,12 @@ pub(crate) trait Source {
     fn fill(&mut self) -> io::Result<usize>;
     /// Reads into `out`: buffered bytes first, then the socket.
     fn read_into(&mut self, out: &mut [u8]) -> io::Result<usize>;
+    /// A temporary read deadline for batching on a live streaming transport.
+    fn set_batch_deadline(&self, _deadline: Option<Instant>) {}
+    /// A read ended at the temporary batch deadline.
+    fn batch_elapsed(&self) -> bool {
+        false
+    }
 }
 
 /// A buffered reader over `R` with a fixed buffer.
@@ -27,6 +34,13 @@ pub(crate) struct Inbound<R, B> {
     buf: B,
     start: usize,
     end: usize,
+    batch_timer: Option<BatchTimer<R>>,
+}
+
+#[derive(Debug)]
+struct BatchTimer<R> {
+    set: fn(&R, Option<Instant>),
+    elapsed: fn(&R) -> bool,
 }
 
 impl<R: Read, B: AsMut<[u8]> + AsRef<[u8]>> Inbound<R, B> {
@@ -36,7 +50,17 @@ impl<R: Read, B: AsMut<[u8]> + AsRef<[u8]>> Inbound<R, B> {
             buf,
             start: 0,
             end: 0,
+            batch_timer: None,
         }
+    }
+
+    pub(crate) fn with_batch_timer(
+        mut self,
+        set: fn(&R, Option<Instant>),
+        elapsed: fn(&R) -> bool,
+    ) -> Self {
+        self.batch_timer = Some(BatchTimer { set, elapsed });
+        self
     }
 
     /// Takes the buffered bytes into `out`, as many as fit, and returns how
@@ -106,6 +130,18 @@ impl<R: Read, B: AsMut<[u8]> + AsRef<[u8]>> Source for Inbound<R, B> {
             return Ok(self.take_buffered(out));
         }
         self.src.read(out)
+    }
+
+    fn set_batch_deadline(&self, deadline: Option<Instant>) {
+        if let Some(timer) = &self.batch_timer {
+            (timer.set)(&self.src, deadline);
+        }
+    }
+
+    fn batch_elapsed(&self) -> bool {
+        self.batch_timer
+            .as_ref()
+            .is_some_and(|timer| (timer.elapsed)(&self.src))
     }
 }
 

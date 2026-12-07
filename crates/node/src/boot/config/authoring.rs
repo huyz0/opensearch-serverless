@@ -10,6 +10,8 @@ pub struct AuthoringConfig {
     pub index_templates: bool,
     /// `serverless.ingest.pipelines.enabled`: serve the pipeline routes and run the pipeline a write names. On by default: a write holds the run's two buffers of the request pool only from its first read of the pipelines, which a write that names none never makes.
     pub ingest_pipelines: bool,
+    /// `OSS_BULK_STREAMING_ENABLED` enables full-duplex Streaming Bulk.
+    pub bulk_streaming: bool,
     /// `serverless.search.pipelines.enabled`: serve the search pipeline routes and run the pipeline a search names. Off by default; read from the cluster register at start and followed live.
     pub search_pipelines: bool,
     /// `serverless.notifications.enabled`: serve the notifications config routes. On by default.
@@ -23,6 +25,7 @@ pub(in crate::boot) fn read(
     Ok(AuthoringConfig {
         index_templates: flag("OSS_INDEX_TEMPLATES", "true")?,
         ingest_pipelines: flag("OSS_INGEST_PIPELINES", "true")?,
+        bulk_streaming: flag("OSS_BULK_STREAMING_ENABLED", "false")?,
         search_pipelines: flag("OSS_SEARCH_PIPELINES", "false")?,
         notifications: flag("OSS_NOTIFICATIONS", "true")?,
     })
@@ -67,6 +70,12 @@ mod tests {
         ] {
             assert!(NodeConfig::from_lookup(lookup(&with(&[(name, "yes")]))).is_err());
         }
+    }
+
+    #[test]
+    fn bulk_streaming_is_an_explicit_transport_setting() {
+        assert!(!config(&[]).bulk_streaming);
+        assert!(config(&[("OSS_BULK_STREAMING_ENABLED", "true")]).bulk_streaming);
     }
 
     #[test]

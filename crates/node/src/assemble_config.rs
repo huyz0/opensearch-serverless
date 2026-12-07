@@ -22,6 +22,8 @@ pub struct Config {
     pub bulk_holders: usize,
     /// How a `_bulk` body streams.
     pub bulk: StreamConfig,
+    /// Whether this node streams bulk responses during uploads.
+    pub bulk_streaming: bool,
     /// How long a store call waits for a free I/O buffer before it is refused as busy; zero refuses at once.
     pub store_buffer_wait: Duration,
     /// The buffer a point-in-time request holds.
@@ -196,6 +198,7 @@ impl Config {
             bulk_bytes: 64 << 20,
             bulk_holders: 64,
             bulk: StreamConfig::default(),
+            bulk_streaming: false,
             store_buffer_wait: Duration::from_secs(5),
             pit_buffer_bytes: MAX_POINT_IN_TIME_BYTES,
             index_templates: false,

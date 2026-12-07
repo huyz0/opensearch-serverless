@@ -6,6 +6,8 @@ use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use oss_types::settings::{BoolSetting, Scope, Setting};
+
 use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
 use oss_writer::bulk::{
     Bulk, BulkBudget, ChargedBody, Defaults, StreamConfig, stream, stream_charged, write_open,
@@ -19,6 +21,17 @@ use crate::writer::{RoleTarget, WriterRole};
 
 #[path = "bulk_streaming_route.rs"]
 mod streaming;
+
+/// Enables the full-duplex bulk endpoint on this node's transport.
+pub const BULK_STREAMING_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.write.bulk_streaming.enabled",
+    false,
+    Scope::Node,
+    "Serve Streaming Bulk requests with results emitted while each upload is open.",
+);
+
+/// Streaming Bulk's setting for the node settings registry.
+pub static SETTINGS: &[&Setting] = &[BULK_STREAMING_ENABLED.setting()];
 
 /// The least a bulk with a declared length takes from the budget.
 const MIN_GRANT: usize = 64 << 10;
@@ -60,6 +73,7 @@ pub struct BulkService {
     ids: IdLanes,
     ingest: Option<Arc<IngestPipelines>>,
     scripts: Option<Arc<dyn oss_types::stored_scripts::StoredScripts>>,
+    streaming: bool,
 }
 
 /// A request body as a reader: each chunk is copied out whole, so the buffer
@@ -130,7 +144,15 @@ impl BulkService {
             ids: IdLanes::new(address),
             ingest: None,
             scripts: None,
+            streaming: false,
         }
+    }
+
+    /// Enables full-duplex Streaming Bulk on this service.
+    #[must_use]
+    pub fn with_streaming(mut self, enabled: bool) -> Self {
+        self.streaming = enabled;
+        self
     }
 
     /// The same, resolving a script named by `id` in an update item through
@@ -304,5 +326,5 @@ pub fn routes(router: Router, service: Arc<BulkService>) -> Result<Router, Route
             )?;
         }
     }
-    streaming::routes(router)
+    streaming::routes(router, &service)
 }

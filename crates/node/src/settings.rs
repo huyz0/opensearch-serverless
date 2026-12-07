@@ -68,6 +68,8 @@ fn providers() -> Vec<&'static [&'static Setting]> {
         #[cfg(feature = "writer")]
         crate::writer::SPLIT_SETTINGS,
         #[cfg(feature = "writer")]
+        crate::bulk_route::SETTINGS,
+        #[cfg(feature = "writer")]
         oss_writer::log::settings::SETTINGS,
         #[cfg(feature = "writer")]
         oss_writer::admission::settings::SETTINGS,

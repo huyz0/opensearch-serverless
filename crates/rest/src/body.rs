@@ -20,6 +20,10 @@ use oss_mem::{BufferPool, Exhausted, MemoryBudget, Pool, PooledBuffer, Reservati
 use crate::error::RestError;
 use crate::inbound::Source;
 
+#[path = "body_streaming.rs"]
+mod streaming;
+pub use streaming::TransportPiece;
+
 /// The label a refused body carries in its `circuit_breaking_exception`,
 /// as OpenSearch's in-flight requests breaker labels it.
 pub(crate) const BREAKER_LABEL: &str = "<http_request>";
@@ -121,6 +125,8 @@ pub(crate) enum Chunk {
     Data(u64),
     /// Expecting the line ending after a chunk's data.
     DataEnd,
+    /// Reading trailers after the final chunk, with this many bytes consumed.
+    Trailers(usize),
 }
 
 /// The longest chunk-size line (size and extensions) accepted.
@@ -137,6 +143,7 @@ pub struct Body<'a> {
     budget: &'a MemoryBudget,
     retained: Option<Reservation>,
     inflate: Option<inflate::Inflate>,
+    transport_tail: Option<usize>,
 }
 
 impl std::fmt::Debug for Body<'_> {
@@ -167,6 +174,7 @@ impl<'a> Body<'a> {
             budget,
             retained: None,
             inflate: None,
+            transport_tail: None,
         }
     }
 
@@ -302,6 +310,7 @@ impl<'a> Body<'a> {
                     self.consume_line();
                     self.framing = Framing::Chunked(Chunk::Size);
                 }
+                Framing::Chunked(Chunk::Trailers(total)) => self.trailer(total)?,
             }
         }
     }
@@ -392,8 +401,7 @@ impl<'a> Body<'a> {
         }
         self.consume_line();
         if size == 0 {
-            self.trailers()?;
-            self.framing = Framing::Empty;
+            self.framing = Framing::Chunked(Chunk::Trailers(0));
             return Ok(());
         }
         if self.read.saturating_add(size) > self.max {
@@ -403,20 +411,20 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    /// Reads and drops the trailer section, bounded by the header limit.
-    fn trailers(&mut self) -> Result<(), RestError> {
-        let mut total: usize = 0;
-        loop {
-            let len = self.line(self.max_trailer)?;
-            self.consume_line();
-            if len == 0 {
-                return Ok(());
-            }
-            total = total.saturating_add(len).saturating_add(2);
-            if total > self.max_trailer {
-                return Err(malformed("chunked trailer too long"));
-            }
+    /// Reads one trailer line, preserving progress across a batch deadline.
+    fn trailer(&mut self, total: usize) -> Result<(), RestError> {
+        let len = self.line(self.max_trailer)?;
+        self.consume_line();
+        if len == 0 {
+            self.framing = Framing::Empty;
+            return Ok(());
         }
+        let total = total.saturating_add(len).saturating_add(2);
+        if total > self.max_trailer {
+            return Err(malformed("chunked trailer too long"));
+        }
+        self.framing = Framing::Chunked(Chunk::Trailers(total));
+        Ok(())
     }
 }
 

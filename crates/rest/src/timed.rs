@@ -26,6 +26,8 @@ pub(crate) struct Timed<'s> {
     min_rate: u64,
     blocked: Cell<Duration>,
     moved: Cell<u64>,
+    batch_deadline: Cell<Option<Instant>>,
+    batch_elapsed: Cell<bool>,
 }
 
 impl<'s> Timed<'s> {
@@ -36,6 +38,8 @@ impl<'s> Timed<'s> {
             min_rate: min_rate.max(1),
             blocked: Cell::new(Duration::ZERO),
             moved: Cell::new(0),
+            batch_deadline: Cell::new(None),
+            batch_elapsed: Cell::new(false),
         }
     }
 
@@ -43,6 +47,16 @@ impl<'s> Timed<'s> {
     pub(crate) fn restart(&self) {
         self.blocked.set(Duration::ZERO);
         self.moved.set(0);
+        self.set_batch_deadline(None);
+    }
+
+    pub(crate) fn set_batch_deadline(&self, deadline: Option<Instant>) {
+        self.batch_deadline.set(deadline);
+        self.batch_elapsed.set(false);
+    }
+
+    pub(crate) fn batch_elapsed(&self) -> bool {
+        self.batch_elapsed.get()
     }
 
     /// The blocked time left, or `TimedOut` when it is spent.
@@ -84,7 +98,31 @@ impl<'s> Timed<'s> {
 
 impl Read for &Timed<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.charge(|s, t| s.set_read_timeout(Some(t)), |mut s| s.read(buf))
+        let Some(deadline) = self.batch_deadline.get() else {
+            return self.charge(|s, t| s.set_read_timeout(Some(t)), |mut s| s.read(buf));
+        };
+        let until_batch = deadline.saturating_duration_since(Instant::now());
+        let budget = self.remaining()?;
+        if until_batch.is_zero() {
+            self.batch_elapsed.set(true);
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let result = self.charge(
+            |s, remaining| s.set_read_timeout(Some(remaining.min(until_batch))),
+            |mut s| s.read(buf),
+        );
+        if until_batch <= budget
+            && Instant::now() >= deadline
+            && result.as_ref().is_err_and(|error| {
+                matches!(
+                    error.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                )
+            })
+        {
+            self.batch_elapsed.set(true);
+        }
+        result
     }
 }
 

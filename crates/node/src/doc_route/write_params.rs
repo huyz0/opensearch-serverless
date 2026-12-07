@@ -28,7 +28,7 @@ fn timeout(value: &str) -> Result<(), RestError> {
 }
 
 /// `all`, `default` or a whole number from 0, as `ActiveShardCount` reads it.
-fn active_shards(value: &str) -> Result<(), RestError> {
+pub(crate) fn active_shards(value: &str) -> Result<(), RestError> {
     if matches!(value, "all" | "default") || value.parse::<u32>().is_ok() {
         return Ok(());
     }

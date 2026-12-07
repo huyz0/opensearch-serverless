@@ -44,7 +44,7 @@ mod trusted;
 
 pub use admission::{Decision, Permit, QueueEvent, SearchAdmission};
 pub use authorizer::{Authorization, Authorizer};
-pub use body::Body;
+pub use body::{Body, TransportPiece};
 pub use config::{ConfigError, ServerConfig};
 pub use error::{Exception, Meta, RestError};
 pub use guard::{Admission, Denial, Guard, Identity, Verdict};

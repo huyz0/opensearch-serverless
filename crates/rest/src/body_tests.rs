@@ -239,3 +239,84 @@ fn a_coded_body_reserves_its_output_buffer_and_is_refused_when_the_pool_is_short
     assert_eq!(collect(&mut body).expect("reads"), b"hello");
     assert!(body.is_done());
 }
+
+#[test]
+fn bulk_transport_pieces_keep_their_boundaries_inside_a_fixed_buffer() {
+    let b = budget(1 << 16);
+    let bufs = Arc::new(BodyBuffers::new(&b, 4, 1).expect("fits"));
+    let bytes = b"7\r\nabcdefg\r\n2\r\nhi\r\n0\r\nX: 1\r\n\r\nNEXT";
+    let mut inbound = Inbound::new(&bytes[..], [0u8; 64]);
+    let buffer = bufs.checkout(Duration::ZERO).ok();
+    let mut body = Body::new(
+        &mut inbound,
+        Framing::Chunked(Chunk::Size),
+        buffer,
+        100,
+        64,
+        &b,
+    );
+
+    for part in [
+        TransportPiece::Data(b"abcd", false),
+        TransportPiece::Data(b"efg", true),
+        TransportPiece::Data(b"hi", true),
+        TransportPiece::End,
+    ] {
+        assert_eq!(body.next_transport_piece(None).expect("piece"), part);
+    }
+    assert!(body.is_done());
+    drop(body);
+    assert_eq!(inbound.buffered(), b"NEXT");
+}
+
+#[test]
+fn a_bulk_batch_deadline_preserves_a_chunk_boundary_and_trailer_progress() {
+    use std::io::Write;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Instant;
+
+    use crate::timed::Timed;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).expect("client");
+    let (socket, _) = listener.accept().expect("server");
+    let timed = Timed::new(&socket, Duration::from_secs(2), 1 << 10);
+    let mut inbound = Inbound::new(&timed, [0u8; 64]).with_batch_timer(
+        |timed, deadline| timed.set_batch_deadline(deadline),
+        |timed| timed.batch_elapsed(),
+    );
+    let b = budget(1 << 16);
+    let bufs = Arc::new(BodyBuffers::new(&b, 8, 1).expect("fits"));
+    let buffer = bufs.checkout(Duration::ZERO).ok();
+    let mut body = Body::new(
+        &mut inbound,
+        Framing::Chunked(Chunk::Size),
+        buffer,
+        100,
+        64,
+        &b,
+    );
+    let deadline = || Instant::now().checked_add(Duration::from_millis(40));
+    client.write_all(b"3\r\nabc").expect("first bytes");
+    assert_eq!(
+        body.next_transport_piece(deadline()).expect("batch timer"),
+        TransportPiece::BatchElapsed
+    );
+    client
+        .write_all(b"\r\n0\r\nLast: true\r\n")
+        .expect("piece ending and first trailer");
+    assert_eq!(
+        body.next_transport_piece(None).expect("retained boundary"),
+        TransportPiece::Data(b"abc", true)
+    );
+    assert_eq!(
+        body.next_transport_piece(deadline())
+            .expect("trailer timer"),
+        TransportPiece::BatchElapsed
+    );
+    client.write_all(b"\r\n").expect("final newline");
+    assert_eq!(
+        body.next_transport_piece(None).expect("upload ends"),
+        TransportPiece::End
+    );
+}

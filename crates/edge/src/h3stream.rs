@@ -88,12 +88,14 @@ pub(crate) async fn serve(
         }
     };
     let end_of_stream = first.is_none();
+    let target = parts.uri.path_and_query().map_or("", |p| p.as_str());
+    let preserve = !end_of_stream && translate::streaming_bulk(&parts.method, target);
     let head = Head {
         method: &parts.method,
-        target: parts.uri.path_and_query().map_or("", |p| p.as_str()),
+        target,
         authority: parts.uri.authority().map(http::uri::Authority::as_str),
         headers: &parts.headers,
-        length,
+        length: if preserve { None } else { length },
         end_of_stream,
         trusted: None,
     };
@@ -121,7 +123,7 @@ pub(crate) async fn serve(
     }
     let head_request = parts.method == Method::HEAD;
     let mut down = std::pin::pin!(download(
-        Upstream::new(rd, shared.config.stream_buffer),
+        Upstream::new(rd, shared.config.stream_buffer).preserving_pieces(preserve),
         head_request,
         send
     ));
@@ -129,7 +131,7 @@ pub(crate) async fn serve(
         let _ = down.await;
         return;
     }
-    let mut up = std::pin::pin!(upload(first, recv, wr, length));
+    let mut up = std::pin::pin!(upload(first, recv, wr, length, head.length.is_none()));
     tokio::select! {
         _ = &mut down => {}
         sent = &mut up => {
@@ -147,6 +149,7 @@ async fn upload(
     mut recv: Recv,
     mut wr: OwnedWriteHalf,
     length: Option<u64>,
+    chunked: bool,
 ) -> Result<(), ()> {
     let mut sent: u64 = 0;
     let mut next = first;
@@ -163,7 +166,7 @@ async fn upload(
         if length.is_some_and(|l| sent > l) {
             return Err(());
         }
-        if length.is_none() {
+        if chunked {
             // ALLOC: one chunk-size line per DATA frame, a few bytes.
             wr.write_all(format!("{n:x}\r\n").as_bytes())
                 .await
@@ -177,7 +180,7 @@ async fn upload(
     if length.is_some_and(|l| sent != l) {
         return Err(());
     }
-    if length.is_none() {
+    if chunked {
         wr.write_all(b"0\r\n\r\n").await.map_err(|_| ())?;
     }
     Ok(())

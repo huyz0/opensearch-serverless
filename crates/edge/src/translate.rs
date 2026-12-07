@@ -23,6 +23,21 @@ pub fn valid_target(target: &str, method: &Method) -> bool {
     target.starts_with('/') && target.bytes().all(|b| b > 0x20 && b < 0x7f && b != b'#')
 }
 
+/// Whether each incoming data piece is an independent Streaming Bulk input.
+pub(crate) fn streaming_bulk(method: &Method, target: &str) -> bool {
+    if !matches!(*method, Method::POST | Method::PUT) {
+        return false;
+    }
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
+    let path = path.trim_end_matches('/');
+    if path == "/_bulk/stream" {
+        return true;
+    }
+    path.strip_prefix('/')
+        .and_then(|path| path.strip_suffix("/_bulk/stream"))
+        .is_some_and(|index| !index.is_empty() && !index.contains('/'))
+}
+
 /// The declared body length: `Ok(None)` when absent, an error when repeated or not a number.
 pub fn declared_length(headers: &HeaderMap) -> Result<Option<u64>, Refusal> {
     let mut values = headers.get_all(CONTENT_LENGTH).iter();

@@ -259,6 +259,7 @@ pub fn assemble(
             config.address,
         )
         .with_ingest(ingest.clone())
+        .with_streaming(config.bulk_streaming)
         .with_scripts(Arc::clone(&script_source) as _),
     );
     let docs = Arc::new(DocService::new(Arc::clone(&role), config.address).with_ingest(ingest));

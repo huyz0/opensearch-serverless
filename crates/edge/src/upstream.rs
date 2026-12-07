@@ -43,6 +43,7 @@ pub struct Response<R> {
     buf: Vec<u8>,
     start: usize,
     end: usize,
+    preserve_pieces: bool,
 }
 
 impl<R: AsyncRead + Unpin> Response<R> {
@@ -54,7 +55,14 @@ impl<R: AsyncRead + Unpin> Response<R> {
             buf: vec![0; size],
             start: 0,
             end: 0,
+            preserve_pieces: false,
         }
+    }
+
+    /// Stops each yielded body piece at a chunk boundary.
+    pub(crate) fn preserving_pieces(mut self, preserve: bool) -> Self {
+        self.preserve_pieces = preserve;
+        self
     }
 
     async fn fill(&mut self) -> Result<usize, UpstreamError> {
@@ -124,7 +132,10 @@ impl<R: AsyncRead + Unpin> Response<R> {
                     Framing::None
                 } else if chunked {
                     headers.remove(http::header::CONTENT_LENGTH);
-                    Framing::Chunked(Chunked::default())
+                    Framing::Chunked(Chunked {
+                        preserve_pieces: self.preserve_pieces,
+                        ..Chunked::default()
+                    })
                 } else if let Some(n) = length {
                     Framing::Length(n)
                 } else {
@@ -216,6 +227,7 @@ pub struct Chunked {
     digits: bool,
     left: u64,
     line_empty: bool,
+    preserve_pieces: bool,
 }
 
 impl Chunked {
@@ -295,6 +307,9 @@ impl Chunked {
                     }
                     self.phase = Phase::Size;
                     i = i.saturating_add(1);
+                    if self.preserve_pieces && !out.is_empty() {
+                        break;
+                    }
                 }
                 Phase::Trailer => {
                     i = i.saturating_add(1);

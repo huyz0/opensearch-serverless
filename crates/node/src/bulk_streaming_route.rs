@@ -1,4 +1,12 @@
-//! The stock Streaming Bulk request validation on the non-streaming listener.
+//! Request validation and transport admission for Streaming Bulk.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::BulkService;
+
+#[path = "bulk_streaming_duplex.rs"]
+mod duplex;
 
 use oss_coordinator::indices::time_value::{TimeValue, parse_with_cause};
 use oss_rest::{Exception, Method, Request, Response, RestError, RouteError, Router};
@@ -17,16 +25,26 @@ const PARAMETERS: &[&str] = &[
     "batch_size",
 ];
 
-pub(super) fn routes(mut router: Router) -> Result<Router, RouteError> {
+pub(super) fn routes(mut router: Router, service: &Arc<BulkService>) -> Result<Router, RouteError> {
     for method in [Method::Post, Method::Put] {
         for path in ["/_bulk/stream", "/{index}/_bulk/stream"] {
-            router = router.route_with_deferred_query_params(method, path, PARAMETERS, serve)?;
+            let service = Arc::clone(service);
+            router = router.route_with_deferred_query_params(
+                method,
+                path,
+                PARAMETERS,
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| serve(&service, req, resp),
+            )?;
         }
     }
     Ok(router)
 }
 
-fn serve(req: &mut Request<'_>, _resp: &mut Response<'_>) -> Result<(), RestError> {
+fn serve(
+    service: &BulkService,
+    req: &mut Request<'_>,
+    resp: &mut Response<'_>,
+) -> Result<(), RestError> {
     let options = req.raw_query().len().saturating_mul(8);
     req.body().reserve(options)?;
     if let Some(value) = req.param("require_alias")
@@ -64,6 +82,16 @@ fn serve(req: &mut Request<'_>, _resp: &mut Response<'_>) -> Result<(), RestErro
         )));
     }
     req.check_query_params(&[])?;
+    if service.streaming {
+        let explicit_size = req.param("batch_size").is_some();
+        let count = usize::try_from(size).unwrap_or(1);
+        let batch = duplex::Batching {
+            pieces: (explicit_size || interval.is_none()).then_some(count),
+            interval: interval
+                .map(|value| Duration::from_nanos(u64::try_from(value.nanos()).unwrap_or(0))),
+        };
+        return duplex::stream(service, req, resp, batch);
+    }
     Err(refuse(
         400,
         "action_request_validation_exception",
