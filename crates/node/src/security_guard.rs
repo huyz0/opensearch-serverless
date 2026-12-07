@@ -119,11 +119,7 @@ impl Guard for AuthGuard {
         let mut listed = false;
         if let Some(domain) = self.0.proxy() {
             listed = domain.lists(req.subject());
-            let config = match self.0.config() {
-                Ok(config) => config,
-                Err(r) => return Verdict::Deny(refused(&self.0, r)),
-            };
-            match domain.claim(req, &config) {
+            match domain.claim(req, &|| self.0.config()) {
                 Outcome::Admit(identity) => {
                     self.audit(
                         req,
@@ -227,13 +223,14 @@ pub const ANONYMOUS_USER: &str = "opendistro_security_anonymous";
 /// The backend role the anonymous user holds, as on stock.
 pub const ANONYMOUS_BACKEND_ROLE: &str = "opendistro_security_anonymous_backendrole";
 
-/// Whether `req` asks for anonymous login, as stock's `isRequestForAnonymousLogin`: with
-/// `auth_type`, when it is `anonymous`; without, when no `Authorization` header is sent.
+/// Whether `req` asks for anonymous login: it sends no `Authorization` header and either no
+/// `auth_type` or `auth_type=anonymous` (stock's `isRequestForAnonymousLogin`). Credentials sent
+/// are always checked, so anonymous login is never a way around a wrong password.
 fn wants_anonymous(req: &Admission<'_>) -> bool {
-    match req.query_param("auth_type") {
-        Some(kind) => kind == "anonymous",
-        None => req.authorization().is_none(),
-    }
+    req.authorization().is_none()
+        && req
+            .query_param("auth_type")
+            .is_none_or(|kind| kind == "anonymous")
 }
 
 /// Whether an `Authorization` header is not one this server reads: not a

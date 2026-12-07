@@ -10,6 +10,7 @@ use oss_coordinator::security::Config;
 use oss_rest::{Admission, Claim, Identity, ProxyClaims, ProxyHeaders};
 
 use crate::security_auth::{FAILURE_WINDOW_MILLIS, MAX_FAILURES, Refusal};
+use crate::security_guard::ANONYMOUS_USER;
 use crate::security_setting::ProxySettings;
 use crate::security_state::Clock;
 
@@ -21,8 +22,8 @@ pub const MAX_ROLES: usize = 64;
 pub const MAX_ATTRIBUTES: usize = 32;
 /// The longest attribute value, in bytes.
 pub const MAX_ATTRIBUTE_BYTES: usize = 1024;
-/// User name prefixes no proxy may claim: certificate identities here, and stock's
-/// plugin and token users.
+/// User name and backend role prefixes no proxy may claim: certificate identities here, and
+/// stock's plugin and token users.
 const RESERVED_PREFIXES: [&str; 3] = ["cert:", "plugin:", "token:"];
 
 /// What the proxy domain makes of one request.
@@ -72,8 +73,13 @@ impl ProxyDomain {
         subject.is_some_and(|s| self.settings.subjects.iter().any(|l| &**l == s))
     }
 
-    /// What `req` is to this domain, checking a claimed user against `config`.
-    pub fn claim(&self, req: &Admission<'_>, config: &Config) -> Outcome {
+    /// What `req` is to this domain, checking a claimed user against the configuration
+    /// `config` reads, which is read only for a proven proxy that names a user.
+    pub fn claim(
+        &self,
+        req: &Admission<'_>,
+        config: &dyn Fn() -> Result<Arc<Config>, Refusal>,
+    ) -> Outcome {
         let Some(claims) = req.proxy_claims() else {
             return Outcome::NotProxy;
         };
@@ -94,16 +100,20 @@ impl ProxyDomain {
         let Some(user) = name(user) else {
             return Outcome::Refuse(Refusal::Unauthorized, "unusable proxy user");
         };
-        if RESERVED_PREFIXES.iter().any(|p| user.starts_with(p)) {
+        if RESERVED_PREFIXES.iter().any(|p| user.starts_with(p)) || user == ANONYMOUS_USER {
             return Outcome::Refuse(Refusal::Unauthorized, "reserved proxy user");
         }
+        let config = match config() {
+            Ok(config) => config,
+            Err(refusal) => return Outcome::Refuse(refusal, "configuration unavailable"),
+        };
         if config.user(user).is_some() || config.is_admin(user) {
             return Outcome::Refuse(Refusal::Unauthorized, "proxy user names a stored user");
         }
-        let Some(roles) = self.roles(claims) else {
+        let Some(roles) = self.roles(claims.values(Claim::Roles)) else {
             return Outcome::Refuse(Refusal::Unauthorized, "unusable proxy roles");
         };
-        let Some(attributes) = attributes(claims, user) else {
+        let Some(attributes) = attributes(claims.attributes(), user) else {
             return Outcome::Refuse(Refusal::Unauthorized, "unusable proxy attributes");
         };
         let forwarded = forwarded_for(claims);
@@ -122,16 +132,15 @@ impl ProxyDomain {
         let Some(first) = sent.next() else {
             return Ok(false);
         };
-        let now = (self.clock)();
-        if self.throttled(now) {
+        // Only over a connection the edge vouched for, so a sender that reaches the node
+        // another way neither proves anything nor fills the shared bucket.
+        if req.remote_address().is_none() {
             return Err(Outcome::Refuse(
-                Refusal::Throttled,
-                "proxy secret throttled",
+                Refusal::Unauthorized,
+                "unvouched proxy secret",
             ));
         }
-        // Only over a connection the edge vouched for, and only once.
-        let proven = req.remote_address().is_some()
-            && sent.next().is_none()
+        let proven = sent.next().is_none()
             && self.settings.secret.as_ref().is_some_and(|d| {
                 let given = ring::digest::digest(&ring::digest::SHA256, first);
                 d.0.iter()
@@ -140,11 +149,19 @@ impl ProxyDomain {
                     == 0
             });
         if proven {
-            Ok(true)
-        } else {
-            self.failed(now);
-            Err(Outcome::Refuse(Refusal::Unauthorized, "wrong proxy secret"))
+            return Ok(true);
         }
+        // A match is always admitted, so a flood of wrong values cannot lock the real proxy
+        // out; only the answers to wrong values are throttled.
+        let now = (self.clock)();
+        if self.throttled(now) {
+            return Err(Outcome::Refuse(
+                Refusal::Throttled,
+                "proxy secret throttled",
+            ));
+        }
+        self.failed(now);
+        Err(Outcome::Refuse(Refusal::Unauthorized, "wrong proxy secret"))
     }
 
     fn throttled(&self, now: u64) -> bool {
@@ -169,8 +186,7 @@ impl ProxyDomain {
 
     /// The backend roles the one roles header names, trimmed, empty entries dropped; `None`
     /// for a repeated header or one past the limits.
-    fn roles(&self, claims: &ProxyClaims<'_>) -> Option<Vec<String>> {
-        let mut sent = claims.values(Claim::Roles);
+    fn roles<'b>(&self, mut sent: impl Iterator<Item = &'b [u8]>) -> Option<Vec<String>> {
         let Some(raw) = sent.next() else {
             return Some(Vec::new());
         };
@@ -184,7 +200,12 @@ impl ProxyDomain {
             if role.is_empty() {
                 continue;
             }
-            if roles.len() >= MAX_ROLES || role.len() > MAX_NAME_BYTES || has_control(role) {
+            let reserved = RESERVED_PREFIXES.iter().any(|p| role.starts_with(p));
+            if roles.len() >= MAX_ROLES
+                || role.len() > MAX_NAME_BYTES
+                || has_control(role)
+                || reserved
+            {
                 return None;
             }
             roles.push(role.to_owned());
@@ -205,10 +226,13 @@ fn name(raw: &[u8]) -> Option<&str> {
 
 /// The attributes as stock names them, `attr.proxy.<name>`, ending with `attr.proxy.username`;
 /// `None` for a repeated name or anything past the limits.
-fn attributes(claims: &ProxyClaims<'_>, user: &str) -> Option<Vec<(Box<str>, Box<str>)>> {
+fn attributes<'b>(
+    sent: impl Iterator<Item = (&'b [u8], &'b [u8])>,
+    user: &str,
+) -> Option<Vec<(Box<str>, Box<str>)>> {
     // ALLOC: at most MAX_ATTRIBUTES entries of bounded names and values, plus the user name.
     let mut out: Vec<(Box<str>, Box<str>)> = Vec::new();
-    for (raw_name, raw_value) in claims.attributes() {
+    for (raw_name, raw_value) in sent {
         if out.len() >= MAX_ATTRIBUTES || raw_value.len() > MAX_ATTRIBUTE_BYTES {
             return None;
         }

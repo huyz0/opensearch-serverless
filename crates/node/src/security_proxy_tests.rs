@@ -58,3 +58,48 @@ fn wrong_secrets_share_one_bucket_that_throttles_after_five_in_the_window() {
     domain.failed(1_000 + FAILURE_WINDOW_MILLIS);
     assert!(!domain.throttled(1_000 + FAILURE_WINDOW_MILLIS));
 }
+
+#[test]
+fn roles_are_split_trimmed_and_bounded_and_never_reserved() {
+    let domain = ProxyDomain::new(settings(), Arc::new(|| 0));
+    let roles = |values: &[&str]| domain.roles(values.iter().map(|v| v.as_bytes()));
+    assert_eq!(roles(&[]), Some(vec![]));
+    assert_eq!(
+        roles(&[" a , ,b "]),
+        Some(vec!["a".to_owned(), "b".to_owned()])
+    );
+    assert_eq!(roles(&["a", "b"]), None, "a repeated header");
+    assert_eq!(
+        roles(&[&vec!["r"; MAX_ROLES].join(",")]).map(|r| r.len()),
+        Some(MAX_ROLES)
+    );
+    assert_eq!(roles(&[&vec!["r"; MAX_ROLES + 1].join(",")]), None);
+    assert!(roles(&[&"r".repeat(MAX_NAME_BYTES)]).is_some());
+    assert_eq!(roles(&[&"r".repeat(MAX_NAME_BYTES + 1)]), None);
+    assert_eq!(roles(&["a\u{7}b"]), None, "a control character");
+    assert_eq!(roles(&["cert:CN=x"]), None, "a certificate identity's role");
+    assert_eq!(roles(&["token:x"]), None);
+    assert_eq!(domain.roles([&[0xffu8][..]].into_iter()), None, "not UTF-8");
+}
+
+#[test]
+fn attributes_are_named_as_stock_bounded_and_end_with_the_user_name() {
+    let attrs = |pairs: &[(&str, &str)]| {
+        attributes(
+            pairs.iter().map(|(n, v)| (n.as_bytes(), v.as_bytes())),
+            "alice",
+        )
+    };
+    let got = attrs(&[("Dept", "eng"), ("username", "mallory")]).expect("fits");
+    let names: Vec<&str> = got.iter().map(|(n, _)| &**n).collect();
+    assert_eq!(names, ["attr.proxy.dept", "attr.proxy.username"]);
+    assert_eq!(&*got[1].1, "alice", "the user header names the user");
+    assert_eq!(attrs(&[("a", "1"), ("A", "2")]), None, "a repeated name");
+    assert!(attrs(&[("a", &"v".repeat(MAX_ATTRIBUTE_BYTES))]).is_some());
+    assert_eq!(attrs(&[("a", &"v".repeat(MAX_ATTRIBUTE_BYTES + 1))]), None);
+    assert_eq!(attrs(&[("a", "x\ty")]), None, "a control character");
+    let names: Vec<String> = (0..=MAX_ATTRIBUTES).map(|i| format!("a{i}")).collect();
+    let many: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "v")).collect();
+    assert!(attrs(&many[..MAX_ATTRIBUTES]).is_some());
+    assert_eq!(attrs(&many), None);
+}

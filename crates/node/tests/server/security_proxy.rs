@@ -1,241 +1,16 @@
 //! docs/specs/security-parity slice 3b: the trusted-proxy domain (`proxy`, `extended-proxy`)
 //! proven by a listed certificate name or the proxy secret over an edge-vouched connection,
-//! the headers it reads taken out of every request, and anonymous login (ADR 0140).
+//! and the headers it reads taken out of every request (ADR 0140).
 
 // ARITH: small fixed sizes in a test; no overflow.
 #![allow(clippy::arithmetic_side_effects)]
 
 use crate::security_authn::{ADMIN, API};
-use crate::support;
+use crate::security_proxy_rig::*;
 
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::atomic::Ordering;
 
-use oss_blob::{BlobStore, Emulator};
-use oss_mem::{BudgetConfig, MemoryBudget, Pool};
-use oss_node::security_auth::{AuthGuard, Authenticator};
-use oss_node::security_route::SecurityService;
-use oss_node::security_setting::{FrontSettings, ProxySettings, SecretDigest};
-use oss_node::security_state::{Clock, SecurityState};
-use oss_rest::{JSON, Method, Request, Response, Router, Server, TrustedSecret};
 use serde_json::Value;
-
-const BUF: usize = 1 << 16;
-const EDGE: &str = "the-edge-process-secret";
-const PROXY_SECRET: &str = "0123456789abcdef0123456789abcdef-proxy";
-const SIGNATURE: [u8; 12] = *b"\r\n\r\n\0\r\nQUIT\n";
-pub(crate) const AUTHINFO: &str = "/_plugins/_security/authinfo";
-
-pub(crate) struct Rig {
-    server: Server,
-    now: Arc<AtomicU64>,
-}
-
-fn digest(secret: &str) -> SecretDigest {
-    let d = ring::digest::digest(&ring::digest::SHA256, secret.as_bytes());
-    let mut bytes = [0u8; 32];
-    bytes.copy_from_slice(d.as_ref());
-    SecretDigest(bytes)
-}
-
-fn proxy(attr_prefix: Option<&str>) -> ProxySettings {
-    ProxySettings {
-        subjects: vec![Box::from("nginx")],
-        secret: Some(digest(PROXY_SECRET)),
-        user_header: "x-proxy-user".to_owned(),
-        roles_header: "x-proxy-roles".to_owned(),
-        separator: ",".to_owned(),
-        attr_prefix: attr_prefix.map(str::to_owned),
-    }
-}
-
-/// A node whose guard has `front`, sharing `EDGE` with a front, plus `/echo` answering the
-/// proxy headers a handler sees.
-pub(crate) fn rig(front: &FrontSettings) -> Rig {
-    let store = Arc::new(Emulator::new(1 << 28, 5));
-    let now = Arc::new(AtomicU64::new(1_000_000));
-    let clock: Clock = {
-        let now = Arc::clone(&now);
-        Arc::new(move || now.load(Ordering::SeqCst))
-    };
-    let blobs = store as Arc<dyn BlobStore>;
-    let budget = MemoryBudget::new(
-        &BudgetConfig::new(128 << 20)
-            .with_pool(Pool::RequestBodies, 64 << 20)
-            .expect("fits"),
-    );
-    let hash = bcrypt::hash("Adm1n!Password", 4).expect("hashes");
-    let state = Arc::new(
-        SecurityState::new(
-            &blobs,
-            "",
-            BUF,
-            10_000,
-            ("admin".to_owned(), hash),
-            &budget,
-            Arc::clone(&clock),
-        )
-        .expect("state"),
-    );
-    let service = Arc::new(
-        SecurityService::new(&blobs, "", BUF, 4)
-            .expect("service")
-            .with_state(Arc::clone(&state)),
-    );
-    let auth = Authenticator::new(Arc::clone(&state), Arc::clone(&clock))
-        .with_front(front, Arc::clone(&clock));
-    let echo = |req: &mut Request<'_>, resp: &mut Response<'_>| {
-        let seen: Vec<String> = [
-            "x-proxy-user",
-            "x-proxy-roles",
-            "x-proxy-ext-dept",
-            "x-oss-proxy-secret",
-            "x-forwarded-for",
-        ]
-        .iter()
-        .map(|h| format!("{h}={}", req.header(h).unwrap_or("-")))
-        .collect();
-        resp.send(
-            200,
-            JSON,
-            serde_json::to_string(&seen).expect("json").as_bytes(),
-        )
-    };
-    let router = oss_node::security_route::all(Router::new(), &service, &state).expect("routes");
-    let router = router
-        .route(Method::Get, "/echo", &[], echo)
-        .expect("route");
-    let router = oss_node::security_proxy::proxy_headers(router, &auth);
-    let router = router
-        .with_guard(Arc::new(AuthGuard(Arc::new(auth), None)))
-        .with_trusted_subject(TrustedSecret::new(EDGE));
-    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-    let server =
-        Server::start(listener, support::server_config(), router, &budget).expect("starts");
-    Rig { server, now }
-}
-
-/// A preface for 198.51.100.4:7000 vouched for by `secret`, naming `subject`, over `transport`.
-fn preface(secret: &str, subject: Option<&str>, transport: u8) -> Vec<u8> {
-    let mut out = SIGNATURE.to_vec();
-    out.extend_from_slice(&[0x21, 0x11, 0, 0]);
-    out.extend_from_slice(&[198, 51, 100, 4, 0, 0, 0, 0]);
-    out.extend_from_slice(&7000u16.to_be_bytes());
-    out.extend_from_slice(&[0, 0]);
-    let mut tlv = |kind: u8, value: &[u8]| {
-        out.push(kind);
-        out.extend_from_slice(&u16::try_from(value.len()).expect("short").to_be_bytes());
-        out.extend_from_slice(value);
-    };
-    tlv(0xE0, secret.as_bytes());
-    if let Some(subject) = subject {
-        tlv(0xE1, subject.as_bytes());
-    }
-    tlv(0xE2, &[transport]);
-    let len = u16::try_from(out.len() - 16).expect("short");
-    out[14..16].copy_from_slice(&len.to_be_bytes());
-    out
-}
-
-/// How a test connection reaches the node.
-#[derive(Clone, Copy)]
-pub(crate) enum Via<'a> {
-    /// Straight to the listener, with no preface.
-    Plain,
-    /// Through the edge over h2, with this certificate name, if any.
-    Edge(Option<&'a str>),
-    /// Through the edge as a gRPC call.
-    Grpc,
-}
-
-/// Sends `GET target` with `headers` and answers the status and body.
-pub(crate) fn send(r: &Rig, via: Via<'_>, target: &str, headers: &[(&str, &str)]) -> (u16, String) {
-    // Each request lands in its own throttle window.
-    r.now.fetch_add(11_000, Ordering::SeqCst);
-    send_now(r.server.local_addr(), via, target, headers)
-}
-
-fn send_now(
-    addr: SocketAddr,
-    via: Via<'_>,
-    target: &str,
-    headers: &[(&str, &str)],
-) -> (u16, String) {
-    sent(addr, via, "GET", target, headers, "")
-}
-
-/// Sends `method target` with `headers` and `body`; answers the status and body.
-fn sent(
-    addr: SocketAddr,
-    via: Via<'_>,
-    method: &str,
-    target: &str,
-    headers: &[(&str, &str)],
-    body: &str,
-) -> (u16, String) {
-    let mut stream = TcpStream::connect(addr).expect("connects");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .expect("timeout");
-    let mut out = match via {
-        Via::Plain => Vec::new(),
-        Via::Edge(subject) => preface(EDGE, subject, 2),
-        Via::Grpc => preface(EDGE, None, 4),
-    };
-    out.extend_from_slice(
-        format!(
-            "{method} {target} HTTP/1.1\r\nhost: n\r\nconnection: close\r\ncontent-length: {}\r\n",
-            body.len()
-        )
-        .as_bytes(),
-    );
-    for (name, value) in headers {
-        out.extend_from_slice(format!("{name}: {value}\r\n").as_bytes());
-    }
-    out.extend_from_slice(b"\r\n");
-    out.extend_from_slice(body.as_bytes());
-    stream.write_all(&out).expect("writes");
-    let mut reply = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                reply.extend_from_slice(&chunk[..n]);
-                assert!(reply.len() < 1 << 20, "a bounded answer");
-            }
-        }
-    }
-    let text = String::from_utf8_lossy(&reply).into_owned();
-    let status = text
-        .split(' ')
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    let body = text
-        .split_once("\r\n\r\n")
-        .map_or("", |(_, b)| b)
-        .to_owned();
-    (status, body)
-}
-
-pub(crate) fn json(body: &str) -> Value {
-    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"))
-}
-
-fn front(attr_prefix: Option<&str>, anonymous: bool) -> FrontSettings {
-    FrontSettings {
-        proxy: Some(proxy(attr_prefix)),
-        anonymous,
-    }
-}
-
-pub(crate) fn basic(credentials: &str) -> String {
-    format!("Basic {}", crate::support::base64(credentials.as_bytes()))
-}
 
 // AC-18
 #[test]
@@ -323,7 +98,7 @@ fn the_proxy_secret_proves_a_proxy_only_over_the_edge_and_once() {
 
 // AC-19
 #[test]
-fn wrong_proxy_secrets_are_throttled_before_any_comparison() {
+fn wrong_proxy_secrets_are_throttled_and_never_lock_out_the_proxy() {
     let r = rig(&front(None, false));
     let addr = r.server.local_addr();
     let wrong = || {
@@ -334,31 +109,85 @@ fn wrong_proxy_secrets_are_throttled_before_any_comparison() {
             &[("x-oss-proxy-secret", "x")],
         )
     };
+    // Senders the edge did not vouch for are refused without filling the bucket.
+    for _ in 0..10 {
+        assert_eq!(
+            send_now(addr, Via::Plain, AUTHINFO, &[("x-oss-proxy-secret", "x")]).0,
+            401
+        );
+    }
     for _ in 0..5 {
         assert_eq!(wrong().0, 401);
     }
     assert_eq!(wrong().0, 429);
-    let right = send_now(
-        addr,
-        Via::Edge(None),
-        AUTHINFO,
-        &[
-            ("x-oss-proxy-secret", PROXY_SECRET),
-            ("x-proxy-user", "bob"),
-        ],
+    let right = || {
+        send_now(
+            addr,
+            Via::Edge(None),
+            AUTHINFO,
+            &[
+                ("x-oss-proxy-secret", PROXY_SECRET),
+                ("x-proxy-user", "bob"),
+            ],
+        )
+    };
+    assert_eq!(
+        right().0,
+        200,
+        "the right secret is admitted while the wrong ones wait"
     );
-    assert_eq!(right.0, 429, "the right secret waits out the window too");
     r.now.fetch_add(11_000, Ordering::SeqCst);
-    let after = send_now(
-        addr,
-        Via::Edge(None),
+    assert_eq!(wrong().0, 401, "a new window");
+}
+
+// AC-19, AC-23
+#[test]
+fn proxy_logins_and_wrong_secrets_are_audited_with_the_forwarded_address() {
+    let dir = oss_testkit::TempDir::new("proxy-audit");
+    let file = dir.path().join("audit.log");
+    let r = rig_audited(&front(None, false), Some(&file.display().to_string()));
+    let ok = send(
+        &r,
+        Via::Edge(Some("nginx")),
         AUTHINFO,
         &[
-            ("x-oss-proxy-secret", PROXY_SECRET),
-            ("x-proxy-user", "bob"),
+            ("x-proxy-user", "dave"),
+            ("x-forwarded-for", "192.0.2.9:80"),
         ],
     );
-    assert_eq!(after.0, 200, "{after:?}");
+    assert_eq!(ok.0, 200, "{ok:?}");
+    assert_eq!(
+        send(
+            &r,
+            Via::Edge(None),
+            AUTHINFO,
+            &[("x-oss-proxy-secret", "x")]
+        )
+        .0,
+        401
+    );
+    let text = audited(&file, "wrong proxy secret");
+    let login = text
+        .lines()
+        .find(|l| l.contains("\"dave\""))
+        .unwrap_or_default();
+    assert!(
+        login.contains(r#""audit_request_remote_address":"192.0.2.9""#),
+        "{text}"
+    );
+    assert!(
+        login.contains(r#""audit_request_auth_source":"proxy""#),
+        "{text}"
+    );
+    let refused = text
+        .lines()
+        .find(|l| l.contains("wrong proxy secret"))
+        .unwrap_or_default();
+    assert!(refused.contains("FAILED_LOGIN"), "{text}");
+    assert!(
+        refused.contains(r#""audit_request_remote_address":"198.51.100.4""#),
+        "{text}"
+    );
 }
 
 // AC-20
@@ -427,6 +256,27 @@ fn a_proxy_cannot_claim_a_stored_reserved_repeated_or_oversized_user() {
     assert_eq!(as_proxy(&[("x-proxy-user", "carol")]), 401, "a stored user");
     assert_eq!(as_proxy(&[("x-proxy-user", "cert:nginx")]), 401);
     assert_eq!(as_proxy(&[("x-proxy-user", "plugin:x")]), 401);
+    assert_eq!(as_proxy(&[("x-proxy-user", "token:x")]), 401);
+    assert_eq!(
+        as_proxy(&[("x-proxy-user", "opendistro_security_anonymous")]),
+        401
+    );
+    assert_eq!(
+        as_proxy(&[("x-proxy-user", "u"), ("x-proxy-roles", "cert:CN=x")]),
+        401
+    );
+    assert_eq!(
+        as_proxy(&[("x-proxy-user", "u"), ("x-proxy-ext-a", &"v".repeat(1025))]),
+        401
+    );
+    assert_eq!(
+        as_proxy(&[
+            ("x-proxy-user", "u"),
+            ("x-proxy-ext-a", "1"),
+            ("x-proxy-ext-a", "2")
+        ]),
+        401
+    );
     assert_eq!(
         as_proxy(&[("x-proxy-user", "a"), ("x-proxy-user", "b")]),
         401

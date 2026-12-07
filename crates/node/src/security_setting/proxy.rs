@@ -40,6 +40,26 @@ pub struct FrontSettings {
     pub anonymous: bool,
 }
 
+/// Headers the node reads for framing, credentials, tenancy or the client address, which a
+/// proxy header setting must never name: the server takes the proxy headers out of every
+/// request, so naming one of these would drop it.
+const NEEDED_HEADERS: [&str; 14] = [
+    "authorization",
+    "connection",
+    "content-encoding",
+    "content-length",
+    "content-type",
+    "expect",
+    "host",
+    "securitytenant",
+    "te",
+    "transfer-encoding",
+    "upgrade",
+    "x-forwarded-for",
+    "x-oss-proxy-secret",
+    "x-opaque-id",
+];
+
 /// Whether `name` is an HTTP header name (a token).
 fn is_header_name(name: &str) -> bool {
     !name.is_empty()
@@ -101,6 +121,13 @@ pub fn read_front(get: &impl Fn(&str) -> Option<String>) -> Result<FrontSettings
             Err(format!("{key} is [{name}], not a header name"))
         }
     };
+    let header = |key: &str, default: &str| {
+        let name = header(key, default)?;
+        if NEEDED_HEADERS.contains(&name.as_str()) {
+            return Err(format!("{key} is [{name}], a header the node needs"));
+        }
+        Ok(name)
+    };
     let user_header = header("OSS_SECURITY_PROXY_USER_HEADER", "x-proxy-user")?;
     let roles_header = header("OSS_SECURITY_PROXY_ROLES_HEADER", "x-proxy-roles")?;
     if user_header == roles_header {
@@ -128,6 +155,18 @@ pub fn read_front(get: &impl Fn(&str) -> Option<String>) -> Result<FrontSettings
             }
         })
         .transpose()?;
+    if let Some(prefix) = &attr_prefix {
+        let shadows = NEEDED_HEADERS
+            .iter()
+            .copied()
+            .chain([user_header.as_str(), roles_header.as_str()])
+            .find(|h| h.starts_with(prefix.as_str()));
+        if let Some(h) = shadows {
+            return Err(format!(
+                "OSS_SECURITY_PROXY_ATTR_PREFIX is [{prefix}], which would take [{h}] as an attribute"
+            ));
+        }
+    }
     Ok(FrontSettings {
         proxy: Some(ProxySettings {
             subjects,
@@ -211,5 +250,24 @@ mod tests {
         assert!(with("OSS_SECURITY_PROXY_ROLES_SEPARATOR", "").is_err());
         assert!(with("OSS_SECURITY_PROXY_ATTR_PREFIX", "x:attr").is_err());
         assert!(with("OSS_SECURITY_PROXY_ROLES_SEPARATOR", " ; ").is_ok());
+        for needed in [
+            "Authorization",
+            "content-length",
+            "securitytenant",
+            "x-forwarded-for",
+        ] {
+            assert!(
+                with("OSS_SECURITY_PROXY_USER_HEADER", needed).is_err(),
+                "{needed}"
+            );
+            assert!(
+                with("OSS_SECURITY_PROXY_ROLES_HEADER", needed).is_err(),
+                "{needed}"
+            );
+        }
+        // A prefix may not take a needed header, or the user or roles header, as an attribute.
+        assert!(with("OSS_SECURITY_PROXY_ATTR_PREFIX", "a").is_err());
+        assert!(with("OSS_SECURITY_PROXY_ATTR_PREFIX", "x-proxy-").is_err());
+        assert!(with("OSS_SECURITY_PROXY_ATTR_PREFIX", "x-proxy-ext-").is_ok());
     }
 }

@@ -56,12 +56,14 @@ impl<'a> Admission<'a> {
         self.tenant
     }
 
-    /// The raw value of query parameter `name`, the first if repeated; not percent-decoded.
-    pub fn query_param(&self, name: &str) -> Option<&'a str> {
-        self.query.split('&').find_map(|pair| {
+    /// The value of query parameter `name`, percent-decoded, the last if repeated as stock
+    /// reads it; `None` when absent or when it does not decode.
+    pub fn query_param(&self, name: &str) -> Option<std::borrow::Cow<'a, str>> {
+        let raw = self.query.split('&').rev().find_map(|pair| {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            (key == name).then_some(value)
-        })
+            (crate::query::decode_component(key, true).ok()? == name).then_some(value)
+        })?;
+        crate::query::decode_component(raw, true).ok()
     }
 
     /// The proxy headers taken out of the request, when a proxy domain is configured.

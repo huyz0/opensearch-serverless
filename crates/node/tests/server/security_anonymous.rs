@@ -2,7 +2,7 @@
 //! answers (ADR 0140).
 
 use crate::security_authn::ADMIN;
-use crate::security_proxy::{AUTHINFO, Via, basic, json, rig, send};
+use crate::security_proxy_rig::{AUTHINFO, Via, basic, json, rig, send};
 
 use oss_node::security_setting::FrontSettings;
 use serde_json::Value;
@@ -34,21 +34,26 @@ fn anonymous_login_is_off_by_default_and_never_a_fallback_for_bad_credentials() 
         v["backend_roles"],
         serde_json::json!(["opendistro_security_anonymous_backendrole"])
     );
-    let asked = send(
-        &on,
-        Via::Plain,
-        &format!("{AUTHINFO}?auth_type=anonymous"),
-        &[("authorization", &basic("admin:wrong"))],
-    );
-    assert_eq!(json(&asked.1)["user_name"], "opendistro_security_anonymous");
+    // Credentials sent are always checked: auth_type=anonymous does not skip them.
+    let asked = format!("{AUTHINFO}?auth_type=anonymous");
+    let wrong = basic("admin:wrong");
     assert_eq!(
-        send(
-            &on,
-            Via::Plain,
-            AUTHINFO,
-            &[("authorization", &basic("admin:wrong"))]
-        )
-        .0,
+        send(&on, Via::Plain, &asked, &[("authorization", &wrong)]).0,
+        401
+    );
+    let right = basic(ADMIN);
+    let admin = send(&on, Via::Plain, &asked, &[("authorization", &right)]);
+    assert_eq!(json(&admin.1)["user_name"], "admin");
+    let anon = send(&on, Via::Plain, &asked, &[]);
+    assert_eq!(json(&anon.1)["user_name"], "opendistro_security_anonymous");
+    let encoded = format!("{AUTHINFO}?auth_type=basic&auth%5Ftype=anonymous");
+    assert_eq!(
+        json(&send(&on, Via::Plain, &encoded, &[]).1)["user_name"],
+        "opendistro_security_anonymous",
+        "decoded, the last wins"
+    );
+    assert_eq!(
+        send(&on, Via::Plain, AUTHINFO, &[("authorization", &wrong)]).0,
         401
     );
     let basic_type = format!("{AUTHINFO}?auth_type=basic");
@@ -85,4 +90,28 @@ fn authinfo_answers_the_address_the_edge_vouched_for() {
         Value::Null,
         "a client's X-Forwarded-For is never read"
     );
+}
+
+// AC-22
+#[test]
+fn no_stored_user_may_take_the_anonymous_name() {
+    let r = rig(&FrontSettings::default());
+    let admin = basic(ADMIN);
+    let put = crate::security_proxy_rig::sent_as(
+        &r,
+        "PUT",
+        "/_plugins/_security/api/internalusers/opendistro_security_anonymous",
+        &admin,
+        r#"{"password":"Zz9!longEnough"}"#,
+    );
+    assert_eq!(put.0, 403, "{put:?}");
+    assert!(put.1.contains("is reserved"), "{put:?}");
+    let patch = crate::security_proxy_rig::sent_as(
+        &r,
+        "PATCH",
+        "/_plugins/_security/api/internalusers",
+        &admin,
+        r#"[{"op":"add","path":"/opendistro_security_anonymous","value":{"password":"Zz9!longEnough"}}]"#,
+    );
+    assert_eq!(patch.0, 403, "{patch:?}");
 }

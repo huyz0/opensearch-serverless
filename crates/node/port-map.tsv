@@ -97,6 +97,7 @@ tests/server/index_delete/options.rs	new		stock root delete and destructive para
 src/index_delete/params.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestDeleteIndexAction.java@3.10.0	checks acknowledgement and index options before either delete path mutates storage
 tests/server/security_authz/root_delete.rs	new		authorization socket assertions for the endpoint
 tests/server/security_proxy.rs	new		the trusted-proxy and anonymous domains through a running server with an edge preface
+tests/server/security_proxy_rig.rs	new		the rig of the trusted-proxy and anonymous server tests: a node with an edge preface
 tests/server/security_anonymous.rs	new		anonymous login and the authinfo client address through a running server
 src/index_delete/heads.rs	new		ShardHeads over the shard head registers
 src/index_delete/pins.rs	new		ShardPins over the live points in time, with a snapshot source hook
@@ -631,6 +632,7 @@ tests/ip2geo_refresh.rs	new		tests of a datasource refresh
 src/security_audit.rs	new		the audit log: a bounded queue and one writer thread, JSON lines
 src/security_audit/tests.rs	new		tests of the audit log
 src/security_route/audit.rs	new		GET /audit and the closed PUT and PATCH
+src/security_route/authinfo.rs	new		the authinfo route, split out of security_route.rs: who the caller is, its address and attributes
 src/security_setting/audit.rs	new		the audit categories and queue settings
 tests/server/boot_security_audit.rs	new		tests of the audit log on a booted node
 src/ip2geo/datasource.rs	new		the stored definition of an ip2geo datasource and the most a deployment holds

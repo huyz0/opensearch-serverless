@@ -112,6 +112,9 @@ impl SecurityService {
             if let Some(refused) = self.role_missing(kind, &name, &mut marker, &mut doc)? {
                 return Ok(refused);
             }
+            if let Some(answer) = super::reserved_user(kind, &name) {
+                return Ok(answer);
+            }
             if kind == Kind::InternalUsers
                 && let Err(answer) = self.credentials(&mut stored, existing.as_ref())
             {

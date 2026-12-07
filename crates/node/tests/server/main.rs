@@ -254,6 +254,7 @@ mod security_patch;
 mod security_plugin_tenant;
 mod security_probes;
 mod security_proxy;
+mod security_proxy_rig;
 mod security_read_scope_recheck;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_read_sql_recheck;
