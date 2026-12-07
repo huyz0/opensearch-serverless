@@ -170,8 +170,14 @@ fn order(a: &Held, b: &Held, by: &[(String, bool)]) -> Ordering {
             return c;
         }
     }
-    // Equal on every key: the order they were made in, which an edit keeps.
-    a.2.cmp(&b.2)
+    // Equal on every key: the order they were made in, which an edit keeps;
+    // a descending sort lists the later-made first, as it does on distinct
+    // creation times.
+    if by.first().is_some_and(|(_, descending)| *descending) {
+        b.2.cmp(&a.2)
+    } else {
+        a.2.cmp(&b.2)
+    }
 }
 
 /// A comment held for a search: its sort keys, its stored form, and where
@@ -435,62 +441,4 @@ impl AlertingService {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_id_leads_with_the_set_it_belongs_to() {
-        assert_eq!(owner("mon.abc"), Some("mon"));
-        assert_eq!(owner("nodot"), None);
-    }
-
-    #[test]
-    fn a_search_pins_only_a_lone_entity_id_term_or_terms() {
-        assert_eq!(
-            pinned(&json!({"term": {"entity_id": "a.b"}})),
-            Some(vec!["a.b".to_owned()])
-        );
-        assert_eq!(
-            pinned(&json!({"term": {"entity_id": {"value": "a.b"}}})),
-            Some(vec!["a.b".to_owned()])
-        );
-        assert_eq!(
-            pinned(&json!({"terms": {"entity_id": ["a.b", "c.d"]}})),
-            Some(vec!["a.b".to_owned(), "c.d".to_owned()])
-        );
-        assert_eq!(pinned(&json!({"match_all": {}})), None);
-        assert_eq!(pinned(&json!({"term": {"content": "x"}})), None);
-    }
-
-    #[test]
-    fn comments_equal_on_every_sort_key_keep_the_order_they_were_made_in() {
-        let by = [("created_time".to_owned(), false)];
-        let held = |at: usize| -> Held { (vec![Some(json!(5))], json!({"id": "z"}), (0, at)) };
-        assert_eq!(order(&held(0), &held(1), &by), Ordering::Less);
-        assert_eq!(order(&held(1), &held(0), &by), Ordering::Greater);
-        assert_eq!(order(&held(1), &held(1), &by), Ordering::Equal);
-        let later = (vec![Some(json!(6))], json!({"id": "a"}), (0, 0));
-        assert_eq!(order(&held(1), &later, &by), Ordering::Less);
-    }
-
-    #[test]
-    fn the_index_name_carries_the_utc_date() {
-        assert_eq!(
-            index_name(1_796_601_600_000),
-            ".opensearch-alerting-comments-history-2026.12.07-1"
-        );
-        assert_eq!(
-            index_name(951_782_400_000),
-            ".opensearch-alerting-comments-history-2000.02.29-1"
-        );
-    }
-
-    #[test]
-    fn the_comment_budget_leaves_the_alerts_room_in_the_set() {
-        assert_eq!(MAX_COMMENT_BYTES, 131_072);
-        const { assert!(MAX_COMMENT_BYTES * 4 <= oss_format::MAX_ALERT_SET_BYTES) };
-        assert_eq!(MAX_OWNERS, 1000);
-        assert_eq!(MAX_COMMENTS, 200);
-        assert_eq!(MAX_CONTENT_BYTES, 4096);
-    }
-}
+mod tests;
