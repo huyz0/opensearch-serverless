@@ -914,3 +914,4 @@ tests/server/security_dnff_lists.rs	new		_search and _count over a list drop for
 src/security_authz_notifications.rs	new		notifications routes and their stock cluster actions
 tests/server/security_notifications_actions.rs	new		notifications cluster actions open only their routes
 src/alerting_route/comments/tests.rs	new		unit tests of the comment routes
+src/security_route/upgrade.rs	new		the configuration upgrade check and perform, answered as stock with nothing to upgrade
