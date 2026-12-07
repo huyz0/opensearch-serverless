@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_blob::state::BlobState;
-use oss_cluster::holdings::Holdings;
+use std::time::Duration;
+
+use oss_cluster::holdings::{Holdings, HoldingsError, Reconciled};
 use oss_cluster::lease::{LeaseClock, Membership};
 use oss_transport::actions::copy_confirm::COPY_CONFIRM_ACTION;
 use oss_transport::server::{Lane, ServerConfig};
@@ -86,7 +88,7 @@ impl HolderState for NodeState {
 /// The switch is on and the node keeps no local copies (it serves no
 /// reads), or the record cannot be claimed.
 pub(super) fn wire(
-    slot: Option<&Slot>,
+    slot: Option<&Arc<Slot>>,
     assembled: &crate::assemble::Assembled,
     (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
     (membership, readiness, clock): (&Arc<Membership>, &Arc<Readiness>, &Arc<dyn LeaseClock>),
@@ -113,14 +115,60 @@ pub(super) fn wire(
         readiness: Arc::clone(readiness),
         clock: Arc::clone(clock),
     };
-    let holder = Holder::new(
-        Arc::clone(copies) as Arc<dyn crate::copy_confirm::CopyFiles>,
-        Arc::new(GroupRecord::new(Arc::new(holdings))),
-        Arc::new(state),
-    );
-    slot.set(Arc::new(ConfirmHandler::new(Some(Arc::new(holder)))))
-        .ok();
+    let (slot, copies) = (Arc::clone(slot), Arc::clone(copies));
+    // Off the boot path: the record is reconciled, then the holder answers;
+    // until then the action is refused as starting, and the node renews its
+    // lease meanwhile.
+    std::thread::Builder::new()
+        .name("holdings-reconcile".to_owned())
+        .spawn(move || {
+            let Some(holdings) = reconciled(holdings, &copies.held_shards()) else {
+                return;
+            };
+            let holder = Holder::new(
+                copies as Arc<dyn crate::copy_confirm::CopyFiles>,
+                Arc::new(GroupRecord::new(Arc::new(holdings))),
+                Arc::new(state),
+            );
+            slot.set(Arc::new(ConfirmHandler::new(Some(Arc::new(holder)))))
+                .ok();
+        })
+        .map_err(|e| BootError::Cluster(format!("the holdings reconcile thread: {e}")))?;
     Ok(())
+}
+
+/// How long the reconcile waits before trying again, at first and at most.
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+const RETRY_MOST: Duration = Duration::from_secs(60);
+
+/// `holdings` once its record names exactly `held` (the shards the replayed
+/// pins hold): one read a chunk, a write a chunk changed or inherited from
+/// the previous process. A failure is tried again, backing off, since
+/// chunks already read are not read again; `None` once another process
+/// owns the record, when this one never confirms.
+fn reconciled(mut holdings: Holdings, held: &[String]) -> Option<Holdings> {
+    // ALLOC: one borrowed name a held shard, once at start.
+    let names: Vec<&str> = held.iter().map(String::as_str).collect();
+    let mut wait = RETRY_FIRST;
+    loop {
+        match holdings.reconcile(&names) {
+            Ok(done) => {
+                if done != Reconciled::default() {
+                    eprintln!("holdings record reconciled: {done:?}");
+                }
+                return Some(holdings);
+            }
+            Err(HoldingsError::Fenced) => {
+                eprintln!("holdings record: another process owns it; this one confirms nothing");
+                return None;
+            }
+            Err(e) => {
+                eprintln!("holdings record: reconcile failed, trying again in {wait:?}: {e}");
+                std::thread::sleep(wait);
+                wait = wait.saturating_mul(2).min(RETRY_MOST);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

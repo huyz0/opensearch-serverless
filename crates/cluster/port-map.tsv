@@ -61,6 +61,7 @@ src/lease/dead_hold.rs	new		a dead lease naming epochs kept between refreshes by
 src/lease/membership/count.rs	new		counts live cached leases without cloning the fleet for a response
 src/lease/membership/view.rs	new		borrowed membership inspection alongside the existing owned snapshot
 src/holdings.rs	new		per-node holdings records in the state store, owned by one process at a time and read by a repair coordinator (docs/specs/ebs-holdings); no Java counterpart
+src/holdings/reconcile.rs	new		a restarted process makes its holdings record name exactly the shards it holds on disk (docs/specs/ebs-holdings); no Java counterpart
 tests/holdings/main.rs	new		tests of the holdings records over a counting MemState
 tests/holdings/counted.rs	new		a MemState wrapper counting calls and injecting faults for the holdings tests
 tests/holdings/fencing.rs	new		tests of claims, fencing and clearing of the holdings records

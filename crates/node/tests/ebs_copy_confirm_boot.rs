@@ -104,8 +104,19 @@ fn confirm(node: &Node, root: &Path, request: &CopyConfirmRequest) -> CopyConfir
         compress: false,
         deadline: Instant::now().checked_add(Duration::from_secs(10)).unwrap(),
     };
-    let answer = client.call(&peer, call, |out| out.bytes(&message)).unwrap();
-    CopyConfirmResponse::read(&mut Input::new(answer.message())).unwrap()
+    // Refused as starting until the holder has reconciled its record.
+    let until = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
+    loop {
+        match client.call(&peer, call, |out| out.bytes(&message)) {
+            Ok(answer) => {
+                return CopyConfirmResponse::read(&mut Input::new(answer.message())).unwrap();
+            }
+            Err(_) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    }
 }
 
 fn request(index_uuid: &str) -> CopyConfirmRequest {
@@ -148,4 +159,45 @@ fn on_the_holder_confirms_and_a_duplicate_process_leaves_it_owning_its_record() 
     // not taken the record away.
     assert!(node(&root, &dir.path().join("copies-b"), "true").is_err());
     assert_eq!(confirm(&a, &root, &request("u2")), confirmed);
+}
+
+/// The shards node `n1`'s holdings record names.
+fn recorded(root: &Path) -> Vec<String> {
+    let state = oss_blob::state::BlobState::new(Arc::new(FsStore::new(root).unwrap()));
+    let mut found = Vec::new();
+    oss_cluster::holdings::Holdings::read(&state, "", "n1", &mut |s| found.push(s.to_owned()))
+        .unwrap();
+    found
+}
+
+// docs/specs/ebs-copy-confirm AC-37
+#[test]
+fn a_restarted_holder_records_exactly_what_its_disk_holds() {
+    let dir = TempDir::new("ebs-confirm-restart");
+    let root = dir.path().join("store");
+    let copies = dir.path().join("copies");
+    let first = node(&root, &copies, "true").expect("starts");
+    assert!(matches!(
+        confirm(&first, &root, &request("u1")),
+        CopyConfirmResponse::Confirmed { .. }
+    ));
+    drop(first);
+    assert_eq!(recorded(&root), ["u1/0"]);
+    // The same disk: its pins hold the shard, so the record keeps it. The
+    // holder answers only once reconciled.
+    let same = node(&root, &copies, "true").expect("restarts");
+    assert!(matches!(
+        confirm(&same, &root, &request("u2")),
+        CopyConfirmResponse::Confirmed { .. }
+    ));
+    drop(same);
+    assert_eq!(recorded(&root), ["u1/0", "u2/0"]);
+    // A new disk holds nothing: the record lets both shards go.
+    let empty = node(&root, &dir.path().join("empty"), "true").expect("restarts");
+    assert!(matches!(
+        confirm(&empty, &root, &request("u3")),
+        CopyConfirmResponse::Confirmed { .. }
+    ));
+    drop(empty);
+    assert_eq!(recorded(&root), ["u3/0"]);
 }

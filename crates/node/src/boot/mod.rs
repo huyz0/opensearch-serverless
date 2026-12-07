@@ -388,7 +388,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     // Claimed only by a process holding its node's lease: renew refuses a duplicate.
     let at = (&membership, &readiness, &clock);
     copy_confirm::wire(
-        confirm.as_deref(),
+        confirm.as_ref(),
         &assembled,
         (config, &ephemeral, &store),
         at,

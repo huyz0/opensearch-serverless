@@ -7,7 +7,7 @@
 - **2a** (done): the wire messages of the confirm action, and the pure rules: which nodes a writer asks and when the confirmations it holds are enough.
 - **2b**: the holder's handler (2b-i, this change, the handler over a copier seam; 2b-ii, the copier over local copies and the boot wiring): copy the files, fsynced, record the shard in holdings (group commit), then confirm while it owns its record and its lease is self-valid.
 - **2c**: the writer's gate before each commit-register swap (`publish_once`, `flush_staged`), behind the EBS-mode switch, off by default.
-- **2d**: a restarted process reconciles its holdings record with its disk before it confirms anything.
+- **2d**: a restarted process reconciles its holdings record with its disk before it confirms anything: at boot, after claiming the record and replaying the pin logs, `Holdings::reconcile` of `LocalCopies::held_shards` (every shard with a pin) on a thread of its own, and only then is the holder installed; until then the action is refused as starting and the node renews its lease as usual. A failed reconcile is tried again, backing off from 1 s to 60 s (chunks read are not read again); a fenced one leaves the holder off for good. A failed claim still fails the start. Shards dropped because their pin log could not be replayed leave the record here; their copy counts are restored by their next commit, or by repair (part 4). The per-batch owner read stays (dropping it needs takeovers that wait for the old lease to lapse).
 
 ## Change
 
@@ -152,6 +152,7 @@ Sub-part 2a; later sub-parts add theirs here.
 - AC-33: `Observe` asks as `Enforce` does and answers `Enough`, counting the shorts; the calls in flight across the node never pass `MAX_IN_FLIGHT`, and a holder whose call cannot start before the deadline counts nothing, as `busy`, and does not cool down.
 - AC-34: the switch is off by default and reads `observe` and `enforce`; a rule past its bounds, or more zones than copies, is refused at start; a writer whose lease names no zone counts as one zone, never two, so a one-copy rule needs no holder and a two-zone rule still asks two named zones.
 - AC-35: a booted lone writer whose refresh must publish (visibility `owner`) takes a document and publishes it with the switch off, at `enforce` with one copy and one zone, and at `observe` with two copies; at `enforce` with two copies it refuses the write as too few holders and publishes nothing.
+- AC-37: a booted holder that restarts on the same disk keeps the shards its pins hold in its holdings record, and one that restarts on an empty disk removes them, before it answers its first confirmation.
 - AC-36: a node made to expect copy gates publishes nothing before they are installed, installs them once, and judges a shard ready from its fleet without making a publisher; a node not made to expect them refuses them and flushes one shard at a time.
 - AC-10: the handler answers a holder's verdict, `Off` with no holder, and a `BAD_REQUEST` error to a request that does not decode.
 
@@ -159,7 +160,7 @@ Sub-part 2a; later sub-parts add theirs here.
 
 - AC-1: unit tests in `crates/transport/src/actions/copy_confirm.rs`.
 - AC-30 to AC-33: unit tests in `crates/node/src/copy_gate/tests.rs` (AC-32 in `tests/increments.rs`) over hand-built leases and a scripted link that records every request.
-- AC-34: `crates/node/src/boot/config/copy_gate.rs` unit test and `crates/cluster/tests/copies.rs`. AC-35: a booted node over the fs store in `crates/node/tests/ebs_publish_after_copies_boot.rs`. AC-36: `crates/node/src/writer/publishing/copy_gates_tests.rs` over the emulator.
+- AC-34: `crates/node/src/boot/config/copy_gate.rs` unit test and `crates/cluster/tests/copies.rs`. AC-35: a booted node over the fs store in `crates/node/tests/ebs_publish_after_copies_boot.rs`. AC-36: `crates/node/src/writer/publishing/copy_gates_tests.rs` over the emulator. AC-37: `crates/node/tests/ebs_copy_confirm_boot.rs` over the fs store.
 - AC-25 to AC-29: `crates/writer/tests/it/publish_gate.rs` over the emulator and a scripted gate, counting requests; AC-25's one swap site by `scripts/check-register-swaps.py`.
 - AC-2 to AC-5: `crates/cluster/tests/copies.rs` over hand-built leases.
 - AC-13 to AC-15: `crates/cluster/tests/pins.rs`, AC-15 a proptest.

@@ -25,6 +25,10 @@ use oss_format::{
 
 use crate::placement::murmur3;
 
+mod reconcile;
+
+pub use reconcile::Reconciled;
+
 pub use oss_format::{HOLDINGS_CHUNKS as CHUNKS, MAX_HOLDING_NAME as MAX_NAME};
 
 /// Writes of one register before a change gives up on conflicts and
@@ -221,17 +225,20 @@ impl Holdings {
         }
         let mut chunks = self.chunks.lock().unwrap_or_else(PoisonError::into_inner);
         for (chunk, (adds, removes)) in by_chunk {
-            self.change(&mut chunks, chunk, &adds, &removes)?;
+            self.change(&mut chunks, chunk, &adds, &removes, false)?;
         }
         Ok(())
     }
 
+    /// Writes `chunk` with `adds` in and `removes` out, or, when `exact`,
+    /// naming `adds` alone, rereading it on a conflict.
     fn change(
         &self,
         chunks: &mut HashMap<usize, Chunk>,
         chunk: usize,
         adds: &[&str],
         removes: &[&str],
+        exact: bool,
     ) -> HoldingsResult<()> {
         let key =
             holdings_chunk_key(&self.base, &self.node, chunk).map_err(HoldingsError::Refused)?;
@@ -242,7 +249,7 @@ impl Holdings {
                 // ALLOC: one read buffer, at most the store's `max_value`.
                 None => load(&*self.state, &key, &mut Vec::new())?,
             };
-            let next = self.next_value(&current, adds, removes)?;
+            let next = self.next_value(&current, adds, removes, exact)?;
             let Some(value) = next else {
                 chunks.insert(chunk, current);
                 return Ok(());
@@ -279,10 +286,14 @@ impl Holdings {
         current: &Chunk,
         adds: &[&str],
         removes: &[&str],
+        exact: bool,
     ) -> HoldingsResult<Option<String>> {
         let (owner, held) = decode(current)?;
         // ALLOC: one borrowed name a line of one chunk, at most `max_value` bytes.
         let mut shards: BTreeSet<&str> = held.iter().copied().collect();
+        if exact {
+            shards.clear();
+        }
         for shard in removes {
             shards.remove(shard);
         }

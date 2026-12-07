@@ -368,6 +368,24 @@ impl LocalCopies {
                 .all(|(k, o, l)| self.extents.covering(k, *o, *l).is_some())
     }
 
+    /// The shards this process keeps pinned sets of, as the holdings
+    /// record names them: what a restarted process records before it
+    /// confirms anything. A shard with a pin counts even if a file of its
+    /// set is missing, so the record errs towards more repair.
+    pub fn held_shards(&self) -> Vec<String> {
+        let pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        pins.by_shard
+            .iter()
+            .filter(|(_, held)| !held.pins.is_empty())
+            .map(|(shard, _)| shard.clone())
+            // ALLOC: one name a held shard, once at start.
+            .collect()
+    }
+
     /// Gives up every pin of `shard` (a drain or repair let it go) and
     /// lets go of the extents nothing else names.
     pub fn release_held(&self, shard: &str) {
