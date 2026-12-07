@@ -51,6 +51,13 @@ pub(super) const SSL: &[(&[Method], &str, Rule)] = &[
         Rule::Open,
     ),
     (GET, "/_plugins/_security/api/ssl/certs", Rule::Open),
+    // The SAML exchange: its caller is not yet signed in, and the route checks the response
+    // itself (docs/adr/0146). Registered only when the SAML domain is on.
+    (
+        &[Method::Post],
+        "/_plugins/_security/api/authtoken",
+        Rule::Open,
+    ),
     (
         &[Method::Put],
         "/_plugins/_security/api/ssl/{certType}/reloadcerts",

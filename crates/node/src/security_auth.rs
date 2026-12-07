@@ -102,6 +102,8 @@ pub struct Authenticator {
     pub(crate) front: crate::security_proxy::Front,
     /// Directory roles for users of other domains, when configured.
     pub(crate) directory_roles: Option<Arc<crate::security_ldap_authz::DirectoryRoles>>,
+    /// The SAML domain, whose exchanged tokens are tried before the token domain's.
+    pub(crate) saml: Option<Arc<crate::security_saml::service::Saml>>,
 }
 
 /// The cost a bcrypt hash asks for (`$2b$12$...`); past the cap when it is
@@ -155,6 +157,7 @@ impl Authenticator {
             obo: None,
             front: crate::security_proxy::Front::default(),
             directory_roles: None,
+            saml: None,
         }
     }
 
@@ -195,6 +198,13 @@ impl Authenticator {
     #[must_use]
     pub fn with_directory(mut self, directory: crate::security_ldap::Ldap) -> Self {
         self.directory = Some(directory);
+        self
+    }
+
+    /// Accepts tokens the SAML domain exchanged.
+    #[must_use]
+    pub fn with_saml(mut self, saml: Arc<crate::security_saml::service::Saml>) -> Self {
+        self.saml = Some(saml);
         self
     }
 
@@ -453,29 +463,4 @@ impl Authenticator {
     }
 }
 
-/// The domain `settings` describe. With `start`, a provider's keys are
-/// fetched by a task that starts now.
-pub fn domain(
-    settings: &crate::security_setting::JwtSettings,
-    fetch: &crate::security_fetch::Fetch,
-    now: &crate::security_jwt::WallClock,
-    start: bool,
-) -> Jwt {
-    use crate::security_setting::Keys;
-    match &settings.keys {
-        Keys::Fixed(key) => Jwt::new(key.clone(), settings.rules.clone(), Arc::clone(now)),
-        Keys::Several(keys) => Jwt::keys(keys.clone(), settings.rules.clone(), Arc::clone(now)),
-        Keys::Discovered(discovery) => {
-            let live = crate::security_oidc::Live::new(
-                discovery.clone(),
-                settings.rules.clone(),
-                Arc::clone(fetch),
-                Arc::clone(now),
-            );
-            if start {
-                live.spawn();
-            }
-            Jwt::live(live, Arc::clone(now))
-        }
-    }
-}
+pub use crate::security_jwt::domain;

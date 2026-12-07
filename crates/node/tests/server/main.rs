@@ -96,6 +96,7 @@ mod boot_security_cert;
 mod boot_security_certs_api;
 mod boot_security_dls;
 mod boot_security_fls;
+mod boot_security_saml;
 mod boot_security_tenants;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_snapshots;
@@ -273,6 +274,7 @@ mod security_read_scope_recheck;
 mod security_read_sql_recheck;
 mod security_revocation;
 mod security_route;
+mod security_saml;
 mod security_stored_audit;
 mod security_stored_config;
 mod security_system_indices;

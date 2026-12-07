@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use oss_rest::Identity;
 
-use oss_coordinator::security::admissible;
+use oss_coordinator::security::{Claims, DomainKind, admissible};
 
 use super::{Authenticator, FAILURE_WINDOW_MILLIS, MAX_CACHED, MAX_FAILURES, Refusal, lock};
 
@@ -69,6 +69,25 @@ impl Authenticator {
             && let Some(identity) = obo.verify(token)
         {
             return Some(identity);
+        }
+        // An HS512 token is tried against the SAML exchange key first (docs/adr/0146).
+        if let Some(saml) = self
+            .saml
+            .as_ref()
+            .filter(|_| crate::security_saml::token::is_hs512(token))
+            && let Some(v) = saml.verify(token)
+        {
+            // A stored configuration may switch the SAML domain off, or skip a subject.
+            if !config.stored().allows(DomainKind::Saml, Some(&v.subject)) {
+                return None;
+            }
+            let claims = Claims {
+                subject: v.subject,
+                roles: v.roles,
+            };
+            return admissible(config, &claims).then(|| {
+                Identity::token_with(Arc::from(claims.subject), claims.roles, v.attributes)
+            });
         }
         let jwt = self.jwt.as_ref()?;
         let verified = jwt.verify(token);

@@ -81,6 +81,8 @@ mod ldap;
 #[cfg(feature = "writer")]
 mod proxy;
 #[cfg(feature = "writer")]
+mod saml;
+#[cfg(feature = "writer")]
 pub use audit::{AuditSettings, Category, DEFAULT_QUEUE, read_audit};
 #[cfg(feature = "writer")]
 pub use jwt::{JwtSettings, Keys, Settings, read};
@@ -88,3 +90,5 @@ pub use jwt::{JwtSettings, Keys, Settings, read};
 pub use ldap::read_ldap;
 #[cfg(feature = "writer")]
 pub use proxy::{FrontSettings, MIN_SECRET_BYTES, ProxySettings, SecretDigest, read_front};
+#[cfg(feature = "writer")]
+pub use saml::read_saml;

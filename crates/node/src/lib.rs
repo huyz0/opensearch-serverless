@@ -343,6 +343,8 @@ pub mod security_proxy;
 #[cfg(feature = "writer")]
 pub mod security_route;
 pub mod security_runtime;
+#[cfg(feature = "writer")]
+pub mod security_saml;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod security_scope;
 pub mod security_setting;

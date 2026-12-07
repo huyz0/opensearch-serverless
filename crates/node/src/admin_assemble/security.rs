@@ -82,6 +82,11 @@ pub(super) fn security(
         Some(l) => service.with_ldap(l.clone()),
         None => service,
     };
+    let saml = config.security_saml.clone().map(saml_domain).transpose()?;
+    let service = match &saml {
+        Some(s) => service.with_saml(Arc::clone(s)),
+        None => service,
+    };
     let service = Arc::new(match &config.security_jwt {
         Some(crate::security_setting::JwtSettings {
             keys: crate::security_setting::Keys::Discovered(d),
@@ -161,10 +166,28 @@ pub(super) fn security(
     if let Some(obo) = obo {
         authenticator = authenticator.with_obo(obo, Arc::clone(&config.live.security));
     }
+    if let Some(saml) = saml {
+        saml.start();
+        authenticator = authenticator.with_saml(saml);
+    }
     let router = crate::security_proxy::proxy_headers(router, &authenticator);
     let guard = AuthGuard(Arc::new(authenticator), Some(Arc::clone(&audit)));
     let router = router
         .with_guard(Arc::new(guard))
         .with_authorizer(Arc::new(authorizer));
     Ok((router, Security { state, audit }))
+}
+
+/// The SAML domain of `settings`: URL metadata fetched with a 1 MiB bound by the task its
+/// `start` begins, fixed metadata checked now (docs/adr/0146).
+fn saml_domain(
+    settings: crate::security_saml::settings::SamlSettings,
+) -> Result<Arc<crate::security_saml::service::Saml>, AssembleError> {
+    let bound = crate::security_saml::metadata::MAX_METADATA as u64;
+    crate::security_saml::service::Saml::new(
+        settings,
+        crate::security_fetch::http_fetch_limited(bound),
+        Arc::new(crate::security_jwt::wall_secs),
+    )
+    .map_err(AssembleError::Security)
 }
