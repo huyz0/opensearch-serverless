@@ -14,6 +14,8 @@ use crate::security_state::SecurityState;
 mod doc_reads;
 #[path = "security_authz_handler.rs"]
 mod handler;
+#[path = "security_authz_ids.rs"]
+mod ids;
 pub use handler::HANDLER;
 #[path = "security_authz_knn.rs"]
 mod knn;

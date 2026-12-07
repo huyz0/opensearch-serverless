@@ -23,6 +23,7 @@ use oss_rest::{
 use oss_reader::dsl::url_params::UrlParams;
 
 use super::multi::{NO_HITS, parse_flag};
+use super::scope::{ItemScope, ReadView};
 use super::uri_query::route::Route;
 use super::{Answer, SearchService, bad_request};
 
@@ -128,6 +129,8 @@ struct Items<'s, 'r, 'a, S: BlobStore + 'static> {
     body_fail: Option<DslError>,
     /// The index to search, or the item that stands for the refusal.
     target: Result<Header, Vec<u8>>,
+    /// What each item may read; none when no security scope is installed.
+    scope: Option<Box<dyn ItemScope>>,
 }
 
 impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
@@ -159,6 +162,7 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
             body_tokens: tokenizer(),
             body_fail: None,
             target: Err(Vec::new()),
+            scope: None,
         }
     }
 
@@ -222,6 +226,35 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
         }
     }
 
+    /// One item with a header and a parsed body: refused by name before
+    /// anything is resolved, so a refusal tells nothing of what exists, then
+    /// run under its own view.
+    fn item(&self, header: &Header) -> Vec<u8> {
+        let view = match &self.scope {
+            Some(scope) => {
+                let names: Vec<&str> = std::iter::once(header.index.as_str()).collect();
+                match scope.scope(&names) {
+                    Ok(view) => view,
+                    Err(e) => return rest_item(&e),
+                }
+            }
+            None => None,
+        };
+        if let Some(view) = &view
+            && let Err(answer) = view.check_body(&self.body)
+        {
+            return answer_item(answer);
+        }
+        match self.item_targets(header) {
+            Err(e) => rest_item(&e),
+            Ok(targets) if targets.is_empty() => Self::answered(Ok(NO_HITS.to_vec())),
+            Ok(targets) => match self.item_source() {
+                Ok(mut source) => self.run(&targets, header.route(), &mut source, view.as_ref()),
+                Err(answer) => answer_item(answer),
+            },
+        }
+    }
+
     fn item_source(&self) -> Result<SearchSource, Answer> {
         let mut source = if self.template {
             self.service.template_item(&self.body)?
@@ -241,9 +274,18 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
         Ok(source)
     }
 
-    fn run(&self, targets: &[String], route: Route<'_>, source: &mut SearchSource) -> Vec<u8> {
+    fn run(
+        &self,
+        targets: &[String],
+        route: Route<'_>,
+        source: &mut SearchSource,
+        view: Option<&ReadView>,
+    ) -> Vec<u8> {
         let [index] = targets else {
             // No index's default pipeline runs over several indexes.
+            if let Err(answer) = super::scope::narrow(source, view) {
+                return answer_item(answer);
+            }
             return Self::answered(self.service.search_bytes_many(targets, source, route, None));
         };
         // Held until the item is answered.
@@ -251,6 +293,10 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
             Ok(held) => held,
             Err(answer) => return answer_item(answer),
         };
+        // After the pipeline, so nothing a processor does can drop the filter.
+        if let Err(answer) = super::scope::narrow(source, view) {
+            return answer_item(answer);
+        }
         Self::answered(self.service.search_bytes_routed(index, source, route, None))
     }
 
@@ -319,14 +365,7 @@ impl<S: BlobStore + 'static> LineSink for Items<'_, '_, '_, S> {
         ) {
             (Err(item), _) => item,
             (Ok(_), Some(e)) => answer_item(bad_request(e)),
-            (Ok(header), None) => match self.item_targets(&header) {
-                Err(e) => rest_item(&e),
-                Ok(targets) if targets.is_empty() => Self::answered(Ok(NO_HITS.to_vec())),
-                Ok(targets) => match self.item_source() {
-                    Ok(mut source) => self.run(&targets, header.route(), &mut source),
-                    Err(answer) => answer_item(answer),
-                },
-            },
+            (Ok(header), None) => self.item(&header),
         };
         self.body = Recorder::new(MAX_RECORDED_BYTES);
         self.body_tokens = tokenizer();
@@ -368,6 +407,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
         let total_as_int = parse_flag(req.param("rest_total_hits_as_int").as_deref())?;
         let typed_keys = parse_flag(req.param("typed_keys").as_deref())?;
+        let scope = self.item_scope(req)?;
         let mut items = Items::new(
             self,
             default,
@@ -377,6 +417,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             typed_keys,
             resp,
         );
+        items.scope = scope;
         let mut splitter = Splitter::new();
         let body = req.body();
         loop {

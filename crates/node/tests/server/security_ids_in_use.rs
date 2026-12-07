@@ -1,0 +1,140 @@
+//! docs/specs/security-parity slice 7: a user with only a read grant continues
+//! a scroll and uses a point in time, under its own document-level security,
+//! and the ids carry no scope of their own.
+
+use crate::boot_security_dls::{OWNED, USER, admin, node_with, send, total};
+use oss_testkit::TempDir;
+
+const SCROLLER: &str = r#"{"cluster_permissions":["indices:data/read/scroll","indices:data/read/scroll/clear"],
+    "index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],
+    "dls":"{\"term\":{\"owner\":\"${user.name}\"}}"}]}"#;
+
+fn scroll_id(body: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(body).expect("json");
+    v["_scroll_id"].as_str().expect("scroll id").to_owned()
+}
+
+#[test]
+fn a_dls_user_with_the_scroll_action_continues_its_scroll_under_its_scope() {
+    let dir = TempDir::new("ids-scroll");
+    let n = node_with(&dir, SCROLLER);
+    let first = send(
+        &n,
+        USER,
+        "POST",
+        "/docs/_search?scroll=1m",
+        Some(r#"{"size":10}"#),
+    );
+    assert_eq!(first.0, 200, "{first:?}");
+    // The scroll reads the committed view, which may hold fewer documents than
+    // a search; none of them is another user's.
+    assert!(first.1.contains(r#""owner":"u""#), "{first:?}");
+    assert!(!first.1.contains(r#""owner":"v""#), "{first:?}");
+    let id = scroll_id(&first.1);
+    let body = format!(r#"{{"scroll":"1m","scroll_id":"{id}"}}"#);
+    let page = send(&n, USER, "POST", "/_search/scroll", Some(&body));
+    assert_eq!(page.0, 200, "{page:?}");
+    assert!(!page.1.contains(r#""owner":"v""#), "{page:?}");
+    // The id carries no scope: a role that loses the action loses the id.
+    let narrower = r#"{"index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],
+        "dls":"{\"term\":{\"owner\":\"${user.name}\"}}"}]}"#;
+    assert_eq!(
+        admin(&n, "PUT", "/_plugins/_security/api/roles/r", Some(narrower)).0,
+        200
+    );
+    let revoked = send(&n, USER, "POST", "/_search/scroll", Some(&body));
+    assert_eq!(revoked.0, 403, "{revoked:?}");
+    let clear = admin(
+        &n,
+        "DELETE",
+        "/_search/scroll",
+        Some(&format!(r#"{{"scroll_id":"{id}"}}"#)),
+    );
+    assert_eq!(clear.0, 200, "{clear:?}");
+}
+
+#[test]
+fn a_scroll_id_gives_another_user_that_users_scope_and_needs_the_action() {
+    let dir = TempDir::new("ids-scroll-other");
+    let n = node_with(&dir, OWNED);
+    // The admin starts a scroll over every document.
+    let first = admin(&n, "POST", "/docs/_search?scroll=1m", Some(r#"{"size":1}"#));
+    assert_eq!(first.0, 200, "{first:?}");
+    let body = format!(r#"{{"scroll":"1m","scroll_id":"{}"}}"#, scroll_id(&first.1));
+    // OWNED grants no scroll action: refused before the id is read.
+    let refused = send(&n, USER, "POST", "/_search/scroll", Some(&body));
+    assert_eq!(refused.0, 403, "{refused:?}");
+    assert!(
+        refused.1.contains("indices:data/read/scroll"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_dls_user_cannot_run_a_global_aggregation_or_a_join_query() {
+    let dir = TempDir::new("ids-global");
+    let n = node_with(&dir, OWNED);
+    for body in [
+        r#"{"size":0,"aggs":{"g":{"global":{},"aggs":{"c":{"value_count":{"field":"n"}}}}}}"#,
+        r#"{"query":{"has_child":{"type":"x","query":{"match_all":{}}}}}"#,
+    ] {
+        let r = send(&n, USER, "POST", "/docs/_search", Some(body));
+        assert_eq!(r.0, 403, "{r:?}");
+    }
+    let ok = send(
+        &n,
+        USER,
+        "POST",
+        "/docs/_search",
+        Some(r#"{"track_total_hits":true,"size":0,"aggs":{"c":{"value_count":{"field":"n"}}}}"#),
+    );
+    assert_eq!(total(&ok.1), 2, "{ok:?}");
+}
+
+const MSEARCHER: &str = r#"{"cluster_permissions":["indices:data/read/msearch"],
+    "index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read"],
+    "dls":"{\"term\":{\"owner\":\"${user.name}\"}}"}]}"#;
+
+#[test]
+fn each_msearch_item_is_checked_by_name_and_carries_its_own_scope() {
+    let dir = TempDir::new("ids-msearch");
+    let n = node_with(&dir, MSEARCHER);
+    let body = concat!(
+        r#"{"index":"docs"}"#,
+        "\n",
+        r#"{"track_total_hits":true}"#,
+        "\n",
+        r#"{"index":"other"}"#,
+        "\n",
+        r#"{}"#,
+        "\n",
+        r#"{"index":"docs"}"#,
+        "\n",
+        r#"{"size":0,"aggs":{"g":{"global":{}}}}"#,
+        "\n",
+        r#"{"index":"docs"}"#,
+        "\n",
+        r#"{"track_total_hits":true,"query":{"term":{"owner":"v"}}}"#,
+        "\n",
+    );
+    let r = send(&n, USER, "POST", "/_msearch", Some(body));
+    assert_eq!(r.0, 200, "{r:?}");
+    let v: serde_json::Value = serde_json::from_str(&r.1).expect("json");
+    let items = v["responses"].as_array().expect("responses");
+    assert_eq!(items.len(), 4, "{r:?}");
+    assert_eq!(items[0]["hits"]["total"]["value"], 2, "{r:?}");
+    assert!(!items[0].to_string().contains(r#""owner":"v""#), "{r:?}");
+    assert_eq!(items[1]["status"], 403, "{r:?}");
+    assert_eq!(items[2]["status"], 403, "{r:?}");
+    assert_eq!(items[3]["hits"]["total"]["value"], 0, "{r:?}");
+}
+
+#[test]
+fn msearch_needs_its_cluster_action() {
+    let dir = TempDir::new("ids-msearch-action");
+    let n = node_with(&dir, OWNED);
+    let body = "{\"index\":\"docs\"}\n{}\n";
+    let r = send(&n, USER, "POST", "/_msearch", Some(body));
+    assert_eq!(r.0, 403, "{r:?}");
+    assert!(r.1.contains("indices:data/read/msearch"), "{r:?}");
+}
