@@ -9,3 +9,7 @@
 `snapshot_status_distinguishes_partial_and_failed_captures` checks the stock state and stage fields and file totals against finished native captures with failed shards. `snapshot_status_checks_only_the_requested_legacy_index_file_totals` checks the selected-index projection and the error envelope for a malformed selected capture. The named request performs no LIST.
 
 `snapshot_status_reports_combined_selector_validation_and_numeric_time_errors` checks both ordered selector errors and the stock numeric parse cause without object-store requests. `snapshot_status_refuses_an_oversized_shard_projection` checks the response bound for a persisted capture whose shard count exceeds the node limit.
+
+`snapshot_status_validates_an_index_filter_on_an_unselected_snapshot` checks the stock typed errors for a missing snapshot selector, a syntactically invalid repository with a named snapshot, and an invalid human flag. `snapshot_status_rejects_conflicting_timeouts_and_too_many_selectors_before_access` checks timeout conflict and selector admission without any store call.
+
+`snapshot_status_filters_duplicate_and_invalid_names_before_reading_captures` checks that a duplicate name is fetched once, an invalid name is skipped and both remaining captures appear in order. `snapshot_status_caps_running_markers_before_fetching_any_capture` checks that an overfull scope makes one LIST and performs no register reads.

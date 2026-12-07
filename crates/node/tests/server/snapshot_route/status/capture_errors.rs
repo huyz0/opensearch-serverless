@@ -220,3 +220,131 @@ fn snapshot_status_refuses_an_oversized_shard_projection() {
     assert!(value.get("snapshots").is_none());
     assert_eq!(r.store.meter().count(S3Op::List), listed);
 }
+
+#[test]
+fn snapshot_status_caps_running_markers_before_fetching_any_capture() {
+    use oss_blob::SliceSource;
+    use oss_meta::MAX_SNAPSHOT_STATUS_CANDIDATES;
+
+    let r = rig_with(roomy());
+    for number in 0..=MAX_SNAPSHOT_STATUS_CANDIDATES {
+        let key = oss_format::snapshot_legacy_key("", "backups", &format!("pending-{number:04}"))
+            .expect("inventory marker");
+        r.store
+            .put(&key, &mut SliceSource::new(b"marker"), &mut [0; 32])
+            .expect("published marker");
+    }
+    let meter = r.store.meter();
+    let gets = meter.count(S3Op::Get);
+    let lists = meter.count(S3Op::List);
+    for path in ["/_snapshot/_status", "/_snapshot/backups/_status"] {
+        let response = call(&r, "GET", path);
+        assert_eq!(response.status, 429, "{}", response.text());
+        let error: Value = serde_json::from_str(&response.text()).unwrap();
+        assert_eq!(error["error"]["type"], "circuit_breaking_exception");
+        assert_eq!(
+            error["error"]["reason"],
+            format!(
+                "snapshot status exceeds the scan limit of {MAX_SNAPSHOT_STATUS_CANDIDATES} published markers; select a snapshot"
+            )
+        );
+        assert!(error.get("snapshots").is_none());
+    }
+    assert_eq!(meter.count(S3Op::Get), gets);
+    assert_eq!(meter.count(S3Op::List) - lists, 2);
+}
+
+#[test]
+fn snapshot_status_validates_an_index_filter_on_an_unselected_snapshot() {
+    let r = rig_with(roomy());
+    let meter = r.store.meter();
+    let before = S3Op::ALL.map(|op| meter.count(op));
+    for (path, status, kind, reason) in [
+        (
+            "/_snapshot/_status?repository=backups&index=logs",
+            400,
+            "action_request_validation_exception",
+            "Validation Failed: 1: index list filter is supported only when a single 'snapshot' is passed, but found 'snapshot' param = [_all];",
+        ),
+        (
+            "/_snapshot/_status?repository=bad%2Frepo&snapshot=daily-1",
+            404,
+            "repository_missing_exception",
+            "[bad/repo] missing",
+        ),
+        (
+            "/_snapshot/_status?repository=backups&snapshot=daily-1&human=maybe",
+            400,
+            "illegal_argument_exception",
+            "Failed to parse value [maybe] as only [true] or [false] are allowed.",
+        ),
+    ] {
+        let response = call(&r, "GET", path);
+        assert_eq!(response.status, status, "{}", response.text());
+        let error: Value = serde_json::from_str(&response.text()).unwrap();
+        assert_eq!(error["error"]["type"], kind);
+        assert_eq!(error["error"]["reason"], reason);
+    }
+    assert_eq!(S3Op::ALL.map(|op| meter.count(op)), before);
+}
+
+#[test]
+fn snapshot_status_filters_duplicate_and_invalid_names_before_reading_captures() {
+    use oss_blob::SliceSource;
+
+    let r = rig_with(roomy());
+    seed(&r);
+    let key = oss_format::snapshot_legacy_key("", "backups", "daily-2").unwrap();
+    let record = br#"{"repo":"backups","name":"daily-2","uuid":"snapuuid00000000000004","shallow":true,"start_time_in_millis":1,"end_time_in_millis":2,"indices":{}}"#;
+    r.store
+        .put(&key, &mut SliceSource::new(record), &mut [0; 256])
+        .expect("second capture");
+    let meter = r.store.meter();
+    let gets = meter.count(S3Op::Get);
+    let lists = meter.count(S3Op::List);
+    let response = call(
+        &r,
+        "GET",
+        "/_snapshot/backups/_status?snapshot=daily-1,daily-1,bad%2Fname,daily-2&ignore_unavailable=true",
+    );
+    assert_eq!(response.status, 200, "{}", response.text());
+    let response: Value = serde_json::from_str(&response.text()).unwrap();
+    let snapshots = response["snapshots"].as_array().unwrap();
+    assert_eq!(snapshots.len(), 2);
+    assert_eq!(snapshots[0]["snapshot"], "daily-1");
+    assert_eq!(snapshots[1]["snapshot"], "daily-2");
+    assert_eq!(meter.count(S3Op::Get) - gets, 4);
+    assert_eq!(meter.count(S3Op::List), lists);
+}
+
+#[test]
+fn snapshot_status_rejects_conflicting_timeouts_and_too_many_selectors_before_access() {
+    let r = rig_with(roomy());
+    let meter = r.store.meter();
+    let before = S3Op::ALL.map(|op| meter.count(op));
+    let large = format!(
+        "/_snapshot/_status?snapshot={}",
+        std::iter::repeat_n("one", 257)
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    for (path, kind, reason) in [
+        (
+            "/_snapshot/_status?master_timeout=1s&cluster_manager_timeout=2s",
+            "parse_exception",
+            "Please only use one of the request parameters [master_timeout, cluster_manager_timeout].",
+        ),
+        (
+            large.as_str(),
+            "illegal_argument_exception",
+            "too many snapshot status selectors",
+        ),
+    ] {
+        let response = call(&r, "GET", path);
+        assert_eq!(response.status, 400, "{}", response.text());
+        let error: Value = serde_json::from_str(&response.text()).unwrap();
+        assert_eq!(error["error"]["type"], kind);
+        assert_eq!(error["error"]["reason"], reason);
+    }
+    assert_eq!(S3Op::ALL.map(|op| meter.count(op)), before);
+}
