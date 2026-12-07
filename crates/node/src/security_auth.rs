@@ -101,6 +101,11 @@ impl Drop for Slot<'_> {
 }
 
 impl Authenticator {
+    /// The tenancy switches in force now.
+    pub(crate) fn tenancy(&self) -> crate::security_tenant::View {
+        self.state.tenancy()
+    }
+
     /// An authenticator over `state`.
     pub fn new(state: Arc<SecurityState>, clock: Clock) -> Self {
         Self {

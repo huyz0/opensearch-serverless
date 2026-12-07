@@ -30,5 +30,5 @@ pub trait RequestHook: Send + Sync {
     fn before(&self, req: &mut Request<'_>) -> Result<(), RestError>;
 }
 
-/// The map a request holds.
-pub(crate) type Held = Arc<dyn IndexMap>;
+/// A shared index map, as a request holds it.
+pub type Held = Arc<dyn IndexMap>;

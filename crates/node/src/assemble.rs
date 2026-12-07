@@ -374,6 +374,15 @@ pub fn assemble(
             Arc::clone(&search) as _,
             (Arc::clone(&bulk), Some(Arc::clone(&indices))),
         )?;
+        #[cfg(feature = "writer")]
+        let router =
+            router.with_request_hook(Arc::new(crate::security_tenant::hook::TenantHook::new(
+                crate::security_tenant::Tenancy {
+                    enabled: Arc::clone(&config.live.tenancy),
+                    private: Arc::clone(&config.live.private_tenant),
+                },
+                Arc::clone(&indices),
+            )));
         let router = index_route::routes(router, indices).map_err(AssembleError::Route)?;
         let router = index_delete::routes(router, deletes).map_err(AssembleError::Route)?;
         let tasks = Arc::new(crate::by_query::Tasks::new(

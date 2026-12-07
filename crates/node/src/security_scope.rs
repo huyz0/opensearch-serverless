@@ -61,7 +61,9 @@ impl ReadScope for SecurityScope {
         let user = who(identity);
         // A policy can change after route authorization. This same snapshot
         // must allow both the selected tenant and the index's read scope.
-        if crate::security_tenant::access(&config, user, req.tenant()).is_err() {
+        if crate::security_tenant::access(&config, user, req.tenant(), self.state.tenancy())
+            .is_err()
+        {
             return Err(refused(action));
         }
         // The route's own check already named what it allowed; this is the

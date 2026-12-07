@@ -24,6 +24,7 @@ pub(super) fn header_index(
     rec: &Recorder,
     parts: bool,
     default: Option<&str>,
+    map: Option<&dyn oss_rest::IndexMap>,
 ) -> Result<Header, Vec<u8>> {
     let mut named: Option<String> = None;
     let mut routing: Option<String> = None;
@@ -95,6 +96,10 @@ pub(super) fn header_index(
             p.skip_children();
         }
     }
+    let named = match (named, map) {
+        (Some(name), Some(map)) => Some(map.map(&name).map_err(|e| rest_item(&e))?.into_owned()),
+        (named, _) => named,
+    };
     let index = named
         .or_else(|| default.map(str::to_owned))
         .ok_or_else(|| not_supported("an _msearch item with no index"))?;

@@ -78,6 +78,27 @@ impl<'a> Request<'a> {
         self.index_map = Some(map);
     }
 
+    /// The map set on this request, to carry into a reader that holds the body.
+    pub fn index_map(&self) -> Option<crate::namespace::Held> {
+        self.index_map.clone()
+    }
+
+    /// The route's pattern as registered; a prefix route's prefix.
+    pub fn route_pattern(&self) -> &'static str {
+        self.route.pattern()
+    }
+
+    /// Every path parameter as its name and decoded value, as a handler reads
+    /// it but before any namespace maps it.
+    pub fn raw_path_params(&self) -> impl Iterator<Item = (&'static str, Cow<'a, str>)> + '_ {
+        let path = self.path;
+        self.path_params.iter().filter_map(move |(n, r)| {
+            decode_component(&path[r.clone()], false)
+                .ok()
+                .map(|v| (*n, v))
+        })
+    }
+
     /// The name `name` stands for in this request: itself when no namespace
     /// is set. Every reader of an index name in a body goes through here.
     ///

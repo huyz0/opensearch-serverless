@@ -468,10 +468,12 @@ impl RouteAuthorizer {
         let user = crate::security_who::who(identity);
         // The guard may have admitted an earlier snapshot. Check the selected
         // tenant against this same snapshot before considering any route grant.
-        let tenant = match crate::security_tenant::access(&config, user, req.tenant()) {
-            Ok(access) => access,
-            Err(refusal) => return Some(crate::security_tenant::denial(refusal)),
-        };
+        let tenant =
+            match crate::security_tenant::access(&config, user, req.tenant(), self.state.tenancy())
+            {
+                Ok(access) => access,
+                Err(refusal) => return Some(crate::security_tenant::denial(refusal)),
+            };
         let rule = rule_of(req.is_prefix(), req.method(), req.pattern());
         if rule == Rule::Handler {
             // The management API answers the plugin's own refusal body; the

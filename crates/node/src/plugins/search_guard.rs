@@ -53,7 +53,7 @@ impl SqlGuard for WholeIndexGuard {
             return Err(String::new());
         };
         let who = Who::stored(principal.name());
-        if crate::security_tenant::access(&config, who, tenant).is_ok()
+        if crate::security_tenant::access(&config, who, tenant, self.state.tenancy()).is_ok()
             && whole(&config, principal.name(), action, names)
         {
             Ok(())

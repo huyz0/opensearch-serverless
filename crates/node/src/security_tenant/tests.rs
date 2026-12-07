@@ -59,7 +59,7 @@ fn a_private_name_cannot_supply_or_upgrade_shared_global_access() {
     let mut config = Config::new();
     let who = Who::stored("global_tenant");
     assert_eq!(
-        access(&config, who, RequestedTenant::Named("global")),
+        access(&config, who, RequestedTenant::Named("global"), View::OFF),
         Err(Refusal::Forbidden("global_tenant".to_owned()))
     );
     for (kind, name, text) in [
@@ -78,22 +78,22 @@ fn a_private_name_cannot_supply_or_upgrade_shared_global_access() {
         config.add(kind, name, &parse(text.as_bytes()).expect("json"));
     }
     assert_eq!(
-        access(&config, who, RequestedTenant::Named("global")),
+        access(&config, who, RequestedTenant::Named("global"), View::OFF),
         Ok(Some(false))
     );
     for name in ["private", "__user__"] {
         assert_eq!(
-            access(&config, who, RequestedTenant::Named(name)),
+            access(&config, who, RequestedTenant::Named(name), View::OFF),
             Err(Refusal::Unsupported)
         );
     }
     let admin = config.with_admin("global_tenant", "h");
     assert_eq!(
-        access(&admin, who, RequestedTenant::Named("global")),
+        access(&admin, who, RequestedTenant::Named("global"), View::OFF),
         Ok(Some(true))
     );
     assert_eq!(
-        access(&admin, who, RequestedTenant::Named("private")),
+        access(&admin, who, RequestedTenant::Named("private"), View::OFF),
         Err(Refusal::Unsupported)
     );
 }

@@ -297,7 +297,11 @@ fn security(
             budget,
             Arc::clone(&clock),
         )
-        .map_err(AssembleError::Security)?,
+        .map_err(AssembleError::Security)?
+        .with_tenancy(crate::security_tenant::Tenancy {
+            enabled: Arc::clone(&config.live.tenancy),
+            private: Arc::clone(&config.live.private_tenant),
+        }),
     );
     let service = SecurityService::new(
         store,
