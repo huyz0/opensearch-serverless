@@ -8,6 +8,7 @@ use oss_coordinator::security::basic;
 use oss_rest::{Admission, Denial, Guard, Identity, Router, TrustedSecret, Verdict};
 
 use crate::security_auth::{Authenticator, Refusal};
+use crate::security_proxy::Outcome;
 use crate::security_setting::Category;
 
 const TEXT: &str = "text/plain; charset=UTF-8";
@@ -56,7 +57,11 @@ impl AuthGuard {
             pattern: None,
             status,
             source,
-            remote: req.remote_address().map(|a| a.ip()),
+            remote: match identity.and_then(Identity::forwarded_for) {
+                Some(forwarded) => forwarded,
+                None => req.remote_address(),
+            }
+            .map(|a| a.ip()),
         });
     }
 }
@@ -111,9 +116,42 @@ impl AuthGuard {
 
 impl Guard for AuthGuard {
     fn admit(&self, req: &Admission<'_>) -> Verdict {
+        let mut listed = false;
+        if let Some(domain) = self.0.proxy() {
+            listed = domain.lists(req.subject());
+            let config = match self.0.config() {
+                Ok(config) => config,
+                Err(r) => return Verdict::Deny(refused(&self.0, r)),
+            };
+            match domain.claim(req, &config) {
+                Outcome::Admit(identity) => {
+                    self.audit(
+                        req,
+                        Category::Authenticated,
+                        Some(&identity),
+                        None,
+                        Some("proxy"),
+                    );
+                    return self.with_tenant(req, identity);
+                }
+                Outcome::Refuse(refusal, note) => {
+                    let denial = refused(&self.0, refusal);
+                    self.audit(
+                        req,
+                        Category::FailedLogin,
+                        None,
+                        Some(denial.status),
+                        Some(note),
+                    );
+                    return Verdict::Deny(denial);
+                }
+                Outcome::NoUser | Outcome::NotProxy => {}
+            }
+        }
         // A name a trusted front vouched for wins over any credentials sent; it is
         // namespaced, so it cannot equal a stored, administrator, directory or token name.
-        if let Some(name) = req.subject() {
+        // A listed proxy's own name is never an identity.
+        if let Some(name) = req.subject().filter(|_| !listed) {
             let identity = Identity::token(
                 Arc::from(format!("cert:{name}")),
                 vec![format!("cert:{name}")],
@@ -126,6 +164,9 @@ impl Guard for AuthGuard {
                 Some("certificate"),
             );
             return self.with_tenant(req, identity);
+        }
+        if self.0.anonymous() && wants_anonymous(req) {
+            return self.anonymous(req);
         }
         match self.0.admit_identity(req.authorization()) {
             Ok(identity) => {
@@ -144,6 +185,54 @@ impl Guard for AuthGuard {
                 Verdict::Deny(denial)
             }
         }
+    }
+}
+
+impl AuthGuard {
+    /// Admits `req` as the anonymous user, or refuses it over gRPC as stock does.
+    fn anonymous(&self, req: &Admission<'_>) -> Verdict {
+        if req.transport() == Some(oss_rest::Transport::Grpc) {
+            let denial = Denial {
+                status: 400,
+                content_type: TEXT,
+                body: "Anonymous auth not supported over gRPC".to_owned(),
+                challenge: None,
+            };
+            self.audit(
+                req,
+                Category::FailedLogin,
+                None,
+                Some(400),
+                Some("anonymous"),
+            );
+            return Verdict::Deny(denial);
+        }
+        let identity = Identity::token(
+            Arc::from(ANONYMOUS_USER),
+            vec![ANONYMOUS_BACKEND_ROLE.to_owned()],
+        );
+        self.audit(
+            req,
+            Category::Authenticated,
+            Some(&identity),
+            None,
+            Some("anonymous"),
+        );
+        self.with_tenant(req, identity)
+    }
+}
+
+/// The user an anonymous request acts as, as on stock.
+pub const ANONYMOUS_USER: &str = "opendistro_security_anonymous";
+/// The backend role the anonymous user holds, as on stock.
+pub const ANONYMOUS_BACKEND_ROLE: &str = "opendistro_security_anonymous_backendrole";
+
+/// Whether `req` asks for anonymous login, as stock's `isRequestForAnonymousLogin`: with
+/// `auth_type`, when it is `anonymous`; without, when no `Authorization` header is sent.
+fn wants_anonymous(req: &Admission<'_>) -> bool {
+    match req.query_param("auth_type") {
+        Some(kind) => kind == "anonymous",
+        None => req.authorization().is_none(),
     }
 }
 

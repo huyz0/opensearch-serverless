@@ -40,6 +40,7 @@ pub struct Request<'a> {
     pub(crate) body: Body<'a>,
     pub(crate) renamed: Option<Renamed>,
     pub(crate) index_map: Option<crate::namespace::Held>,
+    pub(crate) remote: Option<std::net::SocketAddr>,
 }
 
 impl<'a> Request<'a> {
@@ -169,6 +170,15 @@ impl<'a> Request<'a> {
     /// Who the request acts as, with the roles a token carried.
     pub fn identity(&self) -> Option<&Identity> {
         self.principal.as_deref()
+    }
+
+    /// The client's address: the one a trusted proxy forwarded for the identity, else the one
+    /// the edge vouched for; `None` when neither did.
+    pub fn remote_address(&self) -> Option<std::net::SocketAddr> {
+        match self.principal.as_deref().and_then(Identity::forwarded_for) {
+            Some(forwarded) => forwarded,
+            None => self.remote,
+        }
     }
 
     /// The first value of a header, compared case-insensitively.

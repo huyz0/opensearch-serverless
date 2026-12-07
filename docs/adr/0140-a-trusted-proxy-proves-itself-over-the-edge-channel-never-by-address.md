@@ -69,7 +69,7 @@ A proxy proves itself without its address, in one of two ways.
    - It is set in `OSS_SECURITY_PROXY_SECRET` and must be at least 32 bytes.
    - It arrives in exactly one `x-oss-proxy-secret` header and is compared in constant time over SHA-256 digests.
    - It is accepted only on a connection the edge vouched for, so the client side was TLS.
-   - The node refuses to start with it set and `serverless.security.allow_plain_http` on.
+   - The node refuses to start with it set and `serverless.security.allow_plain_http` on. This node has no such setting; the built rule is the same in intent: the node refuses to start with the secret unless the edge runs with TLS on every listener (no `h2c`, gRPC only with a certificate).
    - Wrong values are counted in one shared failure bucket, as `jwt` failures are (ADR 0091): after 5 in 10 s, `429` comes before any comparison. Each wrong value is audited as a failed login.
    - It is weaker than a certificate, being a bearer key to every proxy identity, and the docs say so.
 

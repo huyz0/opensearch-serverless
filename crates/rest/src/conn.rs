@@ -41,15 +41,23 @@ use crate::timed::Timed;
 
 #[path = "conn_reply.rs"]
 mod reply;
+use crate::proxy_claims::ProxyClaims;
 use reply::{deny, has_token, is_timeout, refuse, stream_write};
 
 /// Query parameters every route takes: they only change how a response is
 /// formatted. `pretty` indentation and `human` units are not applied yet,
 /// `error_trace` adds nothing (stock adds a Java stack trace to an error, and
 /// there is none to add), `filter_path` filters a JSON answer, and
-/// `format` can select the default JSON response.
-pub(crate) const GLOBAL_PARAMS: [&str; 5] =
-    ["pretty", "human", "error_trace", "filter_path", "format"];
+/// `format` can select the default JSON response. `auth_type` is read by the
+/// security guard, which takes `anonymous` as a request for anonymous login.
+pub(crate) const GLOBAL_PARAMS: [&str; 6] = [
+    "pretty",
+    "human",
+    "error_trace",
+    "filter_path",
+    "format",
+    "auth_type",
+];
 
 /// The most unread body bytes read and dropped after a handler to keep the
 /// connection open; past this it closes instead.
@@ -299,6 +307,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         return false;
     }
     head.strip_edge_headers(buf);
+    let proxy = (shared.router.proxy.as_ref()).map(|h| ProxyClaims::take(head, buf, h));
     let head: &Head = head;
     let method = Method::parse(&buf[head.method.clone()]);
     let target = std::str::from_utf8(&buf[head.target.clone()]).unwrap_or_default();
@@ -339,6 +348,8 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             authorization: head.header(buf, "authorization"),
             facts,
             tenant,
+            query,
+            proxy: proxy.as_ref(),
         };
         match guard.admit(&admission) {
             Verdict::Allow(who) => principal = who,
@@ -387,6 +398,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             path,
             params: bound,
             tenant,
+            remote: facts.map(|f| f.addr),
         };
         if let Some(denial) = authorizer.authorize(&authorization) {
             return deny(&mut resp, &denial, wants_open, has_body);
@@ -448,6 +460,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         body,
         renamed: None,
         index_map: None,
+        remote: facts.map(|f| f.addr),
     };
     let handled = panic::catch_unwind(AssertUnwindSafe(|| {
         shared.router.run_hook(&mut req)?;

@@ -27,7 +27,7 @@ mod validate;
 pub use account::{
     account, account_has_no_password, account_reserved, password_change, wrong_current,
 };
-pub use authn::{MAX_HEADER_BYTES, authinfo, authinfo_in, basic, forbidden};
+pub use authn::{MAX_HEADER_BYTES, authinfo, authinfo_from, authinfo_in, basic, forbidden};
 pub use authz::{Authz, Filter, IndexPermission, MAX_FILTER_BYTES, Role, Scope, TenantPermission};
 use builtin::DATA as BUILTIN_DATA;
 pub use builtin::{Builtin, builtin, builtins, protection, read_builtin};

@@ -228,6 +228,7 @@ mod search_pipeline_route;
 mod security_account;
 mod security_action_scopes;
 mod security_alias_grants;
+mod security_anonymous;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_authn;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -252,6 +253,7 @@ mod security_patch;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_plugin_tenant;
 mod security_probes;
+mod security_proxy;
 mod security_read_scope_recheck;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_read_sql_recheck;

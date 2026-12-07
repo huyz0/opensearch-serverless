@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_coordinator::security::{
-    Answer, Kind, Who, authinfo_in, builtin, deleted, missing, needs_credentials, password_ok,
+    Answer, Kind, Who, authinfo_from, builtin, deleted, missing, needs_credentials, password_ok,
     protection, read_builtin, render, saved, validate, weak_password, with_hash,
 };
 use oss_doc::mapping::json::{Json, parse};
@@ -487,7 +487,18 @@ fn authinfo_one(
                     "the security configuration is unavailable",
                 )
             })?;
-            let body = authinfo_in(&config, who_of(req), req.header("securitytenant"));
+            // ALLOC: one name list a request, bounded by the identity's attribute limit.
+            let carried: Vec<&str> = req
+                .identity()
+                .map(|i| i.attribute_names().collect())
+                .unwrap_or_default();
+            let body = authinfo_from(
+                &config,
+                who_of(req),
+                req.header("securitytenant"),
+                req.remote_address(),
+                &carried,
+            );
             resp.send(200, JSON, body.as_bytes())
         },
     )
