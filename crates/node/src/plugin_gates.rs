@@ -104,6 +104,9 @@ impl PluginGates {
             self.ism_action_timeout_ms
                 .store(u64::try_from(ms).unwrap_or(0), Ordering::Relaxed);
         }
+        if let Ok(on) = crate::ism_setting::ISM_NOOP_ACTIONS.get(held) {
+            crate::ism_setting::set_noop_accepted(on);
+        }
         #[cfg(feature = "coordinator")]
         if let Ok(on) = crate::settings::replicas::REPLICAS_ACCEPT.get(held) {
             oss_coordinator::indices::replicas::set_accepted(on);

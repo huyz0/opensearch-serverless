@@ -1,5 +1,7 @@
 //! Whether this node serves index state management.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use oss_types::settings::{BoolSetting, IntSetting, Scope, Setting};
 
 /// `serverless.ism.enabled`: serve `/_plugins/_ism` and `/_opendistro/_ism`,
@@ -41,8 +43,38 @@ pub const ISM_ACTION_TIMEOUT_MS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.ism.actions.accept_noop`: whether a policy may carry the
+/// `force_merge` and `index_priority` actions, which the runner then reports
+/// as skipped. Both only tune cost or recovery order, so skipping them changes
+/// no answer and sends no request; hot-warm policies from stock tutorials and
+/// Dashboards carry them. Off, a policy naming either is refused at put, as
+/// before. `close` and `open` are never accepted: stock makes the index
+/// unsearchable and here it would stay live. Dynamic.
+pub const ISM_NOOP_ACTIONS: BoolSetting = BoolSetting::new(
+    "serverless.ism.actions.accept_noop",
+    true,
+    Scope::Node,
+    "Accept the force_merge and index_priority actions in a policy and skip them at run, \
+     instead of refusing the policy.",
+)
+.dynamic();
+
+static NOOP_ACCEPTED: AtomicBool = AtomicBool::new(true);
+
+/// Sets whether `force_merge` and `index_priority` are accepted in a policy.
+pub fn set_noop_accepted(on: bool) {
+    NOOP_ACCEPTED.store(on, Ordering::Relaxed);
+}
+
+/// Whether `force_merge` and `index_priority` are accepted in a policy.
+#[must_use]
+pub fn noop_accepted() -> bool {
+    NOOP_ACCEPTED.load(Ordering::Relaxed)
+}
+
 /// Every setting this module defines, for the node's registry.
 pub static SETTINGS: &[&Setting] = &[
+    ISM_NOOP_ACTIONS.setting(),
     ISM_ENABLED.setting(),
     ISM_HISTORY.setting(),
     ISM_ACTION_TIMEOUT_MS.setting(),
