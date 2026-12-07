@@ -249,11 +249,8 @@ mod security_read_scope_recheck;
 mod security_read_sql_recheck;
 mod security_revocation;
 mod security_route;
-<<<<<<< HEAD
-mod security_tenant_isolation;
-=======
 mod security_stored_config;
->>>>>>> origin/main
+mod security_tenant_isolation;
 mod security_tenant_recheck;
 mod security_tenant_refusals;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]

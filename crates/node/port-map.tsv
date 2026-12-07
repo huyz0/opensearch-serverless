@@ -853,15 +853,12 @@ src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/acti
 src/page_cache_setting.rs	new		the page cache file limits; lucene-rust exposes them and the shell has no page cache
 tests/server/tasks_group_by.rs	new		a task listing grouped by node, flat or by parent (docs/specs/node-tasks AC-15)
 tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
-<<<<<<< HEAD
 src/index_route/tenant.rs	new		Dashboards tenant saved-object index check and first-write create (ADR 0180)
 src/security_tenant/hook.rs	new		per-request tenant namespace hook and saved-object route allowlist (ADR 0180)
 src/security_tenant/namespace.rs	new		tenant index name derivation as the security plugin names tenant indices (ADR 0180)
 tests/server/security_tenant_isolation.rs	new		tenant isolation, collision and warm-cost tests
-=======
 src/ism_route/noop.rs	new		force_merge and index_priority accepted in a policy and skipped at run (docs/specs/ism-noop-actions)
 tests/server/boot_knn_half_float.rs	new		half_float k-NN vectors stored as half floats (docs/specs/knn-half-float)
 src/admin_assemble/security.rs	new		the security routes and request guards a node assembles
 src/security_route/stored.rs	new		securityconfig as stored configuration: GET, PUT and PATCH, the password rule and disabled endpoints
 src/security_runtime.rs	new		the plugins.security.* cluster settings followed live from the register
->>>>>>> origin/main

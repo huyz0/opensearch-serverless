@@ -45,15 +45,12 @@ pub struct PluginGates {
     /// `serverless.search.pipelines.enabled`: the search pipeline routes, the
     /// pipeline a search runs and `index.search.default_pipeline`.
     pub search_pipelines: Arc<AtomicBool>,
-<<<<<<< HEAD
     /// `serverless.security.multitenancy.enabled`: tenants are isolated.
     pub tenancy: Arc<AtomicBool>,
     /// `serverless.security.multitenancy.private_tenant_enabled`.
     pub private_tenant: Arc<AtomicBool>,
-=======
     /// The `plugins.security.*` settings the security routes follow.
     pub security: Arc<crate::security_runtime::SecurityRuntime>,
->>>>>>> origin/main
     /// The `serverless.split.*` settings: unit splits and their size.
     #[cfg(feature = "writer")]
     pub split: crate::writer::SplitSwitch,

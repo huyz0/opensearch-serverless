@@ -51,7 +51,11 @@ pub(super) fn security(
         Arc::clone(&clock),
     )
     .map_err(AssembleError::Security)?
-    .with_runtime(Arc::clone(&live));
+    .with_runtime(Arc::clone(&live))
+    .with_tenancy(crate::security_tenant::Tenancy {
+        enabled: Arc::clone(&config.live.tenancy),
+        private: Arc::clone(&config.live.private_tenant),
+    });
     if stored {
         state = state
             .with_stored_config(store, &config.base, budget)

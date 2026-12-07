@@ -144,7 +144,6 @@ impl SecurityState {
         })
     }
 
-<<<<<<< HEAD
     /// Follows `tenancy`, the switches the cluster register sets.
     #[must_use]
     pub fn with_tenancy(mut self, tenancy: crate::security_tenant::Tenancy) -> Self {
@@ -157,7 +156,6 @@ impl SecurityState {
         self.tenancy.view()
     }
 
-=======
     /// Also reads the stored `securityconfig` (the `security/settings/` set)
     /// at each refresh: one more marker GET an interval while serving, none
     /// idle. Without it a node enforces only what its settings say.
@@ -191,7 +189,6 @@ impl SecurityState {
         self
     }
 
->>>>>>> origin/main
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner
             .lock()
