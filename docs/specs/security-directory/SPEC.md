@@ -30,7 +30,12 @@ Slice 2 (internal users):
 - AC-9: A moved list is refused (400) without `size` and with a `size` over 1000; with it, pages by `from`/`_next_from` cover every user once. Test: `a_moved_list_needs_a_page_and_pages_cover_every_user_once`.
 - AC-10: The node's snapshot finds a moved user by name, answers an unknown name as absent, and a cold name beyond the per-node budget is throttled (never "absent"); a cached name still answers. A JWT or directory login naming a user that could not be looked up is not admitted. Tests: `the_node_looks_a_moved_users_up_by_name_and_bounds_cold_lookups`, `the_bucket_allows_a_burst_then_the_refill_rate`.
 
-Slice 3 adds its own criteria here when it starts.
+Slice 3 (tenants):
+
+- AC-11: The 1001st tenant moves the set; get and list work, the list by page. Test: `the_1001st_tenant_moves_the_set_and_lists_by_page`.
+- AC-12: A requested tenant is checked by name, never by listing: the administrator holds a tenant that exists, anyone else one a role grants that exists, everyone their private one; a name that is not stored is held by nobody; a lookup that fails is a refusal. Test: `a_requested_tenant_is_checked_by_name_in_a_moved_set`.
+
+In a moved tenants set the administrator's tenant lists (`authinfo`, account) name the global, admin and private tenants and the flat set's tenants only: they do not enumerate stored tenants. A recorded difference from stock.
 
 ## Test plan
 

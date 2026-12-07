@@ -57,7 +57,7 @@ pub fn compat_routes(
         router = router.route(
             Method::Get,
             list,
-            if kind == Kind::InternalUsers {
+            if matches!(kind, Kind::InternalUsers | Kind::Tenants) {
                 super::PAGE_PARAMS
             } else {
                 &[]

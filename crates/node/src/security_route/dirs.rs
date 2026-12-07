@@ -49,7 +49,11 @@ fn bad_page(reason: &str) -> ListRefusal {
 
 impl SecurityService {
     fn directory(&self, kind: Kind) -> Option<&Directory> {
-        (kind == Kind::InternalUsers).then_some(&self.users)
+        match kind {
+            Kind::InternalUsers => Some(&self.users),
+            Kind::Tenants => Some(&self.tenants),
+            _ => None,
+        }
     }
 
     /// The document `name` of `kind` read into the front of `doc`.
