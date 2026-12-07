@@ -1,0 +1,241 @@
+//! docs/specs/ebs-drain AC-10 and AC-11: the drain's real seams over the
+//! in-process S3 emulator.
+
+// ARITH: test sizes and counts are small; an overflow panics the test.
+#![allow(clippy::arithmetic_side_effects)]
+
+use oss_blob::state::BlobState;
+use oss_blob::{BlobStore, Emulator, S3Op};
+use oss_cluster::holdings::Holdings;
+use oss_format::{FileLocation, IndexRecord, ManifestEntry, ShardRef, encode_manifest};
+use oss_meta::{DeleteMode, DescriptorStore};
+
+use super::*;
+use crate::ebs_drain::{DrainCommits, HoldingsRecord};
+
+fn store() -> Arc<Emulator> {
+    Arc::new(Emulator::new(64 << 20, 7))
+}
+
+fn descriptors(s3: &Arc<Emulator>) -> DescriptorStore {
+    DescriptorStore::new(
+        Arc::clone(s3) as Arc<dyn BlobStore>,
+        "",
+        DeleteMode::Tombstone,
+    )
+    .expect("descriptors")
+}
+
+fn create(s3: &Arc<Emulator>, record: &IndexRecord<'_>) {
+    descriptors(s3)
+        .create(record, 1, &mut vec![0u8; 1 << 16])
+        .expect("created");
+}
+
+fn register(s3: &Arc<Emulator>, uuid: &str, shard: u32, value: &[u8]) {
+    let at = ShardRef {
+        index: "logs",
+        uuid,
+        shard,
+    };
+    s3.create_register(&at.manifest_key("").expect("key"), value)
+        .expect("published");
+}
+
+fn manifest(names: &[&str]) -> Vec<u8> {
+    let entries: Vec<ManifestEntry<'_>> = names
+        .iter()
+        .map(|name| ManifestEntry {
+            name,
+            location: FileLocation::Whole { term_dir: "t=3" }.encode(),
+            length: 10,
+        })
+        .collect();
+    encode_manifest(3, Some("w"), &entries, -1, -1).expect("manifest")
+}
+
+fn commits(s3: &Arc<Emulator>) -> DrainCommits {
+    DrainCommits::new(descriptors(s3), Arc::clone(s3) as Arc<dyn BlobStore>, "")
+}
+
+// docs/specs/ebs-drain AC-11
+#[test]
+fn ac11_a_look_reads_the_descriptor_and_the_register_and_tells_the_cases_apart() {
+    let s3 = store();
+    let look = |uuid: &str, shard: u32| commits(&s3).look("logs", uuid, shard);
+    assert_eq!(look("u1", 0), Look::Gone, "no index");
+    create(&s3, &IndexRecord::new("logs", "u1", 2));
+    assert_eq!(look("u1", 2), Look::Gone, "a shard the index lacks");
+    assert_eq!(look("u1", 0), Look::Gone, "no register");
+    register(&s3, "u1", 0, &manifest(&["_1.si", "_0.si"]));
+    // An old index's register under its own uuid: the name is another
+    // index now, so the shard is gone.
+    register(&s3, "u0", 0, &manifest(&["_0.si"]));
+    assert_eq!(look("u0", 0), Look::Gone, "the name is another index now");
+    let before = s3.meter().count(S3Op::Get);
+    let Look::Commit {
+        term,
+        generation,
+        files,
+    } = look("u1", 0)
+    else {
+        panic!("a commit");
+    };
+    assert_eq!(
+        s3.meter().count(S3Op::Get) - before,
+        2,
+        "a descriptor and a register"
+    );
+    assert_eq!(s3.meter().count(S3Op::List), 0);
+    assert_eq!(term, 3);
+    assert!(generation > 0);
+    let names: Vec<&str> = files.iter().map(|f| f.key.as_str()).collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    assert_eq!(names, sorted, "sorted");
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|f| f.len == 10 && f.key.contains("u1")));
+    register(&s3, "u1", 1, b"not a manifest");
+    assert_eq!(look("u1", 1), Look::Wait(Waiting::Error));
+
+    // A bucket member waits; a restoring index waits.
+    let s3 = store();
+    let look = |uuid: &str| commits(&s3).look("logs", uuid, 0);
+    create(
+        &s3,
+        &IndexRecord {
+            bucket: Some("b1".into()),
+            ..IndexRecord::new("logs", "u1", 1)
+        },
+    );
+    assert_eq!(look("u1"), Look::Wait(Waiting::Bucket));
+    let s3 = store();
+    let look = |uuid: &str| commits(&s3).look("logs", uuid, 0);
+    let settings = oss_format::mark_restoring(None).expect("mark");
+    create(
+        &s3,
+        &IndexRecord {
+            settings: &settings,
+            ..IndexRecord::new("logs", "u1", 1)
+        },
+    );
+    register(&s3, "u1", 0, &manifest(&["_0.si"]));
+    assert_eq!(look("u1"), Look::Wait(Waiting::Restoring));
+}
+
+// docs/specs/ebs-drain AC-10
+#[test]
+fn ac10_the_record_loses_what_the_drain_let_go_and_keeps_the_rest() {
+    let s3 = store();
+    let state = Arc::new(BlobState::new(Arc::clone(&s3) as Arc<dyn BlobStore>));
+    let holdings = Holdings::claim(state.clone(), "", "n1", "e1").expect("claimed");
+    holdings
+        .apply(&["u1/0", "u2/0", "u3/1"], &[])
+        .expect("added");
+    let record = HoldingsRecord(Arc::new(holdings));
+    assert!(record.reconcile(&["u1/0".to_owned(), "u3/1".to_owned()]));
+    let mut left = Vec::new();
+    Holdings::read(&*state, "", "n1", &mut |name| left.push(name.to_owned())).expect("read");
+    assert_eq!(left, ["u2/0"]);
+    // Another process took the record: nothing to remove here.
+    let newer = Holdings::claim(state.clone(), "", "n1", "e2").expect("claimed again");
+    newer
+        .apply(&["u2/0", "u4/0"], &[])
+        .expect("the new owner writes");
+    assert!(record.reconcile(&["u2/0".to_owned()]), "fenced: done");
+    let mut left = Vec::new();
+    Holdings::read(&*state, "", "n1", &mut |name| left.push(name.to_owned())).expect("read");
+    left.sort();
+    assert_eq!(left, ["u2/0", "u4/0"], "the new owner's names stay");
+}
+
+/// A layout of `declared` units with unit 0's split pending, as written.
+fn pending_layout(declared: u32) -> (Vec<u8>, oss_cluster::routing::Split) {
+    use oss_cluster::routing::UnitLayout;
+    let layout = UnitLayout::initial(oss_format::ShardMode::Adaptive, declared).expect("layout");
+    let split = layout.plan_split(0).expect("split");
+    let pending = layout.with_pending(split).expect("pending");
+    let mut buf = vec![0u8; 1 << 16];
+    let len = pending.to_record().write(&mut buf).expect("written");
+    buf.truncate(len);
+    (buf, split)
+}
+
+// docs/specs/ebs-drain AC-11
+#[test]
+fn ac11_a_split_under_way_keeps_its_halves_and_an_unreadable_layout_waits() {
+    let s3 = store();
+    let (layout, split) = pending_layout(2);
+    create(
+        &s3,
+        &IndexRecord {
+            unit_layout: Some(&layout),
+            ..IndexRecord::new("logs", "u1", 2)
+        },
+    );
+    for half in [split.left.id, split.right.id] {
+        register(&s3, "u1", half, &manifest(&["_0.si"]));
+        assert!(
+            matches!(commits(&s3).look("logs", "u1", half), Look::Commit { .. }),
+            "half {half}"
+        );
+    }
+    // The unit being split is still live; an id past every unit is gone.
+    register(&s3, "u1", 0, &manifest(&["_0.si"]));
+    assert!(matches!(
+        commits(&s3).look("logs", "u1", 0),
+        Look::Commit { .. }
+    ));
+    assert_eq!(commits(&s3).look("logs", "u1", 900), Look::Gone);
+
+    let s3 = store();
+    create(
+        &s3,
+        &IndexRecord {
+            unit_layout: Some(b"{}"),
+            ..IndexRecord::new("logs", "u1", 2)
+        },
+    );
+    register(&s3, "u1", 0, &manifest(&["_0.si"]));
+    assert_eq!(
+        commits(&s3).look("logs", "u1", 0),
+        Look::Wait(Waiting::Error),
+        "a layout this node cannot read says nothing"
+    );
+}
+
+// docs/specs/ebs-drain AC-11
+#[test]
+fn ac11_the_extents_are_the_writers_and_the_key_is_the_registers() {
+    let s3 = store();
+    create(&s3, &IndexRecord::new("logs", "u1", 1));
+    let names = ["_2.cfs", "_0.si", "_1.si"];
+    register(&s3, "u1", 0, &manifest(&names));
+    let at = ShardRef {
+        index: "logs",
+        uuid: "u1",
+        shard: 0,
+    };
+    let generation = s3
+        .read_register(&at.manifest_key("").expect("key"), &mut vec![0u8; 1 << 16])
+        .expect("read")
+        .expect("present")
+        .generation;
+    let entries: Vec<ManifestEntry<'_>> = names
+        .iter()
+        .map(|name| ManifestEntry {
+            name,
+            location: FileLocation::Whole { term_dir: "t=3" }.encode(),
+            length: 10,
+        })
+        .collect();
+    let writers = crate::copy_gate::plan::resolve("", &at, &entries).expect("resolved");
+    assert_eq!(
+        commits(&s3).look("logs", "u1", 0),
+        Look::Commit {
+            term: 3,
+            generation,
+            files: writers,
+        }
+    );
+}

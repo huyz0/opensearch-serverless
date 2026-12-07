@@ -115,6 +115,8 @@ pub(super) fn wire(
         readiness: Arc::clone(readiness),
         clock: Arc::clone(clock),
     };
+    // What the node's drain reads of this holder's confirmations.
+    let activity: Arc<crate::copy_confirm::Activity> = Arc::default();
     let (slot, copies) = (Arc::clone(slot), Arc::clone(copies));
     // Off the boot path: the record is reconciled, then the holder answers;
     // until then the action is refused as starting, and the node renews its
@@ -137,6 +139,7 @@ pub(super) fn wire(
                 copies as Arc<dyn crate::copy_confirm::CopyFiles>,
                 Arc::new(GroupRecord::new(Arc::new(holdings))),
                 Arc::new(state),
+                activity,
             );
             slot.set(Arc::new(ConfirmHandler::new(Some(Arc::new(holder)))))
                 .ok();

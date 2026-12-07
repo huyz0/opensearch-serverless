@@ -261,12 +261,14 @@ impl Commits for FakeCommits {
 #[derive(Default)]
 struct FakeRecord {
     results: Mutex<VecDeque<bool>>,
+    seen: Mutex<Vec<String>>,
     calls: AtomicUsize,
 }
 
 impl Record for FakeRecord {
-    fn reconcile(&self) -> bool {
+    fn reconcile(&self, released: &[String]) -> bool {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        *self.seen.lock().expect("seen") = released.to_vec();
         self.results
             .lock()
             .expect("record")
@@ -355,3 +357,4 @@ fn one(looks: Vec<Look>, link: &Arc<Link>) -> (Run, Arc<FakeHeld>, Arc<FakeCommi
 
 mod asks;
 mod walks;
+mod wiring;

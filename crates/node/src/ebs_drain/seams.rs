@@ -115,8 +115,9 @@ pub trait Commits: Send + Sync {
 
 /// The holdings record, brought to what is still held.
 pub trait Record: Send + Sync {
-    /// Reconciles the record; false when it should be tried again.
-    fn reconcile(&self) -> bool;
+    /// Removes `released` (every shard this drain let go) from the record
+    /// once nothing is held; false when it should be tried again.
+    fn reconcile(&self, released: &[String]) -> bool;
 }
 
 /// Where a drain stands.

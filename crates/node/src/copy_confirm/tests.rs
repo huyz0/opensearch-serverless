@@ -152,10 +152,15 @@ impl CopyFiles for FakeCopier {
 struct FakeState {
     draining: AtomicBool,
     invalid: AtomicBool,
+    /// When set, the draining check asserts the request is in flight.
+    watched: Mutex<Option<Arc<crate::copy_confirm::Activity>>>,
 }
 
 impl HolderState for FakeState {
     fn draining(&self) -> bool {
+        if let Some(activity) = &*self.watched.lock().unwrap() {
+            assert_eq!(activity.quiet_for(), None, "in flight before the check");
+        }
         self.draining.load(Ordering::Relaxed)
     }
 
@@ -188,6 +193,7 @@ fn fixture() -> Fixture {
         Arc::clone(&copier) as Arc<dyn CopyFiles>,
         Arc::clone(&record),
         Arc::clone(&node) as Arc<dyn HolderState>,
+        Arc::default(),
     );
     Fixture {
         state,
@@ -390,4 +396,43 @@ fn ac10_the_handler_answers_with_the_holder_or_off_and_refuses_a_malformed_reque
             .contains("BAD_REQUEST")
     );
     assert_eq!(recorded(&f.state), ["uuid/4"]);
+}
+
+// docs/specs/ebs-drain AC-10
+#[test]
+fn ac10_a_request_is_in_flight_from_before_its_draining_check_to_its_answer() {
+    let f = fixture();
+    let activity = Arc::new(crate::copy_confirm::Activity::default());
+    let holder = Holder::new(
+        Arc::clone(&f.copier) as Arc<dyn CopyFiles>,
+        Arc::clone(&f.record),
+        Arc::clone(&f.node) as Arc<dyn HolderState>,
+        Arc::clone(&activity),
+    );
+    let seen = Arc::clone(&activity);
+    *f.copier.during.lock().unwrap() = Some(Box::new(move || {
+        assert_eq!(seen.quiet_for(), None, "in flight while copying");
+    }));
+    assert!(matches!(
+        holder.confirm(&ask(0)),
+        CopyConfirmResponse::Confirmed { .. }
+    ));
+    assert!(
+        activity
+            .quiet_for()
+            .is_some_and(|q| q < std::time::Duration::from_secs(5)),
+        "the confirmation restarts the quiet"
+    );
+    // Draining: refused, and nothing confirmed.
+    let fresh = Arc::new(crate::copy_confirm::Activity::default());
+    let holder = Holder::new(
+        Arc::clone(&f.copier) as Arc<dyn CopyFiles>,
+        Arc::clone(&f.record),
+        Arc::clone(&f.node) as Arc<dyn HolderState>,
+        Arc::clone(&fresh),
+    );
+    f.node.draining.store(true, Ordering::Relaxed);
+    *f.node.watched.lock().unwrap() = Some(Arc::clone(&fresh));
+    assert_eq!(holder.confirm(&ask(1)), refused(Refusal::Draining));
+    assert_eq!(fresh.quiet_for(), Some(std::time::Duration::MAX));
 }

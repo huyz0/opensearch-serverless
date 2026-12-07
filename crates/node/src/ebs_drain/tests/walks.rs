@@ -125,6 +125,13 @@ fn ac9_waiting_shards_keep_their_pins_and_the_record_is_reconciled_once_at_the_e
     held.shards.lock().unwrap().clear();
     drain.run();
     assert_eq!(record.calls.load(Ordering::SeqCst), 2);
+    let mut seen = record.seen.lock().unwrap().clone();
+    seen.sort();
+    assert_eq!(
+        seen,
+        ["u1/0", "u2/0", "u4/0", "u5/0"],
+        "what the drain let go"
+    );
     let status = drain.status();
     assert_eq!(status.phase, Phase::Drained);
     assert_eq!(

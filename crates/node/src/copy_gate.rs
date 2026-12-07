@@ -21,7 +21,7 @@ use crate::push_link::Leases;
 
 mod holder;
 mod link;
-mod plan;
+pub(crate) mod plan;
 mod slots;
 #[cfg(test)]
 mod tests;

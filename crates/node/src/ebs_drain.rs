@@ -26,8 +26,10 @@ use crate::copy_gate::CopyGates;
 mod seams;
 #[cfg(test)]
 mod tests;
+mod wiring;
 
 pub use seams::{Commits, DrainStatus, Held, Look, Phase, Quiet, Record, Waiting};
+pub use wiring::{DrainCommits, HoldingsRecord};
 
 /// How long after this node's last confirmation a writer's gate may still
 /// count it: the copy deadline setting's cap.
@@ -69,6 +71,8 @@ pub struct Evacuation {
     config: DrainConfig,
     status: Mutex<DrainStatus>,
     stopped: AtomicBool,
+    /// Every shard let go, for the record at the end.
+    released: Mutex<Vec<String>>,
     /// Woken by [`Self::stop`] when the drain sleeps on the thread.
     woken: Condvar,
     sleep: Option<Box<dyn Fn(Duration) + Send + Sync>>,
@@ -132,6 +136,7 @@ impl Evacuation {
             },
             status: Mutex::default(),
             stopped: AtomicBool::new(false),
+            released: Mutex::default(),
             woken: Condvar::new(),
             sleep,
             clock,
@@ -202,7 +207,14 @@ impl Evacuation {
                     state.held = 0;
                     state.waiting.clear();
                 }
-                if self.record.reconcile() {
+                let released = self
+                    .released
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    // ALLOC: the names let go, at most the shards held, once
+                    // a reconcile.
+                    .clone();
+                if self.record.reconcile(&released) {
                     self.set_phase(Phase::Drained);
                     return;
                 }
@@ -292,6 +304,16 @@ impl Evacuation {
         })
     }
 
+    /// Lets `shard` go and remembers it for the record.
+    fn release(&self, shard: &str) {
+        self.held.release_held(shard);
+        self.released
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            // ALLOC: one name a shard let go, at most the shards held.
+            .push(shard.to_owned());
+    }
+
     /// Has other holders keep `shard` and lets it go: `Ok` once released.
     fn evacuate(&self, shard: &str, index: Option<&str>) -> Result<(), Waiting> {
         let index = index.ok_or(Waiting::UnknownIndex)?;
@@ -306,7 +328,7 @@ impl Evacuation {
         for _ in 0..MOVES {
             let (term, generation, files) = match look {
                 Look::Gone => {
-                    self.held.release_held(shard);
+                    self.release(shard);
                     return Ok(());
                 }
                 Look::Wait(reason) => return Err(reason),
@@ -344,7 +366,7 @@ impl Evacuation {
                 if self.quiet.quiet_for().is_none_or(|q| q < BARRIER) {
                     return Err(Waiting::Confirming);
                 }
-                self.held.release_held(shard);
+                self.release(shard);
                 return Ok(());
             }
             look = again;

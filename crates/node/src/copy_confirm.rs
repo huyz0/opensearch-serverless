@@ -5,10 +5,12 @@
 //! lease is self-valid. A holder records before it confirms, so every
 //! counted copy is in some holdings record.
 
+mod activity;
 mod group;
 
 use std::sync::Arc;
 
+pub use activity::{Activity, InFlight};
 pub use group::GroupRecord;
 use oss_cluster::holdings::HoldingsError;
 use oss_cluster::pins::{CommitKey, Files};
@@ -69,21 +71,25 @@ pub struct Holder {
     copier: Arc<dyn CopyFiles>,
     record: Arc<GroupRecord>,
     state: Arc<dyn HolderState>,
+    activity: Arc<Activity>,
 }
 
 impl Holder {
-    /// A holder copying with `copier` and recording through `record`; it
-    /// confirms with the ephemeral id `record` was claimed for.
+    /// A holder copying with `copier` and recording through `record`,
+    /// counting its requests in `activity`, which the node's drain reads;
+    /// it confirms with the ephemeral id `record` was claimed for.
     #[must_use]
     pub fn new(
         copier: Arc<dyn CopyFiles>,
         record: Arc<GroupRecord>,
         state: Arc<dyn HolderState>,
+        activity: Arc<Activity>,
     ) -> Self {
         Self {
             copier,
             record,
             state,
+            activity,
         }
     }
 
@@ -93,10 +99,15 @@ impl Holder {
     /// it is still not draining.
     #[must_use]
     pub fn confirm(&self, ask: &CopyConfirmRequest) -> CopyConfirmResponse {
+        // In flight before the draining flag is read, until the answer.
+        let _flight = self.activity.enter();
         match self.try_confirm(ask) {
             Ok(()) => CopyConfirmResponse::Confirmed {
                 // ALLOC: the ephemeral id, one an answer.
-                ephemeral_id: self.record.holdings().ephemeral().to_owned(),
+                ephemeral_id: {
+                    self.activity.confirmed();
+                    self.record.holdings().ephemeral().to_owned()
+                },
             },
             Err(reason) => CopyConfirmResponse::Refused(reason),
         }
