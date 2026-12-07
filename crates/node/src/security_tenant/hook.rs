@@ -199,6 +199,7 @@ impl RequestHook for TenantHook {
     }
 }
 
+#[cfg(feature = "reader")]
 /// Puts the tenant hook on `router`, following the node's tenancy settings.
 #[must_use]
 pub fn install(
