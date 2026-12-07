@@ -16,10 +16,10 @@ use lucene_store::page_cache::{PageCache, PageCacheConfig};
 use oss_blob::{Emulator, PooledStore, SliceSource};
 use oss_mem::{BudgetConfig, BufferPool, MemoryBudget, Pool, SMALL_BUFFER};
 use oss_reader::dsl::parse_chunks;
-use oss_reader::search::{search, Hits};
+use oss_reader::search::{Hits, search};
 use oss_reader::search_slices::{set_escalation_micros, set_max_slices, splits};
-use oss_reader::{open_shard, OpenShard};
-use oss_testkit::index::{blobs, Spec};
+use oss_reader::{OpenShard, open_shard};
+use oss_testkit::index::{Spec, blobs};
 
 const DOCS: usize = 120_000;
 
