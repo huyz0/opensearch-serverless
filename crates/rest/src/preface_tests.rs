@@ -4,6 +4,7 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use super::*;
+use std::io::Write;
 
 const KEY: &str = "sek";
 
@@ -142,4 +143,125 @@ fn a_preface_the_secret_does_not_vouch_for_closes_the_connection() {
 fn unknown_fields_are_skipped() {
     let p = preface(&[(SECRET, b"sek"), (0x04, b"crc"), (TRANSPORT, &[2])]);
     assert!(matches!(start(&p), Ok(Start::Vouched(_))));
+}
+
+// docs/specs/security-parity AC-15: the bound is the whole preface, 512 bytes and not one more.
+#[test]
+fn a_preface_of_exactly_the_bound_is_read_and_one_byte_more_is_not() {
+    let fixed = preface(&[(SECRET, b"sek"), (TRANSPORT, &[2])]).len();
+    let pad = vec![b'x'; MAX_PREFACE - fixed - 3];
+    let full = preface(&[(SECRET, b"sek"), (TRANSPORT, &[2]), (0x04, &pad)]);
+    assert_eq!(full.len(), MAX_PREFACE);
+    assert!(matches!(start(&full), Ok(Start::Vouched(_))));
+    let pad = vec![b'x'; MAX_PREFACE - fixed - 2];
+    let over = preface(&[(SECRET, b"sek"), (TRANSPORT, &[2]), (0x04, &pad)]);
+    assert_eq!(
+        start(&over).err().map(|e| e.kind()),
+        Some(io::ErrorKind::InvalidData)
+    );
+}
+
+/// A connected pair: the server's end, and the client's.
+fn pair() -> (std::net::TcpStream, std::net::TcpStream) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    (listener.accept().unwrap().0, client)
+}
+
+fn limits(shutdown: &std::sync::atomic::AtomicBool) -> Limits<'_> {
+    Limits {
+        deadline: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        poll: std::time::Duration::from_millis(10),
+        shutdown,
+    }
+}
+
+// docs/specs/security-parity AC-15: a quiet poll is waited past; any other error ends the read.
+#[test]
+fn a_poll_that_times_out_waits_on_and_a_reset_ends_the_read_at_once() {
+    let off = std::sync::atomic::AtomicBool::new(false);
+    let (server, mut client) = pair();
+    let bytes = preface(&[(SECRET, b"sek"), (TRANSPORT, &[2])]);
+    let writer = std::thread::spawn(move || {
+        client.write_all(&bytes[..10]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        client.write_all(&bytes[10..]).unwrap();
+        client
+    });
+    let got = begin(&server, Some(&TrustedSecret::new(KEY)), limits(&off));
+    assert!(matches!(got, Ok((Some(_), _))), "{got:?}");
+    drop(writer.join());
+    // A client that closes with bytes it never read resets the connection.
+    let (mut server, client) = pair();
+    server.write_all(b"unread").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    drop(client);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let t = std::time::Instant::now();
+    let got = begin(&server, Some(&TrustedSecret::new(KEY)), limits(&off));
+    assert_eq!(
+        got.err().map(|e| e.kind()),
+        Some(io::ErrorKind::ConnectionReset)
+    );
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+/// A reader that is interrupted before every read, as a signal can do.
+struct Interrupting<'a> {
+    bytes: &'a [u8],
+    interrupt: bool,
+}
+
+impl Read for Interrupting<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.interrupt = !self.interrupt;
+        if self.interrupt {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.bytes.read(buf)
+    }
+}
+
+// docs/specs/security-parity AC-15: an interrupted read is read again, not a closed connection.
+#[test]
+fn an_interrupted_read_is_retried() {
+    let p = preface(&[(SECRET, b"sek"), (TRANSPORT, &[2])]);
+    let mut src = Interrupting {
+        bytes: &p,
+        interrupt: false,
+    };
+    assert!(matches!(
+        read(&mut src, &TrustedSecret::new(KEY)),
+        Ok(Start::Vouched(_))
+    ));
+}
+
+// docs/specs/security-parity AC-15: the guard reads the facts a request's connection carries.
+#[test]
+fn a_guard_reads_the_address_subject_and_transport_of_its_connection() {
+    let facts = EdgeFacts {
+        addr: "203.0.113.7:4242".parse().unwrap(),
+        subject: Some("alice".into()),
+        transport: Transport::H3,
+    };
+    let admission = |facts| crate::guard::Admission {
+        method: None,
+        path: "/",
+        authorization: None,
+        facts,
+        tenant: crate::tenant::RequestedTenant::Absent,
+    };
+    let vouched = admission(Some(&facts));
+    assert_eq!(vouched.subject(), Some("alice"));
+    assert_eq!(vouched.transport(), Some(Transport::H3));
+    assert_eq!(vouched.remote_address(), Some(facts.addr));
+    let plain = admission(None);
+    assert_eq!(
+        (plain.subject(), plain.transport(), plain.remote_address()),
+        (None, None, None)
+    );
 }
