@@ -139,3 +139,79 @@ impl<W: Write> Report<W> {
         Ok(self.output)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_peers_do_not_discard_the_successful_task_group() {
+        let mut report = Report::start(Vec::new(), Group::Parents).unwrap();
+        report.record("garbled", "{");
+        report.record("empty", r#"{"nodes":{}}"#);
+        report.fail_response("bad-error", br#"{"error":"invalid"}"#);
+        report.fail_response("oversized", &[b' '; 4097]);
+        report.record(
+            "registered",
+            r#"{"nodes":{"registered":{"tasks":{"registered:8":{"id":8},"registered:9":{"id":9}}}}}"#,
+        );
+        let body: Value = serde_json::from_slice(&report.finish().unwrap()).unwrap();
+        assert_eq!(
+            body["tasks"],
+            json!({"registered:8": {"id": 8}, "registered:9": {"id": 9}})
+        );
+        let failures = body["node_failures"].as_array().unwrap();
+        assert_eq!(failures.len(), 3);
+        for (failure, id, reason) in [
+            (&failures[0], "garbled", "response"),
+            (&failures[1], "bad-error", "failure"),
+            (&failures[2], "oversized", "failure"),
+        ] {
+            assert_eq!(
+                *failure,
+                json!({
+                    "type": "failed_node_exception",
+                    "reason": format!("Failed node [{id}]"),
+                    "node_id": id,
+                    "caused_by": {
+                        "type": "exception",
+                        "reason": format!("the task cancellation {reason} could not be read"),
+                    },
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_disconnected_client_receipt_stops_writing_remaining_peer_results() {
+        #[derive(Default)]
+        struct DisconnectAfterHeader {
+            writes: usize,
+        }
+        impl Write for DisconnectAfterHeader {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.writes += 1;
+                if self.writes == 1 {
+                    return Ok(bytes.len());
+                }
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut report = Report::start(DisconnectAfterHeader::default(), Group::None).unwrap();
+        report.record(
+            "first",
+            r#"{"nodes":{"first":{"tasks":{"first:1":{"id":1},"first:2":{"id":2}}}}}"#,
+        );
+        report.record(
+            "second",
+            r#"{"nodes":{"second":{"tasks":{"second:1":{"id":1}}}}}"#,
+        );
+        assert_eq!(report.output.writes, 2);
+        assert!(report.finish().is_err());
+    }
+}

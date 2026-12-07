@@ -43,18 +43,34 @@ pub fn endpoint_with(
     alpn: &[&[u8]],
     keep_alive: Option<std::time::Duration>,
 ) -> quinn::Endpoint {
+    endpoint_with_certificate(&p.der, alpn, keep_alive)
+}
+
+/// A QUIC client trusting a certificate passed from the test's parent process.
+pub fn endpoint_for_certificate(
+    der: &rustls::pki_types::CertificateDer<'_>,
+    alpn: &[&[u8]],
+) -> quinn::Endpoint {
+    endpoint_with_certificate(der, alpn, None)
+}
+
+fn endpoint_with_certificate(
+    der: &rustls::pki_types::CertificateDer<'_>,
+    alpn: &[&[u8]],
+    keep_alive: Option<std::time::Duration>,
+) -> quinn::Endpoint {
     let mut e = quinn::Endpoint::client("127.0.0.1:0".parse().expect("addr")).expect("endpoint");
-    e.set_default_client_config(client_config(p, alpn, keep_alive));
+    e.set_default_client_config(client_config(der, alpn, keep_alive));
     e
 }
 
 fn client_config(
-    p: &Pair,
+    der: &rustls::pki_types::CertificateDer<'_>,
     alpn: &[&[u8]],
     keep_alive: Option<std::time::Duration>,
 ) -> quinn::ClientConfig {
     let mut roots = RootCertStore::empty();
-    roots.add(p.der.clone()).expect("root");
+    roots.add(der.clone()).expect("root");
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut c = ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -115,7 +131,7 @@ pub fn deaf_endpoint(p: &Pair, alpn: &[&[u8]]) -> quinn::Endpoint {
         runtime,
     )
     .expect("endpoint");
-    e.set_default_client_config(client_config(p, alpn, None));
+    e.set_default_client_config(client_config(&p.der, alpn, None));
     e
 }
 

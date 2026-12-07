@@ -247,4 +247,85 @@ mod tests {
             400
         );
     }
+
+    #[test]
+    fn selects_a_lease_by_name_ipv6_host_or_zone() {
+        let mut lease = NodeLease::new("peer", "e", "[2001:db8::1]:9300", i64::MAX);
+        lease.name = Some("analytics-east-blue".to_owned());
+        lease.set_zone(Some("ap-southeast-2a".to_owned()));
+        for (pattern, expected) in [
+            ("analytics-*east*blue", true),
+            ("analytics-*west*blue", false),
+            ("analytics-*east*green", false),
+            ("other-*east*blue", false),
+            ("2001:db8::*", true),
+            ("z*:ap-southeast-*", true),
+            ("zone:ap-northeast-*", false),
+            ("rack:ap-southeast-*", false),
+            ("_master,_cluster_manager", false),
+            ("_local", false),
+        ] {
+            let mut selectors = NodeSelectors::new(Some(pattern));
+            selectors.prepare([&lease].into_iter(), "self").unwrap();
+            assert_eq!(selectors.contains(&lease, "self"), expected, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn role_filters_follow_selector_order_and_stock_boolean_rules() {
+        let mut manager = NodeLease::new("manager", "e", "a:9300", i64::MAX);
+        manager.set_roles(["cluster_manager".to_owned()]);
+        let mut ingest = NodeLease::new("ingest", "e", "b:9300", i64::MAX);
+        ingest.set_roles(["ingest".to_owned()]);
+        let mut coordinator = NodeLease::new("coordinator", "e", "c:9300", i64::MAX);
+        let heartbeat = oss_cluster::lease::heartbeat::HEARTBEAT_ROLE;
+        coordinator.set_roles([heartbeat.to_owned()]);
+        let leases = [&manager, &ingest, &coordinator];
+        for (patterns, selected) in [
+            ("master:true", [true, false, false]),
+            ("cluster_manager:\u{2003}", [true, false, false]),
+            ("ingest:true", [false, true, false]),
+            ("coordinating_only:", [false, false, true]),
+            ("_all,master:false,_local", [false, true, true]),
+            (
+                "_local,_all,master:false,coordinating_only:false",
+                [false, true, false],
+            ),
+        ] {
+            let mut selectors = NodeSelectors::new(Some(patterns));
+            selectors
+                .prepare(leases.into_iter(), "coordinator")
+                .unwrap();
+            for (lease, expected) in leases.into_iter().zip(selected) {
+                assert_eq!(
+                    selectors.contains(lease, "coordinator"),
+                    expected,
+                    "{patterns} for {}",
+                    lease.node_id
+                );
+            }
+        }
+        let selector = format!("{heartbeat}:true");
+        let mut hidden = NodeSelectors::new(Some(&selector));
+        hidden.prepare(leases.into_iter(), "coordinator").unwrap();
+        assert!(!hidden.contains(&coordinator, "coordinator"));
+    }
+
+    #[test]
+    fn resolves_selectors_for_the_local_node_without_a_held_lease() {
+        for (patterns, expected_local, expected_peer) in [
+            (None, true, true),
+            (Some("_all"), true, true),
+            (Some("_local"), true, false),
+            (Some("_master,_cluster_manager"), false, false),
+            (Some("self"), true, false),
+            (Some("pe*r"), false, true),
+            (Some("_all,ingest:false"), false, false),
+        ] {
+            let mut selectors = NodeSelectors::new(patterns);
+            selectors.prepare(std::iter::empty(), "self").unwrap();
+            assert_eq!(selectors.contains_id("self", true), expected_local);
+            assert_eq!(selectors.contains_id("peer", false), expected_peer);
+        }
+    }
 }

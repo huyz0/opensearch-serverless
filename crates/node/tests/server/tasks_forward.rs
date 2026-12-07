@@ -297,6 +297,38 @@ fn bulk_cancel_reaches_the_selected_owner_over_the_signed_transport() {
 }
 
 #[test]
+fn bulk_cancel_reports_a_missing_task_on_a_live_peer() {
+    let owner = rig_as("owner");
+    let door = door(&owner);
+    let asker = asker_for(Some(&door));
+    let before = [requests(&asker), requests(&owner)];
+    let response = call(
+        &asker,
+        "POST",
+        "/_tasks/_cancel?task_id=owner:10000000000",
+        None,
+    );
+    assert_eq!(response.status, 200, "{}", response.text());
+    let body: serde_json::Value = serde_json::from_str(&response.text()).expect("task failures");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "nodes": {},
+            "node_failures": [{
+                "type": "failed_node_exception",
+                "reason": "Failed node [owner]",
+                "node_id": "owner",
+                "caused_by": {
+                    "type": "resource_not_found_exception",
+                    "reason": "task [owner:10000000000] is not found",
+                },
+            }],
+        })
+    );
+    assert_eq!([requests(&asker), requests(&owner)], before);
+}
+
+#[test]
 fn bulk_cancel_dispatches_a_peer_before_waiting_for_the_local_task() {
     let owner = rig_as("owner");
     let door = door(&owner);
@@ -424,4 +456,34 @@ fn every_peer_wave_is_cancelled_before_any_completion_wait() {
     assert!(body.get("node_failures").is_none(), "{body}");
     assert_eq!(waves.cancelled.load(Ordering::SeqCst), PEERS);
     assert_eq!(waves.waited.load(Ordering::SeqCst), PEERS);
+}
+
+#[test]
+fn bulk_cancel_reports_a_missing_task_on_the_receiving_node() {
+    let r = rig_as("local");
+    let before = requests(&r);
+    let reply = call(
+        &r,
+        "POST",
+        "/_tasks/_cancel?task_id=local:9223372036854775807",
+        None,
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let body: serde_json::Value = serde_json::from_str(&reply.text()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "nodes": {},
+            "node_failures": [{
+                "type": "failed_node_exception",
+                "reason": "Failed node [local]",
+                "node_id": "local",
+                "caused_by": {
+                    "type": "resource_not_found_exception",
+                    "reason": "task [local:9223372036854775807] is not found"
+                }
+            }]
+        })
+    );
+    assert_eq!(requests(&r), before);
 }
