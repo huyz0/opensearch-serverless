@@ -6,6 +6,13 @@ use oss_types::settings::{Registry, RegistryError, Setting};
 #[cfg(feature = "coordinator")]
 pub(crate) mod replicas;
 
+/// Whether this setting text can be emitted unchanged as a JSON integer.
+#[cfg(feature = "writer")]
+pub(crate) fn unsigned_json_integer(text: &str) -> bool {
+    text == "0"
+        || (!text.is_empty() && !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The settings providers of the crates this binary was built with. Every
 /// role runs on an object store, so each brings the store settings.
 fn providers() -> Vec<&'static [&'static Setting]> {

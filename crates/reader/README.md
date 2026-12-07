@@ -13,6 +13,12 @@ top-k placement without a prepared result is refused at that boundary.
 The walk does not widen execution support or change vector effort defaults.
 See [the validation contract](../../docs/specs/knn-control-validation/SPEC.md).
 
+An explicit Lucene HNSW `ef_search` above `k` widens the candidate search
+while preserving the hit count or nested parent count. Search admission
+reserves the wider graph's scratch space and the retained child hits from
+expanded nested queries.
+[Search effort contract](../../docs/specs/knn-lucene-search-effort/SPEC.md)
+
 The search role. Serves queries from immutable published segment blobs plus the tail records a writer pushed to it. Never writes to the object store.
 
 ## Owns

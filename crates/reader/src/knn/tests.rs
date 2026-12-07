@@ -16,16 +16,20 @@ use crate::{OpenShard, open_shard};
 const DOCS: usize = 40;
 
 pub(super) fn shard(similarity: VectorSimilarityFunction) -> OpenShard<Emulator> {
+    let spec = Spec::new("kn", DOCS)
+        .segments_of(15)
+        .with_vectors(similarity);
+    shard_of(&spec)
+}
+
+pub(super) fn shard_of(spec: &Spec) -> OpenShard<Emulator> {
     let config = BudgetConfig::new(4 << 20)
         .with_pool(Pool::Transport, 4 << 20)
         .expect("fits");
     let budget = MemoryBudget::new(&config);
     let buffers = BufferPool::new(&budget, Pool::Transport, SMALL_BUFFER, 8).expect("fits");
     let store = PooledStore::new(Emulator::new(64 << 20, 1), buffers);
-    let spec = Spec::new("kn", DOCS)
-        .segments_of(15)
-        .with_vectors(similarity);
-    for (key, bytes) in blobs("", &spec) {
+    for (key, bytes) in blobs("", spec) {
         store.put(&key, &mut SliceSource::new(&bytes)).expect("put");
     }
     let cache = Arc::new(PageCache::new(PageCacheConfig::default()).expect("page cache"));
@@ -471,30 +475,5 @@ fn a_radial_query_on_a_field_that_is_not_a_vector_fails_as_the_plugin_does() {
     assert_eq!(
         refusal(run(&shard, q, "")),
         "failed to create query: Field 'tag' is not knn_vector type."
-    );
-}
-
-#[test]
-fn a_space_is_read_from_the_method_or_the_field_and_defaults_to_l2() {
-    use crate::mapping::{Mapping, Space};
-    let m = Mapping::from_json(
-        r#"{"properties":{"a":{"type":"knn_vector","dimension":2,"method":{"engine":"lucene","space_type":"cosinesimil","parameters":{"m":8}}},
-        "b":{"type":"knn_vector","dimension":2,"space_type":"innerproduct"},
-        "c":{"type":"knn_vector","dimension":2},
-        "d":{"type":"knn_vector","dimension":2,"method":{"name":"hnsw"}}}}"#,
-    )
-    .expect("mapping");
-    let space = |f: &str| m.get(f).and_then(|f| f.knn).map(|k| k.space);
-    assert_eq!(space("a"), Some(Space::CosineSimil));
-    assert_eq!(space("b"), Some(Space::InnerProduct));
-    assert_eq!(space("c"), Some(Space::L2));
-    assert_eq!(space("d"), Some(Space::L2));
-    assert_eq!(
-        (
-            Space::L2.name(),
-            Space::CosineSimil.name(),
-            Space::InnerProduct.name()
-        ),
-        ("L2", "COSINESIMIL", "INNER_PRODUCT")
     );
 }

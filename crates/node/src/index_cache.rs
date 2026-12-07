@@ -27,14 +27,50 @@ use oss_writer::bulk::IndexInfo;
 const MAX_PER_STRIPE: usize = 8_192;
 
 /// What a lookup found.
-pub enum Lookup {
+pub enum Lookup<T> {
     /// The index, confirmed within the window.
-    Hit(IndexInfo),
+    Hit(T),
     /// Nothing kept: read the descriptor and hand what it says to
     /// [`IndexCache::keep`] with this stamp, which was taken before.
     Miss(Stamp),
     /// The stripe could not be read: read the descriptor and keep nothing.
     Uncached,
+}
+
+/// The descriptor data needed by routing and search.
+#[derive(Clone)]
+pub enum CachedIndex {
+    /// Index routing and search options filled by a writer lookup.
+    Routing {
+        /// Index routing and write options.
+        info: IndexInfo,
+        /// Configured Lucene effort when the query omits it.
+        effort: Option<usize>,
+    },
+    /// The scalar read by a search without parsing the write mapping.
+    Effort {
+        /// The index incarnation.
+        uuid: String,
+        /// Configured Lucene effort when the query omits it.
+        effort: Option<usize>,
+    },
+}
+
+impl CachedIndex {
+    fn routing(&self) -> Option<&IndexInfo> {
+        match self {
+            Self::Routing { info, .. } => Some(info),
+            Self::Effort { .. } => None,
+        }
+    }
+
+    fn effort_for(&self, uuid: &str) -> Option<Option<usize>> {
+        let (known, effort) = match self {
+            Self::Routing { info, effort } => (&info.uuid, effort),
+            Self::Effort { uuid, effort } => (uuid, effort),
+        };
+        (known == uuid).then_some(*effort)
+    }
 }
 
 /// The stripe's state just before a descriptor is read: a change after it
@@ -47,7 +83,7 @@ pub struct Stamp {
 }
 
 struct Entry {
-    info: IndexInfo,
+    index: CachedIndex,
     stamp: Stamp,
 }
 
@@ -68,6 +104,8 @@ pub struct IndexCache {
     window: Duration,
     now: Box<dyn Fn() -> Instant + Send + Sync>,
     state: Vec<Mutex<Stripe>>,
+    #[cfg(feature = "reader")]
+    effort_fills: Vec<Mutex<()>>,
 }
 
 impl IndexCache {
@@ -84,6 +122,9 @@ impl IndexCache {
             now,
             // ALLOC: one state a stripe, once a node.
             state: (0..STRIPES).map(|_| Mutex::default()).collect(),
+            // ALLOC: one lock a stripe, once a node.
+            #[cfg(feature = "reader")]
+            effort_fills: (0..STRIPES).map(|_| Mutex::default()).collect(),
         }
     }
 
@@ -92,20 +133,49 @@ impl IndexCache {
     pub fn peek(&self, name: &str) -> Option<IndexInfo> {
         let slot = self.state.get(ChangeStripes::stripe_of(name))?;
         let stripe = slot.lock().unwrap_or_else(PoisonError::into_inner);
-        stripe.entries.get(name).map(|entry| entry.info.clone())
+        stripe
+            .entries
+            .get(name)
+            .and_then(|entry| entry.index.routing().cloned())
     }
 
     /// The index `name` if it is confirmed, else what to read it with.
-    pub fn lookup(&self, name: &str) -> Lookup {
+    pub fn lookup(&self, name: &str) -> Lookup<IndexInfo> {
+        self.lookup_with(name, false, |index| index.routing().cloned())
+    }
+
+    /// Confirms effort for this index incarnation without cloning routing data.
+    pub fn lookup_knn_effort(&self, name: &str, uuid: &str) -> Lookup<Option<Option<usize>>> {
+        self.lookup_with(name, true, |index| Some(index.effort_for(uuid)))
+    }
+
+    /// Coalesces effort descriptor fills using one lock per stripe.
+    #[cfg(feature = "reader")]
+    pub(crate) fn lock_effort_fill(&self, name: &str) -> Option<std::sync::MutexGuard<'_, ()>> {
+        self.effort_fills
+            .get(ChangeStripes::stripe_of(name))
+            .map(|lock| lock.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn lookup_with<T>(
+        &self,
+        name: &str,
+        skip_full: bool,
+        project: impl FnOnce(&CachedIndex) -> Option<T>,
+    ) -> Lookup<T> {
         let Some(slot) = self.state.get(ChangeStripes::stripe_of(name)) else {
             return Lookup::Uncached;
         };
         let mut stripe = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if skip_full && stripe.entries.len() >= MAX_PER_STRIPE && !stripe.entries.contains_key(name)
+        {
+            return Lookup::Uncached;
+        }
         let now = (self.now)();
         if let Some(entry) = stripe.entries.get(name)
             && now.saturating_duration_since(entry.stamp.at) < self.window
         {
-            return Lookup::Hit(entry.info.clone());
+            return project(&entry.index).map_or(Lookup::Miss(entry.stamp), Lookup::Hit);
         }
         let Stripe { view, entries } = &mut *stripe;
         let Some(stamp) = self.refresh(view, name, now) else {
@@ -121,16 +191,16 @@ impl IndexCache {
                 // from it, so the entry never ages out of the stripe's kept
                 // changes.
                 entry.stamp = stamp;
-                return Lookup::Hit(entry.info.clone());
+                return project(&entry.index).map_or(Lookup::Miss(stamp), Lookup::Hit);
             }
             entries.remove(name);
         }
         Lookup::Miss(stamp)
     }
 
-    /// Keeps `info`, which a read of the descriptor `name` gave after
+    /// Keeps `index`, which a read of the descriptor `name` gave after
     /// `stamp` was taken.
-    pub fn keep(&self, name: &str, info: &IndexInfo, stamp: Stamp) {
+    pub fn keep(&self, name: &str, index: &CachedIndex, stamp: Stamp) {
         let Some(slot) = self.state.get(ChangeStripes::stripe_of(name)) else {
             return;
         };
@@ -138,11 +208,22 @@ impl IndexCache {
         if stripe.entries.len() >= MAX_PER_STRIPE && !stripe.entries.contains_key(name) {
             return;
         }
+        if let CachedIndex::Effort { uuid, effort } = index
+            && let Some(entry) = stripe.entries.get_mut(name)
+            && entry.stamp.epoch == stamp.epoch
+            && entry.stamp.generation == stamp.generation
+            && let CachedIndex::Routing { info, effort: kept } = &mut entry.index
+            && info.uuid == *uuid
+        {
+            *kept = *effort;
+            entry.stamp = stamp;
+            return;
+        }
         // ALLOC: one entry an index kept, at most MAX_PER_STRIPE a stripe.
         stripe.entries.insert(
             name.to_owned(),
             Entry {
-                info: info.clone(),
+                index: index.clone(),
                 stamp,
             },
         );

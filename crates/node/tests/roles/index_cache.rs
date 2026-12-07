@@ -148,6 +148,49 @@ fn a_delete_is_seen_within_a_window_and_a_recreate_after_it() {
     assert_eq!(r.partition("logs"), Some(3), "a create is seen at once");
 }
 
+#[cfg(feature = "reader")]
+#[test]
+fn knn_effort_reuses_confirmations_and_observes_updates_and_resets() {
+    use oss_mem::{BudgetConfig, MemoryBudget, Pool};
+    use oss_node::search::KnnEffortSource;
+
+    let r = rig();
+    let budget = MemoryBudget::new(
+        &BudgetConfig::new(1 << 20)
+            .with_pool(Pool::RequestBodies, 1 << 20)
+            .unwrap(),
+    );
+    let get = |uuid| r.routes.effort("logs", uuid, &budget).unwrap();
+    r.create("logs", r#"{"index.knn.algo_param.ef_search":2}"#);
+    assert_eq!(r.partition("logs"), Some(1));
+    let before = r.requests();
+    assert_eq!(get("u-logs"), Some(Some(2)));
+    assert_eq!(get("stale-uuid"), None);
+    assert_eq!(r.requests(), before);
+
+    r.change("logs", r#"{"index.knn.algo_param.ef_search":1024}"#);
+    assert_eq!(get("u-logs"), Some(Some(2)));
+    let before = r.requests();
+    r.pass(WINDOW);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| assert_eq!(get("u-logs"), Some(Some(1024))));
+        }
+    });
+    assert_eq!(
+        r.requests().saturating_sub(before),
+        2,
+        "stripe and descriptor"
+    );
+
+    r.change("logs", "{}");
+    r.pass(WINDOW);
+    assert_eq!(get("u-logs"), Some(None));
+    let before = r.requests();
+    assert_eq!(get("u-logs"), Some(None));
+    assert_eq!(r.requests(), before);
+}
+
 #[test]
 fn an_absent_name_is_never_kept() {
     let r = rig();

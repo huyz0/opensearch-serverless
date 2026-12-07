@@ -106,7 +106,9 @@ pub use change_stripe::{
     ChangeKind, ChangeStripe, KEPT, KEPT_PENDING, MAX_CHANGE_STRIPE_BYTES, MAX_ENTRY_NAME_BYTES,
     STRIPES, StripeEntry, stripe_of,
 };
-pub use cluster_settings::{ClusterSettings, MAX_CLUSTER_SETTINGS_BYTES, Setting, SettingsRefused};
+pub use cluster_settings::{
+    ClusterSettings, KNN_EF_SEARCH, MAX_CLUSTER_SETTINGS_BYTES, Setting, SettingsRefused,
+};
 pub use descriptor::{DescriptorRecord, IndexDescriptor, TOMBSTONE_PREFIX};
 pub use doc_set::{
     DocKind, DocSetMarker, MAX_DOC_BYTES, MAX_DOC_NAME_BYTES, MAX_DOC_SET_MARKER_BYTES, MAX_DOCS,

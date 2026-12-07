@@ -7,7 +7,7 @@ Stock compatibility for the clients that page with `scroll` (the Python `helpers
 ## Change
 
 - `/{index}/_search?scroll=<time>` freezes the index as a view living `<time>` (at most 1h), counts the matches of every shard of the view, and answers the first page with `_scroll_id` first and the total.
-- The scroll id is URL-safe base64 of the view's id, the shard ordinal, the last `_seq_no` returned on that shard, the total, the keep-alive, the page size, the instant `now` means and the search body (at most 16 KiB). No node keeps a scroll; any node answers its next page.
+- The scroll id is URL-safe base64 of the view's id, the shard ordinal, the last `_seq_no` returned on that shard, the total, the keep-alive, the page size, the instant `now` means and the search body (at most 16 KiB). A new k-NN scroll uses version 2 and carries the captured index effort, including an unset value. Other scrolls still use version 1. No node keeps a scroll. An upgraded node serves either version, and earlier nodes serve version 1.
 - The page size is the URL's `size`, else the body's, else 10.
 - A page reads one frozen shard in `_seq_no` order after the id's cursor; a shard with nothing left gives way to the next, so a page is empty only once every shard is read. A short page moves the next to the next shard.
 - Each page re-reads the body, scopes the caller against the view's index, checks the body against field-level security and narrows it by document-level security, as a search of that index does; a field hidden or masked from the caller refuses the scroll. Each page takes a search slot of the index, as a search does.
@@ -22,7 +22,7 @@ Stock compatibility for the clients that page with `scroll` (the Python `helpers
 - AC-2: a next page that names a released or expired view is 404 `search_context_missing_exception`; a clear frees the view and answers `num_freed`, a second clear of it is 404 with `num_freed` 0.
 - AC-3: the refusals listed under Change answer 400 (501 for `_all`) and freeze nothing.
 - AC-4: a page read with more than half its keep-alive left writes no blob; one read later moves the deadline with one conditional PUT. A next page whose shards are open makes exactly one request, the GET of the view's record.
-- AC-5: a scroll id round-trips its state, and text that is not one this node wrote, truncated, extended or of another version, is refused.
+- AC-5: a scroll id round-trips its state, including the effort when captured. Existing version-1 ids remain readable. Malformed, truncated, extended and unknown-version ids are refused.
 - AC-6: `write_response_with` names the scroll first as `_scroll_id`, as it names a view as `pit_id`.
 - AC-7: the point-in-time service freezes an index and releases views for a scroll, the release told to what holds the view open.
 - AC-8: every page of a scroll by a caller under document-level security is scoped against the view's index and narrowed by its query; the body's `size` is the page size when the URL has none.
