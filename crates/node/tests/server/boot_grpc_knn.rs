@@ -199,9 +199,10 @@ fn assert_hits(grpc: &Value, rest: &Value) {
     for (got, expected) in hits.iter().zip(expected) {
         assert_eq!(got["xId"], expected["_id"]);
         assert_eq!(got["xIndex"], expected["_index"]);
-        close(
+        assert_eq!(
             got["xScore"]["double"].as_f64().expect("score"),
-            expected["_score"].as_f64().expect("score"),
+            f64::from(expected["_score"].as_f64().expect("score") as f32),
+            "stock protobuf scores widen the hit's float value"
         );
         if let Some(source) = expected.get("_source") {
             assert_eq!(
