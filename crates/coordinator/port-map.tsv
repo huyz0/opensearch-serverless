@@ -85,3 +85,4 @@ src/security/stored_config.rs	new		the editable securityconfig stored as one doc
 src/security/stored_audit.rs	new		the editable audit and compliance configuration stored as one document, answered in the recorded shape
 src/security/source.rs	new		users looked up by name from a moved set instead of held in the snapshot (ADR 0190)
 src/security/tenant_held.rs	new		whether a caller holds one named tenant, checked by name without listing (ADR 0190)
+src/security/substitute.rs	new		DLS query variable substitution

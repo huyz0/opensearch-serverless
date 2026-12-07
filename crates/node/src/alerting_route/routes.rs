@@ -50,6 +50,35 @@ type Handler = fn(&AlertingService, &mut Request<'_>, &mut Response<'_>) -> Resu
 
 type Entry = (Method, &'static str, &'static [&'static str], Handler);
 
+/// The comment routes.
+const COMMENTS: [(Method, &str, Handler); 5] = [
+    (
+        Method::Post,
+        "/comments/_search",
+        AlertingService::comment_search,
+    ),
+    (
+        Method::Get,
+        "/comments/_search",
+        AlertingService::comment_search,
+    ),
+    (
+        Method::Post,
+        "/comments/{id}",
+        AlertingService::comment_create,
+    ),
+    (
+        Method::Put,
+        "/comments/{id}",
+        AlertingService::comment_update,
+    ),
+    (
+        Method::Delete,
+        "/comments/{id}",
+        AlertingService::comment_delete,
+    ),
+];
+
 fn table() -> [Entry; 28] {
     use AlertingService as S;
     [
@@ -148,6 +177,18 @@ pub fn routes(router: Router, service: &Arc<AlertingService>) -> Result<Router, 
                 move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
             )?;
         }
+    }
+    // Comments are on the plugin's prefix only: the legacy one has none.
+    for (method, tail, handler) in COMMENTS {
+        // ALLOC: the router keeps its patterns for the life of the process.
+        let path: &'static str = Box::leak(format!("/_plugins/_alerting{tail}").into_boxed_str());
+        let service = Arc::clone(service);
+        router = router.route(
+            method,
+            path,
+            PARAMS,
+            move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
+        )?;
     }
     Ok(router)
 }

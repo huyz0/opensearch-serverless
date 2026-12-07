@@ -20,6 +20,7 @@ mod ad_tasks;
 mod ad_top;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod alerting_actions;
+mod alerting_comments_stock;
 mod alerting_docs;
 mod alerting_execute;
 mod alerting_findings;
@@ -229,6 +230,7 @@ mod security_account;
 mod security_action_scopes;
 mod security_alias_grants;
 mod security_anonymous;
+mod security_attr_dls;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_authn;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -245,6 +247,7 @@ mod security_ids_in_use;
 mod security_jwt;
 mod security_jwt_sources;
 mod security_ldap;
+mod security_ldap_hosts;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;
 mod security_mget;

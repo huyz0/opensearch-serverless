@@ -38,6 +38,10 @@
 - AC-27: `a_custom_header_carries_the_token_and_authorization_stays_basic`
 - AC-28: `a_url_parameter_carries_the_token_only_without_a_header_and_no_handler_sees_it`, `the_parameter_is_taken_out_and_its_last_value_decoded`, `a_token_parameter_a_route_or_every_route_takes_is_refused`, `an_error_shows_the_target_without_the_parameter`
 - AC-29: `several_keys_each_admit_their_own_tokens_and_no_key_changes_algorithm`
+- AC-30: `starttls_raises_the_connection_and_any_other_answer_fails_the_login`, `starttls_opens_plain_hosts_and_a_list_holds_up_to_four_of_one_scheme`, `hosts_starttls_nesting_and_the_role_attribute_are_read`
+- AC-31: `a_login_moves_past_unreachable_busy_or_mute_hosts_but_never_past_an_answer`, `starttls_opens_plain_hosts_and_a_list_holds_up_to_four_of_one_scheme`
+- AC-32: `nested_groups_are_read_to_the_set_depth_and_a_cycle_ends`, `group_dns_are_escaped_and_packed_under_the_filter_bound`
+- AC-33: `an_attribute_of_the_user_gives_roles_by_value_or_group_dn`, `the_first_rdn_names_the_role_only_when_it_is_the_single_role_name_type`
 - AC-40: `a_stored_configuration_switches_categories_and_users_without_a_restart`
 - AC-41: `a_change_is_on_record_even_when_it_switches_auditing_off`
 - AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`
@@ -51,3 +55,4 @@
 - AC-75: `a_grant_on_an_alias_serves_a_search_through_it_with_its_own_filter`
 - AC-76: `an_msearch_item_drops_forbidden_names_when_the_configuration_says_so`
 - AC-77: `a_dls_user_opens_a_point_in_time_and_searches_it_without_an_index`
+- AC-78: `a_query_takes_an_internal_attribute_and_a_user_without_it_is_refused`, `an_attribute_is_escaped_into_a_string_and_a_missing_one_refuses`, `an_attribute_outside_a_string_refuses`

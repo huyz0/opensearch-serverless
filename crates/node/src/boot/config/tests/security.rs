@@ -329,7 +329,7 @@ fn an_ldap_address_configures_the_domain_and_plain_ldap_is_loopback_only() {
         .expect("valid")
         .security_ldap
         .expect("a domain");
-    assert_eq!((ldap.address.tls, ldap.address.port), (true, 636));
+    assert_eq!((ldap.addresses[0].tls, ldap.addresses[0].port), (true, 636));
     assert_eq!(ldap.user_search, "(uid={0})");
     assert_eq!(ldap.role_search, "(member={0})");
     assert_eq!(
