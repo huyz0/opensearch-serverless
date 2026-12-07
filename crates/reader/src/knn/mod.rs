@@ -233,12 +233,10 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
         byte::check_query(knn)?;
     }
     if field.half_float && knn.vector.iter().any(|c| c.abs() > 65504.0) {
+        let message = "[data_type] field was set as [half_float] in index mapping. But, KNN \
+                       vector values are not within in the FP16 range [-65504, 65504]";
         // ALLOC: error path; one message.
-        return Err(illegal(
-            "[data_type] field was set as [half_float] in index mapping. But, KNN vector \
-             values are not within in the FP16 range [-65504, 65504]"
-                .to_owned(),
-        ));
+        return Err(illegal(message.to_owned()));
     }
     if let Some(method) = &knn.method_parameters {
         match nlist {
