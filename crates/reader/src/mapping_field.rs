@@ -22,6 +22,7 @@ impl Mapping {
         let mut space = None;
         let mut byte = false;
         let mut plain_float = true;
+        let mut half_float = false;
         let mut plain_storage = true;
         let mut engine = None;
         let mut ann_method = false;
@@ -46,6 +47,7 @@ impl Mapping {
                 "space_type" => space = Some(text),
                 "data_type" => {
                     byte = text.eq_ignore_ascii_case("byte");
+                    half_float = text.eq_ignore_ascii_case("half_float");
                     plain_float = text.eq_ignore_ascii_case("float");
                 }
                 "mode" => plain_storage &= text == "in_memory",
@@ -207,7 +209,8 @@ impl Mapping {
                             space,
                             model.map_or(engine, |_| Some("faiss")),
                         )
-                        .with_byte(byte);
+                        .with_byte(byte)
+                        .with_half_float(half_float);
                         field.disk_hnsw =
                             field.engine == Engine::Extended && method == Some("disk_hnsw");
                         field.exact_only = self.exact_knn

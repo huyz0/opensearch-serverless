@@ -13,12 +13,10 @@ use crate::cluster_route::{self, ClusterService};
 use crate::get_route::security::Security;
 use crate::ingest_run::IngestPipelines;
 use crate::pipeline_route::{self, PipelineService};
-use crate::security_auth::{AuthGuard, Authenticator};
-use crate::security_authz::RouteAuthorizer;
-use crate::security_route::{self, SecurityService};
-use crate::security_state::{Clock, SecurityState};
 use crate::snapshot_route::{self, SnapshotService};
 use crate::template_route::{self, TemplateService};
+
+mod security;
 
 /// The node's cache of stored scripts, which `oss-reader` is told to use for
 /// the scripts a search names by `id`.
@@ -113,7 +111,7 @@ pub(crate) fn register(
     let router =
         template_route::wired(router, templates.map(Arc::new)).map_err(AssembleError::Route)?;
     let (router, state) = if config.security {
-        let (router, state) = security(router, store, config, budget)?;
+        let (router, state) = security::security(router, store, config, budget)?;
         (router, Some(state))
     } else {
         (router, None)
@@ -263,6 +261,7 @@ pub(crate) fn ingest_pipelines(
     IngestPipelines::configured(config, store)
 }
 
+<<<<<<< HEAD
 /// The security routes and request guards over one configuration snapshot.
 fn security(
     router: Router,
@@ -343,6 +342,8 @@ fn security(
     Ok((router, Security { state, audit }))
 }
 
+=======
+>>>>>>> origin/main
 /// The names a take and a restore refuse, as the node is configured.
 pub(crate) fn system_indices(
     config: &crate::assemble::Config,

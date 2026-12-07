@@ -30,6 +30,18 @@ fn a_caller_that_does_not_ask_for_knn_vector_is_told_it_is_unsupported() {
     assert!(Mapping::parse_with(text.as_bytes(), ON).is_ok());
 }
 
+// docs/specs/knn-half-float AC-1: a half-float field is a mapping this writer indexes.
+#[test]
+fn a_half_float_field_is_accepted() {
+    for extra in [
+        r#","data_type":"half_float""#,
+        r#","data_type":"half_float","method":{"name":"hnsw","engine":"lucene"}"#,
+    ] {
+        let text = field(extra);
+        assert!(Mapping::parse_with(text.as_bytes(), ON).is_ok(), "{extra}");
+    }
+}
+
 #[test]
 fn the_shapes_this_writer_does_not_index_are_unsupported_not_invalid() {
     for extra in [
@@ -38,7 +50,6 @@ fn the_shapes_this_writer_does_not_index_are_unsupported_not_invalid() {
         r#","mode":"on_disk""#,
         r#","compression_level":"16x""#,
         r#","data_type":"binary","method":{"name":"hnsw","engine":"lucene"}"#,
-        r#","data_type":"half_float","method":{"name":"hnsw","engine":"lucene"}"#,
         r#","store":true,"method":{"name":"hnsw","engine":"lucene"}"#,
         r#","doc_values":true,"method":{"name":"hnsw","engine":"lucene"}"#,
         r#","mode":"on_disk","method":{"name":"hnsw","engine":"lucene"}"#,

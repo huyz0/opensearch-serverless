@@ -49,6 +49,14 @@ pub(crate) fn build(
         settings.local_input_budget = config.disk_hnsw_spill_bytes;
         settings.eviction_chances = config.page_cache_eviction_chances;
     }
+    let limits = config.page_cache_limits;
+    settings.demand_paging = limits.demand_paging;
+    if limits.heap_bytes != 0 {
+        settings.heap_budget = limits.heap_bytes;
+    }
+    if limits.spill_bytes != 0 {
+        settings.spill_budget = limits.spill_bytes;
+    }
     set_resident_bound(config.resident_page_bytes, budget)?;
     let cache = PageCache::new(settings).map_err(|e| AssembleError::Memory(e.to_string()))?;
     #[cfg(target_os = "linux")]
@@ -152,6 +160,28 @@ mod tests {
         c.page_cache_eviction_chances = 4;
         let (more, _held) = build(&c, &b).expect("built");
         assert_eq!(more.config().eviction_chances, 4);
+    }
+
+    // docs/specs/page-cache-file-limits AC-2
+    #[test]
+    fn the_file_limits_reach_the_page_cache_and_default_to_the_engines() {
+        let dir = oss_testkit::TempDir::new("page-cache-limits");
+        let b = budget(1 << 20);
+        let mut c = config(&dir.path().join("t"), 64 << 20);
+        let (plain, _held) = build(&c, &b).expect("built");
+        let engine = PageCacheConfig::default();
+        assert_eq!(plain.config().heap_budget, engine.heap_budget);
+        assert_eq!(plain.config().spill_budget, engine.spill_budget);
+        assert!(plain.config().demand_paging);
+        c.page_cache_limits = crate::assemble_config::FileLimits {
+            heap_bytes: 32 << 20,
+            spill_bytes: 128 << 20,
+            demand_paging: false,
+        };
+        let (set, _held) = build(&c, &b).expect("built");
+        assert_eq!(set.config().heap_budget, 32 << 20);
+        assert_eq!(set.config().spill_budget, 128 << 20);
+        assert!(!set.config().demand_paging);
     }
 
     // AC-1

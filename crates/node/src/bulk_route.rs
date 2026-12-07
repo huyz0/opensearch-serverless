@@ -17,6 +17,9 @@ use crate::ingest_run::IngestPipelines;
 use crate::update_bulk::RoleUpdates;
 use crate::writer::{RoleTarget, WriterRole};
 
+#[path = "bulk_streaming_route.rs"]
+mod streaming;
+
 /// The least a bulk with a declared length takes from the budget.
 const MIN_GRANT: usize = 64 << 10;
 
@@ -302,5 +305,5 @@ pub fn routes(router: Router, service: Arc<BulkService>) -> Result<Router, Route
             )?;
         }
     }
-    Ok(router)
+    streaming::routes(router)
 }

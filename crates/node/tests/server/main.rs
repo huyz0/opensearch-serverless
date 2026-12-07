@@ -62,6 +62,7 @@ mod boot_knn_byte_vectors;
 mod boot_knn_default_method;
 mod boot_knn_exact_only;
 mod boot_knn_faiss_admission;
+mod boot_knn_half_float;
 mod boot_knn_model_fields;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod boot_lease_load;
@@ -248,7 +249,11 @@ mod security_read_scope_recheck;
 mod security_read_sql_recheck;
 mod security_revocation;
 mod security_route;
+<<<<<<< HEAD
 mod security_tenant_isolation;
+=======
+mod security_stored_config;
+>>>>>>> origin/main
 mod security_tenant_recheck;
 mod security_tenant_refusals;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
@@ -286,6 +291,7 @@ mod stored_search_template;
 mod tasks_cancel_selectors;
 mod tasks_cancel_wait;
 mod tasks_forward;
+mod tasks_group_by;
 mod tasks_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod template_legacy;

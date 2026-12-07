@@ -306,3 +306,28 @@ fn search_pipelines_come_from_the_register_and_their_variable_is_ignored_and_nam
     let c = NodeConfig::from_lookup(over(env(&[]), &on)).expect("valid");
     assert!(c.authoring.search_pipelines);
 }
+
+// docs/specs/page-cache-file-limits AC-5
+#[test]
+fn the_page_cache_limits_come_from_the_register_and_their_variables_are_ignored_and_named() {
+    let register = held(&[
+        ("serverless.page_cache.heap_bytes", "67108864"),
+        ("serverless.page_cache.demand_paging", "false"),
+    ]);
+    let vars = [("OSS_PAGE_CACHE_HEAP_BYTES", "999999999")];
+    let e = env(&vars);
+    let said = warnings(&e, &register);
+    assert!(
+        said.iter().any(|w| w.contains("OSS_PAGE_CACHE_HEAP_BYTES")
+            && w.contains("serverless.page_cache.heap_bytes")),
+        "{said:?}"
+    );
+    let config = NodeConfig::from_lookup(over(&e, &register)).expect("valid");
+    assert_eq!(config.tuning.limits.heap_bytes, 64 << 20);
+    assert!(!config.tuning.limits.demand_paging);
+    let none = NodeConfig::from_lookup(over(&e, &held(&[]))).expect("valid");
+    assert_eq!(
+        none.tuning.limits.heap_bytes, 0,
+        "default, not the variable"
+    );
+}

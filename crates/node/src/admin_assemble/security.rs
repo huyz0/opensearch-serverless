@@ -1,0 +1,105 @@
+//! The security routes and request guards a node assembles.
+
+use std::sync::Arc;
+
+use oss_blob::BlobStore;
+use oss_mem::MemoryBudget;
+use oss_rest::Router;
+
+use crate::assemble::{AssembleError, Config};
+use crate::get_route::security::Security;
+use crate::security_auth::{AuthGuard, Authenticator};
+use crate::security_authz::RouteAuthorizer;
+use crate::security_route::{self, SecurityService};
+use crate::security_state::{Clock, SecurityState};
+
+/// The security routes and request guards over one configuration snapshot.
+pub(super) fn security(
+    router: Router,
+    store: &Arc<dyn BlobStore>,
+    config: &Config,
+    budget: &MemoryBudget,
+) -> Result<(Router, Security), AssembleError> {
+    let admin = config.security_admin.clone().ok_or_else(|| {
+        AssembleError::Security(
+            "serverless.security.enabled needs an administrator (OSS_SECURITY_ADMIN_USER and OSS_SECURITY_ADMIN_HASH)"
+                .to_owned(),
+        )
+    })?;
+    if bcrypt::verify("", &admin.1).is_err() {
+        return Err(AssembleError::Security(
+            "OSS_SECURITY_ADMIN_HASH is not a bcrypt hash".to_owned(),
+        ));
+    }
+    if config.security_refresh_millis < 1000 {
+        return Err(AssembleError::Security(
+            "the security refresh interval is at least 1 s".to_owned(),
+        ));
+    }
+    let clock: Clock = Arc::new(crate::clock::monotonic_millis);
+    // Recovery: a node started with this set neither reads nor writes the stored
+    // configuration, so a bad document cannot keep an operator out.
+    let stored = std::env::var_os("OSS_SECURITY_IGNORE_STORED_CONFIG").is_none();
+    let live = Arc::clone(&config.live.security);
+    let mut state = SecurityState::new(
+        store,
+        &config.base,
+        config.pit_buffer_bytes,
+        config.security_refresh_millis,
+        admin,
+        budget,
+        Arc::clone(&clock),
+    )
+    .map_err(AssembleError::Security)?
+    .with_runtime(Arc::clone(&live));
+    if stored {
+        state = state
+            .with_stored_config(store, &config.base, budget)
+            .map_err(AssembleError::Security)?;
+    }
+    let state = Arc::new(state);
+    let mut service = SecurityService::new(
+        store,
+        &config.base,
+        config.pit_buffer_bytes,
+        config.security_bcrypt_cost,
+    )
+    .map_err(|e| AssembleError::Store(e.to_string()))?
+    .with_state(Arc::clone(&state))
+    .with_runtime(live);
+    if stored {
+        service = service
+            .with_stored_config(store, &config.base)
+            .map_err(|e| AssembleError::Store(e.to_string()))?;
+    }
+    let service = match &config.security_ldap {
+        Some(l) => service.with_ldap(l.clone()),
+        None => service,
+    };
+    let service = Arc::new(match &config.security_jwt {
+        Some(crate::security_setting::JwtSettings {
+            keys: crate::security_setting::Keys::Discovered(d),
+            rules,
+        }) => service.with_openid(rules.clone(), d.url.clone()),
+        other => service.with_jwt_rules(other.as_ref().map(|j| j.rules.clone())),
+    });
+    let router = security_route::all(router, &service, &state).map_err(AssembleError::Route)?;
+    let audit = crate::security_audit::Audit::for_node(config.security_audit.clone())
+        .map_err(AssembleError::Security)?;
+    let router = crate::security_route::audit_routes(router, &service, &audit)
+        .map_err(AssembleError::Route)?;
+    let authorizer = RouteAuthorizer::new(Arc::clone(&state)).with_audit(Arc::clone(&audit));
+    let mut authenticator =
+        Authenticator::new(Arc::clone(&state), clock).with_domain(config.security_jwt.as_ref());
+    if let Some(settings) = &config.security_ldap {
+        let directory =
+            crate::security_ldap::Ldap::new(settings.clone()).map_err(AssembleError::Security)?;
+        authenticator = authenticator.with_directory(directory);
+    }
+    let guard = AuthGuard(Arc::new(authenticator), Some(Arc::clone(&audit)));
+    let router = crate::security_guard::trust(router, config.trusted_secret.as_deref());
+    let router = router
+        .with_guard(Arc::new(guard))
+        .with_authorizer(Arc::new(authorizer));
+    Ok((router, Security { state, audit }))
+}

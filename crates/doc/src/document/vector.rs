@@ -45,6 +45,25 @@ fn byte_checked(c: f32) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Whether the field is mapped `data_type: half_float`.
+fn is_half_float(leaf: &Leaf) -> bool {
+    matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "HALF_FLOAT")
+}
+
+/// The plugin's check of a half-float field's component: within the FP16 range.
+fn half_checked(c: f32) -> Result<(), Failure> {
+    if c.abs() > 65504.0 {
+        return Err(fail(
+            MappingError::illegal_argument(
+                "[data_type] field was set as [half_float] in index mapping. But, KNN vector \
+                 values are not within in the FP16 range [-65504, 65504]",
+            ),
+            "null",
+        ));
+    }
+    Ok(())
+}
+
 /// Whether the field's space is cosine, which refuses a vector of zeros.
 fn cosine(leaf: &Leaf) -> bool {
     matches!(leaf.get("method"), Some(Value::Method(m)) if m.space.as_deref() == Some("cosinesimil"))
@@ -113,6 +132,9 @@ fn finish(leaf: &Leaf, vector: Vec<f32>, count: usize) -> Result<Taken, Failure>
     }
     if is_byte(leaf) {
         vector.iter().try_for_each(|c| byte_checked(*c))?;
+    }
+    if is_half_float(leaf) {
+        vector.iter().try_for_each(|c| half_checked(*c))?;
     }
     if cosine(leaf) && vector.iter().all(|c| *c == 0.0) {
         return Err(fail(

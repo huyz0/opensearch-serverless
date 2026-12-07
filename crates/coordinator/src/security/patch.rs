@@ -106,7 +106,12 @@ fn compile(item: &Json) -> Result<Op, Answer> {
     })
 }
 
-fn parse_ops(body: &[u8]) -> Result<Vec<Op>, Answer> {
+/// Parses an RFC 6902 array of `add`, `remove` and `replace` operations.
+///
+/// # Errors
+///
+/// `400` for anything else.
+pub fn parse_ops(body: &[u8]) -> Result<Vec<Op>, Answer> {
     let Ok(Json::Arr(items)) = parse(body) else {
         return Err(bad("Wrong request body"));
     };

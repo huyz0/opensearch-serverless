@@ -44,28 +44,39 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 
 - AC-1: a request under a proxied plugin prefix carrying `X-Proxy-User`, `X-Proxy-Roles`, `X-Proxy-Ext-Dept`, `X-Forwarded-For`, `Forwarded` and `X-Real-IP` reaches the upstream with none of them, and with exactly one `X-Forwarded-Host` and `X-Forwarded-Proto`, this node's, while `Authorization` and other headers still pass unchanged. Test: `a_request_reaches_the_upstream_whole_and_its_answer_comes_back` (crates/node/tests/plugin_proxy.rs, which now sends those headers).
 
-### Slice 15
+### Slice 8 ([ADR 0170](../../adr/0170-stored-security-config-and-persisted-security-settings.md))
 
-- AC-15.1: with tenancy on, a named or private tenant request on an allowlisted saved-object route reads and writes only that tenant's index; the global tenant and another tenant see none of its objects, including through bulk bodies, mget docs and msearch headers.
-- AC-15.2: a request naming `.kibana_<other>` shapes, a comma list or an unlisted route naming a Dashboards index under a tenant is refused 501 and changes nothing.
-- AC-15.3: two tenants whose names share a Java hash or a sanitized suffix get different indices or a 409, never shared objects.
-- AC-15.4: the tenant index is made on the first write only; a read of a missing one is `index_not_found` and makes nothing; a warm tenant adds zero store requests and bytes; two nodes over one emulator agree; an idle tenant costs zero.
-- AC-15.5: two persisted cluster settings turn tenancy on and the private tenant on or off, `GET tenancy/config` and `dashboardsinfo` report them, and tenancy off (the default) keeps today's 501. `PUT tenancy/config` storing them is not built yet (it answers 501 naming the settings).
-- AC-15.6: the authorizer checks the original `.kibana*` name against roles, plus tenant membership and read-only; a role pattern `.kibana_*` does not reach another tenant's index.
+- AC-2: with nothing stored, every authentication domain the node has stays on and `GET securityconfig` answers what it did before. Test: `nothing_stored_leaves_every_domain_on` (crates/coordinator/tests/stored_config.rs).
+- AC-3: `PUT securityconfig/config` and `PATCH securityconfig` answer stock's 403 and read nothing while `plugins.security.restapi.allow_securityconfig_modification` is not `true`; with it on a valid body is stored in `security/settings/` and answered `'config' updated.`. Tests: `a_write_is_refused_until_the_cluster_setting_allows_it`, `a_stored_authc_turns_on_only_the_kinds_it_lists_enabled`, `skip_users_are_never_authenticated_by_the_domain`.
+- AC-4: a body the plugin would refuse (not JSON, an unknown key, a bad type, an authenticator type this server does not provide, an `order` out of range) is a 400 and stores nothing. Tests: `what_the_plugin_would_refuse_is_refused`, `a_body_the_plugin_would_refuse_stores_nothing`.
+- AC-5: the static administrator signs in whatever is stored, including when the stored configuration switches the basic domain off for every other user. Test: `the_static_administrator_signs_in_whatever_is_stored`.
+- AC-6: `GET securityconfig` answers what is enforced (the stored switches over the node's own domains, a domain the document omits listed switched off), and `PATCH` edits that answer. Tests: `the_answer_is_what_is_enforced`, `the_answer_is_what_is_enforced_and_a_patch_edits_it`.
+- AC-7: a stored document that does not check is ignored on read: the node serves the defaults and the other five sets still load. Tests: `a_stored_document_that_does_not_check_serves_the_defaults`, `a_stored_document_that_does_not_check_leaves_the_node_serving_the_defaults`.
+- AC-8: `plugins.security.restapi.roles_enabled`, `endpoints_disabled.<role>.<ENDPOINT>`, `password.validation_regex` and `password.validation_error_message` are read from the cluster register (lists included) and take effect without a restart; the static administrator is never refused by them and the `securityconfig` endpoints can never be disabled. Tests: `the_settings_are_read_from_the_register`, `a_rule_that_is_not_a_regex_is_not_put_in_force`, `roles_enabled_opens_the_management_api_to_the_roles_it_lists`, `the_password_rule_and_its_message_apply_to_internal_users`, `a_disabled_endpoint_refuses_the_role_but_never_the_static_administrator`.
+- AC-9: reading the stored configuration costs one marker GET an interval on a serving node (six in all with the other five sets) and nothing between refreshes or idle. Test: `reading_the_stored_configuration_costs_one_marker_an_interval_and_none_between`.
 
-Decision record: [ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md).
+Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_forbidden` and `filtered_alias_mode` (the authorization slice), `auth_failure_listeners` enforcement, several domains of one kind.
+
+### Slice 15 ([ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md))
+
+- AC-15.1: with tenancy on, a named or private tenant request on an allowlisted saved-object route reads and writes only that tenant's index; the global tenant and another tenant see none of its objects, including through bulk bodies and mget docs.
+- AC-15.2: a request naming `.kibana_<other>` shapes, or an unlisted route naming a Dashboards index, under a tenant is refused 501 and changes nothing.
+- AC-15.3: two tenants whose names share a Java hash and a sanitized suffix never share an index: the second gets 409.
+- AC-15.4: the tenant index is made on the first write only; a warm tenant request makes the store requests of the same request on the physical index.
+- AC-15.5: two persisted cluster settings turn tenancy and the private tenant on, `GET tenancy/config` and `dashboardsinfo` report them, and tenancy off (the default) keeps the 501. `PUT tenancy/config` storing them, and the `securityconfig` kibana block following them, are not built.
+- AC-15.6: the authorizer checks the original `.kibana*` name against roles, plus tenant membership and read-only.
 
 ## Test plan
 
-Slice 1: the test fails on main because the proxy forwards every non-hop header and the client's `X-Forwarded-For` as sent.
+Slice 8: each test fails before the change, because `security/settings/` and the settings do not exist. Slice 1: the test fails on main because the proxy forwards every non-hop header and the client's `X-Forwarded-For` as sent.
 
 ## S3 request budget
 
-Slice 1: unchanged (the proxy makes no store request). Each later slice states its own.
+Slice 1: unchanged (the proxy makes no store request). Slice 8: one more marker GET an interval on a node serving requests (five to six), none idle, a document GET only when the marker moved; `plugins.security.*` ride the register read that already runs (no request). Each later slice states its own.
 
 ## Switch
 
-Slice 1: none. Forwarding a forgeable identity or address has no upside, so there is nothing to switch.
+Slice 8: the stored configuration is read unless `OSS_SECURITY_IGNORE_STORED_CONFIG` is set (recovery); a node built without it reads five sets, which the existing tests pin; writing it is off until `allow_securityconfig_modification` is true. Slice 1: none. Forwarding a forgeable identity or address has no upside, so there is nothing to switch.
 
 ## Risks
 
