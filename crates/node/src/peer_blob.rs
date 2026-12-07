@@ -145,6 +145,18 @@ impl BlobStore for PeerBlobStore {
                     if at >= len && !(full && at == 0 && len == 0) {
                         return Err(BlobError::Protocol("peer found bytes past the end"));
                     }
+                    // A peer's length is the end of the extent it holds,
+                    // not the blob's: a range it holds only part of is one
+                    // it does not hold.
+                    if !full && len < wanted_end {
+                        return Err(BlobError::NotFound);
+                    }
+                    // A peer's length is the end of the extent it holds,
+                    // not the blob's: a range it holds only part of is one
+                    // it does not hold.
+                    if !full && len < wanted_end {
+                        return Err(BlobError::NotFound);
+                    }
                     object_len = Some(len);
                     let expected = want.min(len.saturating_sub(at));
                     got = bytes.len() as u64;

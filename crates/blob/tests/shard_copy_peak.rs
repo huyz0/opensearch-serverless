@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use oss_blob::copy::{Blob, NoPace};
+use oss_blob::copy::{Blob, NoPace, local_key};
 use oss_blob::{BlobResult, BlobStore, ChunkSource, Emulator, FsStore, RelayCopier, ShardCopier};
 use oss_testkit::{CountingAllocator, PeakWindow, TempDir, counting_allocator};
 
@@ -70,7 +70,10 @@ fn a_64_mib_copy_streams_through_the_callers_buffer() {
 
     assert_eq!((report.copied, report.bytes), (1, OBJECT));
     assert_eq!(
-        local.head("seg/big").expect("head").map(|m| m.len),
+        local
+            .head(&local_key("seg/big", 0, OBJECT))
+            .expect("head")
+            .map(|m| m.len),
         Some(OBJECT)
     );
     eprintln!("peak above start: {peak} bytes");

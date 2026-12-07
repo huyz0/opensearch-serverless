@@ -4,6 +4,8 @@
 
 [ADR 0900](../../adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md), the peer half of the `ShardCopier` plug: a node copies a shard's immutable blobs from a peer's local copies over the node transport, instead of from S3. It builds on [shard-copy](../shard-copy/SPEC.md): the copier is the existing `RelayCopier`, whose source is now a peer.
 
+**Changed by [extent-copy](../extent-copy/SPEC.md):** the handler serves only held extents, in place of keys under copied prefixes.
+
 ## Change
 
 - Wire messages `internal:serverless/copy/blob_read` (`oss_transport::actions::blob`): a request names a key, a start and a length of at most 1 MiB (0 asks for the length alone); the answer is the bytes and the object's length, not found, or a range past the end. Only Rust nodes speak it.
@@ -18,8 +20,8 @@ What does not change: no blob format, no S3 request, no setting; the node does n
 
 - AC-1: the request and the answer round-trip through their writers and readers for every outcome, and a request for more than 1 MiB, or an answer whose bytes exceed what was asked, is refused when read.
 - AC-2: `RelayCopier` with a `PeerBlobStore` source copies blobs held by a peer's `FsStore` into a second `FsStore`, byte for byte, with one peer call per chunk (`ceil(len / chunk)`), and copies none again on a second run.
-- AC-3: a ranged GET through `PeerBlobStore` delivers exactly the asked bytes; a range past the end is `InvalidRange`; a range of no bytes is `InvalidArgument` and sends nothing; a missing key is `NotFound`; HEAD reports the length or none.
-- AC-4: the handler answers not found for a key outside the copied prefixes, even when the local store holds it, and never reads it; also for `segments/../x`, for a key with an empty part, and for any key under a prefix that does not end in `/`.
+- AC-3: a ranged GET through `PeerBlobStore` delivers exactly the asked bytes when one held extent covers them; the length a peer reports is the end of that extent, not of the blob; a range that starts past the held extent, or that one extent holds only in part, is `NotFound` so the caller goes elsewhere; a range of no bytes is `InvalidArgument` and sends nothing; a missing key is `NotFound`; HEAD reports the extent end or none.
+- AC-4: the handler answers not found, without reading the local store, for any byte no held extent covers: a key with no extent, a start before or past every extent of the key, even when a local file holds those bytes. The held extents are the allowlist.
 - AC-5: an answer the transport pool cannot hold is refused with `TOO_MANY_REQUESTS`; the reservation is released when the handler returns; a malformed request is `BAD_REQUEST`.
 - AC-6: a peer whose answers are inconsistent (a length that changes between chunks, past-end after earlier chunks, fewer or more bytes than asked, bytes found past the end) fails the GET with a protocol error, and the copier leaves no local object. A missing reply is `Unavailable` and a garbled one a protocol error.
 - AC-7: every write, delete, listing and register call on `PeerBlobStore` answers `Denied` and makes no peer call.

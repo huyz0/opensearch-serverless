@@ -852,3 +852,4 @@ src/peer_blob.rs	new		PeerBlobStore: a read-only BlobStore over one peer's local
 src/peer_blob/handler.rs	new		BlobReadHandler: answers peer blob reads from the local copies, only under the copied prefixes, reserved from the transport pool
 src/peer_blob/transport.rs	new		BlobPeer over the signed node transport, through the warm-copy TransportPeer
 src/peer_blob/tests.rs	new		the peer blob copy unit tests
+src/peer_blob/tests/faults.rs	new		the peer blob copy tests with peers that break the protocol

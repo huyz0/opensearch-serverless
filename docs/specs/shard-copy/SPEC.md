@@ -4,6 +4,8 @@
 
 [ADR 0900](../../adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md), slice 2a: the `ShardCopier` plug and a store that serves copied segment blobs from local disk. Slice 2b adds the peer copier over the transport and wires the hybrid mode into the node.
 
+**Changed by [extent-copy](../extent-copy/SPEC.md):** the unit of copy is now an extent of a blob, stored under a derived local key, and `LocalFirst` serves ranges inside held extents instead of keys under prefixes.
+
 ## Change
 
 - `oss_blob::copy::ShardCopier`: makes a list of immutable blobs present in a local store. It skips blobs already there with the right length, streams each through the caller's buffer, writes it with a conditional create so a crash never leaves a partial blob under its key, and reports bytes and blobs copied.

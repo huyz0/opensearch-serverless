@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use oss_blob::copy::{Blob, NoPace};
+use oss_blob::copy::{Blob, Extents, NoPace, local_key};
 use oss_blob::{
     BlobError, BlobResult, BlobStore, ByteRange, FsStore, RelayCopier, S3Op, ShardCopier,
     SliceSource,
@@ -83,13 +83,22 @@ struct Peer {
 fn peer_holding(blobs: &[(&str, Vec<u8>)], transport: usize) -> Peer {
     let dir = TempDir::new("peer-blob");
     let local = Arc::new(FsStore::new(dir.path()).unwrap());
+    let extents = Arc::new(Extents::new(64));
     for (key, bytes) in blobs {
+        let len = bytes.len() as u64;
         local
-            .put(key, &mut SliceSource::new(bytes), &mut [0u8; BUF])
+            .put(
+                &local_key(key, 0, len),
+                &mut SliceSource::new(bytes),
+                &mut [0u8; BUF],
+            )
             .unwrap();
+        if len > 0 {
+            extents.hold(key, 0, len).unwrap();
+        }
     }
     let budget = budget(transport);
-    let handler = BlobReadHandler::new(local.clone(), vec!["segments/".to_owned()], budget.clone());
+    let handler = BlobReadHandler::new(local.clone(), extents, budget.clone());
     Peer {
         _dir: dir,
         local,
@@ -133,11 +142,23 @@ fn ac2_a_relay_copy_from_a_peer_is_byte_for_byte_with_one_call_per_chunk() {
     let report = copier.copy(&wanted, &into, &mut [0u8; BUF]).unwrap();
     assert_eq!((report.copied, report.present), (2, 0));
     assert_eq!(
-        read_all(&into, "segments/s/t=1/a", ByteRange::Full, BUF).unwrap(),
+        read_all(
+            &into,
+            &local_key("segments/s/t=1/a", 0, 10_000),
+            ByteRange::Full,
+            BUF
+        )
+        .unwrap(),
         a
     );
     assert_eq!(
-        read_all(&into, "segments/s/t=1/b", ByteRange::Full, BUF).unwrap(),
+        read_all(
+            &into,
+            &local_key("segments/s/t=1/b", 0, BUF as u64),
+            ByteRange::Full,
+            BUF
+        )
+        .unwrap(),
         b
     );
     // ceil(10,000 / 4,096) = 3 chunks, then 1 for the 4,096-byte blob.
@@ -154,15 +175,9 @@ fn ac2_a_relay_copy_from_a_peer_is_byte_for_byte_with_one_call_per_chunk() {
 }
 
 #[test]
-fn ac3_ranged_reads_missing_keys_ranges_past_the_end_and_head() {
+fn ac3_ranged_reads_missing_keys_ranges_past_the_held_end_and_head() {
     let a = body(10_000, 3);
-    let peer = peer_holding(
-        &[
-            ("segments/s/t=1/a", a.clone()),
-            ("segments/s/t=1/e", Vec::new()),
-        ],
-        8 << 20,
-    );
+    let peer = peer_holding(&[("segments/s/t=1/a", a.clone())], 8 << 20);
     let store = PeerBlobStore::new(peer.peer.clone());
 
     let got = read_all(
@@ -181,16 +196,26 @@ fn ac3_ranged_reads_missing_keys_ranges_past_the_end_and_head() {
         "segments/s/t=1/a",
         ByteRange::From {
             start: 9_990,
-            len: 100,
+            len: 10,
         },
         1_000,
     )
     .unwrap();
     assert_eq!(tail, a[9_990..]);
-    assert!(
-        read_all(&store, "segments/s/t=1/e", ByteRange::Full, 64)
-            .unwrap()
-            .is_empty()
+    // A range the peer holds only part of is one it does not hold: its
+    // length is its extent's end, not the blob's.
+    assert_eq!(
+        read_all(
+            &store,
+            "segments/s/t=1/a",
+            ByteRange::From {
+                start: 9_990,
+                len: 100,
+            },
+            1_000,
+        )
+        .unwrap_err(),
+        BlobError::NotFound
     );
     assert_eq!(
         read_all(
@@ -203,7 +228,8 @@ fn ac3_ranged_reads_missing_keys_ranges_past_the_end_and_head() {
             64
         )
         .unwrap_err(),
-        BlobError::InvalidRange
+        BlobError::NotFound,
+        "past the held extent, the peer holds nothing"
     );
     assert_eq!(
         read_all(&store, "segments/s/t=1/none", ByteRange::Full, 64).unwrap_err(),
@@ -217,8 +243,8 @@ fn ac3_ranged_reads_missing_keys_ranges_past_the_end_and_head() {
     assert_eq!(store.meter().count(S3Op::Head), 2);
     assert_eq!(
         store.meter().errors(),
-        2,
-        "the two failed reads are counted"
+        3,
+        "the three failed reads are counted"
     );
     assert_eq!(
         store
@@ -250,19 +276,47 @@ fn ac3_a_chunk_is_never_larger_than_one_mebibyte() {
 }
 
 #[test]
-fn ac4_a_key_outside_the_copied_prefixes_is_not_found_and_never_read() {
-    let peer = peer_holding(&[("indices/i", b"descriptor".to_vec())], 8 << 20);
+fn ac4_bytes_no_held_extent_covers_are_not_found_and_never_read() {
+    let peer = peer_holding(&[("segments/s/t=1/a", body(10_000, 6))], 8 << 20);
+    // The descriptor is on the peer's disk, under its own key and as if
+    // copied, but no extent of it is held.
+    for key in ["indices/i", &local_key("indices/i", 0, 10)] {
+        peer.local
+            .put(key, &mut SliceSource::new(b"descriptor"), &mut [0u8; 16])
+            .unwrap();
+    }
     let before = peer.local.meter().total();
     let store = PeerBlobStore::new(peer.peer.clone());
-    assert_eq!(
-        read_all(&store, "indices/i", ByteRange::Full, 64).unwrap_err(),
-        BlobError::NotFound
-    );
+    for key in [
+        "indices/i",
+        "segments/../indices/i",
+        "segments/s/t=1/a#0:10000",
+    ] {
+        assert_eq!(
+            read_all(&store, key, ByteRange::Full, 64).unwrap_err(),
+            BlobError::NotFound,
+            "{key}"
+        );
+    }
     assert!(store.head("indices/i").unwrap().is_none());
     assert_eq!(
         peer.local.meter().total(),
         before,
         "the local store is never asked"
+    );
+    // A held key's range past its extent is not found either.
+    assert_eq!(
+        read_all(
+            &store,
+            "segments/s/t=1/a",
+            ByteRange::From {
+                start: 10_000,
+                len: 5
+            },
+            64
+        )
+        .unwrap_err(),
+        BlobError::NotFound
     );
 }
 
@@ -311,91 +365,6 @@ fn ac5_a_malformed_request_is_a_bad_request() {
     assert!(format!("{err:?}").contains("BAD_REQUEST"));
 }
 
-/// A peer whose answers break the protocol in a chosen way.
-#[derive(Default)]
-struct Faulty {
-    object_len: Mutex<u64>,
-    shrink: bool,
-    short: bool,
-    long: bool,
-    // After the first answer, the blob is this long.
-    then: Option<u64>,
-    answered: Mutex<bool>,
-}
-
-impl BlobPeer for Faulty {
-    fn read(
-        &self,
-        ask: &BlobReadRequest,
-        answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
-    ) -> BlobResult<()> {
-        let mut len = self.object_len.lock().unwrap();
-        let object_len = *len;
-        if self.shrink {
-            *len = len.saturating_sub(1);
-        }
-        drop(len);
-        let mut answered = self.answered.lock().unwrap();
-        if let Some(then) = self.then.filter(|_| *answered)
-            && ask.start >= then
-        {
-            return answer(BlobReadResponse::PastEnd { object_len: then });
-        }
-        *answered = true;
-        drop(answered);
-        let want = u64::from(ask.len).min(object_len.saturating_sub(ask.start));
-        let n = if self.short {
-            want.saturating_sub(1)
-        } else if self.long {
-            want.saturating_add(1)
-        } else {
-            want
-        };
-        let bytes = vec![1u8; usize::try_from(n).unwrap()];
-        answer(BlobReadResponse::Found {
-            object_len,
-            bytes: &bytes,
-        })
-    }
-}
-
-#[test]
-fn ac6_an_inconsistent_peer_fails_the_get_and_the_copy_leaves_nothing() {
-    let cases = [
-        Faulty {
-            shrink: true,
-            ..Faulty::default()
-        },
-        Faulty {
-            short: true,
-            ..Faulty::default()
-        },
-        Faulty {
-            long: true,
-            ..Faulty::default()
-        },
-        Faulty {
-            then: Some(100),
-            ..Faulty::default()
-        },
-    ];
-    for faulty in cases {
-        *faulty.object_len.lock().unwrap() = 10_000;
-        let source = Arc::new(PeerBlobStore::new(Arc::new(faulty)));
-        let dir = TempDir::new("peer-blob-faulty");
-        let into = FsStore::new(dir.path()).unwrap();
-        let err = RelayCopier::new(source, Arc::new(NoPace))
-            .copy(
-                &[Blob::new("segments/s/t=1/a", 10_000)],
-                &into,
-                &mut [0u8; BUF],
-            )
-            .unwrap_err();
-        assert!(matches!(err, BlobError::Protocol(_)), "{err:?}");
-        assert!(into.head("segments/s/t=1/a").unwrap().is_none());
-    }
-}
-
 #[test]
 fn ac7_writes_deletes_listings_and_registers_are_denied_without_a_call() {
     let peer = peer_holding(&[], 1 << 20);
@@ -431,50 +400,83 @@ fn ac7_writes_deletes_listings_and_registers_are_denied_without_a_call() {
 }
 
 #[test]
-fn ac6_a_peer_that_finds_bytes_past_the_end_is_a_protocol_error() {
-    struct PastEndFound;
-    impl BlobPeer for PastEndFound {
-        fn read(
-            &self,
-            _ask: &BlobReadRequest,
-            answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
-        ) -> BlobResult<()> {
-            answer(BlobReadResponse::Found {
-                object_len: 5,
-                bytes: &[],
-            })
+fn ac2_a_pack_extent_copies_from_a_peer_holding_only_that_extent() {
+    let pack = body(30_000, 9);
+    let dir = TempDir::new("peer-blob-pack");
+    let local = Arc::new(FsStore::new(dir.path()).unwrap());
+    let run = &pack[1_000..3_000];
+    local
+        .put(
+            &local_key("packs/n/e=1/0", 1_000, 2_000),
+            &mut SliceSource::new(run),
+            &mut [0u8; BUF],
+        )
+        .unwrap();
+    let extents = Arc::new(Extents::new(4));
+    extents.hold("packs/n/e=1/0", 1_000, 2_000).unwrap();
+    let handler = BlobReadHandler::new(local.clone(), extents, budget(8 << 20));
+    let source = Arc::new(PeerBlobStore::new(Arc::new(InProcess {
+        handler,
+        calls: Mutex::new(0),
+    })));
+    let into_dir = TempDir::new("peer-blob-pack-into");
+    let into = FsStore::new(into_dir.path()).unwrap();
+    let held = Arc::new(Extents::new(4));
+    let report = RelayCopier::new(source.clone(), Arc::new(NoPace))
+        .with_extents(held.clone())
+        .copy(
+            &[Blob::extent("packs/n/e=1/0", 1_000, 2_000)],
+            &into,
+            &mut [0u8; BUF],
+        )
+        .unwrap();
+    assert_eq!((report.copied, report.bytes), (1, 2_000));
+    // A run wholly before the held extent is not found without a local read.
+    let reads = local.meter().total();
+    // A run the peer holds only part of: before its start, or spanning
+    // past its end, is not found, so a caller falls back to S3.
+    for (offset, len) in [(0u64, 500u64), (500, 1_000), (2_500, 1_000)] {
+        let err = RelayCopier::new(source.clone(), Arc::new(NoPace))
+            .with_extents(held.clone())
+            .copy(
+                &[Blob::extent("packs/n/e=1/0", offset, len)],
+                &into,
+                &mut [0u8; BUF],
+            )
+            .unwrap_err();
+        assert_eq!(err, BlobError::NotFound, "{offset}+{len}");
+        if offset == 0 {
+            assert_eq!(
+                local.meter().total(),
+                reads,
+                "the local store is never asked"
+            );
         }
+        assert_eq!(
+            held.covering("packs/n/e=1/0", offset, len),
+            None,
+            "the slot is given back"
+        );
+        assert!(
+            into.head(&local_key("packs/n/e=1/0", offset, len))
+                .unwrap()
+                .is_none()
+        );
     }
-    let store = PeerBlobStore::new(Arc::new(PastEndFound));
-    let err = read_all(
-        &store,
-        "segments/k",
-        ByteRange::From { start: 9, len: 1 },
-        64,
-    )
-    .unwrap_err();
-    assert!(matches!(err, BlobError::Protocol(_)), "{err:?}");
+    assert_eq!(
+        held.covering("packs/n/e=1/0", 1_000, 2_000),
+        Some((1_000, 2_000))
+    );
+    assert_eq!(
+        read_all(
+            &into,
+            &local_key("packs/n/e=1/0", 1_000, 2_000),
+            ByteRange::Full,
+            BUF
+        )
+        .unwrap(),
+        run
+    );
 }
 
-#[test]
-fn a_missing_reply_is_unavailable_and_a_garbled_one_a_protocol_error() {
-    let mut seen = 0u32;
-    let mut count = |_: BlobReadResponse<'_>| {
-        seen = seen.saturating_add(1);
-        Ok(())
-    };
-    assert_eq!(
-        super::deliver(None, 8, &mut count).unwrap_err(),
-        BlobError::Unavailable
-    );
-    assert!(matches!(
-        super::deliver(Some(&[9]), 8, &mut count).unwrap_err(),
-        BlobError::Protocol(_)
-    ));
-    let mut reply = Vec::new();
-    BlobReadResponse::NotFound
-        .write(&mut Output::new(&mut reply, 64))
-        .unwrap();
-    super::deliver(Some(&reply), 8, &mut count).unwrap();
-    assert_eq!(seen, 1);
-}
+mod faults;

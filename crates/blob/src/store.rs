@@ -60,7 +60,9 @@ impl ByteRange {
 /// What a GET delivered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GetOutcome {
-    /// The whole object's length.
+    /// The whole object's length; for a store that holds only part of an
+    /// object ([`crate::copy::LocalFirst`] serving an extent), the end of
+    /// that part.
     pub object_len: u64,
     /// The bytes handed to the sink.
     pub bytes: u64,

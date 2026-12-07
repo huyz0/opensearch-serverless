@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use oss_blob::copy::{Extents, local_key};
 use oss_blob::{BlobError, BlobStore, ByteRange, FsStore};
 use oss_mem::{MemoryBudget, Pool};
 use oss_transport::actions::blob::{BlobReadRequest, BlobReadResponse};
@@ -13,35 +14,30 @@ use oss_transport::stream::{Input, Output};
 /// The buffer a local read streams through, at most.
 const READ_BUFFER: usize = 64 << 10;
 
-/// Answers `internal:serverless/copy/blob_read` from a local store, only
-/// for keys under the copied prefixes (each ending in `/`). The bytes stream
-/// from the file into the answer, reserved from the transport pool first. Any other key answers not found and
-/// is never read, so a peer cannot read a manifest, a register or anything
-/// outside the copies.
+/// Answers `internal:serverless/copy/blob_read` from the extents this
+/// node holds locally. A read whose first byte no held extent holds answers
+/// not found and reads nothing; one that runs past its extent's end stops
+/// there, so a peer reads only copied shard bytes, never
+/// a manifest, a register or another file. The answer's object length is
+/// the end of the held extent, the most this node knows of the blob. The
+/// bytes stream from the file into the answer, reserved from the transport
+/// pool first.
 pub struct BlobReadHandler {
     local: Arc<FsStore>,
-    prefixes: Vec<String>,
+    extents: Arc<Extents>,
     budget: MemoryBudget,
 }
 
 impl BlobReadHandler {
-    /// Serves keys under `prefixes` from `local`, reserving each answer
-    /// from `budget`'s transport pool.
+    /// Serves the extents `extents` holds from `local`, reserving each
+    /// answer from `budget`'s transport pool.
     #[must_use]
-    pub fn new(local: Arc<FsStore>, prefixes: Vec<String>, budget: MemoryBudget) -> Self {
+    pub fn new(local: Arc<FsStore>, extents: Arc<Extents>, budget: MemoryBudget) -> Self {
         Self {
             local,
-            prefixes,
+            extents,
             budget,
         }
-    }
-
-    /// Whether `key` is under a copied prefix. A prefix counts only when
-    /// it ends in `/`, so `segments/` never serves `segmentsX/`.
-    fn served(&self, key: &str) -> bool {
-        self.prefixes
-            .iter()
-            .any(|p| p.ends_with('/') && key.starts_with(p.as_str()))
     }
 
     fn unavailable() -> RemoteException {
@@ -59,17 +55,12 @@ impl Handler for BlobReadHandler {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
         let ask = BlobReadRequest::read(&mut Input::new(request.message))
             .map_err(|_| RemoteException::status("malformed blob read", "BAD_REQUEST"))?;
-        if !self.served(&ask.key) {
+        // The extent holding the first byte asked for; the answer stops at
+        // its end, as a GET stops at an object's end.
+        let Some((offset, extent_len)) = self.extents.covering(&ask.key, ask.start, 0) else {
             return Self::write(BlobReadResponse::NotFound, out);
-        }
-        let object_len = match self.local.head(&ask.key) {
-            Ok(Some(meta)) => meta.len,
-            // A key the store cannot name (`..`, an empty part) holds nothing.
-            Ok(None) | Err(BlobError::InvalidArgument(_)) => {
-                return Self::write(BlobReadResponse::NotFound, out);
-            }
-            Err(_) => return Err(Self::unavailable()),
         };
+        let object_len = offset.saturating_add(extent_len);
         if ask.len == 0 {
             return Self::write(
                 BlobReadResponse::Found {
@@ -78,9 +69,6 @@ impl Handler for BlobReadHandler {
                 },
                 out,
             );
-        }
-        if ask.start >= object_len {
-            return Self::write(BlobReadResponse::PastEnd { object_len }, out);
         }
         let n = u64::from(ask.len).min(object_len.saturating_sub(ask.start));
         let len = usize::try_from(n).unwrap_or(usize::MAX);
@@ -99,14 +87,15 @@ impl Handler for BlobReadHandler {
             out.count(len)
         };
         header(out).map_err(|_| Self::unavailable())?;
+        let local = local_key(&ask.key, offset, extent_len);
         let range = ByteRange::From {
-            start: ask.start,
+            start: ask.start.saturating_sub(offset),
             len: n,
         };
         let mut sent = 0u64;
         let read = self
             .local
-            .get(&ask.key, range, &mut buf, &mut |chunk: &[u8]| {
+            .get(&local, range, &mut buf, &mut |chunk: &[u8]| {
                 sent = sent.saturating_add(chunk.len() as u64);
                 if sent > n {
                     return Err(BlobError::Stream("local copy grew while read"));
@@ -115,9 +104,10 @@ impl Handler for BlobReadHandler {
                     .map_err(|_| BlobError::Stream("blob read answer"))
             });
         // The server drops a message whose handler failed, so a partial
-        // answer never leaves this node.
+        // answer never leaves this node. A copy of the wrong length fails
+        // too: its bytes are not the extent's.
         match read {
-            Ok(got) if got.bytes == n && got.object_len == object_len => Ok(()),
+            Ok(got) if got.bytes == n && got.object_len == extent_len => Ok(()),
             _ => Err(Self::unavailable()),
         }
     }

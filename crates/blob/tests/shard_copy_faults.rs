@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use oss_blob::copy::{Blob, NoPace};
+use oss_blob::copy::{Blob, NoPace, local_key};
 use oss_blob::{
     BlobError, BlobResult, BlobStore, ByteRange, ChunkSink, ChunkSource, CreateOutcome, Emulator,
     FsStore, GetOutcome, ListPage, Meter, ObjectMeta, RegisterRead, RelayCopier, ShardCopier,
@@ -158,11 +158,14 @@ fn ac3_a_mid_blob_source_error_leaves_no_local_object_and_a_retry_completes() {
     let err = copier.copy(&wanted, &local, &mut [0u8; BUF]).unwrap_err();
     assert_eq!(err, BlobError::Unavailable);
     assert!(
-        local.head("seg/a/1").unwrap().is_some(),
+        local.head(&local_key("seg/a/1", 0, 1)).unwrap().is_some(),
         "earlier blob stays"
     );
     assert!(
-        local.head("seg/b/0").unwrap().is_none(),
+        local
+            .head(&local_key("seg/b/0", 0, (3 * BUF) as u64))
+            .unwrap()
+            .is_none(),
         "no partial object"
     );
 
@@ -170,7 +173,12 @@ fn ac3_a_mid_blob_source_error_leaves_no_local_object_and_a_retry_completes() {
     let report = copier.copy(&wanted, &local, &mut [0u8; BUF]).unwrap();
     assert_eq!((report.copied, report.present), (1, 1));
     assert_eq!(
-        read_all(&local, "seg/b/0", ByteRange::Full).unwrap(),
+        read_all(
+            &local,
+            &local_key("seg/b/0", 0, (3 * BUF) as u64),
+            ByteRange::Full
+        )
+        .unwrap(),
         blobs[2].1
     );
 }
@@ -184,7 +192,12 @@ fn ac3_a_source_shorter_than_declared_leaves_no_local_object() {
     let wrong = [Blob::new("seg/a/0", 10_001)];
     let err = copier.copy(&wrong, &local, &mut [0u8; BUF]).unwrap_err();
     assert!(matches!(err, BlobError::InvalidArgument(_)), "{err:?}");
-    assert!(local.head("seg/a/0").unwrap().is_none());
+    assert!(
+        local
+            .head(&local_key("seg/a/0", 0, 10_001))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -196,7 +209,7 @@ fn ac3_a_missing_source_blob_is_not_found_and_copies_nothing() {
     let gone = [Blob::new("seg/z/0", 5)];
     let err = copier.copy(&gone, &local, &mut [0u8; BUF]).unwrap_err();
     assert_eq!(err, BlobError::NotFound);
-    assert!(local.head("seg/z/0").unwrap().is_none());
+    assert!(local.head(&local_key("seg/z/0", 0, 5)).unwrap().is_none());
 }
 
 /// A source that, before its GET streams, lets another copy of the same
@@ -207,10 +220,11 @@ struct Racing {
 }
 
 impl Racing {
-    fn rival_lands(&self, key: &str) {
+    /// The rival copy of `key`'s whole blob lands under `local`.
+    fn rival_lands(&self, key: &str, local: &str) {
         let bytes = read_all(&*self.inner, key, ByteRange::Full).unwrap();
         self.rival
-            .put(key, &mut SliceSource::new(&bytes), &mut [0u8; BUF])
+            .put(local, &mut SliceSource::new(&bytes), &mut [0u8; BUF])
             .unwrap();
     }
 }
@@ -229,7 +243,7 @@ fn ac1_a_copy_that_loses_the_race_for_its_key_counts_the_blob_present() {
     let outcome = local
         .create_streamed(wanted[0].key, wanted[0].len, &mut |w| {
             fill_calls = fill_calls.saturating_add(1);
-            racing.rival_lands("seg/b/0");
+            racing.rival_lands("seg/b/0", "seg/b/0");
             inner.get(
                 "seg/b/0",
                 ByteRange::Full,
@@ -269,7 +283,11 @@ impl BlobStore for RaceSource {
         buf: &mut [u8],
         sink: &mut dyn ChunkSink,
     ) -> BlobResult<GetOutcome> {
-        self.0.rival_lands(key);
+        let len = match range {
+            ByteRange::From { len, .. } => len,
+            ByteRange::Full => 0,
+        };
+        self.0.rival_lands(key, &local_key(key, 0, len));
         self.0.inner.get(key, range, buf, sink)
     }
 
@@ -367,29 +385,4 @@ fn ac3_a_streamed_create_refuses_a_taken_key_an_overlong_body_and_a_fill_error()
     assert_eq!(failed, BlobError::Unavailable);
     assert!(local.head("seg/fail").unwrap().is_none());
     assert!(local.create_streamed("", 0, &mut |_| Ok(())).is_err());
-}
-
-#[test]
-fn ac3_a_source_longer_than_declared_is_refused_before_it_fills_the_disk() {
-    let (source, _) = seeded();
-    let dir = TempDir::new("copy-long");
-    let local = FsStore::new(dir.path()).unwrap();
-    let copier = RelayCopier::new(source, Arc::new(NoPace));
-    let err = copier
-        .copy(&[Blob::new("seg/b/0", 5)], &local, &mut [0u8; BUF])
-        .unwrap_err();
-    assert!(matches!(err, BlobError::InvalidArgument(_)), "{err:?}");
-    assert!(local.head("seg/b/0").unwrap().is_none());
-}
-
-#[test]
-fn ac1_a_zero_length_blob_is_copied() {
-    let source = source_with(&[("seg/e/0", Vec::new())]);
-    let dir = TempDir::new("copy-empty");
-    let local = FsStore::new(dir.path()).unwrap();
-    let report = RelayCopier::new(source, Arc::new(NoPace))
-        .copy(&[Blob::new("seg/e/0", 0)], &local, &mut [0u8; BUF])
-        .unwrap();
-    assert_eq!((report.copied, report.bytes), (1, 0));
-    assert_eq!(local.head("seg/e/0").unwrap().map(|m| m.len), Some(0));
 }
