@@ -23,53 +23,12 @@ use crate::error::MetaError;
 use crate::pit::new_id;
 use crate::schedule_registry::AlertRegistry;
 
+mod types;
+
+pub use types::{MonitorDeleted, MonitorPut, PutGuard, PutOutcome, PutRefusal, WithWorkflows};
+
 /// How many times a change reads the index and swaps before giving up.
 const ATTEMPTS: u32 = 10;
-
-/// What a [`Monitors::put`] did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MonitorPut {
-    /// The monitor's write count: 1 for its first put.
-    pub version: i64,
-    /// The index's change count after the put, the monitor's `_seq_no`.
-    pub seq_no: i64,
-    /// Whether the id was already there.
-    pub replaced: bool,
-}
-
-/// What a put requires of the id's current entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PutGuard {
-    /// Nothing: a new id or a replacement.
-    Any,
-    /// The id must not exist.
-    Absent,
-    /// The id must exist, and its `_seq_no` must be `if_seq_no` when given.
-    Exists {
-        /// The `_seq_no` the caller read, if it asked for one.
-        if_seq_no: Option<i64>,
-    },
-}
-
-/// Why a put wrote nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PutRefusal {
-    /// [`PutGuard::Absent`] and the id exists.
-    AlreadyExists,
-    /// [`PutGuard::Exists`] and the id does not.
-    NotFound,
-    /// [`PutGuard::Exists`] with an `if_seq_no` the entry does not have.
-    Conflict,
-}
-
-/// What a put did: it stored the monitor, or refused for its guard.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PutOutcome {
-    /// The monitor is stored.
-    Stored(MonitorPut),
-    /// Nothing was written.
-    Refused(PutRefusal),
-}
 
 /// How a change of the index ended.
 enum Changed {
@@ -155,13 +114,37 @@ impl Monitors {
         id: &str,
         body_buf: &mut [u8],
     ) -> Result<Option<(MonitorEntry, usize)>, MetaError> {
+        Ok(self
+            .get_with_workflows(id, body_buf)?
+            .map(|(entry, len, _)| (entry, len)))
+    }
+
+    /// As [`Monitors::get`], with the entries of the workflows that name `id`
+    /// as a delegate, in id order, from the same read of the index.
+    ///
+    /// # Errors
+    ///
+    /// As [`Monitors::get`].
+    pub fn get_with_workflows(
+        &self,
+        id: &str,
+        body_buf: &mut [u8],
+    ) -> Result<Option<WithWorkflows>, MetaError> {
         for _ in 0..2 {
             let (index, _) = self.read()?;
             let Some(entry) = index.get(id) else {
                 return Ok(None);
             };
             if let Some(len) = self.read_body(&entry.content, body_buf)? {
-                return Ok(Some((entry.clone(), len)));
+                // ALLOC: the entries of the workflows naming this one, at most MAX_MONITORS.
+                let mut workflows: Vec<(String, MonitorEntry)> = index
+                    .workflows_of(id)
+                    .into_iter()
+                    // ALLOC: one id and one entry a workflow, at most MAX_MONITORS.
+                    .filter_map(|w| index.get(w).map(|e| (w.to_owned(), e.clone())))
+                    .collect();
+                workflows.sort_by_key(|(_, e)| e.seq_no);
+                return Ok(Some((entry.clone(), len, workflows)));
             }
         }
         // ALLOC: one id, once, on a damaged set.
@@ -228,6 +211,27 @@ impl Monitors {
         now_ms: i64,
         guard: PutGuard,
     ) -> Result<PutOutcome, MetaError> {
+        self.put_entry(id, body, (enabled, schedule, &[]), now_ms, guard)
+    }
+
+    /// As [`Monitors::put`], for a workflow when `delegates` is not empty:
+    /// every delegate must be a monitor of the tenant, checked in the same
+    /// swap that stores the workflow ([`PutRefusal::BadDelegate`]). A
+    /// monitor's put never replaces a workflow, nor a workflow's a monitor
+    /// (the id is then not found).
+    ///
+    /// # Errors
+    ///
+    /// As [`Monitors::put`]; [`MetaError::Format`] for more delegates than
+    /// the index allows.
+    pub fn put_entry(
+        &self,
+        id: &str,
+        body: &[u8],
+        (enabled, schedule, delegates): (bool, &str, &[String]),
+        now_ms: i64,
+        guard: PutGuard,
+    ) -> Result<PutOutcome, MetaError> {
         if body.len() > MAX_MONITOR_BYTES {
             return Err(MetaError::InvalidArgument(
                 "a monitor is over its size bound",
@@ -235,7 +239,7 @@ impl Monitors {
         }
         let content = new_id()?;
         self.write_body(&content, body)?;
-        let outcome = self.change_index(id, guard, |index| {
+        let outcome = self.change_index(id, guard, delegates, |index| {
             let seq_no = index.version.saturating_add(1);
             let version = index.get(id).map_or(1, |old| old.version.saturating_add(1));
             index
@@ -250,6 +254,8 @@ impl Monitors {
                         updated_ms: now_ms,
                         version,
                         seq_no,
+                        // ALLOC: at most MAX_DELEGATES ids, once a put.
+                        delegates: delegates.to_vec(),
                     },
                 )
                 .map_err(MetaError::from)
@@ -307,6 +313,75 @@ impl Monitors {
         Err(MetaError::Contended)
     }
 
+    /// Removes monitor `id`, or workflow `id` when `workflow`, in one swap.
+    /// A monitor that a workflow names is refused ([`MonitorDeleted::InUse`], with
+    /// the workflows). A workflow deleted `with_delegates` takes its delegates
+    /// with it, unless another workflow names one of them: then nothing is
+    /// deleted and those delegates are returned.
+    ///
+    /// # Errors
+    ///
+    /// [`MetaError::Contended`]; [`MetaError::Format`]; [`MetaError::Blob`].
+    pub fn delete_kind(
+        &self,
+        id: &str,
+        workflow: bool,
+        with_delegates: bool,
+    ) -> Result<MonitorDeleted, MetaError> {
+        for _ in 0..ATTEMPTS {
+            let (mut index, generation) = self.read()?;
+            match index.get(id) {
+                Some(e) if e.is_workflow() == workflow => {}
+                _ => return Ok(MonitorDeleted::Missing),
+            }
+            let by = index.workflows_of(id);
+            if !by.is_empty() {
+                // ALLOC: the workflows' ids, at most MAX_MONITORS.
+                return Ok(MonitorDeleted::InUse(
+                    by.into_iter().map(str::to_owned).collect(),
+                ));
+            }
+            let Some(old) = index.remove(id) else {
+                return Ok(MonitorDeleted::Missing);
+            };
+            // ALLOC: the delegates removed with a workflow, at most MAX_DELEGATES.
+            let mut gone = Vec::new();
+            if with_delegates {
+                // ALLOC: the delegates other workflows name, at most MAX_DELEGATES.
+                let shared: Vec<String> = old
+                    .delegates
+                    .iter()
+                    .filter(|d| !index.workflows_of(d).is_empty())
+                    // ALLOC: one id a shared delegate, at most MAX_DELEGATES.
+                    .cloned()
+                    .collect();
+                if !shared.is_empty() {
+                    return Ok(MonitorDeleted::InUse(shared));
+                }
+                for d in &old.delegates {
+                    if let Some(e) = index.remove(d) {
+                        gone.push((d.clone(), e));
+                    }
+                }
+            }
+            index.version = index.version.saturating_add(1);
+            if self.swap(&index, generation)? {
+                for e in std::iter::once(&old).chain(gone.iter().map(|(_, e)| e)) {
+                    if !index.shares(&e.content) {
+                        self.drop_body(&e.content);
+                    }
+                }
+                self.settle_registry(index.any_enabled(), false)?;
+                return Ok(MonitorDeleted::Removed(
+                    old,
+                    // ALLOC: the ids of the delegates removed, at most MAX_DELEGATES.
+                    gone.into_iter().map(|(d, _)| d).collect(),
+                ));
+            }
+        }
+        Err(MetaError::Contended)
+    }
+
     /// Runs the registry's half of a change: a tenant with an enabled monitor
     /// is registered (`register` says this change enabled one, so the shard
     /// swap is made); one without is removed unless the index, asked after
@@ -338,11 +413,14 @@ impl Monitors {
         &self,
         id: &str,
         guard: PutGuard,
+        delegates: &[String],
         mut edit: impl FnMut(&mut MonitorIndex) -> Result<Option<MonitorEntry>, MetaError>,
     ) -> Result<Changed, MetaError> {
         for _ in 0..ATTEMPTS {
             let (mut index, generation) = self.read()?;
             let current = index.get(id);
+            // A put of one kind never replaces the other: the id is not found.
+            let current = current.filter(|e| e.is_workflow() == !delegates.is_empty());
             let refusal = match (guard, current) {
                 (PutGuard::Absent, Some(_)) => Some(PutRefusal::AlreadyExists),
                 (PutGuard::Exists { .. }, None) => Some(PutRefusal::NotFound),
@@ -356,6 +434,12 @@ impl Monitors {
             };
             if let Some(why) = refusal {
                 return Ok(Changed::Refused(why));
+            }
+            if delegates
+                .iter()
+                .any(|d| index.get(d).is_none_or(MonitorEntry::is_workflow))
+            {
+                return Ok(Changed::Refused(PutRefusal::BadDelegate));
             }
             let replaced = edit(&mut index)?;
             index.version = index.version.saturating_add(1);

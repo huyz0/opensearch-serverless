@@ -13,6 +13,7 @@ fn entry(content: &str, enabled: bool) -> MonitorEntry {
         updated_ms: 1_700_000_000_000,
         version: 3,
         seq_no: 17,
+        delegates: Vec::new(),
     }
 }
 
@@ -195,6 +196,7 @@ fn a_quote_backslash_or_control_character_in_an_id_or_schedule_is_refused() {
             updated_ms: 0,
             version: 1,
             seq_no: 1,
+            delegates: Vec::new(),
         };
         assert!(index.insert(bad, entry("p")).is_err(), "id {bad:?}");
         assert!(index.insert("m", entry(bad)).is_err(), "schedule {bad:?}");
@@ -216,6 +218,7 @@ fn a_full_index_of_the_longest_entries_fits_its_bound() {
                     updated_ms: i64::MIN,
                     version: i64::MIN,
                     seq_no: i64::MIN,
+                    delegates: Vec::new(),
                 },
             )
             .unwrap();
@@ -225,5 +228,91 @@ fn a_full_index_of_the_longest_entries_fits_its_bound() {
     assert_eq!(
         MonitorIndex::parse(&buf[..n]).unwrap().len(),
         oss_format::MAX_MONITORS
+    );
+}
+
+fn workflow(content: &str, delegates: &[&str]) -> MonitorEntry {
+    MonitorEntry {
+        delegates: delegates.iter().map(|d| (*d).to_owned()).collect(),
+        ..entry(content, false)
+    }
+}
+
+#[test]
+fn a_workflow_keeps_its_delegates_in_order_and_a_monitor_has_none() {
+    let mut index = MonitorIndex::new(1);
+    index.insert("m1", entry("a", true)).expect("monitor");
+    index
+        .insert("w1", workflow("b", &["m2", "m1"]))
+        .expect("workflow");
+    let text = written(&index);
+    assert!(text.contains(r#""d":["m2","m1"]"#));
+    assert_eq!(text.matches(r#""d":"#).count(), 1);
+    let back = MonitorIndex::parse(text.as_bytes()).expect("parses");
+    assert_eq!(back, index);
+    assert!(
+        back.get("w1")
+            .is_some_and(|e| e.is_workflow() && e.delegates == ["m2", "m1"])
+    );
+    assert!(back.get("m1").is_some_and(|e| !e.is_workflow()));
+    assert_eq!(back.workflows_of("m1"), ["w1"]);
+    assert!(back.workflows_of("w1").is_empty());
+}
+
+#[test]
+fn the_delegate_bounds_refuse_a_wide_workflow_and_a_crowded_index() {
+    let mut index = MonitorIndex::new(0);
+    let many: Vec<String> = (0..=oss_format::MAX_DELEGATES)
+        .map(|i| format!("m{i}"))
+        .collect();
+    let wide = MonitorEntry {
+        delegates: many,
+        ..entry("a", false)
+    };
+    assert!(index.insert("w", wide).is_err());
+    let refs = oss_format::MAX_DELEGATE_REFS / oss_format::MAX_DELEGATES;
+    for i in 0..refs {
+        let ids: Vec<String> = (0..oss_format::MAX_DELEGATES)
+            .map(|j| format!("m{j}"))
+            .collect();
+        let e = MonitorEntry {
+            delegates: ids,
+            ..entry("a", false)
+        };
+        index.insert(&format!("w{i}"), e).expect("within the total");
+    }
+    assert!(index.insert("one-more", workflow("a", &["m0"])).is_err());
+    // A replacement counts only its own delegates against the total.
+    let ids: Vec<String> = (0..oss_format::MAX_DELEGATES)
+        .map(|j| format!("m{j}"))
+        .collect();
+    let e = MonitorEntry {
+        delegates: ids,
+        ..entry("b", false)
+    };
+    assert!(index.insert("w0", e).is_ok());
+}
+
+#[test]
+fn a_damaged_delegate_list_is_refused() {
+    let ok = r#"{"version":1,"monitors":{"w":{"c":"a","e":false,"s":"period:1:MINUTES","u":1,"v":1,"q":1,"d":["m"]}}}"#;
+    assert!(MonitorIndex::parse(ok.as_bytes()).is_ok());
+    for bad in [
+        ok.replace(r#""d":["m"]"#, r#""d":[1]"#),
+        ok.replace(r#""d":["m"]"#, r#""d":"m""#),
+        ok.replace(r#""d":["m"]"#, r#""d":["m"],"d":["n"]"#),
+        ok.replace(r#""d":["m"]"#, r#""d":["a/b"]"#),
+    ] {
+        assert!(MonitorIndex::parse(bad.as_bytes()).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn the_index_bound_holds_every_monitor_and_every_delegate_name_at_their_longest() {
+    // 1,000 entries of 768 bytes, and 2,000 delegate names of 255 bytes with
+    // their quotes, comma and one byte spare.
+    assert_eq!(
+        oss_format::MAX_MONITOR_INDEX_BYTES,
+        1000 * 768 + 2000 * (255 + 4)
     );
 }

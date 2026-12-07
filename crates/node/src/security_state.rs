@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
 
 use oss_blob::BlobStore;
-use oss_coordinator::security::{Config, Kind, Source, StoredAudit, StoredConfig};
+use oss_coordinator::security::{Config, Kind, StoredAudit, StoredConfig};
 use oss_doc::mapping::json::parse;
 use oss_format::DocKind;
 use oss_mem::{MemoryBudget, Pool, Reservation};
-use oss_meta::{Directory, DocSet, DocSetCache, MetaError};
+use oss_meta::{DocSet, DocSetCache, MetaError};
 
-use crate::security_directory::DirectorySource;
+use crate::security_directory::{Moving, MovingCtx};
 
 /// A snapshot older than this many intervals is not used.
 pub const STALE_INTERVALS: u64 = 3;
@@ -59,12 +59,11 @@ struct Settings {
 
 /// The snapshot and what it takes to refresh it.
 pub struct SecurityState {
-    sets: [(Kind, DocSet, DocSetCache); 4],
-    /// The internal users: flat below 1000 names, looked up by name after
-    /// ([ADR 0190](../../../docs/adr/0190-sharded-security-directory-sets.md)).
-    users: Arc<Directory>,
-    users_cache: DocSetCache,
-    users_source: std::sync::OnceLock<(Source, Reservation)>,
+    sets: [(Kind, DocSet, DocSetCache); 3],
+    /// The internal users and the tenants: flat below 1000 names, looked up
+    /// by name after ([ADR 0190](../../../docs/adr/0190-sharded-security-directory-sets.md)).
+    users: Moving,
+    tenants: Moving,
     budget: MemoryBudget,
     settings: Option<Settings>,
     runtime: Option<Arc<crate::security_runtime::SecurityRuntime>>,
@@ -131,24 +130,16 @@ impl SecurityState {
         let sets = [
             set(Kind::Roles),
             set(Kind::RolesMapping),
-            set(Kind::Tenants),
             set(Kind::ActionGroups),
         ];
-        let [a, b, c, d] = sets;
-        let sets = [a, b, c, d].map(|s| s.map_err(|e| e.to_string()));
-        let [a, b, c, d] = sets;
-        let users = Directory::new(
-            Arc::clone(store),
-            base,
-            doc_kind(Kind::InternalUsers),
-            crate::security_directory::CACHE_BYTES,
-        )
-        .map_err(|e| e.to_string())?;
+        let [a, b, c] = sets;
+        let sets = [a, b, c].map(|s| s.map_err(|e| e.to_string()));
+        let [a, b, c] = sets;
+        let moving = |kind: Kind| Moving::new(store, base, doc_kind(kind));
         Ok(Self {
-            sets: [a?, b?, c?, d?],
-            users: Arc::new(users),
-            users_cache: DocSetCache::with_budget(CACHE_BYTES),
-            users_source: std::sync::OnceLock::new(),
+            sets: [a?, b?, c?],
+            users: moving(Kind::InternalUsers)?,
+            tenants: moving(Kind::Tenants)?,
             budget: budget.clone(),
             settings: None,
             runtime: None,
@@ -231,7 +222,8 @@ impl SecurityState {
     /// Marks the snapshot out of date: the next request reads the sets
     /// again. Called after a change made through this node.
     pub fn invalidate(&self) {
-        self.users.invalidate();
+        self.users.dir.invalidate();
+        self.tenants.dir.invalidate();
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -339,58 +331,25 @@ impl SecurityState {
         }
     }
 
-    fn stale_after(&self) -> u64 {
-        self.interval.saturating_mul(STALE_INTERVALS)
+    fn ctx(&self) -> MovingCtx<'_> {
+        MovingCtx {
+            budget: &self.budget,
+            clock: &self.clock,
+        }
     }
 
-    /// Adds the users: the flat set's documents, or once the set has moved
-    /// the root read (one request) and a source that looks users up by name.
-    fn read_users(
-        &self,
-        mut config: Config,
-        marker: &mut [u8],
-        doc: &mut [u8],
-    ) -> Result<Config, MetaError> {
-        if !self.users.is_moved() {
-            match self.users.flat().snapshot(&self.users_cache, marker, doc) {
-                Ok(snapshot) => {
-                    for (name, bytes) in snapshot.docs() {
-                        if let Ok(json) = parse(bytes) {
-                            config.add(Kind::InternalUsers, name, &json);
-                        }
-                    }
-                    return Ok(config);
-                }
-                Err(MetaError::Moved) => self.users.note_moved(),
-                Err(e) => return Err(e),
-            }
-        }
-        self.users.refresh(marker)?;
-        if self.users_source.get().is_none() {
-            let reserved = self
-                .budget
-                .try_reserve(
-                    Pool::RequestBodies,
-                    crate::security_directory::RESERVED_BYTES,
-                )
-                .map_err(|_| MetaError::InvalidArgument("security users memory is exhausted"))?;
-            let source = DirectorySource::new(Arc::clone(&self.users), Arc::clone(&self.clock));
-            let _ = self
-                .users_source
-                .set((Source::new(Arc::new(source)), reserved));
-        }
-        Ok(self
-            .users_source
-            .get()
-            .map_or(config.clone(), |(source, _)| {
-                config.with_source(source.clone())
-            }))
+    fn stale_after(&self) -> u64 {
+        self.interval.saturating_mul(STALE_INTERVALS)
     }
 
     fn read(&self, inner: &mut Inner) -> Result<Config, MetaError> {
         let Inner { marker, doc, .. } = inner;
         let mut config = Config::new().with_admin(&self.admin.0, &self.admin.1);
-        config = self.read_users(config, marker, doc)?;
+        let (users, tenants) = (Kind::InternalUsers, Kind::Tenants);
+        config = self.users.read(users, config, &self.ctx(), marker, doc)?;
+        config = self
+            .tenants
+            .read(tenants, config, &self.ctx(), marker, doc)?;
         for (kind, set, cache) in &self.sets {
             let snapshot = set.snapshot(cache, marker, doc)?;
             for (name, bytes) in snapshot.docs() {

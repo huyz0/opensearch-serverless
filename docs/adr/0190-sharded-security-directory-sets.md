@@ -35,3 +35,4 @@ Steady state, a node with traffic: one root GET a moved kind an interval in plac
 - A new request-path dependency exists for a moved set: a cold name costs a store read, bounded by the budget; the flood trade-off above.
 - Rules out raising the flat cap, a marker per name, a resident copy of all users, enumeration of tenants per request, and a native index for this data.
 - `roles` and `rolesmapping` stay at 1000; lifting them needs an inverted index from users and backend roles to mappings, a later ADR.
+- Once the tenants set has moved, the administrator's tenant lists (`authinfo`, account) no longer enumerate stored tenants; a requested tenant is still checked by name.

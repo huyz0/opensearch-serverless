@@ -27,6 +27,7 @@ mod alerting_routes;
 mod alerting_run;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod alerting_stock;
+mod alerting_workflow_stock;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod alias_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
