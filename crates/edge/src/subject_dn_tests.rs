@@ -75,7 +75,12 @@ fn escaping_marks_only_the_edges_and_the_specials() {
 fn identifiers_carry_class_constructed_bit_and_tag() {
     use x509_parser::der_parser::asn1_rs::{Class, Header, Length, Tag};
     let id = |class, constructed, tag| {
-        identifier(&Header::new(class, constructed, Tag(tag), Length::Definite(0)))
+        identifier(&Header::new(
+            class,
+            constructed,
+            Tag(tag),
+            Length::Definite(0),
+        ))
     };
     assert_eq!(id(Class::Universal, false, 12), Some(0x0c));
     assert_eq!(id(Class::Universal, true, 16), Some(0x30));
