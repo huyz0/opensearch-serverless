@@ -355,3 +355,48 @@ fn shard_placement_runs_each_slot_once_as_a_claimer_leaves_and_returns() {
     let third = slot(3, &all);
     assert_eq!(third.len(), 1, "{third:?}");
 }
+
+// docs/specs/alerting-workflows AC-8
+#[test]
+fn an_enabled_workflow_runs_once_a_slot_and_records_its_chained_alert() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    let r = rig();
+    let (status, made) = call(&r, "POST", BASE, Some(&monitor("delegate", false)));
+    assert_eq!(status, 201, "{made}");
+    let delegate = made["_id"].as_str().expect("an id").to_owned();
+    let workflow = json!({
+        "name": "wf", "enabled": true, "workflow_type": "composite",
+        "schedule": {"period": {"interval": 5, "unit": "MINUTES"}},
+        "inputs": [{"composite_input": {"sequence": {"delegates": [
+            {"order": 1, "monitor_id": delegate}]}}}],
+        "triggers": [{"chained_alert_trigger": {"id": "ct", "name": "ct", "severity": "1",
+            "condition": {"script": {"source": format!("monitor[id={delegate}]"), "lang": "painless"}},
+            "actions": []}}]
+    });
+    let (status, made) = call(&r, "POST", "/_plugins/_alerting/workflows", Some(&workflow));
+    assert_eq!(status, 201, "{made}");
+    let id = made["_id"].as_str().expect("an id").to_owned();
+    let searches = Arc::new(AtomicUsize::new(0));
+    let nodes: Vec<Scheduler> = ["a", "b", "c"]
+        .iter()
+        .map(|n| node(&r, n, &searches))
+        .collect();
+    let live = ["a", "b", "c"];
+    let now = PERIOD + Timing::DEFAULT.max_skew_ms + Timing::DEFAULT.visibility_lag_ms;
+    let ran: usize = nodes
+        .iter()
+        .map(|n| n.tick(now, &live).expect("tick").ran.len())
+        .sum();
+    assert_eq!(ran, 1);
+    assert_eq!(searches.load(Ordering::SeqCst), 1);
+    let (_, alerts) = call(
+        &r,
+        "GET",
+        &format!("/_plugins/_alerting/monitors/alerts?workflowIds={id}"),
+        None,
+    );
+    assert_eq!(alerts["totalAlerts"], 1, "{alerts}");
+    assert_eq!(alerts["alerts"][0]["workflow_id"], id.as_str());
+    oss_reader::painless_switch::set_native_compile(false);
+}

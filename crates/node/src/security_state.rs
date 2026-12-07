@@ -12,6 +12,8 @@ use oss_format::DocKind;
 use oss_mem::{MemoryBudget, Pool, Reservation};
 use oss_meta::{DocSet, DocSetCache, MetaError};
 
+use crate::security_directory::{Moving, MovingCtx};
+
 /// A snapshot older than this many intervals is not used.
 pub const STALE_INTERVALS: u64 = 3;
 
@@ -57,7 +59,12 @@ struct Settings {
 
 /// The snapshot and what it takes to refresh it.
 pub struct SecurityState {
-    sets: [(Kind, DocSet, DocSetCache); 5],
+    sets: [(Kind, DocSet, DocSetCache); 3],
+    /// The internal users and the tenants: flat below 1000 names, looked up
+    /// by name after ([ADR 0190](../../../docs/adr/0190-sharded-security-directory-sets.md)).
+    users: Moving,
+    tenants: Moving,
+    budget: MemoryBudget,
     settings: Option<Settings>,
     runtime: Option<Arc<crate::security_runtime::SecurityRuntime>>,
     /// The snapshot; read by every request, written by one refresh at a time.
@@ -123,15 +130,17 @@ impl SecurityState {
         let sets = [
             set(Kind::Roles),
             set(Kind::RolesMapping),
-            set(Kind::InternalUsers),
-            set(Kind::Tenants),
             set(Kind::ActionGroups),
         ];
-        let [a, b, c, d, e] = sets;
-        let sets = [a, b, c, d, e].map(|s| s.map_err(|e| e.to_string()));
-        let [a, b, c, d, e] = sets;
+        let [a, b, c] = sets;
+        let sets = [a, b, c].map(|s| s.map_err(|e| e.to_string()));
+        let [a, b, c] = sets;
+        let moving = |kind: Kind| Moving::new(store, base, doc_kind(kind));
         Ok(Self {
-            sets: [a?, b?, c?, d?, e?],
+            sets: [a?, b?, c?],
+            users: moving(Kind::InternalUsers)?,
+            tenants: moving(Kind::Tenants)?,
+            budget: budget.clone(),
             settings: None,
             runtime: None,
             held: RwLock::new(None),
@@ -158,6 +167,12 @@ impl SecurityState {
     pub fn with_tenancy(mut self, tenancy: crate::security_tenant::Tenancy) -> Self {
         self.tenancy = tenancy;
         self
+    }
+
+    /// The tenancy switches themselves, shared with the clone returned.
+    #[must_use]
+    pub fn tenancy_switches(&self) -> crate::security_tenant::Tenancy {
+        self.tenancy.clone()
     }
 
     /// The tenancy switches in force now.
@@ -207,6 +222,8 @@ impl SecurityState {
     /// Marks the snapshot out of date: the next request reads the sets
     /// again. Called after a change made through this node.
     pub fn invalidate(&self) {
+        self.users.dir.invalidate();
+        self.tenants.dir.invalidate();
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -314,6 +331,13 @@ impl SecurityState {
         }
     }
 
+    fn ctx(&self) -> MovingCtx<'_> {
+        MovingCtx {
+            budget: &self.budget,
+            clock: &self.clock,
+        }
+    }
+
     fn stale_after(&self) -> u64 {
         self.interval.saturating_mul(STALE_INTERVALS)
     }
@@ -321,6 +345,11 @@ impl SecurityState {
     fn read(&self, inner: &mut Inner) -> Result<Config, MetaError> {
         let Inner { marker, doc, .. } = inner;
         let mut config = Config::new().with_admin(&self.admin.0, &self.admin.1);
+        let (users, tenants) = (Kind::InternalUsers, Kind::Tenants);
+        config = self.users.read(users, config, &self.ctx(), marker, doc)?;
+        config = self
+            .tenants
+            .read(tenants, config, &self.ctx(), marker, doc)?;
         for (kind, set, cache) in &self.sets {
             let snapshot = set.snapshot(cache, marker, doc)?;
             for (name, bytes) in snapshot.docs() {

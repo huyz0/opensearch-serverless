@@ -109,7 +109,7 @@ impl MultiGetSecurity {
                 pattern: None,
                 status: Some(error.status()),
                 source: None,
-                remote: None,
+                remote: req.remote_address().map(|a| a.ip()),
             });
         }
         error

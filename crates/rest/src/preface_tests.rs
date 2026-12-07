@@ -254,6 +254,8 @@ fn a_guard_reads_the_address_subject_and_transport_of_its_connection() {
         authorization: None,
         facts,
         tenant: crate::tenant::RequestedTenant::Absent,
+        query: "",
+        proxy: None,
     };
     let vouched = admission(Some(&facts));
     assert_eq!(vouched.subject(), Some("alice"));

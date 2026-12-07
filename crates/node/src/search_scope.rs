@@ -33,6 +33,39 @@ pub trait ReadScope: Send + Sync {
     /// authorizes; restrictions from another action must not replace it.
     fn scope(&self, req: &Request<'_>, action: &'static str)
     -> Result<Option<ReadView>, RestError>;
+
+    /// The scope of a request's items, each naming its own indices: one
+    /// policy snapshot and one identity check, taken once for the request.
+    /// A refusal when the caller may not make the request at all. An
+    /// implementation that cannot scope items must refuse; the default does.
+    fn items(
+        &self,
+        _req: &Request<'_>,
+        _action: &'static str,
+    ) -> Result<Box<dyn ItemScope>, RestError> {
+        Err(RestError::simple(
+            403,
+            "no permissions for items with the document-level security applied",
+        ))
+    }
+}
+
+/// The scope of the items of one multi-request.
+pub trait ItemScope: Send {
+    /// What an item naming `names` may read and the view it carries. A
+    /// refusal when the caller may not read what the item names.
+    fn scope(&self, names: &[&str]) -> Result<ItemView, RestError>;
+}
+
+/// What one item may read.
+#[derive(Debug, Default)]
+pub struct ItemView {
+    /// The view the item carries; `None` when none applies.
+    pub view: Option<ReadView>,
+    /// The names the item may read when the configuration drops forbidden
+    /// names and some were dropped (a comma list; empty when none are left);
+    /// `None` when the item reads what it named.
+    pub only: Option<String>,
 }
 
 /// The keys that return field values by a route other than `_source`.
@@ -59,6 +92,11 @@ const RETURNING: [&str; 21] = [
     "pit",
     "scroll",
 ];
+
+/// The keys a document-level security filter does not reach: a `global`
+/// aggregation runs under `match_all`, and a join query or inner hits read
+/// other documents of the index.
+const UNFILTERED: [&str; 4] = ["global", "has_child", "has_parent", "inner_hits"];
 
 /// The URL parameters that carry field names.
 const FIELD_PARAMS: [&str; 8] = [
@@ -134,7 +172,7 @@ impl ReadView {
     /// body, and the URL parameters that carry fields.
     pub(super) fn check(&self, rec: &Recorder, req: &Request<'_>) -> Result<(), Answer> {
         if self.hidden.is_empty() && self.masked.is_empty() {
-            return Ok(());
+            return self.check_body(rec);
         }
         // `q` searches every field by default, so it is refused outright.
         if req.param("q").is_some() {
@@ -149,6 +187,29 @@ impl ReadView {
             {
                 return Err(refused());
             }
+        }
+        self.check_body(rec)
+    }
+
+    /// The body half of [`Self::check`], for an item that has no URL
+    /// parameters of its own.
+    pub(super) fn check_body(&self, rec: &Recorder) -> Result<(), Answer> {
+        if self.query.is_some() {
+            let mut parser = rec.parser();
+            while let Some(kind) = parser.next_token() {
+                if kind == Kind::FieldName && UNFILTERED.contains(&parser.text()) {
+                    return Err(Answer::Rest(RestError::exception(
+                        403,
+                        oss_rest::Exception::new(
+                            "security_exception",
+                            "no permissions for a global aggregation, join query or inner hits with the document-level security applied",
+                        ),
+                    )));
+                }
+            }
+        }
+        if self.hidden.is_empty() && self.masked.is_empty() {
+            return Ok(());
         }
         let mut parser = rec.parser();
         while let Some(kind) = parser.next_token() {
@@ -230,6 +291,46 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// is installed already.
     pub fn set_read_scope(&self, scope: std::sync::Arc<dyn ReadScope>) -> bool {
         self.scope.set(scope).is_ok()
+    }
+
+    /// The scope of a multi-search's items, when a scope is installed.
+    pub(super) fn item_scope(
+        &self,
+        req: &Request<'_>,
+    ) -> Result<Option<Box<dyn ItemScope>>, RestError> {
+        match self.scope.get() {
+            Some(scope) => scope.items(req, "indices:data/read/search").map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The body and view of a `_search` that names no index, under a scope:
+    /// the point in time it names holds the index the caller is checked
+    /// against, read once more here without moving its deadline (the search
+    /// then reads it with the deadline). An id that names no view is left to
+    /// the search to answer.
+    pub(super) fn read_pit_source(
+        &self,
+        req: &mut Request<'_>,
+    ) -> Result<(oss_reader::dsl::SearchSource, Option<ReadView>), Answer> {
+        super::uri_query::read_search_source_deciding(req, self.lookup_docs(), |req, probe| {
+            let items = self
+                .item_scope(req)
+                .map_err(Answer::Rest)?
+                .ok_or_else(|| Answer::Rest(RestError::simple(403, "no scope")))?;
+            // Without a point in time there is no index to hold the caller to.
+            let Some(pit) = probe.pit.as_ref() else {
+                return Err(Answer::Rest(RestError::simple(
+                    403,
+                    "no permissions for [indices:data/read/search] on a search that names no index or point in time",
+                )));
+            };
+            let held = self.read_view(req, &pit.id, None, false)?;
+            items
+                .scope(&[held.index.as_str()])
+                .map(|item| item.view)
+                .map_err(Answer::Rest)
+        })
     }
 
     /// The view the request's reads carry, when a scope is installed.

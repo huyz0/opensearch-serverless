@@ -18,7 +18,7 @@ pub const SECURITY_ENABLED: BoolSetting = BoolSetting::new(
 /// refused 501 ([ADR 0180](../../../docs/adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md)).
 pub const MULTITENANCY_ENABLED: BoolSetting = BoolSetting::new(
     "serverless.security.multitenancy.enabled",
-    false,
+    true,
     Scope::Node,
     "Serve each Dashboards tenant selected with the securitytenant header its own saved-object \
      index, made on its first write. Off, a private or named tenant is refused.",
@@ -65,8 +65,12 @@ mod jwt;
 #[cfg(feature = "writer")]
 mod ldap;
 #[cfg(feature = "writer")]
+mod proxy;
+#[cfg(feature = "writer")]
 pub use audit::{AuditSettings, Category, DEFAULT_QUEUE, read_audit};
 #[cfg(feature = "writer")]
 pub use jwt::{JwtSettings, Keys, Settings, read};
 #[cfg(feature = "writer")]
 pub use ldap::read_ldap;
+#[cfg(feature = "writer")]
+pub use proxy::{FrontSettings, MIN_SECRET_BYTES, ProxySettings, SecretDigest, read_front};

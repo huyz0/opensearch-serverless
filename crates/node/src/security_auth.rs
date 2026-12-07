@@ -45,6 +45,15 @@ struct Passed {
     flushes: u64,
 }
 
+/// What a user lookup that failed answers: busy is throttled, a store that
+/// cannot be read is unavailable, never an unknown user.
+fn refusal_of(e: oss_coordinator::security::LookupError) -> Refusal {
+    match e {
+        oss_coordinator::security::LookupError::Throttled => Refusal::Throttled,
+        oss_coordinator::security::LookupError::Unavailable => Refusal::Unavailable,
+    }
+}
+
 /// A directory user's login that passed, and when.
 struct Directed {
     identity: Arc<Identity>,
@@ -83,6 +92,8 @@ pub struct Authenticator {
     /// Failed tokens in the current window: one shared bucket, so forged
     /// subjects grow nothing.
     token_failures: Mutex<(u64, u32)>,
+    /// The trusted-proxy and anonymous domains in front of the others.
+    pub(crate) front: crate::security_proxy::Front,
 }
 
 /// The cost a bcrypt hash asks for (`$2b$12$...`); past the cap when it is
@@ -133,6 +144,7 @@ impl Authenticator {
             directory_passed: Mutex::new(HashMap::new()),
             checked: AtomicU64::new(0),
             token_failures: Mutex::new((0, 0)),
+            front: crate::security_proxy::Front::default(),
         }
     }
 
@@ -250,9 +262,12 @@ impl Authenticator {
         let flushes = self.state.flushes(user);
         let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
         let now = (self.clock)();
-        let stored = config.user(user).filter(|u| !u.hash.is_empty());
+        let stored = config
+            .user_checked(user)
+            .map_err(refusal_of)?
+            .filter(|u| !u.hash.is_empty());
         let key = (user.to_owned(), self.keys.hash_one(password));
-        if let Some(stored) = stored {
+        if let Some(stored) = &stored {
             let mut passed = lock(&self.passed);
             match passed.get(&key) {
                 Some(p) if p.hash == stored.hash && p.flushes == flushes => {
@@ -269,7 +284,9 @@ impl Authenticator {
         }
         let slot = self.slot().ok_or(Refusal::Throttled)?;
         // A missing user is checked against the decoy: same cost, never right.
-        let hash = stored.map_or(self.decoy.as_str(), |u| u.hash.as_str());
+        let hash = stored
+            .as_ref()
+            .map_or(self.decoy.as_str(), |u| u.hash.as_str());
         if stored.is_some() {
             self.checked.fetch_add(1, Ordering::SeqCst);
         }
@@ -354,7 +371,7 @@ impl Authenticator {
             return self.authenticate(&user, &password).map(Identity::stored);
         }
         if let Some(directory) = &self.directory
-            && config.user(&user).is_none()
+            && config.user_checked(&user).map_err(refusal_of)?.is_none()
         {
             if !config.stored().allows(DomainKind::Ldap, Some(&user)) {
                 return Err(Refusal::Unauthorized);
@@ -410,9 +427,9 @@ impl Authenticator {
         let login = directory.login(user, password);
         drop(slot);
         // A name that a stored user holds is never claimed by the directory.
-        let Some(login) =
-            login.filter(|l| config.user(&l.name).is_none() && !config.is_admin(l.name.as_str()))
-        else {
+        let Some(login) = login.filter(|l| {
+            matches!(config.user_checked(&l.name), Ok(None)) && !config.is_admin(l.name.as_str())
+        }) else {
             self.failed(user, now);
             return Err(Refusal::Unauthorized);
         };

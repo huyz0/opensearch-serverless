@@ -30,9 +30,17 @@ pub const MAX_SCHEDULE_BYTES: usize = 256;
 /// The longest monitor body.
 pub const MAX_MONITOR_BYTES: usize = 1 << 20;
 
+/// The most delegate monitors one workflow names.
+pub const MAX_DELEGATES: usize = 25;
+
+/// The most delegate names the whole index holds, over every workflow.
+pub const MAX_DELEGATE_REFS: usize = 2000;
+
 /// The longest index: [`MAX_MONITORS`] entries of the longest id, schedule
-/// and a content key, with the field names, quotes and numbers.
-pub const MAX_MONITOR_INDEX_BYTES: usize = MAX_MONITORS * 768;
+/// and a content key, with the field names, quotes and numbers, and
+/// [`MAX_DELEGATE_REFS`] delegate ids with their quotes and commas.
+pub const MAX_MONITOR_INDEX_BYTES: usize =
+    MAX_MONITORS * 768 + MAX_DELEGATE_REFS * (MAX_MONITOR_ID_BYTES + 4);
 
 pub(crate) fn check_base(base: &str) -> Result<(), FormatError> {
     if base.is_empty() || base.ends_with('/') {
@@ -87,6 +95,16 @@ pub struct MonitorEntry {
     /// The index's change count at this monitor's last write; the plugin's
     /// `_seq_no`, which an `if_seq_no` is compared with.
     pub seq_no: i64,
+    /// The monitors a workflow runs, in order; empty for a monitor, which is
+    /// what tells the two apart.
+    pub delegates: Vec<String>,
+}
+
+impl MonitorEntry {
+    /// Whether this entry is a workflow.
+    pub fn is_workflow(&self) -> bool {
+        !self.delegates.is_empty()
+    }
 }
 
 /// A tenant's monitors.
@@ -143,7 +161,14 @@ fn check_entry(entry: &MonitorEntry) -> Result<(), FormatError> {
     if c.is_empty() || c == "." || c == ".." || c.contains('/') {
         return Err(corrupt(WHAT, "a content key is a plain path segment"));
     }
-    Ok(())
+    if entry.delegates.len() > MAX_DELEGATES {
+        return Err(FormatError::TooLarge {
+            what: WHAT,
+            limit: MAX_DELEGATES as u64,
+            actual: entry.delegates.len() as u64,
+        });
+    }
+    entry.delegates.iter().try_for_each(|d| check_id(d))
 }
 
 impl MonitorIndex {
@@ -197,6 +222,19 @@ impl MonitorIndex {
         if !self.entries.contains_key(id) && self.entries.len() >= MAX_MONITORS {
             return Err(too_many(self.entries.len()));
         }
+        let kept: usize = self
+            .entries
+            .iter()
+            .filter(|(k, _)| k.as_str() != id)
+            .map(|(_, e)| e.delegates.len())
+            .sum();
+        if kept.saturating_add(entry.delegates.len()) > MAX_DELEGATE_REFS {
+            return Err(FormatError::TooLarge {
+                what: WHAT,
+                limit: MAX_DELEGATE_REFS as u64,
+                actual: kept.saturating_add(entry.delegates.len()) as u64,
+            });
+        }
         // ALLOC: one id, at most MAX_MONITORS kept.
         Ok(self.entries.insert(id.to_owned(), entry))
     }
@@ -204,6 +242,16 @@ impl MonitorIndex {
     /// Removes the entry of `id`.
     pub fn remove(&mut self, id: &str) -> Option<MonitorEntry> {
         self.entries.remove(id)
+    }
+
+    /// The workflows that name `id` as a delegate, in id order.
+    pub fn workflows_of(&self, id: &str) -> Vec<&str> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| e.delegates.iter().any(|d| d == id))
+            .map(|(k, _)| k.as_str())
+            // ALLOC: one reference a workflow naming `id`, at most MAX_MONITORS.
+            .collect()
     }
 
     /// Whether any entry reads `content`.
@@ -268,7 +316,26 @@ impl MonitorIndex {
         json.start_object("a monitor is an object")?;
         let (mut content, mut enabled, mut schedule, mut updated) = (None, None, None, None);
         let (mut version, mut seq_no) = (None, None);
+        // ALLOC: the delegate ids of one entry, at most MAX_DELEGATES.
+        let mut delegates = Vec::new();
         while let Some(field) = json.next_field()? {
+            if field.as_ref() == "d" {
+                if !delegates.is_empty() {
+                    return Err(json.error("a field is repeated"));
+                }
+                if json.expect_token()? != Token::StartArray {
+                    return Err(json.error("d is an array"));
+                }
+                loop {
+                    match json.expect_token()? {
+                        Token::EndArray => break,
+                        // ALLOC: one id, at most MAX_DELEGATES kept.
+                        Token::Str(s) => delegates.push(s.into_owned()),
+                        _ => return Err(json.error("a delegate is a string")),
+                    }
+                }
+                continue;
+            }
             match (field.as_ref(), json.expect_token()?) {
                 ("c", Token::Str(s)) if content.is_none() => content = Some(s.into_owned()),
                 ("e", Token::Bool(b)) if enabled.is_none() => enabled = Some(b),
@@ -294,6 +361,7 @@ impl MonitorIndex {
                 updated_ms,
                 version,
                 seq_no,
+                delegates,
             }),
             _ => Err(corrupt(WHAT, "a monitor holds c, e, s, u, v and q")),
         }
@@ -318,6 +386,13 @@ impl MonitorIndex {
             out.int_field("u", e.updated_ms);
             out.int_field("v", e.version);
             out.int_field("q", e.seq_no);
+            if !e.delegates.is_empty() {
+                out.start_array_field("d");
+                for d in &e.delegates {
+                    out.string(d);
+                }
+                out.end_array();
+            }
             out.end_object();
         }
         out.end_object();

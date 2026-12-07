@@ -69,8 +69,8 @@ A proxy proves itself without its address, in one of two ways.
    - It is set in `OSS_SECURITY_PROXY_SECRET` and must be at least 32 bytes.
    - It arrives in exactly one `x-oss-proxy-secret` header and is compared in constant time over SHA-256 digests.
    - It is accepted only on a connection the edge vouched for, so the client side was TLS.
-   - The node refuses to start with it set and `serverless.security.allow_plain_http` on.
-   - Wrong values are counted in one shared failure bucket, as `jwt` failures are (ADR 0091): after 5 in 10 s, `429` comes before any comparison. Each wrong value is audited as a failed login.
+   - The node refuses to start with it set and `serverless.security.allow_plain_http` on. This node has no such setting; the built rule is the same in intent: the node refuses to start with the secret unless the edge runs with TLS on every listener (no `h2c`, gRPC only with a certificate).
+   - Wrong values are counted in one shared failure bucket, as `jwt` failures are (ADR 0091): after 5 in 10 s, wrong values are answered `429`. Each wrong value is audited as a failed login. As built (after review), the value is compared first and the right one is always admitted, so a flood of wrong values cannot lock the real proxy out; a value on a connection the edge did not vouch for is `401` and counts nothing.
    - It is weaker than a certificate, being a bearer key to every proxy identity, and the docs say so.
 
 The proxy headers are named by settings, with stock's usual names as defaults:
@@ -82,7 +82,7 @@ The proxy headers are named by settings, with stock's usual names as defaults:
 | `OSS_SECURITY_PROXY_ROLES_SEPARATOR` | `,` | A literal string. Stock reads it as a regex, so the node refuses to start when the value holds a regex metacharacter. |
 | `OSS_SECURITY_PROXY_ATTR_PREFIX` | unset | Setting it turns on `extended-proxy`. |
 
-`xff.remoteIpHeader` cannot be renamed.
+`xff.remoteIpHeader` cannot be renamed. A header setting may not name a header the node needs (credentials, framing, `host`, `securitytenant`, `x-forwarded-for`, the proxy secret), and the attribute prefix may not take one of those or the user or roles header, since the server strips them.
 
 **Stripping.** When a proxy domain is configured, the server removes these headers from every request's head before the guard, the router or `plan()`:
 
@@ -123,7 +123,7 @@ Only one proxy hop is trusted. A setting for trusted hops inside a verified prox
 
 Such a request acts as `Identity::token("opendistro_security_anonymous", ["opendistro_security_anonymous_backendrole"])` when no domain gave credentials: no verified non-proxy subject and no proxy claims. The rules:
 
-- Bad credentials are still `401`. Anonymous is never a fallback after a failed check, and a refused proxy claim stops the chain.
+- Bad credentials are still `401`. Anonymous is never a fallback after a failed check, and a refused proxy claim stops the chain. As built, a request that sends `Authorization` is always checked, even with `auth_type=anonymous`.
 - The requested tenant applies, as for any identity.
 - A request whose preface marks it as gRPC is refused with `400` (`Anonymous auth not supported over gRPC`), as on stock. gRPC reaches the server only through the edge, so the preface always marks it.
 - A stored user cannot take the anonymous name.

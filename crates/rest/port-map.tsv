@@ -49,6 +49,7 @@ src/router_split.rs	port	server/src/main/java/org/opensearch/common/path/PathTri
 src/namespace.rs	new		per-request index map and request hook, the seam tenant isolation uses (ADR 0180)
 src/router_legacy.rs	new		deprecated path prefixes served by their successor routes, as plugins keep _opendistro beside _plugins
 src/preface.rs	new		the edge preface: a PROXY v2 header vouching for the client's address, certificate name and transport
+src/proxy_claims.rs	new		the proxy headers taken out of every request for the guard, when a proxy domain is configured
 src/preface_tests.rs	new		tests for preface.rs
 src/conn_reply.rs	new		the refusals, timeout and header-token helpers the connection loop shares
 tests/preface.rs	new		the preface through a running server: parking, a late or forged preface, the time bound

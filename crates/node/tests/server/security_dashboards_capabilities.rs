@@ -30,13 +30,17 @@ fn both_information_methods_report_the_exact_pinned_shape_and_real_capabilities(
         assert_eq!(got["user_name"], name);
         for key in [
             "not_fail_on_forbidden_enabled",
-            "opensearch_dashboards_mt_enabled",
-            "multitenancy_enabled",
-            "private_tenant_enabled",
             "resource_sharing_enabled",
             "api_tokens_enabled",
         ] {
             assert_eq!(got[key], false, "{key}: {got}");
+        }
+        for key in [
+            "opensearch_dashboards_mt_enabled",
+            "multitenancy_enabled",
+            "private_tenant_enabled",
+        ] {
+            assert_eq!(got[key], true, "{key}: {got}");
         }
         assert_eq!(got["preferred_tenants"], json!([]));
         assert_eq!(got["default_tenant"], "");

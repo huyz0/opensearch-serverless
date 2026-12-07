@@ -10,7 +10,7 @@ use oss_reader::dsl::{Query, SearchSource};
 use oss_rest::Request;
 
 use super::scope::ReadView;
-use super::{Answer, bad_request, read_source};
+use super::{Answer, bad_request};
 
 #[path = "search_route.rs"]
 pub(crate) mod route;
@@ -125,7 +125,34 @@ pub(super) fn read_search_source(
     view: Option<&ReadView>,
     docs: super::body::Docs<'_>,
 ) -> Result<SearchSource, Answer> {
-    let mut source = read_source(req, view, docs)?;
+    let rec = super::body::record_body(req)?;
+    read_search_source_recorded(req, &rec, view, docs)
+}
+
+/// [`read_search_source`] for a request whose view depends on what its body
+/// names (a search of a point in time names its index only through the view):
+/// the body is parsed once unchecked for `decide` to read, then again under
+/// the view it answers.
+pub(super) fn read_search_source_deciding(
+    req: &mut Request<'_>,
+    docs: super::body::Docs<'_>,
+    decide: impl FnOnce(&mut Request<'_>, &SearchSource) -> Result<Option<ReadView>, Answer>,
+) -> Result<(SearchSource, Option<ReadView>), Answer> {
+    let rec = super::body::record_body(req)?;
+    let probe = super::body::parse_recorded_source(req, &rec, None, docs)?;
+    let view = decide(req, &probe)?;
+    drop(probe);
+    let source = read_search_source_recorded(req, &rec, view.as_ref(), docs)?;
+    Ok((source, view))
+}
+
+fn read_search_source_recorded(
+    req: &mut Request<'_>,
+    rec: &oss_reader::dsl::Recorder,
+    view: Option<&ReadView>,
+    docs: super::body::Docs<'_>,
+) -> Result<SearchSource, Answer> {
+    let mut source = super::body::parse_recorded_source(req, rec, view, docs)?;
     apply(req, &mut source, false)?;
     let track_total_hits = req.param("track_total_hits");
     let terminate_after = req.param("terminate_after");
