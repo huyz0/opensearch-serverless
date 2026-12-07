@@ -932,6 +932,8 @@ src/security_saml/exchange.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3
 src/security_saml/exchange_tests.rs	new		tests of the posted body, the ACS URL rules and the replay set
 src/security_saml/live.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/Saml2SettingsProvider.java	IdP metadata held by the node, fetched in the background
 src/security_saml/live_tests.rs	new		tests of fixed and fetched metadata and staleness
+src/security_saml/slot.rs	new		the SAML domain in force, rebuilt when its persisted settings change
+src/security_saml/slot_tests.rs	new		tests of rebuilding the domain from its settings
 src/security_saml/metadata.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/Saml2SettingsProvider.java	the IdP's SSO and SLO URLs and signing keys from its metadata
 src/security_saml/metadata_tests.rs	new		tests of entity choice, bindings, key use and caps
 src/security_saml/request.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/HTTPSamlAuthenticator.java	the AuthnRequest challenge and the LogoutRequest URL

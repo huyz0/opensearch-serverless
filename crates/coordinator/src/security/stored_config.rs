@@ -127,6 +127,18 @@ fn domain_of(name: &str, doc: &Json) -> Result<Domain, Answer> {
         return Err(bad(&format!("authc domain [{name}] is not an object")));
     }
     let kind = kind_of(name, doc)?;
+    // SAML is configured by persisted cluster settings, never this document (docs/adr/0146).
+    if kind == DomainKind::Saml
+        && doc
+            .get("http_authenticator")
+            .and_then(|a| a.get("config"))
+            .is_some_and(|c| !matches!(c, Json::Obj(members) if members.is_empty()))
+    {
+        // ALLOC: error path; one message.
+        return Err(bad(&format!(
+            "authc domain [{name}] is a saml domain with a config: set it with the plugins.security.saml.* cluster settings, and the exchange key with OSS_SECURITY_SAML_EXCHANGE_KEY on every node"
+        )));
+    }
     let flag = |at: &Json, key: &str, default: bool| match at.get(key) {
         None => Ok(default),
         Some(Json::Bool(b)) => Ok(*b),

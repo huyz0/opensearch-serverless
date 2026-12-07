@@ -51,7 +51,10 @@ pub struct Saml {
     settings: SamlSettings,
     live: Arc<Live>,
     verifier: Jwt,
-    replay: Mutex<Replay>,
+    replay: Arc<Mutex<Replay>>,
+    /// The token key: the exchange key bound to this IdP, so a token outlives no IdP change.
+    key: Vec<u8>,
+    fingerprint: String,
     busy: AtomicUsize,
     now: WallClock,
 }
@@ -64,6 +67,21 @@ impl Drop for Busy<'_> {
     }
 }
 
+/// What names the trusted IdP: its entity id and where its metadata comes from. A token is
+/// valid only while this stays the same.
+#[must_use]
+pub fn fingerprint(settings: &SamlSettings) -> String {
+    let source = match &settings.metadata {
+        Metadata::Url(url) => format!("url {url}"),
+        Metadata::Content(_) => "inline".to_owned(),
+    };
+    // ALLOC: one string a domain build.
+    format!(
+        "{}\n{}\n{source}",
+        settings.idp_entity_id, settings.sp_entity_id
+    )
+}
+
 impl Saml {
     /// The domain for `settings`; fixed metadata is checked now, URL metadata is fetched by
     /// [`Saml::start`].
@@ -72,23 +90,41 @@ impl Saml {
     ///
     /// Fixed metadata that does not describe the IdP.
     pub fn new(settings: SamlSettings, fetch: Fetch, now: WallClock) -> Result<Arc<Self>, String> {
+        Self::after(settings, fetch, now, None)
+    }
+
+    /// [`Saml::new`] that keeps the assertions `before` took, so a rebuild does not let an
+    /// exchanged assertion be exchanged again.
+    ///
+    /// # Errors
+    ///
+    /// Fixed metadata that does not describe the IdP.
+    pub fn after(
+        settings: SamlSettings,
+        fetch: Fetch,
+        now: WallClock,
+        before: Option<&Self>,
+    ) -> Result<Arc<Self>, String> {
         let live = match &settings.metadata {
             Metadata::Url(url) => {
                 Live::fetched(url, &settings.idp_entity_id, fetch, Arc::clone(&now))
             }
             Metadata::Content(xml) => Live::fixed(xml, &settings.idp_entity_id, Arc::clone(&now))?,
-            Metadata::File(path) => return Err(format!("the metadata file {path} was not read")),
         };
         let rules = Rules {
             roles_key: settings.roles_key.as_ref().map(|_| ROLES_CLAIM.to_owned()),
             ..Rules::default()
         };
-        let verifier = Jwt::new(Key::Secret(settings.key.clone()), rules, Arc::clone(&now));
+        let fingerprint = fingerprint(&settings);
+        let key = super::token::domain_key(&settings.key, &fingerprint);
+        let verifier = Jwt::new(Key::Secret(key.clone()), rules, Arc::clone(&now));
         Ok(Arc::new(Self {
             settings,
             live,
             verifier,
-            replay: Mutex::new(Replay::default()),
+            replay: before.map_or_else(Arc::default, |b| Arc::clone(&b.replay)),
+            key,
+            fingerprint,
             busy: AtomicUsize::new(0),
             now,
         }))
@@ -97,6 +133,12 @@ impl Saml {
     /// Starts fetching URL metadata in the background.
     pub fn start(self: &Arc<Self>) {
         self.live.spawn();
+    }
+
+    /// What names this domain's IdP; see [`fingerprint`].
+    #[must_use]
+    pub fn idp(&self) -> &str {
+        &self.fingerprint
     }
 
     /// The metadata held, for status.
@@ -188,7 +230,7 @@ impl Saml {
                 login.assertion_id
             ));
         }
-        let token = mint(&self.settings.key, &grant);
+        let token = mint(&self.key, &grant);
         // ALLOC: one answer, bounded by the token.
         let mut out = String::from("{\"authorization\":\"bearer ");
         out.push_str(&token);

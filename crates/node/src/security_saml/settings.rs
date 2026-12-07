@@ -1,4 +1,4 @@
-//! What configures the SAML domain, read at start by `security_setting::read_saml`.
+//! What configures the SAML domain, read from its settings by `security_setting::saml_settings`.
 
 use super::token::Expiry;
 
@@ -7,8 +7,6 @@ use super::token::Expiry;
 pub enum Metadata {
     /// Fetched in the background from this URL.
     Url(String),
-    /// Read once from this file (replaced by its content when the settings are read).
-    File(String),
     /// Given inline.
     Content(Vec<u8>),
 }
@@ -36,6 +34,8 @@ pub struct SamlSettings {
     pub expiry: Expiry,
     /// `sp.forceAuthn`; unset, forced only when the IdP has no logout endpoint.
     pub force_authn: Option<bool>,
+    /// The metadata URL may reach private, loopback and link-local addresses.
+    pub allow_private: bool,
 }
 
 impl PartialEq for SamlSettings {
@@ -51,6 +51,7 @@ impl PartialEq for SamlSettings {
             && self.subject_key == other.subject_key
             && self.expiry == other.expiry
             && self.force_authn == other.force_authn
+            && self.allow_private == other.allow_private
     }
 }
 
@@ -69,6 +70,7 @@ impl std::fmt::Debug for SamlSettings {
             .field("subject_key", &self.subject_key)
             .field("expiry", &self.expiry)
             .field("force_authn", &self.force_authn)
+            .field("allow_private", &self.allow_private)
             .finish()
     }
 }

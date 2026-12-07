@@ -11,6 +11,7 @@ pub mod request;
 pub mod response;
 pub mod service;
 pub mod settings;
+pub mod slot;
 #[cfg(test)]
 pub(crate) mod test_idp;
 pub mod token;

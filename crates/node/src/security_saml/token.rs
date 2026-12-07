@@ -86,6 +86,16 @@ pub fn derive_key(exchange_key: &str) -> Result<Vec<u8>, String> {
 
 /// Stock's derivation from decoded key bytes: read as UTF-8 with bad bytes replaced, right-padded
 /// with NUL characters to 64 UTF-16 units, taken as UTF-8 bytes.
+/// The key tokens of one IdP are signed with: HMAC-SHA512 of `idp` under the exchange key, so
+/// a token minted for one IdP is refused once another is configured.
+#[must_use]
+pub fn domain_key(exchange: &[u8], idp: &str) -> Vec<u8> {
+    hmac::sign(&hmac::Key::new(hmac::HMAC_SHA512, exchange), idp.as_bytes())
+        .as_ref()
+        // ALLOC: one 64-byte key a domain build.
+        .to_vec()
+}
+
 pub(super) fn stock_key(raw: &[u8]) -> Vec<u8> {
     let mut key = String::from_utf8_lossy(raw).into_owned();
     let units = key.encode_utf16().count();
@@ -124,11 +134,11 @@ impl Expiry {
     ///
     /// # Errors
     ///
-    /// Any other text (stock logs and falls back; here it is a start error).
+    /// Any other text (stock logs and falls back; here the update is refused).
     pub fn parse(text: &str) -> Result<Self, String> {
         let bad = || {
             format!(
-                "OSS_SECURITY_SAML_JWT_EXPIRY [{text}] is auto, now or session, optionally + <minutes>"
+                "plugins.security.saml.jwt.expiry [{text}] is auto, now or session, optionally + <minutes>"
             )
         };
         let (base, offset) = match text.split_once('+') {

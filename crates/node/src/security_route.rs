@@ -89,7 +89,7 @@ pub struct SecurityService {
     stored: Option<DocSet>,
     runtime: Option<Arc<crate::security_runtime::SecurityRuntime>>,
     /// The SAML domain: the exchange route, `authinfo`'s logout URL and the sign-in options.
-    pub(crate) saml: Option<Arc<crate::security_saml::service::Saml>>,
+    pub(crate) saml: Option<Arc<crate::security_saml::slot::SamlSlot>>,
 }
 
 impl SecurityService {
@@ -146,7 +146,7 @@ impl SecurityService {
     }
 
     /// The refusal for a caller who is not an administrator, if it is not.
-    pub(super) fn admin_only(&self, req: &Request<'_>) -> Result<Option<Answer>, RestError> {
+    pub(crate) fn admin_only(&self, req: &Request<'_>) -> Result<Option<Answer>, RestError> {
         let Some(state) = &self.state else {
             return Ok(None);
         };
@@ -176,7 +176,7 @@ impl SecurityService {
 
     /// Serves the SAML exchange and logout URL of `saml`.
     #[must_use]
-    pub fn with_saml(mut self, saml: Arc<crate::security_saml::service::Saml>) -> Self {
+    pub fn with_saml(mut self, saml: Arc<crate::security_saml::slot::SamlSlot>) -> Self {
         self.saml = Some(saml);
         self
     }

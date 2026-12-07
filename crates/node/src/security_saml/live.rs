@@ -2,7 +2,7 @@
 //! by a background task every [`REFRESH_SECS`]. The request path only reads what is held.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use super::metadata::{Idp, parse};
@@ -25,6 +25,37 @@ pub struct Live {
     idp: RwLock<Option<Arc<Idp>>>,
     last_ok: AtomicU64,
     error: Mutex<Option<String>>,
+    stop: Arc<Stop>,
+}
+
+/// Set when the metadata is dropped, so its task ends at once rather than at its next wake.
+#[derive(Default)]
+struct Stop {
+    stopped: Mutex<bool>,
+    woken: Condvar,
+}
+
+impl Stop {
+    /// Waits `pause`, or less if stopped; gives whether it was stopped.
+    fn wait(&self, pause: Duration) -> bool {
+        let stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        let (stopped, _) = self
+            .woken
+            .wait_timeout_while(stopped, pause, |s| !*s)
+            .unwrap_or_else(PoisonError::into_inner);
+        *stopped
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        *self
+            .stop
+            .stopped
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = true;
+        self.stop.woken.notify_all();
+    }
 }
 
 impl Live {
@@ -43,6 +74,7 @@ impl Live {
             now,
             idp: RwLock::new(Some(Arc::new(idp))),
             error: Mutex::new(None),
+            stop: Arc::default(),
         }))
     }
 
@@ -57,6 +89,7 @@ impl Live {
             now,
             idp: RwLock::new(None),
             error: Mutex::new(None),
+            stop: Arc::default(),
         })
     }
 
@@ -110,8 +143,8 @@ impl Live {
     }
 
     /// Starts the task that fetches now and then every [`REFRESH_SECS`], or every
-    /// [`RETRY_SECS`] while nothing is held; nothing for fixed metadata. It ends at its next wake
-    /// after the last handle is dropped.
+    /// [`RETRY_SECS`] while nothing is held; nothing for fixed metadata. It ends when the last
+    /// handle is dropped.
     pub fn spawn(self: &Arc<Self>) {
         self.spawn_every(
             Duration::from_secs(REFRESH_SECS),
@@ -124,6 +157,7 @@ impl Live {
             return;
         }
         let weak = Arc::downgrade(self);
+        let stop = Arc::clone(&self.stop);
         let started = std::thread::Builder::new()
             .name("oss-saml-metadata".to_owned())
             .spawn(move || {
@@ -135,7 +169,9 @@ impl Live {
                         retry
                     };
                     drop(live);
-                    std::thread::sleep(pause);
+                    if stop.wait(pause) {
+                        return;
+                    }
                 }
             });
         // A node that cannot start the task refuses SAML logins, as when the IdP is down.
