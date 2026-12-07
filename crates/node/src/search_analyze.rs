@@ -5,7 +5,8 @@
 //! (server/src/main/java/org/opensearch/rest/action/admin/indices/RestAnalyzeAction.java,
 //! server/src/main/java/org/opensearch/action/admin/indices/analyze/)
 //! at OpenSearch 3.10.0 for the `text` and `analyzer` keys over the
-//! `standard`, `keyword` and native `english` analyzers, and for the name of an analyzer the
+//! `standard`, `keyword`, `english`, `simple`, `whitespace` and `stop` analyzers,
+//! and for the name of an analyzer the
 //! index pins, which runs the module and never falls back (`_analyze` of
 //! docs/specs/extension-analyzer).
 
@@ -29,14 +30,7 @@ const MAX_TOKENS: usize = 10_000;
 const INDEX_POSITION_GAP: i32 = 100;
 
 /// Built-in analyzers of OpenSearch this node does not have.
-const LACKING: &[&str] = &[
-    "simple",
-    "whitespace",
-    "stop",
-    "classic",
-    "pattern",
-    "fingerprint",
-];
+const LACKING: &[&str] = &["classic", "pattern", "fingerprint"];
 
 /// The routes of `_analyze`, with and without an index, by GET and POST.
 pub(super) fn routes<S: BlobStore + 'static>(
@@ -245,10 +239,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let analyzer = match (asked.analyzer, index.is_some()) {
             (None | Some("standard"), _) => Some(Analyzer::standard(None)),
             (Some("keyword"), _) => Some(Analyzer::keyword()),
-            (Some("english"), false) => Some(crate::search_modules::native_english::make_with(
-                max_text_bytes,
-                |bytes| req.body().reserve(bytes),
-            )?),
+            (Some(name), false) if oss_doc::lucene::builtin::is_builtin(name) => Some(
+                crate::search_modules::native_english::make_with(name, max_text_bytes, |bytes| {
+                    req.body().reserve(bytes)
+                })?,
+            ),
             (Some(name), _) if LACKING.contains(&name) => {
                 return Err(not_supported(&format!("the [{name}] analyzer")));
             }
@@ -265,9 +260,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
                         held = Some(h);
                         None
                     }
-                    Ok(h) if name == "english" => {
+                    Ok(h) if oss_doc::lucene::builtin::is_builtin(name) => {
                         held = Some(h);
                         Some(crate::search_modules::native_english::make_with(
+                            name,
                             max_text_bytes,
                             |bytes| req.body().reserve(bytes),
                         )?)

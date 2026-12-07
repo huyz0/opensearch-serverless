@@ -245,6 +245,46 @@ fn with_assembled<R>(
 }
 
 #[test]
+fn mapped_core_analyzers_match_stock_analysis_and_refreshed_searches() {
+    let fixtures: Vec<Fixture> = load_dir(&root().join("compat/lexical-core"))
+        .expect("recorded fixtures")
+        .into_iter()
+        .map(|(_, fixture)| fixture)
+        .collect();
+    assert_eq!(fixtures.len(), 1);
+    assert_eq!(fixtures[0].steps.len(), 62);
+    let server = oss_blob::emulator::http::S3Server::start(
+        Arc::new(Emulator::new(1 << 28, 9)),
+        "lexical",
+        "us-east-1",
+        oss_blob::s3::sigv4::Credentials::new("a", "s"),
+    )
+    .expect("emulator");
+    let endpoint = server.endpoint();
+    let config = oss_node::boot::NodeConfig::from_lookup(|key| {
+        Some(
+            match key {
+                "OSS_NODE_ID" => "lexical",
+                "OSS_STORE" => "s3",
+                "OSS_S3_ENDPOINT" => endpoint.as_str(),
+                "OSS_S3_BUCKET" => "lexical",
+                "OSS_S3_REGION" => "us-east-1",
+                "OSS_S3_ACCESS_KEY" => "a",
+                "OSS_S3_SECRET_KEY" => "s",
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_TAIL_OVERLAY" => "false",
+                _ => return None,
+            }
+            .to_owned(),
+        )
+    })
+    .expect("config");
+    let node = oss_node::boot::start(&config).expect("booted node");
+    let report = run_suite(&mut HttpTarget { addr: node.addr() }, &fixtures);
+    assert!(report.passed(), "{report}");
+}
+
+#[test]
 fn an_assembled_node_answers_every_search_fixture_as_stock_opensearch_did() {
     let fixtures: Vec<Fixture> = load_dir(&root().join("compat/search"))
         .expect("fixtures load")

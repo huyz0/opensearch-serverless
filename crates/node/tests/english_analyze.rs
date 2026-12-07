@@ -1,6 +1,8 @@
 //! Native English tokens, distinct extension pins and store cost through real HTTP.
 
 #![cfg(feature = "reader")]
+#[path = "english_analyze_rig/core.rs"]
+mod core;
 #[path = "english_analyze_rig/mod.rs"]
 mod rig;
 mod support;
@@ -294,4 +296,39 @@ fn english_obeys_the_existing_token_limit_at_and_one_past_the_boundary() {
     assert_eq!(rig.service.open_indexes(), 0);
     assert_eq!(counts(&rig), [0; 7]);
     assert_eq!(rig.store.store().meter().bytes_read(), 0);
+}
+
+// docs/specs/native-core-analyze AC-1
+#[test]
+fn native_core_analysis_matches_stock_rest_through_get_and_post() {
+    let rig = rig::rig(Some("{}"), 8 << 20);
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/compat/lexical-core/analyzers.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture["recorded_from"]["version"], "3.10.0");
+    let mut replayed = 0_usize;
+    for step in fixture["steps"].as_array().unwrap() {
+        let request = &step["request"];
+        let path = request["path"].as_str().unwrap();
+        if !path.ends_with("/_analyze") {
+            continue;
+        }
+        let path = if path == "/_analyze" {
+            path
+        } else {
+            "/english/_analyze"
+        };
+        let reply = call(
+            &rig,
+            request["method"].as_str().unwrap(),
+            path,
+            &request["body"],
+        );
+        assert_eq!(reply.status, 200, "{}: {}", step["name"], reply.text());
+        let actual: Value = serde_json::from_str(&reply.text()).unwrap();
+        assert_eq!(actual, step["response"]["body"], "{}", step["name"]);
+        replayed = replayed.saturating_add(1);
+    }
+    assert_eq!(replayed, 48);
 }
