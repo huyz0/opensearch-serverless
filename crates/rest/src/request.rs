@@ -31,6 +31,7 @@ pub struct Request<'a> {
     pub(crate) head_buf: &'a [u8],
     pub(crate) body: Body<'a>,
     pub(crate) renamed: Option<(&'static str, String)>,
+    pub(crate) index_map: Option<crate::namespace::Held>,
 }
 
 impl<'a> Request<'a> {
@@ -54,10 +55,40 @@ impl<'a> Request<'a> {
             return Some(Cow::Owned(value.clone()));
         }
         let path = self.path;
-        self.path_params
+        let raw = self
+            .path_params
             .iter()
             .find(|(n, _)| *n == name)
-            .and_then(|(_, r)| decode_component(&path[r.clone()], false).ok())
+            .and_then(|(_, r)| decode_component(&path[r.clone()], false).ok())?;
+        match (&self.index_map, name) {
+            // A name the map refuses is never handed on unmapped: the hook
+            // refused such requests before the handler ran, so none is left.
+            (Some(map), "index") => Some(match map.map(&raw) {
+                Ok(Cow::Borrowed(_)) | Err(_) => raw,
+                // ALLOC: one mapped name a request.
+                Ok(Cow::Owned(mapped)) => Cow::Owned(mapped),
+            }),
+            _ => Some(raw),
+        }
+    }
+
+    /// Reads the index names this request carries through `map` from now on:
+    /// [`Request::path_param`] for `index` and [`Request::map_index`].
+    pub fn set_index_map(&mut self, map: crate::namespace::Held) {
+        self.index_map = Some(map);
+    }
+
+    /// The name `name` stands for in this request: itself when no namespace
+    /// is set. Every reader of an index name in a body goes through here.
+    ///
+    /// # Errors
+    ///
+    /// The namespace's refusal of the name.
+    pub fn map_index<'n>(&self, name: &'n str) -> Result<Cow<'n, str>, crate::error::RestError> {
+        match &self.index_map {
+            Some(map) => map.map(name),
+            None => Ok(Cow::Borrowed(name)),
+        }
     }
 
     /// Makes [`Request::path_param`] answer `value` for `name`, as when the

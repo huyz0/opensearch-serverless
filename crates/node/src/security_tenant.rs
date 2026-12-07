@@ -125,5 +125,7 @@ pub fn read_only_refuses(rule: Rule, read: bool) -> bool {
     }
 }
 
+pub mod namespace;
+
 #[cfg(test)]
 mod tests;

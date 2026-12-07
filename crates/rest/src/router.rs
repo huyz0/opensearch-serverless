@@ -140,6 +140,7 @@ pub struct Router {
     prefixes: Vec<Route>,
     guard: Option<Arc<dyn Guard>>,
     authorizer: Option<Arc<dyn Authorizer>>,
+    hook: Option<Arc<dyn crate::namespace::RequestHook>>,
     admission: Option<Arc<dyn SearchAdmission>>,
     cost: Option<Arc<dyn crate::cost::CostScope>>,
     trusted: Option<crate::trusted::TrustedSecret>,
@@ -215,6 +216,18 @@ impl Router {
     pub fn with_authorizer(mut self, authorizer: Arc<dyn Authorizer>) -> Self {
         self.authorizer = Some(authorizer);
         self
+    }
+
+    /// Runs `hook` on each authorized request just before its handler.
+    #[must_use]
+    pub fn with_request_hook(mut self, hook: Arc<dyn crate::namespace::RequestHook>) -> Self {
+        self.hook = Some(hook);
+        self
+    }
+
+    /// The request hook, if one is set.
+    pub(crate) fn hook(&self) -> Option<&dyn crate::namespace::RequestHook> {
+        self.hook.as_deref()
     }
 
     /// Lets `admission` park a request until its tenant's turn, when the

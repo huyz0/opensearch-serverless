@@ -1,0 +1,34 @@
+//! A per-request index namespace: a hook that runs after authorization and
+//! before the handler, and the map it may set so every index name the request
+//! carries is read through one function
+//! ([ADR 0136](../../../docs/adr/0136-dashboards-tenants-are-isolated-by-a-request-namespace.md)).
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use crate::error::RestError;
+use crate::request::Request;
+
+/// Maps the index names one request carries.
+pub trait IndexMap: Send + Sync + std::fmt::Debug {
+    /// The name `name` stands for in this request, or a refusal when the
+    /// request may not name it.
+    ///
+    /// # Errors
+    ///
+    /// A refusal the request is answered with.
+    fn map<'n>(&self, name: &'n str) -> Result<Cow<'n, str>, RestError>;
+}
+
+/// Runs once per routed, authorized request just before its handler.
+pub trait RequestHook: Send + Sync {
+    /// May set a namespace on `req` ([`Request::set_index_map`]) or refuse it.
+    ///
+    /// # Errors
+    ///
+    /// A refusal the request is answered with; the handler does not run.
+    fn before(&self, req: &mut Request<'_>) -> Result<(), RestError>;
+}
+
+/// The map a request holds.
+pub(crate) type Held = Arc<dyn IndexMap>;
