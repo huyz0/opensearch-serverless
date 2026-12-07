@@ -96,6 +96,36 @@ impl<'a> Admission<'a> {
     }
 }
 
+/// A role an identity carries of its own, opaque here: the security layer that made it reads it.
+#[derive(Clone)]
+pub struct Permissions(Arc<dyn std::any::Any + Send + Sync>);
+
+impl Permissions {
+    /// Wraps `role`.
+    pub fn new<T: std::any::Any + Send + Sync>(role: T) -> Self {
+        Self(Arc::new(role))
+    }
+
+    /// The role, if it is a `T`.
+    pub fn get<T: std::any::Any>(&self) -> Option<&T> {
+        self.0.downcast_ref()
+    }
+}
+
+impl std::fmt::Debug for Permissions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Permissions(..)")
+    }
+}
+
+impl PartialEq for Permissions {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Permissions {}
+
 /// Who a request acts as: a name, and for a request a token vouched for the
 /// backend roles that token carried. A token identity takes its roles only
 /// from those, never from a stored user of the same name.
@@ -104,6 +134,7 @@ pub struct Identity {
     name: Arc<str>,
     token_roles: Option<Arc<[String]>>,
     attributes: Arc<[(Box<str>, Box<str>)]>,
+    permissions: Option<Permissions>,
     forwarded_for: Option<Option<std::net::SocketAddr>>,
     delegated: bool,
 }
@@ -115,6 +146,7 @@ impl Identity {
             name,
             token_roles: None,
             attributes: Arc::new([]),
+            permissions: None,
             forwarded_for: None,
             delegated: false,
         })
@@ -126,6 +158,7 @@ impl Identity {
             name,
             token_roles: Some(backend_roles.into()),
             attributes: Arc::new([]),
+            permissions: None,
             forwarded_for: None,
             delegated: false,
         })
@@ -142,6 +175,7 @@ impl Identity {
             name,
             token_roles: Some(backend_roles.into()),
             attributes: attributes.into(),
+            permissions: None,
             forwarded_for: None,
             delegated: false,
         })
@@ -160,6 +194,7 @@ impl Identity {
             name,
             token_roles: Some(backend_roles.into()),
             attributes: attributes.into(),
+            permissions: None,
             forwarded_for,
             delegated: false,
         })
@@ -172,6 +207,7 @@ impl Identity {
             name,
             token_roles: Some(backend_roles.into()),
             attributes: Arc::new([]),
+            permissions: None,
             forwarded_for: None,
             delegated: true,
         })
@@ -180,6 +216,27 @@ impl Identity {
     /// Whether a minted token, not a sign-in, vouched for this identity.
     pub fn is_delegated(&self) -> bool {
         self.delegated
+    }
+
+    /// An API token's identity: its backend roles and the permission list it was created with.
+    pub fn api_token(
+        name: Arc<str>,
+        backend_roles: Vec<String>,
+        permissions: Permissions,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            name,
+            token_roles: Some(backend_roles.into()),
+            attributes: Arc::new([]),
+            permissions: Some(permissions),
+            forwarded_for: None,
+            delegated: true,
+        })
+    }
+
+    /// The role the identity carries of its own, if it carries one.
+    pub fn permissions(&self) -> Option<&Permissions> {
+        self.permissions.as_ref()
     }
 
     /// The value of attribute `name`, if the identity carries it.
@@ -240,6 +297,7 @@ impl Identity {
             name: Arc::clone(&self.name),
             token_roles: Some(roles.into()),
             attributes: Arc::clone(&self.attributes),
+            permissions: self.permissions.clone(),
             forwarded_for: self.forwarded_for,
             delegated: self.delegated,
         })

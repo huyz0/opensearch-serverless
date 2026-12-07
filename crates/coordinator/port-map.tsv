@@ -87,3 +87,6 @@ src/security/tokens.rs	new		API token documents, one per token in the settings s
 src/security/source.rs	new		users looked up by name from a moved set instead of held in the snapshot (ADR 0190)
 src/security/tenant_held.rs	new		whether a caller holds one named tenant, checked by name without listing (ADR 0190)
 src/security/substitute.rs	new		DLS query variable substitution
+src/security/authz/held.rs	new		the roles a user holds, one possibly inline
+src/security/role_within.rs	new		whether a creator's grants cover a role
+tests/it/security_inline_role.rs	new		inline roles and role coverage
