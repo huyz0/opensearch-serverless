@@ -231,6 +231,14 @@ impl WriterRole {
         fill: impl FnOnce(&ByteBuffersDirectory) -> Result<(), String>,
     ) -> Result<(), String> {
         let key: Key = (index.uuid.clone(), shard);
+        // A takeover that would publish while the shard's copy gate holds it
+        // back restores nothing: the next write tries again after it.
+        if !head.writers.is_empty()
+            && let Some(publishing) = &self.publishing
+            && !publishing.copies_ready(&key, &index.name)
+        {
+            return Err(oss_writer::publish::PublishError::CopiesShort.to_string());
+        }
         let modules = opening.modules;
         self.open_shard_from(index, shard, head.term, opening, fill, |slot| {
             if head.writers.is_empty() {

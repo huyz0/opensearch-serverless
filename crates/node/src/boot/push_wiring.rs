@@ -63,6 +63,7 @@ pub(super) fn wire_commit_push(
     config: &NodeConfig,
     departed: &Arc<crate::departed::Departed>,
 ) -> Result<Option<Renewal>, BootError> {
+    wire_copy_gates(assembled, (client, auth), membership, config);
     count_wiring::wire(
         assembled,
         (&slots.watch, threshold),
@@ -121,4 +122,43 @@ pub(super) fn wire_commit_push(
     })
     .map(Some)
     .map_err(|e| BootError::Cluster(format!("held-readers thread: {e}")))
+}
+
+/// Installs the writer's copy gates when `OSS_EBS_PUBLISH_AFTER_COPIES` is
+/// on: each publisher asks holders over the transport before it swaps.
+fn wire_copy_gates(
+    assembled: &crate::assemble::Assembled,
+    (client, auth): (
+        &Arc<oss_transport::client::Client>,
+        &Arc<oss_transport::auth::Authenticator>,
+    ),
+    membership: &Arc<Membership>,
+    config: &NodeConfig,
+) {
+    use crate::copy_gate::{CopyGates, GateConfig, Mode, TransportConfirmLink};
+    let Some(gate) = config.publish_after_copies else {
+        return;
+    };
+    let gates = CopyGates::new(
+        &config.node_id,
+        &config.base,
+        // ALLOC: once a node.
+        Arc::new(Held(Arc::clone(membership))),
+        Arc::new(TransportConfirmLink::new(
+            Arc::clone(client),
+            Arc::clone(auth),
+        )),
+        GateConfig {
+            mode: if gate.enforce {
+                Mode::Enforce
+            } else {
+                Mode::Observe
+            },
+            rule: gate.rule,
+            deadline: Duration::from_millis(gate.deadline_millis),
+        },
+    );
+    if !assembled.role.set_copy_gates(gates) {
+        eprintln!("OSS_EBS_PUBLISH_AFTER_COPIES is on but this node does not publish");
+    }
 }

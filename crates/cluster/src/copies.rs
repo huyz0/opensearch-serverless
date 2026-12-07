@@ -66,7 +66,8 @@ impl CopyRule {
 
     /// The most holders [`holders_to_ask`] names: the copies beyond the
     /// writer, or one a zone the copies must span when that is more (a
-    /// writer of no known zone spans none).
+    /// writer of no known zone may share any holder's zone, so at
+    /// `min_zones` 2 or more its holders span them all).
     #[must_use]
     pub fn max_asked(&self) -> usize {
         self.min_copies.saturating_sub(1).max(self.min_zones)
@@ -98,7 +99,9 @@ fn live<'a>(members: &'a [NodeLease], node: &str, now_millis: i64) -> Option<&'a
 /// holder counts once, only while `members` holds a lease for its node
 /// naming the same process and not revoked or expired at `now_millis` (no
 /// skew margin), and never when it is the writer. A zone counts when a
-/// counted copy's lease names it.
+/// counted copy's lease names it, and the writer's copy spans one zone even
+/// when its lease names none (so `min_zones` 1 holds on a fleet with no
+/// zones).
 #[must_use]
 pub fn enough(
     rule: CopyRule,
@@ -130,7 +133,8 @@ pub fn enough(
             zones.insert(zone);
         }
     }
-    nodes.len() >= rule.min_copies && zones.len() >= rule.min_zones
+    // The writer's copy is in some zone, named or not.
+    nodes.len() >= rule.min_copies && zones.len().max(1) >= rule.min_zones
 }
 
 /// The holders `writer` asks for a commit of a shard whose live nodes
@@ -169,7 +173,8 @@ pub fn holders_to_ask<'a>(
         zones.insert(zone);
     }
     for node in candidates.clone() {
-        if zones.len() >= rule.min_zones {
+        // The writer's copy spans one zone, named or not.
+        if zones.len().max(1) >= rule.min_zones {
             break;
         }
         if asked.contains(&node) {

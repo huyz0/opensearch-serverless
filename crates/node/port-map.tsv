@@ -860,6 +860,8 @@ src/local_copy/tests.rs	new		the local copy unit tests over the emulator and a t
 src/search_local_copy.rs	new		the search service queues each open's file ranges for a local copy
 src/search_local_copy_tests.rs	new		a shard opened by the search service is copied and a cold reopen reads its files from disk
 src/boot/config/local_copy.rs	new		the OSS_LOCAL_COPY_* settings of the local copies
+src/boot/config/copy_gate.rs	new		the OSS_EBS_PUBLISH_AFTER_COPIES settings of the writer's copy gate
+src/boot/config/orphans.rs	new		the OSS_ORPHAN_SLICE_* settings of the janitor's orphan slices
 src/local_copy/named.rs	new		which extents the opened shards name, to find garbage and the shard to give up first
 src/local_copy/evict.rs	new		lets go of held extents no open shard names, and makes room from the shard opened longest ago
 src/local_copy/tests/evict.rs	new		the local copy tests of letting go of extents and making room
@@ -868,11 +870,13 @@ src/copy_confirm/group.rs	new		group commit of holdings adds from concurrent con
 src/copy_confirm/tests.rs	new		the copy confirm holder and handler tests and their fakes
 src/copy_confirm/tests/batch.rs	new		the copy confirm tests of group commit, names refused before a copy and record errors
 src/copy_gate.rs	new		the writer's copy gate: holders asked before a commit swap (docs/specs/ebs-copy-confirm)
+src/copy_gate/link.rs	new		the signed transport call that asks one holder to confirm
 src/copy_gate/holder.rs	new		asking one holder for one commit, whole or increment
 src/copy_gate/plan.rs	new		what a writer sends one holder: whole list, increment or nothing
 src/copy_gate/slots.rs	new		the bound on confirm calls in flight across the node
 src/copy_gate/tests.rs	new		the copy gate's acceptance tests
 src/copy_gate/tests/increments.rs	new		the copy gate's whole-list and increment tests
+src/writer/publishing/copy_gates_tests.rs	new		publishing after copies: no publish before the gates, readiness from the fleet
 src/local_copy/held.rs	new		a held shard's pinned copies in EBS mode: pinned before copying, fsynced, never evicted
 src/local_copy/tests/held.rs	new		the held shard copy tests
 src/local_copy/pin_log.rs	new		a held shard's pin log on local disk: appended and fsynced before confirming, replayed at start, rewritten past twice its size

@@ -59,8 +59,17 @@ impl ShardPublisher {
         self.gate = gate;
     }
 
-    /// Whether a publish that swaps may start: always, with no gate.
-    pub(super) fn gate_ready(&self) -> bool {
+    /// Whether a copy gate is set.
+    #[must_use]
+    pub fn has_copy_gate(&self) -> bool {
+        self.gate.is_some()
+    }
+
+    /// Whether a publish that swaps may start: always, with no gate. A
+    /// caller checks it before work a short publish would waste, such as a
+    /// takeover's restore.
+    #[must_use]
+    pub fn gate_ready(&self) -> bool {
         self.gate.as_ref().is_none_or(|g| g.ready())
     }
 

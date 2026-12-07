@@ -25,9 +25,14 @@ impl Config {
             ],
             self.commit_checkpoint_millis,
         );
-        match self.node_packs {
+        let made = match self.node_packs {
             Some(packs) => made.with_packs(packs),
             None => made,
+        };
+        if self.copy_gates {
+            made.expecting_copy_gates()
+        } else {
+            made
         }
     }
 

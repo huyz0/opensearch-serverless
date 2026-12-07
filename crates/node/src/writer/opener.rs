@@ -202,6 +202,18 @@ impl HeadOpener {
         shard: u32,
         handed: Option<adopt::Transferred>,
     ) -> Result<(), OpenRefused> {
+        // A shard its copy gate holds back is not taken, before any read or
+        // head: nothing it took could be published. One handed over is
+        // checked by the takeover, which knows whether it publishes.
+        if handed.is_none()
+            && let Some(publishing) = &role.publishing
+            // ALLOC: one key an open.
+            && !publishing.copies_ready(&(index.uuid.clone(), shard), &index.name)
+        {
+            return Err(OpenRefused::from(
+                oss_writer::publish::PublishError::CopiesShort.to_string(),
+            ));
+        }
         // ALLOC: one buffer a shard opened, buffer_bytes.
         let mut buf = vec![0u8; self.buffer_bytes];
         let record = self

@@ -199,6 +199,7 @@ pub(super) fn apply_janitor_and_hibernation(
     node.commit_checkpoint_millis = config.commit_checkpoint_millis;
     node.commit_logged = config.commit_logged;
     node.node_packs = config.node_packs;
+    node.copy_gates = config.publish_after_copies.is_some();
     node.merge = config.merge.clone();
     node.geo = config.geo.fields;
     node.geo_max_buckets = config.geo.max_buckets;

@@ -20,10 +20,13 @@ use oss_writer::publish::{CopyGate, GateCommit, GateVerdict};
 use crate::push_link::Leases;
 
 mod holder;
+mod link;
 mod plan;
 mod slots;
 #[cfg(test)]
 mod tests;
+
+pub use link::TransportConfirmLink;
 
 use holder::Answer;
 use plan::Remembered;
@@ -246,7 +249,8 @@ impl ShardGate {
             .filter_map(|n| lease_of(leases, n).and_then(NodeLease::zone))
             .chain(lease_of(leases, &g.node_id).and_then(NodeLease::zone))
             .collect();
-        if cut.len() < limit || zones.len() >= g.config.rule.min_zones() {
+        // The writer's copy spans one zone, named or not.
+        if cut.len() < limit || zones.len().max(1) >= g.config.rule.min_zones() {
             return cut;
         }
         readers_for(key, live(), ROLE_SEARCH, leases.len())
@@ -343,22 +347,34 @@ impl ShardGate {
             if stale {
                 return GateVerdict::Stale;
             }
-            // Counted against the leases as they are now: a holder replaced
-            // while it was asked counts nothing.
-            let now = g.leases.current();
-            let counted: Vec<Confirmation<'_>> = confirmed
-                .iter()
-                .map(|(node, ephemeral)| Confirmation { node, ephemeral })
-                // ALLOC: one entry a holder that confirmed.
-                .collect();
-            if enough(g.config.rule, &g.node_id, &counted, &now, (g.clock)()) {
+            if self.enough_now(&confirmed) {
                 return GateVerdict::Enough;
             }
             if Instant::now() >= deadline {
                 break;
             }
         }
-        GateVerdict::Short
+        // Nobody left to ask, perhaps nobody at all: the writer's own copy
+        // may be enough (a rule of one copy in one zone).
+        if self.enough_now(&confirmed) {
+            GateVerdict::Enough
+        } else {
+            GateVerdict::Short
+        }
+    }
+
+    /// Whether the writer and the holders `confirmed` (node, ephemeral id)
+    /// make enough copies, counted against the leases as they are now: a
+    /// holder replaced while it was asked counts nothing.
+    fn enough_now(&self, confirmed: &[(String, String)]) -> bool {
+        let g = &self.gates;
+        let now = g.leases.current();
+        let counted: Vec<Confirmation<'_>> = confirmed
+            .iter()
+            .map(|(node, ephemeral)| Confirmation { node, ephemeral })
+            // ALLOC: one entry a holder that confirmed.
+            .collect();
+        enough(g.config.rule, &g.node_id, &counted, &now, (g.clock)())
     }
 
     /// Settles the shard's backoff after `verdict`.

@@ -4,19 +4,19 @@
 
 use std::net::SocketAddr;
 
-use oss_janitor::settings::{ORPHAN_SLICE_BUDGET, ORPHAN_SLICE_INTERVAL_MILLIS};
-
 use crate::tail_overlay::REFRESH_VISIBILITY;
 
 mod activation;
 pub(super) mod apply;
 pub(super) mod authoring;
 pub(super) mod commits;
+pub(super) mod copy_gate;
 pub(super) mod edge;
 pub(super) mod geo;
 pub(super) mod local_copy;
 pub(super) mod ltr;
 pub(super) mod membership;
+mod orphans;
 mod packs;
 pub(super) mod page_cache;
 pub(super) mod plugin_policy;
@@ -193,6 +193,8 @@ pub struct NodeConfig {
     pub page_cache: Option<page_cache::DiskCache>,
     /// `OSS_LOCAL_COPY_*`: local copies of the shards this node opens; none is off.
     pub local_copy: Option<crate::local_copy::Settings>,
+    /// `OSS_EBS_PUBLISH_AFTER_COPIES` and its rule: the writer's copy gate; none is off.
+    pub publish_after_copies: Option<copy_gate::PublishAfterCopies>,
     /// `OSS_RESIDENT_PAGE_BYTES`: most demand-filled page bytes kept resident; 0 is the default.
     pub resident_page_bytes: u64,
     /// `OSS_PAGE_CACHE_EVICTION_CHANCES`: eviction passes a re-read disk-tier page survives; 1 is the plain CLOCK.
@@ -368,18 +370,7 @@ impl NodeConfig {
         let proactive_reapers = bounded("OSS_PROACTIVE_REAPERS", "2", 1, 16)?;
         let proactive_max_concurrent = bounded("OSS_PROACTIVE_MAX_CONCURRENT", "16", 1, 64)?;
         let tombstone_sweep_millis = bounded("OSS_TOMBSTONE_SWEEP_MS", "3600000", 0, 604_800_000)?;
-        let orphan_slice_budget = ORPHAN_SLICE_BUDGET
-            .parse(&or(
-                "OSS_ORPHAN_SLICE_BUDGET",
-                &ORPHAN_SLICE_BUDGET.default().to_string(),
-            ))
-            .map_err(|e| format!("OSS_ORPHAN_SLICE_BUDGET: {e}"))?;
-        let orphan_slice_millis = ORPHAN_SLICE_INTERVAL_MILLIS
-            .parse(&or(
-                "OSS_ORPHAN_SLICE_MS",
-                &ORPHAN_SLICE_INTERVAL_MILLIS.default().to_string(),
-            ))
-            .map_err(|e| format!("OSS_ORPHAN_SLICE_MS: {e}"))?;
+        let (orphan_slice_budget, orphan_slice_millis) = orphans::read(&or)?;
         let search_shard_action = flag("OSS_SEARCH_SHARD_ACTION", "true")?;
         let search_shard_max_lease_age_millis = bounded(
             "OSS_SEARCH_SHARD_ACTION_MAX_LEASE_AGE_MILLIS",
@@ -416,11 +407,12 @@ impl NodeConfig {
             edge: edge::read(&get, &bounded)?,
             page_cache,
             local_copy: local_copy::read(&or, &bounded)?,
+            publish_after_copies: copy_gate::read(&or, &bounded)?,
             resident_page_bytes: page_cache::read_resident(&bounded)?,
             page_cache_eviction_chances: page_cache::read_chances(&bounded)?,
             roles: roles::read(get("OSS_ROLES"))?,
-            orphan_slice_budget: usize::try_from(orphan_slice_budget).unwrap_or(0),
-            orphan_slice_millis: u64::try_from(orphan_slice_millis).unwrap_or(u64::MAX),
+            orphan_slice_budget,
+            orphan_slice_millis,
             janitor_dry_run,
             buckets_enabled,
             snapshots,

@@ -138,6 +138,9 @@ pub struct Config {
     pub commit_checkpoint_millis: Option<u64>,
     /// How small segment blobs are packed; none writes a blob each.
     pub node_packs: Option<crate::writer::PackConfig>,
+    /// Whether commits publish only after holders confirm copies: no
+    /// publish until the boot installs the copy gates.
+    pub copy_gates: bool,
     /// Whether staged commits ride the node log; needs staging.
     pub commit_logged: crate::boot::Logged,
     /// Merging a shard's small segments.
@@ -262,6 +265,7 @@ impl Config {
             commit_checkpoint_millis: None,
             commit_logged: crate::boot::Logged::Off,
             node_packs: None,
+            copy_gates: false,
             merge: crate::writer::MergeConfig::off(),
             evict_headroom_percent: 0,
             pinned_indexes: Vec::new(),

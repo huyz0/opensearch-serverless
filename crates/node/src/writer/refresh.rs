@@ -6,7 +6,7 @@ use oss_writer::bulk::{IndexInfo, Owner};
 
 use std::sync::{Arc, Mutex};
 
-use oss_writer::publish::Published;
+use oss_writer::publish::{PublishError, Published};
 
 use super::OpenRefused;
 use super::publishing::Key;
@@ -246,59 +246,79 @@ impl WriterRole {
     }
 
     /// Writes the register for every shard whose staged commit has reached
-    /// its checkpoint age, with no snapshot and no upload. A shard whose
-    /// staged commit was dropped is published in full instead.
+    /// its checkpoint age, with no snapshot and no upload, `flush_threads`
+    /// at once. A shard whose staged commit was dropped is published in full
+    /// instead; one whose copies fell short keeps its staged commit for the
+    /// next pass.
     pub(super) fn checkpoint_staged(&self, publishing: &Publishing) -> Vec<String> {
-        let mut failed = Vec::new();
-        for key in publishing.staged_keys() {
-            let Some(index) = self.names.name_of(&key.0) else {
-                // The index is gone: nothing to write. The log stays untrimmed.
-                publishing.take_pending(&key, None);
-                continue;
-            };
-            // What was staged is taken under the gate that flushed it: a
-            // publish staging a newer commit afterwards keeps its own entry.
-            let (written, taken) = {
-                let _gate = publishing.gate(&key);
-                let written = publishing.with_publisher(&key, &index, |publisher, _, _| {
-                    publisher.flush_due().map_err(|e| e.to_string())
-                });
-                let taken =
-                    matches!(written, Ok(Some(_))).then(|| publishing.take_pending(&key, None));
-                (written, taken)
-            };
-            if let Some((logged, through)) = taken {
-                self.log_checkpointed(&key, through);
-                if let Some((shard, at)) = logged {
-                    self.committer.on_published(&shard, at);
-                }
-                if let Some(t) = self.tail.get() {
-                    t.published(&key.0, key.1, through);
-                }
-                continue;
+        let keys = publishing.staged_keys();
+        super::bounded::run_bounded(&keys, publishing.flush_threads(), |key| {
+            self.checkpoint_one(publishing, key)
+        })
+        .into_iter()
+        .flatten()
+        // ALLOC: error path; one message a failed shard.
+        .collect()
+    }
+
+    /// [`Self::checkpoint_staged`] for one shard: its failure, if any.
+    fn checkpoint_one(&self, publishing: &Publishing, key: &Key) -> Option<String> {
+        let Some(index) = self.names.name_of(&key.0) else {
+            // The index is gone: nothing to write. The log stays untrimmed.
+            publishing.take_pending(key, None);
+            return None;
+        };
+        // What was staged is taken under the gate that flushed it: a
+        // publish staging a newer commit afterwards keeps its own entry.
+        let (written, taken) = {
+            let _gate = publishing.gate(key);
+            let written =
+                publishing.with_publisher(key, &index, |publisher, _, _| Ok(publisher.flush_due()));
+            let taken =
+                matches!(written, Ok(Ok(Some(_)))).then(|| publishing.take_pending(key, None));
+            (written, taken)
+        };
+        if let Some((logged, through)) = taken {
+            self.log_checkpointed(key, through);
+            if let Some((shard, at)) = logged {
+                self.committer.on_published(&shard, at);
             }
-            if written.is_ok() {
-                continue;
+            if let Some(t) = self.tail.get() {
+                t.published(&key.0, key.1, through);
             }
-            let Some(slot) = self.slot(&key.0, key.1) else {
-                publishing.take_pending(&key, None);
-                continue;
-            };
-            match self.publish_shard(publishing, &key, &index, &slot, false) {
-                Ok(Some((done, max_seq_no))) => {
-                    self.staged(&key.0, key.1, &done.manifest);
-                    self.offer_split(&index, &key.0, key.1, &done.manifest);
-                    if let Some(t) = self.tail.get() {
-                        t.published(&key.0, key.1, max_seq_no);
-                    }
-                }
-                Ok(None) => {}
-                Err(reason) => {
-                    // ALLOC: error path; one message a failed shard.
-                    failed.push(format!("[{}][{}] {reason}", key.0, key.1));
-                }
-            }
+            return None;
         }
-        failed
+        match written {
+            Ok(Ok(_)) => return None,
+            // The staged commit waits for its copies: a full publish now
+            // would ask the same holders again.
+            Ok(Err(PublishError::CopiesShort)) => {
+                // ALLOC: error path; one message a short shard.
+                return Some(format!(
+                    "[{}][{}] {}",
+                    key.0,
+                    key.1,
+                    PublishError::CopiesShort
+                ));
+            }
+            _ => {}
+        }
+        let Some(slot) = self.slot(&key.0, key.1) else {
+            publishing.take_pending(key, None);
+            return None;
+        };
+        match self.publish_shard(publishing, key, &index, &slot, false) {
+            Ok(Some((done, max_seq_no))) => {
+                self.staged(&key.0, key.1, &done.manifest);
+                self.offer_split(&index, &key.0, key.1, &done.manifest);
+                if let Some(t) = self.tail.get() {
+                    t.published(&key.0, key.1, max_seq_no);
+                }
+                None
+            }
+            Ok(None) => None,
+            // ALLOC: error path; one message a failed shard.
+            Err(reason) => Some(format!("[{}][{}] {reason}", key.0, key.1)),
+        }
     }
 }

@@ -233,9 +233,9 @@ fn ac4_the_holders_asked_cover_the_zones_first_then_follow_the_ranking() {
         ask(one, &["a1"], &[], &members).is_empty(),
         "the writer is enough"
     );
-    assert_eq!(ask(one, &["x", "a1", "b1"], &[], &unknown_writer), ["a1"]);
-    assert!(enough(one, "w", &[ok("a1", "e-a1")], &unknown_writer, NOW));
-    assert!(!enough(one, "w", &[], &unknown_writer, NOW));
+    // The writer's copy is in some zone, named or not: one zone holds.
+    assert!(ask(one, &["x", "a1", "b1"], &[], &unknown_writer).is_empty());
+    assert!(enough(one, "w", &[], &unknown_writer, NOW));
 }
 
 // docs/specs/ebs-copy-confirm AC-4: every rule, every ranking of a fleet
@@ -293,4 +293,29 @@ fn ac5_a_rule_out_of_bounds_is_refused() {
     );
     assert_eq!(CopyRule::new(5, 2).unwrap().max_asked(), 4);
     assert_eq!(CopyRule::default(), CopyRule::new(2, 2).unwrap());
+}
+
+// docs/specs/ebs-copy-confirm AC-34
+#[test]
+fn ac34_a_writer_with_no_zone_spans_one_zone_and_no_more() {
+    let members = vec![
+        lease("w", "ew", None),
+        lease("a1", "e-a1", Some("a")),
+        lease("x", "e-x", None),
+    ];
+    let one = CopyRule::new(1, 1).unwrap();
+    assert!(enough(one, "w", &[], &members, NOW), "the writer alone");
+    assert!(
+        holders_to_ask(one, "w", &["a1", "x"], &[], &members, NOW).is_empty(),
+        "nothing to ask"
+    );
+    let two_zones = CopyRule::new(2, 2).unwrap();
+    assert!(
+        !enough(two_zones, "w", &[ok("x", "e-x")], &members, NOW),
+        "two copies, no named zone"
+    );
+    assert!(
+        !enough(two_zones, "w", &[ok("a1", "e-a1")], &members, NOW),
+        "the writer's zone may be a"
+    );
 }

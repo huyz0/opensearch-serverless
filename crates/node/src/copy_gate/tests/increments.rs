@@ -187,3 +187,26 @@ fn ac32_a_holder_that_confirmed_only_some_parts_is_not_remembered() {
         "a holder whose second part was refused is not remembered"
     );
 }
+
+// docs/specs/ebs-copy-confirm AC-31
+#[test]
+fn ac31_a_rule_the_writer_meets_alone_asks_nobody_and_is_enough() {
+    let link = Scripted::confirming();
+    let leases = Arc::new(Fixed(Mutex::new(vec![lease("w", "e-w", "a")].into())));
+    let gates = CopyGates::with_clock(
+        "w",
+        "",
+        Arc::clone(&leases) as Arc<dyn Leases>,
+        Arc::clone(&link) as Arc<dyn ConfirmLink>,
+        GateConfig {
+            mode: Mode::Enforce,
+            rule: CopyRule::new(1, 1).expect("rule"),
+            deadline: LONG,
+        },
+        Box::new(|| NOW),
+    );
+    let gate = gates.for_shard("logs", "u1", 0);
+    assert!(gate.ready());
+    assert_eq!(ask(&gate, 10, &["_0.cfs"]), GateVerdict::Enough);
+    assert!(link.sent().is_empty(), "nobody asked");
+}

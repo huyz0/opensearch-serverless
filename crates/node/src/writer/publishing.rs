@@ -20,6 +20,8 @@ use super::packs::{PackConfig, Packs};
 use oss_writer::publish::lazy::{LazyPublish, Policy, PublishAge};
 
 mod checkpoint_age;
+#[cfg(test)]
+mod copy_gates_tests;
 
 pub use checkpoint_age::CheckpointAge;
 
@@ -62,7 +64,18 @@ pub struct Publishing {
     packs: Option<Packs>,
     /// Shards with a staged commit, the register behind them.
     pending: Mutex<HashMap<Key, Pending>>,
+    /// The copy gates every publisher asks before a swap, once the node
+    /// installs them (docs/specs/ebs-copy-confirm).
+    copy_gates: OnceLock<Arc<crate::copy_gate::CopyGates>>,
+    /// Whether this node publishes after copies: fixed when made, so the
+    /// kind of publish gate never changes under a publish in flight, and
+    /// nothing publishes before the copy gates are installed.
+    gated: bool,
 }
+
+/// How many shards a pass publishes at once with copy gates on, at least:
+/// a shard waits on its holders, so one slow holder must not hold the rest.
+const GATED_PASS_THREADS: usize = 8;
 
 /// What a shard's staged commits cover, to be marked published when the
 /// register is written.
@@ -111,6 +124,8 @@ impl Publishing {
             packs: None,
             // ALLOC: one entry a shard with a staged commit.
             pending: Mutex::new(HashMap::new()),
+            copy_gates: OnceLock::new(),
+            gated: false,
         }
     }
 
@@ -229,12 +244,62 @@ impl Publishing {
     /// the shard's own gate, so shards publish together and share a pack;
     /// else the one every shard shares.
     pub(super) fn gate(&self, key: &Key) -> Gate<'_> {
-        self.gates.take(key, self.packs.is_some())
+        self.gates.take(key, self.packs.is_some() || self.gated)
     }
 
-    /// How many shards a pass may publish at once: 1 with packs off.
+    /// How many shards a pass may publish at once: 1 with packs off, and
+    /// at least [`GATED_PASS_THREADS`] with copy gates on.
     pub(super) fn pass_threads(&self) -> usize {
-        self.packs.as_ref().map_or(1, Packs::threads)
+        let threads = self.packs.as_ref().map_or(1, Packs::threads);
+        if self.gated {
+            threads.max(GATED_PASS_THREADS)
+        } else {
+            threads
+        }
+    }
+
+    /// How many staged shards a checkpoint pass flushes at once: one, as
+    /// ever, unless copy gates are on, when a shard waits on its holders.
+    pub(super) fn flush_threads(&self) -> usize {
+        if self.gated { self.pass_threads() } else { 1 }
+    }
+
+    /// Makes this node publish after copies: per-shard publish gates, and
+    /// no publish until the node installs the gates
+    /// ([`super::WriterRole::set_copy_gates`]).
+    #[must_use]
+    pub fn expecting_copy_gates(mut self) -> Self {
+        self.gated = true;
+        self
+    }
+
+    /// Installs the copy gates every publisher asks before a swap. False
+    /// when installed already, or when the node was not made to expect them.
+    pub(super) fn set_copy_gates(&self, gates: Arc<crate::copy_gate::CopyGates>) -> bool {
+        self.gated && self.copy_gates.set(gates).is_ok()
+    }
+
+    /// Whether a publish of `key` that swaps may start now: false while its
+    /// copy gate holds the shard back or the gates are not installed yet,
+    /// so a writer takes and restores nothing it could not publish. Makes
+    /// no publisher and reads nothing: a shard with none, or one whose
+    /// publisher is busy publishing, is judged by a fresh gate (the fleet
+    /// alone).
+    pub(super) fn copies_ready(&self, key: &Key, index: &str) -> bool {
+        if !self.gated {
+            return true;
+        }
+        let Some(gates) = self.copy_gates.get() else {
+            return false;
+        };
+        let known = lock(&self.publishers).get(key).map(Arc::clone);
+        if let Some(publisher) = known
+            && let Ok(publisher) = publisher.try_lock()
+            && publisher.has_copy_gate()
+        {
+            return publisher.gate_ready();
+        }
+        oss_writer::publish::CopyGate::ready(&*gates.for_shard(index, &key.0, key.1))
     }
 
     /// A write reached `key`.
@@ -308,6 +373,10 @@ impl Publishing {
         index: &str,
         run: impl FnOnce(&mut ShardPublisher, &str, u64) -> Result<T, String>,
     ) -> Result<T, String> {
+        if self.gated && self.copy_gates.get().is_none() {
+            // ALLOC: error path; one message.
+            return Err(String::from("copy gates not installed yet"));
+        }
         let known = lock(&self.publishers).get(key).map(Arc::clone);
         let publisher = match known {
             Some(publisher) => publisher,
@@ -336,6 +405,11 @@ impl Publishing {
             }
         };
         let mut publisher = lock(&publisher);
+        if let Some(gates) = self.copy_gates.get()
+            && !publisher.has_copy_gate()
+        {
+            publisher.copy_gate(Some(gates.for_shard(index, &key.0, key.1)));
+        }
         publisher.use_staging(self.staging.as_ref().map(CheckpointAge::get));
         if let Some(packs) = &self.packs {
             let placement = packs.placement(
@@ -352,6 +426,15 @@ impl Publishing {
 }
 
 impl super::WriterRole {
+    /// Installs the copy gates this role's publishers ask before each swap
+    /// (docs/specs/ebs-copy-confirm); false when the role does not publish
+    /// or has gates already.
+    pub fn set_copy_gates(&self, gates: Arc<crate::copy_gate::CopyGates>) -> bool {
+        self.publishing
+            .as_ref()
+            .is_some_and(|p| p.set_copy_gates(gates))
+    }
+
     /// The checkpoint age this role stages commits for, when it publishes
     /// and stages.
     #[must_use]
