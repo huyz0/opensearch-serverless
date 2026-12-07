@@ -2,8 +2,9 @@
 //! built with: the method's space, `m` and `ef_construction`, or the default
 //! method's, taking the field's own `space_type`.
 
-use lucene_codecs::field_infos::{FieldInfo, VectorSimilarityFunction};
+use lucene_codecs::field_infos::{DocValuesType, FieldInfo, VectorSimilarityFunction};
 use lucene_codecs::per_field_knn_vectors::KnnVectorsFormat;
+use lucene_codecs::stored_fields::FieldValue;
 use oss_doc::document;
 use oss_doc::lucene::{FieldNumbers, Indexer, Meta};
 use oss_doc::mapping::{Mapping, ParseOptions};
@@ -24,9 +25,11 @@ struct Numbers {
 }
 
 impl FieldNumbers for Numbers {
-    fn number(&mut self, info: FieldInfo) -> Result<i32, String> {
+    fn number(&mut self, mut info: FieldInfo) -> Result<i32, String> {
+        let number = i32::try_from(self.infos.len()).unwrap();
+        info.number = number;
         self.infos.push(info);
-        Ok(i32::try_from(self.infos.len()).unwrap())
+        Ok(number)
     }
 
     fn vector_graph(&mut self, _name: &str, m: i32, beam_width: i32) {
@@ -184,6 +187,49 @@ fn a_stored_dynamic_template_cannot_materialize_a_native_field() {
 }
 
 #[test]
+fn an_exact_only_vector_is_a_binary_doc_value_without_a_graph() {
+    let mapping = Mapping::parse_with(
+        br#"{"properties":{"v":{"type":"knn_vector","dimension":2}}}"#,
+        ParseOptions {
+            knn: Some(false),
+            ..ON
+        },
+    )
+    .unwrap();
+    let source = br#"{"v":[1,-2.5]}"#;
+    let parsed = document::parse(&mapping, "1", source).unwrap();
+    let meta = Meta {
+        id: "1",
+        seq_no: 0,
+        primary_term: 1,
+        version: 1,
+        source,
+    };
+    let mut numbers = Numbers::default();
+    let (doc, vectors) = Indexer::new()
+        .with_exact_knn()
+        .document_with_vectors(&mut numbers, &mapping, &parsed, &meta, None)
+        .unwrap();
+    let info = numbers.infos.iter().find(|info| info.name == "v").unwrap();
+    assert_eq!(info.doc_values_type, DocValuesType::Binary);
+    assert_eq!(info.vector_dimension, 0);
+    assert!(numbers.graphs.is_empty());
+    assert!(vectors.is_empty());
+    let bytes = doc
+        .fields
+        .doc_values
+        .iter()
+        .find(|value| value.field_number == info.number)
+        .map(|value| &value.value);
+    assert_eq!(
+        bytes,
+        Some(&FieldValue::Binary(vec![
+            0x3f, 0x80, 0, 0, 0xc0, 0x20, 0, 0
+        ]))
+    );
+}
+
+#[test]
 fn native_multi_fields_cannot_bypass_writer_admission() {
     let raw = br#"{"properties":{"n":{"type":"long","fields":{"v":{"type":"knn_vector","dimension":1,"method":{"name":"ivf","engine":"extended"}}}}}}"#;
     let plain = Mapping::parse_with(b"{}", ON).unwrap();
@@ -191,4 +237,58 @@ fn native_multi_fields_cannot_bypass_writer_admission() {
         let error = result.unwrap_err();
         assert!(error.reason.contains("outside multi-fields"), "{error:?}");
     }
+}
+
+#[test]
+fn graph_fields_previously_added_to_a_disabled_index_keep_their_format() {
+    let mapping = Mapping::from_descriptor(Some(
+        r#"{"properties":{
+            "new":{"type":"knn_vector","dimension":2,"doc_values":true},
+            "legacy":{"type":"knn_vector","dimension":2},
+            "explicit":{"type":"knn_vector","dimension":2,"method":{"name":"hnsw","engine":"lucene"}}
+        }}"#,
+    ))
+    .unwrap();
+    let source = br#"{"new":[1,2],"legacy":[2,3],"explicit":[3,4]}"#;
+    let parsed = document::parse(&mapping, "1", source).unwrap();
+    let meta = Meta {
+        id: "1",
+        seq_no: 0,
+        primary_term: 1,
+        version: 1,
+        source,
+    };
+    let mut numbers = Numbers::default();
+    let (doc, vectors) = Indexer::new()
+        .with_derived_source(true)
+        .with_exact_knn()
+        .document_with_vectors(&mut numbers, &mapping, &parsed, &meta, None)
+        .unwrap();
+    assert_eq!(vectors.len(), 2);
+    assert_eq!(numbers.graphs.len(), 2);
+    for name in ["legacy", "explicit"] {
+        let info = numbers.infos.iter().find(|info| info.name == name).unwrap();
+        assert_eq!(info.vector_dimension, 2);
+        assert_eq!(info.doc_values_type, DocValuesType::None);
+    }
+    let field = numbers
+        .infos
+        .iter()
+        .find(|info| info.name == "new")
+        .unwrap();
+    assert_eq!(field.doc_values_type, DocValuesType::Binary);
+    let source_info = numbers
+        .infos
+        .iter()
+        .find(|info| info.name == "_source")
+        .unwrap();
+    let actual = doc
+        .stored
+        .iter()
+        .find(|value| value.field_number == source_info.number)
+        .unwrap();
+    assert_eq!(
+        actual.value,
+        FieldValue::Binary(br#"{"new":[1,2],"legacy":1,"explicit":1}"#.to_vec())
+    );
 }

@@ -28,7 +28,7 @@ impl Shard<'_> {
             Some(analyzer) => PercolatorPolicy::Checked(analyzer.as_ref()),
             None => PercolatorPolicy::Refused,
         };
-        document::parse_checked(&self.mapping, id, routing, source, policy)
+        document::parse_checked_with_knn(&self.mapping, id, routing, source, policy, self.index_knn)
             .map_err(Refused::Mapping)
     }
 }

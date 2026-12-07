@@ -37,6 +37,24 @@ pub enum StoredFieldsCodec {
     ZstdNoDict,
 }
 
+/// The index settings that control a writer's segment format.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WriterFormat {
+    /// Compression of stored fields.
+    pub stored_fields: StoredFieldsCodec,
+    /// Whether new vector fields use an ANN graph.
+    pub index_knn: bool,
+}
+
+impl Default for WriterFormat {
+    fn default() -> Self {
+        Self {
+            stored_fields: StoredFieldsCodec::Default,
+            index_knn: true,
+        }
+    }
+}
+
 const VERSION: LuceneVersion = LuceneVersion {
     major: 10,
     minor: 4,
@@ -68,6 +86,26 @@ pub fn open_writer_with_codec<'d>(
     mapping: &Mapping,
     compression: StoredFieldsCodec,
 ) -> Result<(IndexWriter<'d>, bool), String> {
+    open_writer_with_format(
+        dir,
+        mapping,
+        WriterFormat {
+            stored_fields: compression,
+            ..WriterFormat::default()
+        },
+    )
+}
+
+/// Opens an index writer using its stored-field and vector format settings.
+///
+/// # Errors
+///
+/// The engine's message when the writer or its codec does not open.
+pub fn open_writer_with_format<'d>(
+    dir: &'d dyn Directory,
+    mapping: &Mapping,
+    format: WriterFormat,
+) -> Result<(IndexWriter<'d>, bool), String> {
     // OpenSearch's default level for both custom-codecs formats.
     const LEVEL: i32 = 3;
     let zstd = |mode| -> Result<Arc<dyn Lucene104Codec>, String> {
@@ -76,7 +114,7 @@ pub fn open_writer_with_codec<'d>(
         // ALLOC: one codec once a shard opens.
         Ok(Arc::new(codec))
     };
-    let delegate: Option<Arc<dyn Lucene104Codec>> = match compression {
+    let delegate: Option<Arc<dyn Lucene104Codec>> = match format.stored_fields {
         StoredFieldsCodec::Default => None,
         // ALLOC: one codec once a shard opens.
         StoredFieldsCodec::BestCompression => Some(Arc::new(BestCompressionLucene104Codec)),
@@ -86,7 +124,19 @@ pub fn open_writer_with_codec<'d>(
     // ALLOC: one name a vector field, once a shard open.
     let mut vectors = mapping.knn_fields();
     // ALLOC: one name a nested vector field, once a shard open.
-    let nested = mapping.nested_knn_fields();
+    let mut nested = mapping.nested_knn_fields();
+    if !format.index_knn {
+        // ALLOC: one key per exact-only field, bounded by the mapping's field limit.
+        let exact: std::collections::BTreeSet<_> = mapping
+            .leaves()
+            .into_iter()
+            .filter(|(_, field)| field.uses_exact_knn_values(format.index_knn))
+            .map(|(name, _)| name)
+            // ALLOC: the exact-only vector names for this mapping.
+            .collect();
+        vectors.retain(|name| !exact.contains(name));
+        nested.retain(|name| !exact.contains(name));
+    }
     vectors.retain(|f| !nested.contains(f));
     let knn = !vectors.is_empty() || !nested.is_empty();
     let name = if knn {

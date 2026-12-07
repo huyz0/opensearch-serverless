@@ -54,6 +54,19 @@ impl ShardError {
         Self { status, failure }
     }
 
+    pub(crate) fn lucene(error: lucene_search::Error) -> Self {
+        if let lucene_search::Error::Store(source) = &error
+            && source.is_local_input_capacity()
+        {
+            return Self {
+                status: 429,
+                // ALLOC: error path; one circuit-breaker message.
+                failure: Failure::plain("circuit_breaking_exception", source.to_string()),
+            };
+        }
+        Self::engine(error)
+    }
+
     pub(crate) fn engine(e: impl std::fmt::Display) -> Self {
         // ALLOC: error path; one message.
         let message = e.to_string();
@@ -75,6 +88,16 @@ mod tests {
     fn wrapped(cause: &'static str) -> Failure {
         Failure::opensearch("query_shard_exception", "failed to create query")
             .caused_by(Failure::plain(cause, "why"))
+    }
+
+    #[test]
+    fn local_input_capacity_is_retryable_but_unrelated_io_stays_an_engine_error() {
+        let capacity = lucene_store::Error::local_input_capacity("need 4096 B".into()).into();
+        let error = ShardError::lucene(capacity);
+        assert_eq!(error.status, 429);
+        assert_eq!(error.failure.kind, "circuit_breaking_exception");
+        let other = lucene_store::Error::Io(std::io::Error::other("download failed")).into();
+        assert_eq!(ShardError::lucene(other).status, 500);
     }
 
     #[test]

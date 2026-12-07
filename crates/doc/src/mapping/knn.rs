@@ -436,13 +436,33 @@ pub(super) fn native_ann_template_error() -> MappingError {
 }
 
 impl Mapping {
-    /// A `knn_vector` field is accepted only by a caller that indexes it,
-    /// and a method only on an index with `index.knn` set
-    /// (`TypeParser.validateFromFlat`).
-    pub(super) fn check_knn(&self, options: ParseOptions) -> Result<(), MappingError> {
+    /// Applies the index's vector mode. Exact-only vectors always use doc
+    /// values; ANN methods and models require `index.knn=true`.
+    pub(super) fn apply_knn_mode(
+        &mut self,
+        options: ParseOptions,
+        stored: bool,
+        previous: Option<&Mapping>,
+    ) -> Result<(), MappingError> {
+        if options.knn == Some(false) {
+            return super::knn_exact::apply(&mut self.root, previous.map(|p| &p.root));
+        }
         for (name, leaf) in self.leaves() {
             if leaf.ty() != FieldType::Knn {
                 continue;
+            }
+            let has_model = leaf.get("model_id").and_then(Value::text).is_some();
+            if options.knn.is_none() {
+                // ALLOC: error path; a name bounded by the mapping.
+                return Err(MappingError::unsupported(&format!(
+                    "field type [knn_vector] on field [{name}]"
+                )));
+            }
+            if !stored && leaf.get("doc_values").is_some_and(Value::flag) {
+                // ALLOC: error path; a name bounded by the mapping.
+                return Err(MappingError::unsupported(&format!(
+                    "[doc_values] on field [{name}]"
+                )));
             }
             if is_native_ann(leaf)
                 && matches!(leaf.get("data_type"), Some(Value::Str(kind)) if kind == "BYTE")
@@ -451,26 +471,11 @@ impl Mapping {
                     "extended k-NN requires float vectors",
                 ));
             }
-            if !options.knn_models && leaf.get("model_id").and_then(Value::text).is_some() {
-                // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
+            if has_model && !options.knn_models {
+                // ALLOC: error path; a name bounded by the mapping.
                 return Err(MappingError::unsupported(&format!(
                     "knn_vector [{name}] with a model_id"
                 )));
-            }
-            match options.knn {
-                None => {
-                    // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-                    return Err(MappingError::unsupported(&format!(
-                        "field type [knn_vector] on field [{name}]"
-                    )));
-                }
-                Some(false) => {
-                    return Err(MappingError::illegal_argument(
-                        "Cannot set modelId or method parameters when index.knn setting is false",
-                    )
-                    .failed_to_parse());
-                }
-                Some(true) => {}
             }
         }
         Ok(())

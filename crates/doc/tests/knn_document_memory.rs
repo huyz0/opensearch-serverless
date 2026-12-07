@@ -83,4 +83,18 @@ fn what_a_read_holds_grows_with_the_vector_by_a_small_multiple_of_its_size() {
         large <= small * 8 + 16 * 1024,
         "peak grew faster than the dimension: {small} then {large}"
     );
+
+    // The oversized source is larger than the earlier allocation window.
+    let oversized = MAX_DIMENSION * 4;
+    let mapping = mapping(2);
+    let body = source(oversized);
+    let window = PeakWindow::start(&ALLOC);
+    let error = document::parse(&mapping, "1", &body).unwrap_err();
+    assert_eq!(
+        error.caused_by.unwrap().reason,
+        format!("Vector dimension mismatch. Expected: 2, Given: {oversized}")
+    );
+    window
+        .check_below(16 << 10)
+        .expect("the invalid vector stays bounded");
 }

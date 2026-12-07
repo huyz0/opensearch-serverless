@@ -46,6 +46,8 @@ pub enum Shape {
     Bool,
     /// A float vector, in a Lucene HNSW graph.
     Vector,
+    /// A float vector stored as a binary doc value.
+    ExactVector,
     /// An `ip`: a 16-byte point and a sorted-set doc value of the same bytes.
     Ip,
     /// A `geo_point`: a two-dimension point and a packed doc value.
@@ -193,11 +195,25 @@ fn text_options(leaf: &Leaf) -> IndexOptions {
 }
 
 impl Spec {
+    /// The field schema for an exact-only vector.
+    pub(super) fn exact_vector() -> Self {
+        Self {
+            shape: Shape::ExactVector,
+            index_options: IndexOptions::None,
+            points: false,
+            norms: false,
+            doc_values: true,
+            store: false,
+            vector: None,
+        }
+    }
+
     /// The field `leaf` maps.
     pub fn of(leaf: &Leaf) -> Self {
         let index = flag(leaf, "index");
         let store = flag(leaf, "store");
-        let doc_values = !matches!(leaf.ty(), FieldType::Text) && flag(leaf, "doc_values");
+        let doc_values =
+            !matches!(leaf.ty(), FieldType::Text | FieldType::Knn) && flag(leaf, "doc_values");
         let (shape, index_options, points, norms) = match leaf.ty() {
             FieldType::Text => {
                 let gap = match leaf.get("position_increment_gap") {
@@ -340,7 +356,7 @@ impl Spec {
             let ty = match self.shape {
                 Shape::Keyword | Shape::Ip => DocValuesType::SortedSet,
                 Shape::Join => DocValuesType::Sorted,
-                Shape::Triangles => DocValuesType::Binary,
+                Shape::Triangles | Shape::ExactVector => DocValuesType::Binary,
                 Shape::Numeric => DocValuesType::Numeric,
                 _ => DocValuesType::SortedNumeric,
             };

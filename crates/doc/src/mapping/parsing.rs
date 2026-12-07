@@ -10,10 +10,10 @@ impl Mapping {
         stored: bool,
         previous: Option<super::knn_admission::Update<'_>>,
     ) -> Result<Self, MappingError> {
-        let mapping = Self::parse_unwrapped(text)
+        let mut mapping = Self::parse_unwrapped(text)
             .and_then(|m| m.check_join().map(|()| m))
             .map_err(MappingError::failed_to_parse)?;
-        mapping.check_knn(options)?;
+        mapping.apply_knn_mode(options, stored, previous.as_ref().map(|p| p.mapping))?;
         if !stored {
             mapping.check_new_knn_encoders()?;
             mapping.check_native_ann_admission(previous.as_ref().map(|p| p.mapping))?;

@@ -98,16 +98,15 @@ fn checked(d: f64) -> Result<f32, Failure> {
 
 /// The vector, once every element is read: its dimension and, in a cosine
 /// space, a norm other than zero.
-fn finish(leaf: &Leaf, vector: Vec<f32>) -> Result<Taken, Failure> {
+fn finish(leaf: &Leaf, vector: Vec<f32>, count: usize) -> Result<Taken, Failure> {
     let expected = dimension(leaf);
     // A model's field holds no dimension: the indexer checks it against the model.
     if expected != crate::mapping::KNN_NO_DIMENSION
-        && i64::try_from(vector.len()).ok() != Some(i64::from(expected))
+        && i64::try_from(count).ok() != Some(i64::from(expected))
     {
         return Err(fail(
             MappingError::illegal_argument(&format!(
-                "Vector dimension mismatch. Expected: {expected}, Given: {}",
-                vector.len()
+                "Vector dimension mismatch. Expected: {expected}, Given: {count}"
             )),
             "null",
         ));
@@ -155,9 +154,9 @@ fn take(leaf: &Leaf, name: &str, tok: &Tok) -> Result<Taken, Failure> {
         Tok::Null => Ok(Taken::Nothing),
         Tok::Num(t) => match java_parse_double(t) {
             None => Err(fail(MappingError::number_format(t), t)),
-            Some(d) => finish(leaf, vec![checked(d)?]),
+            Some(d) => finish(leaf, vec![checked(d)?], 1),
         },
-        Tok::BeginObject => finish(leaf, Vec::new()),
+        Tok::BeginObject => finish(leaf, Vec::new(), 0),
         Tok::Str(s) => Err(base64(name, s)),
         other => Err(fail(
             MappingError::unsupported("knn_vector value"),
@@ -194,14 +193,15 @@ impl Parser<'_, '_> {
 
     /// A vector's array, after its `[`: each element a component.
     pub(super) fn vector_array(&mut self, leaf: &Leaf, full: &str) -> Result<(), MappingError> {
-        // ALLOC: one vector, at most the dimension (16,000) floats.
-        let mut vector =
-            Vec::with_capacity(usize::try_from(dimension(leaf)).unwrap_or(0).min(16_000));
+        let expected = usize::try_from(dimension(leaf)).ok();
+        // ALLOC: up to the mapped dimension, or bounded by the body for model fields.
+        let mut vector = Vec::with_capacity(expected.unwrap_or(0).min(16_000));
+        let mut count = 0usize;
         let taken = loop {
             let tok = self.reader.next()?;
             let at = self.reader.at();
             let element = match &tok {
-                Tok::EndArray => break finish(leaf, vector),
+                Tok::EndArray => break finish(leaf, vector, count),
                 Tok::Num(t) => java_parse_double(t)
                     .ok_or_else(|| fail(MappingError::number_format(t), t))
                     .and_then(checked),
@@ -219,7 +219,12 @@ impl Parser<'_, '_> {
                 }
             };
             match element {
-                Ok(f) => vector.push(f),
+                Ok(f) => {
+                    count = count.saturating_add(1);
+                    if expected.is_none_or(|bound| count <= bound) {
+                        vector.push(f);
+                    }
+                }
                 Err(e) => break Err(e),
             }
         };

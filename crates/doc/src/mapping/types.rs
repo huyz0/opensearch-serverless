@@ -393,13 +393,12 @@ pub(crate) const ALIAS: &[Def] = &[p("path", Kind::NullString, Upd, D::Null)];
 /// `PercolatorFieldMapper.Builder.getParameters` (modules/percolator): `meta` alone.
 pub(crate) const PERCOLATOR: &[Def] = &[p("meta", Kind::Meta, Upd, D::Empty)];
 
-/// `KNNVectorFieldMapper.Builder.getParameters`, in its order. The stored,
-/// doc-values, mode, compression and engine parameters are read and
-/// refused as unsupported when set: the Lucene HNSW field this writer
-/// indexes has none of them.
+/// `KNNVectorFieldMapper.Builder.getParameters`, in its order. The store,
+/// mode, compression and engine parameters are read and refused when set.
+/// The index setting governs whether vector doc values are available.
 pub(crate) const KNN: &[Def] = &[
     only("store", Kind::Bool, Fixed, D::Bool(false)),
-    only("doc_values", Kind::Bool, Fixed, D::Bool(false)),
+    p("doc_values", Kind::Bool, Fixed, D::Bool(false)),
     p(
         "dimension",
         Kind::KnnDimension,

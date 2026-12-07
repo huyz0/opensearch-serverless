@@ -95,7 +95,7 @@ impl Shard<'_> {
                     // A logged write was checked when it was accepted: its
                     // percolator value is analysed again where the node can,
                     // and indexed as `failed` where it cannot.
-                    document::parse_checked(
+                    document::parse_checked_with_knn(
                         &self.mapping,
                         id,
                         routing,
@@ -104,6 +104,7 @@ impl Shard<'_> {
                             Some(a) => document::PercolatorPolicy::Replayed(a.as_ref()),
                             None => document::PercolatorPolicy::Trusted,
                         },
+                        self.index_knn,
                     )
                     .map_err(Refused::Mapping)?,
                 ),

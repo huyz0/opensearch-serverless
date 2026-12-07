@@ -82,6 +82,41 @@ fn index_knn_false_refuses_a_method_with_the_plugins_words() {
     assert_eq!(plain.status, 200, "{}", plain.text());
 }
 
+#[test]
+fn mapping_updates_on_an_exact_only_index_follow_the_stock_setting() {
+    let r = rig_knn(&MemoryBudget::new(&support::budget_config()), BUF, true);
+    let stock: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/stock-plugins/exact-only-update-recording.json"
+    ))
+    .expect("stock recording");
+    for case in stock["cases"].as_array().unwrap() {
+        let path = case["path"].as_str().unwrap();
+        if !matches!(
+            path,
+            "/flat" | "/flat/_mapping" | "/flat-dv-false" | "/flat-dv-false/_mapping"
+        ) {
+            continue;
+        }
+        let method = case["method"].as_str().unwrap();
+        let request = (!case["request"].is_null()).then(|| case["request"].to_string());
+        let reply = call(&r, method, path, request.as_deref());
+        assert_eq!(
+            u64::from(reply.status),
+            case["status"].as_u64().unwrap(),
+            "{method} {path}: {}",
+            reply.text()
+        );
+        let actual: serde_json::Value = serde_json::from_str(&reply.text()).unwrap();
+        let expected = &case["response"];
+        if reply.status == 400 {
+            assert_eq!(actual["error"]["type"], expected["type"]);
+            assert_eq!(actual["error"]["reason"], expected["reason"]);
+        } else if method == "GET" {
+            assert_eq!(&actual, expected);
+        }
+    }
+}
+
 // docs/specs/index-knn-setting AC-3
 #[test]
 fn index_knn_that_is_no_boolean_is_refused() {

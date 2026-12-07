@@ -168,7 +168,7 @@ impl Plan {
                         b.rescore_query_weight,
                         b.mode,
                     )
-                    .map_err(ShardError::engine)?;
+                    .map_err(ShardError::lucene)?;
                 }
                 Step::Ltr(b) => b.apply(&ctx, &mut hits)?,
             }

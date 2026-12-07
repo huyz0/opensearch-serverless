@@ -56,7 +56,7 @@ mod routes;
 mod slot;
 mod snapshot;
 mod split;
-mod stored_codec;
+pub(crate) mod stored_codec;
 mod tail;
 mod takeover;
 mod target;

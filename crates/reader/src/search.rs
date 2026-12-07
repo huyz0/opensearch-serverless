@@ -479,7 +479,8 @@ pub(crate) fn search_shared<S: BlobStore + 'static>(
                 // ALLOC: one explanation a hit, at most the result window.
                 .collect()
         } else {
-            explain::explain_hits(&searcher, &query, &hits.hits).map_err(ShardError::engine)?
+            explain::explain_hits_with_cause(&searcher, &query, &hits.hits)
+                .map_err(ShardError::lucene)?
         };
     }
     if !hits.hits.is_empty() {

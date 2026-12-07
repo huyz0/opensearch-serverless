@@ -393,3 +393,66 @@ fn shard_list_accepts_an_index_query_selector_with_path_precedence() {
         assert_eq!(asked, [(S3Op::Get, 1)], "{asked:?}");
     }
 }
+
+#[test]
+fn named_shard_pages_expand_aliases_once_and_resume_after_earlier_indices() {
+    let r = rig();
+    index(&r, "app-a", 1);
+    index(&r, "app-b", 2_500);
+    let mut scratch = vec![0; cluster_support::BUF];
+    for name in ["full", "twin"] {
+        r.descriptors
+            .create_alias(
+                &oss_format::AliasRecord::new(name, &["app-a", "app-b"]),
+                1,
+                &mut scratch,
+            )
+            .expect("alias");
+    }
+    let path = "/_list/shards/app-a,app-a,ful*,ful*,twin?format=json&h=index,shard";
+    let (first, asked) = sent(&r, || get(&r, path));
+    assert_eq!(first.status, 200, "{}", first.text());
+    assert_eq!(asked, [(S3Op::Get, 4), (S3Op::List, 1)], "{asked:?}");
+    let first: serde_json::Value = serde_json::from_slice(&first.body).expect("first page");
+    let rows = first["shards"].as_array().expect("shards");
+    assert_eq!(rows.len(), 2_000);
+    assert_eq!(rows[0]["index"], "app-a");
+    assert_eq!(rows[1999]["shard"], "1998");
+
+    let next = first["next_token"].as_str().expect("continuation");
+    let (second, asked) = sent(&r, || get(&r, &format!("{path}&next_token={next}")));
+    assert_eq!(second.status, 200, "{}", second.text());
+    assert_eq!(asked, [(S3Op::Get, 4), (S3Op::List, 1)], "{asked:?}");
+    let second: serde_json::Value = serde_json::from_slice(&second.body).expect("second page");
+    let rows = second["shards"].as_array().expect("remaining shards");
+    assert_eq!(rows.len(), 501);
+    assert_eq!(
+        rows[0],
+        serde_json::json!({"index": "app-b", "shard": "1999"})
+    );
+    assert_eq!(rows[500]["shard"], "2499");
+    assert!(second["next_token"].is_null());
+
+    let (invalid, asked) = sent(&r, || get(&r, "/_list/shards/app-*,t*in?format=json"));
+    assert_eq!(invalid.status, 400);
+    assert!(invalid.text().contains("only a trailing wildcard"));
+    assert_eq!(asked, [(S3Op::List, 1)]);
+}
+
+#[test]
+fn an_alias_at_the_member_limit_is_rejected_before_reading_its_members() {
+    let r = rig();
+    let names: Vec<_> = (0..1_000).map(|n| format!("missing-{n:04}")).collect();
+    let members: Vec<_> = names.iter().map(String::as_str).collect();
+    r.descriptors
+        .create_alias(
+            &oss_format::AliasRecord::new("full", &members),
+            1,
+            &mut vec![0; cluster_support::BUF],
+        )
+        .expect("alias");
+    let (refused, asked) = sent(&r, || get(&r, "/_list/shards/full?format=json"));
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert!(refused.text().contains("too many index targets"));
+    assert_eq!(asked, [(S3Op::Get, 1)], "{asked:?}");
+}
