@@ -21,17 +21,19 @@ use serde_json::Value;
 
 const BUF: usize = 1 << 16;
 const API: &str = "/_plugins/_security/api";
-const ADMIN: &str = "admin:Adm1n!Password";
-const INTERVAL: u64 = 10_000;
+pub(crate) const ADMIN: &str = "admin:Adm1n!Password";
+pub(crate) const INTERVAL: u64 = 10_000;
 
-struct Rig {
-    server: Server,
-    store: Arc<Emulator>,
-    now: Arc<AtomicU64>,
-    runtime: Arc<SecurityRuntime>,
+pub(crate) struct Rig {
+    pub(crate) server: Server,
+    pub(crate) store: Arc<Emulator>,
+    pub(crate) now: Arc<AtomicU64>,
+    pub(crate) runtime: Arc<SecurityRuntime>,
+    pub(crate) audit: Arc<oss_node::security_audit::Audit>,
+    pub(crate) lines: Arc<std::sync::Mutex<Vec<u8>>>,
 }
 
-fn rig() -> Rig {
+pub(crate) fn rig() -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let now = Arc::new(AtomicU64::new(1_000_000));
     let clock: Clock = {
@@ -69,12 +71,24 @@ fn rig() -> Rig {
             .with_stored_config(&blobs, "")
             .expect("stored"),
     );
+    let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let audit = oss_node::security_audit::Audit::start_with(
+        oss_node::security_setting::AuditSettings::none(),
+        Some(Box::new(oss_node::security_audit::Shared(Arc::clone(
+            &lines,
+        )))),
+        Box::new(|| 1_800_000_000_000),
+        Some((Arc::clone(&state), Arc::clone(&runtime))),
+    )
+    .expect("audit");
     let auth = Arc::new(Authenticator::new(Arc::clone(&state), clock));
     let router = routes(Router::new(), &service).expect("routes");
     let router = config_routes(router, &service, &state).expect("config routes");
+    let router =
+        oss_node::security_route::audit_routes(router, &service, &audit).expect("audit routes");
     let router = account_routes(router, &service, &state)
         .expect("account routes")
-        .with_guard(Arc::new(AuthGuard(auth, None)));
+        .with_guard(Arc::new(AuthGuard(auth, Some(Arc::clone(&audit)))));
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let server =
         Server::start(listener, support::server_config(), router, &budget).expect("starts");
@@ -83,10 +97,18 @@ fn rig() -> Rig {
         store,
         now,
         runtime,
+        audit,
+        lines,
     }
 }
 
-fn call(r: &Rig, auth: &str, method: &str, path: &str, body: Option<&str>) -> (u16, String) {
+pub(crate) fn call(
+    r: &Rig,
+    auth: &str,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> (u16, String) {
     let reply = support::request_as(
         r.server.local_addr(),
         method,
@@ -97,7 +119,7 @@ fn call(r: &Rig, auth: &str, method: &str, path: &str, body: Option<&str>) -> (u
     (reply.status, reply.text())
 }
 
-fn settings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+pub(crate) fn settings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
@@ -111,7 +133,7 @@ fn allow_writes(r: &Rig) {
     )]));
 }
 
-fn make_user(r: &Rig, name: &str) {
+pub(crate) fn make_user(r: &Rig, name: &str) {
     let put = call(
         r,
         ADMIN,

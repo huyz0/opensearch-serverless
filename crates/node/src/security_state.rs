@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
 
 use oss_blob::BlobStore;
-use oss_coordinator::security::{Config, Kind, StoredConfig};
+use oss_coordinator::security::{Config, Kind, StoredAudit, StoredConfig};
 use oss_doc::mapping::json::parse;
 use oss_format::DocKind;
 use oss_mem::{MemoryBudget, Pool, Reservation};
@@ -43,6 +43,9 @@ struct Inner {
 
 /// The name of the stored `securityconfig` in the settings set.
 pub const CONFIG_DOC: &str = "config";
+
+/// The name of the stored audit configuration in the settings set.
+pub const AUDIT_DOC: &str = "audit";
 
 /// The sixth set: the stored `securityconfig`, read with the other five
 /// ([ADR 0170](../../../docs/adr/0170-stored-security-config-and-persisted-security-settings.md)).
@@ -290,6 +293,8 @@ impl SecurityState {
             for (name, bytes) in snapshot.docs() {
                 if name == CONFIG_DOC {
                     config = config.with_stored(StoredConfig::from_stored(bytes));
+                } else if name == AUDIT_DOC {
+                    config = config.with_audit(StoredAudit::from_stored(bytes));
                 }
             }
         }
