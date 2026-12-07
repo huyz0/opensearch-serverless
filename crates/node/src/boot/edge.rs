@@ -223,6 +223,7 @@ mod tests {
         );
         config.security_front.proxy = Some(crate::security_setting::ProxySettings {
             subjects: Vec::new(),
+            subjects_dn: false,
             secret: Some(crate::security_setting::SecretDigest([7; 32])),
             user_header: "x-proxy-user".into(),
             roles_header: "x-proxy-roles".into(),

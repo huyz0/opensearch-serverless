@@ -61,6 +61,8 @@ pub fn admin_pair(
 #[cfg(feature = "writer")]
 mod audit;
 #[cfg(feature = "writer")]
+pub mod dn;
+#[cfg(feature = "writer")]
 mod jwt;
 #[cfg(feature = "writer")]
 mod ldap;

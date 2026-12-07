@@ -38,6 +38,14 @@ impl<'a> Admission<'a> {
         self.facts.and_then(|f| f.subject.as_deref())
     }
 
+    /// Whether [`Self::subject`] is the certificate's whole subject DN rather than one
+    /// attribute's value
+    /// ([ADR 0144](../../../docs/adr/0144-a-client-certificate-can-name-its-user-by-the-whole-subject-dn.md)).
+    pub fn subject_is_dn(&self) -> bool {
+        self.facts
+            .is_some_and(|f| f.subject.is_some() && f.subject_dn)
+    }
+
     /// The client's address as the edge saw it; `None` for a connection the edge did not vouch
     /// for.
     pub fn remote_address(&self) -> Option<std::net::SocketAddr> {

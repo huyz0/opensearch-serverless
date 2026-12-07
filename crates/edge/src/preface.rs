@@ -23,8 +23,11 @@ const SECRET: u8 = 0xE0;
 const SUBJECT: u8 = 0xE1;
 /// The type of the transport byte.
 const TRANSPORT: u8 = 0xE2;
-/// The most bytes a preface takes; a longer one is not sent.
-pub(crate) const MAX_PREFACE: usize = 512;
+/// The type of a verified certificate's whole subject DN, sent in place of [`SUBJECT`].
+const SUBJECT_DN: u8 = 0xE3;
+/// The most bytes a preface takes; a longer one is not sent. The largest the edge writes is
+/// 16 + 36 (IPv6) + 3 + the secret + 3 + 512 (a DN) + 4 bytes.
+pub(crate) const MAX_PREFACE: usize = 1024;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -48,6 +51,8 @@ pub(crate) struct Client {
     pub(crate) peer: SocketAddr,
     /// The verified certificate name, when the client presented one.
     pub(crate) subject: Option<Arc<str>>,
+    /// Whether `subject` is the whole subject DN rather than one attribute's value.
+    pub(crate) dn: bool,
 }
 
 impl Client {
@@ -56,6 +61,7 @@ impl Client {
         Self {
             peer,
             subject: None,
+            dn: false,
         }
     }
 }
@@ -92,7 +98,8 @@ pub(crate) fn encode(client: &Client, transport: Transport, secret: &str) -> Opt
     out.extend_from_slice(&[0, 0]);
     field(&mut out, SECRET, secret.as_bytes())?;
     if let Some(subject) = &client.subject {
-        field(&mut out, SUBJECT, subject.as_bytes())?;
+        let kind = if client.dn { SUBJECT_DN } else { SUBJECT };
+        field(&mut out, kind, subject.as_bytes())?;
     }
     field(&mut out, TRANSPORT, &[transport as u8])?;
     if out.len() > MAX_PREFACE {
@@ -133,6 +140,7 @@ mod tests {
         let client = Client {
             peer: "203.0.113.7:4242".parse().expect("addr"),
             subject: Some(Arc::from("alice")),
+            dn: false,
         };
         let p = encode(&client, Transport::Grpc, "sek").expect("fits");
         assert_eq!(&p[..12], &SIGNATURE);
@@ -146,6 +154,22 @@ mod tests {
         assert_eq!(&p[28..34], &[SECRET, 0, 3, b's', b'e', b'k']);
         assert_eq!(&p[34..42], &[SUBJECT, 0, 5, b'a', b'l', b'i', b'c', b'e']);
         assert_eq!(&p[42..], &[TRANSPORT, 0, 1, Transport::Grpc as u8]);
+    }
+
+    // docs/specs/security-parity AC-37
+    #[test]
+    fn a_whole_dn_travels_in_its_own_field_and_fits_the_bound() {
+        let dn = "x".repeat(crate::subject_dn::MAX_DN_BYTES);
+        let client = Client {
+            peer: "[2001:db8::1]:65535".parse().expect("addr"),
+            subject: Some(Arc::from(dn.as_str())),
+            dn: true,
+        };
+        let secret = "s".repeat(64);
+        let p = encode(&client, Transport::Grpc, &secret).expect("a largest DN fits");
+        assert_eq!(p.len(), 16 + 36 + 3 + 64 + 3 + 512 + 4);
+        let at = 16 + 36 + 3 + 64;
+        assert_eq!(&p[at..at + 3], &[SUBJECT_DN, 2, 0]);
     }
 
     #[test]
@@ -180,6 +204,7 @@ mod tests {
         let client = Client {
             peer: "192.0.2.1:1".parse().expect("addr"),
             subject: Some(Arc::from("x".repeat(MAX_PREFACE - fixed - 3).as_str())),
+            dn: false,
         };
         let p = encode(&client, Transport::H2, "s").expect("exactly the bound");
         assert_eq!(p.len(), MAX_PREFACE);
@@ -190,6 +215,7 @@ mod tests {
         let client = Client {
             peer: "192.0.2.1:1".parse().expect("addr"),
             subject: Some(Arc::from("x".repeat(MAX_PREFACE).as_str())),
+            dn: false,
         };
         assert!(encode(&client, Transport::H2, "s").is_none());
     }
