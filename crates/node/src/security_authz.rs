@@ -100,6 +100,8 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     (GET_POST, "/_opendistro/_ppl/_explain", SQL),
     (WRITES, "/_bulk", Rule::Bulk),
     (WRITES, "/{index}/_bulk", Rule::Bulk),
+    (WRITES, "/_bulk/stream", Rule::Bulk),
+    (WRITES, "/{index}/_bulk/stream", Rule::Bulk),
     (
         GET_POST,
         "/{index}/_search",
