@@ -43,6 +43,7 @@ mod server;
 mod shared;
 mod tenant;
 mod timed;
+mod token_param;
 mod trusted;
 
 pub use admission::{Decision, Permit, QueueEvent, SearchAdmission};

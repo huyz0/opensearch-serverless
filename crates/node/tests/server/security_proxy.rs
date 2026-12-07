@@ -221,7 +221,9 @@ fn no_handler_sees_the_proxy_headers_from_anyone() {
                 "x-proxy-roles=-",
                 "x-proxy-ext-dept=-",
                 "x-oss-proxy-secret=-",
-                "x-forwarded-for=192.0.2.7"
+                "x-forwarded-for=192.0.2.7",
+                "x-auth-token=-",
+                "query="
             ])
         );
     }
