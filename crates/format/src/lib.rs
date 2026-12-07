@@ -45,6 +45,7 @@ mod cluster_settings;
 mod descriptor;
 mod doc_set;
 mod error;
+mod holdings;
 mod index_record;
 mod json;
 mod json_write;
@@ -116,6 +117,11 @@ pub use doc_set::{
     doc_set_marker_key,
 };
 pub use error::FormatError;
+pub use holdings::{
+    HOLDINGS_CHUNKS, HOLDINGS_PREFIX, HoldingsChunk, MAX_EPHEMERAL_BYTES, MAX_HOLDING_NAME,
+    check_ephemeral, check_holding_name, decode_holdings_chunk, decode_holdings_owner,
+    encode_holdings_chunk, holdings_chunk_key, holdings_owner_key, holdings_owner_too_long,
+};
 pub use index_record::{
     EMPTY_SETTINGS, IndexRecord, MAX_SHARDS, NameRecord, ROUTING_SHARDS, SHARED_ROUTING_SHARDS,
 };

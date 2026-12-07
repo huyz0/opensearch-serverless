@@ -26,6 +26,7 @@
 pub mod lease;
 pub use lease::early_revoke;
 pub mod heads;
+pub mod holdings;
 pub mod placement;
 pub mod provider;
 pub mod routing;

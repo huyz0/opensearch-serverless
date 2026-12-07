@@ -60,3 +60,7 @@ src/lease/stamp.rs	new		the lifetime a node stamps on its own lease, longer unde
 src/lease/dead_hold.rs	new		a dead lease naming epochs kept between refreshes by a node that cannot reap it (docs/specs/dead-lease-read-backoff); the Java reads it every refresh
 src/lease/membership/count.rs	new		counts live cached leases without cloning the fleet for a response
 src/lease/membership/view.rs	new		borrowed membership inspection alongside the existing owned snapshot
+src/holdings.rs	new		per-node holdings records in the state store, owned by one process at a time and read by a repair coordinator (docs/specs/ebs-holdings); no Java counterpart
+tests/holdings/main.rs	new		tests of the holdings records over a counting MemState
+tests/holdings/counted.rs	new		a MemState wrapper counting calls and injecting faults for the holdings tests
+tests/holdings/fencing.rs	new		tests of claims, fencing and clearing of the holdings records

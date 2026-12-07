@@ -1,0 +1,12 @@
+# Holdings records: verified
+
+- AC-1: `ac1_a_change_writes_its_chunk_once_and_no_change_reads_or_writes_nothing` in crates/cluster/tests/holdings/main.rs
+- AC-2: `ac2_a_fresh_reader_finds_exactly_the_shards_held_with_one_read_a_chunk_and_no_listing`, `ac2_a_chunk_past_64_kib_is_read_whole_with_one_more_read` in crates/cluster/tests/holdings/main.rs
+- AC-3: `ac3_a_batch_writes_each_chunk_it_changes_once` in crates/cluster/tests/holdings/main.rs
+- AC-4: `ac4_a_restarted_process_takes_the_record_over_and_fences_the_old_one`, `ac4_a_claim_that_finds_a_newer_owner_on_its_reread_is_fenced`, `ac4_a_stale_chunk_conflicts_rereads_and_keeps_the_other_write`, `ac4_a_cleared_process_loses_its_claim_and_creates_no_chunk` in crates/cluster/tests/holdings/fencing.rs
+- AC-5: `ac5_an_ambiguous_write_error_ends_with_the_change_applied_once` in crates/cluster/tests/holdings/main.rs
+- AC-6: `ac6_bad_names_and_ids_are_refused_before_any_request`, `ac6_a_full_chunk_and_store_errors_are_returned_and_write_nothing` in crates/cluster/tests/holdings/main.rs
+- AC-7: `ac7_clear_deletes_repaired_chunks_and_keeps_the_rest`, `ac7_a_claim_racing_clear_keeps_the_owner_register_and_every_chunk` in crates/cluster/tests/holdings/fencing.rs
+- AC-8: `ac8_a_name_lives_in_the_same_chunk_on_every_node` in crates/cluster/tests/holdings/main.rs; `keys_are_under_the_base_and_the_versioned_prefix`, `a_chunk_round_trips_and_bad_ones_are_refused`, `names_and_ids_are_checked` in crates/format/src/holdings.rs
+
+Seen red, each planted in crates/cluster/src/holdings.rs and restored: the cached chunk never used fails AC-1, AC-4 and AC-6; the fence read removed fails AC-1, AC-3 and AC-4; the claim's "already names me" check removed fails AC-1 and AC-5; a remove from an absent chunk written anyway fails AC-1; a read buffer that never grows fails AC-2; a removal that wins over an add in one batch fails AC-3; a claim that takes the record back from a newer owner, a no-op on another process's chunk not rewritten, an absent chunk created without the owner read, or `clear` deleting an owner register that names another process, fails AC-4; a conflict that returns instead of rereading fails AC-4 and AC-6; an ambiguous error that returns instead of rereading fails AC-5; the `max_value` check removed, or `CapacityExceeded` or an unexpected status retried, fails AC-6; `clear` deleting at a generation read again just before the delete, stopping on an absent owner register, or ignoring `repaired`, fails AC-4 or AC-7.
