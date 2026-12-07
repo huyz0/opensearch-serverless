@@ -1,14 +1,20 @@
 //! The state store conformance kit seen failing
 //! (docs/specs/state-store/SPEC.md, AC-2): a small store that is correct
-//! with no fault, and one planted fault for each check.
+//! with no fault, and planted faults that each make one named check fail.
+//!
+//! Checks with no planted fault here, and why: `read_absent` and
+//! `create_applies` fail on any store that cannot hold a register at all,
+//! which no backend under test is; `shared_*` cross-client checks are
+//! planted together by two stores that do not share their view
+//! (`a_client_that_misses_another_clients_write_is_caught`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Barrier, Mutex};
 
 use oss_blob::register::{ABSENT_GENERATION, RegisterRead, initial_generation};
-use oss_blob::state::conformance::{Violation, check, check_shared};
+use oss_blob::state::conformance::{RACERS, Violation, check, check_shared, check_size_bound};
 use oss_blob::store::ListPage;
 use oss_blob::{BlobError, BlobResult, MemState, StateStore, SwapOutcome};
 
@@ -19,25 +25,44 @@ enum Fault {
     CreateOverwrites,
     ListIgnoresCursor,
     ListNeverTruncates,
+    ListTruncatesWhenFull,
+    ListCountsWrong,
+    ListReversed,
+    ListNoSize,
+    ListEmptyBeforePrefix,
+    DeletedStillListed,
     DeleteIgnoresGeneration,
     DeleteAbsentIsTrue,
+    DeleteKeepsValue,
     ConstantFirstGeneration,
     GenerationDecreases,
     SwapFromAbsentRefused,
-    NonAtomicSwap,
+    SwapAbsentKeyCreates,
+    SwapLosesValue,
+    ConflictNamesWrongGeneration,
     ConflictStillWrites,
+    NonAtomicSwap,
+    RaceLostUpdate,
+    SizeBoundTooHigh,
+    AcceptsOversize,
 }
 
 struct Toy {
     map: Mutex<BTreeMap<String, (u64, Vec<u8>)>>,
+    ghosts: Mutex<BTreeSet<String>>,
     fault: Fault,
+    barrier: Barrier,
+    first_racer: AtomicBool,
 }
 
 impl Toy {
     fn new(fault: Fault) -> Self {
         Self {
             map: Mutex::new(BTreeMap::new()),
+            ghosts: Mutex::new(BTreeSet::new()),
             fault,
+            barrier: Barrier::new(RACERS),
+            first_racer: AtomicBool::new(true),
         }
     }
 
@@ -55,61 +80,113 @@ impl Toy {
             .get(key)
             .map_or(ABSENT_GENERATION, |e| e.0)
     }
+
+    fn next(&self, expected: u64) -> BlobResult<u64> {
+        match expected {
+            ABSENT_GENERATION => self.first(),
+            g => Ok(g.saturating_add(1)),
+        }
+    }
+
+    // Every racer checks before any writes: the barrier makes the
+    // check-then-write race certain instead of likely.
+    fn racy_swap(&self, key: &str, expected: u64, value: &[u8]) -> BlobResult<SwapOutcome> {
+        let checked = self.held(key) == expected;
+        self.barrier.wait();
+        if !checked {
+            return Ok(SwapOutcome::Conflict(None));
+        }
+        let next = self.next(expected)?;
+        self.map
+            .lock()
+            .unwrap()
+            .insert(key.into(), (next, value.into()));
+        let first = self.first_racer.swap(false, Ordering::SeqCst);
+        if self.fault == Fault::RaceLostUpdate && !first {
+            return Ok(SwapOutcome::Conflict(None));
+        }
+        Ok(SwapOutcome::Applied(next))
+    }
 }
 
 impl StateStore for Toy {
+    fn max_value(&self) -> usize {
+        match self.fault {
+            Fault::SizeBoundTooHigh => 2048,
+            _ => 1024,
+        }
+    }
+
     fn read(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
         let map = self.map.lock().unwrap();
-        Ok(map.get(key).map(|(g, v)| {
-            buf[..v.len()].copy_from_slice(v);
-            RegisterRead {
-                generation: *g,
-                len: v.len(),
-            }
+        let Some((g, v)) = map.get(key) else {
+            return Ok(None);
+        };
+        let Some(front) = buf.get_mut(..v.len()) else {
+            return Err(BlobError::InvalidArgument("does not fit"));
+        };
+        front.copy_from_slice(v);
+        Ok(Some(RegisterRead {
+            generation: *g,
+            len: v.len(),
         }))
     }
 
     fn swap(&self, key: &str, expected: u64, value: &[u8]) -> BlobResult<SwapOutcome> {
-        if self.fault == Fault::NonAtomicSwap {
-            if self.held(key) != expected {
-                return Ok(SwapOutcome::Conflict(None));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-            let next = match expected {
-                ABSENT_GENERATION => self.first()?,
-                g => g.saturating_add(1),
-            };
-            self.map
-                .lock()
-                .unwrap()
-                .insert(key.into(), (next, value.into()));
-            return Ok(SwapOutcome::Applied(next));
+        let racy = matches!(self.fault, Fault::NonAtomicSwap | Fault::RaceLostUpdate);
+        if racy && key.ends_with("race") {
+            return self.racy_swap(key, expected, value);
+        }
+        let over = match self.fault {
+            Fault::AcceptsOversize => usize::MAX,
+            Fault::SizeBoundTooHigh => 1024,
+            _ => self.max_value(),
+        };
+        if value.len() > over {
+            return Err(BlobError::InvalidArgument("too long"));
         }
         let mut map = self.map.lock().unwrap();
         let held = map.get(key).map_or(ABSENT_GENERATION, |e| e.0);
         let expected = match self.fault {
             Fault::SwapIgnoresGeneration => held,
+            Fault::SwapAbsentKeyCreates if held == ABSENT_GENERATION => held,
             _ => expected,
         };
         if held != expected {
             if self.fault == Fault::ConflictStillWrites && held != ABSENT_GENERATION {
                 map.insert(key.into(), (held, value.into()));
             }
-            return Ok(SwapOutcome::Conflict(Some(held)));
+            let named = match self.fault {
+                Fault::ConflictNamesWrongGeneration => held.wrapping_add(3),
+                _ => held,
+            };
+            return Ok(SwapOutcome::Conflict(Some(named)));
         }
         let next = match (held, self.fault) {
             (ABSENT_GENERATION, Fault::SwapFromAbsentRefused) => {
                 return Ok(SwapOutcome::Conflict(Some(held)));
             }
-            (ABSENT_GENERATION, _) => self.first()?,
-            (g, Fault::GenerationDecreases) => g.saturating_sub(1),
-            (g, _) => g.saturating_add(1),
+            (g, Fault::GenerationDecreases) if g != ABSENT_GENERATION => g.saturating_sub(1),
+            (g, _) => self.next(g)?,
         };
-        map.insert(key.into(), (next, value.into()));
+        let stored = match self.fault {
+            Fault::SwapLosesValue if held != ABSENT_GENERATION => {
+                map.get(key).map(|e| e.1.clone()).unwrap_or_default()
+            }
+            _ => value.into(),
+        };
+        map.insert(key.into(), (next, stored));
         Ok(SwapOutcome::Applied(next))
     }
 
     fn create(&self, key: &str, value: &[u8]) -> BlobResult<SwapOutcome> {
+        let over = match self.fault {
+            Fault::SizeBoundTooHigh => 1024,
+            _ => self.max_value(),
+        };
+        if value.len() > over {
+            return Err(BlobError::InvalidArgument("too long"));
+        }
         let mut map = self.map.lock().unwrap();
         if let Some((held, _)) = map.get(key)
             && self.fault != Fault::CreateOverwrites
@@ -130,8 +207,11 @@ impl StateStore for Toy {
             (Some(g), _) => g == expected,
             (None, _) => false,
         };
-        if ok {
+        if ok && self.fault != Fault::DeleteKeepsValue {
             map.remove(key);
+            if self.fault == Fault::DeletedStillListed {
+                self.ghosts.lock().unwrap().insert(key.into());
+            }
         }
         Ok(ok)
     }
@@ -142,45 +222,86 @@ impl StateStore for Toy {
         prefix: &str,
         start_after: Option<&str>,
         max_keys: usize,
-        visit: &mut dyn FnMut(&str),
+        visit: &mut dyn FnMut(&str, u64),
     ) -> BlobResult<ListPage> {
         if max_keys == 0 {
             return Err(BlobError::InvalidArgument("empty page"));
+        }
+        if self.fault == Fault::ListEmptyBeforePrefix && start_after.is_some_and(|a| a < prefix) {
+            return Ok(ListPage {
+                keys: 0,
+                truncated: false,
+            });
         }
         let after = match self.fault {
             Fault::ListIgnoresCursor => None,
             _ => start_after,
         };
         let map = self.map.lock().unwrap();
-        let from = after.map_or(Bound::Included(prefix), Bound::Excluded);
-        let mut keys = map
+        let ghosts = self.ghosts.lock().unwrap();
+        let mut all: BTreeMap<&str, u64> = map
+            .iter()
+            .map(|(k, (_, v))| (k.as_str(), (v.len() as u64).saturating_add(8)))
+            .collect();
+        for g in ghosts.iter() {
+            all.entry(g.as_str()).or_insert(8);
+        }
+        let from = match after {
+            Some(a) if a >= prefix => Bound::Excluded(a),
+            _ => Bound::Included(prefix),
+        };
+        let mut keys: Vec<(&str, u64)> = all
             .range::<str, _>((from, Bound::Unbounded))
-            .map(|(k, _)| k.as_str())
-            .take_while(|k| k.starts_with(prefix));
-        let n = keys.by_ref().take(max_keys).inspect(|k| visit(k)).count();
-        let more = keys.next().is_some() && self.fault != Fault::ListNeverTruncates;
-        Ok(ListPage {
-            keys: n,
-            truncated: more,
-        })
+            .map(|(k, n)| (*k, *n))
+            .take_while(|(k, _)| k.starts_with(prefix))
+            .collect();
+        let more = keys.len() > max_keys;
+        keys.truncate(max_keys);
+        if self.fault == Fault::ListReversed {
+            keys.reverse();
+        }
+        for (k, n) in &keys {
+            visit(
+                k,
+                if self.fault == Fault::ListNoSize {
+                    0
+                } else {
+                    *n
+                },
+            );
+        }
+        let truncated = match self.fault {
+            Fault::ListNeverTruncates => false,
+            Fault::ListTruncatesWhenFull => keys.len() == max_keys,
+            _ => more,
+        };
+        let n = keys
+            .len()
+            .saturating_add(usize::from(self.fault == Fault::ListCountsWrong));
+        Ok(ListPage { keys: n, truncated })
     }
 }
 
 fn violation(fault: Fault) -> Violation {
-    check(&Toy::new(fault), "t/").expect_err("a planted fault passes the kit")
+    let toy = Toy::new(fault);
+    check(&toy, "t/")
+        .and_then(|()| check_size_bound(&toy, "t/"))
+        .expect_err("a planted fault passes the kit")
 }
 
 #[test]
-fn the_toy_store_without_a_fault_passes_both_kits() {
+fn the_toy_store_without_a_fault_passes_every_kit() {
     let toy = Toy::new(Fault::None);
     check(&toy, "t/").unwrap();
+    check_size_bound(&toy, "t/").unwrap();
     check_shared(&toy, &toy, "t/").unwrap();
 }
 
 #[test]
 fn mem_state_passes_and_cleans_up() {
-    let state = MemState::new(1 << 20);
+    let state = MemState::new(64 << 20);
     check(&state, "t/").unwrap();
+    check_size_bound(&state, "t/").unwrap();
     check_shared(&state, &state, "s/").unwrap();
     assert_eq!(state.bytes(), 0, "the kits delete what they wrote");
 }
@@ -192,31 +313,39 @@ fn each_planted_fault_is_caught_by_its_check() {
         (Fault::CreateOverwrites, "create_present_conflicts"),
         (Fault::ListIgnoresCursor, "list_after_cursor"),
         (Fault::ListNeverTruncates, "list_page_bound"),
+        (Fault::ListTruncatesWhenFull, "list_page_exact"),
+        (Fault::ListCountsWrong, "list_counts_keys"),
+        (Fault::ListReversed, "list_in_byte_order"),
+        (Fault::ListNoSize, "list_reports_size"),
+        (Fault::ListEmptyBeforePrefix, "list_cursor_before_prefix"),
+        (Fault::DeletedStillListed, "list_after_delete"),
         (Fault::DeleteIgnoresGeneration, "delete_wrong_generation"),
         (Fault::DeleteAbsentIsTrue, "delete_absent_is_false"),
+        (Fault::DeleteKeepsValue, "delete_current"),
         (
             Fault::ConstantFirstGeneration,
             "recreate_refuses_old_generation",
         ),
         (Fault::GenerationDecreases, "swap_generation_increases"),
         (Fault::SwapFromAbsentRefused, "swap_from_absent_creates"),
-        (Fault::NonAtomicSwap, "race_one_applies"),
+        (Fault::SwapAbsentKeyCreates, "swap_absent_key_conflicts"),
+        (Fault::SwapLosesValue, "swap_current_applies"),
+        (Fault::ConflictNamesWrongGeneration, "conflict_names_held"),
         (Fault::ConflictStillWrites, "swap_stale_conflicts"),
+        (Fault::NonAtomicSwap, "race_one_applies"),
+        (Fault::RaceLostUpdate, "race_winner_holds"),
+        (Fault::SizeBoundTooHigh, "max_value_accepted"),
+        (Fault::AcceptsOversize, "over_max_value_refused"),
     ];
     for (fault, want) in cases {
         assert_eq!(violation(fault).check, want, "{fault:?}");
     }
 }
 
-// Two clients that do not share their view: a write through one is not
-// seen by the other, as a stale follower read or a stale cache would.
-struct Split<'a>(&'a Toy, &'a Toy);
-
 #[test]
 fn a_client_that_misses_another_clients_write_is_caught() {
     let (a, b) = (Toy::new(Fault::None), Toy::new(Fault::None));
-    let split = Split(&a, &b);
-    let v = check_shared(split.0, split.1, "t/").unwrap_err();
+    let v = check_shared(&a, &b, "t/").unwrap_err();
     assert_eq!(v.check, "shared_read_after_write");
 }
 

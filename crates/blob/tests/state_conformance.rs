@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use oss_blob::emulator::http::S3Server;
-use oss_blob::state::conformance::{check, check_shared};
+use oss_blob::state::conformance::{check, check_shared, check_size_bound};
 use oss_blob::{
     BlobState, BlobStore, Credentials, Emulator, FsStore, MemState, Meter, S3Config, S3Op, S3Store,
     StateStore, SwapOutcome,
@@ -20,6 +20,7 @@ fn emulator() -> Arc<Emulator> {
 fn blob_state_over_the_emulator_passes() {
     let store = emulator();
     check(&BlobState::new(store.clone()), "conf/").unwrap();
+    check_size_bound(&BlobState::new(store.clone()), "conf/").unwrap();
     check_shared(
         &BlobState::new(store.clone()),
         &BlobState::new(store),
@@ -42,6 +43,7 @@ fn blob_state_over_the_s3_client_passes() {
         BlobState::new(Arc::new(S3Store::new(c).unwrap()))
     };
     check(&client(), "conf/").unwrap();
+    check_size_bound(&client(), "conf/").unwrap();
     check_shared(&client(), &client(), "conf/").unwrap();
 }
 
@@ -50,13 +52,15 @@ fn blob_state_over_the_fs_store_passes() {
     let dir = TempDir::new("state-conformance");
     let client = || BlobState::new(Arc::new(FsStore::new(dir.path()).unwrap()));
     check(&client(), "conf/").unwrap();
+    check_size_bound(&client(), "conf/").unwrap();
     check_shared(&client(), &client(), "conf/").unwrap();
 }
 
 #[test]
 fn mem_state_passes() {
-    let state = MemState::new(1 << 20);
+    let state = MemState::new(64 << 20);
     check(&state, "conf/").unwrap();
+    check_size_bound(&state, "conf/").unwrap();
     assert_eq!(state.bytes(), 0);
 }
 
@@ -110,7 +114,7 @@ fn the_adapter_makes_the_requests_the_direct_call_makes() {
     });
     let (_, s) = counted(meter, || {
         // LIST: through the adapter, compared with the direct call.
-        state.list("s/", None, 10, &mut |_| {}).unwrap()
+        state.list("s/", None, 10, &mut |_, _| {}).unwrap()
     });
     assert_eq!(d, s, "list");
     assert_eq!(s, [(S3Op::List, 1)]);

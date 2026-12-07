@@ -66,8 +66,10 @@ pub trait StateStore: Send + Sync {
     fn delete(&self, key: &str, expected: u64) -> BlobResult<bool>;
 
     /// Visits up to `max_keys` keys starting with `prefix`, in byte order,
-    /// after `start_after` if given. `visit` must not call back into the
-    /// store.
+    /// after `start_after` if given, with each register's stored length:
+    /// its 8-byte generation plus its value, as an object store lists it.
+    /// A page is consistent for each key but is not a snapshot, as on S3.
+    /// `visit` must not call back into the store.
     // LIST: the seam's one listing, a single bounded page; each caller
     // carries its own justification.
     fn list(
@@ -75,6 +77,6 @@ pub trait StateStore: Send + Sync {
         prefix: &str,
         start_after: Option<&str>,
         max_keys: usize,
-        visit: &mut dyn FnMut(&str),
+        visit: &mut dyn FnMut(&str, u64),
     ) -> BlobResult<ListPage>;
 }

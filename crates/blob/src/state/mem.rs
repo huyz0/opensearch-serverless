@@ -8,8 +8,8 @@ use std::sync::{Mutex, MutexGuard};
 use super::StateStore;
 use crate::error::{BlobError, BlobResult};
 use crate::register::{
-    ABSENT_GENERATION, MAX_REGISTER_VALUE, RegisterRead, SwapOutcome, initial_generation,
-    next_generation,
+    ABSENT_GENERATION, GENERATION_BYTES, MAX_REGISTER_VALUE, RegisterRead, SwapOutcome,
+    initial_generation, next_generation,
 };
 use crate::store::{ListPage, MAX_LIST_KEYS, check_key};
 
@@ -77,6 +77,11 @@ impl MemState {
         inner.bytes = after;
         Ok(())
     }
+}
+
+// The length an object store lists for a register of `len` value bytes.
+fn stored_len(len: usize) -> u64 {
+    u64::try_from(len.saturating_add(GENERATION_BYTES)).unwrap_or(u64::MAX)
 }
 
 fn check_value(value: &[u8]) -> BlobResult<()> {
@@ -151,7 +156,7 @@ impl StateStore for MemState {
         prefix: &str,
         start_after: Option<&str>,
         max_keys: usize,
-        visit: &mut dyn FnMut(&str),
+        visit: &mut dyn FnMut(&str, u64),
     ) -> BlobResult<ListPage> {
         let max = max_keys.min(MAX_LIST_KEYS);
         if max == 0 {
@@ -165,9 +170,13 @@ impl StateStore for MemState {
         let mut matching = inner
             .registers
             .range::<str, _>((from, Bound::Unbounded))
-            .map(|(k, _)| k.as_str())
-            .take_while(|k| k.starts_with(prefix));
-        let keys = matching.by_ref().take(max).inspect(|k| visit(k)).count();
+            .map(|(k, (_, v))| (k.as_str(), v.len()))
+            .take_while(|(k, _)| k.starts_with(prefix));
+        let keys = matching
+            .by_ref()
+            .take(max)
+            .inspect(|(k, len)| visit(k, stored_len(*len)))
+            .count();
         Ok(ListPage {
             keys,
             truncated: matching.next().is_some(),
@@ -229,7 +238,7 @@ mod tests {
         ));
         assert!(matches!(
             // LIST: in memory, the case under test.
-            state.list("p", None, 0, &mut |_| {}),
+            state.list("p", None, 0, &mut |_, _| {}),
             Err(BlobError::InvalidArgument(_))
         ));
         state.create("k", b"four").unwrap();
@@ -249,7 +258,7 @@ mod tests {
         let mut seen = Vec::new();
         let page = state
             // LIST: in memory, the case under test.
-            .list("p/", Some("a"), 10, &mut |k| seen.push(k.to_owned()))
+            .list("p/", Some("a"), 10, &mut |k, _| seen.push(k.to_owned()))
             .unwrap();
         assert_eq!(seen, ["p/1", "p/2"]);
         assert_eq!(

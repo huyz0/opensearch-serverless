@@ -55,10 +55,9 @@ impl StateStore for BlobState {
         prefix: &str,
         start_after: Option<&str>,
         max_keys: usize,
-        visit: &mut dyn FnMut(&str),
+        visit: &mut dyn FnMut(&str, u64),
     ) -> BlobResult<ListPage> {
         // LIST: one page, forwarded.
-        self.store
-            .list_prefix(prefix, start_after, max_keys, &mut |key, _| visit(key))
+        self.store.list_prefix(prefix, start_after, max_keys, visit)
     }
 }

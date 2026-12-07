@@ -1,9 +1,10 @@
 //! A conformance kit for [`StateStore`] backends. [`check`] runs every
-//! guarantee the roles rely on against one client, and [`check_shared`]
-//! runs the cross-client ones against two clients of one store. Each
-//! returns the first violation found. A new backend passes both before any
-//! role uses it. `tests/state_conformance_faults.rs` plants a faulty
-//! backend for each check, so the kit itself is seen failing.
+//! guarantee the roles rely on against one client, [`check_size_bound`]
+//! checks the backend's `max_value`, and [`check_shared`] runs the
+//! cross-client checks against two clients of one store. Each returns the
+//! first violation found. A new backend passes all three before any role
+//! uses it. `tests/state_conformance_faults.rs` plants faulty backends and
+//! lists, for each check, the fault that makes it fail, or why none can.
 //!
 //! An `Err` from a write is ambiguous (it may have applied), so the kit
 //! treats an error during the race as a lost race and judges the outcome
@@ -92,6 +93,26 @@ fn conflicts(check: &'static str, outcome: Result<SwapOutcome, BlobError>) -> Ch
     }
 }
 
+// A conflict that names a generation names the one held; `None` (an
+// object store that was refused without being told) is allowed.
+fn conflicts_naming(
+    check: &'static str,
+    outcome: Result<SwapOutcome, BlobError>,
+    held: u64,
+) -> Checked<()> {
+    match ok(check, outcome)? {
+        SwapOutcome::Conflict(None) => Ok(()),
+        SwapOutcome::Conflict(Some(g)) if g == held => Ok(()),
+        SwapOutcome::Conflict(Some(g)) => fail("conflict_names_held", (g, held)),
+        other => fail(check, other),
+    }
+}
+
+// The length an object store lists for a register of `len` value bytes.
+fn stored(len: usize) -> u64 {
+    u64::try_from(len).unwrap_or(u64::MAX).saturating_add(8)
+}
+
 /// Runs every single-client check against `store`, under keys starting
 /// with `prefix`, which must hold no keys yet. Deletes what it wrote when
 /// every check passes.
@@ -115,17 +136,53 @@ pub fn check(store: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
     Ok(())
 }
 
+/// Checks that a value of exactly `store.max_value()` bytes is stored and
+/// one byte more is refused without changing the register.
+///
+/// # Errors
+///
+/// The first [`Violation`] found.
+pub fn check_size_bound(store: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
+    let k = key(prefix, "big");
+    let max = store.max_value();
+    // ALLOC: max_value() bytes once, then one more; test support only.
+    let mut value = vec![b'v'; max];
+    let g = applied("max_value_accepted", store.create(&k, &value))?;
+    value.push(b'v');
+    if let Ok(SwapOutcome::Applied(g2)) = store.swap(&k, g, &value) {
+        let _ = store.delete(&k, g2);
+        return fail("over_max_value_refused", max);
+    }
+    let mut buf = [0u8; 8];
+    let held = match store.read(&k, &mut buf) {
+        Ok(Some(r)) => Some(r.generation),
+        // A buffer smaller than the value: the register is there; the
+        // generation is checked by the delete below.
+        Err(BlobError::InvalidArgument(_)) => Some(g),
+        Ok(None) => None,
+        Err(e) => return fail("over_max_value_refused", e),
+    };
+    if held != Some(g) || !ok("over_max_value_refused", store.delete(&k, g))? {
+        return fail("over_max_value_refused", (held, g));
+    }
+    Ok(())
+}
+
 /// Runs the cross-client checks: `a` and `b` are two clients of one store,
-/// such as two nodes. A write through one is seen by a read through the
-/// other, and a client that remembers a superseded generation is refused.
+/// such as two nodes. A write through one is seen by a read and a listing
+/// through the other, and a client that remembers a superseded generation
+/// is refused.
 ///
 /// # Errors
 ///
 /// The first [`Violation`] found.
 pub fn check_shared(a: &dyn StateStore, b: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
-    let k = key(prefix, "shared");
+    let k = key(prefix, "shared/k");
     let g1 = applied("shared_create", a.create(&k, b"a"))?;
     expect_value(b, &k, (g1, b"a"), "shared_read_after_write")?;
+    if listed_keys(b, &key(prefix, "shared/"), "shared_list_after_write")? != [k.as_str()] {
+        return fail("shared_list_after_write", &k);
+    }
     let g2 = applied("shared_swap", b.swap(&k, g1, b"b"))?;
     conflicts("shared_stale_swap_conflicts", a.swap(&k, g1, b"x"))?;
     expect_value(a, &k, (g2, b"b"), "shared_read_after_write")?;
@@ -138,10 +195,25 @@ pub fn check_shared(a: &dyn StateStore, b: &dyn StateStore, prefix: &str) -> Res
     if !ok("shared_delete", a.delete(&k, g2))? {
         return fail("shared_delete", "refused at the current generation");
     }
-    match read_value(b, &k, "shared_delete")? {
-        None => Ok(()),
-        found => fail("shared_delete", found),
+    if let Some(found) = read_value(b, &k, "shared_delete")? {
+        return fail("shared_delete", found);
     }
+    let left = listed_keys(b, &key(prefix, "shared/"), "shared_list_after_delete")?;
+    if !left.is_empty() {
+        return fail("shared_list_after_delete", left);
+    }
+    Ok(())
+}
+
+// ALLOC: the keys of one page of at most ten, test support only.
+fn listed_keys(store: &dyn StateStore, prefix: &str, check: &'static str) -> Checked<Vec<String>> {
+    let mut seen = Vec::with_capacity(4);
+    // LIST: one bounded page, the guarantee under check.
+    ok(
+        check,
+        store.list(prefix, None, 10, &mut |k, _| seen.push(key(k, ""))),
+    )?;
+    Ok(seen)
 }
 
 fn create_then_read(store: &dyn StateStore, reg: &str) -> Checked<u64> {
@@ -150,7 +222,7 @@ fn create_then_read(store: &dyn StateStore, reg: &str) -> Checked<u64> {
     }
     let g = applied("create_applies", store.create(reg, b"a"))?;
     expect_value(store, reg, (g, b"a"), "create_then_read")?;
-    conflicts("create_present_conflicts", store.create(reg, b"x"))?;
+    conflicts_naming("create_present_conflicts", store.create(reg, b"x"), g)?;
     expect_value(store, reg, (g, b"a"), "create_present_conflicts")?;
     Ok(g)
 }
@@ -159,16 +231,22 @@ fn swaps(store: &dyn StateStore, reg: &str, g: u64) -> Checked<u64> {
     for stale in [g.wrapping_add(7), ABSENT_GENERATION] {
         conflicts("swap_stale_conflicts", store.swap(reg, stale, b"x"))?;
     }
+    conflicts_naming(
+        "swap_stale_conflicts",
+        store.swap(reg, g.wrapping_add(7), b"x"),
+        g,
+    )?;
     expect_value(store, reg, (g, b"a"), "swap_stale_conflicts")?;
     let g2 = applied("swap_current_applies", store.swap(reg, g, b"b"))?;
     if g2 <= g {
         return fail("swap_generation_increases", (g, g2));
     }
     expect_value(store, reg, (g2, b"b"), "swap_current_applies")?;
-    conflicts(
-        "swap_absent_key_conflicts",
-        store.swap(&key(reg, "-none"), g, b"x"),
-    )?;
+    let none = key(reg, "-none");
+    conflicts("swap_absent_key_conflicts", store.swap(&none, g, b"x"))?;
+    if let Some(found) = read_value(store, &none, "swap_absent_key_conflicts")? {
+        return fail("swap_absent_key_conflicts", found);
+    }
     Ok(g2)
 }
 
@@ -266,38 +344,47 @@ fn race(store: &dyn StateStore, reg: &str) -> Checked<()> {
         }
     }
     let found = read_value(store, reg, "race_winner_holds")?;
-    match (winner, found) {
-        (Some((g2, v)), Some((held, value))) if held == g2 && value == [v] => {}
-        // Every racer lost on errors: an ambiguous write may have applied,
-        // but nothing reported Applied, so at most one value may be held.
-        (None, Some((held, value))) if errors > 0 && (held == g || value.len() == 1) => {}
-        other => return fail("race_winner_holds", (other, errors)),
+    let holds = match (winner, &found) {
+        (Some((g2, v)), Some((held, value))) => *held == g2 && value[..] == [v],
+        // Every racer lost, some on errors: an ambiguous write may have
+        // applied once, so the register holds the start or one racer's
+        // value at a later generation.
+        (None, Some((held, value))) if errors > 0 => {
+            (*held == g && value[..] == *b"0")
+                || (*held > g && value.len() == 1 && RACER_VALUES.contains(&value[0]))
+        }
+        _ => false,
+    };
+    if !holds {
+        return fail("race_winner_holds", (winner, found, errors));
     }
-    if let Some((held, _)) = read_value(store, reg, "race")? {
+    if let Some((held, _)) = found {
         let _ = store.delete(reg, held);
     }
     Ok(())
 }
 
+type Page = (Vec<(String, u64)>, bool);
+
 fn listing(store: &dyn StateStore, prefix: &str) -> Checked<Vec<(String, u64)>> {
     // ALLOC: four keys the listing writes and later deletes.
     let mut made = Vec::with_capacity(4);
-    for name in ["c", "a", "b"] {
+    for (name, value) in [("c", &b"ccc"[..]), ("a", b"a"), ("b", b"bb")] {
         let k = key(prefix, name);
-        let g = applied("listing", store.create(&k, b""))?;
+        let g = applied("listing", store.create(&k, value))?;
         made.push((k, g));
     }
     let outside = key(prefix.strip_suffix('/').unwrap_or(prefix), "x");
     if let SwapOutcome::Applied(g) = ok("listing", store.create(&outside, b""))? {
         made.push((outside, g));
     }
-    let page = |after: Option<&str>, max: usize| -> Checked<(Vec<String>, bool)> {
+    let page = |after: Option<&str>, max: usize| -> Checked<Page> {
         // ALLOC: at most three keys a page.
         let mut seen = Vec::with_capacity(3);
         // LIST: one bounded page, the guarantee under check.
         let got = ok(
             "listing",
-            store.list(prefix, after, max, &mut |k| seen.push(key(k, ""))),
+            store.list(prefix, after, max, &mut |k, n| seen.push((key(k, ""), n))),
         )?;
         if got.keys != seen.len() {
             return fail("list_counts_keys", (got, seen));
@@ -305,18 +392,55 @@ fn listing(store: &dyn StateStore, prefix: &str) -> Checked<Vec<(String, u64)>> 
         Ok((seen, got.truncated))
     };
     // ALLOC: at most three expected keys.
-    let names = |ks: &[&str]| -> Vec<String> { ks.iter().map(|k| key(prefix, k)).collect() };
+    let want = |ks: &[(&str, usize)], more: bool| -> Page {
+        (
+            ks.iter()
+                .map(|(k, n)| (key(prefix, k), stored(*n)))
+                // ALLOC: at most three expected keys.
+                .collect(),
+            more,
+        )
+    };
+    let (a, b, c) = (("a", 1), ("b", 2), ("c", 3));
     let all = page(None, 10)?;
-    if all != (names(&["a", "b", "c"]), false) {
+    if all
+        .0
+        .iter()
+        .map(|(k, _)| k)
+        .ne(want(&[a, b, c], false).0.iter().map(|(k, _)| k))
+    {
         return fail("list_in_byte_order", all);
     }
+    if all != want(&[a, b, c], false) {
+        return fail("list_reports_size", all);
+    }
+    let before = prefix.strip_suffix('/').unwrap_or(prefix);
+    let from_before = page(Some(before), 10)?;
+    if from_before != want(&[a, b, c], false) {
+        return fail("list_cursor_before_prefix", from_before);
+    }
     let after = page(Some(&key(prefix, "a")), 10)?;
-    if after != (names(&["b", "c"]), false) {
+    if after != want(&[b, c], false) {
         return fail("list_after_cursor", after);
     }
     let short = page(None, 2)?;
-    if short != (names(&["a", "b"]), true) {
+    if short != want(&[a, b], true) {
         return fail("list_page_bound", short);
+    }
+    let exact = page(None, 3)?;
+    if exact != want(&[a, b, c], false) {
+        return fail("list_page_exact", exact);
+    }
+    let (kb, gb) = made.remove(2);
+    if !ok("list_after_delete", store.delete(&kb, gb))? {
+        return fail(
+            "list_after_delete",
+            "refused delete at the current generation",
+        );
+    }
+    let rest = page(None, 10)?;
+    if rest != want(&[a, c], false) {
+        return fail("list_after_delete", rest);
     }
     Ok(made)
 }
