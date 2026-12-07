@@ -41,6 +41,7 @@ src/bitmap.rs	new		the bit helpers of the active-shard bitmap, split from the re
 src/claim.rs	new		what a slot claim found, split from the registry; no Java counterpart
 src/schedule_registry.rs	new		registration, removal and slot claims over the registry registers (alerting spec, slice 1); no Java counterpart
 src/monitors.rs	new		a tenant's monitors over the index register and the registry (alerting spec, slice 2); no Java counterpart
+src/monitors/types.rs	new		the values a monitor put and delete take and return; no Java counterpart
 src/doc_set/update.rs	new		update: a change rebuilt from the current document on every swap attempt; the Java has no read-modify-write set change
 src/doc_set/fenced.rs	new		get_versioned and put_if_unchanged: a change that lands only over the version the caller read
 src/alerts.rs	new		a monitor's alert register read and changed by compare-and-swap (alerting spec, slice 6); no Java counterpart

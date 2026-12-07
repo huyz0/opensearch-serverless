@@ -15,6 +15,7 @@ const PARAMS: &[&str] = &[
     "if_seq_no",
     "if_primary_term",
     "dryrun",
+    "deleteDelegateMonitors",
     "q",
     "refresh",
     "master_timeout",
@@ -25,6 +26,7 @@ const PARAMS: &[&str] = &[
 /// The parameters of the alerts list.
 const ALERTS: &[&str] = &[
     "monitorId",
+    "workflowIds",
     "severityLevel",
     "alertState",
     "sortString",
@@ -48,7 +50,7 @@ type Handler = fn(&AlertingService, &mut Request<'_>, &mut Response<'_>) -> Resu
 
 type Entry = (Method, &'static str, &'static [&'static str], Handler);
 
-fn table() -> [Entry; 22] {
+fn table() -> [Entry; 28] {
     use AlertingService as S;
     [
         (Method::Post, "/monitors", PARAMS, S::create),
@@ -73,6 +75,27 @@ fn table() -> [Entry; 22] {
         (Method::Get, "/monitors/{id}", PARAMS, S::get),
         (Method::Head, "/monitors/{id}", PARAMS, S::head),
         (Method::Delete, "/monitors/{id}", PARAMS, S::delete),
+        (Method::Post, "/workflows", PARAMS, S::create_workflow),
+        (Method::Put, "/workflows/{id}", PARAMS, S::update_workflow),
+        (Method::Get, "/workflows/{id}", PARAMS, S::get_workflow),
+        (
+            Method::Delete,
+            "/workflows/{id}",
+            PARAMS,
+            S::delete_workflow,
+        ),
+        (
+            Method::Post,
+            "/workflows/{id}/_execute",
+            PARAMS,
+            S::execute_workflow,
+        ),
+        (
+            Method::Post,
+            "/workflows/{id}/_acknowledge/alerts",
+            PARAMS,
+            S::acknowledge_chained,
+        ),
         (Method::Get, "/destinations", PARAMS, S::destinations),
         (Method::Get, "/destinations/{id}", PARAMS, S::destinations),
         (

@@ -147,8 +147,9 @@ pub use members::{
     decode_members, encode_digest, encode_members, lease_digest_key, lease_key, members_index_key,
 };
 pub use monitor_index::{
-    MAX_MONITOR_BYTES, MAX_MONITOR_ID_BYTES, MAX_MONITOR_INDEX_BYTES, MAX_MONITORS,
-    MAX_SCHEDULE_BYTES, MonitorEntry, MonitorIndex, monitor_content_key, monitor_index_key,
+    MAX_DELEGATE_REFS, MAX_DELEGATES, MAX_MONITOR_BYTES, MAX_MONITOR_ID_BYTES,
+    MAX_MONITOR_INDEX_BYTES, MAX_MONITORS, MAX_SCHEDULE_BYTES, MonitorEntry, MonitorIndex,
+    monitor_content_key, monitor_index_key,
 };
 pub use node_lease::{MAX_LEASE_BYTES, NodeLease, NodeLogEpoch, java_order};
 pub use node_log::{
