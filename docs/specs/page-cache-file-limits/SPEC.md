@@ -35,4 +35,8 @@ Bounds memory that was unbounded: the heap held by whole-file reads is at most `
 
 ## Switch
 
-All three variables are the switch; the defaults keep today's behaviour. They stay off until a measurement shows a heap bound that no search trips on the default workloads.
+The three settings are the switch; the defaults keep today's behaviour, and the `OSS_PAGE_CACHE_*` names are only the internal lookup the register answers through. They stay unset until a measurement shows a heap bound that no search trips on the default workloads. A bound too small for a node's pinned files makes its searches fail with an I/O error, and the register is cluster-wide, so set it from a measured peak.
+
+## Review
+
+Two independent reviews (2026-12-07): one approved; one approved with conditions (run the gate; a test showing the bound enforced; a warning when a value is raised to the floor). The floor edge is now tested. The enforcement test and the warning are left as follow-ups with the `_nodes/stats` counters.
