@@ -113,8 +113,19 @@ pub fn rig_full(
                 .ok()
                 .expect("one owner")
                 .with_ldap(d.clone());
-            let ldap = oss_node::security_ldap::Ldap::new(d).expect("directory settings");
-            (Arc::new(service), auth.with_directory(ldap))
+            let authz = d.authz.clone();
+            let ldap = oss_node::security_ldap::Ldap::new(d.clone()).expect("directory settings");
+            let mut auth = auth.with_directory(ldap);
+            if let Some(authz) = authz {
+                let roles = oss_node::security_ldap_authz::DirectoryRoles::new(
+                    Arc::new(oss_node::security_ldap::Ldap::new(d).expect("directory settings")),
+                    authz,
+                    Arc::clone(&state),
+                    Arc::clone(&clock),
+                );
+                auth = auth.with_directory_roles(Arc::new(roles));
+            }
+            (Arc::new(service), auth)
         }
     };
     let auth = Arc::new(auth);

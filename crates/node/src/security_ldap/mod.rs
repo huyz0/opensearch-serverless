@@ -51,6 +51,8 @@ pub struct LdapSettings {
     pub user_role_attribute: Option<String>,
     /// How many rounds of groups' own groups are read; 0 reads none.
     pub nested_depth: u8,
+    /// Directory roles for users of other domains; none when not configured.
+    pub authz: Option<crate::security_ldap_authz::AuthzSettings>,
     /// Certificate authorities trusted beside the public web roots.
     pub ca: Vec<rustls::pki_types::CertificateDer<'static>>,
 }
@@ -62,6 +64,17 @@ pub struct Login {
     pub name: String,
     /// The backend roles, from the user's groups.
     pub roles: Vec<String>,
+}
+
+/// What the directory says of a name looked up for its roles alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lookup {
+    /// One entry, and its roles.
+    Found(Vec<String>),
+    /// No entry, or more than one.
+    Unknown,
+    /// No host served the lookup, or an answer failed: the directory could not say.
+    Failed,
 }
 
 /// A configured directory.
@@ -137,6 +150,38 @@ impl Ldap {
         None
     }
 
+    /// The roles of `name`, found under the service account with no user bind, for a user
+    /// another domain authenticated
+    /// ([ADR 0143](../../../../docs/adr/0143-ldap-gives-roles-to-users-of-other-domains.md)).
+    #[must_use]
+    pub fn roles_of(&self, name: &str) -> Lookup {
+        if !clean(name) {
+            return Lookup::Unknown;
+        }
+        let s = &self.settings;
+        let Some(deadline) = Instant::now().checked_add(TIMEOUT) else {
+            return Lookup::Failed;
+        };
+        let Some(mut session) = self.open(deadline) else {
+            return Lookup::Failed;
+        };
+        let Some(find) = filter::encode(&filter::fill(&s.user_search, name)) else {
+            return Lookup::Unknown;
+        };
+        let mut wanted = vec![s.username_attribute.as_str()];
+        wanted.extend(s.user_role_attribute.as_deref());
+        let Some(mut found) = session.search(&s.user_base, &find, &wanted, 2) else {
+            return Lookup::Failed;
+        };
+        let Some(user) = found.pop().filter(|_| found.is_empty()) else {
+            return Lookup::Unknown;
+        };
+        match roles::of(s, &mut session, &user, |_| true) {
+            Some(roles) => Lookup::Found(roles),
+            None => Lookup::Failed,
+        }
+    }
+
     /// `name` with `password`, or `None` for any reason at all.
     #[must_use]
     pub fn login(&self, name: &str, password: &str) -> Option<Login> {
@@ -189,6 +234,7 @@ mod tests {
             role_name: "cn".to_owned(),
             user_role_attribute: None,
             nested_depth: 0,
+            authz: None,
             ca: Vec::new(),
         }
     }

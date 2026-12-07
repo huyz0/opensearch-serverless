@@ -191,6 +191,35 @@ impl Identity {
     pub fn token_roles(&self) -> Option<&[String]> {
         self.token_roles.as_deref()
     }
+
+    /// This identity with `extra` backend roles after its own, duplicates dropped, at most
+    /// `cap` in all; the identity itself when nothing is added or it has no token roles.
+    pub fn with_roles(self: &Arc<Self>, extra: &[String], cap: usize) -> Arc<Self> {
+        let Some(own) = &self.token_roles else {
+            return Arc::clone(self);
+        };
+        let new = |r: &&String| !own.contains(r);
+        if !extra.iter().any(|r| new(&r)) || own.len() >= cap {
+            return Arc::clone(self);
+        }
+        // ALLOC: at most `cap` role names, once a request for a looked-up user.
+        let mut roles = own.to_vec();
+        for role in extra {
+            if roles.len() >= cap {
+                break;
+            }
+            if !roles.contains(role) {
+                roles.push(role.clone());
+            }
+        }
+        Arc::new(Self {
+            name: Arc::clone(&self.name),
+            token_roles: Some(roles.into()),
+            attributes: Arc::clone(&self.attributes),
+            forwarded_for: self.forwarded_for,
+            delegated: self.delegated,
+        })
+    }
 }
 
 /// A refusal: sent as it is, in place of the route's answer.

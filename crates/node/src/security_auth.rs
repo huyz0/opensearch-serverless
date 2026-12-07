@@ -85,7 +85,7 @@ pub struct Authenticator {
     clock: Clock,
     jwt: Option<Jwt>,
     /// Which stored domain kind the token domain answers to.
-    jwt_kind: DomainKind,
+    pub(crate) jwt_kind: DomainKind,
     directory: Option<crate::security_ldap::Ldap>,
     directory_running: AtomicUsize,
     directory_passed: Mutex<HashMap<(String, u64), Directed>>,
@@ -100,6 +100,8 @@ pub struct Authenticator {
     )>,
     /// The trusted-proxy and anonymous domains in front of the others.
     pub(crate) front: crate::security_proxy::Front,
+    /// Directory roles for users of other domains, when configured.
+    pub(crate) directory_roles: Option<Arc<crate::security_ldap_authz::DirectoryRoles>>,
 }
 
 /// The cost a bcrypt hash asks for (`$2b$12$...`); past the cap when it is
@@ -152,6 +154,7 @@ impl Authenticator {
             token_failures: Mutex::new(HashMap::new()),
             obo: None,
             front: crate::security_proxy::Front::default(),
+            directory_roles: None,
         }
     }
 

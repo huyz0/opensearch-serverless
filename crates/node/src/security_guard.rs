@@ -121,6 +121,12 @@ impl Guard for AuthGuard {
             listed = domain.lists(req.subject());
             match domain.claim(req, &|| self.0.config()) {
                 Outcome::Admit(identity) => {
+                    let name = identity.name().to_owned();
+                    let identity = self.0.with_roles_of(
+                        crate::security_ldap_authz::Kind::Proxy,
+                        &name,
+                        identity,
+                    );
                     self.audit(
                         req,
                         Category::Authenticated,
@@ -152,6 +158,9 @@ impl Guard for AuthGuard {
                 Arc::from(format!("cert:{name}")),
                 vec![format!("cert:{name}")],
             );
+            let identity =
+                self.0
+                    .with_roles_of(crate::security_ldap_authz::Kind::Cert, name, identity);
             self.audit(
                 req,
                 Category::Authenticated,

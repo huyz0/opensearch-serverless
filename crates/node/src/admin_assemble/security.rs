@@ -132,11 +132,22 @@ pub(super) fn security(
     }
     let mut authenticator = Authenticator::new(Arc::clone(&state), Arc::clone(&clock))
         .with_domain(config.security_jwt.as_ref())
-        .with_front(&config.security_front, clock);
+        .with_front(&config.security_front, Arc::clone(&clock));
     if let Some(settings) = &config.security_ldap {
         let directory =
             crate::security_ldap::Ldap::new(settings.clone()).map_err(AssembleError::Security)?;
         authenticator = authenticator.with_directory(directory);
+        if let Some(authz) = &settings.authz {
+            let ldap = crate::security_ldap::Ldap::new(settings.clone())
+                .map_err(AssembleError::Security)?;
+            let roles = crate::security_ldap_authz::DirectoryRoles::new(
+                Arc::new(ldap),
+                authz.clone(),
+                Arc::clone(&state),
+                clock,
+            );
+            authenticator = authenticator.with_directory_roles(Arc::new(roles));
+        }
     }
     if let Some(obo) = obo {
         authenticator = authenticator.with_obo(obo, Arc::clone(&config.live.security));

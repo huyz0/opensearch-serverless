@@ -100,6 +100,7 @@ tests/server/security_proxy.rs	new		the trusted-proxy and anonymous domains thro
 tests/server/security_proxy_rig.rs	new		the rig of the trusted-proxy and anonymous server tests: a node with an edge preface
 tests/server/security_jwt_sources.rs	new		tests of the JWT custom header, URL parameter, several keys and optional exp
 tests/server/security_ldap_hosts.rs	new		tests of LDAP StartTLS, several hosts, nested groups and attribute roles
+tests/server/security_ldap_authz.rs	new		tests of directory roles for token users: TTL, flush, skip, breaker, stale
 tests/server/security_anonymous.rs	new		anonymous login and the authinfo client address through a running server
 src/index_delete/heads.rs	new		ShardHeads over the shard head registers
 src/index_delete/pins.rs	new		ShardPins over the live points in time, with a snapshot source hook
@@ -582,6 +583,8 @@ src/security_ldap/mod.rs	new		a login against an LDAP directory: bind, search, b
 src/security_ldap/ber.rs	new		the BER subset LDAP v3 messages use
 src/security_ldap/client.rs	new		one bounded LDAP connection and its bind and search
 src/security_ldap/filter.rs	new		LDAP search filters and the escaping of values
+src/security_ldap_authz_tests.rs	new		tests of the skip-users wildcard and the domain kinds
+src/security_ldap_authz.rs	new		directory roles for users other domains authenticated: cache, breaker, slots
 src/security_ldap/address.rs	new		a directory address and the host list of OSS_SECURITY_LDAP_URL
 src/security_ldap/dn.rs	new		the first RDN of a distinguished name, for roles named by a group DN
 src/security_ldap/roles.rs	new		a directory user's roles: attribute values, the role search and nested groups

@@ -249,6 +249,7 @@ mod security_ids_in_use;
 mod security_jwt;
 mod security_jwt_sources;
 mod security_ldap;
+mod security_ldap_authz;
 mod security_ldap_hosts;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;
