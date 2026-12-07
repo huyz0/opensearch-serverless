@@ -19,10 +19,10 @@ const PLUGIN_KEY: &str = "index.plugins.index_state_management.policy_id";
 const LEGACY_KEY: &str = "index.opendistro.index_state_management.policy_id";
 
 /// The most indices one request names.
-const MAX_NAMES: usize = 100;
+pub(super) const MAX_NAMES: usize = 100;
 
 /// The indices a request names, comma separated and literal.
-fn literals(req: &Request<'_>) -> Result<Vec<String>, RestError> {
+pub(super) fn literals(req: &Request<'_>) -> Result<Vec<String>, RestError> {
     let raw = req
         .path_param("index")
         .map(Cow::into_owned)
@@ -142,11 +142,11 @@ impl IsmService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let names = literals(req)?;
+        let mut marker = self.marker(req)?;
+        let names = self.targets(req, &mut marker)?;
         let raw = read_body(req, MAX_BODY_BYTES, "the body is over 64 KiB")?;
         let (policy_id, body) = policy_id_of(&raw)?;
         let state = body.get("state").and_then(Value::as_str);
-        let mut marker = self.marker(req)?;
         let mut doc = Self::doc_buffer(req)?;
         let stored = self
             .stored(&policy_id, &mut marker, &mut doc)?
@@ -266,11 +266,11 @@ impl IsmService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let names = literals(req)?;
+        let mut marker = self.marker(req)?;
+        let names = self.targets(req, &mut marker)?;
         let raw = read_body(req, MAX_BODY_BYTES, "the body is over 64 KiB")?;
         let (policy_id, body) = policy_id_of(&raw)?;
         let state = body.get("state").and_then(Value::as_str);
-        let mut marker = self.marker(req)?;
         let mut doc = Self::doc_buffer(req)?;
         let stored = self
             .stored(&policy_id, &mut marker, &mut doc)?
@@ -313,14 +313,14 @@ impl IsmService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let names = literals(req)?;
+        let mut marker = self.marker(req)?;
+        let names = self.targets(req, &mut marker)?;
         let raw = read_body(req, MAX_BODY_BYTES, "the body is over 64 KiB")?;
         let body: Value = if raw.is_empty() {
             Value::Null
         } else {
             serde_json::from_slice(&raw).map_err(|e| bad(format!("invalid body: {e}")))?
         };
-        let mut marker = self.marker(req)?;
         let mut doc = Self::doc_buffer(req)?;
         let uuids = self.existing(&names, &mut marker)?;
         let (mut updated, mut refused) = (0u32, Vec::new());
@@ -359,8 +359,8 @@ impl IsmService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let names = literals(req)?;
         let mut marker = self.marker(req)?;
+        let names = self.targets(req, &mut marker)?;
         let uuids = self.existing(&names, &mut marker)?;
         let (mut updated, mut refused) = (0u32, Vec::new());
         for (index, uuid) in names.iter().zip(&uuids) {
@@ -385,10 +385,10 @@ impl IsmService {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
-        let names = literals(req)?;
+        let mut marker = self.marker(req)?;
+        let names = self.targets(req, &mut marker)?;
         let show_policy = req.param("show_policy").is_some_and(|v| v == "true");
         let validate = req.param("validate_action").is_some_and(|v| v == "true");
-        let mut marker = self.marker(req)?;
         let mut doc = Self::doc_buffer(req)?;
         let mut body = serde_json::Map::new();
         let mut total = 0u32;

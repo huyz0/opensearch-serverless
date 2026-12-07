@@ -13,6 +13,7 @@ mod managed;
 mod noop;
 mod policy;
 mod routes;
+mod targets;
 mod templates;
 
 use std::sync::Arc;
