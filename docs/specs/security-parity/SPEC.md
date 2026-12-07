@@ -44,7 +44,7 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 
 - AC-1: a request under a proxied plugin prefix carrying `X-Proxy-User`, `X-Proxy-Roles`, `X-Proxy-Ext-Dept`, `X-Forwarded-For`, `Forwarded` and `X-Real-IP` reaches the upstream with none of them, and with exactly one `X-Forwarded-Host` and `X-Forwarded-Proto`, this node's, while `Authorization` and other headers still pass unchanged. Test: `a_request_reaches_the_upstream_whole_and_its_answer_comes_back` (crates/node/tests/plugin_proxy.rs, which now sends those headers).
 
-### Slice 7, first part (ids in use, `_msearch`, DLS refusals; [ADR 0137](../../adr/0137-authorization-by-resolved-names-and-per-item-checks.md))
+### Slice 7, first part (ids in use, `_msearch`, DLS refusals; [ADR 0150](../../adr/0150-authorization-by-resolved-names-and-per-item-checks.md))
 
 - AC-2: a user holding the cluster action `indices:data/read/scroll` and a DLS read on an index starts a scroll and continues it by id with no other grant, and every page carries only documents its role allows; a role that loses the action loses the id on the next page; a user without the action is refused before the id is read. Tests: `a_dls_user_with_the_scroll_action_continues_its_scroll_under_its_scope`, `a_scroll_id_gives_another_user_that_users_scope_and_needs_the_action` (crates/node/tests/server/security_ids_in_use.rs).
 - AC-3: a scroll id whose keep-alive is past the one-hour cap is not an id this node wrote, so a forged id cannot extend a view by a store write. Test: `an_id_with_a_keep_alive_past_the_cap_is_not_one_this_node_wrote` (crates/node/src/search_scroll_id.rs).

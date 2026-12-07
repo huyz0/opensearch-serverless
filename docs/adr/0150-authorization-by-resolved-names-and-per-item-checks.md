@@ -1,4 +1,4 @@
-# 0137: Authorization widens to resolved names, per-item checks, ids in use and plugin actions, and stays free of store reads
+# 0150: Authorization widens to resolved names, per-item checks, ids in use and plugin actions, and stays free of store reads
 
 **Status:** Accepted after two independent reviews, 2026-12-07 (both found: geospatial and ip2geo cannot take a cluster action; msearch items and the scope hook were described as existing and are new; alias handling and the system-index list needed the resolved targets; ids need clamps once every user can reach them; a `global` aggregation bypasses DLS; `_field_caps` and templates must keep refusing restricted grants)
 
