@@ -27,7 +27,6 @@ pub fn config_routes(
     for (method, path) in [
         (Method::Get, "/_plugins/_security/api/allowlist"),
         (Method::Put, "/_plugins/_security/api/allowlist"),
-        (Method::Get, "/_plugins/_security/api/ssl/certs"),
     ] {
         let service = Arc::clone(service);
         router = router.route(

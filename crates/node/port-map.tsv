@@ -911,3 +911,8 @@ tests/server/alerting_workflow_actions.rs	new		the actions of a chained trigger 
 src/ism_route/refresh.rs	new		the refresh of search analyzers: names the indices, with nothing to reload
 tests/server/ism_refresh.rs	new		the refresh of search analyzers against the stock shapes
 src/security_route/upgrade.rs	new		the configuration upgrade check and perform, answered as stock with nothing to upgrade
+src/boot/certs.rs	new		the node's certificate view made before assembly, its transport handler registered and its forwarder set
+src/security_certs.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/dlic/rest/api/ssl/CertificateInfo.java	the edge certificates as the certificate APIs print them; the transport handler
+src/security_certs/fanout.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/dlic/rest/api/ssl/TransportCertificatesInfoNodesAction.java	the certificates listing across lease-listed nodes, 32 at a time, failures counted
+src/security_certs/tests.rs	new		unit tests of the certificate view, its rendering and the fan-out
+src/security_route/certs.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/dlic/rest/api/CertificatesApiAction.java	the certificates and ssl/certs routes and their access rule

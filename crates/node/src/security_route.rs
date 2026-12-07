@@ -21,6 +21,7 @@ mod account;
 mod admin;
 mod audit;
 mod authinfo;
+mod certs;
 mod compat;
 mod dashboards;
 mod dirs;
@@ -36,6 +37,7 @@ pub(crate) use authinfo::who_of;
 pub use account::account_routes;
 pub use admin::{admin_refusal, config_routes};
 pub use audit::audit_routes;
+pub use certs::{CERTS_INFO_ACTION, certs_routes};
 pub use compat::{LEGACY_WARNING, compat_routes};
 pub use dashboards::dashboards_routes;
 pub use probes::probe_routes;
@@ -458,6 +460,7 @@ pub fn all(
     router: Router,
     service: &Arc<SecurityService>,
     state: &Arc<SecurityState>,
+    certs: &Arc<crate::security_certs::Certificates>,
 ) -> Result<Router, RouteError> {
     router
         .mount_for("security", |router| {
@@ -468,6 +471,7 @@ pub fn all(
             let router = probe_routes(router, service)?;
             let router = compat_routes(router, service, Some(state))?;
             let router = upgrade_routes(router, service)?;
+            let router = certs_routes(router, service, state, certs)?;
             account_routes(router, service, state)
         })?
         .with_legacy_prefix(

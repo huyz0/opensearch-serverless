@@ -2,6 +2,10 @@
 //! administrator themselves, split out of `security_authz.rs` to keep it under
 //! the size limit.
 
+use oss_rest::Method;
+
+use super::{GET, Rule};
+
 /// The management API's patterns, for every method: the handler decides.
 pub const HANDLER: &[&str] = &[
     "/_plugins/_security/api/actiongroups",
@@ -19,7 +23,6 @@ pub const HANDLER: &[&str] = &[
     "/_plugins/_security/api/permissionsinfo",
     "/_plugins/_security/api/securityconfig",
     "/_plugins/_security/api/securityconfig/config",
-    "/_plugins/_security/api/ssl/certs",
     "/_plugins/_security/api/internalusers",
     "/_plugins/_security/api/internalusers/{name}",
     "/_plugins/_security/api/user",
@@ -31,4 +34,17 @@ pub const HANDLER: &[&str] = &[
     "/_plugins/_security/api/tenants",
     "/_plugins/_security/api/tenants/{name}",
     "/_plugins/_security/api/tenancy/config",
+    "/_plugins/_security/api/_upgrade_check",
+    "/_plugins/_security/api/_upgrade_perform",
+];
+
+/// The certificate APIs, open to any authenticated user here: stock lets a non-administrator
+/// whose role grants `restapi:admin/ssl/certs/info` read them once
+/// `plugins.security.restapi.admin.enabled` is set, so the handler decides, and it refuses
+/// everyone else with the management API's own answers
+/// ([ADR 0145](../../../docs/adr/0145-certificate-info-reload-and-upgrade-check.md)).
+pub(super) const SSL: &[(&[Method], &str, Rule)] = &[
+    (GET, "/_plugins/_security/api/certificates", Rule::Open),
+    (GET, "/_plugins/_security/api/certificates/{nodeId}", Rule::Open),
+    (GET, "/_plugins/_security/api/ssl/certs", Rule::Open),
 ];
