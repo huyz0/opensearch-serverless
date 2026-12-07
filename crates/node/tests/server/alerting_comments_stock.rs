@@ -42,6 +42,15 @@ fn the_stock_comment_recording_replays_without_a_difference() {
 
 const COMMENTS: &str = "/_plugins/_alerting/comments";
 
+/// Holds the process-wide Painless switch on for a test that runs a trigger.
+fn painless() -> std::sync::MutexGuard<'static, ()> {
+    let guard = crate::support::PAINLESS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    guard
+}
+
 fn open_alert(r: &crate::alerting_routes::Rig) -> (String, String) {
     use crate::alerting_routes::{BASE, call, monitor};
     let mut body = monitor("commented", false);
@@ -60,6 +69,7 @@ fn open_alert(r: &crate::alerting_routes::Rig) -> (String, String) {
 #[test]
 fn a_comment_survives_an_acknowledge_of_its_alert() {
     use crate::alerting_routes::{BASE, call};
+    let _switch = painless();
     let r = rig_with(Arc::new(OneDoc));
     let (id, alert) = open_alert(&r);
     assert!(alert.starts_with(&format!("{id}.")), "{alert}");
@@ -92,6 +102,7 @@ fn a_comment_survives_an_acknowledge_of_its_alert() {
 #[test]
 fn a_set_holds_at_most_two_hundred_comments_of_four_kib() {
     use crate::alerting_routes::call;
+    let _switch = painless();
     let r = rig_with(Arc::new(OneDoc));
     let (_, alert) = open_alert(&r);
     let path = format!("{COMMENTS}/{alert}");
@@ -121,6 +132,7 @@ fn a_set_holds_at_most_two_hundred_comments_of_four_kib() {
 #[test]
 fn comment_bytes_stop_at_their_budget_and_leave_the_alerts_writable() {
     use crate::alerting_routes::{BASE, call};
+    let _switch = painless();
     let r = rig_with(Arc::new(OneDoc));
     let (id, alert) = open_alert(&r);
     let path = format!("{COMMENTS}/{alert}");
