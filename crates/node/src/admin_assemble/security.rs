@@ -90,8 +90,17 @@ pub(super) fn security(
         other => service.with_jwt_rules(other.as_ref().map(|j| j.rules.clone())),
     });
     let router = security_route::all(router, &service, &state).map_err(AssembleError::Route)?;
-    let audit = crate::security_audit::Audit::for_node(config.security_audit.clone())
-        .map_err(AssembleError::Security)?;
+    let audit = if stored {
+        crate::security_audit::Audit::start_with(
+            config.security_audit.clone(),
+            None,
+            Box::new(crate::security_audit::wall_millis),
+            Some((Arc::clone(&state), Arc::clone(&config.live.security))),
+        )
+    } else {
+        crate::security_audit::Audit::for_node(config.security_audit.clone())
+    }
+    .map_err(AssembleError::Security)?;
     let router = crate::security_route::audit_routes(router, &service, &audit)
         .map_err(AssembleError::Route)?;
     let authorizer = RouteAuthorizer::new(Arc::clone(&state)).with_audit(Arc::clone(&audit));

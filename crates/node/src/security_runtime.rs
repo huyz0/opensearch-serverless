@@ -23,6 +23,22 @@ pub const PASSWORD_REGEX: &str = "plugins.security.password.validation_regex";
 /// `plugins.security.password.validation_error_message`.
 pub const PASSWORD_MESSAGE: &str = "plugins.security.password.validation_error_message";
 
+/// `plugins.security.audit.type`: the sinks, a list (`internal_opensearch`, `log4j`...).
+pub const AUDIT_TYPE: &str = "plugins.security.audit.type";
+/// `plugins.security.audit.config.window_seconds`: how long events gather into one batch.
+pub const AUDIT_WINDOW: &str = "plugins.security.audit.config.window_seconds";
+/// The window when none is set, in seconds.
+pub const DEFAULT_AUDIT_WINDOW_SECS: u64 = 60;
+/// The shortest and longest window a setting may ask for, in seconds.
+pub const AUDIT_WINDOW_RANGE: (u64, u64) = (5, 300);
+
+/// `plugins.security.audit.config.webhook.url`.
+pub const WEBHOOK_URL: &str = "plugins.security.audit.config.webhook.url";
+/// `plugins.security.audit.config.webhook.allow_http`: post to `http` addresses.
+pub const WEBHOOK_PLAIN: &str = "plugins.security.audit.config.webhook.allow_http";
+/// `plugins.security.audit.config.webhook.allow_private`: reach private, loopback and link-local addresses.
+pub const WEBHOOK_PRIVATE: &str = "plugins.security.audit.config.webhook.allow_private";
+
 /// The longest password regular expression a setting may hold.
 pub const MAX_REGEX_BYTES: usize = 1024;
 
@@ -41,7 +57,7 @@ pub struct Disabled {
 }
 
 /// What the settings said at the last register read.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     /// `PUT` and `PATCH` of `securityconfig` are allowed.
     pub allow_config_write: bool,
@@ -53,6 +69,16 @@ pub struct Held {
     pub password_regex: Option<String>,
     /// The message shown when the rule refuses.
     pub password_message: Option<String>,
+    /// Whether audit events are indexed (`internal_opensearch` is a listed sink).
+    pub audit_index: bool,
+    /// Seconds events gather into one indexed batch.
+    pub audit_window_secs: u64,
+    /// The webhook address, when `webhook` is a listed sink.
+    pub audit_webhook: Option<String>,
+    /// Whether the webhook may use `http`.
+    pub audit_webhook_plain: bool,
+    /// Whether the webhook may reach private addresses.
+    pub audit_webhook_private: bool,
 }
 
 /// The security settings a node follows.
@@ -69,6 +95,23 @@ fn list(value: &str) -> Vec<String> {
         // ALLOC: one entry per listed name, at each register read that changed it.
         .map(str::to_owned)
         .collect()
+}
+
+impl Default for Held {
+    fn default() -> Self {
+        Self {
+            allow_config_write: false,
+            roles_enabled: None,
+            disabled: Vec::new(),
+            password_regex: None,
+            password_message: None,
+            audit_index: false,
+            audit_window_secs: DEFAULT_AUDIT_WINDOW_SECS,
+            audit_webhook: None,
+            audit_webhook_plain: false,
+            audit_webhook_private: false,
+        }
+    }
 }
 
 impl SecurityRuntime {
@@ -121,6 +164,26 @@ impl SecurityRuntime {
             .filter(|r| !r.is_empty() && r.len() <= MAX_REGEX_BYTES && regex::Regex::new(r).is_ok())
             .map(str::to_owned);
         next.password_message = held.value(PASSWORD_MESSAGE).map(str::to_owned);
+        next.audit_index = held
+            .value(AUDIT_TYPE)
+            .is_some_and(|v| list(v).iter().any(|t| t == "internal_opensearch"));
+        next.audit_webhook = held
+            .value(AUDIT_TYPE)
+            .filter(|v| list(v).iter().any(|t| t == "webhook"))
+            .and_then(|_| held.value(WEBHOOK_URL))
+            .filter(|u| !u.is_empty())
+            .map(str::to_owned);
+        let on = |key: &str| {
+            held.value(key)
+                .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        };
+        next.audit_webhook_plain = on(WEBHOOK_PLAIN);
+        next.audit_webhook_private = on(WEBHOOK_PRIVATE);
+        next.audit_window_secs = held
+            .value(AUDIT_WINDOW)
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|w| (AUDIT_WINDOW_RANGE.0..=AUDIT_WINDOW_RANGE.1).contains(w))
+            .unwrap_or(DEFAULT_AUDIT_WINDOW_SECS);
         let mut slot = self.held.write().unwrap_or_else(PoisonError::into_inner);
         if **slot != next {
             *slot = Arc::new(next);

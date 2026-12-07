@@ -305,6 +305,11 @@ pub fn assemble(
         knn_models.as_ref(),
         &plugin_settings,
     )?;
+    if let Some(security) = &security {
+        security
+            .audit
+            .attach_sink(Arc::clone(&bulk) as Arc<dyn oss_ext::doc_sink::DocSink>);
+    }
     let sec = get_route::security::install(&gets, security)?;
     if let Some(state) = &sec {
         search.set_read_scope(Arc::new(crate::security_scope::SecurityScope::new(

@@ -184,6 +184,36 @@ mod tests {
         assert!(!set.config().demand_paging);
     }
 
+    // docs/specs/page-cache-file-limits AC-6
+    #[test]
+    fn a_heap_bound_refuses_a_whole_file_open_before_it_fetches_a_byte() {
+        use lucene_store::{CachedBlobDirectory, DataOutput, Directory, InMemoryBlobStore};
+        let dir = oss_testkit::TempDir::new("page-cache-heap-refusal");
+        let b = budget(1 << 20);
+        let mut c = config(&dir.path().join("t"), 64 << 20);
+        c.page_cache_limits = crate::assemble_config::FileLimits {
+            heap_bytes: 300_000,
+            spill_bytes: 0,
+            demand_paging: false,
+        };
+        let (cache, _held) = build(&c, &b).expect("built");
+        let d = CachedBlobDirectory::new(InMemoryBlobStore::default(), cache, "idx");
+        for name in ["_0.doc", "_1.doc"] {
+            let mut out = d.create_output(name).expect("output");
+            out.write_bytes(&vec![7u8; 200_000]);
+            out.close().expect("closed");
+        }
+        let first = d.open("_0.doc").expect("fits");
+        assert_eq!(d.cache().stats().heap_open_bytes, 200_000);
+        let Err(refused) = d.open("_1.doc") else {
+            panic!("the open past the bound was refused");
+        };
+        let refused = refused.to_string();
+        assert!(refused.contains("heap budget"), "{refused}");
+        drop(first);
+        assert!(d.open("_1.doc").is_ok(), "the bound is returned on drop");
+    }
+
     // AC-1
     #[test]
     fn a_resident_bound_over_the_page_cache_pool_is_refused() {

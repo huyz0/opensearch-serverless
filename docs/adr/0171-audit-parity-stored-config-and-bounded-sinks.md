@@ -1,0 +1,28 @@
+# 0171: Audit parity: a stored audit configuration and bounded, default-off sinks
+
+**Status:** Accepted after two independent reviews, 2026-12-07
+
+## Context
+
+[ADR 0098](0098-audit-events-go-to-a-bounded-queue-and-a-local-sink.md) writes four categories to a log, configured by environment. The stock plugin has an editable `audit` and `compliance` configuration, more categories, and sinks that index events or post them to a webhook. The rules: S3 requests are the bill, so a sink's writes scale with nodes and windows, never with events; an idle node writes nothing; the request path never waits; memory is bounded; a flood by an unauthenticated client must not drive writes.
+
+## Decision (two independent reviewers agreed on every point below except where noted)
+
+- **The configuration** is the `audit` document in the `security/settings/` set ([ADR 0170](0170-stored-security-config-and-persisted-security-settings.md)), stock's `enabled`, `audit.*` and `compliance.*` fields validated as the plugin validates them, answered in the recorded shape plus this node's counters. `PUT audit/config` and `PATCH audit` store it; without stored configuration they answer stock's 403 as before. When a document is stored it decides what is recorded (categories, `ignore_users`, `enable_rest`); otherwise the node's settings do. Compliance read and write history is stored and shown but not raised: nothing here watches document reads and writes.
+- **Writing the audit configuration is always on record.** An `AUDIT_CONFIG_CHANGED` line, with the user, goes to the log before the change is stored, whatever the new configuration says, so a change that switches auditing off is itself recorded.
+- **Categories:** `BAD_HEADERS` is raised, with stored configuration, for an `Authorization` header that is neither basic nor bearer or whose basic credentials do not decode (without it such a request stays a `FAILED_LOGIN`, as before). `SSL_EXCEPTION`, the transport and security-index categories do not apply to this server.
+- **Sinks are cluster settings, not part of the stored document** (`plugins.security.audit.type`, a list: `internal_opensearch`, `webhook`; the log is always on). An address in the stored document would break ADR 0170's rule that the document holds no endpoint.
+- **`internal_opensearch` is off by default** (rule: a feature with a measured downside is a setting). A node that lists it queues events, gathers them for one window (default 60 s, 5 to 300 s, `plugins.security.audit.config.window_seconds`) and writes one bulk through the node's own `_bulk` service into `security-auditlog-YYYY.MM.DD`. The batcher blocks while there is no event, so an idle node makes no request. Cost at the default: at most 60 bulks an hour a node, the segments of one small batch each, and zero when quiet. A node without a writer (no sink attached) counts its events as `not_indexed` in `GET audit` and the log still has them: audit is never lost silently. Forwarding every node's batch to a writer was rejected: it multiplies segments by the node count (10,000 nodes at one batch a minute is about 167 bulks a second of fixed overhead during an attack).
+- **Caps.** Per window: 1000 events, and at most 50 of `FAILED_LOGIN` and `BAD_HEADERS` together, so an unauthenticated flood fills its own small budget and cannot crowd out `MISSING_PRIVILEGES` or a configuration change. What is dropped is counted (`dropped_window_cap`), appears as an `AUDIT_EVENTS_DROPPED` line in the batch, and a refused or failed bulk is counted (`dropped_sink_failed`). The queue stays bounded at 4,096 lines a sink; a full queue drops and counts as ADR 0098 does. The audit bulk is the node's own write and is not itself audited by a path rule: events are raised by the guard and the authorizer on requests, and an in-process write is neither.
+- **`webhook`** (off by default; `plugins.security.audit.config.webhook.url`): its own thread and queue, one POST of a JSON array a window, a 10 s deadline, no redirect followed, a 1 MiB body bound, no retry (a failed post is counted in `webhook.failed`). The address must be `https` (`http` only when `webhook.allow_http` is true), carry no credentials and be at most 2 KiB. Every address the name resolves to is checked inside the connection's own lookup, so a name that changes between a check and a connect cannot reach a loopback, private, link-local, unique-local, carrier-grade-NAT, multicast or unspecified address; `webhook.allow_private` lets an operator reach an internal collector. The address is never logged or returned in an answer.
+- **Jitter** between nodes is not added: windows start at each node's first event, which an attack makes simultaneous across nodes; the 60 s default and the caps bound the aggregate.
+
+## Where the two reviews differed
+
+Whether a non-writer node should use the bulk service (reviewer A: yes if it forwards) or fall back to the log (reviewer B: writers only, visible counter). They are the same design here: the sink is whatever the node attaches, and a node with none counts `not_indexed`. Window default 30 s against 60 s: 60 s, the lower request cost.
+
+## Consequences
+
+- A cluster that never lists a sink writes nothing new. One that lists `internal_opensearch` pays at most one small bulk a node a window while events arrive; the `s3-cost` effect is the writer's own commit cost, which the bulk path already meters.
+- Only categories this server raises are recorded; compliance history and `INDEX_EVENT` are not.
+- The webhook has no retry and no secret handling: credentials in the address are refused, and an endpoint that needs a token is not supported.

@@ -12,18 +12,20 @@ Three node-scope cluster settings, OpenSearch style (set with `PUT /_cluster/set
 - `serverless.page_cache.spill_bytes` (0 to 1 PiB, default 0): on a node with the disk tier (`OSS_PAGE_CACHE_DIR`, bootstrap), the most bytes of files streamed to local disk, where demand paging is unavailable, that may be open at once. 0 leaves the engine's default (unbounded). A node without the tier ignores it, because the register is shared.
 - `serverless.page_cache.demand_paging` (default true): false makes the engine read through, which is how a host that cannot or must not use `userfaultfd` runs and how this path is tested on a host that can.
 
-Not here: reporting the engine's counters (`heap_open_bytes`, `heap_opens`, `demand_paged_opens`, `disk_footprint_bytes`) in `_nodes/stats`; the node's stats service has no handle on the page cache yet.
+`GET /_nodes/stats` carries a `page_cache` section: `demand_paging_available`, `heap_open_bytes`, `heap_opens`, `demand_paged_opens`, `spill_open_bytes`, `spill_opens`, `disk_footprint_bytes`, `store_requests` and `store_fetched_bytes`, from one read of the cache's counters (no store request). A register heap bound under the 16 MiB floor is named in a start-up warning.
 
 ## Acceptance criteria
 
 - AC-1: with nothing set the limits are 0, 0 and true; non-numbers and out-of-range values are refused; a heap bound under 16 MiB is raised to it; a spill bound with no tier reads as 0.
 - AC-2: the page cache the node builds carries the configured `heap_budget`, `spill_budget` and `demand_paging`; with nothing set it is the engine's default.
 - AC-3: with demand paging off, the tier set and the bounds set, a search over a segment answers as with demand paging.
-- AC-4: the three keys are registered node settings, the register's value decides them whatever the environment says, and a variable set in the environment is ignored and named.
+- AC-4 (stats): the page cache's counters are reported in `_nodes/stats` under `page_cache`.
+- AC-5: the three keys are registered node settings, the register's value decides them whatever the environment says, a variable set in the environment is ignored and named, and a heap bound under the floor is named in a warning.
+- AC-6: a heap bound makes a whole-file open past it fail before any byte is fetched, and the bound is returned when the file's input drops.
 
 ## Test plan
 
-AC-1: `crates/node/src/boot/config/tests/resident.rs`. AC-2: unit test in `crates/node/src/page_cache_disk.rs`. AC-3: `crates/node/tests/page_cache_limits.rs`. AC-4: `crates/node/src/boot/persisted_tests.rs` and `the_nodes_settings_form_a_valid_registry`.
+AC-1: `crates/node/src/boot/config/tests/resident.rs`. AC-2: unit test in `crates/node/src/page_cache_disk.rs`. AC-3: `crates/node/tests/page_cache_limits.rs`. AC-4: the unit test in `crates/node/src/nodes_stats.rs`. AC-5: `crates/node/src/boot/persisted_tests.rs` and `the_nodes_settings_form_a_valid_registry`.
 
 ## S3 request budget
 
@@ -39,4 +41,4 @@ The three settings are the switch; the defaults keep today's behaviour, and the 
 
 ## Review
 
-Two independent reviews (2026-12-07): one approved; one approved with conditions (run the gate; a test showing the bound enforced; a warning when a value is raised to the floor). The floor edge is now tested. The enforcement test and the warning are left as follow-ups with the `_nodes/stats` counters.
+Two independent reviews (2026-12-07): one approved; one approved with conditions (run the gate; a test showing the bound enforced; a warning when a value is raised to the floor). The floor edge is now tested. The enforcement test (AC-6), the warning and the `_nodes/stats` counters were added after.
