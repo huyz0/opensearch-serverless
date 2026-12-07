@@ -77,6 +77,7 @@ struct Items {
     system: crate::security_authz::SystemGuard,
     name: String,
     token: Option<Vec<String>>,
+    attributes: Vec<(Box<str>, Box<str>)>,
     action: &'static str,
     salt: Arc<str>,
 }
@@ -94,7 +95,8 @@ impl ItemScope for Items {
         let user = match &self.token {
             Some(roles) => Who::token(&self.name, roles),
             None => Who::stored(&self.name),
-        };
+        }
+        .with_attributes(&self.attributes);
         let names = names
             .iter()
             .map(|n| elements(n))
@@ -160,6 +162,7 @@ impl ReadScope for SecurityScope {
             system: self.system.clone(),
             name: identity.name().to_owned(),
             token: identity.token_roles().map(<[String]>::to_vec),
+            attributes: identity.attributes().to_vec(),
             action,
             salt: Arc::clone(&self.salt),
         }))

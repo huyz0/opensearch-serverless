@@ -99,6 +99,20 @@ impl User {
                 // ALLOC: none.
                 _ => Vec::new(),
             },
+            values: match doc.get("attributes") {
+                // ALLOC: one pair each, bounded by the stored document.
+                Some(Json::Obj(members)) => members
+                    .iter()
+                    .filter_map(|(k, v)| match v {
+                        // ALLOC: one pair each, bounded by the stored document.
+                        Json::Str(s) => Some((k.clone(), s.clone())),
+                        _ => None,
+                    })
+                    // ALLOC: the collected pairs, bounded by the stored document.
+                    .collect(),
+                // ALLOC: none.
+                _ => Vec::new(),
+            },
         }
     }
 
