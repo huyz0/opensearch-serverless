@@ -229,6 +229,8 @@ mod security_authn;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_authz;
 mod security_builtin;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod security_compat_routes;
 mod security_config_api;
 mod security_dashboards;
 mod security_dashboards_capabilities;

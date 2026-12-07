@@ -11,10 +11,7 @@ use oss_blob::emulator::faults::Faults;
 use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::security_auth::{AuthGuard, Authenticator};
-use oss_node::security_route::{
-    SecurityService, account_routes, audit_routes, authinfo_route, config_routes,
-    dashboards_routes, probe_routes, routes,
-};
+use oss_node::security_route::{SecurityService, audit_routes};
 use oss_node::security_state::{Clock, SecurityState};
 use oss_rest::{Router, Server};
 
@@ -120,19 +117,14 @@ pub fn rig_full(
         }
     };
     let auth = Arc::new(auth);
-    let router = routes(Router::new(), &service).expect("routes");
-    let router = config_routes(router, &service, &state).expect("config routes");
-    let router = dashboards_routes(router, &service).expect("dashboards routes");
-    let router = probe_routes(router, &service).expect("probe routes");
-    let router = account_routes(router, &service, &state).expect("account routes");
+    // Every security route as a node mounts them, legacy prefix included.
+    let router = oss_node::security_route::all(Router::new(), &service, &state).expect("routes");
     let audit = oss_node::security_audit::Audit::for_node(
         oss_node::security_setting::AuditSettings::none(),
     )
     .expect("audit off");
     let router = audit_routes(router, &service, &audit).expect("audit routes");
-    let router = authinfo_route(router, &state)
-        .expect("authinfo")
-        .with_guard(Arc::new(AuthGuard(Arc::clone(&auth), None)));
+    let router = router.with_guard(Arc::new(AuthGuard(Arc::clone(&auth), None)));
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let server =
         Server::start(listener, support::server_config(), router, &budget).expect("starts");
