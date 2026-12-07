@@ -91,8 +91,9 @@ impl Edge {
             (Some(cert), Some(key), Some(_)) => Some(tls::quic(cert, key).map_err(EdgeError::Tls)?),
             _ => None,
         };
-        let certificates = match (&config.cert, &config.key) {
-            (Some(cert), Some(_)) if acceptor.is_some() || quic_crypto.is_some() => Some(
+        // The certificates a TLS listener serves, for the certificate APIs.
+        let certificates = match &config.cert {
+            Some(cert) if acceptor.is_some() || quic_crypto.is_some() => Some(
                 cert_info::of_files(cert, config.client_ca.as_deref()).map_err(EdgeError::Tls)?,
             ),
             _ => None,

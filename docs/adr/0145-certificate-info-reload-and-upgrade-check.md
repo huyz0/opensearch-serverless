@@ -20,7 +20,7 @@ Here TLS ends at each node's in-process edge (`OSS_EDGE_TLS_CERT`/`_KEY`, client
 ## Decision
 
 1. **One in-memory view of each node's edge certificates,** set when the edge loads its material and replaced atomically with each reload. The view holds the parsed fields of the key-material chain and the client-CA certificates. No API reads a file or the store, except reload, which reads the files.
-2. **`GET api/certificates[/{nodeId}]` fans out** to every lease-listed live node with a new transport action, following `tasks_all.rs` (32 at a time; 3 s per node; overall deadline from `timeout`, default 10 s, at most 30 s; one reply at most 64 KiB).
+2. **`GET api/certificates[/{nodeId}]` fans out** to every lease-listed live node with a new transport action, following `tasks_all.rs` (32 at a time; 3 s per node; overall deadline from `timeout`, default 10 s, at most 30 s; one reply at most 16 KiB, every reply and the body built from them reserved from the request-body pool before any node is asked, a `429` when it does not fit). Only nodes whose lease has not expired are asked.
    - `_nodes.total`, `successful` and `failed` count the lease-listed nodes, as `_nodes` does.
    - A node that fails or times out is counted in `failed` and listed in `failures`.
    - `{nodeId}` takes `_local`, `_all`, or comma-separated node ids. An id that no lease lists is left out. `_local` or this node's own id sends no message.
@@ -46,7 +46,7 @@ Here TLS ends at each node's in-process edge (`OSS_EDGE_TLS_CERT`/`_KEY`, client
    - **Success:** `{"message":"updated http certs"}`.
    - **Concurrency and scope:** reloads are serialised by a node-wide lock, so a second reload waits. Handshakes already started finish on the configuration they began with; open connections keep theirs. Only the receiving node reloads, so an operator calls each node directly. A load balancer reaches only whichever node answers.
    - **Audit:** each attempt is audited: who made it, the node, the old and new serial and `not_after`, and the outcome.
-5. **`_upgrade_check`** answers `{"status":"OK","upgradeAvailable":false}`. **`_upgrade_perform`** answers `400` `Unable to upgrade, no differences found in 'roles' config`. Both apply stock's `configs` and `entities` checks: an unknown config is `400` `Found invalid configuration option, valid options are: ...`, and a config other than `roles` is `400` `Unsupported configurations for upgrade, [...]`. The reserved configuration is code, so a bundled difference never exists.
+5. **`_upgrade_check`** answers `{"status":"OK","upgradeAvailable":false}`. **`_upgrade_perform`** answers `400` `Unable to upgrade, no differences found in 'roles' config`. Both read `configs` as stock's `CType.fromStringValues` does: an unknown name is ignored (stock logs it; its `Found invalid configuration option` refusal can no longer be reached), a known config other than `roles` is `400` `Unsupported configurations for upgrade, [...]`, and names only stock ignores leave nothing to compare (`Unable to upgrade, no differences found` on a perform). `entities` only narrows which roles a perform patches, so with no difference it changes nothing. The reserved configuration is code, so a bundled difference never exists.
 6. **Authorization.**
    - **SSL endpoints** (`certificates`, `ssl/certs`, `reloadcerts`): stock serves them only to its super admin (an admin client certificate), or, with `plugins.security.restapi.admin.enabled`, to a user whose roles grant `restapi:admin/ssl/certs/info` (or `restapi:admin/ssl/certs/reload` for reload). This server already answers `ssl/certs` with stock's `403` `Access denied` to every administrator and the management API's refusal to anyone else, as stock does by default. When the persisted cluster setting `plugins.security.restapi.admin.enabled` is true (off by default; a cluster setting, as [ADR 0170](0170-stored-security-config-and-persisted-security-settings.md) makes stock's `restapi.*` node settings), a caller whose roles grant the action through cluster permissions is served, `all_access` included. Anyone else keeps the refusal. An admin certificate DN (`admin_dn`) has no counterpart yet.
    - **Route rule:** the route authorizer lets these routes through to any authenticated caller (`Rule::Open`, as `api/account`), because a role, not only an administrator, may be granted them; the handler then answers every refusal above. The management routes' authorizer check, which admits administrators only, would refuse a granted role before the handler could see it.
@@ -79,7 +79,7 @@ Two independent reviews, both "accept with changes". Both required:
 - stock's reload checks (validity, the DN and SAN check, no-op on no change, sessions dropped);
 - an all-or-nothing swap across the TCP and HTTP/3 listeners, serialised;
 - bounded file reads;
-- exact stock messages and statuses (403 for an unknown `certType`, the `'roles'` message, the `configs` and `entities` checks, the `keystore is not initialized` body);
+- exact stock messages and statuses (403 for an unknown `certType`, the `'roles'` message, the `configs` check, the `keystore is not initialized` body);
 - the exact action names and the deprecated routes;
 - `not_before` fixed and documented.
 

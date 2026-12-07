@@ -39,6 +39,16 @@ fn dates_and_addresses_are_javas_forms() {
     assert_eq!(instant(1_796_659_581), "2026-12-07T16:06:21Z");
     assert_eq!(instant(-1), "1969-12-31T23:59:59Z");
     assert_eq!(instant(253_402_300_799), "9999-12-31T23:59:59Z");
+    assert_eq!(instant(-11_670_998_400), "1600-02-29T00:00:00Z");
+    assert_eq!(instant(-8_515_238_400), "1700-03-01T00:00:00Z");
+    assert_eq!(instant(-2_203_977_600), "1900-02-28T00:00:00Z");
+    assert_eq!(instant(-2_203_891_200), "1900-03-01T00:00:00Z");
+    assert_eq!(instant(4_107_456_000), "2100-02-28T00:00:00Z");
+    assert_eq!(instant(4_107_542_400), "2100-03-01T00:00:00Z");
+    assert_eq!(instant(13_569_379_200), "2399-12-31T00:00:00Z");
+    assert_eq!(instant(13_574_563_200), "2400-02-29T00:00:00Z");
+    assert_eq!(instant(13_574_649_600), "2400-03-01T00:00:00Z");
+    assert_eq!(instant(-62_135_596_800), "0001-01-01T00:00:00Z");
     assert_eq!(ip(&[10, 0, 0, 1]).as_deref(), Some("10.0.0.1"));
     let mut v6 = [0u8; 16];
     v6[15] = 1;
