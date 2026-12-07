@@ -14,6 +14,7 @@ A Rust serverless OpenSearch: stateless reader, writer and coordinator nodes ove
 - **Small modules:** under 500 lines ideally, 1,000 at most, one concern, private by default, public items documented.
 - **`unsafe` only the guaranteed-safe way:** safe first, then only the patterns in [docs/unsafe.md](docs/unsafe.md), each block with a local allow and a `// SAFETY:` comment (`unsafe-code` skill).
 - **Bounded memory, streaming everywhere:** reserve before allocating, pooled buffers, bounded channels, no whole-body reads; request-path allocations carry `// ALLOC: <bound>` ([ADR 0004](docs/adr/0004-bounded-memory-and-streaming.md)).
+- **Settings are persisted, not env:** operational knobs are cluster or index settings (settings API, persisted, dynamic where possible); `OSS_*` env only for bootstrap and node-local values read before cluster state; no new env knobs, move any you touch ([principles](docs/principles.md#settings)).
 - **Switches:** new behaviour behind a setting, on by default only when measured with no downside; no downside, no switch ([principles](docs/principles.md#switches-and-defaults)).
 - **Tests use emulators only** (in-process S3 emulator, RustFS, fs store); nothing needs Docker. **≥95% line coverage;** never lower a threshold or delete a test to pass a check (`test-coverage` skill).
 - **Never claim a test passed, a gate ran or a number was measured without having done it.** Emulator numbers are provisional.
