@@ -3,6 +3,7 @@
 
 pub mod async_search;
 pub mod blob;
+pub mod copy_confirm;
 pub mod held;
 pub mod lease;
 pub mod meta;

@@ -64,3 +64,5 @@ src/holdings.rs	new		per-node holdings records in the state store, owned by one 
 tests/holdings/main.rs	new		tests of the holdings records over a counting MemState
 tests/holdings/counted.rs	new		a MemState wrapper counting calls and injecting faults for the holdings tests
 tests/holdings/fencing.rs	new		tests of claims, fencing and clearing of the holdings records
+src/copies.rs	new		EBS-mode copy counts: which holders a writer asks and when confirmations are enough (docs/specs/ebs-copy-confirm); no Java counterpart
+tests/copies.rs	new		tests of the copy-count rules over hand-built leases
