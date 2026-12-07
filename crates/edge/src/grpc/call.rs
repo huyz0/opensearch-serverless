@@ -104,7 +104,8 @@ fn request_head(
             u64::try_from(length)
                 .map_err(|_| Status::new(RESOURCE_EXHAUSTED, "request length overflow"))?,
         ),
-        end_of_stream: length == 0,
+        // Framing is determined by the known Content-Length above.
+        end_of_stream: false,
         trusted: context
             .subject
             .zip(shared.config.trusted_secret.as_ref().map(|s| s.expose())),
@@ -187,6 +188,24 @@ mod tests {
         .expect("head");
         let head = String::from_utf8(head.to_vec()).expect("ASCII");
         assert!(head.contains("authorization: Basic dTpw\r\n"));
+        assert!(head.contains("content-length: 2\r\n"));
+        assert!(!head.contains("content-length: 999"));
+        let empty = request_head(
+            &Context {
+                shared: &shared,
+                headers: &headers,
+                subject: None,
+            },
+            "GET",
+            "/_cluster/health",
+            0,
+        )
+        .expect("empty head");
+        assert!(
+            String::from_utf8(empty.to_vec())
+                .expect("ASCII")
+                .contains("content-length: 0\r\n")
+        );
         assert!(head.contains("securitytenant: private\r\n"));
         assert!(!head.contains("x-oss-client-"));
         shared.config.trusted_secret = Some(crate::config::Secret::new("verified-secret"));
