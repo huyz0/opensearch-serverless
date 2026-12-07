@@ -200,6 +200,8 @@ pub struct KnnField {
     pub byte: bool,
     /// Whether the vectors are half floats (`data_type: half_float`).
     pub half_float: bool,
+    /// Whether the vectors are bit vectors (`data_type: binary`); `dimension` counts bits.
+    pub binary: bool,
     /// Whether the extended method is Disk HNSW.
     pub disk_hnsw: bool,
     /// Whether the index stores the values without an ANN graph.
@@ -213,6 +215,14 @@ impl KnnField {
     #[must_use]
     pub fn with_half_float(mut self, half_float: bool) -> Self {
         self.half_float = half_float;
+        self
+    }
+
+    /// The field with its `data_type` binary or not: its vectors are then bytes of eight bits.
+    #[must_use]
+    pub fn with_binary(mut self, binary: bool) -> Self {
+        self.binary = binary;
+        self.byte |= binary;
         self
     }
 
@@ -240,6 +250,7 @@ impl KnnField {
             },
             byte: false,
             half_float: false,
+            binary: false,
             disk_hnsw: false,
             exact_only: false,
             supports_rescore: false,

@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use oss_coordinator::security::{access_denied, cache_flushed, permissionsinfo};
+use oss_coordinator::security::{
+    Answer, Config, Who, access_denied, cache_flushed, permissionsinfo,
+};
 use oss_rest::{JSON, Method, Request, Response, RouteError, Router};
 
 use super::SecurityService;
@@ -105,9 +107,32 @@ pub fn config_routes(
             if let Some(refused) = flush.admin_only(req)? {
                 return resp.send(refused.status, JSON, refused.body.as_bytes());
             }
-            held.invalidate();
+            held.flush();
             let done = cache_flushed();
             resp.send(done.status, JSON, done.body.as_bytes())
         },
     )
+}
+
+/// The plugin's refusal of `name` for a management route, unless `name`
+/// holds `all_access`.
+pub fn admin_refusal(config: &Config, who: Who<'_>) -> Option<Answer> {
+    let name = who.name;
+    let roles = config.roles_of(who);
+    if config.is_admin(who) || config.grants_admin(&roles) {
+        return None;
+    }
+    // ALLOC: one message on a refused request.
+    let mut text = String::new();
+    oss_doc::mapping::json::write_str(
+        &mut text,
+        &format!(
+            "No permission to access REST API: User {name} with Security roles [{}] does not have any role privileged for admin access. No client TLS certificate found in request",
+            roles.join(", ")
+        ),
+    );
+    Some(Answer {
+        status: 403,
+        body: format!(r#"{{"status":"FORBIDDEN","message":{text}}}"#),
+    })
 }

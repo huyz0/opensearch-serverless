@@ -93,6 +93,9 @@ pub(super) fn configure_vector(
         Some(NativeVectorFormat::HalfFloat) => {
             KnnVectorsFormat::hnsw_half_float(spec.m, spec.beam_width)
         }
+        Some(NativeVectorFormat::Hamming) => {
+            KnnVectorsFormat::hnsw_hamming(spec.m, spec.beam_width)
+        }
         Some(NativeVectorFormat::DiskHnsw) => {
             KnnVectorsFormat::hnsw_disk(0, spec.m, spec.beam_width)
         }

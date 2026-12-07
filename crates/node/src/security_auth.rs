@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use oss_coordinator::security::{DomainKind, admissible, basic};
@@ -41,12 +41,15 @@ pub enum Refusal {
 
 struct Passed {
     hash: String,
+    /// The node's flush count when the check passed.
+    flushes: u64,
 }
 
 /// A directory user's login that passed, and when.
 struct Directed {
     identity: Arc<Identity>,
     at: u64,
+    flushes: u64,
 }
 
 /// The directory logins that run at once, a pool of their own: a slow
@@ -75,6 +78,8 @@ pub struct Authenticator {
     directory: Option<crate::security_ldap::Ldap>,
     directory_running: AtomicUsize,
     directory_passed: Mutex<HashMap<(String, u64), Directed>>,
+    /// Password hashes checked against a stored user, remembered checks aside.
+    checked: AtomicU64,
     /// Failed tokens in the current window: one shared bucket, so forged
     /// subjects grow nothing.
     token_failures: Mutex<HashMap<String, (u64, u32)>>,
@@ -125,6 +130,7 @@ impl Authenticator {
             directory: None,
             directory_running: AtomicUsize::new(0),
             directory_passed: Mutex::new(HashMap::new()),
+            checked: AtomicU64::new(0),
             token_failures: Mutex::new(HashMap::new()),
             obo: None,
         }
@@ -202,6 +208,12 @@ impl Authenticator {
         lock(&self.passed).len()
     }
 
+    /// How many passwords were checked against a stored user's hash, which a
+    /// remembered check skips: a measure of bcrypt work, for a test or a metric.
+    pub fn checked(&self) -> u64 {
+        self.checked.load(Ordering::SeqCst)
+    }
+
     fn slot(&self) -> Option<Slot<'_>> {
         let before = self.running.fetch_add(1, Ordering::SeqCst);
         if before >= self.slots {
@@ -246,6 +258,8 @@ impl Authenticator {
     ///
     /// [`Refusal`].
     pub fn authenticate(&self, user: &str, password: &str) -> Result<Arc<str>, Refusal> {
+        // Taken before the check, so a flush while it runs is not missed.
+        let flushes = self.state.flushes(user);
         let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
         let now = (self.clock)();
         let stored = config.user(user).filter(|u| !u.hash.is_empty());
@@ -253,7 +267,9 @@ impl Authenticator {
         if let Some(stored) = stored {
             let mut passed = lock(&self.passed);
             match passed.get(&key) {
-                Some(p) if p.hash == stored.hash => return Ok(Arc::from(user)),
+                Some(p) if p.hash == stored.hash && p.flushes == flushes => {
+                    return Ok(Arc::from(user));
+                }
                 Some(_) => {
                     passed.remove(&key);
                 }
@@ -266,6 +282,9 @@ impl Authenticator {
         let slot = self.slot().ok_or(Refusal::Throttled)?;
         // A missing user is checked against the decoy: same cost, never right.
         let hash = stored.map_or(self.decoy.as_str(), |u| u.hash.as_str());
+        if stored.is_some() {
+            self.checked.fetch_add(1, Ordering::SeqCst);
+        }
         let right = stored.is_some()
             && cost_of(hash) <= MAX_COST
             && bcrypt::verify(password, hash).unwrap_or(false);
@@ -285,6 +304,7 @@ impl Authenticator {
             key,
             Passed {
                 hash: stored.hash.clone(),
+                flushes,
             },
         );
         Ok(Arc::from(user))
@@ -407,6 +427,8 @@ impl Authenticator {
         user: &str,
         password: &str,
     ) -> Result<Arc<Identity>, Refusal> {
+        // Taken before the directory is asked, so a flush while it runs is not missed.
+        let flushes = self.state.flushes(user);
         let now = (self.clock)();
         if self.throttled(user, now) {
             return Err(Refusal::Throttled);
@@ -419,7 +441,9 @@ impl Authenticator {
         {
             let mut passed = lock(&self.directory_passed);
             match passed.get(&key) {
-                Some(p) if now.saturating_sub(p.at) < DIRECTORY_TTL_MILLIS => {
+                Some(p)
+                    if now.saturating_sub(p.at) < DIRECTORY_TTL_MILLIS && p.flushes == flushes =>
+                {
                     return Ok(Arc::clone(&p.identity));
                 }
                 Some(_) => {
@@ -452,6 +476,7 @@ impl Authenticator {
             Directed {
                 identity: Arc::clone(&identity),
                 at: now,
+                flushes,
             },
         );
         Ok(identity)
