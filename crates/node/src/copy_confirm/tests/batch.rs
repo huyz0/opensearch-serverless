@@ -156,15 +156,6 @@ fn ac11_a_name_the_record_cannot_hold_is_refused_before_any_copy() {
             "{uuid:?}"
         );
     }
-    let over = CopyConfirmRequest {
-        base: Some((1, 1)),
-        ..ask(1)
-    };
-    assert_eq!(
-        f.holder.confirm(&over),
-        refused(Refusal::NeedWhole),
-        "an increment"
-    );
     assert!(f.copier.asked.lock().unwrap().is_empty());
     assert!(recorded(&f.state).is_empty());
 }

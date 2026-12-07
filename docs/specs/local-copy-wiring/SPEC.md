@@ -9,7 +9,7 @@
 - Node-local variables, read once at start (the copy directory is a disk of this node, not a cluster choice):
   - `OSS_LOCAL_COPY_DIR`: the directory; empty (the default) is off and the node runs as before. The extents live in its `extents` subdirectory, so a directory named by mistake loses nothing outside that at start.
   - `OSS_LOCAL_COPY_BYTES`: the most bytes of extents held, at least 1 MiB; required with a directory.
-  - `OSS_LOCAL_COPY_MAX_EXTENTS`: the most extents held, and the most named by open shards (default 100,000, at most 10,000,000). The index and the named extents reserve 320 B an extent from `open_indexes` at start (32 MiB at the default) and the node refuses to start if the pool cannot hold it.
+  - `OSS_LOCAL_COPY_MAX_EXTENTS`: the most extents held, and the most named by open shards (default 100,000, at most 10,000,000). The index, the named extents and the held shards' pins (EBS mode, docs/specs/ebs-copy-confirm) reserve 400 B an extent from `open_indexes` at start (40 MiB at the default) and the node refuses to start if the pool cannot hold it.
   - `OSS_LOCAL_COPY_BYTES_PER_SECOND`: the copy's pace (default 128 MiB/s).
   - A directory together with `OSS_PAGE_CACHE_DIR` is refused: both would keep the same bytes on disk. Disk HNSW spill staging and skip-resident prefetch need the page cache's disk tier, so they are off on a node with local copies.
 - With a directory, the reader's store is `LocalFirst` over the hedged S3 store: a range inside a held extent is read from disk, everything else as before. The writer's and janitor's calls do not go through it.

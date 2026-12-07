@@ -40,14 +40,14 @@ pub(super) fn run(
                 shared.stale.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
+            // One copy of an extent at a time, with a holder's too.
+            let _claim = shared.claim(extent);
             let blob = [Blob::extent(key, *offset, *len)];
             let mut copied = copier.copy(&blob, into, &mut buf);
-            if copied == Err(BlobError::CapacityExceeded) {
-                let (fits, names) = evict::make_room(&shard, *len, extents, shared);
-                evict::delete_all(into, &names, shared);
-                if fits {
-                    copied = copier.copy(&blob, into, &mut buf);
-                }
+            if copied == Err(BlobError::CapacityExceeded)
+                && evict::make_room(&shard, *len, (into, extents), shared)
+            {
+                copied = copier.copy(&blob, into, &mut buf);
             }
             match copied {
                 Ok(report) => {
@@ -90,7 +90,7 @@ fn named_now(shared: &Shared, key: &str, offset: u64, len: u64) -> bool {
 /// After a copy, lets the extent go again if its shard moved on while it
 /// was copied (the let-go then found no file to delete, and this one would
 /// be held by nothing), or holds it again if it was named again since.
-fn settle(extent: &Owned, extents: &Extents, into: &FsStore, shared: &Shared) {
+pub(super) fn settle(extent: &Owned, extents: &Extents, into: &FsStore, shared: &Shared) {
     let (key, offset, len) = extent;
     let named = shared.named.lock().unwrap_or_else(PoisonError::into_inner);
     if named.uses(key, *offset, *len) {

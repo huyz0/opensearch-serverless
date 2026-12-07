@@ -117,6 +117,26 @@ impl FsStore {
         }
         Ok(cleared)
     }
+
+    /// Makes `key`'s file and its entry in its directory durable: for a
+    /// file this process did not write itself, such as one found at start.
+    /// Not a request: no meter.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::InvalidArgument`] for a bad key; an I/O error, a
+    /// missing file included.
+    pub fn sync(&self, key: &str) -> BlobResult<()> {
+        check_fs_key(key)?;
+        let path = resolve(&self.root, key);
+        File::open(&path)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| io_error(&e))?;
+        match path.parent() {
+            Some(dir) => sync_dir(dir),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The staged file, refusing bytes past the declared length so a source

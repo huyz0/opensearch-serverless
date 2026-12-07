@@ -11,7 +11,7 @@
 //! The extents live in the `extents` subdirectory of the configured one, so
 //! a directory named by mistake loses nothing outside it at start.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
@@ -24,6 +24,7 @@ use oss_blob::{BlobStore, FsStore};
 use oss_mem::{MemoryBudget, Pool, Reservation};
 
 mod evict;
+mod held;
 mod named;
 mod rebuild;
 mod worker;
@@ -38,11 +39,13 @@ const QUEUE: usize = 64;
 const SUBDIR: &str = "extents";
 
 /// The memory one extent may take: its run in the index (the key kept once
-/// a blob there) and its entries in what the open shards name (a shared
-/// key pointer in the shard's list and a run in the key's count map), with
-/// the maps' overhead and a share of a key of at most 1,024 bytes. Both are
-/// bounded by `max_extents`; reserved from `open_indexes` for each.
-pub const EXTENT_BYTES: usize = 320;
+/// a blob there), its entries in what the open shards name (a shared key
+/// pointer in the shard's list and a run in the key's count map), and a
+/// share of the held shards' pin entries (a shared key pointer and a run in
+/// a set, at most `max_extents` * 70% of them), with the maps' overhead and
+/// a share of a key of at most 1,024 bytes. Bounded by `max_extents`;
+/// reserved from `open_indexes` for each.
+pub const EXTENT_BYTES: usize = 400;
 
 /// Failed extents remembered, so an open does not queue them again.
 const FAILED_MAX: usize = 10_000;
@@ -125,6 +128,13 @@ struct Shared {
     stop: AtomicBool,
     /// Extents whose copy failed, and when, at most `FAILED_MAX`.
     failures: Mutex<HashMap<Owned, Instant>>,
+    /// The held shards' pinned sets (EBS mode); locked after `named`.
+    pins: Mutex<held::Pins>,
+    /// Extents being copied now, by the worker or a holder: one copy of an
+    /// extent at a time.
+    copying: Mutex<HashSet<Owned>>,
+    /// Signalled when an extent's copy is done.
+    copied_one: Condvar,
 }
 
 impl Shared {
@@ -168,6 +178,9 @@ pub struct LocalCopies {
     extents: Arc<Extents>,
     queue: Mutex<Option<SyncSender<Batch>>>,
     worker: Mutex<Option<JoinHandle<()>>>,
+    /// The copier a held shard's confirmations copy with, paced apart from
+    /// the worker's.
+    holder: RelayCopier,
     shared: Arc<Shared>,
     _index: Reservation,
 }
@@ -220,6 +233,12 @@ impl LocalCopies {
             ..Shared::default()
         });
         rebuild::rebuild(&local, &extents, &shared).map_err(|e| format!("{dir}: {e}"))?;
+        let holder_pace = Arc::new(RatePace::new(
+            settings.bytes_per_second,
+            SystemClock::default(),
+        ));
+        let holder =
+            RelayCopier::new(Arc::clone(&source), holder_pace).with_extents(Arc::clone(&extents));
         let copier = RelayCopier::new(source, pace).with_extents(Arc::clone(&extents));
         let (tx, rx) = sync_channel::<Batch>(QUEUE);
         let (into, counters) = (Arc::clone(&local), Arc::clone(&shared));
@@ -233,6 +252,7 @@ impl LocalCopies {
             extents,
             queue: Mutex::new(Some(tx)),
             worker: Mutex::new(Some(worker)),
+            holder,
             shared,
             _index: index,
         }))

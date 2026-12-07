@@ -5,12 +5,29 @@
 //! Bounded in named extents: past the bound the shards named longest ago
 //! are forgotten, and their extents no other shard names are let go. Each
 //! blob key is kept once, shared by every shard that names it.
+//!
+//! A held shard's pins (EBS mode) are named here too, under
+//! [`held_name`]: never forgotten to stay within the bound or to make room,
+//! never cut short (a pin set that does not fit is refused), and at most a
+//! share of the bound in all.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// One named extent: its blob key (shared), offset and length.
-type Run = (Arc<str>, u64, u64);
+pub(super) type Run = (Arc<str>, u64, u64);
+
+/// The name a held shard's pins go under: no shard name holds a NUL, so
+/// none collides with it.
+pub(super) fn held_name(shard: &str) -> String {
+    // ALLOC: one name a held shard's request, a shard name and a prefix.
+    format!("\0held {shard}")
+}
+
+/// Whether `name` is a held shard's pins.
+fn is_held(name: &str) -> bool {
+    name.starts_with('\0')
+}
 
 /// The extents each shard's latest open commit names, how many shards name
 /// each, and the shards in the order they were last named.
@@ -23,6 +40,8 @@ pub(super) struct Named {
     refs: HashMap<Arc<str>, BTreeMap<(u64, u64), u32>>,
     /// Extents the shards name, counted once a shard.
     count: usize,
+    /// Of `count`, those the held shards' pins name.
+    held: usize,
     /// The most extents named at once.
     max: usize,
     seq: u64,
@@ -42,6 +61,7 @@ impl Named {
             order: BTreeMap::new(),
             refs: HashMap::new(),
             count: 0,
+            held: 0,
             max,
             seq: 0,
         }
@@ -54,8 +74,32 @@ impl Named {
     /// the shards named longest ago that were forgotten to stay within the
     /// bound.
     pub(super) fn name(&mut self, shard: &str, extents: &[(&str, u64, u64)]) -> Vec<Run> {
+        // The pins are never forgotten: a reader gets what they leave.
+        let room = self.max.saturating_sub(self.held);
+        let extents = extents.get(..room).unwrap_or(extents);
+        self.put(shard, extents)
+    }
+
+    /// Records `extents` as what held shard `name` ([`held_name`]) pins
+    /// now, all of them, as [`Named::name`] does otherwise; `None`, with
+    /// nothing changed, when the pins of every held shard would then pass
+    /// `cap` extents.
+    pub(super) fn pin(
+        &mut self,
+        name: &str,
+        extents: &[(&str, u64, u64)],
+        cap: usize,
+    ) -> Option<Vec<Run>> {
+        let old = self.of(name).len();
+        let held = self.held.saturating_sub(old).saturating_add(extents.len());
+        if held > cap.min(self.max) {
+            return None;
+        }
+        Some(self.put(name, extents))
+    }
+
+    fn put(&mut self, shard: &str, extents: &[(&str, u64, u64)]) -> Vec<Run> {
         self.seq = self.seq.saturating_add(1);
-        let extents = extents.get(..self.max).unwrap_or(extents);
         if extents.is_empty() {
             return self.forget(shard).unwrap_or_default();
         }
@@ -74,6 +118,9 @@ impl Named {
             runs.push((key, offset, len));
         }
         self.count = self.count.saturating_add(runs.len());
+        if is_held(shard) {
+            self.held = self.held.saturating_add(runs.len());
+        }
         // ALLOC: one shard name and its place in the order, bounded by `max`
         // shards with an extent each.
         let previous = self.shards.insert(shard.to_owned(), (self.seq, runs));
@@ -82,6 +129,9 @@ impl Named {
             Some((seq, old)) => {
                 self.order.remove(&seq);
                 self.count = self.count.saturating_sub(old.len());
+                if is_held(shard) {
+                    self.held = self.held.saturating_sub(old.len());
+                }
                 self.unref(old)
             }
             None => Vec::new(),
@@ -95,14 +145,15 @@ impl Named {
         unnamed
     }
 
-    /// Forgets the shard named longest ago other than `keep`. Returns the
+    /// Forgets the shard named longest ago other than `keep` and the held
+    /// shards' pins. Returns the
     /// extents no shard names any more, or `None` when there is no such
     /// shard.
     pub(super) fn forget_oldest(&mut self, keep: &str) -> Option<Vec<Run>> {
         let seq = self
             .order
             .iter()
-            .find(|(_, name)| name.as_str() != keep)
+            .find(|(_, name)| name.as_str() != keep && !is_held(name))
             .map(|(seq, _)| *seq)?;
         let name = self.order.get(&seq)?.clone();
         self.forget(&name)
@@ -114,6 +165,9 @@ impl Named {
         let (seq, runs) = self.shards.remove(shard)?;
         self.order.remove(&seq);
         self.count = self.count.saturating_sub(runs.len());
+        if is_held(shard) {
+            self.held = self.held.saturating_sub(runs.len());
+        }
         Some(self.unref(runs))
     }
 
@@ -133,7 +187,7 @@ impl Named {
     }
 
     /// The shared copy of `key`, taken from the extents named already.
-    fn intern(&self, key: &str) -> Arc<str> {
+    pub(super) fn intern(&self, key: &str) -> Arc<str> {
         self.refs
             .get_key_value(key)
             .map_or_else(|| Arc::from(key), |(k, _)| Arc::clone(k))
@@ -216,6 +270,61 @@ mod tests {
             "nothing named forgets it"
         );
         assert_eq!(named.shards(), 0);
+    }
+
+    #[test]
+    fn pins_are_never_forgotten_nor_cut_and_stay_within_their_cap() {
+        let mut named = Named::new(4);
+        let pins = held_name("i/0");
+        assert!(
+            named
+                .pin(&pins, &[("p", 0, 1), ("p", 1, 1)], 3)
+                .unwrap()
+                .is_empty()
+        );
+        named.name("reader", &[("r", 0, 1), ("p", 0, 1)]);
+        assert!(named.forget_oldest("none").is_some(), "the reader goes");
+        assert!(named.forget_oldest("none").is_none(), "the pins stay");
+        assert!(
+            named
+                .pin(&held_name("i/1"), &[("q", 0, 1), ("q", 1, 1)], 3)
+                .is_none(),
+            "past the cap"
+        );
+        assert_eq!(
+            keys(named.of(&pins)),
+            [("p", 0, 1), ("p", 1, 1)],
+            "nothing changed"
+        );
+        // A reader past the bound forgets readers, never pins.
+        named.name("big", &[("b", 0, 1), ("b", 1, 1), ("b", 2, 1)]);
+        named.name("next", &[("n", 0, 1)]);
+        assert_eq!(named.of(&pins).len(), 2);
+        assert!(named.of("big").is_empty() && named.of("next").len() == 1);
+        // Re-pinning counts only the change; nothing pinned forgets the pins.
+        assert!(
+            named
+                .pin(&pins, &[("p", 0, 1), ("p", 1, 1), ("p", 2, 1)], 3)
+                .is_some()
+        );
+        assert_eq!(keys(&named.pin(&pins, &[], 3).unwrap()).len(), 3);
+        assert!(
+            named
+                .pin(&held_name("i/1"), &[("q", 0, 1), ("q", 1, 1)], 3)
+                .is_some()
+        );
+        assert!(!is_held("i/0") && is_held(&pins));
+    }
+
+    #[test]
+    fn a_reader_gets_what_the_pins_leave_of_the_bound() {
+        let mut named = Named::new(4);
+        named
+            .pin(&held_name("i/0"), &[("p", 0, 1), ("p", 1, 1)], 3)
+            .unwrap();
+        named.name("r", &[("r", 0, 1), ("r", 1, 1), ("r", 2, 1), ("r", 3, 1)]);
+        assert_eq!(named.of("r").len(), 2);
+        assert!(named.count <= named.max);
     }
 
     #[test]

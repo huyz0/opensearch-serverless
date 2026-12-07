@@ -128,6 +128,9 @@ fn ac14_stale_requests_and_broken_chains_add_nothing() {
         Vec::<u32>::new()
     );
     assert_eq!(pins.pinned(), set(&[1, 2, 3, 4]));
+    assert_eq!(pins.set(key(2, 9)), Some(&set(&[1, 2, 3, 4])));
+    assert_eq!(pins.set(key(2, 5)), None);
+    assert_eq!(pins.stored(), 8, "the sets over 8 and 9, four each");
     assert_eq!(pins.clear(), set(&[1, 2, 3, 4]));
     assert!(pins.is_empty() && !pins.pins(&1));
 }

@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 pub use group::GroupRecord;
 use oss_cluster::holdings::HoldingsError;
+use oss_cluster::pins::{CommitKey, Files};
 use oss_format::check_holding_name;
 use oss_transport::actions::copy_confirm::{
     CopyConfirmRequest, CopyConfirmResponse, CopyFile, Refusal,
@@ -28,17 +29,30 @@ pub enum CopyFailure {
     Busy,
     /// A file could not be copied.
     Failed,
+    /// The request cannot publish: the register is past its generation.
+    Stale,
+    /// An increment over a base this node does not keep.
+    NeedWhole,
 }
 
-/// Copies extents of blobs onto this node's disk.
+/// Copies extents of blobs onto this node's disk and keeps them for a
+/// held shard.
 pub trait CopyFiles: Send + Sync {
-    /// Copies every file of `files` for shard `shard` (`index_uuid/n`),
-    /// returning only when each is on disk and fsynced, or already was.
+    /// Pins `files` for shard `shard` (`index_uuid/n`) at commit `key`, as
+    /// [`Files`] says (the whole list or an increment over a base, whose
+    /// extents the commit keeps too), and copies every one, returning only
+    /// when each is on disk and fsynced and still kept for `key`.
     ///
     /// # Errors
     ///
-    /// Why one could not be.
-    fn copy(&self, shard: &str, files: &[CopyFile]) -> Result<(), CopyFailure>;
+    /// Why they could not be.
+    fn copy(
+        &self,
+        shard: &str,
+        key: CommitKey,
+        shape: Files,
+        files: &[CopyFile],
+    ) -> Result<(), CopyFailure>;
 }
 
 /// What the holder knows of its own process now.
@@ -105,17 +119,23 @@ impl Holder {
         if check_holding_name(&shard).is_err() || !plain_uuid(&ask.index_uuid) {
             return Err(Refusal::CopyFailed);
         }
-        // Increments need the holder's pinned sets, which this holder does
-        // not keep yet: ask for the whole list rather than confirm a part.
-        if ask.base.is_some() {
-            return Err(Refusal::NeedWhole);
-        }
         self.standing()?;
-        self.copier.copy(&shard, &ask.files).map_err(|e| match e {
-            CopyFailure::NoRoom => Refusal::NoRoom,
-            CopyFailure::Busy => Refusal::Busy,
-            CopyFailure::Failed => Refusal::CopyFailed,
-        })?;
+        let key = CommitKey {
+            term: ask.term,
+            generation: ask.generation,
+        };
+        let shape = ask.base.map_or(Files::Whole, |(term, generation)| {
+            Files::Over(CommitKey { term, generation })
+        });
+        self.copier
+            .copy(&shard, key, shape, &ask.files)
+            .map_err(|e| match e {
+                CopyFailure::NoRoom => Refusal::NoRoom,
+                CopyFailure::Busy => Refusal::Busy,
+                CopyFailure::Failed => Refusal::CopyFailed,
+                CopyFailure::Stale => Refusal::Stale,
+                CopyFailure::NeedWhole => Refusal::NeedWhole,
+            })?;
         match self.record.add(&shard) {
             Ok(true) => {}
             Ok(false) | Err(HoldingsError::Fenced) => return Err(Refusal::NotOwned),

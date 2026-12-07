@@ -35,8 +35,11 @@ pub(super) fn rebuild(local: &FsStore, extents: &Extents, shared: &Shared) -> Bl
         let mut last = None;
         // LIST: of the node's own copy directory, once at start; no S3 request.
         let page = local.list_prefix("", after.as_deref(), PAGE, &mut |name, size| {
+            // Synced once: a file a crashed process created may not be on
+            // disk yet, and a held shard's confirmation counts on it.
             let held = parse(name)
                 .filter(|&(_, _, len)| len == size)
+                .filter(|_| local.sync(name).is_ok())
                 .is_some_and(|(key, offset, len)| extents.hold(key, offset, len).is_ok());
             if held {
                 shared.rebuilt.fetch_add(1, Ordering::Relaxed);

@@ -249,3 +249,15 @@ fn an_objects_age_is_one_head_and_a_missing_key_has_none() {
     assert_eq!(s.age_millis("missing"), Ok(None));
     assert_counts(s.meter(), &[(S3Op::Put, 1), (S3Op::Head, 2)]);
 }
+
+/// Syncing an object makes no request; a missing object or a bad key is an
+/// error.
+#[test]
+fn a_sync_makes_no_request_and_needs_the_file() {
+    let (s, _dir) = store("fs-sync");
+    put(&s, "d/a", b"x");
+    s.sync("d/a").unwrap();
+    assert!(s.sync("d/missing").is_err());
+    assert!(matches!(s.sync(""), Err(BlobError::InvalidArgument(_))));
+    assert_counts(s.meter(), &[(S3Op::Put, 1)]);
+}

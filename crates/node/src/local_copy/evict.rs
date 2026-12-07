@@ -54,16 +54,17 @@ pub(super) fn let_go<K: AsRef<str>>(
 /// being copied: first from the extents the rebuild held that no shard
 /// names, then from the shards opened longest ago, never from `keep`.
 /// Refuses without letting anything go when all the others' extents would
-/// not make room. Returns whether it fits now, and the local files to
-/// delete.
+/// not make room. Deletes what it let go before the named lock is given
+/// back, so a copy that pins the same extent next cannot find the old file
+/// and count it held. Returns whether it fits now.
 pub(super) fn make_room(
     keep: &str,
     len: u64,
-    extents: &Extents,
+    (local, extents): (&FsStore, &Extents),
     shared: &Shared,
-) -> (bool, Vec<String>) {
+) -> bool {
     if extents.room_for(len) {
-        return (true, Vec::new());
+        return true;
     }
     let mut named = shared.named.lock().unwrap_or_else(PoisonError::into_inner);
     // The runs `keep` holds now: never given up for its own copy.
@@ -74,7 +75,7 @@ pub(super) fn make_room(
         .collect();
     let kept_bytes = kept.iter().fold(0u64, |sum, run| sum.saturating_add(run.2));
     if kept_bytes.saturating_add(len) > extents.max_bytes() || kept.len() >= extents.max_len() {
-        return (false, Vec::new());
+        return false;
     }
     drop(kept);
     // ALLOC: one local key a let-go run, bounded by the index.
@@ -96,13 +97,17 @@ pub(super) fn make_room(
             }
         }
     }
+    let mut fits = true;
     while !extents.room_for(len) {
         let Some(unnamed) = named.forget_oldest(keep) else {
-            return (false, names);
+            fits = false;
+            break;
         };
         names.extend(let_go(&named, &unnamed, extents));
     }
-    (true, names)
+    delete_all(local, &names, shared);
+    drop(named);
+    fits
 }
 
 /// Deletes let-go extent files, counting those removed and those that

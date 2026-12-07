@@ -122,6 +122,19 @@ impl<E: Ord + Clone> ShardPins<E> {
         self.sets.len()
     }
 
+    /// How many extents the kept sets store, counted once a set: what they
+    /// take in memory.
+    #[must_use]
+    pub fn stored(&self) -> usize {
+        self.sets.values().map(BTreeSet::len).sum()
+    }
+
+    /// The extents `key`'s set holds, if it is kept.
+    #[must_use]
+    pub fn set(&self, key: CommitKey) -> Option<&BTreeSet<E>> {
+        self.sets.get(&(key.generation, key.term))
+    }
+
     /// Whether nothing is pinned.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -145,9 +158,10 @@ impl<E: Ord + Clone> ShardPins<E> {
         Applied { released, refused }
     }
 
-    /// Lets go of every set below the newest kept generation below `g`;
-    /// returns the extents no kept set names any more.
-    fn release_below(&mut self, g: u64) -> Vec<E> {
+    /// Lets go of every set below the newest kept generation below `g`, as
+    /// a request over `g` proves superseded; returns the extents no kept
+    /// set names any more.
+    pub fn release_below(&mut self, g: u64) -> Vec<E> {
         let Some(newest) = self
             .sets
             .range(..(g, 0))

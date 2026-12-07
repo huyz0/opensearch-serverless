@@ -5,6 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use oss_blob::{BlobError, BlobResult, ListPage, MemState, RegisterRead, StateStore, SwapOutcome};
 use oss_cluster::holdings::Holdings;
+use oss_cluster::pins::{CommitKey, Files};
 use oss_transport::actions::copy_confirm::{
     COPY_CONFIRM_ACTION, CopyConfirmRequest, CopyConfirmResponse, CopyFile, Refusal,
 };
@@ -122,12 +123,20 @@ impl StateStore for Gated {
 #[derive(Default)]
 struct FakeCopier {
     asked: Mutex<Vec<(String, usize)>>,
+    shapes: Mutex<Vec<(CommitKey, Files)>>,
     fail: Mutex<Option<CopyFailure>>,
     during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl CopyFiles for FakeCopier {
-    fn copy(&self, shard: &str, files: &[CopyFile]) -> Result<(), CopyFailure> {
+    fn copy(
+        &self,
+        shard: &str,
+        key: CommitKey,
+        shape: Files,
+        files: &[CopyFile],
+    ) -> Result<(), CopyFailure> {
+        self.shapes.lock().unwrap().push((key, shape));
         self.asked
             .lock()
             .unwrap()
@@ -237,6 +246,21 @@ fn ac6_a_confirmation_comes_after_every_file_is_copied_and_the_shard_recorded() 
         }
     );
     assert_eq!(*f.copier.asked.lock().unwrap(), [("uuid/3".to_owned(), 3)]);
+    let key = CommitKey {
+        term: 1,
+        generation: 1,
+    };
+    assert_eq!(*f.copier.shapes.lock().unwrap(), [(key, Files::Whole)]);
+    let over = CopyConfirmRequest {
+        base: Some((1, 0)),
+        ..ask(3)
+    };
+    assert_eq!(f.holder.confirm(&over), answer);
+    let base = CommitKey {
+        term: 1,
+        generation: 0,
+    };
+    assert_eq!(f.copier.shapes.lock().unwrap()[1], (key, Files::Over(base)));
     assert_eq!(recorded(&f.state), ["uuid/3"]);
     let swaps = f.state.swaps.load(Ordering::Relaxed);
     assert_eq!(f.holder.confirm(&ask(3)), answer);
@@ -265,6 +289,8 @@ fn ac7_a_draining_or_invalid_holder_or_a_failed_copy_is_refused() {
         (CopyFailure::NoRoom, Refusal::NoRoom),
         (CopyFailure::Busy, Refusal::Busy),
         (CopyFailure::Failed, Refusal::CopyFailed),
+        (CopyFailure::Stale, Refusal::Stale),
+        (CopyFailure::NeedWhole, Refusal::NeedWhole),
     ] {
         *f.copier.fail.lock().unwrap() = Some(failure);
         assert_eq!(f.holder.confirm(&ask(1)), refused(reason));

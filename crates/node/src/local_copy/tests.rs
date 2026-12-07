@@ -13,6 +13,7 @@ use super::rebuild::parse;
 use super::{LocalCopies, Settings};
 
 mod evict;
+mod held;
 
 const WAIT: Duration = Duration::from_secs(10);
 
