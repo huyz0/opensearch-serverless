@@ -39,3 +39,10 @@ Rewriting in each handler (one miss crosses tenants); a pre-routing proxy (canno
 ## Amendment: the default stays off (2026-12-07)
 
 Two independent reviews, briefed with the code and the build rule and not with a conclusion, both said keep the switch and default off. What is measured (S3 requests per request, idle cost) is clean, but the rule also asks for write p99, search regression and crash tests, and nothing is measured at many tenant indexes. First measurements before flipping: a sweep of 1k, 10k, 100k tenants with one write each, checking that requests per operation stay flat and node memory grows only linearly; crash tests for a create killed midway, concurrent first writes and a stale cache entry; and a real Dashboards login that makes a private tenant. When they pass, the default becomes on and the switch goes.
+
+## Follow-up measurements (2026-12-07, emulator, provisional)
+
+- The known-index cache lives 60 s (8192 entries), not the longer time first sketched; a deleted tenant index is recreated by the next write as that tenant's own index, never another.
+- Sweep of 900 named tenants, one write each: store requests for a first write stay 20 to 25 at every ordinal; a warm read makes 0 to 2. Flat in tenant count. Counts above 1000 need another route (stored tenants are capped at 1000).
+- Crash tests: concurrent first writes make one index and every write succeeds; a deleted index is recreated under the same name.
+- Not yet measured: write p99 and search regression at many tenant indexes, a create killed midway, and a real Dashboards login. The default therefore stays off by the build rule.
