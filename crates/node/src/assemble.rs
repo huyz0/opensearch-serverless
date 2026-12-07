@@ -142,13 +142,14 @@ impl Assembled {
     ///
     /// # Errors
     ///
-    /// [`AssembleError::Server`] when the server does not start.
+    /// [`AssembleError::Server`] when the server does not start; `Security` for a taken JWT parameter.
     pub fn start(
         self,
         listener: TcpListener,
         config: ServerConfig,
         budget: &MemoryBudget,
     ) -> Result<Running, AssembleError> {
+        crate::security_proxy::free_token_param(&self.router).map_err(AssembleError::Security)?;
         self.cat_help.capture(&self.router);
         let server =
             Server::start(listener, config, self.router, budget).map_err(AssembleError::Server)?;

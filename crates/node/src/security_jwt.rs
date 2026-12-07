@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use oss_coordinator::security::{Claims, MAX_TOKEN_BYTES, Rules, claims, header_parts};
 
+use crate::security_auth::Refusal;
 use crate::security_oidc::Live;
+use oss_rest::Identity;
 use ring::{hmac, signature};
 
 /// Seconds since the epoch.
@@ -36,8 +38,8 @@ pub enum Key {
 
 /// Where a domain's keys come from.
 enum Source {
-    /// The one configured key.
-    Fixed(Key),
+    /// The configured keys, tried in order.
+    Fixed(Vec<Key>),
     /// The keys an identity provider published, kept fresh in the background.
     Live(Arc<Live>),
 }
@@ -168,6 +170,51 @@ impl Key {
     }
 }
 
+/// The token a JWT header's `value` carries: the value with an optional case-insensitive
+/// `Bearer ` prefix removed; `None` for a `Basic` value or an empty one, which carry none.
+#[must_use]
+pub fn token_in(value: &str) -> Option<&str> {
+    let value = value.trim();
+    let scheme = |name: &str| {
+        value
+            .get(..name.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(name))
+    };
+    if scheme("basic ") {
+        return None;
+    }
+    let token = if scheme("bearer ") {
+        value.get("bearer ".len()..).unwrap_or_default().trim()
+    } else {
+        value
+    };
+    (!token.is_empty()).then_some(token)
+}
+
+/// The most keys a domain holds.
+pub const MAX_KEYS: usize = 8;
+
+impl Key {
+    /// Every public key of a PEM text holding one or more `BEGIN PUBLIC KEY` blocks; any block
+    /// that is not one fails.
+    ///
+    /// # Errors
+    ///
+    /// A message when a block is not a public key, or there are none.
+    pub fn public_all(pem: &str) -> Result<Vec<Self>, String> {
+        let blocks: Vec<&str> = pem.split("-----BEGIN ").skip(1).collect();
+        if blocks.is_empty() || blocks.len() > MAX_KEYS {
+            return Err(format!(
+                "OSS_SECURITY_JWT_PUBLIC_KEY holds 1 to {MAX_KEYS} PEM public keys"
+            ));
+        }
+        blocks
+            .iter()
+            .map(|b| Self::public(&format!("-----BEGIN {b}")))
+            .collect()
+    }
+}
+
 enum Check {
     Hmac(hmac::Algorithm),
     Rsa(&'static signature::RsaParameters),
@@ -209,8 +256,13 @@ fn signed(key: &Key, alg: &str, message: &[u8], sig: &[u8]) -> bool {
 impl Jwt {
     /// A domain with `key` and `rules`, reading the time from `now`.
     pub fn new(key: Key, rules: Rules, now: WallClock) -> Self {
+        Self::keys(vec![key], rules, now)
+    }
+
+    /// A domain with `keys`, tried in order, and `rules`, reading the time from `now`.
+    pub fn keys(keys: Vec<Key>, rules: Rules, now: WallClock) -> Self {
         Self {
-            source: Source::Fixed(key),
+            source: Source::Fixed(keys),
             rules,
             now,
         }
@@ -243,7 +295,11 @@ impl Jwt {
         let message = &token.as_bytes()[..header.len() + 1 + payload.len()];
         let now = (self.now)();
         match &self.source {
-            Source::Fixed(key) => signed(key, &alg, message, &sig)
+            // Only keys whose algorithm the token names are tried, so a public key is never
+            // taken for an HMAC secret.
+            Source::Fixed(keys) => keys
+                .iter()
+                .any(|key| signed(key, &alg, message, &sig))
                 .then(|| claims(&decode(payload.as_bytes())?, &self.rules, now))?,
             Source::Live(live) => {
                 let set = live.current();
@@ -262,6 +318,37 @@ impl Jwt {
                 }
                 None
             }
+        }
+    }
+}
+
+impl crate::security_auth::Authenticator {
+    /// Admits a request by its credentials. With a custom JWT header (`token_header` is
+    /// `Some`), that header's value is a token and `Authorization` is basic only; without one,
+    /// `Authorization` is basic or bearer. Only a request with neither falls back to the token
+    /// in the URL parameter, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal`].
+    pub fn admit_request(
+        &self,
+        authorization: Option<&str>,
+        token_header: Option<Option<&str>>,
+        url_token: Option<&str>,
+    ) -> Result<Arc<Identity>, Refusal> {
+        match token_header {
+            Some(Some(value)) => {
+                let token = token_in(value).ok_or(Refusal::Unauthorized)?;
+                return self.admit_token(token);
+            }
+            Some(None) if authorization.is_some() => return self.admit_basic(authorization),
+            None if authorization.is_some() => return self.admit_identity(authorization),
+            _ => {}
+        }
+        match url_token {
+            Some(token) => self.admit_token(token),
+            None => Err(Refusal::Unauthorized),
         }
     }
 }
