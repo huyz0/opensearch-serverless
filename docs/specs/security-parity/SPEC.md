@@ -70,6 +70,15 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 
 Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_forbidden` and `filtered_alias_mode` (the authorization slice), `auth_failure_listeners` enforcement, several domains of one kind.
 
+### Slice 15 ([ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md))
+
+- AC-15.1: with tenancy on, a named or private tenant request on an allowlisted saved-object route reads and writes only that tenant's index; the global tenant and another tenant see none of its objects, including through bulk bodies and mget docs.
+- AC-15.2: a request naming `.kibana_<other>` shapes, or an unlisted route naming a Dashboards index, under a tenant is refused 501 and changes nothing.
+- AC-15.3: two tenants whose names share a Java hash and a sanitized suffix never share an index: the second gets 409.
+- AC-15.4: the tenant index is made on the first write only; a warm tenant request makes the store requests of the same request on the physical index.
+- AC-15.5: two persisted cluster settings turn tenancy and the private tenant on, `GET tenancy/config` and `dashboardsinfo` report them, and tenancy off (the default) keeps the 501. `PUT tenancy/config` stores them in the register (`default_tenant` and `preferred_tenants` accepted only empty), and the `securityconfig` kibana block reports what the settings enforce.
+- AC-15.6: the authorizer checks the original `.kibana*` name against roles, plus tenant membership and read-only.
+
 ## Test plan
 
 Slice 8: each test fails before the change, because `security/settings/` and the settings do not exist. Slice 1: the test fails on main because the proxy forwards every non-hop header and the client's `X-Forwarded-For` as sent.

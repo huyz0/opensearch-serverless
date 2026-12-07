@@ -18,15 +18,22 @@ use oss_rest::{JSON, Method, Request, Response, RouteError, Router};
 use super::SecurityService;
 use crate::route_util::refuse;
 
-/// The tenancy settings as the node has them: tenancy off, no default tenant.
-const TENANCY: &str = r#""multitenancy_enabled":false,"private_tenant_enabled":false,"default_tenant":"","preferred_tenants":[]"#;
+/// The tenancy settings as the node has them (the cluster register's
+/// `serverless.security.multitenancy.*`), with no default or preferred tenant.
+fn tenancy(view: Option<crate::security_tenant::View>) -> String {
+    let on = view.is_some_and(|v| v.enabled);
+    let private = on && view.is_some_and(|v| v.private);
+    format!(
+        r#""multitenancy_enabled":{on},"private_tenant_enabled":{private},"default_tenant":"","preferred_tenants":[]"#
+    )
+}
 
 /// The Dashboards sign-in flow this node supports; bearer verification does
 /// not implement a browser OIDC/SAML redirect flow.
 const SIGN_IN: &str = r#""sign_in_options":["BASIC"]"#;
 
 /// The `dashboardsinfo` answer for `name`.
-fn info(name: &str) -> String {
+fn info(name: &str, view: Option<crate::security_tenant::View>) -> String {
     // ALLOC: one bounded authenticated name and fixed capability fields.
     let mut user = String::new();
     write_str(&mut user, name);
@@ -40,16 +47,54 @@ fn info(name: &str) -> String {
         format!("Password must contain at least {MIN_PASSWORD_CHARS} Unicode characters.");
     let mut message_json = String::new();
     write_str(&mut message_json, &message);
+    let tenancy = tenancy(view);
+    let mt = view.is_some_and(|v| v.enabled);
     format!(
         "{{\"user_name\":{user},\"not_fail_on_forbidden_enabled\":false,\
-         \"opensearch_dashboards_mt_enabled\":false,\
+         \"opensearch_dashboards_mt_enabled\":{mt},\
          \"opensearch_dashboards_index\":\".kibana\",\
-         \"opensearch_dashboards_server_user\":\"kibanaserver\",{TENANCY},{SIGN_IN},\
+         \"opensearch_dashboards_server_user\":\"kibanaserver\",{tenancy},{SIGN_IN},\
          \"password_validation_error_message\":{message_json},\
          \"password_validation_regex\":{regex},\
          \"resource_sharing_enabled\":false,\"api_tokens_enabled\":false,\
          \"max_duration_seconds\":0}}"
     )
+}
+
+/// The cluster settings a tenancy config body sets. `default_tenant` and
+/// `preferred_tenants` are accepted only empty, since neither is served.
+fn tenancy_changes(body: &[u8]) -> Result<Vec<(&'static str, String)>, oss_rest::RestError> {
+    let bad = |m: &str| refuse(400, "illegal_argument_exception", m.to_owned());
+    let doc: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| oss_rest::RestError::json_parse(e.to_string()))?;
+    let obj = doc
+        .as_object()
+        .ok_or_else(|| bad("a tenancy config is a JSON object"))?;
+    let mut out = Vec::new();
+    for (key, value) in obj {
+        match key.as_str() {
+            "multitenancy_enabled" | "private_tenant_enabled" => {
+                let on = value
+                    .as_bool()
+                    .ok_or_else(|| bad("a tenancy flag is true or false"))?;
+                let setting = if key == "multitenancy_enabled" {
+                    crate::security_setting::MULTITENANCY_ENABLED.key()
+                } else {
+                    crate::security_setting::PRIVATE_TENANT_ENABLED.key()
+                };
+                out.push((setting, on.to_string()));
+            }
+            "default_tenant" if value.as_str() == Some("") => {}
+            "preferred_tenants" if value.as_array().is_some_and(Vec::is_empty) => {}
+            "default_tenant" | "preferred_tenants" => {
+                return Err(bad(
+                    "default_tenant and preferred_tenants are not supported here",
+                ));
+            }
+            other => return Err(bad(&format!("unknown tenancy field [{other}]"))),
+        }
+    }
+    Ok(out)
 }
 
 /// These information reads have no update body. At most one pooled chunk is
@@ -75,6 +120,7 @@ pub fn dashboards_routes(
 ) -> Result<Router, RouteError> {
     let mut router = router;
     for method in [Method::Get, Method::Post] {
+        let view = Arc::clone(service);
         router = router.route(
             method,
             "/_plugins/_security/dashboardsinfo",
@@ -82,7 +128,11 @@ pub fn dashboards_routes(
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 no_body(req)?;
                 let who: Who<'_> = super::who_of(req);
-                resp.send(200, JSON, info(who.name).as_bytes())
+                resp.send(
+                    200,
+                    JSON,
+                    info(who.name, view.state.as_ref().map(|s| s.tenancy())).as_bytes(),
+                )
             },
         )?;
     }
@@ -96,7 +146,10 @@ pub fn dashboards_routes(
                 return resp.send(refused.status, JSON, refused.body.as_bytes());
             }
             no_body(req)?;
-            let body = format!("{{{TENANCY},{SIGN_IN}}}");
+            let body = format!(
+                "{{{},{SIGN_IN}}}",
+                tenancy(read.state.as_ref().map(|s| s.tenancy()))
+            );
             resp.send(200, JSON, body.as_bytes())
         },
     )?;
@@ -109,11 +162,21 @@ pub fn dashboards_routes(
             if let Some(refused) = write.admin_only(req)? {
                 return resp.send(refused.status, JSON, refused.body.as_bytes());
             }
-            Err(refuse(
-                501,
-                "not_implemented",
-                "multi-tenancy is off on this node and is not configurable",
-            ))
+            let Some(cluster) = &write.cluster else {
+                return Err(refuse(
+                    501,
+                    "not_implemented",
+                    "multi-tenancy is set with serverless.security.multitenancy.enabled and .private_tenant_enabled through PUT /_cluster/settings; this node cannot store them here",
+                ));
+            };
+            let body = crate::route_util::read_body(req, 4096, "a tenancy config is at most 4 KiB")?;
+            let changes = tenancy_changes(&body)?;
+            let pairs: Vec<(&str, Option<&str>)> =
+                changes.iter().map(|(k, v)| (*k, Some(v.as_str()))).collect();
+            cluster.set(req, &pairs)?;
+            let view = write.state.as_ref().map(|s| s.tenancy());
+            let body = format!("{{{},{SIGN_IN}}}", tenancy(view));
+            resp.send(200, JSON, body.as_bytes())
         },
     )
 }
@@ -122,7 +185,7 @@ pub fn dashboards_routes(
 mod tests {
     #[test]
     fn identity_and_password_pattern_are_encoded_as_json_strings() {
-        let rendered = super::info("a\"\\\n");
+        let rendered = super::info("a\"\\\n", None);
         let got: serde_json::Value = serde_json::from_str(&rendered).expect("json");
         assert_eq!(got["user_name"], "a\"\\\n");
         assert!(

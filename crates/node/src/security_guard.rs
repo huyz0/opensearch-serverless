@@ -72,6 +72,7 @@ impl AuthGuard {
                     &config,
                     crate::security_who::who(&identity),
                     req.tenant(),
+                    self.0.tenancy(),
                 )
                 .map_err(|refusal| {
                     match &refusal {

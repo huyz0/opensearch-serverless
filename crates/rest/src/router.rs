@@ -140,6 +140,7 @@ pub struct Router {
     prefixes: Vec<Route>,
     guard: Option<Arc<dyn Guard>>,
     authorizer: Option<Arc<dyn Authorizer>>,
+    pub(crate) hook: Option<Arc<dyn crate::namespace::RequestHook>>,
     admission: Option<Arc<dyn SearchAdmission>>,
     cost: Option<Arc<dyn crate::cost::CostScope>>,
     trusted: Option<crate::trusted::TrustedSecret>,

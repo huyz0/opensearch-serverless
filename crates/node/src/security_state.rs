@@ -73,6 +73,7 @@ pub struct SecurityState {
     interval: u64,
     admin: (String, String),
     clock: Clock,
+    tenancy: crate::security_tenant::Tenancy,
     _reserved: Reservation,
 }
 
@@ -147,8 +148,21 @@ impl SecurityState {
             interval: interval_millis,
             admin,
             clock,
+            tenancy: crate::security_tenant::Tenancy::default(),
             _reserved: reserved,
         })
+    }
+
+    /// Follows `tenancy`, the switches the cluster register sets.
+    #[must_use]
+    pub fn with_tenancy(mut self, tenancy: crate::security_tenant::Tenancy) -> Self {
+        self.tenancy = tenancy;
+        self
+    }
+
+    /// The tenancy switches in force now.
+    pub fn tenancy(&self) -> crate::security_tenant::View {
+        self.tenancy.view()
     }
 
     /// Also reads the stored `securityconfig` (the `security/settings/` set)
