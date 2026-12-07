@@ -23,8 +23,6 @@ pub fn config_routes(
     let mut router = router;
     // Stock answers 403 to these unless it is set to allow their change.
     for (method, path) in [
-        (Method::Put, "/_plugins/_security/api/securityconfig/config"),
-        (Method::Patch, "/_plugins/_security/api/securityconfig"),
         (Method::Get, "/_plugins/_security/api/allowlist"),
         (Method::Put, "/_plugins/_security/api/allowlist"),
         (Method::Get, "/_plugins/_security/api/ssl/certs"),
@@ -52,9 +50,32 @@ pub fn config_routes(
             if let Some(refused) = read.admin_only(req)? {
                 return resp.send(refused.status, JSON, refused.body.as_bytes());
             }
-            resp.send(200, JSON, read.securityconfig().as_bytes())
+            let body = read.effective_config()?;
+            resp.send(200, JSON, body.as_bytes())
         },
     )?;
+    for (method, path) in [
+        (Method::Put, "/_plugins/_security/api/securityconfig/config"),
+        (Method::Patch, "/_plugins/_security/api/securityconfig"),
+    ] {
+        let write = Arc::clone(service);
+        router = router.route(
+            method,
+            path,
+            &[],
+            move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+                if let Some(refused) = write.admin_only(req)? {
+                    return resp.send(refused.status, JSON, refused.body.as_bytes());
+                }
+                let answer = if req.method() == Method::Patch {
+                    write.patch_config(req)?
+                } else {
+                    write.put_config(req)?
+                };
+                resp.send(answer.status, JSON, answer.body.as_bytes())
+            },
+        )?;
+    }
     let (info, held) = (Arc::clone(service), Arc::clone(state));
     router = router.route(
         Method::Get,

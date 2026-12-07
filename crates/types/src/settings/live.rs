@@ -20,6 +20,10 @@ impl Source for Snapshot {
     fn value(&self, key: &str) -> Option<&str> {
         self.values.value(key)
     }
+
+    fn with_prefix(&self, prefix: &str) -> Vec<(&str, &str)> {
+        self.values.with_prefix(prefix)
+    }
 }
 
 /// The node's current cluster settings. Readers take the snapshot and read

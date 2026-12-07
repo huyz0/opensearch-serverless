@@ -2202,6 +2202,7 @@ dependencies = [
  "prost-reflect",
  "quinn",
  "rcgen",
+ "regex",
  "ring",
  "rustls",
  "self_cell",

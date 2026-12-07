@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, TryLockError};
 
 use oss_blob::BlobStore;
-use oss_coordinator::security::{Config, Kind};
+use oss_coordinator::security::{Config, Kind, StoredConfig};
 use oss_doc::mapping::json::parse;
 use oss_format::DocKind;
 use oss_mem::{MemoryBudget, Pool, Reservation};
@@ -41,9 +41,22 @@ struct Inner {
     doc: Vec<u8>,
 }
 
+/// The name of the stored `securityconfig` in the settings set.
+pub const CONFIG_DOC: &str = "config";
+
+/// The sixth set: the stored `securityconfig`, read with the other five
+/// ([ADR 0170](../../../docs/adr/0170-stored-security-config-and-persisted-security-settings.md)).
+struct Settings {
+    set: DocSet,
+    cache: DocSetCache,
+    _reserved: Reservation,
+}
+
 /// The snapshot and what it takes to refresh it.
 pub struct SecurityState {
     sets: [(Kind, DocSet, DocSetCache); 5],
+    settings: Option<Settings>,
+    runtime: Option<Arc<crate::security_runtime::SecurityRuntime>>,
     /// The snapshot; read by every request, written by one refresh at a time.
     held: RwLock<Option<Held>>,
     /// The refresh's buffers and back-off; held while the stores are read.
@@ -111,6 +124,8 @@ impl SecurityState {
         let [a, b, c, d, e] = sets;
         Ok(Self {
             sets: [a?, b?, c?, d?, e?],
+            settings: None,
+            runtime: None,
             held: RwLock::new(None),
             inner: Mutex::new(Inner {
                 retry_at: 0,
@@ -125,6 +140,39 @@ impl SecurityState {
             clock,
             _reserved: reserved,
         })
+    }
+
+    /// Also reads the stored `securityconfig` (the `security/settings/` set)
+    /// at each refresh: one more marker GET an interval while serving, none
+    /// idle. Without it a node enforces only what its settings say.
+    ///
+    /// # Errors
+    ///
+    /// A message when the base is refused or the pool cannot hold the cache.
+    pub fn with_stored_config(
+        mut self,
+        store: &Arc<dyn BlobStore>,
+        base: &str,
+        budget: &MemoryBudget,
+    ) -> Result<Self, String> {
+        let reserved = budget
+            .try_reserve(Pool::RequestBodies, CACHE_BYTES)
+            .map_err(|e| format!("security configuration memory: {e}"))?;
+        self.settings = Some(Settings {
+            set: DocSet::new(Arc::clone(store), base, DocKind::SecuritySettings)
+                .map_err(|e| e.to_string())?,
+            cache: DocSetCache::with_budget(CACHE_BYTES),
+            _reserved: reserved,
+        });
+        Ok(self)
+    }
+
+    /// Follows the cluster settings the security routes read: the roles that
+    /// may use the management API.
+    #[must_use]
+    pub fn with_runtime(mut self, runtime: Arc<crate::security_runtime::SecurityRuntime>) -> Self {
+        self.runtime = Some(runtime);
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -236,6 +284,17 @@ impl SecurityState {
                     config.add(*kind, name, &json);
                 }
             }
+        }
+        if let Some(settings) = &self.settings {
+            let snapshot = settings.set.snapshot(&settings.cache, marker, doc)?;
+            for (name, bytes) in snapshot.docs() {
+                if name == CONFIG_DOC {
+                    config = config.with_stored(StoredConfig::from_stored(bytes));
+                }
+            }
+        }
+        if let Some(runtime) = &self.runtime {
+            config = config.with_admin_roles(runtime.current().roles_enabled.clone());
         }
         Ok(config)
     }
