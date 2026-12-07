@@ -13,6 +13,7 @@ mod ad_preview;
 mod ad_results;
 mod ad_routes;
 mod ad_run;
+mod ad_stats;
 mod ad_stock;
 mod ad_takeover;
 mod ad_tasks;
