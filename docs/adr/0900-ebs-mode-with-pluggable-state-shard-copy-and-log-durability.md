@@ -1,4 +1,4 @@
-# 0136: EBS mode: block volumes as the durable tier, with pluggable state, shard copy and log durability
+# 0900: EBS mode: block volumes as the durable tier, with pluggable state, shard copy and log durability
 
 **Status:** Accepted after independent review, 2026-12-07, for the branch `feature/ebs-mode`. The owner decides when it moves to `main` (Huy, 2026-12-07). Two independent reviews rejected round 1 and round 2. In round 3 one accepted and one asked for small changes, all of which were made, and a tie-break review accepted. The mode knowingly trades "S3 requests are the bill" and "nodes own nothing", which the owner asked for. Slices 4 and 5 need their own ADRs. Their findings are answered in "Changes after review" at the end.
 

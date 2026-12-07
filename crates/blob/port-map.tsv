@@ -51,7 +51,7 @@ src/hedge_delay.rs	port	serverless/shell/src/main/java/org/opensearch/serverless
 src/hedge_get.rs	new		a ranged GET sent a second time when the first is slow; the Java hedges only node-log PUTs
 src/hedge_workers.rs	new		the worker threads a hedged GET's legs run on
 src/emulator/keys.rs	new		requests counted by key prefix, so a test can tell one object's reads from the node's other traffic
-src/state/mod.rs	new		the StateStore seam (ADR 0136): register operations and one bounded listing as a trait a non-blob backend can implement; the Java has no such seam
+src/state/mod.rs	new		the StateStore seam (ADR 0900): register operations and one bounded listing as a trait a non-blob backend can implement; the Java has no such seam
 src/state/blob.rs	new		BlobState: a BlobStore's registers behind the StateStore seam, one call to one call
 src/state/mem.rs	new		MemState: registers in a bounded in-memory map, for tests and simulation
 src/state/conformance.rs	new		the StateStore conformance kit, behind the conformance feature

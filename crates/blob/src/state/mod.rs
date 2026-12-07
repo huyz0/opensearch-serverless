@@ -1,4 +1,4 @@
-//! The state store seam ([ADR 0136]): the register operations the roles
+//! The state store seam ([ADR 0900]): the register operations the roles
 //! rely on, as a trait a backend that is not an object store can implement.
 //!
 //! [`StateStore`] carries the guarantees [ADR 0007] gives registers and
@@ -9,7 +9,7 @@
 //! [`MemState`] keeps registers in memory for tests and simulation.
 //! [`conformance`] checks a backend against these guarantees.
 //!
-//! [ADR 0136]: ../../../../docs/adr/0136-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md
+//! [ADR 0900]: ../../../../docs/adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md
 //! [ADR 0007]: ../../../../docs/adr/0007-registers.md
 
 mod blob;

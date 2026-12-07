@@ -1,6 +1,6 @@
 # Architecture decision records
 
-One file per decision: `NNNN-short-title.md`, numbered in order, never renumbered or deleted. A decision that is overturned stays, with its status changed to `Superseded by NNNN`.
+One file per decision: `NNNN-short-title.md`, numbered in order, never renumbered or deleted. ADRs written on the long-lived `feature/ebs-mode` branch start at 0900, so they never collide with `main`'s numbers when the branch lands. A decision that is overturned stays, with its status changed to `Superseded by NNNN`.
 
 **When one is required:** a PR that touches blob formats, durability or fencing, a new workspace crate, public API, the S3 request pattern, a default, or security links an ADR or adds one (`scripts/check-pr.py`). A third-party dependency change alone does not ([ADR 0002](0002-runtime-dependencies.md)). A new ADR starts as **Proposed**.
 
@@ -141,4 +141,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0133](0133-zstd-stored-fields-follow-the-index-codec.md) | Zstd stored fields follow the index codec | Accepted |
 | [0134](0134-index-gc-deletes-controls-writer-version-retention.md) | Index gc_deletes controls writer version retention | Accepted |
 | [0135](0135-explicit-native-ann-formats.md) | Expose explicit native ANN methods | Proposed |
-| [0136](0136-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md) | EBS mode: block volumes as the durable tier, with pluggable state, shard copy and log durability | Accepted (feature/ebs-mode) |
+| [0900](0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md) | EBS mode: block volumes as the durable tier, with pluggable state, shard copy and log durability | Accepted (feature/ebs-mode) |
