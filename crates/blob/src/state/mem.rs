@@ -1,0 +1,278 @@
+//! [`MemState`]: registers in memory, for tests and simulation. Not
+//! durable: a process restart loses them.
+
+use std::collections::BTreeMap;
+use std::ops::Bound;
+use std::sync::{Mutex, MutexGuard};
+
+use super::StateStore;
+use crate::error::{BlobError, BlobResult};
+use crate::register::{
+    ABSENT_GENERATION, MAX_REGISTER_VALUE, RegisterRead, SwapOutcome, initial_generation,
+    next_generation,
+};
+use crate::store::{ListPage, MAX_LIST_KEYS, check_key};
+
+/// Registers in a byte-ordered map, bounded by the bytes of keys and
+/// values it holds.
+#[derive(Debug)]
+pub struct MemState {
+    inner: Mutex<Inner>,
+    max_bytes: usize,
+}
+
+#[derive(Debug, Default)]
+struct Inner {
+    registers: BTreeMap<String, (u64, Vec<u8>)>,
+    bytes: usize,
+}
+
+impl MemState {
+    /// An empty store that holds at most `max_bytes` of keys and values;
+    /// a write past that is [`BlobError::CapacityExceeded`].
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            inner: Mutex::new(Inner::default()),
+            max_bytes,
+        }
+    }
+
+    /// Bytes of keys and values held now.
+    pub fn bytes(&self) -> usize {
+        self.lock().bytes
+    }
+
+    // A panic while the lock was held leaves the map whole: every change
+    // below is one insert or remove after all checks pass.
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    // Stores `value` at `generation`, charging the bytes it adds.
+    fn put(&self, inner: &mut Inner, key: &str, generation: u64, value: &[u8]) -> BlobResult<()> {
+        let old = inner
+            .registers
+            .get(key)
+            .map_or(0, |(_, v)| key.len().saturating_add(v.len()));
+        let after = inner
+            .bytes
+            .saturating_sub(old)
+            .saturating_add(key.len())
+            .saturating_add(value.len());
+        if after > self.max_bytes {
+            return Err(BlobError::CapacityExceeded);
+        }
+        // ALLOC: key and value, each bounded by check_value and max_bytes.
+        inner
+            .registers
+            .insert(key.to_owned(), (generation, value.to_vec()));
+        inner.bytes = after;
+        Ok(())
+    }
+}
+
+fn check_value(value: &[u8]) -> BlobResult<()> {
+    if value.len() > MAX_REGISTER_VALUE {
+        return Err(BlobError::InvalidArgument("register value too long"));
+    }
+    Ok(())
+}
+
+impl StateStore for MemState {
+    fn read(&self, key: &str, buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
+        check_key(key)?;
+        let inner = self.lock();
+        let Some((generation, value)) = inner.registers.get(key) else {
+            return Ok(None);
+        };
+        let Some(front) = buf.get_mut(..value.len()) else {
+            return Err(BlobError::InvalidArgument(
+                "register does not fit the buffer",
+            ));
+        };
+        front.copy_from_slice(value);
+        Ok(Some(RegisterRead {
+            generation: *generation,
+            len: value.len(),
+        }))
+    }
+
+    fn swap(&self, key: &str, expected: u64, value: &[u8]) -> BlobResult<SwapOutcome> {
+        check_key(key)?;
+        check_value(value)?;
+        let mut inner = self.lock();
+        let held = inner.registers.get(key).map(|(g, _)| *g);
+        if held.unwrap_or(ABSENT_GENERATION) != expected {
+            return Ok(SwapOutcome::Conflict(Some(
+                held.unwrap_or(ABSENT_GENERATION),
+            )));
+        }
+        let generation = next_generation(expected)?;
+        self.put(&mut inner, key, generation, value)?;
+        Ok(SwapOutcome::Applied(generation))
+    }
+
+    fn create(&self, key: &str, value: &[u8]) -> BlobResult<SwapOutcome> {
+        check_key(key)?;
+        check_value(value)?;
+        let mut inner = self.lock();
+        if let Some((held, _)) = inner.registers.get(key) {
+            return Ok(SwapOutcome::Conflict(Some(*held)));
+        }
+        let generation = initial_generation()?;
+        self.put(&mut inner, key, generation, value)?;
+        Ok(SwapOutcome::Applied(generation))
+    }
+
+    fn delete(&self, key: &str, expected: u64) -> BlobResult<bool> {
+        check_key(key)?;
+        let mut inner = self.lock();
+        match inner.registers.get(key) {
+            Some((held, _)) if *held == expected => {}
+            _ => return Ok(false),
+        }
+        if let Some((_, value)) = inner.registers.remove(key) {
+            inner.bytes = inner
+                .bytes
+                .saturating_sub(key.len().saturating_add(value.len()));
+        }
+        Ok(true)
+    }
+
+    // LIST: a walk of the in-memory map; no store request.
+    fn list(
+        &self,
+        prefix: &str,
+        start_after: Option<&str>,
+        max_keys: usize,
+        visit: &mut dyn FnMut(&str),
+    ) -> BlobResult<ListPage> {
+        let max = max_keys.min(MAX_LIST_KEYS);
+        if max == 0 {
+            return Err(BlobError::InvalidArgument("a page must hold a key"));
+        }
+        let inner = self.lock();
+        let from = match start_after {
+            Some(after) if after >= prefix => Bound::Excluded(after),
+            _ => Bound::Included(prefix),
+        };
+        let mut matching = inner
+            .registers
+            .range::<str, _>((from, Bound::Unbounded))
+            .map(|(k, _)| k.as_str())
+            .take_while(|k| k.starts_with(prefix));
+        let keys = matching.by_ref().take(max).inspect(|k| visit(k)).count();
+        Ok(ListPage {
+            keys,
+            truncated: matching.next().is_some(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_past_the_byte_bound_are_refused_and_change_nothing() {
+        let state = MemState::new(10);
+        assert_eq!(
+            state.create("k", b"123456789"),
+            Ok(SwapOutcome::Applied(state_generation(&state, "k")))
+        );
+        assert_eq!(state.bytes(), 10);
+        let Ok(SwapOutcome::Applied(g)) =
+            state.swap("k", state_generation(&state, "k"), b"12345678")
+        else {
+            panic!("a smaller value fits");
+        };
+        assert_eq!(state.bytes(), 9);
+        assert_eq!(state.create("j", b"1"), Err(BlobError::CapacityExceeded));
+        assert_eq!(
+            state.swap("k", g, b"1234567890"),
+            Err(BlobError::CapacityExceeded)
+        );
+        assert_eq!(state.bytes(), 9);
+        assert!(state.delete("k", g).unwrap());
+        assert_eq!(state.bytes(), 0);
+    }
+
+    fn state_generation(state: &MemState, key: &str) -> u64 {
+        let mut buf = [0u8; 16];
+        state.read(key, &mut buf).unwrap().unwrap().generation
+    }
+
+    #[test]
+    fn bad_arguments_are_refused_before_anything_changes() {
+        let state = MemState::new(1 << 20);
+        assert!(matches!(
+            state.read("", &mut [0u8; 4]),
+            Err(BlobError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            state.create("k", &vec![0u8; MAX_REGISTER_VALUE + 1]),
+            Err(BlobError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            state.swap("k", ABSENT_GENERATION, &vec![0u8; MAX_REGISTER_VALUE + 1]),
+            Err(BlobError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            state.delete("", 1),
+            Err(BlobError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            // LIST: in memory, the case under test.
+            state.list("p", None, 0, &mut |_| {}),
+            Err(BlobError::InvalidArgument(_))
+        ));
+        state.create("k", b"four").unwrap();
+        assert!(matches!(
+            state.read("k", &mut [0u8; 3]),
+            Err(BlobError::InvalidArgument(_))
+        ));
+        assert_eq!(state.bytes(), 5);
+    }
+
+    #[test]
+    fn a_cursor_before_the_prefix_starts_at_the_prefix() {
+        let state = MemState::new(1 << 20);
+        for key in ["a", "p/1", "p/2", "q"] {
+            state.create(key, b"").unwrap();
+        }
+        let mut seen = Vec::new();
+        let page = state
+            // LIST: in memory, the case under test.
+            .list("p/", Some("a"), 10, &mut |k| seen.push(k.to_owned()))
+            .unwrap();
+        assert_eq!(seen, ["p/1", "p/2"]);
+        assert_eq!(
+            page,
+            ListPage {
+                keys: 2,
+                truncated: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_swap_from_absent_creates_and_a_conflict_names_what_is_held() {
+        let state = MemState::new(1 << 20);
+        let SwapOutcome::Applied(g) = state.swap("k", ABSENT_GENERATION, b"v").unwrap() else {
+            panic!("absent swap creates");
+        };
+        assert_eq!(
+            state.swap("k", ABSENT_GENERATION, b"w"),
+            Ok(SwapOutcome::Conflict(Some(g)))
+        );
+        assert_eq!(state.create("k", b"w"), Ok(SwapOutcome::Conflict(Some(g))));
+        assert_eq!(
+            state.swap("j", 5, b"w"),
+            Ok(SwapOutcome::Conflict(Some(ABSENT_GENERATION)))
+        );
+        assert!(!state.delete("j", 5).unwrap());
+        assert!(!state.delete("k", g + 1).unwrap());
+    }
+}
