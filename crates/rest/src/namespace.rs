@@ -41,8 +41,8 @@ impl crate::router::Router {
         self
     }
 
-    /// The request hook, if one is set.
-    pub(crate) fn hook(&self) -> Option<&dyn RequestHook> {
-        self.hook.as_deref()
+    /// Runs the request hook, if one is set.
+    pub(crate) fn run_hook(&self, req: &mut Request<'_>) -> Result<(), RestError> {
+        self.hook.as_deref().map_or(Ok(()), |h| h.before(req))
     }
 }
