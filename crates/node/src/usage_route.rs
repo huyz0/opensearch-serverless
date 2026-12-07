@@ -344,7 +344,7 @@ pub fn attach(
         Arc::clone(&now),
     );
     service = service.with_memory_budget(budget.clone());
-    if config.resident_page_bytes != 0 {
+    if config.tuning.resident_page_bytes != 0 {
         service = service.with_resident_pages();
     }
     if let Some(queue) = &assembled.search_queue {

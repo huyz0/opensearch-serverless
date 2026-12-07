@@ -180,6 +180,8 @@ pub struct Config {
     /// Eviction passes a page read more than once survives in the disk
     /// tier; 1 is the plain CLOCK.
     pub page_cache_eviction_chances: u8,
+    /// How the page cache holds files read whole; the default is the engine's.
+    pub page_cache_limits: FileLimits,
     /// How long a cached index is trusted before it is confirmed: a split
     /// here re-plans the retired unit's writes for this and a margin.
     pub index_confirm_millis: u64,
@@ -283,7 +285,23 @@ impl Config {
             disk_hnsw_spill_bytes: 0,
             resident_page_bytes: 0,
             page_cache_eviction_chances: 1,
+            page_cache_limits: FileLimits {
+                heap_bytes: 0,
+                spill_bytes: 0,
+                demand_paging: true,
+            },
             index_confirm_millis: 5_000,
         }
     }
+}
+
+/// How the page cache holds files it reads whole (`OSS_PAGE_CACHE_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileLimits {
+    /// The most bytes of files held whole on the heap; 0 is the engine's default.
+    pub heap_bytes: u64,
+    /// The most bytes of spilled files open at once; 0 is the engine's default.
+    pub spill_bytes: u64,
+    /// Whether files may be demand-filled through `userfaultfd`.
+    pub demand_paging: bool,
 }
