@@ -82,6 +82,10 @@ impl CertSend for Peers {
         self.leases.clone().into()
     }
 
+    fn now_millis(&self) -> i64 {
+        NOW
+    }
+
     fn call(
         &self,
         node_id: &str,
@@ -100,13 +104,25 @@ impl CertSend for Peers {
     }
 }
 
+fn certs_gather(
+    certs: &Certificates,
+    nodes: Option<&str>,
+    cert_type: CertType,
+    overall: Duration,
+) -> String {
+    certs.gather(nodes, cert_type, overall).expect("fits")
+}
+
 fn rig(answers: Vec<(&'static str, Option<&'static str>)>) -> (Certificates, Arc<Peers>) {
-    let mut leases: Vec<NodeLease> = ["n1", "n2", "n3", "n4"]
+    let mut leases: Vec<NodeLease> = ["n1", "n2", "n3", "n4", "n5"]
         .iter()
         .map(|id| NodeLease::new(id, "e", "127.0.0.1:1", i64::MAX))
         .collect();
     leases[1].name = Some("second".to_owned());
     leases[3].revoked = true;
+    leases[4].expires_at_millis = NOW;
+    // This node's own lease may lapse while it runs; it still answers for itself.
+    leases[0].expires_at_millis = NOW - 1;
     let peers = Arc::new(Peers {
         leases,
         answers,
@@ -121,7 +137,7 @@ fn rig(answers: Vec<(&'static str, Option<&'static str>)>) -> (Certificates, Arc
 #[test]
 fn every_live_node_is_asked_and_one_that_fails_is_counted_and_listed() {
     let (certs, peers) = rig(vec![("n2", Some(r#"{"http":[]}"#)), ("n3", None)]);
-    let body = certs.gather(None, CertType::Http, Duration::from_secs(10));
+    let body = certs_gather(&certs, None, CertType::Http, Duration::from_secs(10));
     assert_eq!(
         body,
         concat!(
@@ -138,37 +154,42 @@ fn every_live_node_is_asked_and_one_that_fails_is_counted_and_listed() {
         .expect("lock")
         .iter()
         .map(|(id, t)| {
-            assert!(*t <= PER_NODE_FOR_TESTS, "one peer waits at most the per-node bound");
+            assert!(*t <= fanout::PER_NODE, "one peer waits at most the per-node bound");
             id.clone()
         })
         .collect();
     asked.sort();
-    assert_eq!(asked, ["n2", "n3"], "never itself, never a revoked lease");
+    assert_eq!(
+        asked,
+        ["n2", "n3"],
+        "never itself, never a revoked or expired lease"
+    );
 }
 
-const PER_NODE_FOR_TESTS: Duration = Duration::from_secs(3);
+/// The lease clock's time the fake peers report.
+const NOW: i64 = 1_000;
 
 // docs/specs/security-parity AC-62
 #[test]
 fn a_selection_by_local_id_or_name_asks_only_those_nodes() {
     let (certs, peers) = rig(vec![("n2", Some(r#"{"http":[]}"#))]);
-    let local = certs.gather(Some("_local"), CertType::Http, Duration::from_secs(10));
+    let local = certs_gather(&certs, Some("_local"), CertType::Http, Duration::from_secs(10));
     assert!(local.starts_with(r#"{"_nodes":{"total":1,"successful":1,"failed":0},"#));
     assert!(peers.asked.lock().expect("lock").is_empty(), "_local sends nothing");
-    let own = certs.gather(Some("n1"), CertType::Http, Duration::from_secs(10));
+    let own = certs_gather(&certs, Some("n1"), CertType::Http, Duration::from_secs(10));
     assert_eq!(own, local, "the node's own id sends nothing either");
     assert!(peers.asked.lock().expect("lock").is_empty());
-    let named = certs.gather(Some("second, nX"), CertType::Http, Duration::from_secs(10));
+    let named = certs_gather(&certs, Some("second, nX"), CertType::Http, Duration::from_secs(10));
     assert!(
         named.starts_with(r#"{"_nodes":{"total":1,"successful":1,"failed":0},"#),
         "{named}"
     );
     assert!(named.contains(r#""n2":{"name":"second""#));
-    let all = certs.gather(Some("_all"), CertType::Http, Duration::from_secs(10));
+    let all = certs_gather(&certs, Some("_all"), CertType::Http, Duration::from_secs(10));
     assert!(all.contains(r#""total":3"#), "{all}");
-    let star = certs.gather(Some("*"), CertType::Http, Duration::from_secs(10));
+    let star = certs_gather(&certs, Some("*"), CertType::Http, Duration::from_secs(10));
     assert!(star.contains(r#""total":3"#), "{star}");
-    let none = certs.gather(Some("n4"), CertType::Http, Duration::from_secs(10));
+    let none = certs_gather(&certs, Some("n4,n5"), CertType::Http, Duration::from_secs(10));
     assert!(none.starts_with(r#"{"_nodes":{"total":0,"successful":0,"failed":0},"#), "{none}");
 }
 
@@ -176,7 +197,7 @@ fn a_selection_by_local_id_or_name_asks_only_those_nodes() {
 #[test]
 fn past_the_overall_deadline_a_peer_is_not_asked_and_counts_as_failed() {
     let (certs, peers) = rig(vec![("n2", Some(r#"{"http":[]}"#))]);
-    let body = certs.gather(None, CertType::Http, Duration::ZERO);
+    let body = certs_gather(&certs, None, CertType::Http, Duration::ZERO);
     assert!(body.contains(r#""total":3,"successful":1,"failed":2"#), "{body}");
     assert!(body.contains(r#""reason":"timed out""#), "{body}");
     assert!(body.contains(r#""n1":{"name":"n1""#), "this node still answers");
@@ -188,7 +209,7 @@ fn past_the_overall_deadline_a_peer_is_not_asked_and_counts_as_failed() {
 fn without_a_forwarder_only_this_node_is_listed() {
     let certs = Certificates::new("n1", "c");
     assert_eq!(
-        certs.gather(None, CertType::Transport, Duration::from_secs(1)),
+        certs_gather(&certs, None, CertType::Transport, Duration::from_secs(1)),
         r#"{"_nodes":{"total":1,"successful":1,"failed":0},"cluster_name":"c","nodes":{"n1":{"name":"n1","certificates":{"transport":[]}}}}"#
     );
 }
@@ -238,3 +259,107 @@ fn the_handler_answers_from_the_view_and_refuses_a_bad_request() {
     );
     assert!(ask(&[9]).is_err(), "an unknown type");
 }
+
+/// Peers that each take `delay` to answer, counting how many are asked at once.
+struct Slow {
+    leases: Vec<NodeLease>,
+    delay: Duration,
+    now: Mutex<(usize, usize)>,
+    asked: Mutex<Vec<Duration>>,
+}
+
+impl CertSend for Slow {
+    fn members(&self) -> Arc<[NodeLease]> {
+        self.leases.clone().into()
+    }
+
+    fn now_millis(&self) -> i64 {
+        NOW
+    }
+
+    fn call(
+        &self,
+        _node_id: &str,
+        _cert_type: CertType,
+        timeout: Duration,
+    ) -> Result<String, ForwardError> {
+        {
+            let mut n = self.now.lock().expect("lock");
+            n.0 = n.0.saturating_add(1);
+            n.1 = n.1.max(n.0);
+        }
+        self.asked.lock().expect("lock").push(timeout);
+        std::thread::sleep(self.delay);
+        let mut n = self.now.lock().expect("lock");
+        n.0 = n.0.saturating_sub(1);
+        Ok(r#"{"http":[]}"#.to_owned())
+    }
+}
+
+fn slow(peers: usize, delay: Duration) -> (Certificates, Arc<Slow>) {
+    let leases = (0..=peers)
+        .map(|i| NodeLease::new(&format!("n{i:02}"), "e", "127.0.0.1:1", i64::MAX))
+        .collect();
+    let slow = Arc::new(Slow {
+        leases,
+        delay,
+        now: Mutex::new((0, 0)),
+        asked: Mutex::new(Vec::new()),
+    });
+    let certs = Certificates::new("n00", "c");
+    certs.set_forward(Arc::clone(&slow) as Arc<dyn CertSend>);
+    (certs, slow)
+}
+
+// docs/specs/security-parity AC-62
+#[test]
+fn peers_are_asked_a_chunk_at_a_time_each_within_what_is_left() {
+    let (certs, slow) = slow(40, Duration::from_millis(50));
+    let body = certs_gather(&certs, None, CertType::Http, Duration::from_secs(10));
+    assert!(body.contains(r#""total":41,"successful":41,"failed":0"#), "{body}");
+    let n = slow.now.lock().expect("lock");
+    assert_eq!(n.1, fanout::FANOUT, "the first chunk runs together, never more");
+    let asked = slow.asked.lock().expect("lock");
+    assert_eq!(asked.len(), 40);
+    assert!(asked.iter().all(|t| *t == fanout::PER_NODE), "{asked:?}");
+}
+
+// docs/specs/security-parity AC-62
+#[test]
+fn a_chunk_that_starts_past_the_deadline_is_never_asked() {
+    let (certs, slow) = slow(40, Duration::from_millis(300));
+    let overall = Duration::from_millis(250);
+    let body = certs_gather(&certs, None, CertType::Http, overall);
+    assert!(body.contains(r#""total":41,"successful":33,"failed":8"#), "{body}");
+    assert_eq!(body.matches(r#""reason":"timed out""#).count(), 8, "{body}");
+    let asked = slow.asked.lock().expect("lock");
+    assert_eq!(asked.len(), fanout::FANOUT, "only the first chunk");
+    assert!(
+        asked.iter().all(|t| *t <= overall && *t > Duration::ZERO),
+        "each waits at most what is left: {asked:?}"
+    );
+}
+
+// docs/specs/security-parity AC-62
+#[test]
+fn a_listing_reserves_every_answer_before_it_asks() {
+    let budget = oss_mem::MemoryBudget::new(
+        &oss_mem::BudgetConfig::new(1 << 30)
+            .with_pool(oss_mem::Pool::RequestBodies, 4 * MAX_BODY)
+            .expect("pool"),
+    );
+    let (certs, peers) = {
+        let (_, p) = rig(vec![("n2", Some(r#"{"http":[]}"#))]);
+        let c = Certificates::new("n1", "cluster-a").with_budget(budget);
+        c.set_forward(Arc::clone(&p) as Arc<dyn CertSend>);
+        (c, p)
+    };
+    assert!(
+        certs.gather(None, CertType::Http, Duration::from_secs(1)).is_err(),
+        "three nodes need six answers' room"
+    );
+    assert!(peers.asked.lock().expect("lock").is_empty(), "nothing was asked");
+    assert!(certs.gather(Some("n1,n2"), CertType::Http, Duration::from_secs(1)).is_ok());
+}
+
+const MAX_BODY: usize = oss_transport::actions::security_certs::MAX_CERTS_BODY;

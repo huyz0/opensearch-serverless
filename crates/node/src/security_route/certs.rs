@@ -3,8 +3,8 @@
 //!
 //! Stock serves them to its super administrator, or, with
 //! `plugins.security.restapi.admin.enabled`, to a user whose roles grant
-//! `restapi:admin/ssl/certs/info`. Here the switch is the persisted cluster setting; anyone else,
-//! the static administrator included, gets stock's `403` `Access denied`.
+//! `restapi:admin/ssl/certs/info`. Here the switch is the persisted cluster setting; anyone else
+//! gets the management API's refusal, an administrator stock's `403` `Access denied`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -114,7 +114,9 @@ pub fn certs_routes(
                     }
                 };
                 let nodes = req.path_param("nodeId");
-                let body = certs.gather(nodes.as_deref(), cert_type, timeout);
+                let body = certs
+                    .gather(nodes.as_deref(), cert_type, timeout)
+                    .map_err(|e| RestError::circuit_breaking(&e, "<certificates>"))?;
                 resp.send(200, JSON, body.as_bytes())
             },
         )?;
