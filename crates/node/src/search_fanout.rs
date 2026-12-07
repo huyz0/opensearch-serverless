@@ -28,13 +28,42 @@ pub const FANOUT_SHARDS: IntSetting = IntSetting::new(
 )
 .dynamic();
 
+/// `serverless.search.segment_slices`: the most collectors a long search of
+/// one shard hands its unsearched segments to. 1 searches the segments one
+/// after another on the search's own thread, as before. Above 1 a search
+/// that has run half a millisecond and has more than a millisecond and a
+/// half to go splits what is left across the cores the other searches leave
+/// idle (never more slices than that, nor more than a hit's reserved bytes
+/// cover). Dynamic; see docs/specs/search-segment-slices.
+pub const SEGMENT_SLICES: IntSetting = IntSetting::new(
+    "serverless.search.segment_slices",
+    1,
+    1,
+    32,
+    Scope::Node,
+    "The most slices a long search of one shard hands its unsearched \
+     segments to, on cores the other searches leave idle. 1 searches the \
+     segments one after another; more shortens a search that has several \
+     milliseconds to go and uses more threads. A search holds one more \
+     result window per slice. The hits and the storage requests are the \
+     same.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[FANOUT_SHARDS.setting()];
+pub static SETTINGS: &[&Setting] = &[FANOUT_SHARDS.setting(), SEGMENT_SLICES.setting()];
 
 impl<S: BlobStore + 'static> SearchService<S> {
     /// The most shards one search asks at once, by the setting: the
     /// cluster register's, else the node's, else 16.
     pub(super) fn fanout_shards(&self) -> usize {
         usize::try_from(self.node_int(&FANOUT_SHARDS)).map_or(16, |n| n.clamp(1, 64))
+    }
+
+    /// Hands the reader the slice count the setting gives now, before a shard
+    /// is searched: the cluster register's, else the node's, else 1.
+    pub(super) fn apply_segment_slices(&self) {
+        let n = usize::try_from(self.node_int(&SEGMENT_SLICES)).map_or(1, |n| n.clamp(1, 32));
+        oss_reader::search_slices::set_max_slices(n);
     }
 }
