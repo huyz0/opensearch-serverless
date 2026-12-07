@@ -21,6 +21,8 @@ pub use handler::HANDLER;
 mod knn;
 #[path = "security_authz_maintenance.rs"]
 mod maintenance;
+#[path = "security_authz_notifications.rs"]
+mod notifications;
 #[path = "security_authz_system.rs"]
 mod system;
 #[path = "security_authz_table.rs"]
