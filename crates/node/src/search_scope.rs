@@ -42,6 +42,16 @@ pub trait ReadScope: Send + Sync {
         false
     }
 
+    /// The refusal for a request whose single name could not be resolved to
+    /// indices the caller may read: the route's own denial, so nothing tells a
+    /// missing name from a forbidden one.
+    fn denied(&self, _req: &Request<'_>, action: &'static str) -> RestError {
+        RestError::simple(
+            403,
+            format!("no permissions for [{action}] with the document-level security applied"),
+        )
+    }
+
     /// The names a `_search` or `_count` over a list may keep when the
     /// configuration drops forbidden names (`do_not_fail_on_forbidden`):
     /// `Some(list)` to read instead of the request's own, `None` to leave it.
@@ -376,9 +386,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Ok(super::multi::Targets::One) if req.resolved_from().is_some() => {
                 Ok(super::multi::Targets::One)
             }
-            _ => Err(RestError::simple(
-                403,
-                "no permissions for [indices:data/read/search] with the document-level security applied",
+            // The members stand in the path, so the scope checks each of them and carries one
+            // query for all: members whose grants disagree on it are refused.
+            Ok(super::multi::Targets::Many(members)) => {
+                let written = req.path_param("index").map(|n| n.to_string());
+                // ALLOC: one request's names, at most MAX_INDEXES.
+                req.rename_path_param_from("index", members.join(","), written.unwrap_or_default());
+                Ok(super::multi::Targets::Many(members))
+            }
+            _ => Err(self.scope.get().map_or_else(
+                || RestError::simple(403, "no permissions for [indices:data/read/search]"),
+                |scope| scope.denied(req, "indices:data/read/search"),
             )),
         }
     }

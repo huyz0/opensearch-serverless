@@ -40,14 +40,15 @@ impl Authz {
     /// Of `candidates` (tenant names), the ones any of `roles` grants through
     /// a matching pattern, each with whether a grant writes: a tenant two
     /// roles grant is writable when either does.
-    pub fn tenants_granted(&self, roles: &[String], candidates: &[&str]) -> BTreeMap<String, bool> {
+    pub fn tenants_granted<'r>(
+        &self,
+        roles: impl Into<super::Held<'r>>,
+        candidates: &[&str],
+    ) -> BTreeMap<String, bool> {
+        let roles = roles.into();
         // ALLOC: one request's tenant set, at most the stored tenants.
         let mut out: BTreeMap<String, bool> = BTreeMap::new();
-        for permission in roles
-            .iter()
-            .filter_map(|r| self.roles.get(r))
-            .flat_map(|r| r.tenants.iter())
-        {
+        for permission in roles.iter(self).flat_map(|r| r.tenants.iter()) {
             let write = self.grants(&permission.actions, WRITE);
             if !write && !self.grants(&permission.actions, READ) {
                 continue;
