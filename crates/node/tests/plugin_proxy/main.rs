@@ -15,6 +15,8 @@ use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::plugin_proxy::{PluginProxy, ProxySettings};
 use oss_rest::{Method, Request, Response, Router, Server, ServerConfig};
 
+mod stall;
+
 /// One request as the fake upstream saw it.
 #[derive(Debug, Clone)]
 struct Seen {
@@ -29,6 +31,14 @@ impl Seen {
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
+    }
+
+    fn all(&self, name: &str) -> Vec<&str> {
+        let named = self
+            .headers
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name));
+        named.map(|(_, v)| v.as_str()).collect()
     }
 }
 
@@ -258,7 +268,7 @@ fn a_request_reaches_the_upstream_whole_and_its_answer_comes_back() {
     let raw = post(
         "/_plugins/_alerting/monitors/p1?if_seq_no=3&x=a%20b",
         body,
-        "Authorization: Basic YWRtaW46YWRtaW4=\r\nX-Forwarded-For: 10.0.0.9\r\nX-Opaque-Id: o1\r\nKeep-Alive: timeout=1\r\n",
+        "Authorization: Basic YWRtaW46YWRtaW4=\r\nX-Forwarded-For: 10.0.0.9\r\nX-Real-IP: 127.0.0.1\r\nForwarded: for=1.2.3.4\r\nX-Forwarded-Host: evil\r\nX-Forwarded-Proto: https\r\nX-Proxy-User: admin\r\nX-Proxy-Roles: all_access\r\nX-Proxy-Ext-Dept: ops\r\nX-Opaque-Id: o1\r\nKeep-Alive: timeout=1\r\n",
     );
     let (status, headers, answer) = ask(&server, &raw);
     assert_eq!((status, answer.as_slice()), (201, body.as_slice()));
@@ -273,13 +283,19 @@ fn a_request_reaches_the_upstream_whole_and_its_answer_comes_back() {
     assert_eq!(s.body, body);
     assert_eq!(s.header("authorization"), Some("Basic YWRtaW46YWRtaW4="));
     assert_eq!(s.header("host"), base.strip_prefix("http://"));
-    assert_eq!(s.header("x-forwarded-host"), Some("client.example"));
-    assert_eq!(s.header("x-forwarded-for"), Some("10.0.0.9"));
+    assert_eq!(s.all("x-forwarded-host"), ["client.example"]);
+    assert_eq!(s.all("x-forwarded-proto"), ["http"]);
     assert_eq!(s.header("x-opaque-id"), Some("o1"));
-    assert!(
-        s.header("keep-alive").is_none(),
-        "hop-by-hop is not forwarded"
-    );
+    let sent = [
+        "keep-alive",
+        "x-real-ip",
+        "x-forwarded-for",
+        "forwarded",
+        "x-proxy-user",
+    ];
+    for n in sent.iter().chain(&["x-proxy-roles", "x-proxy-ext-dept"]) {
+        assert_eq!(s.header(n), None, "{n} leaked");
+    }
     server.shutdown();
 }
 
@@ -386,70 +402,6 @@ fn a_path_that_could_aim_the_request_elsewhere_is_refused() {
         assert_eq!(status, 400, "{path}");
     }
     assert!(seen.lock().expect("seen").is_empty());
-    server.shutdown();
-}
-
-#[test]
-fn an_upstream_that_does_not_answer_is_504() {
-    let (base, _) = upstream(silent);
-    let server = start(vec![base], 1 << 20, Duration::from_millis(300));
-    let (status, _, body) = ask(&server, &get("/_plugins/_alerting/monitors"));
-    assert_eq!(status, 504);
-    assert!(String::from_utf8_lossy(&body).contains("plugin_upstream_timeout"));
-    server.shutdown();
-}
-
-/// An upstream that answers with a head promising `promised` bytes, sends `sent` of them, and
-/// then goes quiet for five seconds.
-fn stalling_upstream(promised: usize, sent: usize) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-    let base = format!("http://{}", listener.local_addr().expect("addr"));
-    thread::spawn(move || {
-        let Ok((stream, _)) = listener.accept() else {
-            return;
-        };
-        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
-        loop {
-            let mut h = String::new();
-            if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim_end().is_empty() {
-                break;
-            }
-        }
-        let mut out = stream;
-        let head = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {promised}\r\nconnection: close\r\n\r\n"
-        );
-        let _ = out.write_all(head.as_bytes());
-        let _ = out.write_all(&vec![b'x'; sent]);
-        thread::sleep(Duration::from_secs(5));
-    });
-    base
-}
-
-// docs/specs/plugin-proxy AC-6: a stall after the head went out is the per-read timeout
-#[test]
-fn an_upstream_that_stalls_mid_body_ends_the_answer_at_the_timeout() {
-    let base = stalling_upstream(1000, 10);
-    let server = start(vec![base], 1 << 20, Duration::from_millis(300));
-    let at = std::time::Instant::now();
-    let mut s = TcpStream::connect(server.local_addr()).expect("connects");
-    s.set_read_timeout(Some(Duration::from_secs(10)))
-        .expect("timeout");
-    s.write_all(&get("/_plugins/_alerting/monitors"))
-        .expect("sends");
-    let mut all = Vec::new();
-    let _ = s.read_to_end(&mut all);
-    let took = at.elapsed();
-    assert!(
-        took < Duration::from_secs(4),
-        "the proxy waited {took:?} on a stalled upstream"
-    );
-    let text = String::from_utf8_lossy(&all).into_owned();
-    let body_len = text.split("\r\n\r\n").nth(1).map_or(0, str::len);
-    assert!(
-        body_len < 1000,
-        "the answer was cut short, not completed: {body_len} of 1000 bytes in {text:?}"
-    );
     server.shutdown();
 }
 
