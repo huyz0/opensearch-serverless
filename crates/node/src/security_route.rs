@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_coordinator::security::{
-    Answer, Config, Kind, Who, authinfo_in, builtin, deleted, missing, needs_credentials,
-    password_ok, protection, read_builtin, render, saved, validate, weak_password, with_hash,
+    Answer, Kind, Who, authinfo_in, builtin, deleted, missing, needs_credentials, password_ok,
+    protection, read_builtin, render, saved, validate, weak_password, with_hash,
 };
 use oss_doc::mapping::json::{Json, parse};
 use oss_format::{DocKind, MAX_DOC_BYTES};
@@ -20,14 +20,16 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 mod account;
 mod admin;
 mod audit;
+mod compat;
 mod dashboards;
 mod patch;
 mod probes;
 mod stored;
 
 pub use account::account_routes;
-pub use admin::config_routes;
+pub use admin::{admin_refusal, config_routes};
 pub use audit::audit_routes;
+pub use compat::{LEGACY_WARNING, compat_routes};
 pub use dashboards::dashboards_routes;
 pub use probes::probe_routes;
 
@@ -382,6 +384,9 @@ pub fn routes(router: Router, service: &Arc<SecurityService>) -> Result<Router, 
                     if let Some(refused) = service.admin_only(req)? {
                         return resp.send(refused.status, JSON, refused.body.as_bytes());
                     }
+                    if let Some(refused) = service.endpoint_disabled(req, kind)? {
+                        return resp.send(refused.status, JSON, refused.body.as_bytes());
+                    }
                     let answer = if req.method() == Method::Patch {
                         service.bulk_patch(kind, req)?
                     } else {
@@ -434,26 +439,42 @@ pub fn all(
     service: &Arc<SecurityService>,
     state: &Arc<SecurityState>,
 ) -> Result<Router, RouteError> {
-    router.mount_for("security", |router| {
-        let router = routes(router, service)?;
-        let router = authinfo_route(router, state)?;
-        let router = config_routes(router, service, state)?;
-        let router = dashboards_routes(router, service)?;
-        let router = probe_routes(router, service)?;
-        account_routes(router, service, state)
-    })
+    router
+        .mount_for("security", |router| {
+            let router = routes(router, service)?;
+            let router = authinfo_route(router, state)?;
+            let router = config_routes(router, service, state)?;
+            let router = dashboards_routes(router, service)?;
+            let router = probe_routes(router, service)?;
+            let router = compat_routes(router, service, Some(state))?;
+            account_routes(router, service, state)
+        })?
+        .with_legacy_prefix(
+            "/_opendistro/_security",
+            "/_plugins/_security",
+            LEGACY_WARNING,
+        )
 }
 
-/// `GET /_plugins/_security/authinfo`: who the caller is, its roles and
-/// tenants, as the plugin answers.
+/// `GET` and `POST /_plugins/_security/authinfo`: who the caller is, its
+/// roles and tenants, as the plugin answers.
 ///
 /// # Errors
 ///
 /// A route registered twice.
 pub fn authinfo_route(router: Router, state: &Arc<SecurityState>) -> Result<Router, RouteError> {
+    let get = authinfo_one(router, state, Method::Get)?;
+    authinfo_one(get, state, Method::Post)
+}
+
+fn authinfo_one(
+    router: Router,
+    state: &Arc<SecurityState>,
+    m: Method,
+) -> Result<Router, RouteError> {
     let state = Arc::clone(state);
     router.route(
-        Method::Get,
+        m,
         "/_plugins/_security/authinfo",
         &[],
         move |req: &mut Request<'_>, resp: &mut Response<'_>| {
@@ -474,27 +495,4 @@ pub fn authinfo_route(router: Router, state: &Arc<SecurityState>) -> Result<Rout
 pub(crate) fn who_of<'r>(req: &'r Request<'_>) -> Who<'r> {
     req.identity()
         .map_or(Who::stored(""), crate::security_who::who)
-}
-
-/// The plugin's refusal of `name` for a management route, unless `name`
-/// holds `all_access`.
-pub fn admin_refusal(config: &Config, who: Who<'_>) -> Option<Answer> {
-    let name = who.name;
-    let roles = config.roles_of(who);
-    if config.is_admin(who) || config.grants_admin(&roles) {
-        return None;
-    }
-    // ALLOC: one message on a refused request.
-    let mut text = String::new();
-    oss_doc::mapping::json::write_str(
-        &mut text,
-        &format!(
-            "No permission to access REST API: User {name} with Security roles [{}] does not have any role privileged for admin access. No client TLS certificate found in request",
-            roles.join(", ")
-        ),
-    );
-    Some(Answer {
-        status: 403,
-        body: format!(r#"{{"status":"FORBIDDEN","message":{text}}}"#),
-    })
 }

@@ -66,6 +66,10 @@ pub struct SecurityState {
     inner: Mutex<Inner>,
     /// Moves on every change made through this node.
     generation: AtomicU64,
+    /// Cache flushes asked of this node.
+    flushes: AtomicU64,
+    /// Per-user flushes, by a hash of the name into a fixed set of buckets.
+    user_flushes: [AtomicU64; FLUSH_BUCKETS],
     interval: u64,
     admin: (String, String),
     clock: Clock,
@@ -139,6 +143,8 @@ impl SecurityState {
                 doc: vec![0u8; buffer_bytes],
             }),
             generation: AtomicU64::new(0),
+            flushes: AtomicU64::new(0),
+            user_flushes: std::array::from_fn(|_| AtomicU64::new(0)),
             interval: interval_millis,
             admin,
             clock,
@@ -202,6 +208,27 @@ impl SecurityState {
     /// again. Called after a change made through this node.
     pub fn invalidate(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A cache flush: [`Self::invalidate`], and every remembered login check
+    /// on this node is checked again on its next use.
+    pub fn flush(&self) {
+        self.flushes.fetch_add(1, Ordering::SeqCst);
+        self.invalidate();
+    }
+
+    /// A flush of `user`'s remembered login checks on this node, and of the
+    /// few other users sharing its bucket; no configuration read follows.
+    pub fn flush_user(&self, user: &str) {
+        self.user_flushes[bucket(user)].fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The flushes that apply to `user`; a remembered check made under
+    /// another count is not trusted. Both counts only grow, so their sum
+    /// changes whenever either does.
+    pub fn flushes(&self, user: &str) -> u64 {
+        let all = self.flushes.load(Ordering::SeqCst);
+        all.wrapping_add(self.user_flushes[bucket(user)].load(Ordering::SeqCst))
     }
 
     fn held(&self) -> Option<(Arc<Config>, u64, u64)> {
@@ -317,4 +344,19 @@ impl SecurityState {
         }
         Ok(config)
     }
+}
+
+/// The per-user flush buckets (a power of two, `bucket` masks by it): a flush
+/// of one user also rechecks the users sharing its bucket, about one in this
+/// many, and memory stays fixed.
+const FLUSH_BUCKETS: usize = 64;
+
+/// The bucket of `user`'s flushes.
+fn bucket(user: &str) -> usize {
+    // FNV-1a: stable, and no allocation.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in user.bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    usize::from(u8::try_from(h & 63).unwrap_or(0))
 }

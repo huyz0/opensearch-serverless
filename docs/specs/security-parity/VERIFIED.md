@@ -16,6 +16,11 @@
 - AC-15.5: `the_capability_answers_follow_the_cluster_setting`
 - AC-15.6: `a_tenants_objects_are_its_own`
 - AC-15.5 (PUT and securityconfig): `put_tenancy_config_stores_the_settings_and_securityconfig_follows_them`; `_msearch`: `msearch_headers_read_the_same_namespace`
+- AC-10: `the_opendistro_prefix_serves_every_route_with_a_deprecation_warning`, `every_security_route_answers_under_the_legacy_prefix`, `a_legacy_path_finds_the_successor_route_and_binds_its_own_segments`, `only_whole_segments_match_and_other_paths_are_untouched`, `prefixes_must_have_the_same_segments_and_be_registered_once`
+- AC-11: `authinfo_answers_post_as_it_answers_get`
+- AC-12: `the_singular_routes_read_write_and_delete_their_kinds`, `a_disabled_endpoint_refuses_the_role_but_never_the_static_administrator`
+- AC-13: `a_put_of_a_whole_kind_checks_every_document_before_writing`, `a_put_of_a_whole_kind_costs_what_a_bulk_patch_costs`
+- AC-14: `a_per_user_cache_flush_answers_as_stock_and_only_to_administrators`, `a_flush_makes_a_remembered_login_check_again`, `a_flush_makes_a_remembered_directory_login_ask_again`
 - AC-40: `a_stored_configuration_switches_categories_and_users_without_a_restart`
 - AC-41: `a_change_is_on_record_even_when_it_switches_auditing_off`
 - AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`
