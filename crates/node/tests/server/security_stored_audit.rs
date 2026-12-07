@@ -298,12 +298,27 @@ fn the_webhook_posts_one_array_a_window_and_never_reaches_a_private_address_unas
     ]));
     call(&r, "nobody:wrong", "GET", "/audit", None);
     call(&r, "nobody:wrong", "GET", "/audit", None);
-    let until = Instant::now() + Duration::from_secs(12);
-    while seen.lock().expect("lock").is_empty() && Instant::now() < until {
+    // The two logins land in one window unless a flush falls between them, so
+    // count across posts: every post is one array, and together they hold both.
+    let failed_logins = |posts: &[String]| {
+        posts
+            .iter()
+            .map(|p| p.matches("FAILED_LOGIN").count())
+            .sum::<usize>()
+    };
+    let until = Instant::now() + Duration::from_secs(15);
+    while failed_logins(&seen.lock().expect("lock")) < 2 && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(100));
     }
     let posts = seen.lock().expect("lock").clone();
-    assert_eq!(posts.len(), 1, "{posts:?}");
-    assert!(posts[0].starts_with("POST /hook"), "{}", posts[0]);
-    assert_eq!(posts[0].matches("FAILED_LOGIN").count(), 2, "{}", posts[0]);
+    assert!(!posts.is_empty() && posts.len() <= 2, "{posts:?}");
+    for post in &posts {
+        assert!(post.starts_with("POST /hook"), "{post}");
+        let body = post.split("\r\n\r\n").nth(1).unwrap_or_default();
+        assert!(
+            body.trim_start().starts_with('['),
+            "one array a post: {post}"
+        );
+    }
+    assert_eq!(failed_logins(&posts), 2, "{posts:?}");
 }
