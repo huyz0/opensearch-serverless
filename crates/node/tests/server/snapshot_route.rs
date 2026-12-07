@@ -3,6 +3,8 @@
 
 use crate::support;
 
+mod cleanup;
+
 use std::net::TcpListener;
 use std::sync::Arc;
 

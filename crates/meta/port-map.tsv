@@ -51,3 +51,4 @@ src/plugin_jobs.rs	new		the jobs a plugin schedules, one register a tenant besid
 src/commit_segments.rs	new		the segments of a shard's live commit grouped from its manifest's file names and lengths, for _cat/segments; the Java reads segment stats from the open shard
 src/schedule_registry/active.rs	new		the active-shard bitmap's scan, seed, repair and merge; no Java counterpart
 src/snapshots/status.rs	new		bounded snapshot status inventory using published markers and existing name fences
+src/repositories/cleanup.rs	new		native repository marker reclamation follows the shell snapshot register protocol

@@ -73,6 +73,11 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
         "/_remote/info",
         Rule::Cluster("cluster:monitor/remote/info"),
     ),
+    (
+        &[Method::Post],
+        "/_snapshot/{repo}/_cleanup",
+        Rule::Cluster("cluster:admin/repository/_cleanup"),
+    ),
     (&[Method::Get], "/_snapshot/_status", SNAPSHOT_STATUS),
     (
         &[Method::Get],
