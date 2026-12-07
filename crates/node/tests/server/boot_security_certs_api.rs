@@ -54,7 +54,11 @@ fn the_certificate_apis_stay_closed_until_the_setting_and_a_role_allow_them() {
         assert_eq!((r.status, r.text().as_str()), (403, denied), "{path}");
         let r = call(&n, READER, "GET", &format!("{API}/{path}"), None);
         assert_eq!(r.status, 403, "{path}");
-        assert!(r.text().contains("No permission to access REST API"), "{path}: {}", r.text());
+        assert!(
+            r.text().contains("No permission to access REST API"),
+            "{path}: {}",
+            r.text()
+        );
     }
     let on = call(
         &n,
@@ -67,13 +71,22 @@ fn the_certificate_apis_stay_closed_until_the_setting_and_a_role_allow_them() {
     for path in ["certificates", "certificates/n1", "ssl/certs"] {
         let plain = call(&n, PLAIN, "GET", &format!("{API}/{path}"), None);
         assert_eq!(plain.status, 403, "{path}: {}", plain.text());
-        assert!(plain.text().contains("No permission to access REST API"), "{}", plain.text());
+        assert!(
+            plain.text().contains("No permission to access REST API"),
+            "{}",
+            plain.text()
+        );
         let nobody = support::request_as(n.addr(), "GET", &format!("{API}/{path}"), None, None);
         assert_eq!(nobody.status, 401, "{path}: no credentials");
         let listed = call(&n, READER, "GET", &format!("{API}/{path}"), None);
         assert_eq!(listed.status, 200, "{path}: {}", listed.text());
         let admin = call(&n, ADMIN, "GET", &format!("{API}/{path}"), None);
-        assert_eq!(admin.status, 200, "all_access grants every cluster action: {}", admin.text());
+        assert_eq!(
+            admin.status,
+            200,
+            "all_access grants every cluster action: {}",
+            admin.text()
+        );
     }
     let off = call(
         &n,
@@ -137,17 +150,33 @@ fn every_node_lists_the_certificates_its_edge_loaded() {
         None,
     );
     assert_eq!(bad.status, 500, "{}", bad.text());
-    assert!(bad.text().contains("wrong certificate type HTTP"), "{}", bad.text());
+    assert!(
+        bad.text().contains("wrong certificate type HTTP"),
+        "{}",
+        bad.text()
+    );
     let ssl = call(&n, READER, "GET", &format!("{API}/ssl/certs"), None);
     assert_eq!(ssl.status, 200, "{}", ssl.text());
     assert_eq!(
         ssl.header("warning"),
-        Some("299 - \"[/ssl/certs] is a deprecated endpoint. Please use [/certificates] instead.\"")
+        Some(
+            "299 - \"[/ssl/certs] is a deprecated endpoint. Please use [/certificates] instead.\""
+        )
     );
     let s = json(&ssl);
-    assert_eq!(s["http_certificates_list"].as_array().map(Vec::len), Some(1), "{s}");
+    assert_eq!(
+        s["http_certificates_list"].as_array().map(Vec::len),
+        Some(1),
+        "{s}"
+    );
     assert!(s["transport_certificates_list"].is_null(), "{s}");
-    let legacy = call(&n, READER, "GET", "/_opendistro/_security/api/ssl/certs", None);
+    let legacy = call(
+        &n,
+        READER,
+        "GET",
+        "/_opendistro/_security/api/ssl/certs",
+        None,
+    );
     assert_eq!(legacy.status, 200, "{}", legacy.text());
     assert_eq!(json(&legacy), s);
 }

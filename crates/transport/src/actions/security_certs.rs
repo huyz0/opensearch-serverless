@@ -170,7 +170,10 @@ mod tests {
         let at_bound = "x".repeat(MAX_CERTS_BODY);
         let mut buf = Vec::new();
         write_answer(&at_bound, &mut Output::new(&mut buf, 1 << 20)).expect("at the bound");
-        assert_eq!(read_answer(&mut Input::new(&buf)).expect("read").len(), MAX_CERTS_BODY);
+        assert_eq!(
+            read_answer(&mut Input::new(&buf)).expect("read").len(),
+            MAX_CERTS_BODY
+        );
         let past = "x".repeat(MAX_CERTS_BODY + 1);
         assert!(write_answer(&past, &mut Output::new(&mut Vec::new(), 1 << 20)).is_err());
         let mut buf = Vec::new();
