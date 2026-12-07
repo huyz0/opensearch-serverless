@@ -68,6 +68,7 @@ impl GeoUpload {
                 routing: None,
                 pipeline: None,
                 require_alias: false,
+                index_map: None,
             };
             let items = self.bulk.apply(&defaults, &plan.body)?;
             for (item, position) in items.iter().zip(&plan.positions) {

@@ -54,6 +54,7 @@ impl NodeMemory {
             routing: None,
             pipeline: None,
             require_alias: false,
+            index_map: None,
         };
         self.bulk.apply_refreshing(&defaults, &body, true)
     }

@@ -25,6 +25,21 @@ fn saved() -> Answer {
     }
 }
 
+/// `config` with its `kibana` tenancy flags set to what the cluster settings
+/// enforce, since those settings (not a stored document) switch tenancy.
+fn tenancy_enforced(config: &str, view: crate::security_tenant::View) -> String {
+    let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(config) else {
+        return config.to_owned();
+    };
+    let kibana = &mut doc["config"]["dynamic"]["kibana"];
+    if !kibana.is_object() {
+        *kibana = serde_json::json!({});
+    }
+    kibana["multitenancy_enabled"] = view.enabled.into();
+    kibana["private_tenant_enabled"] = (view.enabled && view.private).into();
+    doc.to_string()
+}
+
 impl SecurityService {
     /// The `securityconfig` answer for the domains this node has.
     pub(super) fn securityconfig(&self) -> String {
@@ -132,6 +147,7 @@ impl SecurityService {
         let Some(state) = &self.state else {
             return Ok(base);
         };
+        let view = state.tenancy();
         let config = state.config().map_err(|_| {
             refuse(
                 503,
@@ -139,7 +155,7 @@ impl SecurityService {
                 "the security configuration is unavailable",
             )
         })?;
-        Ok(config.stored().overlay(&base))
+        Ok(tenancy_enforced(&config.stored().overlay(&base), view))
     }
 
     /// The refusal while changing `securityconfig` is not allowed: stock's

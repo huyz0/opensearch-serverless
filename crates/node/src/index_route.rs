@@ -23,6 +23,7 @@ mod mapping_field;
 mod model_refs;
 mod options;
 mod shard_mode;
+mod tenant;
 
 use shard_mode::{is_create_key, shard_mode};
 
