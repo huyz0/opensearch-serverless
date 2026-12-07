@@ -10,6 +10,7 @@ use oss_rest::{Exception, JSON, Request, Response, RestError};
 use serde_json::{Map, Value, json};
 
 use super::monitor::{schedule_of, set_id};
+use super::workflow_chain::{self as chain, source_of};
 use super::{AlertingService, alerting, bad, failed, now_millis, refuse, status_cause};
 use crate::route_util::read_body;
 
@@ -29,18 +30,23 @@ pub(super) struct Checked {
     pub(super) enabled: bool,
     pub(super) schedule: String,
     pub(super) delegates: Vec<String>,
+    pub(super) chains: Chains,
 }
 
-fn validation(reasons: &[&str]) -> RestError {
+/// Delegates that chain their findings, each with the delegate it chains from.
+pub(super) type Chains = Vec<(String, String)>;
+
+fn validation(reasons: &[impl AsRef<str>]) -> RestError {
     let mut text = String::from("Validation Failed: ");
     for (n, reason) in reasons.iter().enumerate() {
-        text.push_str(&format!("{}: {reason};", n.saturating_add(1)));
+        text.push_str(&format!("{}: {};", n.saturating_add(1), reason.as_ref()));
     }
     refuse(400, "action_request_validation_exception", text)
 }
 
-/// The delegate ids of `inputs` in their `order`, with the plugin's checks.
-fn delegates_of(inputs: &[Value]) -> Result<Vec<String>, RestError> {
+/// The delegate ids of `inputs` in their `order` and the chains among them,
+/// with the plugin's checks.
+fn delegates_of(inputs: &[Value]) -> Result<(Vec<String>, Chains), RestError> {
     if inputs.is_empty() {
         return Err(validation(&["Input list can not be empty."]));
     }
@@ -58,27 +64,41 @@ fn delegates_of(inputs: &[Value]) -> Result<Vec<String>, RestError> {
         )));
     }
     let mut ordered: Vec<(i64, String)> = Vec::with_capacity(list.len());
+    let mut sources: Vec<Option<String>> = Vec::with_capacity(list.len());
     for delegate in list {
         let id = delegate["monitor_id"]
             .as_str()
             .ok_or_else(|| bad("a delegate needs its [monitor_id]"))?;
         ordered.push((delegate["order"].as_i64().unwrap_or(0), id.to_owned()));
+        sources.push(source_of(delegate)?);
     }
-    let mut reasons = Vec::new();
+    let mut reasons: Vec<String> = Vec::new();
     let orders: std::collections::BTreeSet<i64> = ordered.iter().map(|(o, _)| *o).collect();
     if orders.len() != ordered.len() {
-        reasons
-            .push("Sequence ordering of delegate monitor shouldn't contain duplicate order values");
+        reasons.push(
+            "Sequence ordering of delegate monitor shouldn't contain duplicate order values".into(),
+        );
     }
     let names: std::collections::BTreeSet<&str> = ordered.iter().map(|(_, m)| m.as_str()).collect();
     if names.len() != ordered.len() {
-        reasons.push("Duplicate delegates not allowed");
+        reasons.push("Duplicate delegates not allowed".into());
     }
+    let entries: Vec<(i64, &str, Option<&str>)> = ordered
+        .iter()
+        .zip(&sources)
+        .map(|((o, m), s)| (*o, m.as_str(), s.as_deref()))
+        .collect();
+    reasons.extend(chain::reasons(&entries));
     if !reasons.is_empty() {
         return Err(validation(&reasons));
     }
+    let chains = ordered
+        .iter()
+        .zip(sources)
+        .filter_map(|((_, m), s)| Some((m.clone(), s?)))
+        .collect();
     ordered.sort();
-    Ok(ordered.into_iter().map(|(_, m)| m).collect())
+    Ok((ordered.into_iter().map(|(_, m)| m).collect(), chains))
 }
 
 impl Checked {
@@ -123,7 +143,7 @@ impl Checked {
             .get("inputs")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
-        let delegates = delegates_of(inputs)?;
+        let (delegates, chains) = delegates_of(inputs)?;
         // ALLOC: the body as a map, at most the body bound, once a put.
         let mut stored = fields.clone();
         normalize_triggers(&mut stored)?;
@@ -139,6 +159,7 @@ impl Checked {
             "schema_version".to_owned(),
             json!(if replacing { 9 } else { 0 }),
         );
+        chain::normalize(&mut stored);
         stored.entry("triggers").or_insert_with(|| json!([]));
         stored.insert("owner".to_owned(), json!("alerting"));
         stored
@@ -149,6 +170,7 @@ impl Checked {
             enabled,
             schedule,
             delegates,
+            chains,
         })
     }
 }
@@ -314,6 +336,7 @@ impl AlertingService {
     ) -> Result<(), RestError> {
         let m = self.monitors(req)?;
         let checked = self.checked_workflow(req, false)?;
+        self.check_chains(req, &m, &checked.chains)?;
         let id = new_id().map_err(|e| refuse(500, "alerting_exception", e.to_string()))?;
         let put = Self::store_workflow(&m, &id, &checked, PutGuard::Absent, (0, 0))?;
         answer(resp, 201, &id, put, &checked.stored)
@@ -341,6 +364,7 @@ impl AlertingService {
             (None, _) => None,
         };
         let checked = self.checked_workflow(req, true)?;
+        self.check_chains(req, &m, &checked.chains)?;
         let wanted = (seq.unwrap_or_default(), term.unwrap_or(1));
         let put = Self::store_workflow(&m, &id, &checked, PutGuard::Exists { if_seq_no }, wanted)?;
         answer(resp, 200, &id, put, &checked.stored)
