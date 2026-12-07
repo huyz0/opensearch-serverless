@@ -230,6 +230,7 @@ mod security_account;
 mod security_action_scopes;
 mod security_alias_grants;
 mod security_anonymous;
+mod security_attr_dls;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_authn;
 #[cfg(all(feature = "reader", feature = "writer"))]

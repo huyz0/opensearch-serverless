@@ -129,6 +129,11 @@ impl Identity {
             .map(|(_, v)| &**v)
     }
 
+    /// The attributes the identity carries, named as stock names them.
+    pub fn attributes(&self) -> &[(Box<str>, Box<str>)] {
+        &self.attributes
+    }
+
     /// The names of the attributes the identity carries, in order.
     pub fn attribute_names(&self) -> impl Iterator<Item = &str> {
         self.attributes.iter().map(|(n, _)| &**n)

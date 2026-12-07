@@ -10,4 +10,5 @@ pub fn who(identity: &Identity) -> Who<'_> {
         Some(roles) => Who::token(identity.name(), roles),
         None => Who::stored(identity.name()),
     }
+    .with_attributes(identity.attributes())
 }

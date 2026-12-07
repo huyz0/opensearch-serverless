@@ -85,6 +85,8 @@ Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_for
 
 - AC-77: a user whose role grants DLS read and the point-in-time create action on an index opens a point in time and searches it with `_search` and no index, under its own DLS query; a user with no grant on the view's index is refused; the administrator reads through the same id unfiltered. The caller's grant is checked against the view's index, read once without moving its deadline (a security-enabled no-index point-in-time search reads the view record one extra time when the request carries a keep-alive). Test: `a_dls_user_opens_a_point_in_time_and_searches_it_without_an_index` (crates/node/tests/server/security_ids_in_use.rs).
 
+- AC-78: a role's DLS query may use `${attr.internal.<name>}` (a string attribute of the stored user) and `${attr.<kind>.<name>}` (an attribute the request's identity carries, such as `attr.proxy.*` from a trusted proxy), inside a JSON string only; the value is escaped so it cannot leave its string, and an attribute the user lacks (or an `attr.internal.*` on a token identity) refuses the read. Non-string stored attributes are not substituted. No store reads are added: the values come from the configuration snapshot and the identity. Tests: `a_query_takes_an_internal_attribute_and_a_user_without_it_is_refused` (crates/node/tests/server/security_attr_dls.rs), `an_attribute_is_escaped_into_a_string_and_a_missing_one_refuses`, `an_attribute_outside_a_string_refuses` (crates/coordinator/src/security/substitute.rs).
+
 Cost of these: no store request is added; `_msearch` pays one scope computation per item and holds one item's filter at a time.
 ### Slice 15 ([ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md))
 

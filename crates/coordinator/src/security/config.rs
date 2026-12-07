@@ -4,13 +4,14 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use oss_doc::mapping::json::{Json, parse};
+use oss_doc::mapping::json::Json;
 
 use super::Kind;
-use super::authz::{Authz, Filter, MAX_FILTER_BYTES, Scope};
+use super::authz::{Authz, Filter, Scope};
 use super::source::{Lookup, LookupError, Source};
 use super::stored_audit::StoredAudit;
 use super::stored_config::StoredConfig;
+use super::substitute::substitute;
 
 /// The built-in role a static administrator holds.
 pub const ALL_ACCESS: &str = "all_access";
@@ -24,12 +25,19 @@ pub struct Who<'a> {
     pub name: &'a str,
     /// The token's backend roles; `None` for a stored user.
     pub token: Option<&'a [String]>,
+    /// The attributes the identity carries (`attr.proxy.*`, ...), as the
+    /// request's authentication named them.
+    pub attributes: &'a [(Box<str>, Box<str>)],
 }
 
 impl<'a> Who<'a> {
     /// A stored user.
     pub fn stored(name: &'a str) -> Self {
-        Self { name, token: None }
+        Self {
+            name,
+            token: None,
+            attributes: &[],
+        }
     }
 
     /// A user a token vouched for, holding `backend_roles`.
@@ -37,7 +45,13 @@ impl<'a> Who<'a> {
         Self {
             name,
             token: Some(backend_roles),
+            attributes: &[],
         }
+    }
+
+    /// The same user carrying `attributes`.
+    pub fn with_attributes(self, attributes: &'a [(Box<str>, Box<str>)]) -> Self {
+        Self { attributes, ..self }
     }
 }
 
@@ -58,6 +72,9 @@ pub struct User {
     pub roles: Vec<String>,
     /// Names of the user's attributes.
     pub attributes: Vec<String>,
+    /// The attributes whose value is a string, number or boolean, as text
+    /// (`${attr.internal.<name>}` in a query).
+    pub values: Vec<(String, String)>,
 }
 
 /// Who a role is granted to.
@@ -124,6 +141,7 @@ impl Config {
                 roles: vec![ALL_ACCESS.to_owned()],
                 // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
                 attributes: Vec::new(),
+                values: Vec::new(),
             },
         );
         // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
@@ -324,7 +342,7 @@ impl Config {
             who.name,
             action,
             indices,
-            &|template| substitute(template, who.name, &backend),
+            &|template| substitute(template, who.name, &backend, &|n| self.attribute_of(who, n)),
         )
     }
 
@@ -343,8 +361,29 @@ impl Config {
             who.name,
             action,
             indices,
-            &|template| substitute(template, who.name, &backend),
+            &|template| substitute(template, who.name, &backend, &|n| self.attribute_of(who, n)),
         )
+    }
+
+    /// The value of attribute `name` for `who`: `attr.internal.<n>` from the stored user
+    /// (never for a token identity), any other from what the identity carries.
+    fn attribute_of(&self, who: Who<'_>, name: &str) -> Option<String> {
+        if let Some(key) = name.strip_prefix("attr.internal.") {
+            if who.token.is_some() {
+                return None;
+            }
+            let user = self.user(who.name)?;
+            return user
+                .values
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.clone());
+        }
+        who.attributes
+            .iter()
+            .find(|(k, _)| &**k == name)
+            // ALLOC: one attribute value, bounded by the identity limit.
+            .map(|(_, v)| v.to_string())
     }
 
     /// The tenants `name` can use: its own private one, and for the
@@ -396,84 +435,4 @@ impl Config {
             .get("global_tenant")
             .copied()
     }
-}
-
-/// A JSON string's content: `text` with what a string cannot hold escaped.
-fn escaped(text: &str) -> String {
-    // ALLOC: one substituted value, at most twice its length.
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            // ALLOC: one control character's escape, six bytes.
-            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// `template` with `${user.name}` and `${user.roles}` replaced, each value
-/// escaped so it cannot leave its string. `${user.name}` is taken only inside
-/// a JSON string, and `${user.roles}` (a comma-separated list of quoted
-/// strings) only outside one, so no value can restructure the query. `None`
-/// for any other variable, an unclosed one, a variable in the wrong place, a
-/// template or result over [`MAX_FILTER_BYTES`] (checked as it grows), or a
-/// result that is not JSON.
-fn substitute(template: &str, name: &str, backend_roles: &[String]) -> Option<String> {
-    if template.len() > MAX_FILTER_BYTES {
-        return None;
-    }
-    // ALLOC: one request's filter, at most MAX_FILTER_BYTES.
-    let mut out = String::with_capacity(template.len());
-    let mut in_string = false;
-    let mut escaped_next = false;
-    let mut chars = template.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        if c == '$' && template[at..].starts_with("${") {
-            let end = template[at..].find('}')?;
-            let variable = template.get(at.checked_add(2)?..at.checked_add(end)?)?;
-            match (variable, in_string) {
-                ("user.name", true) => out.push_str(&escaped(name)),
-                ("user.roles", false) => {
-                    for (i, role) in backend_roles.iter().enumerate() {
-                        if i > 0 {
-                            out.push(',');
-                        }
-                        out.push('"');
-                        out.push_str(&escaped(role));
-                        out.push('"');
-                        if out.len() > MAX_FILTER_BYTES {
-                            return None;
-                        }
-                    }
-                }
-                _ => return None,
-            }
-            // Skip the variable's text.
-            let stop = at.checked_add(end)?;
-            while chars.peek().is_some_and(|(i, _)| *i <= stop) {
-                chars.next();
-            }
-        } else {
-            if in_string {
-                if escaped_next {
-                    escaped_next = false;
-                } else if c == '\\' {
-                    escaped_next = true;
-                } else if c == '"' {
-                    in_string = false;
-                }
-            } else if c == '"' {
-                in_string = true;
-            }
-            out.push(c);
-        }
-        if out.len() > MAX_FILTER_BYTES {
-            return None;
-        }
-    }
-    parse(out.as_bytes()).ok()?;
-    Some(out)
 }
