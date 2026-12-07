@@ -142,5 +142,6 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0134](0134-index-gc-deletes-controls-writer-version-retention.md) | Index gc_deletes controls writer version retention | Accepted |
 | [0135](0135-explicit-native-ann-formats.md) | Expose explicit native ANN methods | Proposed |
 | [0180](0180-dashboards-tenants-are-isolated-by-a-request-namespace.md) | Dashboards tenants are isolated by a request namespace | Accepted |
+| [0140](0140-a-trusted-proxy-proves-itself-over-the-edge-channel-never-by-address.md) | A trusted proxy proves itself over the edge channel, never by its address | Accepted |
 | [0170](0170-stored-security-config-and-persisted-security-settings.md) | Stored `securityconfig` in a sixth set, `plugins.security.*` in the cluster register | Accepted |
 | [0171](0171-audit-parity-stored-config-and-bounded-sinks.md) | Stored audit configuration, bounded index and webhook sinks | Accepted |

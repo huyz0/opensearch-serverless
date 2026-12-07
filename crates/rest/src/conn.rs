@@ -13,7 +13,7 @@
 //! A handler that panics is answered 500 and its connection closed; the
 //! worker carries on with the next connection.
 
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::net::TcpStream;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
@@ -27,7 +27,7 @@ use crate::body::{BREAKER_LABEL, Framing};
 use crate::checks::{check_params, content_type, java_parses_uri, plan};
 use crate::config::ServerConfig;
 use crate::error::{Exception, RestError};
-use crate::guard::{Admission, Denial, Verdict};
+use crate::guard::{Admission, Verdict};
 use crate::head::{self, Head, HeadLimits, Scan, Version};
 use crate::inbound::Inbound;
 use crate::linger::linger;
@@ -38,6 +38,10 @@ use crate::response::{Length, Response};
 use crate::router::{MAX_SEGMENTS, PathParam, Resolved};
 pub(crate) use crate::shared::{ParkTicket, Replay, Shared};
 use crate::timed::Timed;
+
+#[path = "conn_reply.rs"]
+mod reply;
+use reply::{deny, has_token, is_timeout, refuse, stream_write};
 
 /// Query parameters every route takes: they only change how a response is
 /// formatted. `pretty` indentation and `human` units are not applied yet,
@@ -124,12 +128,26 @@ fn serve_requests(
     let mut served = false;
     // The permit a resumed request already holds, used by its first request.
     let mut reserved = None;
-    if let Some(r) = replay {
-        if inbound.unread(&r.bytes).is_err() {
-            return None;
+    let facts = match replay {
+        Some(r) => {
+            inbound.unread(&r.bytes).ok()?;
+            reserved = Some(r.permit);
+            r.facts
         }
-        reserved = Some(r.permit);
-    }
+        None => {
+            let limits = crate::preface::Limits {
+                deadline: Instant::now()
+                    .checked_add(c.request_timeout)
+                    .unwrap_or_else(Instant::now),
+                poll: c.idle_poll,
+                shutdown: &shared.shutdown,
+            };
+            let (facts, read) =
+                crate::preface::begin(stream, shared.router.trusted(), limits).ok()?;
+            inbound.unread(&read).ok()?;
+            facts
+        }
+    };
     loop {
         let (end, filled) = match read_head(&mut inbound, head_buf, stream, shared, served) {
             Ok(Some(found)) => found,
@@ -158,13 +176,19 @@ fn serve_requests(
             reserved: reserved.take(),
             permit: &mut permit,
             park: &mut park,
+            facts: facts.as_deref(),
         };
         let keep = handle(ctx, &mut inbound, &timed);
         if let Some(tenant) = park {
             // ALLOC: one copy of the head and read-ahead, at most one head
             // buffer, for a request that waits in the queue.
             let bytes = head_buf[..filled].to_vec();
-            return Some(ParkTicket { tenant, bytes });
+            let facts = facts.clone();
+            return Some(ParkTicket {
+                tenant,
+                bytes,
+                facts,
+            });
         }
         if permit.take().is_some()
             && let Some(queue) = &shared.queue
@@ -237,17 +261,6 @@ fn read_head(
     }
 }
 
-fn is_timeout(e: &io::Error) -> bool {
-    matches!(
-        e.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-    )
-}
-
-fn has_token(value: Option<&str>, token: &str) -> bool {
-    value.is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case(token)))
-}
-
 struct Ctx<'w> {
     head_buf: &'w [u8],
     head: &'w mut Head,
@@ -261,6 +274,8 @@ struct Ctx<'w> {
     permit: &'w mut Option<Permit>,
     /// Where `handle` leaves the tenant a request is parked as.
     park: &'w mut Option<std::sync::Arc<str>>,
+    /// What the edge vouched for about the connection.
+    facts: Option<&'w crate::preface::EdgeFacts>,
 }
 
 /// Handles one request; whether the connection stays open.
@@ -275,6 +290,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         reserved,
         permit,
         park,
+        facts,
     } = ctx;
     let mut out = stream;
     if let Err(e) = head.parse(buf, buf.len()) {
@@ -282,7 +298,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         let _ = resp.send_error(&e);
         return false;
     }
-    let subject = head.take_trusted(buf, shared.router.trusted());
+    head.strip_edge_headers(buf);
     let head: &Head = head;
     let method = Method::parse(&buf[head.method.clone()]);
     let target = std::str::from_utf8(&buf[head.target.clone()]).unwrap_or_default();
@@ -321,7 +337,7 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
             method,
             path,
             authorization: head.header(buf, "authorization"),
-            subject: subject.and_then(|r| std::str::from_utf8(&buf[r]).ok()),
+            facts,
             tenant,
         };
         match guard.admit(&admission) {
@@ -468,33 +484,4 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         Err(e) if !resp.is_started() => refuse(&mut resp, &e, wants_open, !body_done),
         Err(_) => false,
     }
-}
-
-/// Sends a guard's or an authorizer's refusal. A refused request with a body
-/// closes the connection, since the body is not read.
-fn deny(resp: &mut Response<'_>, denial: &Denial, wants_open: bool, has_body: bool) -> bool {
-    let challenge = denial.challenge.map(|c| [("www-authenticate", c)]);
-    let sent = resp
-        .start(
-            denial.status,
-            Some(denial.content_type),
-            Length::Known(denial.body.len() as u64),
-            challenge.as_ref().map_or(&[], |c| c.as_slice()),
-        )
-        .and_then(|mut w| {
-            w.write_all(denial.body.as_bytes())?;
-            w.finish()
-        });
-    sent.is_ok() && wants_open && !has_body
-}
-
-/// Sends `e`; whether the connection stays open.
-fn refuse(resp: &mut Response<'_>, e: &RestError, wants_open: bool, body_unread: bool) -> bool {
-    resp.send_error(e).is_ok() && wants_open && !body_unread && !e.closes_connection()
-}
-
-fn stream_write(stream: &Timed<'_>, bytes: &[u8]) -> io::Result<()> {
-    let mut s = stream;
-    s.write_all(bytes)?;
-    s.flush()
 }

@@ -9,6 +9,7 @@
 mod config;
 mod grpc;
 mod h3stream;
+mod preface;
 mod quic;
 mod serve;
 mod stream;

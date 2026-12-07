@@ -287,6 +287,11 @@ fn a_certificate_login_is_audited_with_its_source_and_escaped_name() {
         text.contains(r#""audit_request_effective_user":"cert:a\"lice""#),
         "{text}"
     );
+    // The edge's preface carried the client's address (docs/specs/security-parity AC-17).
+    assert!(
+        text.contains(r#""audit_request_remote_address":"127.0.0.1""#),
+        "{text}"
+    );
 }
 
 // docs/specs/security-complete AC-52

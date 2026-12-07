@@ -315,11 +315,9 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         address_bytes(&config.node_id),
     );
     config::apply::apply(config, &mut node_config);
-    // The secret the front and the server share when client certificates are verified.
-    let edge_secret = config
-        .edge
-        .client_ca
-        .is_some()
+    // The secret the front and the server share: the front's preface carries the client's address
+    // and any verified certificate name.
+    let edge_secret = edge::wants_secret(config)
         .then(edge::fresh_secret)
         .transpose()?;
     node_config.trusted_secret.clone_from(&edge_secret);

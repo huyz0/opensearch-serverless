@@ -13,7 +13,7 @@ pub struct Admission<'a> {
     pub(crate) method: Option<Method>,
     pub(crate) path: &'a str,
     pub(crate) authorization: Option<&'a str>,
-    pub(crate) subject: Option<&'a str>,
+    pub(crate) facts: Option<&'a crate::preface::EdgeFacts>,
     pub(crate) tenant: RequestedTenant<'a>,
 }
 
@@ -30,7 +30,18 @@ impl<'a> Admission<'a> {
 
     /// The verified client-certificate subject a trusted front vouched for.
     pub fn subject(&self) -> Option<&'a str> {
-        self.subject
+        self.facts.and_then(|f| f.subject.as_deref())
+    }
+
+    /// The client's address as the edge saw it; `None` for a connection the edge did not vouch
+    /// for.
+    pub fn remote_address(&self) -> Option<std::net::SocketAddr> {
+        self.facts.map(|f| f.addr)
+    }
+
+    /// How the client reached the edge; `None` for a connection the edge did not vouch for.
+    pub fn transport(&self) -> Option<crate::preface::Transport> {
+        self.facts.map(|f| f.transport)
     }
 
     /// The `Authorization` header, if any.

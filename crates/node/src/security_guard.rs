@@ -56,6 +56,7 @@ impl AuthGuard {
             pattern: None,
             status,
             source,
+            remote: req.remote_address().map(|a| a.ip()),
         });
     }
 }
