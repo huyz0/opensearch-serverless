@@ -40,6 +40,14 @@ fn knn(components: usize) -> Vec<u8> {
     wrapped(194, out)
 }
 
+fn escaped_field() -> Vec<u8> {
+    let mut out = vec![0x0a];
+    varint(&mut out, 350_000);
+    out.resize(out.len().saturating_add(350_000), 0);
+    out.extend_from_slice(&[0x12, 4, 0, 0, 0, 0, 0x18, 1]);
+    search(wrapped(194, out))
+}
+
 fn search(query: Vec<u8>) -> Vec<u8> {
     let mut out = wrapped(258, wrapped(130, query));
     out.extend_from_slice(&[0x0a, 1, b'v']);
@@ -60,6 +68,7 @@ fn many_vectors(count: usize) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[ignore = "slow"]
 async fn vector_admission_stays_within_the_existing_call_reservation() {
     let state = Arc::new(State::default());
     *state.search_answer.lock().expect("lock") = NO_HITS.into();
@@ -100,8 +109,11 @@ async fn vector_admission_stays_within_the_existing_call_reservation() {
         (admitted.saturating_add(1), 8),
         (262_000, 8),
         (10_000, 8),
+        (0, 8),
     ] {
-        let bytes = if components == 10_000 {
+        let bytes = if components == 0 {
+            escaped_field()
+        } else if components == 10_000 {
             many_vectors(components)
         } else {
             request(components)

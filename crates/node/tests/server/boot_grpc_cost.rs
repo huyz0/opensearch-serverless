@@ -209,6 +209,39 @@ fn knn_grpc_cost_matches_rest_and_frontend_refusals_make_no_blob_calls() {
     });
     println!("knn REST={rest_cost:?} gRPC={grpc_cost:?} in S3Op::ALL order");
     assert_eq!(grpc_cost, rest_cost, "S3Op::ALL order");
+    for (rest_params, proto_params) in [
+        (
+            json!({"vector":[1,0],"k":0}),
+            json!({"field":"v","vector":[1,0],"k":0}),
+        ),
+        (
+            json!({"vector":[1],"k":1}),
+            json!({"field":"v","vector":[1],"k":1}),
+        ),
+        (
+            json!({"vector":[1,0],"k":1,"min_score":0.5}),
+            json!({"field":"v","vector":[1,0],"k":1,"minScore":0.5}),
+        ),
+    ] {
+        let rejected_rest = spent(&server, || {
+            let body = json!({"query":{"knn":{"v":rest_params}}}).to_string();
+            assert_eq!(rest(&node, "POST", "/vectors/_search", Some(&body)).0, 400);
+        });
+        let rejected_grpc = spent(&server, || {
+            let request =
+                json!({"index":["vectors"],"searchRequestBody":{"query":{"knn":proto_params}}});
+            assert_eq!(
+                grpc(&node, SEARCH, "SearchRequest", "SearchResponse", &request)
+                    .expect_err("shared validation")
+                    .0,
+                3
+            );
+        });
+        assert_eq!(
+            rejected_grpc, rejected_rest,
+            "shared validation adds no S3 calls"
+        );
+    }
     let refused_cost = spent(&server, || {
         for (query, code) in [
             (
