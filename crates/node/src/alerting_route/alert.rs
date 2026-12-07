@@ -64,23 +64,56 @@ pub(super) fn checkpoint(set: &[u8]) -> BTreeMap<String, i64> {
         .unwrap_or_default()
 }
 
-/// The set's stored form, keeping the checkpoint `current` holds.
-pub(super) fn write(current: &[u8], alerts: Vec<Value>) -> Vec<u8> {
-    write_with(alerts, &checkpoint(current))
+/// The comments of a stored set: its `comments` array, none for an empty set.
+pub(super) fn comments(set: &[u8]) -> Vec<Value> {
+    serde_json::from_slice::<Value>(set)
+        .ok()
+        .and_then(|mut doc| match doc["comments"].take() {
+            Value::Array(items) => Some(items),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
-/// The set's stored form with `checkpoint`.
-pub(super) fn write_with(alerts: Vec<Value>, checkpoint: &BTreeMap<String, i64>) -> Vec<u8> {
+/// The set's stored form, keeping the checkpoint and the comments `current` holds.
+pub(super) fn write(current: &[u8], alerts: Vec<Value>) -> Vec<u8> {
+    write_with(current, alerts, &checkpoint(current))
+}
+
+/// The set's stored form with `checkpoint`, keeping the comments `current` holds.
+pub(super) fn write_with(
+    current: &[u8],
+    alerts: Vec<Value>,
+    checkpoint: &BTreeMap<String, i64>,
+) -> Vec<u8> {
+    write_all(alerts, checkpoint, &comments(current))
+}
+
+/// The set's stored form with `alerts`, `checkpoint` and `comments`.
+pub(super) fn write_all(
+    alerts: Vec<Value>,
+    checkpoint: &BTreeMap<String, i64>,
+    comments: &[Value],
+) -> Vec<u8> {
     let mut doc = json!({"alerts": alerts});
     if !checkpoint.is_empty() {
         doc["checkpoint"] = json!(checkpoint);
     }
+    if !comments.is_empty() {
+        doc["comments"] = json!(comments);
+    }
     doc.to_string().into_bytes()
+}
+
+/// A new alert's id for the set of `owner`: the owner's id leads, so a
+/// comment on the alert finds its set without a scan.
+pub(super) fn alert_id(owner: &str) -> String {
+    format!("{owner}.{}", new_id().unwrap_or_default())
 }
 
 fn opened(subject: &Subject<'_>, t: &Outcome<'_>, now: i64, execution: &str) -> Value {
     let mut alert = json!({
-        "id": new_id().unwrap_or_default(),
+        "id": alert_id(subject.id),
         "version": 1,
         "monitor_id": subject.id,
         "workflow_id": "",

@@ -184,7 +184,8 @@ impl AlertingService {
                 let alerts = alert::parse(current).map_err(|_| {
                     oss_meta::MetaError::InvalidArgument("a stored alert set is unreadable")
                 })?;
-                Ok((alert::checkpoint(current) != keep).then(|| alert::write_with(alerts, &keep)))
+                Ok((alert::checkpoint(current) != keep)
+                    .then(|| alert::write_with(current, alerts, &keep)))
             })
             .map_err(|e| failed(&e))?;
         }
