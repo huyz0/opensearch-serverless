@@ -198,3 +198,17 @@ impl RequestHook for TenantHook {
         Ok(())
     }
 }
+
+/// Puts the tenant hook on `router`, following the node's tenancy settings.
+#[must_use]
+pub fn install(
+    router: oss_rest::Router,
+    config: &crate::assemble::Config,
+    indices: &Arc<IndexService>,
+) -> oss_rest::Router {
+    let tenancy = Tenancy {
+        enabled: Arc::clone(&config.live.tenancy),
+        private: Arc::clone(&config.live.private_tenant),
+    };
+    router.with_request_hook(Arc::new(TenantHook::new(tenancy, Arc::clone(indices))))
+}
