@@ -13,8 +13,10 @@ use oss_transport::server::{Handler, Request};
 use oss_transport::stream::{Input, Output};
 
 mod fanout;
+mod reload;
 
 pub use fanout::{CertForwarder, CertSend};
+pub use reload::{CertReload, Leaf, Reloaded};
 
 /// One certificate, each value already printed as stock's Java prints it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +44,9 @@ pub struct Certificates {
     /// The HTTP listener's certificates, client-CA certificates first; `None` without edge TLS.
     http: RwLock<Option<Arc<[CertEntry]>>>,
     forward: OnceLock<Arc<dyn CertSend>>,
+    reload: OnceLock<Arc<dyn CertReload>>,
+    /// Held across a reload and its view update, so overlapping reloads list what is served.
+    reloading: std::sync::Mutex<()>,
     /// What a listing reserves its answers from; none outside a booted node.
     budget: Option<oss_mem::MemoryBudget>,
 }
@@ -73,8 +78,16 @@ impl Certificates {
             cluster: cluster.to_owned(),
             http: RwLock::new(None),
             forward: OnceLock::new(),
+            reload: OnceLock::new(),
+            reloading: std::sync::Mutex::new(()),
             budget: None,
         }
+    }
+
+    /// The node these certificates belong to.
+    #[must_use]
+    pub fn node_id(&self) -> &str {
+        &self.node_id
     }
 
     /// The view, a listing reserving its answers from `budget`'s request-body pool.

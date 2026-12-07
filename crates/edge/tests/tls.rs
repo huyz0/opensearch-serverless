@@ -173,7 +173,7 @@ async fn the_edge_lists_its_certificates_only_when_a_listener_serves_tls() {
     h3.h3 = Some("127.0.0.1:0".parse().expect("addr"));
     let edge = Edge::start(h3, &budget).expect("starts");
     assert_eq!(
-        edge.certificates().map(<[_]>::len),
+        edge.certificates().map(|c| c.len()),
         Some(1),
         "HTTP/3 serves TLS too"
     );

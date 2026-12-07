@@ -27,6 +27,7 @@ mod dashboards;
 mod dirs;
 mod patch;
 mod probes;
+mod reload;
 mod stored;
 mod tokens;
 mod upgrade;
@@ -41,6 +42,7 @@ pub use certs::{CERTS_INFO_ACTION, certs_routes};
 pub use compat::{LEGACY_WARNING, compat_routes};
 pub use dashboards::dashboards_routes;
 pub use probes::probe_routes;
+pub use reload::{CERTS_RELOAD_ACTION, reload_routes};
 pub use tokens::token_routes;
 pub use upgrade::upgrade_routes;
 

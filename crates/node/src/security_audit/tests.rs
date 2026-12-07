@@ -27,7 +27,7 @@ fn event<'a>(category: Category) -> Event<'a> {
     }
 }
 
-fn wait_for(buf: &Arc<Mutex<Vec<u8>>>, lines: usize) -> String {
+pub(super) fn wait_for(buf: &Arc<Mutex<Vec<u8>>>, lines: usize) -> String {
     let until = Instant::now().checked_add(Duration::from_secs(5)).unwrap();
     loop {
         let text = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
