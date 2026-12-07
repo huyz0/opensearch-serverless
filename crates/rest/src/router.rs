@@ -145,6 +145,7 @@ pub struct Router {
     cost: Option<Arc<dyn crate::cost::CostScope>>,
     trusted: Option<crate::trusted::TrustedSecret>,
     pub(crate) proxy: Option<crate::proxy_claims::ProxyHeaders>,
+    pub(crate) token_param: Option<Box<str>>,
     gate: Option<Arc<AtomicBool>>,
     owner: Option<&'static str>,
     /// Deprecated path prefixes served by the routes under their successors.

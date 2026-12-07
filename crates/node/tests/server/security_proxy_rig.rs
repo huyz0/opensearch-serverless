@@ -17,7 +17,7 @@ use oss_blob::{BlobStore, Emulator};
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
 use oss_node::security_auth::{AuthGuard, Authenticator};
 use oss_node::security_route::SecurityService;
-use oss_node::security_setting::{FrontSettings, ProxySettings, SecretDigest};
+use oss_node::security_setting::{FrontSettings, JwtSettings, ProxySettings, SecretDigest};
 use oss_node::security_state::{Clock, SecurityState};
 use oss_rest::{JSON, Method, Request, Response, Router, Server, TrustedSecret};
 use serde_json::Value;
@@ -59,6 +59,15 @@ pub(crate) fn rig(front: &FrontSettings) -> Rig {
 
 /// [`rig`] auditing logins and failed logins to `file`, when given.
 pub(crate) fn rig_audited(front: &FrontSettings, file: Option<&str>) -> Rig {
+    rig_full(front, file, None)
+}
+
+/// [`rig`] with the token domain `jwt` and `/echo` also taking parameter `q`.
+pub(crate) fn rig_jwt(front: &FrontSettings, jwt: &JwtSettings) -> Rig {
+    rig_full(front, None, Some(jwt))
+}
+
+fn rig_full(front: &FrontSettings, file: Option<&str>, jwt: Option<&JwtSettings>) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let now = Arc::new(AtomicU64::new(1_000_000));
     let clock: Clock = {
@@ -90,6 +99,7 @@ pub(crate) fn rig_audited(front: &FrontSettings, file: Option<&str>) -> Rig {
             .with_state(Arc::clone(&state)),
     );
     let auth = Authenticator::new(Arc::clone(&state), Arc::clone(&clock))
+        .with_domain(jwt)
         .with_front(front, Arc::clone(&clock));
     let echo = |req: &mut Request<'_>, resp: &mut Response<'_>| {
         let seen: Vec<String> = [
@@ -98,9 +108,11 @@ pub(crate) fn rig_audited(front: &FrontSettings, file: Option<&str>) -> Rig {
             "x-proxy-ext-dept",
             "x-oss-proxy-secret",
             "x-forwarded-for",
+            "x-auth-token",
         ]
         .iter()
         .map(|h| format!("{h}={}", req.header(h).unwrap_or("-")))
+        .chain([format!("query={}", req.raw_query())])
         .collect();
         resp.send(
             200,
@@ -110,7 +122,7 @@ pub(crate) fn rig_audited(front: &FrontSettings, file: Option<&str>) -> Rig {
     };
     let router = oss_node::security_route::all(Router::new(), &service, &state).expect("routes");
     let router = router
-        .route(Method::Get, "/echo", &[], echo)
+        .route(Method::Get, "/echo", &["q"], echo)
         .expect("route");
     let router = oss_node::security_proxy::proxy_headers(router, &auth);
     let router = router
@@ -285,6 +297,7 @@ pub(crate) fn front(attr_prefix: Option<&str>, anonymous: bool) -> FrontSettings
     FrontSettings {
         proxy: Some(proxy(attr_prefix)),
         anonymous,
+        ..FrontSettings::default()
     }
 }
 
