@@ -25,7 +25,7 @@ use crate::copy_gate::CopyGates;
 
 mod seams;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod wiring;
 
 pub use seams::{Commits, DrainStatus, Held, Look, Phase, Quiet, Record, Waiting};
@@ -71,6 +71,8 @@ pub struct Evacuation {
     config: DrainConfig,
     status: Mutex<DrainStatus>,
     stopped: AtomicBool,
+    /// Set by the first [`Self::start`].
+    started: AtomicBool,
     /// Every shard let go, for the record at the end.
     released: Mutex<Vec<String>>,
     /// Woken by [`Self::stop`] when the drain sleeps on the thread.
@@ -136,6 +138,7 @@ impl Evacuation {
             },
             status: Mutex::default(),
             stopped: AtomicBool::new(false),
+            started: AtomicBool::new(false),
             released: Mutex::default(),
             woken: Condvar::new(),
             sleep,
@@ -147,6 +150,29 @@ impl Evacuation {
     #[must_use]
     pub fn status(&self) -> DrainStatus {
         self.state().clone()
+    }
+
+    /// Runs the drain on a thread of its own, once: whether this call
+    /// started it (false when an earlier one did).
+    ///
+    /// # Errors
+    ///
+    /// The thread cannot start; a later call tries again.
+    pub fn start(self: &Arc<Self>) -> std::io::Result<bool> {
+        if self.started.swap(true, Ordering::AcqRel) {
+            return Ok(false);
+        }
+        let drain = Arc::clone(self);
+        match std::thread::Builder::new()
+            .name("ebs-drain".to_owned())
+            .spawn(move || drain.run())
+        {
+            Ok(_) => Ok(true),
+            Err(e) => {
+                self.started.store(false, Ordering::Release);
+                Err(e)
+            }
+        }
     }
 
     /// Stops the drain at its next step, waking it if it sleeps.

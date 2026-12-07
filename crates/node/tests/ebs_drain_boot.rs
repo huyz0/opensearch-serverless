@@ -1,0 +1,159 @@
+//! docs/specs/ebs-drain AC-12: a booted holder asked to drain has another
+//! node keep what it holds, lets its copies go, and only then answers
+//! `drained`; the drain routes say how far it is.
+
+#![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+#![allow(clippy::disallowed_methods)]
+
+#[path = "support/mod.rs"]
+mod support;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use oss_blob::FsStore;
+use oss_node::boot::{Node, NodeConfig, start};
+use oss_testkit::TempDir;
+
+fn node(id: &str, root: &Path, copies: &Path) -> Node {
+    let (root, copies) = (root.display().to_string(), copies.display().to_string());
+    let lookup = |key: &str| {
+        Some(
+            match key {
+                "OSS_NODE_ID" => id,
+                "OSS_STORE" => "fs",
+                "OSS_FS_ROOT" => &root,
+                "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
+                "OSS_LOCAL_COPY_DIR" => &copies,
+                "OSS_LOCAL_COPY_BYTES" => "16777216",
+                "OSS_LOCAL_COPY_MAX_EXTENTS" => "1000",
+                "OSS_EBS_COPY_CONFIRM" => "true",
+                "OSS_EBS_PUBLISH_AFTER_COPIES" => "enforce",
+                "OSS_EBS_MIN_COPIES" => "2",
+                "OSS_EBS_MIN_ZONES" => "1",
+                "OSS_EBS_COPY_DEADLINE_MILLIS" => "2000",
+                "OSS_REFRESH_VISIBILITY" => "owner",
+                "OSS_DRAIN_SETTLE_MS" => "500",
+                _ => return None,
+            }
+            .to_owned(),
+        )
+    };
+    start(&NodeConfig::from_lookup(lookup).expect("valid")).expect("starts")
+}
+
+/// Whether the local copies under `copies` pin any shard.
+fn pins(copies: &Path) -> bool {
+    std::fs::read_dir(copies.join("pins")).is_ok_and(|dir| {
+        dir.flatten()
+            .any(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
+    })
+}
+
+/// The shards node `id`'s holdings record names.
+fn recorded(root: &Path, id: &str) -> Vec<String> {
+    let state = oss_blob::state::BlobState::new(Arc::new(FsStore::new(root).unwrap()));
+    let mut found = Vec::new();
+    oss_cluster::holdings::Holdings::read(&state, "", id, &mut |s| found.push(s.to_owned()))
+        .unwrap();
+    found
+}
+
+/// Asks `what` until it answers true, for at most `secs` seconds.
+fn until(secs: u64, mut what: impl FnMut() -> bool) -> bool {
+    let end = Instant::now()
+        .checked_add(Duration::from_secs(secs))
+        .expect("a near instant");
+    loop {
+        if what() {
+            return true;
+        }
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+// docs/specs/ebs-drain AC-12
+#[test]
+fn a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained() {
+    let dir = TempDir::new("ebs-drain-boot");
+    let root = dir.path().join("store");
+    let copies = [dir.path().join("copies-1"), dir.path().join("copies-2")];
+    let mut nodes = vec![node("n1", &root, &copies[0]), node("n2", &root, &copies[1])];
+    let addr = nodes[0].addr();
+    assert_eq!(support::request(addr, "PUT", "/logs", None).status, 200);
+    let put = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
+    assert!((200..300).contains(&put.status), "{}", put.text());
+    // Published only once the other node keeps a copy; asked again until
+    // the writer's view of the fleet names it.
+    let ok = r#"{"_shards":{"total":1,"successful":1,"failed":0}}"#;
+    assert!(
+        until(30, || support::request(
+            addr,
+            "POST",
+            "/logs/_refresh",
+            None
+        )
+        .text()
+            == ok),
+        "the refresh published"
+    );
+    assert!(
+        pins(&copies[0]) != pins(&copies[1]),
+        "exactly one node holds"
+    );
+    let holder = usize::from(pins(&copies[1]));
+    assert!(pins(&copies[holder]), "the holder pins the shard");
+    assert!(!pins(&copies[1 - holder]), "the writer keeps no pins");
+    let id = ["n1", "n2"][holder];
+    assert_eq!(recorded(&root, id).len(), 1, "the holder's record names it");
+
+    // Drained in the process that confirmed the copy, the holder waits out
+    // the barrier its holder's confirmations set: nothing is let go.
+    let first = nodes[holder].addr();
+    let asked = support::request(first, "POST", "/_serverless/drain", None);
+    assert!(
+        asked.text().contains(r#""drained":false"#),
+        "{}",
+        asked.text()
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    let waiting = support::request(first, "GET", "/_serverless/drain", None).text();
+    assert!(waiting.contains(r#""phase":"barrier""#), "{waiting}");
+    assert!(pins(&copies[holder]), "still held");
+
+    // The holder restarts on its disk: it holds the shard and has confirmed
+    // nothing in this process, so its barrier passes at once.
+    drop(nodes.remove(holder));
+    let again = node(id, &root, &copies[holder]);
+    let status = || support::request(again.addr(), "GET", "/_serverless/drain", None).text();
+    assert!(status().contains(r#""drained":false"#), "{}", status());
+    let asked = support::request(again.addr(), "POST", "/_serverless/drain", None);
+    assert_eq!(asked.status, 200, "{}", asked.text());
+    assert!(
+        asked.text().contains(r#""drained":false"#),
+        "{}",
+        asked.text()
+    );
+    assert!(
+        until(60, || status().contains(r#""drained":true"#)),
+        "{}",
+        status()
+    );
+    assert!(status().contains(r#""released":1"#), "{}", status());
+
+    assert!(!pins(&copies[holder]), "the drained holder let its pins go");
+    assert!(
+        pins(&copies[1 - holder]),
+        "the other node keeps the shard now"
+    );
+    assert!(
+        recorded(&root, id).is_empty(),
+        "and its record names nothing"
+    );
+    let ready = support::request(again.addr(), "GET", "/_serverless/ready", None);
+    assert_eq!(ready.status, 503, "{}", ready.text());
+}

@@ -1,0 +1,267 @@
+//! The draining holder's evacuation, wired (docs/specs/ebs-drain): with
+//! copy confirmations on, a drain request starts an evacuation of the
+//! shards this node holds before it may stop, and the drain routes answer
+//! its status. The evacuation is built once the holdings record is
+//! reconciled; a drain asked earlier starts then.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use oss_blob::BlobStore;
+use oss_cluster::copies::CopyRule;
+use oss_cluster::holdings::Holdings;
+use oss_cluster::lease::Membership;
+use oss_meta::DescriptorStore;
+use oss_transport::auth::Authenticator;
+use oss_transport::client::Client;
+
+use crate::boot::config::NodeConfig;
+use crate::boot::config::copy_gate::DEADLINE_MILLIS;
+use crate::boot::support::Held;
+use crate::copy_confirm::Activity;
+use crate::copy_gate::{CopyGates, GateConfig, Mode, TransportConfirmLink};
+use crate::ebs_drain::{DrainCommits, DrainConfig, Evacuation, HoldingsRecord, Seams};
+use crate::lifecycle::Evacuate;
+use crate::local_copy::LocalCopies;
+
+/// Shards one walk asks about at once.
+pub(in crate::boot) const SHARDS: usize = 8;
+
+/// Where a node's drain stands before its evacuation is built.
+enum Stage {
+    /// The holdings record is not reconciled yet.
+    Starting,
+    /// Another process owns the record: this one holds nothing it may
+    /// evacuate.
+    NotOwner,
+    /// Built.
+    Ready(Arc<Evacuation>),
+}
+
+/// The node's drain: the evacuation once built, and whether a drain was
+/// asked before.
+pub(in crate::boot) struct NodeDrain {
+    stage: Mutex<(Stage, bool)>,
+}
+
+impl NodeDrain {
+    /// A drain whose evacuation is not built yet.
+    pub(in crate::boot) fn new() -> Arc<Self> {
+        // ALLOC: once a node.
+        Arc::new(Self {
+            stage: Mutex::new((Stage::Starting, false)),
+        })
+    }
+
+    /// Installs `evacuation`, starting it when a drain was asked already.
+    pub(in crate::boot) fn install(&self, evacuation: Arc<Evacuation>) {
+        let asked = {
+            let mut stage = self.lock();
+            stage.0 = Stage::Ready(Arc::clone(&evacuation));
+            stage.1
+        };
+        if asked {
+            begin(&evacuation);
+        }
+    }
+
+    /// Notes that this process never evacuates: another owns the record,
+    /// and it confirms nothing, so nothing counts a copy of its.
+    pub(in crate::boot) fn not_owner(&self) {
+        self.lock().0 = Stage::NotOwner;
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Stage, bool)> {
+        self.stage.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The evacuation once built, and whether a drain was asked; `None`
+    /// while starting, `Some(None)` when not the owner.
+    fn ready(&self) -> (Option<Option<Arc<Evacuation>>>, bool) {
+        let stage = self.lock();
+        let built = match &stage.0 {
+            Stage::Starting => None,
+            Stage::NotOwner => Some(None),
+            Stage::Ready(evacuation) => Some(Some(Arc::clone(evacuation))),
+        };
+        (built, stage.1)
+    }
+}
+
+/// Starts `evacuation`'s thread (once; a failed start is tried again at
+/// the next status or drain request).
+fn begin(evacuation: &Arc<Evacuation>) {
+    if let Err(e) = evacuation.start() {
+        eprintln!("ebs drain: the drain thread did not start, tried again next request: {e}");
+    }
+}
+
+impl Evacuate for NodeDrain {
+    fn start(&self) {
+        let evacuation = {
+            let mut stage = self.lock();
+            stage.1 = true;
+            match &stage.0 {
+                Stage::Ready(evacuation) => Some(Arc::clone(evacuation)),
+                Stage::Starting | Stage::NotOwner => None,
+            }
+        };
+        if let Some(evacuation) = evacuation {
+            begin(&evacuation);
+        }
+    }
+
+    fn status(&self, settled: bool) -> String {
+        match self.ready() {
+            (Some(Some(evacuation)), asked) => {
+                if asked {
+                    begin(&evacuation);
+                }
+                evacuation.status().to_json(settled)
+            }
+            (None, _) => r#"{"drained":false,"evacuates":true,"phase":"starting"}"#.to_owned(),
+            // ALLOC: one short status body a request.
+            (Some(None), asked) => format!(
+                r#"{{"drained":{},"evacuates":true,"phase":"not_owner"}}"#,
+                asked && settled
+            ),
+        }
+    }
+}
+
+/// What the evacuation is built from, gathered at wire time.
+pub(in crate::boot) struct Parts {
+    pub(in crate::boot) gates: Arc<CopyGates>,
+    pub(in crate::boot) commits: DrainCommits,
+    pub(in crate::boot) budget: Duration,
+    pub(in crate::boot) regional: bool,
+}
+
+/// The drain's own gates and its reads of the held shards' indices.
+///
+/// # Errors
+///
+/// The descriptor store cannot be built over `store`.
+pub(in crate::boot) fn parts(
+    config: &NodeConfig,
+    store: &Arc<dyn BlobStore>,
+    membership: &Arc<Membership>,
+    (client, auth): (&Arc<Client>, &Arc<Authenticator>),
+) -> Result<Parts, String> {
+    let (rule, budget) = config.publish_after_copies.map_or(
+        (CopyRule::default(), Duration::from_millis(DEADLINE_MILLIS)),
+        |gate| (gate.rule, Duration::from_millis(gate.deadline_millis)),
+    );
+    // Its own gates, never the publisher's: a drain's asks take no
+    // publisher slots and its cooldowns stay its own.
+    let gates = CopyGates::new(
+        &config.node_id,
+        &config.base,
+        // ALLOC: once a node.
+        Arc::new(Held(Arc::clone(membership))),
+        Arc::new(TransportConfirmLink::new(
+            Arc::clone(client),
+            Arc::clone(auth),
+        )),
+        GateConfig {
+            mode: Mode::Enforce,
+            rule,
+            deadline: budget,
+        },
+    );
+    let descriptors = DescriptorStore::new(
+        Arc::clone(store),
+        &config.base,
+        oss_meta::DeleteMode::Tombstone,
+    )
+    .map_err(|e| format!("the drain's descriptor store: {e}"))?;
+    Ok(Parts {
+        gates,
+        commits: DrainCommits::new(descriptors, Arc::clone(store), &config.base),
+        budget,
+        regional: config.object_store_keeps_commits(),
+    })
+}
+
+/// Builds the evacuation over `copies`, the holder's `activity` and the
+/// reconciled `holdings`, and installs it in `drain`.
+pub(in crate::boot) fn install(
+    drain: &NodeDrain,
+    parts: Parts,
+    copies: Arc<LocalCopies>,
+    activity: Arc<Activity>,
+    holdings: Arc<Holdings>,
+) {
+    let evacuation = Evacuation::new(
+        Seams {
+            held: copies,
+            quiet: activity,
+            // ALLOC: once a node.
+            commits: Arc::new(parts.commits),
+            record: Arc::new(HoldingsRecord(holdings)),
+            gates: parts.gates,
+        },
+        DrainConfig {
+            shards: SHARDS,
+            budget: parts.budget,
+            // When the object store keeps every commit, it counts as one
+            // copy in a zone of its own.
+            regional: parts.regional,
+        },
+    );
+    drain.install(evacuation);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // docs/specs/ebs-drain AC-12
+    #[test]
+    fn before_its_evacuation_is_built_a_drain_answers_starting_or_not_owner() {
+        let drain = NodeDrain::new();
+        let starting = r#"{"drained":false,"evacuates":true,"phase":"starting"}"#;
+        assert_eq!(drain.status(true), starting);
+        drain.start();
+        assert_eq!(drain.status(true), starting);
+        drain.not_owner();
+        assert_eq!(
+            drain.status(false),
+            r#"{"drained":false,"evacuates":true,"phase":"not_owner"}"#,
+            "not settled yet"
+        );
+        assert_eq!(
+            drain.status(true),
+            r#"{"drained":true,"evacuates":true,"phase":"not_owner"}"#,
+            "it holds nothing a writer counts: drained once settled"
+        );
+    }
+
+    // docs/specs/ebs-drain AC-12
+    #[test]
+    fn a_drain_asked_before_its_evacuation_is_built_starts_once_installed() {
+        let drain = NodeDrain::new();
+        drain.start();
+        let evacuation = crate::ebs_drain::tests::nothing_held();
+        drain.install(Arc::clone(&evacuation));
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while !drain.status(true).contains(r#""drained":true"#) {
+            assert!(std::time::Instant::now() < end, "{}", drain.status(true));
+            std::thread::yield_now();
+        }
+        assert!(!evacuation.start().expect("no thread"), "already started");
+        assert!(
+            drain.status(false).contains(r#""drained":false"#),
+            "not settled: not drained"
+        );
+    }
+
+    // docs/specs/ebs-drain AC-12
+    #[test]
+    fn a_drain_not_asked_does_not_start_when_installed() {
+        let drain = NodeDrain::new();
+        drain.install(crate::ebs_drain::tests::nothing_held());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(drain.status(true).contains(r#""phase":"idle""#));
+    }
+}

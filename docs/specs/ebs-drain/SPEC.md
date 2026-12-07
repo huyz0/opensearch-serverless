@@ -27,7 +27,7 @@ Design after two independent reviews (both "build with changes", agreeing on eve
 
 - 3a: `copies` with an optional writer; `enough` ignoring holders without the `search` role; the `NAMED` flag and the index name in pin logs; refusing copy confirm with buckets.
 - 3b: the evacuation loop (barrier, cases, re-read, release, re-walk, final reconcile) over seams, with tests over a scripted link and registers.
-- 3c: the API, the lease attribute, boot wiring behind `OSS_EBS_COPY_CONFIRM`, a booted two-node drain test.
+- 3c: the API, boot wiring behind `OSS_EBS_COPY_CONFIRM`, a booted two-node drain test (the lease attribute deferred, see 3c-ii).
 
 ## Acceptance criteria
 
@@ -54,6 +54,13 @@ Written with each sub-part.
 - AC-11: A look reads the descriptor by the index name and the shard's commit register: two GETs, no LIST. The name standing for another uuid, no index, a shard neither a live unit nor a half of a split under way (a half is published, copies gated, before the layout makes it live), or no register means gone; a layout this node cannot read waits as `error`; a bucket member waits as `bucket`, an index carrying the restore mark as `restoring`, a register that does not parse or a file whose location or length cannot be followed as `error` (a manifest without lengths, as old Java writers wrote, waits so); else the commit at (manifest term, register generation) with the same extents a writer's gate sends for it. One 1 MiB buffer a look.
 
 Obligations on 3c-ii (from the 3c-i reviews): keep the `Activity` boot gives the holder and give that same one to the drain; set the draining flag before the drain's first `quiet_for`.
+
+3c-ii (the routes and boot wiring, `crate::boot::copy_confirm::ebs_drain`):
+
+- AC-12: With `OSS_EBS_COPY_CONFIRM` on, `POST /_serverless/drain` sets the draining flag, then starts the node's evacuation (once; a repeated `POST` only answers) and answers its status with `drained: false` until nothing is held, the record is reconciled and the drain settle (`OSS_DRAIN_SETTLE_MS`) has passed since draining started, so the lease no longer says `search`; `GET /_serverless/drain` answers the same status (`drained`, `evacuates`, `phase`, `held`, `released`, `waiting` by reason, `started_at`, `last_progress_at`). Until the holdings record is reconciled the drain answers `phase: starting` and starts once the evacuation is built; a process that does not own the record confirms nothing, so it answers `phase: not_owner`, drained once settled. A status request retries a drain thread that failed to start. The evacuation shares the holder's `Activity` (drained in the process that confirmed, it waits in `barrier`), asks through gates of its own (`enforce`, the publish gate's rule and deadline when set, else (2, 2) and the deadline's default), and counts the object store as one copy as `NodeConfig::object_store_keeps_commits` says (true in the hybrid mode; EBS-only changes it there). With the switch off `POST` answers as before and `GET` says `drained` once draining has settled, with `evacuates: false`. A reconcile retrying a store error forever leaves the drain `starting`: a `preStop` hook then runs out its grace period. Booted: a holder restarted on its disk and asked to drain has the writer node keep the shard, lets its pins go, empties its record and only then says `drained: true`.
+- AC-13: `Evacuation::start` runs the drain on a thread of its own once (a second call starts nothing); the status JSON names the phase and each waiting reason.
+
+Deferred from 3c (documented, not built): the lease attribute `drain=evacuating|drained` (Java's lease reader is not yet checked to accept a new attribute; a controller polls `GET /_serverless/drain` per node meanwhile), and `OSS_EBS_DRAIN_SHARDS` (8 shards at once, fixed). A node shutting down does not stop its drain thread first: the process ends it.
 
 Obligations on 3c (from the reviews): the confirm handler counts a request in flight before it reads the draining flag, and refuses every request once draining, before the drain starts (`Quiet`'s soundness); the drain gets its own `CopyGates` (its own counters; it shares the node's confirm-call slots only through the link); `regional` comes from the same setting that keeps S3 durable, never set apart from it. `LocalCopies::sets_from` builds lists under the node-wide pins lock: fine for a drain, not for a hot path.
 

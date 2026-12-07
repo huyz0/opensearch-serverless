@@ -876,6 +876,7 @@ src/ebs_drain/seams.rs	new		what a drain runs over and reports: its seams and st
 src/ebs_drain/tests.rs	new		the drain's test fakes: held shards, registers, the record and a scripted link
 src/ebs_drain/wiring.rs	new		the drain's real seams: confirm activity, holdings record, index looks over the store
 src/ebs_drain/tests/asks.rs	new		the drain's tests of what it asks, of whom, and when a shard goes
+src/ebs_drain/tests/start.rs	new		the drain tests of starting on its own thread and the status JSON
 src/ebs_drain/tests/walks.rs	new		the drain's tests of the barrier, waiting shards, backoff, stop and the final reconcile
 src/ebs_drain/tests/wiring.rs	new		the drain's real seams over the S3 emulator: index looks and the holdings record
 src/copy_gate/link.rs	new		the signed transport call that asks one holder to confirm
@@ -893,3 +894,4 @@ src/local_copy/pin_log/tests.rs	new		unit tests of the pin log codec
 src/local_copy/tests/pin_restart.rs	new		tests of pins surviving a restart through their log
 src/local_copy/tests/pin_named.rs	new		tests of a held shard's index name surviving a restart
 src/boot/copy_confirm.rs	new		EBS mode copy confirmations wired at boot behind OSS_EBS_COPY_CONFIRM, on their own transport lane
+src/boot/copy_confirm/ebs_drain.rs	new		the node drain wired: its own gates, index looks, and the evacuation built once the record is reconciled

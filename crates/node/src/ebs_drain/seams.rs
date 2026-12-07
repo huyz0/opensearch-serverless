@@ -154,3 +154,46 @@ pub struct DrainStatus {
     /// When a shard was last let go, in epoch milliseconds (0: never).
     pub last_progress_at: i64,
 }
+
+impl Phase {
+    /// The phase's name in the drain status.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Barrier => "barrier",
+            Self::Evacuating => "evacuating",
+            Self::Reconciling => "reconciling",
+            Self::Drained => "drained",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+impl DrainStatus {
+    /// The status as the drain routes answer it: `drained` is true only
+    /// once nothing is held, the record is reconciled and `settled` (the
+    /// node's lease no longer says `search`).
+    #[must_use]
+    pub fn to_json(&self, settled: bool) -> String {
+        use std::fmt::Write as _;
+        // ALLOC: one status body, a few hundred bytes, once a status request.
+        let mut out = format!(
+            r#"{{"drained":{},"evacuates":true,"phase":"{}","held":{},"released":{},"waiting":{{"#,
+            self.phase == Phase::Drained && settled,
+            self.phase.as_str(),
+            self.held,
+            self.released,
+        );
+        for (n, (reason, count)) in self.waiting.iter().enumerate() {
+            let comma = if n == 0 { "" } else { "," };
+            let _ = write!(out, r#"{comma}"{}":{count}"#, reason.as_str());
+        }
+        let _ = write!(
+            out,
+            r#"}},"started_at":{},"last_progress_at":{}}}"#,
+            self.started_at, self.last_progress_at
+        );
+        out
+    }
+}

@@ -13,6 +13,8 @@ use std::time::Duration;
 use oss_cluster::holdings::{Holdings, HoldingsError, Reconciled};
 use oss_cluster::lease::{LeaseClock, Membership};
 use oss_transport::actions::copy_confirm::COPY_CONFIRM_ACTION;
+use oss_transport::auth::Authenticator;
+use oss_transport::client::Client;
 use oss_transport::server::{Lane, ServerConfig};
 
 use super::BootError;
@@ -21,6 +23,8 @@ use crate::boot::transport::{Late, Slot};
 use crate::copy_confirm::{ConfirmHandler, GroupRecord, Holder, HolderState};
 use crate::lifecycle::Readiness;
 use crate::local_copy::ConfirmLane;
+
+mod ebs_drain;
 
 /// The lane, when the switch is on.
 fn lane(config: &NodeConfig) -> Option<ConfirmLane> {
@@ -79,6 +83,15 @@ impl HolderState for NodeState {
     }
 }
 
+/// What [`wire`] reaches the node's state through: its membership,
+/// readiness, clock, and the transport client and signer.
+type At<'a> = (
+    &'a Arc<Membership>,
+    &'a Arc<Readiness>,
+    &'a Arc<dyn LeaseClock>,
+    (&'a Arc<Client>, &'a Arc<Authenticator>),
+);
+
 /// Fills `slot` with a holder over `search`'s local copies and this node's
 /// holdings record in `store`, claimed for `ephemeral`; nothing with the
 /// switch off.
@@ -91,7 +104,7 @@ pub(super) fn wire(
     slot: Option<&Arc<Slot>>,
     assembled: &crate::assemble::Assembled,
     (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
-    (membership, readiness, clock): (&Arc<Membership>, &Arc<Readiness>, &Arc<dyn LeaseClock>),
+    (membership, readiness, clock, link): At<'_>,
 ) -> Result<(), BootError> {
     let Some(slot) = slot else {
         return Ok(());
@@ -117,6 +130,15 @@ pub(super) fn wire(
     };
     // What the node's drain reads of this holder's confirmations.
     let activity: Arc<crate::copy_confirm::Activity> = Arc::default();
+    let parts = ebs_drain::parts(config, store, membership, link).map_err(BootError::Cluster)?;
+    // A drain asked before the record is reconciled answers `starting`,
+    // and starts once the evacuation is built.
+    let drain = ebs_drain::NodeDrain::new();
+    if !readiness.set_evacuation(Arc::clone(&drain) as Arc<dyn crate::lifecycle::Evacuate>) {
+        return Err(BootError::Cluster(
+            "the node's drain was set twice".to_owned(),
+        ));
+    }
     let (slot, copies) = (Arc::clone(slot), Arc::clone(copies));
     // Off the boot path: the record is reconciled, then the holder answers;
     // until then the action is refused as starting, and the node renews its
@@ -133,16 +155,19 @@ pub(super) fn wire(
                     // ALLOC: one name a held shard, once at start.
                     .collect::<Vec<_>>(),
             ) else {
+                drain.not_owner();
                 return;
             };
+            let holdings = Arc::new(holdings);
             let holder = Holder::new(
-                copies as Arc<dyn crate::copy_confirm::CopyFiles>,
-                Arc::new(GroupRecord::new(Arc::new(holdings))),
+                Arc::clone(&copies) as Arc<dyn crate::copy_confirm::CopyFiles>,
+                Arc::new(GroupRecord::new(Arc::clone(&holdings))),
                 Arc::new(state),
-                activity,
+                Arc::clone(&activity),
             );
             slot.set(Arc::new(ConfirmHandler::new(Some(Arc::new(holder)))))
                 .ok();
+            ebs_drain::install(&drain, parts, copies, activity, holdings);
         })
         .map_err(|e| BootError::Cluster(format!("the holdings reconcile thread: {e}")))?;
     Ok(())

@@ -10,6 +10,8 @@
 mod routes;
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
+use std::sync::{Arc as Shared, OnceLock};
+use std::time::{Duration, Instant};
 
 use oss_cluster::placement::ROLE_SEARCH;
 use oss_format::NodeLease;
@@ -19,14 +21,23 @@ pub use routes::routes;
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 use std::sync::Arc;
-#[cfg(all(feature = "reader", feature = "writer"))]
-use std::time::Duration;
 
 #[cfg(all(feature = "reader", feature = "writer"))]
 use crate::assemble::{AssembleError, Assembled};
 
+/// A drain that evacuates what the node holds before it may stop (EBS
+/// mode's copies): started by the first drain request, and asked how far
+/// it is by every later one.
+pub trait Evacuate: Send + Sync {
+    /// Starts the evacuation once; later calls do nothing.
+    fn start(&self);
+    /// The status as a JSON object, whose `drained` is true once nothing
+    /// is held any more and `settled` (the drain's settle has passed since
+    /// draining started, so the lease no longer says `search`).
+    fn status(&self, settled: bool) -> String;
+}
+
 /// A node's readiness, shared by its endpoints and its lease writer.
-#[derive(Debug)]
 pub struct Readiness {
     draining: AtomicBool,
     warming: AtomicBool,
@@ -36,6 +47,19 @@ pub struct Readiness {
     ramp: AtomicI32,
     /// Whether the lease says the slow start's fields; off, a lease is as it always was.
     stamps_ramp: bool,
+    /// What a drain evacuates first, when the node holds copies.
+    evacuation: OnceLock<Shared<dyn Evacuate>>,
+    /// When draining started.
+    draining_at: OnceLock<Instant>,
+}
+
+impl std::fmt::Debug for Readiness {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Readiness")
+            .field("state", &self.state())
+            .field("evacuates", &self.evacuation.get().is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Readiness {
@@ -46,6 +70,8 @@ impl Default for Readiness {
             search_since: AtomicI64::new(0),
             ramp: AtomicI32::new(-1),
             stamps_ramp: false,
+            evacuation: OnceLock::new(),
+            draining_at: OnceLock::new(),
         }
     }
 }
@@ -90,9 +116,32 @@ impl Readiness {
         self.warming.store(false, Ordering::Release);
     }
 
+    /// Sets what a drain evacuates first; false when one was set already.
+    pub fn set_evacuation(&self, evacuation: Shared<dyn Evacuate>) -> bool {
+        self.evacuation.set(evacuation).is_ok()
+    }
+
+    /// What a drain evacuates first, when the node holds copies.
+    #[must_use]
+    pub fn evacuation(&self) -> Option<&Shared<dyn Evacuate>> {
+        self.evacuation.get()
+    }
+
     /// Starts draining; whether this call did (false when already draining).
     pub fn start_draining(&self) -> bool {
-        !self.draining.swap(true, Ordering::AcqRel)
+        let first = !self.draining.swap(true, Ordering::AcqRel);
+        if first {
+            let _ = self.draining_at.set(Instant::now());
+        }
+        first
+    }
+
+    /// Whether the node has drained for at least `settle`.
+    #[must_use]
+    pub fn settled(&self, settle: Duration) -> bool {
+        self.draining_at
+            .get()
+            .is_some_and(|at| at.elapsed() >= settle)
     }
 
     /// A node whose lease says `search_since` and its ramp, for the slow start.

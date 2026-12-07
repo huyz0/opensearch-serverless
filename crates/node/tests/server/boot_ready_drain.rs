@@ -122,6 +122,13 @@ fn a_drain_makes_the_node_not_ready_and_takes_the_search_role_from_its_lease() {
 
     // The role is gone from the lease by the time the drain answered.
     assert_eq!(roles(&watcher), ["ingest"]);
+    // docs/specs/ebs-drain AC-12: with nothing to evacuate the status
+    // route says drained once settled.
+    let status = support::request(node.addr(), "GET", "/_serverless/drain", None);
+    assert_eq!(
+        status.text(),
+        r#"{"drained":true,"state":"draining","evacuates":false}"#
+    );
 
     // A second call does nothing and does not wait.
     let again = Instant::now();

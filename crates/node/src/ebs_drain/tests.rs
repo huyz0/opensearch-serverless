@@ -355,6 +355,22 @@ fn one(looks: Vec<Look>, link: &Arc<Link>) -> (Run, Arc<FakeHeld>, Arc<FakeCommi
     (run, held, commits)
 }
 
+/// A drain over a node that holds nothing: started, it ends `drained` at
+/// once.
+pub(crate) fn nothing_held() -> Arc<Evacuation> {
+    let run = drain(
+        &FakeHeld::with(&[]),
+        FakeQuiet::quiet(),
+        &FakeCommits::with(&[]),
+        &Arc::default(),
+        &Link::confirming(),
+        (2, 2),
+        true,
+    );
+    run.drain
+}
+
 mod asks;
+mod start;
 mod walks;
 mod wiring;

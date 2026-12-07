@@ -52,8 +52,27 @@ pub(in crate::boot) fn read(
     Ok(Some(PublishAfterCopies {
         enforce,
         rule,
-        deadline_millis: bounded("OSS_EBS_COPY_DEADLINE_MILLIS", "10000", 100, 60_000)?,
+        deadline_millis: bounded(
+            "OSS_EBS_COPY_DEADLINE_MILLIS",
+            &DEADLINE_MILLIS.to_string(),
+            100,
+            60_000,
+        )?,
     }))
+}
+
+/// `OSS_EBS_COPY_DEADLINE_MILLIS`'s default.
+pub(crate) const DEADLINE_MILLIS: u64 = 10_000;
+
+impl super::NodeConfig {
+    /// Whether the object store keeps every published commit, so it counts
+    /// as one copy (in a zone of its own) wherever copies are counted:
+    /// true in every mode built so far, the hybrid one; an EBS-only mode
+    /// turns it off here and nowhere else.
+    #[must_use]
+    pub fn object_store_keeps_commits(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

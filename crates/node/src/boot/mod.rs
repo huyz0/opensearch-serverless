@@ -386,7 +386,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     readiness.stamp(&mut lease_for_enrolment);
     membership.renew(&lease_for_enrolment).map_err(cluster)?;
     // Claimed only by a process holding its node's lease: renew refuses a duplicate.
-    let at = (&membership, &readiness, &clock);
+    let at = (&membership, &readiness, &clock, (&client, &auth));
     copy_confirm::wire(
         confirm.as_ref(),
         &assembled,
