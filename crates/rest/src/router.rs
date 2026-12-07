@@ -140,9 +140,11 @@ pub struct Router {
     prefixes: Vec<Route>,
     guard: Option<Arc<dyn Guard>>,
     authorizer: Option<Arc<dyn Authorizer>>,
+    pub(crate) hook: Option<Arc<dyn crate::namespace::RequestHook>>,
     admission: Option<Arc<dyn SearchAdmission>>,
     cost: Option<Arc<dyn crate::cost::CostScope>>,
     trusted: Option<crate::trusted::TrustedSecret>,
+    pub(crate) proxy: Option<crate::proxy_claims::ProxyHeaders>,
     gate: Option<Arc<AtomicBool>>,
     owner: Option<&'static str>,
     /// Deprecated path prefixes served by the routes under their successors.

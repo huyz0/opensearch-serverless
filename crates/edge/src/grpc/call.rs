@@ -1,16 +1,20 @@
 //! One unary request on the loopback connection to the node's HTTP/1.1 listener.
 
-use std::time::Duration;
+use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use tokio::io::AsyncWriteExt;
-use tokio::net::TcpStream;
 
 use super::status::{INTERNAL, RESOURCE_EXHAUSTED, Status, UNAVAILABLE};
+use crate::preface::{self, Client, Transport};
 use crate::stream::Shared;
 use crate::upstream::Response;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+tokio::task_local! {
+    /// The client of the gRPC call this task serves; its preface goes on every upstream request
+    /// the call makes. Outside a call (a unit test) no preface is written.
+    pub(crate) static CLIENT: Arc<Client>;
+}
 
 /// The answer: its REST status and body.
 pub(crate) struct Answer {
@@ -26,15 +30,18 @@ pub(crate) async fn unary(
     target: &str,
     body: &[u8],
 ) -> Result<Answer, Status> {
-    let connected =
-        tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(shared.config.upstream)).await;
-    let Ok(Ok(socket)) = connected else {
+    let client = CLIENT.try_with(Arc::clone).ok();
+    if client.is_none() && shared.config.trusted_secret.is_some() {
+        // A call outside its client's scope would reach the node unvouched.
+        return Err(Status::new(INTERNAL, "the call lost its client"));
+    }
+    let connected = preface::connect(shared, client.as_deref(), Transport::Grpc).await;
+    let Ok(socket) = connected else {
         return Err(Status::new(
             UNAVAILABLE,
             "the node's listener is not reachable",
         ));
     };
-    let _ = socket.set_nodelay(true);
     let (rd, mut wr) = socket.into_split();
     // ALLOC: one request head, a few hundred bytes, plus the body already bounded by `max_message`.
     let mut head = format!(

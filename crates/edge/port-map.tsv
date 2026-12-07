@@ -26,3 +26,5 @@ src/h3stream.rs	new		HTTP/3 front; Java serves HTTP/3 through its own Netty QUIC
 src/subject.rs	new		the name a verified client certificate carries
 src/subject/tests.rs	new		tests of the certificate name
 tests/client_cert.rs	new		tests of client certificates through the edge
+src/preface.rs	new		protocol front, no Java counterpart: the PROXY v2 preface each upstream connection opens with
+tests/preface.rs	new		gRPC and h3 calls carry the preface; the loopback rule for the secret

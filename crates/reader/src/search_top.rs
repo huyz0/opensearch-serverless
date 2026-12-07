@@ -165,10 +165,26 @@ pub(crate) fn collect_top<S: BlobStore + 'static>(
                 None => {
                     let searcher =
                         IndexSearcher::new(segments, norms).map_err(ShardError::lucene)?;
-                    searcher
-                        .search_collector(query, &mut collector)
-                        .map_err(ShardError::lucene)?;
-                    (collector.top_docs(), collector.total_hits())
+                    match crate::search_slices::max_slices() {
+                        0 | 1 => {
+                            searcher
+                                .search_collector(query, &mut collector)
+                                .map_err(ShardError::lucene)?;
+                            (collector.top_docs(), collector.total_hits())
+                        }
+                        _ => {
+                            let manager = crate::search_slices::TopManager { window, limit };
+                            let (docs, counted) = searcher
+                                .search_manager_escalating(
+                                    query,
+                                    &manager,
+                                    crate::search_slices::escalation(),
+                                )
+                                .map_err(ShardError::lucene)?;
+                            scored = docs;
+                            (&scored, counted)
+                        }
+                    }
                 }
             };
             let (total, exact) = reported(counted.value, counted.relation, limit);

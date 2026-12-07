@@ -19,6 +19,7 @@ pub(super) fn security(
     store: &Arc<dyn BlobStore>,
     config: &Config,
     budget: &MemoryBudget,
+    cluster: &Arc<crate::cluster_route::ClusterService>,
 ) -> Result<(Router, Security), AssembleError> {
     let admin = config.security_admin.clone().ok_or_else(|| {
         AssembleError::Security(
@@ -51,7 +52,11 @@ pub(super) fn security(
         Arc::clone(&clock),
     )
     .map_err(AssembleError::Security)?
-    .with_runtime(Arc::clone(&live));
+    .with_runtime(Arc::clone(&live))
+    .with_tenancy(crate::security_tenant::Tenancy {
+        enabled: Arc::clone(&config.live.tenancy),
+        private: Arc::clone(&config.live.private_tenant),
+    });
     if stored {
         state = state
             .with_stored_config(store, &config.base, budget)
@@ -66,6 +71,7 @@ pub(super) fn security(
     )
     .map_err(|e| AssembleError::Store(e.to_string()))?
     .with_state(Arc::clone(&state))
+    .with_cluster(Arc::clone(cluster))
     .with_runtime(live);
     if stored {
         service = service
@@ -110,9 +116,14 @@ pub(super) fn security(
     .map_err(AssembleError::Security)?;
     let router = crate::security_route::audit_routes(router, &service, &audit)
         .map_err(AssembleError::Route)?;
-    let authorizer = RouteAuthorizer::new(Arc::clone(&state)).with_audit(Arc::clone(&audit));
-    let mut authenticator =
-        Authenticator::new(Arc::clone(&state), clock).with_domain(config.security_jwt.as_ref());
+    let authorizer = RouteAuthorizer::new(Arc::clone(&state))
+        .with_audit(Arc::clone(&audit))
+        .with_system(crate::security_authz::SystemGuard::new(
+            &config.system_index_patterns,
+        ));
+    let mut authenticator = Authenticator::new(Arc::clone(&state), Arc::clone(&clock))
+        .with_domain(config.security_jwt.as_ref())
+        .with_front(&config.security_front, clock);
     if let Some(settings) = &config.security_ldap {
         let directory =
             crate::security_ldap::Ldap::new(settings.clone()).map_err(AssembleError::Security)?;
@@ -121,8 +132,8 @@ pub(super) fn security(
     if let Some(obo) = obo {
         authenticator = authenticator.with_obo(obo, Arc::clone(&config.live.security));
     }
+    let router = crate::security_proxy::proxy_headers(router, &authenticator);
     let guard = AuthGuard(Arc::new(authenticator), Some(Arc::clone(&audit)));
-    let router = crate::security_guard::trust(router, config.trusted_secret.as_deref());
     let router = router
         .with_guard(Arc::new(guard))
         .with_authorizer(Arc::new(authorizer));

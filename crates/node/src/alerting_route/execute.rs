@@ -338,7 +338,7 @@ impl AlertingService {
         monitor: &Value,
         answer: &Value,
         (id, version): (&str, i64),
-    ) -> Result<(), RestError> {
+    ) -> Result<Vec<String>, RestError> {
         let results = answer["trigger_results"].as_object();
         let mut outcomes = Vec::new();
         for trigger in monitor["triggers"].as_array().into_iter().flatten() {

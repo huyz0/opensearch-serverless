@@ -312,9 +312,11 @@ pub fn assemble(
     }
     let sec = get_route::security::install(&gets, security)?;
     if let Some(state) = &sec {
-        search.set_read_scope(Arc::new(crate::security_scope::SecurityScope::new(
-            Arc::clone(state),
-        )));
+        search.set_read_scope(Arc::new(
+            crate::security_scope::SecurityScope::new(Arc::clone(state)).with_system(
+                crate::security_authz::SystemGuard::new(&config.system_index_patterns),
+            ),
+        ));
     }
     let router = crate::admin_assemble::ad_routes(router, config, &store, &search)?;
     let router = crate::knn_train_route::mount_training(
@@ -379,6 +381,8 @@ pub fn assemble(
             Arc::clone(&search) as _,
             (Arc::clone(&bulk), Some(Arc::clone(&indices))),
         )?;
+        #[cfg(feature = "writer")]
+        let router = crate::security_tenant::hook::install(router, config, &indices);
         let router = index_route::routes(router, indices).map_err(AssembleError::Route)?;
         let router = index_delete::routes(router, deletes).map_err(AssembleError::Route)?;
         let tasks = Arc::new(crate::by_query::Tasks::new(

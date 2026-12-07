@@ -19,6 +19,7 @@ mod schedule;
 mod search;
 mod slots;
 mod source;
+mod stats;
 mod tasks_route;
 mod top_route;
 mod validate_route;
@@ -53,6 +54,7 @@ pub struct AdService {
     base: String,
     buffer_bytes: usize,
     search: Option<Arc<dyn WindowSearch>>,
+    kinds: std::sync::Mutex<Option<(std::time::Instant, u64, u64)>>,
 }
 
 fn bad(reason: impl Into<String>) -> RestError {
@@ -133,6 +135,7 @@ impl AdService {
             base: base.to_owned(),
             buffer_bytes,
             search: None,
+            kinds: std::sync::Mutex::new(None),
         }
     }
 

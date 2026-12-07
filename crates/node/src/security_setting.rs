@@ -13,8 +13,34 @@ pub const SECURITY_ENABLED: BoolSetting = BoolSetting::new(
      management API over document sets in the object store.",
 );
 
+/// `serverless.security.multitenancy.enabled`: serve a private or named
+/// Dashboards tenant its own saved-object index. Off, such a request is
+/// refused 501 ([ADR 0180](../../../docs/adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md)).
+pub const MULTITENANCY_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.security.multitenancy.enabled",
+    true,
+    Scope::Node,
+    "Serve each Dashboards tenant selected with the securitytenant header its own saved-object \
+     index, made on its first write. Off, a private or named tenant is refused.",
+)
+.dynamic();
+
+/// `serverless.security.multitenancy.private_tenant_enabled`: a user's own
+/// private tenant may be selected while multi-tenancy is on.
+pub const PRIVATE_TENANT_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.security.multitenancy.private_tenant_enabled",
+    true,
+    Scope::Node,
+    "Let each user select a private tenant while multi-tenancy is on.",
+)
+.dynamic();
+
 /// Every setting this module defines, for the node's registry.
-pub static SETTINGS: &[&Setting] = &[SECURITY_ENABLED.setting()];
+pub static SETTINGS: &[&Setting] = &[
+    SECURITY_ENABLED.setting(),
+    MULTITENANCY_ENABLED.setting(),
+    PRIVATE_TENANT_ENABLED.setting(),
+];
 
 /// The static administrator from its two variables: both or neither.
 ///
@@ -39,8 +65,12 @@ mod jwt;
 #[cfg(feature = "writer")]
 mod ldap;
 #[cfg(feature = "writer")]
+mod proxy;
+#[cfg(feature = "writer")]
 pub use audit::{AuditSettings, Category, DEFAULT_QUEUE, read_audit};
 #[cfg(feature = "writer")]
 pub use jwt::{JwtSettings, Keys, Settings, read};
 #[cfg(feature = "writer")]
 pub use ldap::read_ldap;
+#[cfg(feature = "writer")]
+pub use proxy::{FrontSettings, MIN_SECRET_BYTES, ProxySettings, SecretDigest, read_front};

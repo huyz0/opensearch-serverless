@@ -128,8 +128,13 @@ fn selected_plugin_requests_cannot_combine_tenant_and_index_snapshots() {
             .is_none()
     );
     assert!(
-        security_tenant::access(&initial, Who::stored("u"), RequestedTenant::Named("global"))
-            .is_ok()
+        security_tenant::access(
+            &initial,
+            Who::stored("u"),
+            RequestedTenant::Named("global"),
+            security_tenant::View::OFF,
+        )
+        .is_ok()
     );
     let guard = Arc::new(WholeIndexGuard::new(Arc::clone(&r.state)));
     let identity = Identity::stored("u".into());
@@ -189,7 +194,8 @@ fn selected_plugin_requests_cannot_combine_tenant_and_index_snapshots() {
                 security_tenant::access(
                     &current,
                     Who::stored("u"),
-                    RequestedTenant::Named("global")
+                    RequestedTenant::Named("global"),
+                    security_tenant::View::OFF,
                 )
                 .is_err()
             );

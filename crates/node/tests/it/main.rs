@@ -87,6 +87,7 @@ mod search_template_stored;
 mod search_terms_lookup;
 mod search_url_params;
 mod search_wrapper_terms_set;
+mod segment_slices_setting;
 mod shard_mode_fanout;
 mod shards;
 #[cfg(feature = "writer")]

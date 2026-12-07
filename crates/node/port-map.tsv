@@ -96,6 +96,9 @@ src/index_delete/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serve
 tests/server/index_delete/options.rs	new		stock root delete and destructive parameter refusal socket tests
 src/index_delete/params.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestDeleteIndexAction.java@3.10.0	checks acknowledgement and index options before either delete path mutates storage
 tests/server/security_authz/root_delete.rs	new		authorization socket assertions for the endpoint
+tests/server/security_proxy.rs	new		the trusted-proxy and anonymous domains through a running server with an edge preface
+tests/server/security_proxy_rig.rs	new		the rig of the trusted-proxy and anonymous server tests: a node with an edge preface
+tests/server/security_anonymous.rs	new		anonymous login and the authinfo client address through a running server
 src/index_delete/heads.rs	new		ShardHeads over the shard head registers
 src/index_delete/pins.rs	new		ShardPins over the live points in time, with a snapshot source hook
 src/index_delete/timer.rs	new		the thread that drains the reclaim queue each interval
@@ -390,6 +393,7 @@ src/ism_setting.rs	new		serverless.ism.enabled
 src/ism_route/mod.rs	new		the index state management policy service over a document set; the Java plugin is ported natively by ADR 0077
 src/ism_route/policy.rs	new		policy validation: the actions and conditions a serverless node can run
 src/ism_route/routes.rs	new		the route table under /_plugins/_ism and /_opendistro/_ism
+src/ism_route/targets.rs	new		the indices an ISM request names, aliases expanded to their members
 src/ml_setting.rs	new		serverless.ml.enabled
 src/ml_route/mod.rs	new		the ML Commons model group service over a document set and name claims; the Java plugin is ported natively by ADR 0079
 src/ml_route/claims.rs	new		the conditional-create name claims of model groups
@@ -410,6 +414,9 @@ src/plugins/tests.rs	new		the policy reader and the registry's refusals, tested 
 src/alerting_route/mod.rs	new		the alerting monitor routes over a tenant's monitor index; the Java plugin is ported natively by ADR 0075
 src/alerting_route/monitor.rs	new		a monitor body as the plugin takes it: checks, schedule text, bookkeeping fields
 src/alerting_route/routes.rs	new		the route table on /_plugins/_alerting and /_opendistro/_alerting
+src/alerting_route/workflow.rs	new		the workflow routes: put checks, create, replace, read and delete over the monitor index
+src/alerting_route/workflow_exec.rs	new		a workflow run: delegates in order, chained trigger alerts, acknowledge
+src/alerting_route/workflow_expr.rs	new		the chained trigger expression over the delegates that triggered
 src/security_route/patch.rs	new		list and PATCH of the security configuration
 src/notifications_setting.rs	new		serverless.notifications.enabled
 src/notifications_route/mod.rs	new		the notifications plugin config service over two document sets; the Java plugin is ported natively by ADR 0081
@@ -424,6 +431,7 @@ src/ad_setting.rs	new		serverless.ad.enabled
 src/ad_route/mod.rs	new		the anomaly detection detector service over a document set; the Java plugin is ported natively by ADR 0078
 src/ad_route/detector.rs	new		detector validation: the features, filters and bounds a serverless node can run
 src/ad_route/search.rs	new		the _search query a detectors id can answer without reading every detector
+src/ad_route/stats.rs	new		the stats routes: detector counts by kind and this node's counters
 src/ad_route/routes.rs	new		the route table under /_plugins/_anomaly_detection and /_opendistro/_anomaly_detection
 src/ad_route/windows.rs	new		the reader search for a detector's windows and the windows read back from its answer
 src/ad_route/windows_tests.rs	new		tests of windows.rs
@@ -565,11 +573,14 @@ src/alerting_route/execute_bucket.rs	new		one run of a bucket-level monitor: the
 src/security_fetch.rs	new		the bounded GET of an identity provider's documents
 src/security_jwks.rs	new		the signing keys of a JSON Web Key Set
 src/security_oidc.rs	new		the provider's keys, refreshed in the background
+src/security_proxy.rs	new		the trusted-proxy domain: a proxy proven by a listed certificate name or the proxy secret names its client's user, roles, attributes and address
+src/security_proxy_tests.rs	new		tests for security_proxy.rs
 src/security_ldap/mod.rs	new		a login against an LDAP directory: bind, search, bind, groups
 src/security_ldap/ber.rs	new		the BER subset LDAP v3 messages use
 src/security_ldap/client.rs	new		one bounded LDAP connection and its bind and search
 src/security_ldap/filter.rs	new		LDAP search filters and the escaping of values
 src/security_setting/ldap.rs	new		the LDAP domain settings read from the variables
+src/security_setting/proxy.rs	new		the trusted-proxy and anonymous domain settings read from the variables
 src/knn_model_query.rs	new		the query, sort and _source choices of a k-NN model search, and the shape of a hit
 src/index_route/mapping_field.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetFieldMappingAction.java	GET /{index}/_mapping/field/{fields}: exact and comma-listed names, include_defaults for geo_point only; a wildcard name is refused
 tests/server/knn_models_train.rs	new		tests of the k-NN training routes over the model store
@@ -621,6 +632,7 @@ tests/ip2geo_refresh.rs	new		tests of a datasource refresh
 src/security_audit.rs	new		the audit log: a bounded queue and one writer thread, JSON lines
 src/security_audit/tests.rs	new		tests of the audit log
 src/security_route/audit.rs	new		GET /audit and the closed PUT and PATCH
+src/security_route/authinfo.rs	new		the authinfo route, split out of security_route.rs: who the caller is, its address and attributes
 src/security_setting/audit.rs	new		the audit categories and queue settings
 tests/server/boot_security_audit.rs	new		tests of the audit log on a booted node
 src/ip2geo/datasource.rs	new		the stored definition of an ip2geo datasource and the most a deployment holds
@@ -853,6 +865,11 @@ src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/acti
 src/page_cache_setting.rs	new		the page cache file limits; lucene-rust exposes them and the shell has no page cache
 tests/server/tasks_group_by.rs	new		a task listing grouped by node, flat or by parent (docs/specs/node-tasks AC-15)
 tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
+src/security_authz_ids.rs	new		the routes that continue or release a scroll or point in time by id and the _msearch routes, each held to the stock cluster action; the index is checked per use
+src/index_route/tenant.rs	new		Dashboards tenant saved-object index check and first-write create (ADR 0180)
+src/security_tenant/hook.rs	new		per-request tenant namespace hook and saved-object route allowlist (ADR 0180)
+src/security_tenant/namespace.rs	new		tenant index name derivation as the security plugin names tenant indices (ADR 0180)
+tests/server/security_tenant_isolation.rs	new		tenant isolation, collision and warm-cost tests
 src/ism_route/noop.rs	new		force_merge and index_priority accepted in a policy and skipped at run (docs/specs/ism-noop-actions)
 tests/server/boot_knn_half_float.rs	new		half_float k-NN vectors stored as half floats (docs/specs/knn-half-float)
 src/admin_assemble/security.rs	new		the security routes and request guards a node assembles
@@ -868,3 +885,12 @@ src/security_route/tokens.rs	new		generateonbehalfoftoken and apitokens routes
 src/security_route/compat.rs	new		stock 3.10 route forms: singular user and actiongroup, whole-kind PUT, per-user cache flush
 src/security_authz_handler.rs	new		the management API patterns whose handlers decide, split out of security_authz.rs
 src/security_auth/bearer.rs	new		bearer-token admission and its per-token throttle, split out of security_auth.rs
+src/security_authz_system.rs	new		the system indices a caller that is not all_access may not name, stock list plus the operator list
+tests/server/security_alias_grants.rs	new		a grant on an alias name serves a search through the alias
+tests/server/security_system_indices.rs	new		a user that is not all_access cannot name a system index
+tests/server/security_ids_in_use.rs	new		scroll ids, _msearch items and DLS refusals for a scoped user
+src/security_directory.rs	new		the moved users set as the snapshot's user source, with a per-node bound on cold lookups (ADR 0190)
+src/security_route/dirs.rs	new		one stored security document read or written whichever form its kind is in, and paged lists of a moved set
+tests/server/security_directory.rs	new		internal users past 1000 names through the routes and the security state
+src/alerting_route/comments.rs	new		the alert comment routes: create, update, delete and search over the comments in an alert set
+tests/server/alerting_comments_stock.rs	new		the stock alert comment recording replayed against the routes

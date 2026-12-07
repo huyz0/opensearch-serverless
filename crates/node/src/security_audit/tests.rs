@@ -23,6 +23,7 @@ fn event<'a>(category: Category) -> Event<'a> {
         pattern: Some("/x"),
         status: Some(403),
         source: None,
+        remote: None,
     }
 }
 
@@ -56,6 +57,28 @@ fn a_line_is_json_with_the_event_and_no_more() {
 }
 
 // docs/specs/security-complete AC-48
+// docs/specs/security-parity AC-17
+#[test]
+fn the_remote_address_is_written_when_the_edge_vouched_for_one() {
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let audit = Audit::start(
+        settings(&[]),
+        Some(Box::new(Shared(Arc::clone(&buf)))),
+        Box::new(|| 7),
+    )
+    .unwrap();
+    let mut e = event(Category::FailedLogin);
+    e.remote = Some("2001:db8::7".parse().unwrap());
+    audit.record(&e);
+    let text = wait_for(&buf, 1);
+    assert!(
+        text.contains(
+            ",\"audit_request_remote_address\":\"2001:db8::7\",\"audit_request_status\":403}"
+        ),
+        "{text}"
+    );
+}
+
 #[test]
 fn only_the_enabled_categories_are_written() {
     let buf = Arc::new(Mutex::new(Vec::new()));

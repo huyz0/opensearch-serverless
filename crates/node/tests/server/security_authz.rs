@@ -291,6 +291,11 @@ fn routes_whose_indices_are_in_the_body_or_that_are_proxied_need_all_access() {
         ("POST", "/_plugins/_alerting/monitors"),
         ("DELETE", "/_plugins/_alerting/monitors/x"),
         ("PUT", "/_plugins/_alerting/monitors"),
+        ("POST", "/_plugins/_alerting/comments/a1"),
+        ("PUT", "/_plugins/_alerting/comments/c1"),
+        ("DELETE", "/_plugins/_alerting/comments/c1"),
+        ("POST", "/_plugins/_alerting/comments/_search"),
+        ("GET", "/_plugins/_alerting/comments/_search"),
     ] {
         let reply = send(&r, USER, m, t, Some("{}"));
         assert_eq!(reply.0, 403, "{m} {t}: {reply:?}");

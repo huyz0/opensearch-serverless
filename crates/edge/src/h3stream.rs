@@ -1,22 +1,19 @@
 //! One HTTP/3 request stream, bridged to one HTTP/1.1 connection on the node's own listener.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use bytes::{Buf, Bytes};
 use h3::error::Code;
 use h3::server::{RequestResolver, RequestStream};
 use http::{Method, Response, StatusCode};
 use tokio::io::AsyncWriteExt;
-use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::time::timeout;
 
+use crate::preface::{self, Client, Transport};
 use crate::stream::Shared;
 use crate::translate::{self, Head, Refusal};
 use crate::upstream::Response as Upstream;
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 type Send = RequestStream<h3_quinn::SendStream<Bytes>, Bytes>;
 type Recv = RequestStream<h3_quinn::RecvStream, Bytes>;
@@ -61,6 +58,7 @@ async fn piece(recv: &mut Recv) -> Result<Option<Bytes>, ()> {
 pub(crate) async fn serve(
     resolver: RequestResolver<h3_quinn::Connection, Bytes>,
     shared: Arc<Shared>,
+    client: Arc<Client>,
 ) {
     let permit = Arc::clone(&shared.streams).try_acquire_owned();
     let Ok(Ok((request, stream))) =
@@ -95,7 +93,6 @@ pub(crate) async fn serve(
         headers: &parts.headers,
         length,
         end_of_stream,
-        trusted: None,
     };
     let bytes = match translate::write_head(
         &head,
@@ -110,11 +107,9 @@ pub(crate) async fn serve(
             return status_only(&mut send, StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE).await;
         }
     };
-    let connected = timeout(CONNECT_TIMEOUT, TcpStream::connect(shared.config.upstream)).await;
-    let Ok(Ok(socket)) = connected else {
+    let Ok(socket) = preface::connect(&shared, Some(&client), Transport::H3).await else {
         return status_only(&mut send, StatusCode::BAD_GATEWAY).await;
     };
-    let _ = socket.set_nodelay(true);
     let (rd, mut wr) = socket.into_split();
     if wr.write_all(&bytes).await.is_err() {
         return status_only(&mut send, StatusCode::BAD_GATEWAY).await;

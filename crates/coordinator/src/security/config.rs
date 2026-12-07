@@ -1,12 +1,14 @@
 //! The security configuration a node holds: the users, role mappings and
 //! tenants read from the five document sets, and which roles a user has.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use oss_doc::mapping::json::{Json, parse};
 
 use super::Kind;
 use super::authz::{Authz, Filter, MAX_FILTER_BYTES, Scope};
+use super::source::{Lookup, LookupError, Source};
 use super::stored_audit::StoredAudit;
 use super::stored_config::StoredConfig;
 
@@ -74,13 +76,15 @@ pub struct Mapping {
 pub struct Config {
     users: BTreeMap<String, User>,
     mappings: BTreeMap<String, Mapping>,
-    tenants: Vec<String>,
+    pub(super) tenants: Vec<String>,
     admin: Option<String>,
-    authz: Authz,
+    pub(super) authz: Authz,
     stored: StoredConfig,
     audit: Option<StoredAudit>,
     tokens: BTreeMap<String, super::ApiToken>,
     admin_roles: Option<Vec<String>>,
+    source: Source,
+    pub(super) tenant_source: Source,
 }
 
 fn strings(doc: &Json, key: &str) -> Vec<String> {
@@ -133,26 +137,8 @@ impl Config {
     pub fn add(&mut self, kind: Kind, name: &str, doc: &Json) {
         match kind {
             Kind::InternalUsers if self.admin.as_deref() != Some(name) => {
-                let attributes = match doc.get("attributes") {
-                    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-                    Some(Json::Obj(members)) => members.iter().map(|(k, _)| k.clone()).collect(),
-                    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-                    _ => Vec::new(),
-                };
-                self.users.insert(
-                    // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-                    name.to_owned(),
-                    User {
-                        hash: match doc.get("hash") {
-                            Some(Json::Str(h)) => h.clone(),
-                            // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
-                            _ => String::new(),
-                        },
-                        backend_roles: strings(doc, "backend_roles"),
-                        roles: strings(doc, "opendistro_security_roles"),
-                        attributes,
-                    },
-                );
+                // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
+                self.users.insert(name.to_owned(), User::from_doc(doc));
             }
             Kind::RolesMapping => {
                 self.mappings.insert(
@@ -236,9 +222,34 @@ impl Config {
         })
     }
 
-    /// The user `name`, if there is one.
-    pub fn user(&self, name: &str) -> Option<&User> {
-        self.users.get(name)
+    /// The user `name`, if there is one: held in the snapshot, or read by
+    /// name from a moved set. A user that could not be read is none.
+    pub fn user(&self, name: &str) -> Option<Cow<'_, User>> {
+        self.user_checked(name).ok().flatten()
+    }
+
+    /// As [`Config::user`], telling a user that is not there from one that
+    /// could not be looked up, which is never an answer either way.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupError`].
+    pub fn user_checked(&self, name: &str) -> Result<Option<Cow<'_, User>>, LookupError> {
+        if let Some(user) = self.users.get(name) {
+            return Ok(Some(Cow::Borrowed(user)));
+        }
+        match self.source.lookup(name) {
+            Lookup::Found(user) => Ok(Some(Cow::Owned(user))),
+            Lookup::Absent => Ok(None),
+            Lookup::Failed(e) => Err(e),
+        }
+    }
+
+    /// Reads users the snapshot does not hold from `source`.
+    #[must_use]
+    pub fn with_source(mut self, source: Source) -> Self {
+        self.source = source;
+        self
     }
 
     /// Whether `who` is the static administrator. A token identity never is.
@@ -249,14 +260,15 @@ impl Config {
 
     /// The backend roles of `who`: the token's for a token identity, the
     /// stored user's otherwise.
-    pub fn backend_roles_of<'a>(&'a self, who: impl Into<Who<'a>>) -> &'a [String] {
+    pub fn backend_roles_of<'a>(&'a self, who: impl Into<Who<'a>>) -> Cow<'a, [String]> {
         let who = who.into();
         match who.token {
-            Some(roles) => roles,
-            None => self
-                .users
-                .get(who.name)
-                .map_or(&[][..], |u| u.backend_roles.as_slice()),
+            Some(roles) => Cow::Borrowed(roles),
+            None => match self.user(who.name) {
+                Some(Cow::Borrowed(u)) => Cow::Borrowed(u.backend_roles.as_slice()),
+                Some(Cow::Owned(u)) => Cow::Owned(u.backend_roles),
+                None => Cow::Borrowed(&[]),
+            },
         }
     }
 
@@ -267,7 +279,7 @@ impl Config {
     /// applies to a token).
     pub fn roles_of<'a>(&self, who: impl Into<Who<'a>>) -> Vec<String> {
         let who = who.into();
-        let user = self.users.get(who.name);
+        let user = self.user(who.name);
         if who.token.is_none() && user.is_none() {
             // ALLOC: a refresh copies each stored document once, at most 1000 a kind.
             return Vec::new();
@@ -331,7 +343,7 @@ impl Config {
             who.name,
             action,
             indices,
-            &|template| substitute(template, who.name, backend),
+            &|template| substitute(template, who.name, &backend),
         )
     }
 
@@ -350,7 +362,7 @@ impl Config {
             who.name,
             action,
             indices,
-            &|template| substitute(template, who.name, backend),
+            &|template| substitute(template, who.name, &backend),
         )
     }
 

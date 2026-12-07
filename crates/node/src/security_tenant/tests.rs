@@ -59,7 +59,7 @@ fn a_private_name_cannot_supply_or_upgrade_shared_global_access() {
     let mut config = Config::new();
     let who = Who::stored("global_tenant");
     assert_eq!(
-        access(&config, who, RequestedTenant::Named("global")),
+        access(&config, who, RequestedTenant::Named("global"), View::OFF),
         Err(Refusal::Forbidden("global_tenant".to_owned()))
     );
     for (kind, name, text) in [
@@ -78,22 +78,53 @@ fn a_private_name_cannot_supply_or_upgrade_shared_global_access() {
         config.add(kind, name, &parse(text.as_bytes()).expect("json"));
     }
     assert_eq!(
-        access(&config, who, RequestedTenant::Named("global")),
+        access(&config, who, RequestedTenant::Named("global"), View::OFF),
         Ok(Some(false))
     );
     for name in ["private", "__user__"] {
         assert_eq!(
-            access(&config, who, RequestedTenant::Named(name)),
+            access(&config, who, RequestedTenant::Named(name), View::OFF),
             Err(Refusal::Unsupported)
         );
     }
     let admin = config.with_admin("global_tenant", "h");
     assert_eq!(
-        access(&admin, who, RequestedTenant::Named("global")),
+        access(&admin, who, RequestedTenant::Named("global"), View::OFF),
         Ok(Some(true))
     );
     assert_eq!(
-        access(&admin, who, RequestedTenant::Named("private")),
+        access(&admin, who, RequestedTenant::Named("private"), View::OFF),
+        Err(Refusal::Unsupported)
+    );
+}
+
+#[test]
+fn an_enabled_view_serves_held_tenants_and_the_private_switch_gates_the_users_own() {
+    let config = Config::default();
+    let who = Who::stored("u");
+    let admin_view = View {
+        enabled: true,
+        private: true,
+    };
+    // A user holds their own private tenant, never a stored one they were not granted.
+    assert_eq!(
+        access(&config, who, RequestedTenant::Named("private"), admin_view),
+        Ok(Some(true))
+    );
+    assert!(matches!(
+        access(&config, who, RequestedTenant::Named("nope"), admin_view),
+        Err(Refusal::Forbidden(_))
+    ));
+    let no_private = View {
+        enabled: true,
+        private: false,
+    };
+    assert!(matches!(
+        access(&config, who, RequestedTenant::Named("private"), no_private),
+        Err(Refusal::Forbidden(_))
+    ));
+    assert_eq!(
+        access(&config, who, RequestedTenant::Named("private"), View::OFF),
         Err(Refusal::Unsupported)
     );
 }

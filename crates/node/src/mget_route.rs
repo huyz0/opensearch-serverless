@@ -106,7 +106,11 @@ fn item_source(v: &Value) -> Result<(bool, Vec<String>, Vec<String>), RestError>
 
 /// The documents `body` asks for, `default` naming the index of any that
 /// does not name one.
-fn items(body: &[u8], default: Option<&str>) -> Result<Vec<Item>, RestError> {
+fn items(
+    body: &[u8],
+    default: Option<&str>,
+    map: Option<&dyn oss_rest::IndexMap>,
+) -> Result<Vec<Item>, RestError> {
     let v: Value =
         serde_json::from_slice(body).map_err(|e| RestError::json_parse(e.to_string()))?;
     // ALLOC: one item a document asked for, at most MAX_DOCS.
@@ -114,7 +118,11 @@ fn items(body: &[u8], default: Option<&str>) -> Result<Vec<Item>, RestError> {
     let text = |d: &Value, k: &str| d.get(k).and_then(Value::as_str).map(str::to_owned);
     if let Some(docs) = v.get("docs").and_then(Value::as_array) {
         for (i, d) in docs.iter().enumerate() {
-            let index = text(d, "_index").or_else(|| default.map(str::to_owned));
+            let named = match (text(d, "_index"), map) {
+                (Some(name), Some(map)) => Some(map.map(&name)?.into_owned()),
+                (named, _) => named,
+            };
+            let index = named.or_else(|| default.map(str::to_owned));
             let Some(index) = index else {
                 return Err(validation(&format!("index is missing for doc {i}")));
             };
@@ -170,7 +178,8 @@ fn handle(
     let (fetch, includes, excludes) = source_params(req);
     SourceAsk::new(fetch, &includes, &excludes)?;
     let body = read_body(req, MAX_BODY, "a multi get body is at most 1 MiB")?;
-    let items = items(&body, default.as_deref())?;
+    let map = req.index_map();
+    let items = items(&body, default.as_deref(), map.as_deref())?;
     let slots = items
         .len()
         .checked_mul(2)
@@ -313,16 +322,23 @@ mod tests {
         let docs = items(
             br#"{"docs":[{"_index":"a","_id":"1","routing":"r","_source":["x"]},{"_id":"2","_source":{"excludes":"y"}}]}"#,
             Some("d"),
+            None,
         )
         .expect("docs");
         assert_eq!(docs[0].routing.as_deref(), Some("r"));
         assert_eq!(docs[0].source, Some((true, vec!["x".to_owned()], vec![])));
         assert_eq!(docs[1].index, "d");
         assert_eq!(docs[1].source, Some((true, vec![], vec!["y".to_owned()])));
-        let ids = items(br#"{"ids":["1","2"]}"#, Some("d")).expect("ids");
+        let ids = items(br#"{"ids":["1","2"]}"#, Some("d"), None).expect("ids");
         assert_eq!((ids.len(), ids[1].id.as_str()), (2, "2"));
         assert_eq!(
-            items(br#"{"docs":[{"_id":"1","_source":false}]}"#, Some("d")).expect("ok")[0].source,
+            items(
+                br#"{"docs":[{"_id":"1","_source":false}]}"#,
+                Some("d"),
+                None
+            )
+            .expect("ok")[0]
+                .source,
             Some((false, vec![], vec![]))
         );
     }
@@ -340,12 +356,12 @@ mod tests {
             (br#"not json"#, None),
         ] {
             assert!(
-                items(body, default).is_err(),
+                items(body, default, None).is_err(),
                 "{}",
                 String::from_utf8_lossy(body)
             );
         }
         let many = format!(r#"{{"ids":[{}]}}"#, vec!["\"x\""; MAX_DOCS + 1].join(","));
-        assert!(items(many.as_bytes(), Some("d")).is_err());
+        assert!(items(many.as_bytes(), Some("d"), None).is_err());
     }
 }

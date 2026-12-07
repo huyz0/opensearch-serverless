@@ -57,7 +57,11 @@ pub fn compat_routes(
         router = router.route(
             Method::Get,
             list,
-            &[],
+            if matches!(kind, Kind::InternalUsers | Kind::Tenants) {
+                super::PAGE_PARAMS
+            } else {
+                &[]
+            },
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 if let Some(refused) = s.admin_only(req)? {
                     return send(resp, &refused);

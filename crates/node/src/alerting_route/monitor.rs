@@ -24,7 +24,7 @@ pub(super) struct Refused {
     pub(super) cause: Option<String>,
 }
 
-fn illegal(reason: impl Into<String>) -> Refused {
+pub(super) fn illegal(reason: impl Into<String>) -> Refused {
     let reason = reason.into();
     Refused {
         status: 400,
@@ -54,7 +54,7 @@ fn unit_secs(unit: &str) -> Option<u64> {
 
 /// The schedule of `body` in the index's text form, refusing one below
 /// `min_interval_secs`.
-fn schedule_of(body: &Value, min_interval_secs: u64) -> Result<String, Refused> {
+pub(super) fn schedule_of(body: &Value, min_interval_secs: u64) -> Result<String, Refused> {
     let schedule = body
         .get("schedule")
         .and_then(Value::as_object)
@@ -163,7 +163,7 @@ fn fresh_id() -> Result<Value, Refused> {
     })
 }
 
-fn set_id(object: &mut Map<String, Value>) -> Result<(), Refused> {
+pub(super) fn set_id(object: &mut Map<String, Value>) -> Result<(), Refused> {
     if !object.get("id").is_some_and(Value::is_string) {
         object.insert("id".to_owned(), fresh_id()?);
     }

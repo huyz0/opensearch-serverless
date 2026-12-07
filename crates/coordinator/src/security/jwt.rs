@@ -175,5 +175,7 @@ pub fn claims(payload: &[u8], rules: &Rules, now: u64) -> Option<Claims> {
 /// Whether `claims` may act: its subject names neither a stored user nor
 /// the static administrator.
 pub fn admissible(config: &Config, claims: &Claims) -> bool {
-    config.user(&claims.subject).is_none() && !config.is_admin(claims.subject.as_str())
+    // A user that could not be looked up is not known to be absent.
+    matches!(config.user_checked(&claims.subject), Ok(None))
+        && !config.is_admin(claims.subject.as_str())
 }

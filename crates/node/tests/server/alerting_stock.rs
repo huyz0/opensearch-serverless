@@ -1,7 +1,7 @@
 //! docs/specs/alerting AC-14: the monitor routes replayed against the stock
 //! 3.10.0 recording (`fixtures/stock-plugins/alerting.json`).
 
-use crate::alerting_routes::{rig, send};
+use crate::alerting_routes::{Rig, rig, send};
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -29,6 +29,25 @@ fn expand(text: &str, labels: &HashMap<String, String>) -> String {
         .fold(text.to_owned(), |t, (k, v)| t.replace(&format!("<{k}>"), v))
 }
 
+/// `want` with each `<n>` standing for a run of digits matches `got`.
+fn counted(want: &str, got: &str) -> bool {
+    let mut rest = got;
+    for (i, piece) in want.split("<n>").enumerate() {
+        if i > 0 {
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            if digits == 0 {
+                return false;
+            }
+            rest = &rest[digits..];
+        }
+        match rest.strip_prefix(piece) {
+            Some(r) => rest = r,
+            None => return false,
+        }
+    }
+    rest.is_empty()
+}
+
 fn is_captured(placeholder: &str, labels: &HashMap<String, String>) -> bool {
     placeholder
         .strip_prefix('<')
@@ -46,6 +65,8 @@ fn diff(
     match (want, got) {
         (Value::String(w), _) if is_placeholder(w) && !is_captured(w, labels) => {}
         (Value::String(w), Value::String(g)) if w.contains('<') && expand(w, labels) == *g => {}
+        (Value::String(w), Value::String(g))
+            if w.contains("<n>") && counted(&expand(w, labels), g) => {}
         (Value::Object(w), Value::Object(g)) => {
             let keys: Vec<String> = w.keys().map(|k| expand(k, labels)).collect();
             for ((k, v), key) in w.iter().zip(&keys) {
@@ -68,10 +89,10 @@ fn diff(
     }
 }
 
-fn fixture() -> Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/stock-plugins/alerting.json"
+fn fixture(file: &str) -> Value {
+    let path = format!(
+        "{}/../../fixtures/stock-plugins/{file}",
+        env!("CARGO_MANIFEST_DIR")
     );
     let file = std::fs::File::open(path).expect("fixture");
     serde_json::from_reader(std::io::BufReader::new(file)).expect("json")
@@ -83,6 +104,7 @@ fn fixture() -> Value {
 fn captured(step: &Value, got: &Value) -> Vec<(String, String)> {
     let at = |want: &Value, have: &Value| {
         let label = want.as_str()?.strip_prefix('<')?.strip_suffix('>')?;
+        (label != "volatile").then_some(())?;
         Some((label.to_owned(), have.as_str()?.to_owned()))
     };
     let want = &step["response"]["body"];
@@ -97,12 +119,32 @@ fn captured(step: &Value, got: &Value) -> Vec<(String, String)> {
 
 /// Every difference between the recording and this node, by step.
 pub(crate) fn differences() -> Vec<String> {
+    replay("alerting.json", replayed, rig(), &[])
+}
+
+/// Every difference between the recording `file` and this node, over the
+/// steps `replayed` keeps, after creating the `indices`.
+pub(crate) fn replay(
+    file: &str,
+    replayed: fn(usize) -> bool,
+    r: Rig,
+    indices: &[&str],
+) -> Vec<String> {
     let _switch = crate::support::PAINLESS
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     oss_reader::painless_switch::set_native_compile(true);
-    let r = rig();
-    let recording = fixture();
+    for index in indices {
+        let (status, _) = send(
+            r.server.local_addr(),
+            "PUT",
+            &format!("/{index}"),
+            None,
+            None,
+        );
+        assert_eq!(status, 200);
+    }
+    let recording = fixture(file);
     let mut labels: HashMap<String, String> = HashMap::new();
     let mut out = Vec::new();
     let fill = |text: &str, labels: &HashMap<String, String>| {

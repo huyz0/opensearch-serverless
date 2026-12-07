@@ -60,6 +60,8 @@ pub struct Event<'a> {
     pub status: Option<u16>,
     /// How the caller was authenticated, when the event says it (`certificate`).
     pub source: Option<&'a str>,
+    /// The client's address, when the edge vouched for one.
+    pub remote: Option<std::net::IpAddr>,
 }
 
 fn cut(text: &str) -> &str {
@@ -337,6 +339,13 @@ impl Audit {
         if let Some(source) = event.source {
             line.push_str(",\"audit_request_auth_source\":");
             quoted(&mut line, source);
+        }
+        if let Some(remote) = event.remote {
+            // At most 39 bytes, written into the line already reserved.
+            let _ = std::fmt::Write::write_fmt(
+                &mut line,
+                format_args!(",\"audit_request_remote_address\":\"{remote}\""),
+            );
         }
         if let Some(status) = event.status {
             line.push_str(",\"audit_request_status\":");

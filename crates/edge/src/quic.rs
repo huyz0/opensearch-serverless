@@ -108,6 +108,7 @@ async fn connection(incoming: Incoming, shared: Arc<Shared>) {
     let Ok(Ok(conn)) = timeout(shared.config.handshake_timeout, connecting).await else {
         return;
     };
+    let client = Arc::new(crate::preface::Client::at(conn.remote_address()));
     let mut builder = h3::server::builder();
     builder
         .max_field_section_size(shared.config.max_header_bytes as u64)
@@ -135,9 +136,10 @@ async fn connection(incoming: Incoming, shared: Arc<Shared>) {
         active.fetch_add(1, Ordering::AcqRel);
         let guard = Active(Arc::clone(&active));
         let shared = Arc::clone(&shared);
+        let client = Arc::clone(&client);
         tokio::spawn(async move {
             let _guard = guard;
-            h3stream::serve(resolver, shared).await;
+            h3stream::serve(resolver, shared, client).await;
         });
     }
 }

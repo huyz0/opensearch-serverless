@@ -209,6 +209,29 @@ impl ClusterService {
         Ok(vec![0u8; REGISTER_BUFFER])
     }
 
+    /// Persists `changes` to the register and puts them in force on this
+    /// node, as an update of `PUT /_cluster/settings` does for settings the
+    /// caller has already judged (a route that writes its own switches).
+    ///
+    /// # Errors
+    ///
+    /// The register's refusal or failure.
+    pub fn set(
+        &self,
+        req: &mut Request<'_>,
+        changes: &[(&str, Option<&str>)],
+    ) -> Result<(), RestError> {
+        let mut buf = Self::buffer(req)?;
+        let written = self
+            .config
+            .update(changes, &mut buf)
+            .map_err(|e| failed(&e))?;
+        if let Some(gates) = &self.gates {
+            gates.apply(&written);
+        }
+        Ok(())
+    }
+
     /// `GET /_cluster/settings`.
     pub fn read(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
         let flat = flag(req, "flat_settings", false);

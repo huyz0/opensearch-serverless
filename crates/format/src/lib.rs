@@ -43,6 +43,7 @@ mod bucket_manifest;
 mod change_stripe;
 mod cluster_settings;
 mod descriptor;
+mod directory;
 mod doc_set;
 mod error;
 mod index_record;
@@ -110,6 +111,10 @@ pub use cluster_settings::{
     ClusterSettings, KNN_EF_SEARCH, MAX_CLUSTER_SETTINGS_BYTES, Setting, SettingsRefused,
 };
 pub use descriptor::{DescriptorRecord, IndexDescriptor, TOMBSTONE_PREFIX};
+pub use directory::{
+    LOG_LEN, MAX_ROOT_BYTES, MOVED_CONTENT, MOVED_ENTRY, Root, SHARD_BITS, SHARD_CAP, SHARD_COUNT,
+    directory_root_key, shard_base, shard_of,
+};
 pub use doc_set::{
     DocKind, DocSetMarker, MAX_DOC_BYTES, MAX_DOC_NAME_BYTES, MAX_DOC_SET_MARKER_BYTES, MAX_DOCS,
     MAX_MODEL_BYTES, MAX_PLUGIN_STATE_BYTES, MAX_REPORT_DEFINITIONS, doc_content_key,
@@ -142,8 +147,9 @@ pub use members::{
     decode_members, encode_digest, encode_members, lease_digest_key, lease_key, members_index_key,
 };
 pub use monitor_index::{
-    MAX_MONITOR_BYTES, MAX_MONITOR_ID_BYTES, MAX_MONITOR_INDEX_BYTES, MAX_MONITORS,
-    MAX_SCHEDULE_BYTES, MonitorEntry, MonitorIndex, monitor_content_key, monitor_index_key,
+    MAX_DELEGATE_REFS, MAX_DELEGATES, MAX_MONITOR_BYTES, MAX_MONITOR_ID_BYTES,
+    MAX_MONITOR_INDEX_BYTES, MAX_MONITORS, MAX_SCHEDULE_BYTES, MonitorEntry, MonitorIndex,
+    monitor_content_key, monitor_index_key,
 };
 pub use node_lease::{MAX_LEASE_BYTES, NodeLease, NodeLogEpoch, java_order};
 pub use node_log::{
