@@ -97,6 +97,7 @@ pub struct Identity {
     token_roles: Option<Arc<[String]>>,
     attributes: Arc<[(Box<str>, Box<str>)]>,
     forwarded_for: Option<Option<std::net::SocketAddr>>,
+    delegated: bool,
 }
 
 impl Identity {
@@ -107,6 +108,7 @@ impl Identity {
             token_roles: None,
             attributes: Arc::new([]),
             forwarded_for: None,
+            delegated: false,
         })
     }
 
@@ -117,6 +119,7 @@ impl Identity {
             token_roles: Some(backend_roles.into()),
             attributes: Arc::new([]),
             forwarded_for: None,
+            delegated: false,
         })
     }
 
@@ -134,7 +137,25 @@ impl Identity {
             token_roles: Some(backend_roles.into()),
             attributes: attributes.into(),
             forwarded_for,
+            delegated: false,
         })
+    }
+
+    /// A user an on-behalf-of or API token stands for. Such an identity may
+    /// not mint another token.
+    pub fn delegated(name: Arc<str>, backend_roles: Vec<String>) -> Arc<Self> {
+        Arc::new(Self {
+            name,
+            token_roles: Some(backend_roles.into()),
+            attributes: Arc::new([]),
+            forwarded_for: None,
+            delegated: true,
+        })
+    }
+
+    /// Whether a minted token, not a sign-in, vouched for this identity.
+    pub fn is_delegated(&self) -> bool {
+        self.delegated
     }
 
     /// The value of attribute `name`, if the identity carries it.
@@ -169,6 +190,35 @@ impl Identity {
     /// The token's backend roles; `None` for a stored user.
     pub fn token_roles(&self) -> Option<&[String]> {
         self.token_roles.as_deref()
+    }
+
+    /// This identity with `extra` backend roles after its own, duplicates dropped, at most
+    /// `cap` in all; the identity itself when nothing is added or it has no token roles.
+    pub fn with_roles(self: &Arc<Self>, extra: &[String], cap: usize) -> Arc<Self> {
+        let Some(own) = &self.token_roles else {
+            return Arc::clone(self);
+        };
+        let new = |r: &&String| !own.contains(r);
+        if !extra.iter().any(|r| new(&r)) || own.len() >= cap {
+            return Arc::clone(self);
+        }
+        // ALLOC: at most `cap` role names, once a request for a looked-up user.
+        let mut roles = own.to_vec();
+        for role in extra {
+            if roles.len() >= cap {
+                break;
+            }
+            if !roles.contains(role) {
+                roles.push(role.clone());
+            }
+        }
+        Arc::new(Self {
+            name: Arc::clone(&self.name),
+            token_roles: Some(roles.into()),
+            attributes: Arc::clone(&self.attributes),
+            forwarded_for: self.forwarded_for,
+            delegated: self.delegated,
+        })
     }
 }
 

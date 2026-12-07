@@ -42,11 +42,22 @@
 - AC-31: `a_login_moves_past_unreachable_busy_or_mute_hosts_but_never_past_an_answer`, `starttls_opens_plain_hosts_and_a_list_holds_up_to_four_of_one_scheme`
 - AC-32: `nested_groups_are_read_to_the_set_depth_and_a_cycle_ends`, `group_dns_are_escaped_and_packed_under_the_filter_bound`
 - AC-33: `an_attribute_of_the_user_gives_roles_by_value_or_group_dn`, `the_first_rdn_names_the_role_only_when_it_is_the_single_role_name_type`
+- AC-34: `a_token_user_gets_its_directory_roles_after_its_own_once_per_ttl`, `skipped_names_and_domains_not_listed_are_never_looked_up`, `skipped_names_match_whole_with_star_and_question_mark`, `role_lookups_for_other_domains_need_a_service_account_and_bounded_settings`
+- AC-35: `an_unreachable_directory_serves_the_last_roles_and_pauses_every_lookup`
 - AC-40: `a_stored_configuration_switches_categories_and_users_without_a_restart`
 - AC-41: `a_change_is_on_record_even_when_it_switches_auditing_off`
 - AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`
 - AC-43: `a_failed_login_flood_is_capped_and_cannot_crowd_out_other_events`
 - AC-44: `the_webhook_posts_one_array_a_window_and_never_reaches_a_private_address_unasked`
+- AC-45: `an_on_behalf_of_token_acts_as_the_user_with_the_roles_it_was_minted_with`
+- AC-46: `a_token_signed_with_another_key_or_altered_is_refused_and_a_previous_key_still_works`
+- AC-47: `a_token_cannot_mint_a_token_and_the_static_administrator_has_nothing_to_delegate`
+- AC-48: `the_cluster_setting_switches_on_behalf_of_tokens_off_live`
+- AC-49: `an_api_token_is_shown_once_and_acts_with_its_roles_on_every_request`
+- AC-50: `revoking_a_token_ends_it_and_a_second_revoke_finds_nothing`
+- AC-51: `what_stock_sends_that_this_server_would_ignore_is_refused`
+- AC-52: `tokens_cost_no_request_to_present_and_no_more_than_one_marker_to_refresh`
+
 - AC-70: `a_dls_user_with_the_scroll_action_continues_its_scroll_under_its_scope`, `a_scroll_id_gives_another_user_that_users_scope_and_needs_the_action`
 - AC-71: `an_id_with_a_keep_alive_past_the_cap_is_not_one_this_node_wrote`
 - AC-72: `a_dls_user_cannot_run_a_global_aggregation_or_a_join_query`

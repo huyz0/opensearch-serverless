@@ -333,6 +333,8 @@ pub mod security_jwt;
 #[cfg(feature = "writer")]
 pub mod security_ldap;
 #[cfg(feature = "writer")]
+pub mod security_ldap_authz;
+#[cfg(feature = "writer")]
 pub mod security_oidc;
 #[cfg(feature = "writer")]
 pub mod security_proxy;
@@ -346,6 +348,8 @@ pub mod security_setting;
 pub mod security_state;
 #[cfg(feature = "writer")]
 pub mod security_tenant;
+#[cfg(feature = "writer")]
+pub mod security_tokens;
 #[cfg(feature = "writer")]
 pub mod security_who;
 pub mod settings;

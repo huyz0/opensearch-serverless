@@ -33,6 +33,7 @@ pub(crate) fn settings(port: u16) -> LdapSettings {
         role_name: "cn".to_owned(),
         user_role_attribute: None,
         nested_depth: 0,
+        authz: None,
         ca: Vec::new(),
     }
 }

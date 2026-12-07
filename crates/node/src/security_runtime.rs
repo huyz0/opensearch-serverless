@@ -39,6 +39,9 @@ pub const WEBHOOK_PLAIN: &str = "plugins.security.audit.config.webhook.allow_htt
 /// `plugins.security.audit.config.webhook.allow_private`: reach private, loopback and link-local addresses.
 pub const WEBHOOK_PRIVATE: &str = "plugins.security.audit.config.webhook.allow_private";
 
+/// `plugins.security.authcz.on_behalf_of.enabled`: on-behalf-of tokens are minted and accepted (default true).
+pub const OBO_ENABLED: &str = "plugins.security.authcz.on_behalf_of.enabled";
+
 /// The longest password regular expression a setting may hold.
 pub const MAX_REGEX_BYTES: usize = 1024;
 
@@ -79,6 +82,8 @@ pub struct Held {
     pub audit_webhook_plain: bool,
     /// Whether the webhook may reach private addresses.
     pub audit_webhook_private: bool,
+    /// On-behalf-of tokens are minted and accepted.
+    pub obo_enabled: bool,
 }
 
 /// The security settings a node follows.
@@ -110,6 +115,7 @@ impl Default for Held {
             audit_webhook: None,
             audit_webhook_plain: false,
             audit_webhook_private: false,
+            obo_enabled: true,
         }
     }
 }
@@ -163,6 +169,9 @@ impl SecurityRuntime {
             .value(PASSWORD_REGEX)
             .filter(|r| !r.is_empty() && r.len() <= MAX_REGEX_BYTES && regex::Regex::new(r).is_ok())
             .map(str::to_owned);
+        next.obo_enabled = !held
+            .value(OBO_ENABLED)
+            .is_some_and(|v| v.eq_ignore_ascii_case("false"));
         next.password_message = held.value(PASSWORD_MESSAGE).map(str::to_owned);
         next.audit_index = held
             .value(AUDIT_TYPE)

@@ -89,7 +89,20 @@ pub(super) fn security(
         }) => service.with_openid(rules.clone(), d.url.clone()),
         other => service.with_jwt_rules(other.as_ref().map(|j| j.rules.clone())),
     });
+    let obo = match std::env::var("OSS_SECURITY_OBO_KEY") {
+        Ok(key) => {
+            let previous = std::env::var("OSS_SECURITY_OBO_KEY_PREVIOUS").ok();
+            let now: crate::security_jwt::WallClock = Arc::new(crate::security_jwt::wall_secs);
+            Some(Arc::new(
+                crate::security_tokens::Obo::new(&key, previous.as_deref(), now)
+                    .map_err(AssembleError::Security)?,
+            ))
+        }
+        Err(_) => None,
+    };
     let router = security_route::all(router, &service, &state).map_err(AssembleError::Route)?;
+    let router = security_route::token_routes(router, &service, obo.clone())
+        .map_err(AssembleError::Route)?;
     let audit = if stored {
         crate::security_audit::Audit::start_with(
             config.security_audit.clone(),
@@ -119,11 +132,25 @@ pub(super) fn security(
     }
     let mut authenticator = Authenticator::new(Arc::clone(&state), Arc::clone(&clock))
         .with_domain(config.security_jwt.as_ref())
-        .with_front(&config.security_front, clock);
+        .with_front(&config.security_front, Arc::clone(&clock));
     if let Some(settings) = &config.security_ldap {
         let directory =
             crate::security_ldap::Ldap::new(settings.clone()).map_err(AssembleError::Security)?;
         authenticator = authenticator.with_directory(directory);
+        if let Some(authz) = &settings.authz {
+            let ldap = crate::security_ldap::Ldap::new(settings.clone())
+                .map_err(AssembleError::Security)?;
+            let roles = crate::security_ldap_authz::DirectoryRoles::new(
+                Arc::new(ldap),
+                authz.clone(),
+                Arc::clone(&state),
+                clock,
+            );
+            authenticator = authenticator.with_directory_roles(Arc::new(roles));
+        }
+    }
+    if let Some(obo) = obo {
+        authenticator = authenticator.with_obo(obo, Arc::clone(&config.live.security));
     }
     let router = crate::security_proxy::proxy_headers(router, &authenticator);
     let guard = AuthGuard(Arc::new(authenticator), Some(Arc::clone(&audit)));

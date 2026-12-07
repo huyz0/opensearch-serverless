@@ -99,7 +99,7 @@ impl IsmService {
         resp.send(200, JSON, body.to_string().as_bytes())
     }
 
-    fn descriptors(&self) -> Result<&DescriptorStore, RestError> {
+    pub(super) fn descriptors(&self) -> Result<&DescriptorStore, RestError> {
         self.descriptors.as_ref().ok_or_else(|| {
             refuse(
                 501,

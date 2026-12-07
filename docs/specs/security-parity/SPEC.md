@@ -70,6 +70,19 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 
 Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_forbidden` and `filtered_alias_mode` (the authorization slice), `auth_failure_listeners` enforcement, several domains of one kind.
 
+### Slice 14 ([ADR 0172](../../adr/0172-on-behalf-of-and-api-tokens.md))
+
+- AC-45: `POST generateonbehalfoftoken` by a signed-in user answers a token that acts as that user with the backend roles it was minted with; the lifetime defaults to 300 s and is 1 to 600 s. Tests: `an_on_behalf_of_token_acts_as_the_user_with_the_roles_it_was_minted_with`, `the_lifetime_is_bounded_and_defaults_to_five_minutes`.
+- AC-46: a token signed with another key, or altered, is refused; the previous key still verifies while it is named; a key under 64 bytes or not base64 stops the node at start. Tests: `a_token_signed_with_another_key_or_altered_is_refused_and_a_previous_key_still_works`, `a_key_that_is_too_short_or_not_base64_is_refused_at_start`.
+- AC-47: a token cannot mint a token, and the static administrator, who has no backend roles, is told so. Test: `a_token_cannot_mint_a_token_and_the_static_administrator_has_nothing_to_delegate`.
+- AC-48: `plugins.security.authcz.on_behalf_of.enabled=false` stops minting and accepting at the next register read, without a restart; with no key the endpoint answers 400. Tests: `the_cluster_setting_switches_on_behalf_of_tokens_off_live`, `without_a_key_the_endpoint_is_not_enabled`.
+- AC-49: `POST apitokens` answers the token once; it acts with its roles on every node; the store holds only the hash; the list shows no secret or hash; a wrong secret, an unknown id and an expired token are refused. Tests: `an_api_token_is_shown_once_and_acts_with_its_roles_on_every_request`, `a_wrong_secret_an_unknown_id_and_an_expired_token_are_refused`.
+- AC-50: `DELETE apitokens/{id}` revokes at once on the node that served it and within one refresh interval elsewhere; only administrators manage tokens; a token cannot hold administrator access. Tests: `revoking_a_token_ends_it_and_a_second_revoke_finds_nothing`, `only_an_administrator_manages_tokens_and_a_token_cannot_carry_administrator_access`.
+- AC-51: stock's permission lists are refused rather than ignored; failed API-token attempts are throttled by the token's id and never lock out another token's holder. Tests: `what_stock_sends_that_this_server_would_ignore_is_refused`, `bad_tokens_throttle_by_their_id_and_never_lock_out_another_tokens_holder`.
+- AC-52: presenting a token makes no store request, and thirty stored tokens add no marker to a refresh (six GETs, as before). Test: `tokens_cost_no_request_to_present_and_no_more_than_one_marker_to_refresh`.
+
+Not in slice 14: stock's permission-list tokens (needs an authorizer change, a follow-up for the authorization thread), `last_used`, `typ`-based separation (the issuer and audience separate the two token kinds).
+
 ### Slice 7, first part (ids in use, `_msearch`, DLS refusals; [ADR 0150](../../adr/0150-authorization-by-resolved-names-and-per-item-checks.md))
 
 - AC-70: a user holding the cluster action `indices:data/read/scroll` and a DLS read on an index starts a scroll and continues it by id with no other grant, and every page carries only documents its role allows; a role that loses the action loses the id on the next page; a user without the action is refused before the id is read. Tests: `a_dls_user_with_the_scroll_action_continues_its_scroll_under_its_scope`, `a_scroll_id_gives_another_user_that_users_scope_and_needs_the_action` (crates/node/tests/server/security_ids_in_use.rs).
@@ -128,6 +141,11 @@ Cost of these: no store request is added; `_msearch` pays one scope computation 
 - AC-32: `OSS_SECURITY_LDAP_NESTED_DEPTH` (0 to 8, default 0) reads that many rounds of groups' groups, each DN escaped and packed into OR filters under the 2,048-byte bound, at most 16 role searches a login, a cycle ending. Tests: `nested_groups_are_read_to_the_set_depth_and_a_cycle_ends`, `group_dns_are_escaped_and_packed_under_the_filter_bound`.
 - AC-33: `OSS_SECURITY_LDAP_USER_ROLE_ATTRIBUTE` reads roles from the user entry: a value is the role, a group DN gives its first RDN's value when that RDN is the single `ROLE_NAME` type (RFC 4514 escapes resolved), else the whole DN, and `ROLE_NAME=dn` keeps every DN whole; merged with the role search, duplicates dropped. Tests: `an_attribute_of_the_user_gives_roles_by_value_or_group_dn`, `the_first_rdn_names_the_role_only_when_it_is_the_single_role_name_type`.
 
+### Slice 11b ([ADR 0143](../../adr/0143-ldap-gives-roles-to-users-of-other-domains.md))
+
+- AC-34: with `OSS_SECURITY_LDAP_AUTHZ_DOMAINS` naming a domain (and a service account), its users get the directory groups of their name as backend roles after their own, looked up once per TTL per node (default 3,600 s), a name the directory does not know remembered too, and a security cache flush makes the next request look up again; a skipped name (`*`, `?`) or a domain not listed is never looked up. Tests: `a_token_user_gets_its_directory_roles_after_its_own_once_per_ttl`, `skipped_names_and_domains_not_listed_are_never_looked_up`, `skipped_names_match_whole_with_star_and_question_mark`, `role_lookups_for_other_domains_need_a_service_account_and_bounded_settings`.
+- AC-35: a lookup the directory does not answer pauses every lookup on the node for 10 s; meanwhile, and while a refresh runs, the last roles are served up to twice the TTL; authentication never depends on the directory. Tests: `an_unreachable_directory_serves_the_last_roles_and_pauses_every_lookup`.
+
 ## Test plan
 
 Slice 8: each test fails before the change, because `security/settings/` and the settings do not exist. Slice 1: the test fails on main because the proxy forwards every non-hop header and the client's `X-Forwarded-For` as sent.
@@ -152,6 +170,8 @@ Slice 3a: none; no store request, one preface write and parse per connection, un
 
 Slice 3b: none; no store request and no outbound call. A proxy request reads the snapshot already in memory; the header scan runs only with a proxy domain configured.
 
+Slice 11b: none; no store request. At most one directory exchange per distinct looked-up name per TTL per node, none when idle or for stored users, at most one stalled request a node per 10 s while the directory is down.
+
 Slice 11a: none; no store request. A cache-missing LDAP login makes one connection per host tried and, with nesting on, at most 16 role searches, all inside ADR 0094's 5 s, 64 KiB and 4-slot bounds.
 
 Slice 10: none; no store request and no outbound call. A token costs at most 8 signature checks, and the shared failure bucket answers `429` before any check once 5 tokens failed in 10 s. The query copy without the parameter is made only when the parameter is present.
@@ -163,6 +183,8 @@ Slice 8: the stored configuration is read unless `OSS_SECURITY_IGNORE_STORED_CON
 Slice 2: none; new routes only, and each answers as stock.
 
 Slice 3a: none. The preface follows from the secret, which exists only with the front; it has no downside to switch.
+
+Slice 11b: off unless `OSS_SECURITY_LDAP_AUTHZ_DOMAINS` names a domain.
 
 Slice 11a: StartTLS, nesting and the role attribute are off unless set, and one URL behaves as before; environment variables, as the other LDAP settings.
 
@@ -177,6 +199,7 @@ Slice 3b: the proxy domain is on only when `OSS_SECURITY_PROXY_SUBJECTS` or `OSS
 - A whole-kind `PUT` is validated whole before the first write, but its writes are not atomic across documents: a failed marker swap part way leaves the earlier documents written, as a bulk patch does.
 - A Java node that lists these nodes in `xff.internalProxies` used to read the client's `X-Forwarded-For` through them, and so did any proxy authentication behind them. Both stop: such a node now sees every proxied client as this node's address. An `ip` auth-failure listener there would block every client behind one node after one client's failures, a `hosts` role mapping matching node addresses would grant its role to every proxied client, and its audit loses the client address. The deployment rule above (never list these nodes as internal proxies) avoids all three; slice 3 brings a verified address back.
 - Stock lets operators rename the remote-IP and proxy headers. The proxy identity is safe whatever its name, because stock trusts it only once the remote-IP header from a listed proxy is present, and the common names of that header are dropped. A renamed remote-IP header outside the dropped list would reopen it, which is why the deployment rule is the real control and the list is defence in depth.
+- Slice 11b: roles are not monotonic here (field-rule conflicts, negated `${user.roles}` templates), so a name never looked up on a node, served without its directory roles during an outage, can see more or less than with them; known names keep their last roles. A token's subject becomes a directory name: the issuer must not let users choose it.
 - Slice 10: a token in a URL reaches access logs, browser history and `Referer` headers outside this node; the parameter is off by default, cannot be set with `exp` optional, and is kept out of everything this node logs. A token without `exp` cannot be revoked here before its key is rotated out.
 - Slice 3b: the proxy secret is a bearer key to every proxy identity, weaker than a certificate; it is accepted only over the edge with TLS on every listener and is throttled. Stock lets a proxy assert any user; here a stored user, the administrator and reserved names are refused, as for tokens. Only one proxy hop is trusted. `attr.proxy.*` attributes are carried and reported by `authinfo`; substituting them into document-level security waits for slice 7.
 - Slice 3a: the per-process secret now crosses loopback on every bridged connection, not only on certificate requests; it stays out of the HTTP layer, and the front refuses a non-loopback upstream. Behind a load balancer the address is the balancer's until the edge reads PROXY protocol itself.

@@ -28,6 +28,7 @@ mod alerting_routes;
 mod alerting_run;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod alerting_stock;
+mod alerting_workflow_actions;
 mod alerting_workflow_stock;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod alias_route;
@@ -132,6 +133,7 @@ mod ism_node_actions;
 // Shared with `process_defaults`, whose ISM test uses the rest of it.
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ism_alias_targets;
+mod ism_refresh;
 #[allow(dead_code)]
 mod ism_rig;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -247,6 +249,7 @@ mod security_ids_in_use;
 mod security_jwt;
 mod security_jwt_sources;
 mod security_ldap;
+mod security_ldap_authz;
 mod security_ldap_hosts;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_limits;
@@ -271,6 +274,7 @@ mod security_tenant_cost;
 mod security_tenant_isolation;
 mod security_tenant_recheck;
 mod security_tenant_refusals;
+mod security_tokens;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod settings_route;
 mod snapshot_delete;

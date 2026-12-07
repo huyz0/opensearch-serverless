@@ -67,6 +67,34 @@ pub fn routes(router: Router, service: &Arc<IsmService>) -> Result<Router, Route
                 )?;
             }
         }
+        // The refresh of search analyzers is under the plugin root, not `_ism`.
+        let refresh: [(&'static str, Handler); 4] = [
+            (
+                "/_plugins/_refresh_search_analyzers/{index}",
+                IsmService::refresh_analyzers,
+            ),
+            (
+                "/_opendistro/_refresh_search_analyzers/{index}",
+                IsmService::refresh_analyzers,
+            ),
+            (
+                "/_plugins/_refresh_search_analyzers",
+                IsmService::refresh_analyzers_missing,
+            ),
+            (
+                "/_opendistro/_refresh_search_analyzers",
+                IsmService::refresh_analyzers_missing,
+            ),
+        ];
+        for (path, handler) in refresh {
+            let service = Arc::clone(service);
+            router = router.route(
+                Method::Post,
+                path,
+                PARAMS,
+                move |q: &mut Request<'_>, r: &mut Response<'_>| handler(&service, q, r),
+            )?;
+        }
         Ok(router)
     })
 }

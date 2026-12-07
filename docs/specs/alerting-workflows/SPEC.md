@@ -22,7 +22,7 @@ Cost: a workflow put is a monitor put (index read and swap, one body write). A r
 
 ## Gaps
 
-- Chained-trigger actions are not sent; delegate results are not passed forward to later delegates.
+- Delegate results are not passed forward to later delegates. Chained-trigger actions are sent: [alerting-workflow-actions](../alerting-workflow-actions/SPEC.md).
 - `associated_workflows` is listed in the order stored; the plugin's order follows its search and no workflow field (replay steps 47 and 51).
 - The names of the workflows listed come from at most the first 10 bodies read.
 - Acknowledging an unknown workflow id is not an error.
