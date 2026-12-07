@@ -64,13 +64,27 @@ fn the_certificate_apis_stay_closed_until_the_setting_and_a_role_allow_them() {
         Some(r#"{"persistent":{"plugins.security.restapi.admin.enabled":true}}"#),
     );
     assert_eq!(on.status, 200, "{}", on.text());
-    let plain = call(&n, PLAIN, "GET", &format!("{API}/certificates"), None);
-    assert_eq!(plain.status, 403, "{}", plain.text());
-    assert!(plain.text().contains("No permission to access REST API"), "{}", plain.text());
-    let listed = call(&n, READER, "GET", &format!("{API}/certificates"), None);
-    assert_eq!(listed.status, 200, "{}", listed.text());
-    let admin = call(&n, ADMIN, "GET", &format!("{API}/certificates"), None);
-    assert_eq!(admin.status, 200, "all_access grants every cluster action: {}", admin.text());
+    for path in ["certificates", "certificates/n1", "ssl/certs"] {
+        let plain = call(&n, PLAIN, "GET", &format!("{API}/{path}"), None);
+        assert_eq!(plain.status, 403, "{path}: {}", plain.text());
+        assert!(plain.text().contains("No permission to access REST API"), "{}", plain.text());
+        let nobody = support::request_as(n.addr(), "GET", &format!("{API}/{path}"), None, None);
+        assert_eq!(nobody.status, 401, "{path}: no credentials");
+        let listed = call(&n, READER, "GET", &format!("{API}/{path}"), None);
+        assert_eq!(listed.status, 200, "{path}: {}", listed.text());
+        let admin = call(&n, ADMIN, "GET", &format!("{API}/{path}"), None);
+        assert_eq!(admin.status, 200, "all_access grants every cluster action: {}", admin.text());
+    }
+    let off = call(
+        &n,
+        ADMIN,
+        "PUT",
+        "/_cluster/settings",
+        Some(r#"{"persistent":{"plugins.security.restapi.admin.enabled":false}}"#),
+    );
+    assert_eq!(off.status, 200, "{}", off.text());
+    let closed = call(&n, READER, "GET", &format!("{API}/certificates"), None);
+    assert_eq!(closed.status, 403, "switched off again: {}", closed.text());
 }
 
 // docs/specs/security-parity AC-63

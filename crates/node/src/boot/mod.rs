@@ -171,7 +171,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     registry.add(BULK_ACTION, late).map_err(cluster)?;
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
-    let certs = certs::register(&mut registry, config, (&client, &auth, &membership))?;
+    let certs = certs::register(&mut registry, config, &budget, (&client, &auth, &membership))?;
     let placement_slots = placement::register(&mut registry)?;
     let threshold_slot = ism_loop::register_threshold(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;

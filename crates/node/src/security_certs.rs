@@ -42,6 +42,8 @@ pub struct Certificates {
     /// The HTTP listener's certificates, client-CA certificates first; `None` without edge TLS.
     http: RwLock<Option<Arc<[CertEntry]>>>,
     forward: OnceLock<Arc<dyn CertSend>>,
+    /// What a listing reserves its answers from; none outside a booted node.
+    budget: Option<oss_mem::MemoryBudget>,
 }
 
 impl std::fmt::Debug for Certificates {
@@ -71,7 +73,15 @@ impl Certificates {
             cluster: cluster.to_owned(),
             http: RwLock::new(None),
             forward: OnceLock::new(),
+            budget: None,
         }
+    }
+
+    /// The view, a listing reserving its answers from `budget`'s request-body pool.
+    #[must_use]
+    pub fn with_budget(mut self, budget: oss_mem::MemoryBudget) -> Self {
+        self.budget = Some(budget);
+        self
     }
 
     /// Sets the HTTP listener's certificates, client-CA certificates first.
