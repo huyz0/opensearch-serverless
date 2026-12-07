@@ -45,6 +45,10 @@ pub const HANDLER: &[&str] = &[
 /// ([ADR 0145](../../../docs/adr/0145-certificate-info-reload-and-upgrade-check.md)).
 pub(super) const SSL: &[(&[Method], &str, Rule)] = &[
     (GET, "/_plugins/_security/api/certificates", Rule::Open),
-    (GET, "/_plugins/_security/api/certificates/{nodeId}", Rule::Open),
+    (
+        GET,
+        "/_plugins/_security/api/certificates/{nodeId}",
+        Rule::Open,
+    ),
     (GET, "/_plugins/_security/api/ssl/certs", Rule::Open),
 ];

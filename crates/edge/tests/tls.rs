@@ -172,13 +172,20 @@ async fn the_edge_lists_its_certificates_only_when_a_listener_serves_tls() {
     h3.tls = None;
     h3.h3 = Some("127.0.0.1:0".parse().expect("addr"));
     let edge = Edge::start(h3, &budget).expect("starts");
-    assert_eq!(edge.certificates().map(<[_]>::len), Some(1), "HTTP/3 serves TLS too");
+    assert_eq!(
+        edge.certificates().map(<[_]>::len),
+        Some(1),
+        "HTTP/3 serves TLS too"
+    );
     edge.shutdown();
     let mut clear = config(upstream, &p);
     clear.tls = None;
     clear.h2c = Some("127.0.0.1:0".parse().expect("addr"));
     let edge = Edge::start(clear, &budget).expect("starts");
-    assert!(edge.certificates().is_none(), "a certificate no listener serves is not listed");
+    assert!(
+        edge.certificates().is_none(),
+        "a certificate no listener serves is not listed"
+    );
     edge.shutdown();
     server.shutdown();
 }

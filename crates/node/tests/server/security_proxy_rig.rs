@@ -126,7 +126,8 @@ fn rig_full(front: &FrontSettings, file: Option<&str>, jwt: Option<&JwtSettings>
         &service,
         &state,
         &std::sync::Arc::new(oss_node::security_certs::Certificates::new("n1", "c")),
-    ).expect("routes");
+    )
+    .expect("routes");
     let router = router
         .route(Method::Get, "/echo", &["q"], echo)
         .expect("route");

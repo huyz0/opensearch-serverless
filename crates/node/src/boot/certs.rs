@@ -26,9 +26,8 @@ pub(super) fn register(
     budget: &MemoryBudget,
     (client, auth, membership): Wiring<'_>,
 ) -> Result<Arc<Certificates>, BootError> {
-    let certs = Arc::new(
-        Certificates::new(&config.node_id, &config.cluster).with_budget(budget.clone()),
-    );
+    let certs =
+        Arc::new(Certificates::new(&config.node_id, &config.cluster).with_budget(budget.clone()));
     certs.set_forward(Arc::new(CertForwarder::new(
         Arc::clone(client),
         Arc::clone(auth),

@@ -1,9 +1,8 @@
 //! A node started from configuration: its store, memory, lease, write log
 //! and roles, assembled and listening.
 //!
-//! Spec: docs/specs/node-boot/SPEC.md. The lease is liveness only: the shard
-//! head's conditional write is what fences a writer, so a late renewal can
-//! cost a handover and never a write.
+//! Spec: docs/specs/node-boot/SPEC.md. The lease is liveness only: the shard head's conditional
+//! write is what fences a writer, so a late renewal can cost a handover and never a write.
 
 mod ad_loop;
 mod alerting_loop;
@@ -171,7 +170,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     registry.add(BULK_ACTION, late).map_err(cluster)?;
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
-    let certs = certs::register(&mut registry, config, &budget, (&client, &auth, &membership))?;
+    let wiring = (&client, &auth, &membership);
+    let certs = certs::register(&mut registry, config, &budget, wiring)?;
     let placement_slots = placement::register(&mut registry)?;
     let threshold_slot = ism_loop::register_threshold(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
