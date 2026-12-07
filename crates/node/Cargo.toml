@@ -25,6 +25,7 @@ reader = [
     "dep:lucene-search",
     "dep:oss-mem",
     "dep:oss-transport",
+    "dep:oss-cluster",
     "dep:oss-format",
     "dep:oss-meta",
     "dep:oss-doc",

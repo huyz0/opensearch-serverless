@@ -71,6 +71,8 @@ mod cluster_state_index;
 pub mod cluster_state_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod commit_push;
+#[cfg(feature = "reader")]
+pub mod copy_confirm;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod core_settings;
 #[cfg(all(feature = "reader", feature = "writer"))]

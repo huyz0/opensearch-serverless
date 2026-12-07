@@ -1,0 +1,162 @@
+//! The holder's side of EBS mode's copy confirmation
+//! (docs/specs/ebs-copy-confirm, sub-part 2b): copy every file a writer
+//! names, fsynced, record the shard in this process's holdings record,
+//! and confirm only while this process still owns that record and its
+//! lease is self-valid. A holder records before it confirms, so every
+//! counted copy is in some holdings record.
+
+mod group;
+
+use std::sync::Arc;
+
+pub use group::GroupRecord;
+use oss_cluster::holdings::HoldingsError;
+use oss_format::check_holding_name;
+use oss_transport::actions::copy_confirm::{
+    CopyConfirmRequest, CopyConfirmResponse, CopyFile, Refusal,
+};
+use oss_transport::exception::RemoteException;
+use oss_transport::server::{Handler, Request};
+use oss_transport::stream::{Input, Output};
+
+/// Why copying a commit's files failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyFailure {
+    /// The disk is past its watermark.
+    NoRoom,
+    /// No capacity now; asking again may succeed.
+    Busy,
+    /// A file could not be copied.
+    Failed,
+}
+
+/// Copies extents of blobs onto this node's disk.
+pub trait CopyFiles: Send + Sync {
+    /// Copies every file of `files` for shard `shard` (`index_uuid/n`),
+    /// returning only when each is on disk and fsynced, or already was.
+    ///
+    /// # Errors
+    ///
+    /// Why one could not be.
+    fn copy(&self, shard: &str, files: &[CopyFile]) -> Result<(), CopyFailure>;
+}
+
+/// What the holder knows of its own process now.
+pub trait HolderState: Send + Sync {
+    /// Whether this node is draining: it confirms no copies.
+    fn draining(&self) -> bool;
+    /// Whether this process's lease is self-valid now.
+    fn self_valid(&self) -> bool;
+}
+
+/// The holder: copies, records and confirms.
+pub struct Holder {
+    copier: Arc<dyn CopyFiles>,
+    record: Arc<GroupRecord>,
+    state: Arc<dyn HolderState>,
+}
+
+impl Holder {
+    /// A holder copying with `copier` and recording through `record`; it
+    /// confirms with the ephemeral id `record` was claimed for.
+    #[must_use]
+    pub fn new(
+        copier: Arc<dyn CopyFiles>,
+        record: Arc<GroupRecord>,
+        state: Arc<dyn HolderState>,
+    ) -> Self {
+        Self {
+            copier,
+            record,
+            state,
+        }
+    }
+
+    /// Answers one request: refuses while draining or not self-valid,
+    /// copies every file, records the shard, then confirms only if this
+    /// process still owns its record and its lease is still self-valid and
+    /// it is still not draining.
+    #[must_use]
+    pub fn confirm(&self, ask: &CopyConfirmRequest) -> CopyConfirmResponse {
+        match self.try_confirm(ask) {
+            Ok(()) => CopyConfirmResponse::Confirmed {
+                // ALLOC: the ephemeral id, one an answer.
+                ephemeral_id: self.record.holdings().ephemeral().to_owned(),
+            },
+            Err(reason) => CopyConfirmResponse::Refused(reason),
+        }
+    }
+
+    fn standing(&self) -> Result<(), Refusal> {
+        if self.state.draining() {
+            return Err(Refusal::Draining);
+        }
+        if !self.state.self_valid() {
+            return Err(Refusal::NotValid);
+        }
+        Ok(())
+    }
+
+    fn try_confirm(&self, ask: &CopyConfirmRequest) -> Result<(), Refusal> {
+        // ALLOC: one shard name, the uuid (at most 64 bytes) and a number.
+        let shard = format!("{}/{}", ask.index_uuid, ask.shard);
+        // A name the record cannot hold is refused before any copy: no
+        // node could confirm it, so the writer must not ask again.
+        if check_holding_name(&shard).is_err() || !plain_uuid(&ask.index_uuid) {
+            return Err(Refusal::CopyFailed);
+        }
+        self.standing()?;
+        self.copier.copy(&shard, &ask.files).map_err(|e| match e {
+            CopyFailure::NoRoom => Refusal::NoRoom,
+            CopyFailure::Busy => Refusal::Busy,
+            CopyFailure::Failed => Refusal::CopyFailed,
+        })?;
+        match self.record.add(&shard) {
+            Ok(true) => {}
+            Ok(false) | Err(HoldingsError::Fenced) => return Err(Refusal::NotOwned),
+            // A chunk at its bound or unreadable does not clear by asking
+            // again: ask another node.
+            Err(HoldingsError::Full | HoldingsError::Corrupt(_)) => return Err(Refusal::NoRoom),
+            Err(HoldingsError::Refused(_)) => return Err(Refusal::CopyFailed),
+            Err(HoldingsError::Store(_)) => return Err(Refusal::Busy),
+        }
+        self.standing()
+    }
+}
+
+/// Whether `uuid` names one index unambiguously: not empty, and no `/`,
+/// which separates it from the shard number in a holdings name.
+fn plain_uuid(uuid: &str) -> bool {
+    !uuid.is_empty() && !uuid.contains('/')
+}
+
+/// Answers `internal:serverless/copy/confirm` with a [`Holder`], or with
+/// [`Refusal::Off`] when EBS mode is off on this node.
+pub struct ConfirmHandler {
+    holder: Option<Arc<Holder>>,
+}
+
+impl ConfirmHandler {
+    /// Answers with `holder`; `None` refuses every request as off.
+    #[must_use]
+    pub fn new(holder: Option<Arc<Holder>>) -> Self {
+        Self { holder }
+    }
+}
+
+impl Handler for ConfirmHandler {
+    fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException> {
+        let ask = CopyConfirmRequest::read(&mut Input::new(request.message))
+            .map_err(|_| RemoteException::status("malformed copy confirm", "BAD_REQUEST"))?;
+        let answer = match &self.holder {
+            Some(holder) => holder.confirm(&ask),
+            None => CopyConfirmResponse::Refused(Refusal::Off),
+        };
+        answer
+            .write(out)
+            .map_err(|_| RemoteException::status("copy confirm answer", "INTERNAL_SERVER_ERROR"))
+    }
+}
+
+#[cfg(test)]
+mod tests;

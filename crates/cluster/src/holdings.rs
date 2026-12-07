@@ -162,6 +162,12 @@ impl Holdings {
         }
     }
 
+    /// The ephemeral id of the process this record was claimed for.
+    #[must_use]
+    pub fn ephemeral(&self) -> &str {
+        &self.ephemeral
+    }
+
     /// Whether the owner register still names this process: one read. A
     /// caller confirms copies only while it does.
     ///
