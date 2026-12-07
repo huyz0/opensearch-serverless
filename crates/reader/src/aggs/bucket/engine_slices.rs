@@ -27,6 +27,7 @@ pub(super) fn plan(
     query: &BooleanQuery,
     nodes: &[AggNode],
 ) -> Vec<Vec<usize>> {
+    // ALLOC: one index a segment: the whole shard in one slice.
     let whole = || vec![(0..segments.len()).collect::<Vec<usize>>()];
     let k = slices_now().min(segments.len() / 2);
     if k < 2 || !is_reducible(nodes) || counted_from_points(nodes) {
@@ -53,21 +54,20 @@ fn counted_from_points(nodes: &[AggNode]) -> bool {
 /// over `k`; every segment in exactly one, none empty.
 fn contiguous(segments: &[OpenSegment<'_>], k: usize) -> Vec<Vec<usize>> {
     let docs = |s: &OpenSegment<'_>| u64::try_from(s.max_doc.unwrap_or(0)).unwrap_or(0).max(1);
-    let total: u64 = segments.iter().map(docs).sum();
+    let total: u64 = segments.iter().map(docs).fold(0, u64::saturating_add);
+    let k64 = u64::try_from(k).unwrap_or(1);
     // ALLOC: k runs, one index a segment.
     let mut out: Vec<Vec<usize>> = Vec::with_capacity(k);
     let mut run = Vec::new();
     let mut taken = 0u64;
     for (i, s) in segments.iter().enumerate() {
         run.push(i);
-        taken += docs(s);
-        let made = u64::try_from(out.len() + 1).unwrap_or(u64::MAX);
-        let left = segments.len() - i - 1;
-        let wanted = k - out.len() - 1;
-        if out.len() + 1 < k
-            && taken * u64::try_from(k).unwrap_or(1) >= total * made
-            && left >= wanted
-        {
+        taken = taken.saturating_add(docs(s));
+        let made = out.len().saturating_add(1);
+        let left = segments.len().saturating_sub(i.saturating_add(1));
+        let wanted = k.saturating_sub(made);
+        let share = u64::try_from(made).unwrap_or(u64::MAX);
+        if made < k && taken.saturating_mul(k64) >= total.saturating_mul(share) && left >= wanted {
             out.push(std::mem::take(&mut run));
         }
     }
