@@ -1,0 +1,266 @@
+//! Copying blobs from a peer's local copies over the node transport
+//! (`internal:serverless/copy/blob_read`, docs/specs/peer-blob-copy).
+//!
+//! [`PeerBlobStore`] is a read-only [`BlobStore`] over one peer, so the
+//! relay copier copies from a peer as it copies from S3.
+//! [`BlobReadHandler`] answers the action from this node's local copies.
+
+mod handler;
+#[cfg(feature = "writer")]
+mod transport;
+
+pub use handler::BlobReadHandler;
+
+use std::sync::Arc;
+
+use oss_blob::store::{check_buf, check_key};
+use oss_blob::{
+    BlobError, BlobResult, BlobStore, ByteRange, ChunkSink, ChunkSource, CreateOutcome, GetOutcome,
+    ListPage, Meter, ObjectMeta, RegisterRead, S3Op, SwapOutcome,
+};
+use oss_transport::actions::blob::{BlobReadRequest, BlobReadResponse, MAX_BLOB_READ_BYTES};
+
+/// How long a node waits for one blob read answer.
+pub const BLOB_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// One peer that answers blob reads.
+pub trait BlobPeer: Send + Sync {
+    /// Sends `ask` and hands the answer to `answer`, whose bytes borrow
+    /// the reply.
+    ///
+    /// # Errors
+    ///
+    /// The call's failure, or `answer`'s error.
+    fn read(
+        &self,
+        ask: &BlobReadRequest,
+        answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
+    ) -> BlobResult<()>;
+}
+
+/// Hands a transport reply to `answer`: no reply (the peer is gone, timed
+/// out, busy, or does not know the action) is [`BlobError::Unavailable`],
+/// and a reply that is not a blob read answer is a protocol error.
+///
+/// # Errors
+///
+/// As above, or `answer`'s error.
+pub fn deliver(
+    reply: Option<&[u8]>,
+    asked: u32,
+    answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
+) -> BlobResult<()> {
+    let reply = reply.ok_or(BlobError::Unavailable)?;
+    let decoded = BlobReadResponse::read(&mut oss_transport::stream::Input::new(reply), asked)
+        .map_err(|_| BlobError::Protocol("malformed peer blob read answer"))?;
+    answer(decoded)
+}
+
+/// A read-only store over one peer's local copies. Its meter counts peer
+/// calls (a GET chunk as a ranged GET, a length as a HEAD), never S3
+/// requests.
+pub struct PeerBlobStore {
+    peer: Arc<dyn BlobPeer>,
+    meter: Meter,
+}
+
+impl PeerBlobStore {
+    /// A store reading from `peer`.
+    #[must_use]
+    pub fn new(peer: Arc<dyn BlobPeer>) -> Self {
+        Self {
+            peer,
+            meter: Meter::new(),
+        }
+    }
+
+    fn ask(
+        &self,
+        op: S3Op,
+        ask: &BlobReadRequest,
+        answer: &mut dyn FnMut(BlobReadResponse<'_>) -> BlobResult<()>,
+    ) -> BlobResult<()> {
+        self.meter.record(op);
+        let result = self.peer.read(ask, answer);
+        if result.is_err() {
+            self.meter.record_error();
+        }
+        result
+    }
+}
+
+const READ_ONLY: BlobError = BlobError::Denied;
+
+impl BlobStore for PeerBlobStore {
+    fn meter(&self) -> &Meter {
+        &self.meter
+    }
+
+    fn get(
+        &self,
+        key: &str,
+        range: ByteRange,
+        buf: &mut [u8],
+        sink: &mut dyn ChunkSink,
+    ) -> BlobResult<GetOutcome> {
+        check_key(key)?;
+        check_buf(buf)?;
+        let chunk = u64::try_from(buf.len())
+            .unwrap_or(u64::MAX)
+            .min(u64::from(MAX_BLOB_READ_BYTES));
+        if matches!(range, ByteRange::From { len: 0, .. }) {
+            return Err(BlobError::InvalidArgument("a range of no bytes"));
+        }
+        let full = range == ByteRange::Full;
+        let (mut at, wanted_end) = match range {
+            ByteRange::Full => (0, u64::MAX),
+            ByteRange::From { start, len } => (start, start.saturating_add(len)),
+        };
+        let mut object_len: Option<u64> = None;
+        let mut delivered = 0u64;
+        // ALLOC: one key a GET, reused for every chunk.
+        let mut ask = BlobReadRequest {
+            key: key.to_owned(),
+            ..BlobReadRequest::default()
+        };
+        loop {
+            let end = wanted_end.min(object_len.unwrap_or(u64::MAX));
+            if object_len.is_some() && at >= end {
+                break;
+            }
+            let want = chunk.min(end.saturating_sub(at));
+            ask.start = at;
+            ask.len = u32::try_from(want).unwrap_or(MAX_BLOB_READ_BYTES);
+            let mut got = 0u64;
+            self.ask(S3Op::GetRange, &ask, &mut |answer| match answer {
+                BlobReadResponse::Found {
+                    object_len: len,
+                    bytes,
+                } => {
+                    if object_len.is_some_and(|held| held != len) {
+                        return Err(BlobError::Protocol("peer blob length changed"));
+                    }
+                    // A start at or past the end is answered past-end; only
+                    // an empty blob's whole GET may find no byte.
+                    if at >= len && !(full && at == 0 && len == 0) {
+                        return Err(BlobError::Protocol("peer found bytes past the end"));
+                    }
+                    object_len = Some(len);
+                    let expected = want.min(len.saturating_sub(at));
+                    got = bytes.len() as u64;
+                    if got != expected {
+                        return Err(BlobError::Protocol("peer sent other bytes than asked"));
+                    }
+                    if bytes.is_empty() {
+                        Ok(())
+                    } else {
+                        sink.accept(bytes)
+                    }
+                }
+                BlobReadResponse::NotFound => Err(BlobError::NotFound),
+                // A whole GET of an empty blob: no byte to send, no error.
+                BlobReadResponse::PastEnd { object_len: 0 } if full && at == 0 => {
+                    object_len = Some(0);
+                    Ok(())
+                }
+                // Past the end after earlier chunks: the blob shrank.
+                BlobReadResponse::PastEnd { .. } if object_len.is_some() => {
+                    Err(BlobError::Protocol("peer blob length changed"))
+                }
+                BlobReadResponse::PastEnd { .. } => Err(BlobError::InvalidRange),
+            })?;
+            at = at.saturating_add(got);
+            delivered = delivered.saturating_add(got);
+            if got == 0 {
+                break;
+            }
+        }
+        Ok(GetOutcome {
+            object_len: object_len.unwrap_or(0),
+            bytes: delivered,
+        })
+    }
+
+    fn put(&self, _key: &str, _body: &mut dyn ChunkSource, _buf: &mut [u8]) -> BlobResult<()> {
+        Err(READ_ONLY)
+    }
+
+    fn create_if_absent(
+        &self,
+        _key: &str,
+        _body: &mut dyn ChunkSource,
+        _buf: &mut [u8],
+    ) -> BlobResult<CreateOutcome> {
+        Err(READ_ONLY)
+    }
+
+    fn head(&self, key: &str) -> BlobResult<Option<ObjectMeta>> {
+        check_key(key)?;
+        let ask = BlobReadRequest {
+            // ALLOC: one key a HEAD.
+            key: key.to_owned(),
+            ..BlobReadRequest::default()
+        };
+        let mut meta = None;
+        let answered = self.ask(S3Op::Head, &ask, &mut |answer| match answer {
+            BlobReadResponse::Found { object_len, .. } => {
+                meta = Some(ObjectMeta { len: object_len });
+                Ok(())
+            }
+            BlobReadResponse::NotFound => Ok(()),
+            BlobReadResponse::PastEnd { .. } => Err(BlobError::Protocol(
+                "peer answered a length ask past the end",
+            )),
+        });
+        answered.map(|()| meta)
+    }
+
+    fn delete(&self, _key: &str) -> BlobResult<()> {
+        Err(READ_ONLY)
+    }
+
+    fn delete_many(&self, _keys: &[&str]) -> BlobResult<()> {
+        Err(READ_ONLY)
+    }
+
+    // LIST: refused, not issued: a peer is read by keys a manifest names.
+    fn list_prefix(
+        &self,
+        _prefix: &str,
+        _start_after: Option<&str>,
+        _max_keys: usize,
+        _visit: &mut dyn FnMut(&str, u64),
+    ) -> BlobResult<ListPage> {
+        Err(READ_ONLY)
+    }
+
+    // LIST: refused, not issued.
+    fn list_children(
+        &self,
+        _prefix: &str,
+        _start_after: Option<&str>,
+        _max_children: usize,
+        _visit: &mut dyn FnMut(&str),
+    ) -> BlobResult<ListPage> {
+        Err(READ_ONLY)
+    }
+
+    fn read_register(&self, _key: &str, _buf: &mut [u8]) -> BlobResult<Option<RegisterRead>> {
+        Err(READ_ONLY)
+    }
+
+    fn swap_register(&self, _key: &str, _expected: u64, _value: &[u8]) -> BlobResult<SwapOutcome> {
+        Err(READ_ONLY)
+    }
+
+    fn create_register(&self, _key: &str, _value: &[u8]) -> BlobResult<SwapOutcome> {
+        Err(READ_ONLY)
+    }
+
+    fn delete_register(&self, _key: &str, _expected: u64) -> BlobResult<bool> {
+        Err(READ_ONLY)
+    }
+}
+
+#[cfg(test)]
+mod tests;

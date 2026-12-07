@@ -75,6 +75,19 @@ impl<L: Leases> TransportPeer<L> {
         timeout: Duration,
         write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::error::WireError>,
     ) -> Option<Vec<u8>> {
+        // ALLOC: one reply copy, at most the frame bound.
+        self.call_with(action, timeout, write, <[u8]>::to_vec)
+    }
+
+    /// One signed call to the peer, its reply's message handed to `read`
+    /// without a copy; `None` when the peer is gone or the call fails.
+    pub(crate) fn call_with<R>(
+        &self,
+        action: &'static str,
+        timeout: Duration,
+        write: impl FnOnce(&mut Output<'_>) -> Result<(), oss_transport::error::WireError>,
+        read: impl FnOnce(&[u8]) -> R,
+    ) -> Option<R> {
         let leases = self.leases.current();
         let lease = leases
             .iter()
@@ -106,7 +119,7 @@ impl<L: Leases> TransportPeer<L> {
             .client
             .call(&peer, call, |out| out.bytes(&message))
             .ok()?;
-        Some(answer.message().to_vec())
+        Some(read(answer.message()))
     }
 }
 

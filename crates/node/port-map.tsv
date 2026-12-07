@@ -848,3 +848,7 @@ src/nodes_stats/cluster/node_selectors.rs	port	server/src/main/java/org/opensear
 src/snapshot_route/error_contract_tests.rs	new		exercise HTTP error contracts shared by snapshot and repository routes
 src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCleanupRepositoryAction.java@3.10.0	repository cleanup route and timeout parameters
 tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
+src/peer_blob.rs	new		PeerBlobStore: a read-only BlobStore over one peer's local copies, so the relay copier copies from a peer (ADR 0900); the Java has no peer copy
+src/peer_blob/handler.rs	new		BlobReadHandler: answers peer blob reads from the local copies, only under the copied prefixes, reserved from the transport pool
+src/peer_blob/transport.rs	new		BlobPeer over the signed node transport, through the warm-copy TransportPeer
+src/peer_blob/tests.rs	new		the peer blob copy unit tests
