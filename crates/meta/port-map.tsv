@@ -52,3 +52,10 @@ src/commit_segments.rs	new		the segments of a shard's live commit grouped from i
 src/schedule_registry/active.rs	new		the active-shard bitmap's scan, seed, repair and merge; no Java counterpart
 src/snapshots/status.rs	new		bounded snapshot status inventory using published markers and existing name fences
 src/repositories/cleanup.rs	new		native repository marker reclamation follows the shell snapshot register protocol
+src/directory.rs	new		a security directory set: flat until 1000 names, then 65,536 shards behind a root register (ADR 0190); the Java has no such set
+src/directory/migrate.rs	new		the copy of a flat set into shards and the one swap that points readers at them
+src/directory/page.rs	new		listing a moved set by whole shards
+src/directory/write.rs	new		a change to a moved set: shard swap then root swap
+src/doc_set/moved.rs	new		a flat set that moved to shards answers Moved; the Java has no such marker
+src/doc_set/names.rs	new		validate_doc_name, moved out of doc_set.rs unchanged to keep it under the size limit
+tests/descriptors/directory.rs	new		directory set request counts over the emulator
