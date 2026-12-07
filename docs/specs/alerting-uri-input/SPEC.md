@@ -10,6 +10,7 @@ This node serves a search input and a document-level input only. A `uri` input i
 
 - AC-1: a monitor with an input holding `uri` is refused 501 at create and at update, and nothing is stored.
 - AC-2: a body `_execute` with such an input is refused the same way.
+- AC-3: a monitor stored earlier with such an input answers the same 501 when it runs by id (the scheduler and workflows reach the same input read), instead of an ERROR alert on every run. It can still be read and deleted.
 
 ## Gaps
 

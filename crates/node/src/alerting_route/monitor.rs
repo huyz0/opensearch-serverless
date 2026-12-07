@@ -16,6 +16,10 @@ const KINDS: &[&str] = &[
     "doc_level_monitor",
 ];
 
+/// Why a `uri` (cluster metrics) input is refused.
+pub(super) const URI_REFUSED: &str = "a cluster metrics input (uri) is not served by this node: \
+     a monitor's input is a search or a document-level input";
+
 /// A refused body: the plugin's status and message, and the exception it
 /// wraps as the cause (`None` when it has none).
 pub(super) struct Refused {
@@ -228,9 +232,7 @@ fn normalize_inputs(inputs: &mut [Value]) -> Result<(), Refused> {
         if input.contains_key("uri") {
             return Err(Refused {
                 status: 501,
-                reason: "a cluster metrics input (uri) is not served by this node: \
-                         a monitor's input is a search or a document-level input"
-                    .to_owned(),
+                reason: URI_REFUSED.to_owned(),
                 cause: None,
             });
         }
