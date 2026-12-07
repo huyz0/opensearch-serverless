@@ -1,4 +1,4 @@
-# 0171: A long search hands its unsearched segments to idle cores, behind a setting, default off
+# 0173: A long search hands its unsearched segments to idle cores, behind a setting, default off
 
 **Status:** Accepted after two independent reviews, 2026-12-07 (see Review).
 
@@ -32,3 +32,7 @@ Not done, and why: the statics (`max_slices`, the two timings) stay process-wide
 ## Before the default changes from 1
 
 A run on 16 vCPUs with the spread of three repeats, one on a store with request latency (cold segments), a mixed load of many tenants' searches with p99 of the small ones unchanged, peak memory and thread counts, and a look at whether the node's search slots and queue should count a split search's extra threads.
+
+## Update: field-sorted searches
+
+A field-sorted search without `track_scores` takes the same hand-off: lucene-search's `search_sorted_escalating` searches the first segments with one collector, then, once the clock and the projected time left say so, deals the rest to the idle cores and merges the parts as the sliced sorted search does. Deciding up front was measured and dropped: neither the shard's size nor the term dictionaries' estimate of the matches told a heavy sort from a pruned cheap one. Aggregations are not sliced: lucene-aggs has no reduce of its per-slice results, so that needs its own decision.

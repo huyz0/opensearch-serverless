@@ -27,3 +27,4 @@ A search over a shard with many segments searches them one after another on its 
 ## Measurement
 
 See VERIFIED.md. Provisional: in-process emulator, 4 cores, release build.
+- AC-7: a field-sorted search (no `track_scores`) is cut the same way: it starts on its thread and hands its remaining segments on once long, and returns the hits, total and exactness of one collector (`slices_return_the_hits_and_totals_of_one_collector`, its sorted bodies; lucene-rust's `sorted_search_fixtures` against Lucene). A sort that is short, or has `track_scores`, is one collector.
