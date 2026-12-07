@@ -57,3 +57,37 @@ pub(super) fn stream_write(stream: &Timed<'_>, bytes: &[u8]) -> io::Result<()> {
     s.write_all(bytes)?;
     s.flush()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_would_block_or_timed_out_error_is_a_timeout() {
+        assert!(is_timeout(&io::Error::from(io::ErrorKind::WouldBlock)));
+        assert!(is_timeout(&io::Error::from(io::ErrorKind::TimedOut)));
+        assert!(!is_timeout(&io::Error::from(
+            io::ErrorKind::ConnectionReset
+        )));
+        assert!(!is_timeout(&io::Error::from(io::ErrorKind::UnexpectedEof)));
+    }
+
+    fn refused(e: &RestError, wants_open: bool, body_unread: bool) -> bool {
+        let (mut out, mut buf) = (Vec::new(), [0u8; 512]);
+        let mut resp = Response::new(&mut out, &mut buf, false, None, None, None);
+        refuse(&mut resp, e, wants_open, body_unread)
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_connection_only_when_nothing_asks_to_close_it() {
+        let plain = RestError::illegal_argument("bad");
+        assert!(refused(&plain, true, false));
+        assert!(!refused(&plain, false, false), "the client asked to close");
+        assert!(!refused(&plain, true, true), "the body was left unread");
+        let closing = RestError::illegal_argument("bad").closing();
+        assert!(
+            !refused(&closing, true, false),
+            "the error closes the connection"
+        );
+    }
+}
