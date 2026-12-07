@@ -6,7 +6,7 @@ use crate::support;
 use std::net::TcpListener;
 use std::sync::Arc;
 
-use oss_blob::{BlobStore, Emulator};
+use oss_blob::{BlobStore, Emulator, S3Op};
 use oss_format::IndexRecord;
 use oss_mem::MemoryBudget;
 use oss_mem::{BudgetConfig, Pool};
@@ -72,7 +72,20 @@ fn rig_trained_by(sampler: impl VectorSampler + 'static, training: usize) -> Rig
 }
 
 fn rig_of_dimension(sampler: impl VectorSampler + 'static, training: usize, dimension: u32) -> Rig {
-    let store = Arc::new(Emulator::new(1 << 28, 5));
+    rig_with_store(
+        sampler,
+        training,
+        dimension,
+        Arc::new(Emulator::new(1 << 28, 5)),
+    )
+}
+
+fn rig_with_store(
+    sampler: impl VectorSampler + 'static,
+    training: usize,
+    dimension: u32,
+    store: Arc<Emulator>,
+) -> Rig {
     let blobs = Arc::clone(&store) as Arc<dyn BlobStore>;
     let descriptors =
         DescriptorStore::new(Arc::clone(&blobs), "", DeleteMode::Conditional).expect("ds");
@@ -297,4 +310,80 @@ fn a_training_pool_that_cannot_hold_the_run_is_429_and_stores_nothing() {
     );
     let got = call(&r, "GET", "/_plugins/_knn/models/big", None);
     assert_eq!(got.status, 404);
+}
+
+struct PublicationFault {
+    store: Arc<Emulator>,
+    failures: u32,
+}
+
+impl VectorSampler for PublicationFault {
+    fn sample(
+        &self,
+        index: &str,
+        shard: u32,
+        field: &str,
+        reservoir: &mut Reservoir,
+    ) -> Result<(), String> {
+        Rows(400).sample(index, shard, field, reservoir)?;
+        self.store.fail_next(S3Op::Put, self.failures);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_training_job_recovers_from_a_transient_write_or_records_a_terminal_failure() {
+    for (failures, state) in [(1, "created"), (3, "failed")] {
+        let store = Arc::new(Emulator::new(1 << 28, 5));
+        let sampler = PublicationFault {
+            store: Arc::clone(&store),
+            failures,
+        };
+        let r = rig_with_store(sampler, 64 << 20, 3, store);
+        let reply = call(
+            &r,
+            "POST",
+            "/_plugins/_knn/models/model/_train",
+            Some(&ivf("train", "v", 3)),
+        );
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        let model = settled(&r, "model");
+        assert_eq!(model["state"], state, "{model}");
+        if state == "failed" {
+            assert_eq!(
+                model["error"],
+                "Failed to execute training. the model could not be stored"
+            );
+        }
+    }
+}
+
+struct PanickingSampler;
+
+impl VectorSampler for PanickingSampler {
+    fn sample(&self, _: &str, _: u32, _: &str, _: &mut Reservoir) -> Result<(), String> {
+        panic!("test sampler panic");
+    }
+}
+
+#[test]
+fn a_panicking_sampler_leaves_a_deletable_failed_model() {
+    let r = rig_trained_by(PanickingSampler, 64 << 20);
+    let reply = call(
+        &r,
+        "POST",
+        "/_plugins/_knn/models/model/_train",
+        Some(&ivf("train", "v", 3)),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let model = settled(&r, "model");
+    assert_eq!(model["state"], "failed", "{model}");
+    assert_eq!(
+        model["error"],
+        "Failed to execute training. training stopped unexpectedly"
+    );
+    assert_eq!(
+        call(&r, "DELETE", "/_plugins/_knn/models/model", None).status,
+        200
+    );
 }

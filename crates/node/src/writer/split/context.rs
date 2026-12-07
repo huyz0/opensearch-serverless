@@ -89,14 +89,7 @@ impl SplitContext {
     pub(super) fn read(
         &self,
         index: &IndexInfo,
-    ) -> Result<
-        (
-            UnitLayout,
-            Mapping,
-            oss_writer::index::knn::StoredFieldsCodec,
-        ),
-        String,
-    > {
+    ) -> Result<(UnitLayout, Mapping, oss_writer::index::knn::WriterFormat), String> {
         // ALLOC: one descriptor read a split, at most a register.
         let mut buf = vec![0u8; MAX_REGISTER_BYTES];
         let found = self

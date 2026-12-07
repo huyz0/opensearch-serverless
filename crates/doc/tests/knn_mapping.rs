@@ -84,6 +84,43 @@ fn a_field_with_a_method_on_an_index_without_knn_is_refused() {
 }
 
 #[test]
+fn an_index_without_knn_keeps_an_exact_only_vector_in_its_mapping() {
+    let off = ParseOptions {
+        knn: Some(false),
+        ..ON
+    };
+    let mapping = Mapping::parse_with(field("").as_bytes(), off).unwrap();
+    let stored = mapping.to_json();
+    assert_eq!(
+        stored,
+        r#"{"properties":{"v":{"type":"knn_vector","doc_values":true,"dimension":3}}}"#
+    );
+    assert_eq!(Mapping::from_descriptor(Some(&stored)).unwrap(), mapping);
+}
+
+#[test]
+fn echoing_a_legacy_graph_mapping_on_a_disabled_index_keeps_its_storage() {
+    let off = ParseOptions {
+        knn: Some(false),
+        ..ON
+    };
+    for extra in ["", HNSW] {
+        let legacy = field(extra);
+        let old = Mapping::from_descriptor(Some(&legacy)).unwrap();
+        let echo = old.to_json();
+        let parsed = old.parse_update(echo.as_bytes(), off).unwrap();
+        assert_eq!(old.merge(&parsed).unwrap().to_json(), echo);
+
+        let new =
+            br#"{"properties":{"new":{"type":"knn_vector","dimension":3,"doc_values":false}}}"#;
+        let parsed = old.parse_update(new, off).unwrap();
+        let written = old.merge(&parsed).unwrap().to_json();
+        assert!(written.contains(r#""new":{"type":"knn_vector","doc_values":true,"dimension":3}"#));
+        assert!(!written.contains(r#""v":{"type":"knn_vector","doc_values":true"#));
+    }
+}
+
+#[test]
 fn the_method_is_written_with_its_resolved_space_and_reads_back() {
     let text = field(
         r#","method":{"name":"hnsw","engine":"LUCENE","parameters":{"m":8,"ef_construction":64}}"#,
@@ -202,4 +239,33 @@ fn methodless_mappings_remain_accepted_and_new_implicit_faiss_methods_refuse() {
             .reason
     };
     assert!(reason(r#","space_type":"hamming""#).contains("hamming"));
+}
+
+#[test]
+fn updating_a_nested_legacy_graph_refuses_storage_changes_but_allows_an_exact_sibling() {
+    let off = ParseOptions {
+        knn: Some(false),
+        nested: true,
+        ..ON
+    };
+    let old = Mapping::from_descriptor(Some(
+        r#"{"properties":{"item":{"type":"nested","properties":{"v":{"type":"knn_vector","dimension":3}}}}}"#,
+    ))
+    .expect("legacy nested graph");
+    let conflict = br#"{"properties":{"item":{"type":"nested","properties":{"v":{"type":"knn_vector","dimension":3,"doc_values":true}}}}}"#;
+    let error = old.parse_update(conflict, off).expect_err("storage change");
+    assert!(error.reason.contains("Cannot change vector storage"));
+    let sibling = br#"{"properties":{"item":{"type":"nested","properties":{"exact":{"type":"knn_vector","dimension":3}}}}}"#;
+    let update = old.parse_update(sibling, off).expect("exact sibling");
+    let written = old.merge(&update).expect("both fields").to_json();
+    assert!(written.contains(r#""exact":{"type":"knn_vector","doc_values":true,"dimension":3}"#));
+    assert!(written.contains(r#""v":{"type":"knn_vector","dimension":3}"#));
+
+    let byte = field(r#","data_type":"byte""#);
+    let error = Mapping::parse_with(byte.as_bytes(), off).expect_err("plain floats only");
+    assert!(
+        error
+            .reason
+            .contains("exact-only knn_vector [v] with data_type [byte]")
+    );
 }

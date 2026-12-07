@@ -6,6 +6,31 @@
 use crate::document::{FieldValue, ParsedDocument};
 use crate::mapping::MappingError;
 
+/// The source bytes written to stored fields, with derived vectors masked.
+pub(super) fn stored_source(
+    source: &[u8],
+    doc: &ParsedDocument,
+    mask: bool,
+    exact_field: impl Fn(&str) -> bool,
+) -> Result<Vec<u8>, MappingError> {
+    if mask {
+        // ALLOC: one name a vector field, bounded by the mapping's fields.
+        let fields: Vec<&str> = doc
+            .fields
+            .iter()
+            .filter(|(name, value)| matches!(value, FieldValue::Vector(_)) && !exact_field(name))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let mut nested = nested_vector_fields(doc);
+        nested.retain(|name| !exact_field(name));
+        if !fields.is_empty() || !nested.is_empty() {
+            return mask_nested_vectors(source, &fields, &nested);
+        }
+    }
+    // ALLOC: the document's source, bounded by the HTTP body bound.
+    Ok(source.to_vec())
+}
+
 /// The vector fields of `doc`'s nested objects, each named once.
 pub(super) fn nested_vector_fields(doc: &ParsedDocument) -> Vec<&str> {
     // ALLOC: one name a nested vector field, bounded by the mapping's fields.

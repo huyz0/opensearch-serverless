@@ -372,10 +372,14 @@ pub(crate) fn meta_of(descriptor: &IndexDescriptor<'_>) -> Result<IndexMeta, Rea
         .into_iter()
         .map(|(pin, _)| pin.name)
         .collect();
+    let exact_knn = matches!(
+        settings.get("index.knn"),
+        Some(oss_format::Setting::Value(value)) if value.trim() == "false"
+    );
     let mapping = if pins.is_empty() {
-        crate::shared_mapping::shared_of(descriptor.mapping_escaped)?
+        crate::shared_mapping::shared_of(descriptor.mapping_escaped, exact_knn)?
     } else {
-        crate::shared_mapping::pinned_of(descriptor.mapping_escaped, &pins)?
+        crate::shared_mapping::pinned_of(descriptor.mapping_escaped, &pins, exact_knn)?
     };
     Ok(IndexMeta {
         // ALLOC: one uuid an open index.

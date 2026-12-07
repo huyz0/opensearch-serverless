@@ -77,9 +77,23 @@ pub struct ParsedDocument {
 /// A percolator value is indexed unchecked: this is the parse of a document
 /// the writer already accepted.
 pub fn parse(mapping: &Mapping, id: &str, source: &[u8]) -> Result<ParsedDocument, MappingError> {
+    parse_replayed_with_knn(mapping, id, source, true)
+}
+
+/// Reads an accepted document using the index's vector mode.
+///
+/// # Errors
+///
+/// As [`parse`].
+pub fn parse_replayed_with_knn(
+    mapping: &Mapping,
+    id: &str,
+    source: &[u8],
+    index_knn: bool,
+) -> Result<ParsedDocument, MappingError> {
     let mut parser = walk::Parser::new(mapping, id, source);
     parser.percolator = PercolatorPolicy::Trusted;
-    parse_with(parser, mapping)
+    parse_with(parser, mapping, index_knn)
 }
 
 /// As [`parse`], for a document written with `routing`, which a child of a
@@ -112,16 +126,34 @@ pub fn parse_checked(
     source: &[u8],
     percolator: PercolatorPolicy<'_>,
 ) -> Result<ParsedDocument, MappingError> {
+    parse_checked_with_knn(mapping, id, routing, source, percolator, true)
+}
+
+/// As [`parse_checked`], applying the index's vector mode to dynamic fields.
+///
+/// # Errors
+///
+/// As [`parse_checked`], and an unsupported vector method on an index
+/// with ANN disabled.
+pub fn parse_checked_with_knn(
+    mapping: &Mapping,
+    id: &str,
+    routing: Option<&str>,
+    source: &[u8],
+    percolator: PercolatorPolicy<'_>,
+    index_knn: bool,
+) -> Result<ParsedDocument, MappingError> {
     let mut parser = walk::Parser::new(mapping, id, source);
     // `IndexRequest.routing("")` keeps no routing.
     parser.routed = Some(routing.is_some_and(|r| !r.is_empty()));
     parser.percolator = percolator;
-    parse_with(parser, mapping)
+    parse_with(parser, mapping, index_knn)
 }
 
 fn parse_with(
     mut parser: walk::Parser<'_, '_>,
     mapping: &Mapping,
+    index_knn: bool,
 ) -> Result<ParsedDocument, MappingError> {
     parser.document().map_err(wrap)?;
     let (mut doc, update, conflict) = parser.finish();
@@ -131,6 +163,9 @@ fn parse_with(
     if !update.children().is_empty() {
         let mut delta = Mapping::default();
         *delta.root_mut() = update;
+        if !index_knn {
+            crate::mapping::knn_exact::apply(delta.root_mut(), Some(mapping.root()))?;
+        }
         doc.grown = Some(mapping.merge(&delta)?);
         doc.update = Some(delta);
     }

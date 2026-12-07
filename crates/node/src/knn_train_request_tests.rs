@@ -4,7 +4,7 @@
 
 #![allow(clippy::disallowed_methods)]
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{TrainRequest, parse};
 
@@ -82,4 +82,46 @@ fn an_accepted_body_keeps_what_it_set_and_defaults_the_rest() {
     assert_eq!(r.pq.map(|p| (p.m, p.code_size)), Some((3, 8)));
     assert_eq!((r.max_training_vectors, r.search_size), (100, 50));
     assert_eq!(r.description, "d");
+}
+
+#[test]
+fn malformed_training_parameters_are_refused_before_reading_any_index() {
+    assert_eq!(
+        parse(&json!([]))
+            .expect_err("body must be an object")
+            .status(),
+        400
+    );
+    for (method, reason) in [
+        (
+            json!({"name": "bogus", "engine": "faiss"}),
+            "Invalid method name",
+        ),
+        (
+            json!({"name": "ivf", "parameters": {"nlist": "4"}}),
+            "not an instance of Integer",
+        ),
+        (
+            json!({"name": "ivf", "parameters": {"encoder": {"name": "bogus"}}}),
+            "Invalid encoder name",
+        ),
+        (
+            json!({"name": "ivf", "parameters": {"encoder": {"name": "pq", "parameters": {"m": 2}}}}),
+            "not divisible by vector dimensions",
+        ),
+    ] {
+        let request = json!({"training_index": "train", "training_field": "v", "dimension": 3, "method": method});
+        let error = parse(&request).expect_err("invalid method");
+        assert_eq!(error.status(), 400);
+        let mut body = Vec::new();
+        error.write_body(&mut body).expect("JSON failure");
+        let body: Value = serde_json::from_slice(&body).expect("valid error JSON");
+        assert!(
+            body["error"]["reason"]
+                .as_str()
+                .expect("reason")
+                .contains(reason),
+            "{body}"
+        );
+    }
 }

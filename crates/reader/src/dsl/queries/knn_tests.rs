@@ -342,3 +342,44 @@ fn an_unknown_method_parameter_fails_the_parse_after_its_value() {
         "[1:71] [knn] failed to parse field [method_parameters]"
     );
 }
+
+#[test]
+fn malformed_knn_effort_and_rescore_options_cannot_select_an_ambiguous_width() {
+    for (params, expected) in [
+        (
+            r#""method_parameters":{"ef_search":"25"}"#,
+            "a string [ef_search] value",
+        ),
+        (
+            r#""method_parameters":{"nprobes":2147483648}"#,
+            "[nprobes] outside 32 bits",
+        ),
+        (
+            r#""method_parameters":{"nprobes":[1]}"#,
+            "[nprobes] that is not a number",
+        ),
+        (
+            r#""method_parameters":{"ef_search":25,"ef_search":50}"#,
+            "a repeated [method_parameters] [ef_search]",
+        ),
+        (
+            r#""method_parameters":{"nprobes":0}"#,
+            "a non-positive [nprobes]",
+        ),
+        (
+            r#""rescore":{"oversample_factor":"2"}"#,
+            "[oversample_factor] that is not a number",
+        ),
+        (
+            r#""rescore":{"oversample_factor":2,"oversample_factor":3}"#,
+            "a repeated [rescore] [oversample_factor]",
+        ),
+        (
+            r#""rescore":[true]"#,
+            "rescore doesn't support values of type: START_ARRAY",
+        ),
+    ] {
+        let (reason, _) = fail(params);
+        assert!(reason.contains(expected), "{params}: {reason}");
+    }
+}

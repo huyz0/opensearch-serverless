@@ -5,6 +5,15 @@ import json
 import sys
 
 
+def unique_object(entries):
+    result = {}
+    for name, value in entries:
+        if name in result:
+            raise ValueError(f"Duplicate JSON key: {name}")
+        result[name] = value
+    return result
+
+
 def object_at(value, path):
     if not isinstance(value, dict):
         raise ValueError(f"{path} must be an object")
@@ -20,8 +29,7 @@ def blocker(field):
         return f"Review unsupported vector field keys: {sorted(unknown)}."
     if field.get("data_type", "float") not in ("float", "byte"):
         return "Only float and byte vector fields can be translated."
-    dimension = field.get("dimension")
-    if type(dimension) is not int or not 1 <= dimension <= 16000:
+    if not valid_dimension(field):
         return "Supply an integer dimension between 1 and 16000."
     method = object_at(field.get("method", {}), "method")
     if method.get("name", "hnsw" if "method" not in field else None) != "hnsw" or method.get("engine", "faiss") not in (
@@ -41,6 +49,34 @@ def blocker(field):
             return f"Review method parameter {key}; it cannot be carried over."
         if type(value) is not int or not 1 <= value <= 2147483647:
             return f"{key} must be a positive 32-bit integer."
+    return None
+
+
+def valid_dimension(field):
+    dimension = field.get("dimension")
+    return type(dimension) is int and 1 <= dimension <= 16000
+
+
+def exact_blocker(field):
+    unknown = field.keys() - {"type", "dimension", "data_type", "space_type", "doc_values", "meta"}
+    if unknown:
+        return f"Review unsupported exact-only vector field keys: {sorted(unknown)}."
+    if field.get("data_type", "float") != "float":
+        return "Only float vector fields can use exact-only storage."
+    if not valid_dimension(field):
+        return "Supply an integer dimension between 1 and 16000."
+    if field.get("space_type", "l2") not in ("l2", "l1", "linf", "cosinesimil", "innerproduct"):
+        return "Choose a supported float metric for exact scoring."
+    if "doc_values" in field and not isinstance(field["doc_values"], bool):
+        return "doc_values must be a boolean."
+    return None
+
+
+def knn_flag(value):
+    if value is True or value == "true":
+        return True
+    if value is False or value == "false":
+        return False
     return None
 
 
@@ -88,14 +124,16 @@ def migration_report(source):
     settings = object_at(body.get("settings", {}), "settings")
     index = object_at(settings.get("index", {}), "settings.index")
     knn_keys = ((settings, "index.knn"), (settings, "knn"), (index, "knn"))
-    values = [obj[key] for obj, key in knn_keys if key in obj]
+    modes = {knn_flag(obj[key]) for obj, key in knn_keys if key in obj}
+    ann = modes == {True}
+    implicit_exact = False
     tuning = any(key.startswith(("index.knn.", "knn.")) for key in settings) or any(
         key.startswith("knn.") for key in index
     )
     result = {"changes": [], "blockers": [], "candidate": None}
     for path, field, context in vector_fields(mappings, mapping_path):
-        if not values or any(value is not True and value != "true" for value in values):
-            reason = "Enable index.knn explicitly for the target ANN index."
+        if None in modes or len(modes) > 1:
+            reason = "Resolve invalid or conflicting index.knn settings."
         elif field is None:
             reason = "Resolve the dynamic mapping type before translating."
         elif context:
@@ -104,11 +142,14 @@ def migration_report(source):
             reason = "Review stock index-level k-NN settings before translating."
         else:
             try:
-                reason = blocker(field)
+                reason = blocker(field) if ann else exact_blocker(field)
             except ValueError as error:
                 reason = str(error)
         if reason:
             result["blockers"].append({"path": path, "reason": reason})
+            continue
+        if not ann:
+            implicit_exact |= not modes
             continue
         method = field.get("method", {})
         if method.get("engine") != "lucene":
@@ -118,6 +159,12 @@ def migration_report(source):
                 "reason": "Select Lucene HNSW and validate score, recall and resource use.",
             })
     if not result["blockers"]:
+        if implicit_exact:
+            body.setdefault("settings", {})["index.knn"] = False
+            result["changes"].append({
+                "path": "/settings/index.knn",
+                "reason": "Keep exact-only vector storage with index.knn set to false.",
+            })
         result["candidate"] = body
     return result
 
@@ -128,10 +175,10 @@ def main():
     args = parser.parse_args()
     try:
         if args.input == "-":
-            source = json.load(sys.stdin.buffer)
+            source = json.load(sys.stdin.buffer, object_pairs_hook=unique_object)
         else:
             with open(args.input, encoding="utf-8-sig") as stream:
-                source = json.load(stream)
+                source = json.load(stream, object_pairs_hook=unique_object)
         report = migration_report(source)
     except (OSError, ValueError, RecursionError) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")

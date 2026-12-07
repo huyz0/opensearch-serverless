@@ -32,6 +32,21 @@ pub enum Mode {
     MaxDistance(f32),
 }
 
+/// The float scoring spaces of the `knn_score` script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptSpace {
+    /// Squared Euclidean distance.
+    L2,
+    /// Manhattan distance.
+    L1,
+    /// Chebyshev distance.
+    LInf,
+    /// Cosine similarity.
+    Cosine,
+    /// Inner product.
+    InnerProduct,
+}
+
 /// A parsed `knn` query.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Knn {
@@ -55,9 +70,8 @@ pub struct Knn {
     pub rescore: Option<Rescore>,
     /// `expand_nested_docs`, which only a nested field takes.
     pub expand_nested_docs: bool,
-    /// The space a `knn_score` script named, which the field must be mapped
-    /// in: the script scores in that space and nothing else is recorded.
-    pub script_space: Option<crate::mapping::Space>,
+    /// The space selected by a `knn_score` script.
+    pub script_space: Option<ScriptSpace>,
 }
 
 /// `[knn] <name> doesn't support values of type: <token>`.

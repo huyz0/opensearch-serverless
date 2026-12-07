@@ -117,14 +117,21 @@ pub fn explain_hits(
     query: &BooleanQuery,
     hits: &[Hit],
 ) -> Result<Vec<Explanation>, String> {
+    // ALLOC: error path; one message.
+    explain_hits_with_cause(searcher, query, hits).map_err(|error| error.to_string())
+}
+
+pub(crate) fn explain_hits_with_cause(
+    searcher: &IndexSearcher<'_, '_>,
+    query: &BooleanQuery,
+    hits: &[Hit],
+) -> lucene_search::Result<Vec<Explanation>> {
     let query = rewritten(query);
     hits.iter()
         .map(|h| {
             searcher
                 .explain(&query, h.doc)
                 .map(|e| as_opensearch_names_it(&e))
-                // ALLOC: error path; one message.
-                .map_err(|e| e.to_string())
         })
         // ALLOC: one explanation a hit, at most the result window.
         .collect()

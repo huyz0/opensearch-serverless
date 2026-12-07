@@ -70,7 +70,7 @@ impl Paging {
         Self {
             page_size,
             demand: config.demand_paging && pager_supports(config.page_size),
-            spill_min: if cache.has_disk() {
+            spill_min: if cfg!(unix) && cache.has_disk() {
                 config.spill_min_bytes
             } else {
                 None
@@ -193,7 +193,8 @@ mod tests {
             layout: None,
             uuid: "u".to_owned(),
             number_of_shards: 1,
-            mapping: crate::shared_mapping::shared_of(Some(mapping.as_bytes())).expect("mapping"),
+            mapping: crate::shared_mapping::shared_of(Some(mapping.as_bytes()), false)
+                .expect("mapping"),
             settings: oss_format::ClusterSettings::default(),
         }
     }
@@ -316,6 +317,23 @@ mod tests {
             estimate(&ivf, &model, &paging, &|_| false),
             estimate(&raw, &model, &paging, &|_| false) + table,
         );
+    }
+
+    #[test]
+    fn disk_tier_spills_files_only_where_the_engine_can_map_them() {
+        let tmp = oss_testkit::TempDir::new("open-cost-spill");
+        let spill_min = 1 << 20;
+        let cache = PageCache::new(lucene_store::page_cache::PageCacheConfig {
+            demand_paging: false,
+            disk_dir: Some(tmp.path().join("cache")),
+            spill_min_bytes: Some(spill_min),
+            ..lucene_store::page_cache::PageCacheConfig::default()
+        })
+        .expect("cache");
+        let paging = Paging::of(&cache);
+        assert!(!paging.demand);
+        assert_eq!(paging.spill_min, cfg!(unix).then_some(spill_min));
+        assert_eq!(paging.reads_whole(spill_min), !cfg!(unix));
     }
 
     #[test]

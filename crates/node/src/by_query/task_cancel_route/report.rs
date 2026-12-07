@@ -150,7 +150,13 @@ mod tests {
         report.record("garbled", "{");
         report.record("empty", r#"{"nodes":{}}"#);
         report.fail_response("bad-error", br#"{"error":"invalid"}"#);
-        report.fail_response("oversized", &[b' '; 4097]);
+        let mut denied =
+            br#"{"error":{"type":"security_exception","reason":"denied","root_cause":[]}}"#
+                .to_vec();
+        denied.resize(4096, b' ');
+        report.fail_response("denied", &denied);
+        denied.push(b' ');
+        report.fail_response("oversized", &denied);
         report.record(
             "registered",
             r#"{"nodes":{"registered":{"tasks":{"registered:8":{"id":8},"registered:9":{"id":9}}}}}"#,
@@ -161,11 +167,16 @@ mod tests {
             json!({"registered:8": {"id": 8}, "registered:9": {"id": 9}})
         );
         let failures = body["node_failures"].as_array().unwrap();
-        assert_eq!(failures.len(), 3);
+        assert_eq!(failures.len(), 4);
+        assert_eq!(failures[2]["node_id"], "denied");
+        assert_eq!(
+            failures[2]["caused_by"],
+            json!({"type": "security_exception", "reason": "denied"})
+        );
         for (failure, id, reason) in [
             (&failures[0], "garbled", "response"),
             (&failures[1], "bad-error", "failure"),
-            (&failures[2], "oversized", "failure"),
+            (&failures[3], "oversized", "failure"),
         ] {
             assert_eq!(
                 *failure,
@@ -191,10 +202,13 @@ mod tests {
         impl Write for DisconnectAfterHeader {
             fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
                 self.writes += 1;
-                if self.writes == 1 {
-                    return Ok(bytes.len());
+                if self.writes == 2 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "client disconnected",
+                    ));
                 }
-                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+                Ok(bytes.len())
             }
 
             fn flush(&mut self) -> io::Result<()> {
@@ -212,6 +226,12 @@ mod tests {
             r#"{"nodes":{"second":{"tasks":{"second:1":{"id":1}}}}}"#,
         );
         assert_eq!(report.output.writes, 2);
-        assert!(report.finish().is_err());
+        let error = report.finish().err().expect("original write error");
+        assert_eq!(error.status(), 500);
+        let mut body = Vec::new();
+        error.write_body(&mut body).expect("error JSON");
+        let body: Value = serde_json::from_slice(&body).expect("valid error response");
+        assert_eq!(body["error"]["type"], "io_exception");
+        assert_eq!(body["error"]["reason"], "client disconnected");
     }
 }

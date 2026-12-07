@@ -104,3 +104,61 @@ fn shard_totals(
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_indices_accept_legacy_string_numbers_and_ignore_other_entries() {
+        let record = br#"{
+            "indices": {
+                "skip": [],
+                "kept": {"shards": [
+                    {"shard":"2","files":{"a":{},"b":{}},"lengths":{"a":"14","b":6}},
+                    {"shard":3,"files":{"c":{}}}
+                ]}
+            },
+            "unknown":{"value":true}
+        }"#;
+        let mut totals = Vec::new();
+        visit_snapshot_file_totals(
+            record,
+            |name| name == "kept",
+            |name, shard, files, bytes| totals.push((name.to_owned(), shard, files, bytes)),
+        )
+        .expect("legacy and current totals");
+        assert_eq!(
+            totals,
+            [("kept".to_owned(), 2, 2, 20), ("kept".to_owned(), 3, 1, 0)]
+        );
+    }
+
+    #[test]
+    fn malformed_selected_shards_cannot_be_reported_as_empty() {
+        for (shards, reason) in [
+            (r#"{}"#, "shards are an array"),
+            (r#"[false]"#, "captured shard is an object"),
+            (r#"[{"shard":false}]"#, "no valid number"),
+            (r#"[{"shard":"bad"}]"#, "no valid number"),
+            (r#"[{"shard":-1}]"#, "no valid number"),
+            (r#"[{"files":{}}]"#, "has no number"),
+            (
+                r#"[{"shard":0,"lengths":{"a":false}}]"#,
+                "non-negative number",
+            ),
+            (r#"[{"shard":0,"lengths":{"a":-1}}]"#, "non-negative number"),
+        ] {
+            let record = format!(r#"{{"indices":{{"i":{{"shards":{shards}}}}}}}"#);
+            let error = visit_snapshot_file_totals(
+                record.as_bytes(),
+                |_| true,
+                |_, _, _, _| {
+                    panic!("invalid shard must not be reported");
+                },
+            )
+            .expect_err("invalid shard");
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+    }
+}

@@ -63,10 +63,10 @@ impl ShardSlot {
     pub(super) fn open(
         key: ShardKey,
         term: i64,
-        (mapping, unmapped_as_text, codec, gc_deletes): (
+        (mapping, unmapped_as_text, format, gc_deletes): (
             Arc<Mapping>,
             bool,
-            oss_writer::index::knn::StoredFieldsCodec,
+            oss_writer::index::knn::WriterFormat,
             Option<u64>,
         ),
         (modules, models): (
@@ -86,9 +86,12 @@ impl ShardSlot {
         fill(&owner)?;
         let cell = Cell::try_new(owner, |dir| {
             let (w, derived) =
-                oss_writer::index::knn::open_writer_with_codec(dir, &mapping, codec)?;
+                oss_writer::index::knn::open_writer_with_format(dir, &mapping, format)?;
             Shard::new(dir, w, mapping, term, Box::new(clock)).map(|s| {
                 let mut s = s.with_derived_source(derived).with_gc_deletes(gc_deletes);
+                if !format.index_knn {
+                    s = s.with_exact_knn();
+                }
                 if let Some(models) = models {
                     s = s.with_models(models);
                 }
@@ -318,23 +321,24 @@ impl ShardSlot {
         })
     }
 
-    /// Whether this mapping can be represented by the current tail indexer.
-    /// Vector writes require publication until that indexer supports vectors.
+    /// Whether the tail indexer can serve the shard's mapped vectors.
+    /// Graph fields still require a published commit.
     pub(super) fn tail_searchable(&self) -> bool {
-        fn leaf_has_vectors(leaf: &oss_writer::mapping::Leaf) -> bool {
-            leaf.ty() == oss_writer::mapping::FieldType::Knn
+        fn leaf_has_graph(leaf: &oss_writer::mapping::Leaf, index_knn: bool) -> bool {
+            (leaf.ty() == oss_writer::mapping::FieldType::Knn
+                && !leaf.uses_exact_knn_values(index_knn))
                 || leaf
                     .multi_fields()
                     .iter()
-                    .any(|(_, sub)| leaf_has_vectors(sub))
+                    .any(|(_, sub)| leaf_has_graph(sub, index_knn))
         }
-        fn has_vectors(object: &oss_writer::mapping::Object) -> bool {
+        fn has_graph(object: &oss_writer::mapping::Object, index_knn: bool) -> bool {
             object.children().iter().any(|(_, mapper)| match mapper {
-                oss_writer::mapping::Mapper::Object(child) => has_vectors(child),
-                oss_writer::mapping::Mapper::Leaf(leaf) => leaf_has_vectors(leaf),
+                oss_writer::mapping::Mapper::Object(child) => has_graph(child, index_knn),
+                oss_writer::mapping::Mapper::Leaf(leaf) => leaf_has_graph(leaf, index_knn),
             })
         }
         self.cell
-            .with_dependent(|_, shard| !has_vectors(shard.mapping().root()))
+            .with_dependent(|_, shard| !has_graph(shard.mapping().root(), shard.index_knn()))
     }
 }

@@ -72,6 +72,7 @@ pub use crate::mapping_types::{Engine, FieldType, Join, KnnField, Space};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mapping {
     fields: BTreeMap<String, Field>,
+    exact_knn: bool,
     /// The full paths of the `nested` objects.
     nested: BTreeSet<String>,
     /// The fields some `copy_to` names, whose source paths include the copying fields'.
@@ -89,6 +90,9 @@ pub struct Mapping {
 }
 
 pub use crate::mapping_error::MappingError;
+
+#[path = "mapping_field.rs"]
+mod field;
 
 impl Mapping {
     /// Reads the mapping from its escaped form in a descriptor.
@@ -119,11 +123,22 @@ impl Mapping {
     /// analyzers `pins`: a `text` field that names one is searched with it,
     /// and any other analyzer leaves the field unsupported.
     pub fn from_json_pinned(json: &str, pins: &[String]) -> Result<Self, MappingError> {
+        Self::parse(json, pins, false)
+    }
+
+    pub(crate) fn parse(
+        json: &str,
+        pins: &[String],
+        exact_knn: bool,
+    ) -> Result<Self, MappingError> {
         let mut rec = Recorder::new(MAX_MAPPING_BYTES);
         let mut tokenizer = Tokenizer::new(Limits::default());
         tokenizer.feed(json.as_bytes(), &mut rec)?;
         tokenizer.finish(&mut rec)?;
-        let mut mapping = Mapping::default();
+        let mut mapping = Mapping {
+            exact_knn,
+            ..Mapping::default()
+        };
         let mut p = rec.parser();
         if p.next_token() != Some(Kind::StartObject) {
             return Err(MappingError("not an object".into()));
@@ -279,202 +294,6 @@ impl Mapping {
             }
             _ => {}
         }
-    }
-
-    /// One field's definition: on its start, reads to its end.
-    fn field(
-        &mut self,
-        p: &mut Parser<'_>,
-        (name, multi_of): (&str, Option<&str>),
-        pins: &[String],
-    ) -> Result<(), MappingError> {
-        let mut fetch = Fetch::default();
-        let mut ty = None;
-        let mut indexed = true;
-        let mut doc_values = true;
-        let mut options = None;
-        let mut dimension = None;
-        let mut scaling = None;
-        let mut space = None;
-        let mut byte = false;
-        let mut engine = None;
-        let mut method = None;
-        let mut model = None;
-        let mut positive = true;
-        let mut relations = None;
-        let mut alias_path = None;
-        let mut format = None;
-        let (mut analyzer, mut search, mut quote) = (None, None, None);
-        while let Some(Kind::FieldName) = p.next_token() {
-            let key = p.text();
-            p.next_token();
-            let text = p.text();
-            match key {
-                "type" => ty = Some(text),
-                "path" => alias_path = Some(text),
-                "index" => indexed = text != "false",
-                "doc_values" => doc_values = text != "false",
-                "dimension" => dimension = text.parse::<u32>().ok(),
-                "scaling_factor" => scaling = text.parse::<f64>().ok(),
-                "space_type" => space = Some(text),
-                "data_type" => byte = text.eq_ignore_ascii_case("byte"),
-                "model_id" => model = Some(text),
-                "positive_score_impact" => positive = text != "false",
-                "relations" if p.current_token() == Some(Kind::StartObject) => {
-                    relations = Some(crate::mapping_types::read_relations(p));
-                }
-                "method" if p.current_token() == Some(Kind::StartObject) => {
-                    while let Some(Kind::FieldName) = p.next_token() {
-                        let inner = p.text();
-                        p.next_token();
-                        match inner {
-                            "space_type" => space = Some(p.text()),
-                            "engine" => engine = Some(p.text()),
-                            "name" => method = Some(p.text()),
-                            _ => {}
-                        }
-                        p.skip_children();
-                    }
-                }
-                "analyzer" => analyzer = Some(text),
-                "search_analyzer" => search = Some(text),
-                "search_quote_analyzer" => quote = Some(text),
-                "format" => format = Some(text),
-                "normalizer" => options = Some(key),
-                "ignore_above" => fetch.ignore_above = text.parse().ok(),
-                // A `geo_point`'s, as the writer keeps it: `{"lat":..,"lon":..}`. The
-                // `fields` API does not read it, so it is skipped.
-                "null_value" if p.current_token() == Some(Kind::StartObject) => {
-                    p.skip_children();
-                }
-                "null_value" => fetch.unserved = Some("null_value"),
-                "store" if text == "true" => fetch.stored = true,
-                "ignore_malformed" if text == "true" => fetch.ignore_malformed = true,
-                "coerce" if text == "false" => fetch.unserved = Some("coerce"),
-                "ignore_z_value" if text == "false" => fetch.strict_z = true,
-                "index_prefixes" => {
-                    fetch.unserved = Some("index_prefixes");
-                    p.skip_children();
-                }
-                "index_phrases" if text == "true" => fetch.unserved = Some("index_phrases"),
-                "copy_to" => self.copy_to(p),
-                "properties" => {
-                    // ALLOC: one prefix an object field, at most MAX_FIELDS.
-                    let prefix = format!("{name}.");
-                    self.properties(p, (&prefix, None), pins)?;
-                }
-                "fields" => {
-                    // ALLOC: one prefix a field with multi-fields, at most MAX_FIELDS.
-                    let prefix = format!("{name}.");
-                    self.properties(p, (&prefix, Some(name)), pins)?;
-                }
-                _ => p.skip_children(),
-            }
-        }
-        if let Some(text) = format {
-            match crate::mapping_dates::DateFormats::of(text).filter(|_| ty == Some("date")) {
-                Some(f) => {
-                    fetch.date_format = Some(f);
-                    fetch.unserved = Some("format");
-                    // ALLOC: one name a pattern date field, at most MAX_FIELDS.
-                    self.pattern_dates.insert(name.to_owned());
-                }
-                None => options = options.or(Some("format")),
-            }
-        }
-        if ty == Some("alias") {
-            return self.alias(name, alias_path);
-        }
-        if ty == Some("nested") {
-            if self.nested.len() >= MAX_FIELDS {
-                // ALLOC: error path; one message.
-                return Err(MappingError(format!("more than [{MAX_FIELDS}] fields")));
-            }
-            // ALLOC: one path a nested object, at most MAX_FIELDS.
-            self.nested.insert(name.to_owned());
-            // ALLOC: one path a nested object, at most MAX_FIELDS.
-            self.objects.insert(name.to_owned());
-            return Ok(());
-        }
-        let Some(ty) = ty.filter(|t| *t != "object") else {
-            // An object field, typed or not: its sub-fields are already in.
-            if self.objects.len() < MAX_FIELDS {
-                // ALLOC: one path an object, at most MAX_FIELDS.
-                self.objects.insert(name.to_owned());
-            }
-            return Ok(());
-        };
-        // A pin the index holds, named by the analyzer and by no other
-        // search analyzer, is how the field is searched.
-        let pinned = analyzer
-            .filter(|a| {
-                ty == "text"
-                    && (pins.iter().any(|p| p == a) || oss_doc::lucene::builtin::is_builtin(a))
-            })
-            .filter(|a| search.is_none_or(|s| s == *a) && quote.is_none_or(|q| q == *a));
-        if pinned.is_none() {
-            if analyzer.is_some_and(|a| a != "standard") {
-                options = options.or(Some("analyzer"));
-            }
-            if search.is_some_and(|a| a != "standard") {
-                options = options.or(Some("search_analyzer"));
-            }
-            if quote.is_some() {
-                options = options.or(Some("search_quote_analyzer"));
-            }
-        }
-        let is_knn = ty == "knn_vector";
-        if ty == "join" {
-            fetch.unserved = Some("join");
-            let (fields, join) =
-                crate::mapping_types::join_fields(name, relations.unwrap_or_default());
-            self.fields.extend(fields);
-            self.join = Some(join);
-        }
-        let rank_feature = (ty == "rank_feature" && options.is_none()).then_some(positive);
-        let ty = FieldType::of(ty, options, scaling);
-        if self.fields.len() >= MAX_FIELDS {
-            // ALLOC: error path; one message.
-            return Err(MappingError(format!("more than [{MAX_FIELDS}] fields")));
-        }
-        let model = model.filter(|_| is_knn);
-        if let Some(id) = model {
-            // ALLOC: one entry a model-mapped field, at most MAX_FIELDS.
-            self.models.insert(name.to_owned(), id.to_owned());
-        }
-        self.fields.insert(
-            // ALLOC: one name a field, at most MAX_FIELDS.
-            name.to_owned(),
-            Field {
-                ty,
-                // ALLOC: one name a pinned field, at most MAX_FIELDS.
-                analyzer: pinned.map(str::to_owned),
-                indexed,
-                doc_values,
-                rank_feature,
-                fetch: Fetch {
-                    // ALLOC: one name a multi-field, at most MAX_FIELDS.
-                    parent: multi_of.map(str::to_owned),
-                    ..fetch
-                },
-                // A model-mapped field holds no dimension: the model does.
-                knn: dimension
-                    .or(model.map(|_| 0))
-                    .filter(|_| is_knn)
-                    .map(|dimension| {
-                        let mut field = KnnField::named(
-                            dimension,
-                            space,
-                            model.map_or(engine, |_| Some("faiss")),
-                        )
-                        .with_byte(byte);
-                        field.disk_hnsw =
-                            field.engine == Engine::Extended && method == Some("disk_hnsw");
-                        field
-                    }),
-            },
-        );
-        Ok(())
     }
 }
 

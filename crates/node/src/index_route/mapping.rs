@@ -55,6 +55,17 @@ const PUT_PARAMS: &[&str] = &[
 /// The acknowledgement of an update.
 const ACKNOWLEDGED: &[u8] = br#"{"acknowledged":true}"#;
 
+fn knn_from_descriptor(settings: &[u8], budget: &MemoryBudget) -> Result<bool, RestError> {
+    if settings.is_empty() {
+        return Ok(true);
+    }
+    let _permit = budget
+        .try_reserve(Pool::RequestBodies, settings.len().saturating_mul(64))
+        .map_err(|error| RestError::circuit_breaking(&error, "index settings"))?;
+    // ALLOC: parsing this descriptor's bounded settings under the request permit.
+    Ok(crate::writer::stored_codec::of(settings).index_knn)
+}
+
 pub(super) fn not_found(index: &str) -> RestError {
     crate::get_route::index_not_found(index)
 }
@@ -137,8 +148,12 @@ impl IndexService {
             let Target::Index(record) = target else {
                 return Err(not_found(index));
             };
+            let index_knn = self
+                .knn_on()
+                .then(|| knn_from_descriptor(record.settings, budget))
+                .transpose()?;
             let options = ParseOptions {
-                knn: self.knn_on().then_some(true),
+                knn: index_knn,
                 knn_models: self.knn_on() && self.model_refs.is_some(),
                 geo: self.geo,
                 percolator: cfg!(feature = "reader"),

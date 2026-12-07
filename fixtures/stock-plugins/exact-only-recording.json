@@ -1,0 +1,167 @@
+{
+  "opensearch": "3.10.0",
+  "knn": "3.10.0.0",
+  "cases": [
+    {
+      "method": "PUT",
+      "path": "/flat",
+      "request": {
+        "settings": {
+          "index.knn": false
+        },
+        "mappings": {
+          "properties": {
+            "v": {
+              "type": "knn_vector",
+              "dimension": 2
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "acknowledged": true,
+        "shards_acknowledged": true,
+        "index": "flat"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/flat/_doc/a?refresh=true",
+      "request": {
+        "v": [
+          1,
+          0
+        ]
+      },
+      "status": 201,
+      "response": {
+        "_id": "a",
+        "result": "created"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/flat/_doc/b?refresh=true",
+      "request": {
+        "v": [
+          2,
+          0
+        ]
+      },
+      "status": 201,
+      "response": {
+        "_id": "b",
+        "result": "created"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/flat/_mapping",
+      "request": null,
+      "status": 200,
+      "response": {
+        "flat": {
+          "mappings": {
+            "properties": {
+              "v": {
+                "type": "knn_vector",
+                "doc_values": true,
+                "dimension": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat/_search",
+      "request": {
+        "size": 2,
+        "query": {
+          "knn": {
+            "v": {
+              "vector": [
+                1,
+                0
+              ],
+              "k": 2
+            }
+          }
+        }
+      },
+      "status": 400,
+      "response": {
+        "type": "search_phase_execution_exception",
+        "reason": "failed to create query: Field 'v' is not built for ANN search.",
+        "cause": "Field 'v' is not built for ANN search."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat/_search",
+      "request": {
+        "size": 2,
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "l2"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 1.0
+          },
+          {
+            "_id": "b",
+            "_score": 0.5
+          }
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/wrong",
+      "request": {
+        "settings": {
+          "index.knn": false
+        },
+        "mappings": {
+          "properties": {
+            "v": {
+              "type": "knn_vector",
+              "dimension": 2,
+              "method": {
+                "name": "hnsw",
+                "engine": "lucene"
+              }
+            }
+          }
+        }
+      },
+      "status": 400,
+      "response": {
+        "type": "mapper_parsing_exception",
+        "reason": "Cannot set modelId or method parameters when index.knn setting is false"
+      }
+    }
+  ]
+}

@@ -25,6 +25,7 @@ use crate::mapping::{Engine, KnnField, Space};
 use model::{check_model_method, check_model_query, model_field};
 
 mod byte;
+mod exact;
 pub mod explain;
 mod model;
 pub mod models;
@@ -212,6 +213,7 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
         }
         None => (field, None),
     };
+    exact::check_storage(knn, field)?;
     traversal::check_extended(knn, scope, cx, field.engine)?;
     let dimension = field.dimension;
     if usize::try_from(dimension).ok() != Some(knn.vector.len()) {
@@ -223,14 +225,6 @@ fn check(knn: &Knn, cx: &QueryContext<'_>, scope: Option<&str>) -> Result<KnnFie
     }
     if field.byte {
         byte::check_query(knn)?;
-    }
-    if knn.script_space.is_some_and(|space| space != field.space) {
-        // ALLOC: error path; one message.
-        return Err(illegal(format!(
-            "[script_score] the [knn_score] script's [space_type] is not the space of [{}], which is [{}]",
-            knn.field,
-            field.space.name()
-        )));
     }
     if let Some(method) = &knn.method_parameters {
         match nlist {
@@ -472,6 +466,9 @@ pub(crate) fn radial(knn: &Knn, cx: &QueryContext<'_>) -> Result<Clause, Failure
     }
     let scope = cx.knn.and_then(|r| r.scope(knn));
     let field = check(knn, cx, scope)?;
+    if field.exact_only {
+        return exact::query(knn, cx, scope);
+    }
     let min_score = threshold(knn.mode, field.space)?;
     if knn.script_space.is_none() {
         stats::record(knn.mode, knn.filter.is_some());

@@ -21,6 +21,7 @@ mod digest;
 mod flush;
 mod get;
 mod growth;
+mod knn_mode;
 mod merge;
 mod percolate;
 mod replay;
@@ -107,6 +108,7 @@ pub struct Shard<'d> {
     dir: &'d dyn Directory,
     writer: IndexWriter<'d>,
     indexer: Indexer,
+    index_knn: bool,
     fast: FastIngest,
     mapping: Arc<Mapping>,
     growth: Option<Mapping>,
@@ -154,6 +156,7 @@ impl<'d> Shard<'d> {
             dir,
             writer,
             indexer: Indexer::new(),
+            index_knn: true,
             fast: FastIngest::new(),
             mapping: mapping.into(),
             growth: None,

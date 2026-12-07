@@ -57,8 +57,8 @@ pub(super) struct Opening<'a> {
     pub(super) modules: Option<&'a dyn PinnedModules>,
     /// Its `index.percolator.map_unmapped_fields_as_text`.
     pub(super) unmapped_as_text: bool,
-    /// The stored-field codec for new segments.
-    pub(super) codec: oss_writer::index::knn::StoredFieldsCodec,
+    /// The stored-field and vector format for new segments.
+    pub(super) format: oss_writer::index::knn::WriterFormat,
     /// How long an in-memory delete version survives.
     pub(super) gc_deletes: Option<u64>,
 }
@@ -106,7 +106,7 @@ impl WriterRole {
                 mapping: mapping.into(),
                 modules: None,
                 unmapped_as_text: false,
-                codec: Default::default(),
+                format: Default::default(),
                 gc_deletes: Some(oss_writer::index::GC_DELETES_MILLIS),
             },
             |_| Ok(()),
@@ -159,7 +159,7 @@ impl WriterRole {
             (
                 opening.mapping,
                 opening.unmapped_as_text,
-                opening.codec,
+                opening.format,
                 opening.gc_deletes,
             ),
             (opening.modules, models),

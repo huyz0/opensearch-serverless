@@ -27,6 +27,7 @@ pub mod json;
 mod knn;
 mod knn_admission;
 mod knn_encoder;
+pub(crate) mod knn_exact;
 mod knn_faiss;
 mod knn_origin;
 mod knn_template_compare;

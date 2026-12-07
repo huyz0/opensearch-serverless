@@ -1,0 +1,607 @@
+{
+  "opensearch": "3.10.0",
+  "knn": "3.10.0.0",
+  "cases": [
+    {
+      "method": "PUT",
+      "path": "/flat",
+      "request": {
+        "settings": {
+          "index.knn": false
+        }
+      },
+      "status": 200,
+      "response": {
+        "acknowledged": true,
+        "shards_acknowledged": true,
+        "index": "flat"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/flat/_mapping",
+      "request": {
+        "properties": {
+          "v": {
+            "type": "knn_vector",
+            "dimension": 2
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "acknowledged": true
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/flat/_mapping",
+      "request": null,
+      "status": 200,
+      "response": {
+        "flat": {
+          "mappings": {
+            "properties": {
+              "v": {
+                "type": "knn_vector",
+                "doc_values": true,
+                "dimension": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/flat/_mapping",
+      "request": {
+        "properties": {
+          "other": {
+            "type": "knn_vector",
+            "dimension": 2,
+            "method": {
+              "name": "hnsw",
+              "engine": "lucene"
+            }
+          }
+        }
+      },
+      "status": 400,
+      "response": {
+        "type": "illegal_argument_exception",
+        "reason": "Cannot set modelId or method parameters when index.knn setting is false"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/flat/_mapping",
+      "request": {
+        "properties": {
+          "other": {
+            "type": "knn_vector",
+            "model_id": "missing"
+          }
+        }
+      },
+      "status": 400,
+      "response": {
+        "type": "illegal_argument_exception",
+        "reason": "Cannot set modelId or method parameters when index.knn setting is false"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/flat-dv-false",
+      "request": {
+        "mappings": {
+          "properties": {
+            "v": {
+              "type": "knn_vector",
+              "dimension": 2,
+              "doc_values": false
+            }
+          }
+        },
+        "settings": {
+          "index.knn": false
+        }
+      },
+      "status": 200,
+      "response": {
+        "acknowledged": true,
+        "shards_acknowledged": true,
+        "index": "flat-dv-false"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/flat-dv-false/_mapping",
+      "request": null,
+      "status": 200,
+      "response": {
+        "flat-dv-false": {
+          "mappings": {
+            "properties": {
+              "v": {
+                "type": "knn_vector",
+                "doc_values": true,
+                "dimension": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/flat-dv-false/_doc/a?refresh=true",
+      "request": {
+        "v": [
+          1,
+          0
+        ]
+      },
+      "status": 201,
+      "response": {
+        "_id": "a",
+        "result": "created"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/implicit",
+      "request": {
+        "mappings": {
+          "properties": {
+            "v": {
+              "type": "knn_vector",
+              "dimension": 2
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "acknowledged": true,
+        "shards_acknowledged": true,
+        "index": "implicit"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/implicit/_mapping",
+      "request": null,
+      "status": 200,
+      "response": {
+        "implicit": {
+          "mappings": {
+            "properties": {
+              "v": {
+                "type": "knn_vector",
+                "doc_values": true,
+                "dimension": 2
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/flat/_doc/a?refresh=true",
+      "request": {
+        "v": [
+          1,
+          0
+        ]
+      },
+      "status": 201,
+      "response": {
+        "_id": "a",
+        "result": "created"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat/_search",
+      "request": {
+        "query": {
+          "knn": {
+            "v": {
+              "vector": [
+                1,
+                0
+              ],
+              "k": 2
+            }
+          }
+        }
+      },
+      "status": 400,
+      "response": {
+        "type": "search_phase_execution_exception",
+        "reason": "all shards failed",
+        "cause": "Field 'v' is not built for ANN search."
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/implicit/_doc/a?refresh=true",
+      "request": {
+        "v": [
+          1,
+          0
+        ]
+      },
+      "status": 201,
+      "response": {
+        "_id": "a",
+        "result": "created"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/implicit/_search",
+      "request": {
+        "query": {
+          "knn": {
+            "v": {
+              "vector": [
+                1,
+                0
+              ],
+              "k": 2
+            }
+          }
+        }
+      },
+      "status": 400,
+      "response": {
+        "type": "search_phase_execution_exception",
+        "reason": "all shards failed",
+        "cause": "Field 'v' is not built for ANN search."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat/_search",
+      "request": {
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "l2"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat/_search",
+      "request": {
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "l1"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat/_search",
+      "request": {
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "linf"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat/_search",
+      "request": {
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "cosinesimil"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat/_search",
+      "request": {
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "innerproduct"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 2.0
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat-dv-false/_search",
+      "request": {
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "l2"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat-dv-false/_search",
+      "request": {
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "l1"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat-dv-false/_search",
+      "request": {
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "linf"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat-dv-false/_search",
+      "request": {
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "cosinesimil"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 1.0
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/flat-dv-false/_search",
+      "request": {
+        "query": {
+          "script_score": {
+            "query": {
+              "match_all": {}
+            },
+            "script": {
+              "lang": "knn",
+              "source": "knn_score",
+              "params": {
+                "field": "v",
+                "query_value": [
+                  1,
+                  0
+                ],
+                "space_type": "innerproduct"
+              }
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "hits": [
+          {
+            "_id": "a",
+            "_score": 2.0
+          }
+        ]
+      }
+    }
+  ]
+}

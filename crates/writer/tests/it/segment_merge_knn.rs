@@ -5,8 +5,9 @@
 use std::sync::Arc;
 
 use lucene_search::directory_reader::DirectoryReader;
+use lucene_search::reader::LeafReader;
 use lucene_store::ByteBuffersDirectory;
-use oss_writer::index::knn::open_writer;
+use oss_writer::index::knn::{WriterFormat, open_writer, open_writer_with_format};
 use oss_writer::index::{Expect, MergeGate, MergeGuard, MergeSettings, Shard};
 use oss_writer::mapping::{Mapping, ParseOptions};
 
@@ -73,4 +74,72 @@ fn a_merged_knn_shard_holds_every_vector_in_fewer_segments() {
     }
     firsts.sort_unstable();
     assert_eq!(firsts, (0..40).collect::<Vec<u32>>(), "every vector, once");
+}
+
+#[test]
+fn a_reopened_exact_only_index_merges_binary_vectors_without_ann_files() {
+    let mapping = Mapping::parse_with(
+        br#"{"properties":{"v":{"type":"knn_vector","dimension":2}}}"#,
+        ParseOptions {
+            knn: Some(false),
+            ..ParseOptions::default()
+        },
+    )
+    .expect("mapping");
+    let stored = mapping.to_json();
+    let dir = ByteBuffersDirectory::new();
+    for start in [0u16, 20] {
+        let mapping = Mapping::from_descriptor(Some(&stored)).expect("stored mapping");
+        let (writer, derived) = open_writer_with_format(
+            &dir,
+            &mapping,
+            WriterFormat {
+                index_knn: false,
+                ..WriterFormat::default()
+            },
+        )
+        .expect("writer");
+        assert!(!derived);
+        let mut shard = Shard::new(&dir, writer, mapping, 1, Box::new(|| 0))
+            .expect("shard")
+            .with_exact_knn()
+            .with_merging(
+                MergeSettings {
+                    segments_per_tier: 4,
+                    max_merge_at_once: 4,
+                    max_merged_segment_bytes: 64 << 20,
+                },
+                Arc::new(Open),
+            );
+        for i in start..start.saturating_add(20) {
+            let body = format!(r#"{{"v":[{i},-2.5]}}"#);
+            shard
+                .index(&i.to_string(), body.as_bytes(), false, &Expect::default())
+                .expect("indexed");
+            shard.refresh().expect("refresh");
+        }
+    }
+    let reader = DirectoryReader::open(&dir).expect("open");
+    let segments = reader.segment_readers();
+    assert!(segments.len() < 20, "{} segments", segments.len());
+    let mut observed = Vec::new();
+    for segment in segments {
+        let info = segment.field_infos().field_by_name("v").expect("field v");
+        assert_eq!(info.vector_dimension, 0);
+        assert!(segment.knn_vectors_for(info.number).unwrap().is_none());
+        let mut values = segment.binary_doc_values("v").unwrap().unwrap();
+        for doc in 0..segment.max_doc {
+            assert!(values.advance_exact(doc).unwrap());
+            let bytes = values.binary_value();
+            observed.push(u32::from_be_bytes(bytes[..4].try_into().unwrap()));
+            assert_eq!(&bytes[4..], &(-2.5f32).to_be_bytes());
+        }
+    }
+    observed.sort_unstable();
+    assert_eq!(
+        observed,
+        (0..40u16)
+            .map(|i| f32::from(i).to_bits())
+            .collect::<Vec<_>>()
+    );
 }

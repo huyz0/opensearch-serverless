@@ -200,6 +200,8 @@ pub struct KnnField {
     pub byte: bool,
     /// Whether the extended method is Disk HNSW.
     pub disk_hnsw: bool,
+    /// Whether the index stores the values without an ANN graph.
+    pub exact_only: bool,
 }
 
 impl KnnField {
@@ -227,6 +229,7 @@ impl KnnField {
             },
             byte: false,
             disk_hnsw: false,
+            exact_only: false,
         }
     }
 }

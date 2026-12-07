@@ -63,6 +63,17 @@ impl Leaf {
         self.ty
     }
 
+    /// Whether this field uses binary vector values given the index's
+    /// `index.knn` setting. An older graph field on a disabled index lacks
+    /// the canonical `doc_values: true` from exact-only admission.
+    pub fn uses_exact_knn_values(&self, index_knn: bool) -> bool {
+        !index_knn
+            && self.ty == FieldType::Knn
+            && self.get("doc_values").is_some_and(Value::flag)
+            && !matches!(self.get("method"), Some(Value::Method(_)))
+            && self.get("model_id").and_then(Value::text).is_none()
+    }
+
     /// A parameter's value, by name.
     pub fn get(&self, name: &str) -> Option<&Value> {
         let i = self.ty.defs().iter().position(|d| d.name == name)?;
