@@ -153,7 +153,7 @@ fn rescore_is_a_bool_or_an_object_with_an_oversample_factor() {
     for (rescore, expected) in [
         ("true", Enabled(None)),
         ("false", Disabled),
-        ("{}", Enabled(None)),
+        ("{}", Enabled(Some(1.0))),
         (r#"{"oversample_factor":2}"#, Enabled(Some(2.0))),
         (r#"{"oversample_factor":100}"#, Enabled(Some(100.0))),
     ] {

@@ -167,6 +167,38 @@ fn a_null_removes_and_preserve_existing_keeps() {
     assert!(!stored(&r).0.contains("refresh_interval"));
 }
 
+#[test]
+fn knn_index_effort_round_trips_and_null_clears_it() {
+    let r = rig();
+    let create = r#"{"settings":{"index.knn":true,"index.knn.algo_param.ef_search":"02"}}"#;
+    let reply = call(&r, "PUT", "/kn-effort", Some(create));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let created = call(&r, "GET", "/kn-effort/_settings?flat_settings=true", None);
+    assert!(
+        created
+            .text()
+            .contains(r#""index.knn.algo_param.ef_search":"02""#)
+    );
+    let set = r#"{"index.knn.algo_param.ef_search":"02"}"#;
+    let reply = call(&r, "PUT", "/a/_settings", Some(set));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let settings = oss_format::ClusterSettings::parse(stored(&r).0.as_bytes()).expect("parses");
+    assert_eq!(
+        settings.get("index.knn.algo_param.ef_search"),
+        Some(&oss_format::Setting::Value("02".to_owned()))
+    );
+    for invalid in [
+        r#"{"index.knn.algo_param.ef_search":1}"#,
+        r#"{"index.knn.algo_param.ef_search":" 2 "}"#,
+    ] {
+        let reply = call(&r, "PUT", "/a/_settings", Some(invalid));
+        assert_eq!(reply.status, 400, "{}", reply.text());
+    }
+    let clear = r#"{"index.knn.algo_param.ef_search":null}"#;
+    assert_eq!(call(&r, "PUT", "/a/_settings", Some(clear)).status, 200);
+    assert!(!stored(&r).0.contains("index.knn.algo_param.ef_search"));
+}
+
 // docs/specs/index-blocks AC-3, AC-4
 #[test]
 fn a_write_block_set_through_the_route_is_what_a_bulk_reads_and_false_lifts_it() {

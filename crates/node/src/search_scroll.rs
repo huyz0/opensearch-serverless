@@ -17,10 +17,8 @@ use std::time::Instant;
 use oss_blob::BlobStore;
 use oss_format::PointInTime;
 use oss_reader::dsl::SearchSource;
-use oss_reader::dsl::search_after::AfterValue;
 use oss_reader::failure::{SearchError, ShardFailure};
-use oss_reader::response::write_response_with;
-use oss_reader::search::{SortValue, hits_bytes, search_with};
+use oss_reader::search::{hits_bytes_at_effort, search_at_effort};
 use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
 
 use super::scope::ReadView;
@@ -29,6 +27,9 @@ use super::scroll_request::{asks_dfs, cannot_parse, flag, page_source, read_body
 use super::uri_query::route::preferred;
 use super::{Answer, SearchService, frozen, send};
 use crate::time_value::{MAX_KEEP_ALIVE_MILLIS, time_millis};
+
+#[path = "search_scroll_page.rs"]
+mod page;
 
 /// What freezes an index for a scroll and releases the view after.
 pub trait ScrollViews: Send + Sync {
@@ -113,6 +114,23 @@ fn now_millis() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+fn capture_scroll_effort(
+    state: &mut ScrollState,
+    source: &SearchSource,
+    meta: &oss_reader::IndexMeta,
+) -> oss_reader::knn::SearchEffort {
+    if let Some(effort) = state.effort {
+        return effort.into();
+    }
+    let effort = if oss_reader::knn::needs_index_effort(source, &meta.mapping) {
+        oss_reader::knn::index_effort(&meta.settings)
+    } else {
+        None
+    };
+    state.effort = Some(effort);
+    effort.into()
+}
+
 impl<S: BlobStore + 'static> SearchService<S> {
     /// Installs what freezes an index for a scroll. False when one is
     /// installed already.
@@ -189,6 +207,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             as_int,
             now: now_millis(),
             body,
+            effort: None,
         };
         // Checked before the view is taken, so a refused body freezes nothing.
         let source = page_source(req, view.as_ref(), &state, size)?;
@@ -208,7 +227,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Ok(())
         };
         let first = first
-            .and_then(|()| self.count(&pit, &source, &mut state))
+            .and_then(|()| self.count(req, &pit, &source, &mut state))
             .and_then(|()| self.page(req, resp, &pit, &source, state, started));
         if first.is_err() {
             // The view is released: no id names it. Best effort, as the answer
@@ -222,6 +241,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
     /// The matches of every shard of `pit`, counted into `state`.
     fn count(
         &self,
+        req: &mut Request<'_>,
         pit: &PointInTime,
         source: &SearchSource,
         state: &mut ScrollState,
@@ -231,17 +251,31 @@ impl<S: BlobStore + 'static> SearchService<S> {
         counting.sort.clear();
         counting.track_total_hits = Some(u64::MAX);
         let analyzer = lucene_analysis::Analyzer::standard(None);
+        let vector_query = source.query.as_ref().is_some_and(oss_reader::knn::any);
         for frozen in &pit.shards {
             let held = self.open_frozen(pit, frozen.shard, &pit.id)?;
-            let hits = search_with(
+            let effort = if vector_query {
+                capture_scroll_effort(state, source, &held.shard.meta)
+            } else {
+                oss_reader::knn::SearchEffort::Legacy
+            };
+            let need = hits_bytes_at_effort(&counting, &held.shard, effort);
+            req.body().reserve(need).map_err(Answer::Rest)?;
+            let hits = search_at_effort(
                 &held.shard,
                 &pit.index,
                 &counting,
                 &analyzer,
                 held.pinned.as_deref(),
-            )
-            .map_err(|e| self.shard_failed(pit, frozen.shard, e))?;
-            state.total = state.total.saturating_add(hits.total);
+                effort,
+            );
+            let total = hits.map(|hits| hits.total);
+            req.body().release(need);
+            let total = total.map_err(|e| self.shard_failed(pit, frozen.shard, e))?;
+            state.total = state.total.saturating_add(total);
+        }
+        if vector_query {
+            state.effort.get_or_insert(None);
         }
         Ok(())
     }
@@ -311,110 +345,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let _admitted = self.slots.get().and_then(|slots| slots.admit(&pit.index));
         let source = page_source(req, view.as_ref(), &state, Some(state.size))?;
         self.page(req, resp, &pit, &source, state, started)
-    }
-
-    /// The page after `state`: the next hits of the shard it is on, or of
-    /// the first shard after it with any; none once every shard is read.
-    fn page(
-        &self,
-        req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-        pit: &PointInTime,
-        source: &SearchSource,
-        mut state: ScrollState,
-        started: Instant,
-    ) -> Result<(), Answer> {
-        let shards = pit.shards.len();
-        let Some(last) = shards.checked_sub(1) else {
-            return Err(frozen::missing(&state.view));
-        };
-        let analyzer = lucene_analysis::Analyzer::standard(None);
-        let mut reserved = 0usize;
-        loop {
-            let ordinal = usize::try_from(state.ordinal).unwrap_or(usize::MAX);
-            let done = ordinal > last;
-            let Some(frozen) = pit.shards.get(ordinal.min(last)) else {
-                return Err(frozen::missing(&state.view));
-            };
-            let held = self.open_frozen(pit, frozen.shard, &state.view)?;
-            let mut page = source.clone();
-            if done {
-                page.size = 0;
-            } else if let Some(after) = state.after {
-                page.search_after = vec![AfterValue::Long(after)];
-            }
-            // What the largest shard searched needs is held, not the first's.
-            let need = hits_bytes(&page, &held.shard);
-            if need > reserved {
-                req.body()
-                    .reserve(need.saturating_sub(reserved))
-                    .map_err(Answer::Rest)?;
-                reserved = need;
-            }
-            let mut hits = search_with(
-                &held.shard,
-                &pit.index,
-                &page,
-                &analyzer,
-                held.pinned.as_deref(),
-            )
-            .map_err(|e| self.shard_failed(pit, frozen.shard, e))?;
-            let newest = hits.hits.last().and_then(|hit| match hit.sort.first() {
-                Some(SortValue::Long(seq_no)) => Some(*seq_no),
-                _ => None,
-            });
-            if newest.is_none() && !hits.hits.is_empty() {
-                return Err(Answer::Rest(RestError::exception(
-                    500,
-                    oss_rest::Exception::new(
-                        "exception",
-                        "a document without a [_seq_no] cannot be scrolled",
-                    ),
-                )));
-            }
-            if newest.is_none() && !done {
-                state.ordinal = state.ordinal.saturating_add(1);
-                state.after = None;
-                continue;
-            }
-            if hits.hits.len() < page.size {
-                // A short page read the shard to its end: the next starts on
-                // the shard after, without an empty read of this one.
-                state.ordinal = state.ordinal.saturating_add(1);
-                state.after = None;
-            } else {
-                state.after = newest;
-            }
-            hits.tracked = true;
-            hits.exact = true;
-            hits.total = state.total;
-            hits.total_as_int = state.as_int;
-            let id = state.encode();
-            let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            let io = |e: std::io::Error| Answer::Rest(RestError::from(e));
-            let mut body = resp
-                .start(200, Some(JSON), Length::Chunked, &[])
-                .map_err(Answer::Rest)?;
-            let pool = req.body();
-            let mut reserve = |n| {
-                pool.reserve(n)
-                    // ALLOC: error path; one box.
-                    .map_err(|_| std::io::Error::other("the request-body pool is full"))
-            };
-            write_response_with(
-                &mut body,
-                &held.shard,
-                &pit.index,
-                &self.node_id,
-                &hits,
-                took,
-                Some(("_scroll_id", &id)),
-                &mut reserve,
-            )
-            .map_err(io)?;
-            body.flush().map_err(io)?;
-            return body.finish().map_err(Answer::Rest);
-        }
     }
 
     /// `DELETE /_search/scroll`: releases the views the ids name.
@@ -492,4 +422,63 @@ pub(super) fn routes<S: BlobStore + 'static>(
         )?;
     }
     Ok(router)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reopened_scroll_keeps_the_effort_used_to_count_its_hits() {
+        let mapping = oss_reader::SharedMapping::from_json(
+            r#"{"properties":{"v":{"type":"knn_vector","dimension":3,"method":{"engine":"lucene","name":"hnsw"}}}}"#,
+        )
+        .unwrap();
+        let source = oss_reader::dsl::parse_chunks([
+            br#"{"query":{"knn":{"v":{"vector":[1,2,3],"k":3}}}}"#.as_slice(),
+        ])
+        .unwrap();
+        let settings = |value| {
+            oss_format::ClusterSettings::parse(
+                format!(r#"{{"index.knn.algo_param.ef_search":{value}}}"#).as_bytes(),
+            )
+            .unwrap()
+        };
+        let mut meta = oss_reader::IndexMeta {
+            uuid: "index-uuid".to_owned(),
+            number_of_shards: 1,
+            layout: None,
+            mapping: Arc::new(mapping),
+            settings: settings(32),
+        };
+        let mut state = ScrollState {
+            view: "view".to_owned(),
+            ordinal: 0,
+            after: None,
+            total: 3,
+            keep_alive: 60_000,
+            size: 1,
+            as_int: false,
+            now: 0,
+            body: Vec::new(),
+            effort: None,
+        };
+        let legacy = ScrollState::decode(&state.encode()).unwrap();
+        assert_eq!(
+            legacy.effort_for_page(),
+            oss_reader::knn::SearchEffort::Legacy
+        );
+        assert_eq!(
+            capture_scroll_effort(&mut state, &source, &meta),
+            Some(32).into()
+        );
+        let state = ScrollState::decode(&state.encode()).unwrap();
+        meta.settings = settings(1_024);
+        assert_eq!(oss_reader::knn::index_effort(&meta.settings), Some(1_024));
+        assert_eq!(state.effort_for_page(), Some(32).into());
+        assert_eq!(
+            legacy.effort_for_page(),
+            oss_reader::knn::SearchEffort::Legacy
+        );
+    }
 }

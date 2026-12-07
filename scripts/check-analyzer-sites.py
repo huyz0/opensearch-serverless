@@ -18,15 +18,16 @@ from checklib import read, report, tracked
 
 CONSTRUCTOR = re.compile(r"\bAnalyzer::(standard|keyword|simple|whitespace|stop)\b")
 SITES = {
-    "crates/node/src/search.rs",
+    "crates/node/src/search_handle.rs",
     "crates/node/src/search_analyze.rs",
     "crates/node/src/search_count.rs",
     "crates/reader/src/explain_api.rs",
     "crates/node/src/search_frozen.rs",
-    "crates/node/src/search_msearch.rs",
+    "crates/node/src/search_render.rs",
     # Never judges an index that pins an analyzer: its shards are searched.
     "crates/node/src/search_prune.rs",
     "crates/node/src/search_scroll.rs",
+    "crates/node/src/search_scroll_page.rs",
     "crates/node/src/search_shard.rs",
     "crates/node/src/search_validate.rs",
     # Only checks that a stored percolator query builds; a pinned field's
@@ -34,6 +35,8 @@ SITES = {
     "crates/node/src/writer/percolator_check.rs",
     "crates/reader/src/dsl/queries/query_string_build.rs",
     "crates/reader/src/fetch/highlight.rs",
+    # Visits and validates vector clauses without building lexical queries.
+    "crates/reader/src/knn/effort.rs",
     "crates/reader/src/pinned.rs",
     # Highlights percolated documents only on an index that pins no
     # analyzer: one that does is refused before the response starts.

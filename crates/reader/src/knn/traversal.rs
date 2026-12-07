@@ -6,10 +6,18 @@ use crate::dsl::queries::knn::Rescore;
 use crate::mapping::{Engine, Mapping};
 
 pub(super) fn validate(query: &Query, cx: &QueryContext<'_>) -> Result<(), Failure> {
+    validate_with_preparation(query, cx, true)
+}
+
+pub(super) fn validate_with_preparation(
+    query: &Query,
+    cx: &QueryContext<'_>,
+    prepared: bool,
+) -> Result<(), Failure> {
     walk(
         query,
         None,
-        true,
+        prepared,
         true,
         cx.mapping,
         &mut |knn, scope, prepared, reached| validate_node(knn, scope, prepared, reached, cx),
@@ -34,6 +42,35 @@ pub(crate) fn reaches_vector(query: &Query, mapping: &Mapping) -> bool {
         },
     )
     .is_err()
+}
+
+/// The vector fields the legacy warm path must cover, including radial
+/// queries built inside another query's filter.
+pub(super) fn warm_fields<'q>(
+    query: &'q Query,
+    mapping: &'q Mapping,
+    mut visit: impl FnMut(&'q str),
+) {
+    let _ = walk(
+        query,
+        None,
+        true,
+        true,
+        mapping,
+        &mut |knn, _, prepared, reached| {
+            if !executes(knn, prepared, reached) {
+                return Ok::<_, std::convert::Infallible>(false);
+            }
+            let name = mapping.alias_target(&knn.field).unwrap_or(&knn.field);
+            let Some(field) = mapping.get(name).and_then(|field| field.knn) else {
+                return Ok(false);
+            };
+            if field.engine != Engine::Extended && !field.exact_only {
+                visit(name);
+            }
+            Ok(true)
+        },
+    );
 }
 
 // Prepared top-k nodes run even if an enclosing nested builder later skips
@@ -67,13 +104,13 @@ fn validate_node(
 
 /// `prepared` mirrors the existing executor visitor; `reached` tracks the
 /// query builder, which can skip nested and join children before building.
-fn walk<E>(
-    query: &Query,
+fn walk<'q, E>(
+    query: &'q Query,
     scope: Option<&str>,
     prepared: bool,
     reached: bool,
     mapping: &Mapping,
-    inspect: &mut impl FnMut(&Knn, Option<&str>, bool, bool) -> Result<bool, E>,
+    inspect: &mut impl FnMut(&'q Knn, Option<&str>, bool, bool) -> Result<bool, E>,
 ) -> Result<(), E> {
     match query {
         Query::Named(n) => walk(&n.query, scope, prepared, reached, mapping, inspect)?,
@@ -338,6 +375,31 @@ mod tests {
             retained_knn_bytes(1, leaves.saturating_add(1)),
             retained_knn_bytes(1, leaves).saturating_add(64)
         );
+    }
+
+    #[test]
+    fn warm_fields_include_reached_radial_filters_but_exclude_native_payloads() {
+        let mapping = crate::SharedMapping::from_json(
+            r#"{"properties":{
+                "v":{"type":"knn_vector","dimension":3},
+                "radius":{"type":"knn_vector","dimension":3},
+                "unrelated":{"type":"knn_vector","dimension":3},
+                "native":{"type":"knn_vector","dimension":3,"method":{"engine":"extended","name":"ivf"}}
+            }}"#,
+        )
+        .unwrap();
+        let source = crate::dsl::parse_chunks([
+            br#"{"query":{"bool":{"should":[
+                {"knn":{"v":{"vector":[1,2,3],"k":3,"filter":{"knn":{"radius":{"vector":[1,2,3],"min_score":0.1}}}}}},
+                {"knn":{"native":{"vector":[1,2,3],"k":3}}}
+            ]}}}"#.as_slice(),
+        ])
+        .unwrap();
+        let mut fields = Vec::new();
+        super::warm_fields(source.query.as_ref().unwrap(), &mapping, |name| {
+            fields.push(name)
+        });
+        assert_eq!(fields, ["v", "radius"]);
     }
 
     #[test]

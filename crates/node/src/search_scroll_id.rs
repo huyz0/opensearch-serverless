@@ -5,9 +5,12 @@
 //! byte, the shard ordinal within the view, the last `_seq_no` returned on
 //! that shard, the total, the keep-alive, the page size, the instant `now`
 //! means, the view's id and the search body as the first page was given it.
+//! Version 2 appends the index's captured Lucene k-NN search effort.
 
-/// The version this node writes and reads.
-const VERSION: u8 = 1;
+/// The layout without an effort capture, kept for existing scroll ids.
+const LEGACY_VERSION: u8 = 1;
+/// The layout with an effort capture.
+const EFFORT_VERSION: u8 = 2;
 
 /// The total is written as a number.
 const AS_INT: u8 = 1;
@@ -23,6 +26,7 @@ const MAX_VIEW_ID_BYTES: usize = 255;
 /// The fixed part: version, flags, ordinal, after, total, keep-alive,
 /// size, now, the view id's length and the body's length.
 const FIXED: usize = 1 + 1 + 4 + 8 + 8 + 8 + 4 + 8 + 1 + 2;
+const EFFORT_BYTES: usize = size_of::<i32>();
 
 /// Where a scroll is and what it searches.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,9 +50,19 @@ pub(super) struct ScrollState {
     pub(super) now: i64,
     /// The search body the first page was given.
     pub(super) body: Vec<u8>,
+    /// The index effort captured once, including an unset setting.
+    pub(super) effort: Option<Option<usize>>,
 }
 
 impl ScrollState {
+    /// The effort fixed when the scroll began. Version 1 always used `k`.
+    pub(super) fn effort_for_page(&self) -> oss_reader::knn::SearchEffort {
+        self.effort.map_or(
+            oss_reader::knn::SearchEffort::Legacy,
+            oss_reader::knn::SearchEffort::Configured,
+        )
+    }
+
     /// The id that carries this state.
     pub(super) fn encode(&self) -> String {
         let flags =
@@ -56,9 +70,22 @@ impl ScrollState {
         let view = self.view.as_bytes();
         let view_len = view.len().min(MAX_VIEW_ID_BYTES);
         let body_len = self.body.len().min(MAX_BODY_BYTES);
-        // ALLOC: one id a page, at most FIXED plus 255 plus 16 KiB.
-        let mut raw = Vec::with_capacity(FIXED.saturating_add(view_len).saturating_add(body_len));
-        raw.push(VERSION);
+        let effort = self
+            .effort
+            .map(|value| value.and_then(|n| i32::try_from(n).ok()).unwrap_or(0));
+        let suffix = effort.map_or(0, |_| EFFORT_BYTES);
+        // ALLOC: one id a page, at most FIXED plus 255 plus 16 KiB and four effort bytes.
+        let mut raw = Vec::with_capacity(
+            FIXED
+                .saturating_add(view_len)
+                .saturating_add(body_len)
+                .saturating_add(suffix),
+        );
+        raw.push(if effort.is_some() {
+            EFFORT_VERSION
+        } else {
+            LEGACY_VERSION
+        });
         raw.push(flags);
         raw.extend_from_slice(&self.ordinal.to_be_bytes());
         raw.extend_from_slice(&self.after.unwrap_or(0).to_be_bytes());
@@ -70,6 +97,9 @@ impl ScrollState {
         raw.extend_from_slice(&view[..view_len]);
         raw.extend_from_slice(&u16::try_from(body_len).unwrap_or(u16::MAX).to_be_bytes());
         raw.extend_from_slice(&self.body[..body_len]);
+        if let Some(effort) = effort {
+            raw.extend_from_slice(&effort.to_be_bytes());
+        }
         encode_base64(&raw)
     }
 
@@ -78,7 +108,8 @@ impl ScrollState {
     pub(super) fn decode(id: &str) -> Option<Self> {
         let raw = decode_base64(id)?;
         let mut at = Reader { raw: &raw, at: 0 };
-        if at.take(1)? != [VERSION] {
+        let version = *at.take(1)?.first()?;
+        if !matches!(version, LEGACY_VERSION | EFFORT_VERSION) {
             return None;
         }
         let flags = *at.take(1)?.first()?;
@@ -95,6 +126,16 @@ impl ScrollState {
             return None;
         }
         let body = at.take(body_len)?;
+        let effort = if version == EFFORT_VERSION {
+            let raw = i32::from_be_bytes(at.take(EFFORT_BYTES)?.try_into().ok()?);
+            match raw {
+                0 => Some(None),
+                2.. => Some(Some(usize::try_from(raw).ok()?)),
+                _ => return None,
+            }
+        } else {
+            None
+        };
         if at.at != raw.len() {
             return None;
         }
@@ -110,6 +151,7 @@ impl ScrollState {
             now,
             // ALLOC: the body, at most 16 KiB.
             body: body.to_vec(),
+            effort,
         })
     }
 }
@@ -131,7 +173,7 @@ impl<'a> Reader<'a> {
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// The longest id decoded: the largest state an id carries, in base64.
-const MAX_ID_CHARS: usize = (FIXED + MAX_VIEW_ID_BYTES + MAX_BODY_BYTES) * 4 / 3 + 4;
+const MAX_ID_CHARS: usize = (FIXED + MAX_VIEW_ID_BYTES + MAX_BODY_BYTES + EFFORT_BYTES) * 4 / 3 + 4;
 
 /// Where each of a group's four symbols sits in its 24 bits.
 const SHIFTS: [u32; 4] = [18, 12, 6, 0];
@@ -187,6 +229,7 @@ mod tests {
             as_int: true,
             now: 1_700_000_000_000,
             body: br#"{"query":{"match_all":{}}}"#.to_vec(),
+            effort: None,
         }
     }
 
@@ -207,6 +250,19 @@ mod tests {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
             "{id}"
         );
+    }
+
+    #[test]
+    fn a_new_scroll_id_carries_an_effort_even_when_the_setting_was_unset() {
+        for effort in [Some(None), Some(Some(1_024))] {
+            let state = ScrollState { effort, ..state() };
+            let id = state.encode();
+            assert_eq!(ScrollState::decode(&id), Some(state));
+            let mut raw = decode_base64(&id).unwrap();
+            let last = raw.len().saturating_sub(EFFORT_BYTES);
+            raw[last..].copy_from_slice(&1i32.to_be_bytes());
+            assert!(ScrollState::decode(&encode_base64(&raw)).is_none());
+        }
     }
 
     #[test]

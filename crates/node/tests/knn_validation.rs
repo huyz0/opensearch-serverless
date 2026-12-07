@@ -3,23 +3,45 @@
 
 #![cfg(feature = "reader")]
 
+#[path = "knn_validation/effort.rs"]
+mod effort;
 mod support;
 
 use lucene_codecs::field_infos::VectorSimilarityFunction;
 use lucene_store::page_cache::{PageCache, PageCacheConfig};
 use oss_blob::{BlobStore, S3Op, SliceSource};
 use oss_mem::{BudgetConfig, MemoryBudget, Pool};
-use oss_node::search::{SearchService, knn_api, routes};
+use oss_node::search::{KnnEffortSource, SearchService, knn_api, routes};
 use oss_reader::vector_warm;
 use oss_rest::{Router, Server};
 use oss_testkit::index::Spec;
+use oss_testkit::{CountingAllocator, counting_allocator};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{net::TcpListener, sync::Arc};
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = counting_allocator();
 
 struct WarmAdvice(bool);
 impl Drop for WarmAdvice {
     fn drop(&mut self) {
         vector_warm::set_at_open(self.0);
+    }
+}
+
+#[derive(Default)]
+struct ObservedEffort(AtomicUsize, Option<usize>);
+
+impl KnnEffortSource for ObservedEffort {
+    fn effort(
+        &self,
+        _index: &str,
+        _uuid: &str,
+        _budget: &MemoryBudget,
+    ) -> Result<Option<Option<usize>>, oss_mem::Exhausted> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(Some(self.1))
     }
 }
 
@@ -35,6 +57,7 @@ fn top() -> Value {
 fn inline_vector_refusals_precede_warming_and_valid_filters_still_search() {
     run_preflight_fixture(false);
     run_preflight_fixture(true);
+    effort::compare_effort_storage_and_reservations();
 }
 
 fn run_preflight_fixture(nested: bool) {
@@ -86,6 +109,8 @@ fn run_preflight_fixture(nested: bool) {
         support::NODE,
         &open,
     ));
+    let effort = Arc::new(ObservedEffort::default());
+    assert!(service.set_knn_effort_source(effort.clone()));
     let router = routes(Router::new(), Arc::clone(&service)).expect("routes");
     let router = knn_api::routes(router, &service).expect("knn stats routes");
     let budget = MemoryBudget::new(&support::budget_config());
@@ -142,6 +167,7 @@ fn run_preflight_fixture(nested: bool) {
     let before = S3Op::ALL.map(|op| store.store().meter().count(op));
     let bytes = store.store().meter().bytes_read();
     let queries_before = query_count();
+    let effort_before = effort.0.load(Ordering::Relaxed);
     if !nested {
         let mut invalid = top();
         invalid["knn"]["v"]["vector"] = json!([1, 2]);
@@ -169,7 +195,25 @@ fn run_preflight_fixture(nested: bool) {
             assert_eq!(query_count(), queries_before);
             assert_eq!(S3Op::ALL.map(|op| store.store().meter().count(op)), before);
             assert_eq!(store.store().meter().bytes_read(), bytes);
+            assert_eq!(effort.0.load(Ordering::Relaxed), effort_before);
         }
+        let filtered = json!({
+            "query":{"hybrid":{"queries":[top(), {"match_all":{}}], "filter":top()}},
+        })
+        .to_string();
+        let source = oss_reader::dsl::parse_chunks([filtered.as_bytes()]).expect("query");
+        let Err(error) = service.query_shard("kn", 0, &source) else {
+            panic!("top-k is unsupported inside the ANN filter");
+        };
+        assert_eq!(error.status, 400);
+        assert!(
+            error.failure.reason.contains("the [knn] query here"),
+            "{error:?}"
+        );
+        assert_eq!(effort.0.load(Ordering::Relaxed), effort_before);
+        assert_eq!(query_count(), queries_before);
+        assert_eq!(S3Op::ALL.map(|op| store.store().meter().count(op)), before);
+        assert_eq!(store.store().meter().bytes_read(), bytes);
     }
     let mut wrong_dimension = radial();
     wrong_dimension["knn"]["v"]["vector"] = json!([1, 2]);
@@ -179,6 +223,14 @@ fn run_preflight_fixture(nested: bool) {
         .remove("method_parameters");
     let boundary_cases = [
         (wrong_dimension, "invalid dimension"),
+        (
+            json!({"knn":{"v":{"vector":[1,2],"k":1}}}),
+            "invalid dimension",
+        ),
+        (
+            json!({"knn":{"v":{"vector":[1,2,3],"k":1,"method_parameters":{"nprobes":2}}}}),
+            "Unknown parameter 'nprobes'",
+        ),
         (
             json!({"knn":{"v":{"vector":[1,2,3],"min_score":1.1}}}),
             "range [0, 1]",
@@ -196,6 +248,7 @@ fn run_preflight_fixture(nested: bool) {
         let reply = call(query.clone());
         assert_eq!(reply.status, 400, "{query}: {}", reply.text());
         assert!(reply.text().contains(reason), "{query}: {}", reply.text());
+        assert_eq!(effort.0.load(Ordering::Relaxed), effort_before, "{query}");
         assert_eq!(
             S3Op::ALL.map(|op| store.store().meter().count(op)),
             before,

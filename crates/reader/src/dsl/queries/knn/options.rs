@@ -27,7 +27,7 @@ pub struct MethodParameters {
 pub enum Rescore {
     /// `rescore: false`.
     Disabled,
-    /// `rescore: true` or an object, with its factor when one was supplied.
+    /// Boolean true has no factor. An object has an explicit or default factor.
     Enabled(Option<f32>),
 }
 
@@ -139,7 +139,9 @@ pub fn rescore(p: &mut Parser<'_>, kind: Kind) -> Result<Rescore, DslError> {
             let mut factor = None;
             loop {
                 match p.next_token() {
-                    Some(Kind::EndObject) | None => return Ok(Rescore::Enabled(factor)),
+                    Some(Kind::EndObject) | None => {
+                        return Ok(Rescore::Enabled(Some(factor.unwrap_or(MIN_OVERSAMPLE))));
+                    }
                     Some(Kind::FieldName) if p.text() == "oversample_factor" => {
                         if !matches!(p.next_token(), Some(Kind::Number)) {
                             return Err(DslError::unsupported(

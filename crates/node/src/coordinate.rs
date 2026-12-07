@@ -134,8 +134,12 @@ impl<S: BlobStore + 'static> Shards for Local<'_, S> {
             .reads
             .map(|reads| reads.ahead(index, number))
             .unwrap_or_default();
+        let meta = self
+            .reads
+            .and_then(|reads| reads.meta(index))
+            .map(AsRef::as_ref);
         self.service
-            .query_shard_ahead(index, number, &self.source, self.reserve, ahead)
+            .query_shard_planned(index, number, &self.source, self.reserve, ahead, meta)
             .map_err(ShardError)
     }
 

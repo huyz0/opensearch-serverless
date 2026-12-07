@@ -3,8 +3,9 @@
 An unsupported radial control can currently fail only after another k-NN
 clause has warmed vector files. Validate the main executable query tree
 before warming, keeping the existing supported prepared top-k placements.
-This prerequisite does not implement HNSW effort or rescore application;
-those remain a separate delivery slice.
+Lucene HNSW effort is specified in
+[search effort](../knn-lucene-search-effort/SPEC.md). Rescore application
+remains separate.
 
 ## Acceptance criteria
 
