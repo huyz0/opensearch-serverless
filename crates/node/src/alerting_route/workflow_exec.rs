@@ -91,7 +91,6 @@ fn after_run(
                 a["state"] = json!("ACTIVE");
                 a["error_message"] = Value::Null;
                 a["version"] = json!(old["version"].as_i64().unwrap_or(0).saturating_add(1));
-                a["execution_id"] = json!(execution);
                 a["last_notification_time"] = json!(now);
                 a["associated_alert_ids"] = json!(t.associated);
                 next.push(a);

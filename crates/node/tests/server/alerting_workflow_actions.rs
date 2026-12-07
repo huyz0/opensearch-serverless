@@ -54,6 +54,10 @@ struct World {
 }
 
 fn world(throttle: bool) -> World {
+    world_with(throttle, None)
+}
+
+fn world_with(throttle: bool, kinds: Option<Value>) -> World {
     let r = rig();
     let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
     let sent = Arc::new(Sent::default());
@@ -77,6 +81,11 @@ fn world(throttle: bool) -> World {
                 "throttle": {"value": 60, "unit": "MINUTES"},
             }]}}]
     });
+    let mut workflow = workflow;
+    if let Some(kinds) = kinds {
+        workflow["triggers"][0]["chained_alert_trigger"]["actions"][0]["action_execution_policy"] =
+            json!({"action_execution_scope": {"per_alert": {"actionable_alerts": kinds}}});
+    }
     let (status, made) = call(&r, "POST", "/_plugins/_alerting/workflows", Some(&workflow));
     assert_eq!(status, 201, "{made}");
     World {
@@ -146,6 +155,23 @@ fn an_unthrottled_chained_action_is_sent_on_every_run() {
 }
 
 // AC-2
+#[test]
+fn an_action_policy_of_deduped_waits_for_the_second_run_and_new_stops_after_the_first() {
+    let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
+    oss_reader::painless_switch::set_native_compile(true);
+    let deduped = world_with(false, Some(json!(["DEDUPED"])));
+    deduped.run(1_000_000);
+    assert_eq!(deduped.sent.messages.lock().unwrap().len(), 0);
+    deduped.run(1_300_000);
+    assert_eq!(deduped.sent.messages.lock().unwrap().len(), 1);
+    let new = world_with(false, Some(json!(["NEW"])));
+    new.run(1_000_000);
+    new.run(1_300_000);
+    assert_eq!(new.sent.messages.lock().unwrap().len(), 1);
+    oss_reader::painless_switch::set_native_compile(false);
+}
+
+// AC-3
 #[test]
 fn a_failed_chained_send_leaves_the_alert_in_error_and_it_is_sent_again() {
     let _switch = support::PAINLESS.lock().unwrap_or_else(|e| e.into_inner());
