@@ -134,3 +134,18 @@ fn the_day_is_the_utc_calendar_day() {
     assert_eq!(day(951_782_400_000), "security-auditlog-2000.02.29");
     assert_eq!(day(1_796_637_600_000), "security-auditlog-2026.12.07");
 }
+
+// docs/specs/security-parity AC-42
+#[test]
+fn events_waiting_when_a_window_opens_all_go_in_that_window() {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Pending>(8);
+    for e in events("FAILED_LOGIN", 3) {
+        tx.send(e).expect("send");
+    }
+    // With the senders gone the window closes at once, so no clock is involved.
+    drop(tx);
+    let runtime = Arc::new(crate::security_runtime::SecurityRuntime::new());
+    let window = gather(&rx, &runtime).expect("a window");
+    assert_eq!(window.kept.len(), 3, "one window holds all three");
+    assert!(gather(&rx, &runtime).is_none(), "and nothing is left");
+}
