@@ -144,6 +144,46 @@ impl ItemScope for Items {
 }
 
 impl ReadScope for SecurityScope {
+    fn kept_names(
+        &self,
+        req: &Request<'_>,
+        action: &'static str,
+    ) -> Result<Option<String>, RestError> {
+        let (Some(identity), Ok(config)) = (req.identity(), self.state.config()) else {
+            return Err(refused(action));
+        };
+        if !crate::security_authz::SystemGuard::drops_forbidden(&config)
+            || action != "indices:data/read/search"
+        {
+            return Ok(None);
+        }
+        let Some(names) = req
+            .path_param("index")
+            .and_then(|e| elements(&e).map(|n| n.len()))
+        else {
+            return Ok(None);
+        };
+        if names < 2 {
+            return Ok(None);
+        }
+        let expression = req.path_param("index").ok_or_else(|| refused(action))?;
+        let all = elements(&expression).ok_or_else(|| refused(action))?;
+        let user = who(identity);
+        let kept: Vec<&str> = all
+            .iter()
+            .copied()
+            .filter(|n| {
+                !self.system.refuses(&config, user, &[n])
+                    && config.index_scope(user, action, &[n]).is_some()
+            })
+            .collect();
+        if kept.is_empty() {
+            return Err(refused(action));
+        }
+        // ALLOC: one request's names, at most MAX_ELEMENTS of them.
+        Ok((kept.len() < all.len()).then(|| kept.join(",")))
+    }
+
     fn items(
         &self,
         req: &Request<'_>,

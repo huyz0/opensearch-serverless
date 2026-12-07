@@ -21,6 +21,8 @@ pub use handler::HANDLER;
 mod knn;
 #[path = "security_authz_maintenance.rs"]
 mod maintenance;
+#[path = "security_authz_notifications.rs"]
+mod notifications;
 #[path = "security_authz_system.rs"]
 mod system;
 #[path = "security_authz_table.rs"]
@@ -399,13 +401,10 @@ fn allowed(
             let Some(refs) = elements(&expression) else {
                 return Err(action.to_owned());
             };
-            if system.refuses(config, user, &refs) {
-                return Err(action.to_owned());
-            }
             let granted = if matches!(rule, Rule::Filtered(_)) {
-                config.index_scope(user, action, &refs).is_some()
+                system.filtered_allows(config, user, action, &refs)
             } else {
-                config.indices_allow(user, action, &refs)
+                !system.refuses(config, user, &refs) && config.indices_allow(user, action, &refs)
             };
             granted.then_some(()).ok_or_else(|| action.to_owned())
         }
