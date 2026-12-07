@@ -19,6 +19,10 @@ impl std::fmt::Debug for SecretDigest {
 pub struct ProxySettings {
     /// `OSS_SECURITY_PROXY_SUBJECTS`: verified certificate names that are proxies.
     pub subjects: Vec<Box<str>>,
+    /// Whether `subjects` are whole subject DNs (`OSS_SECURITY_CLIENTCERT_USERNAME_ATTRIBUTE=DN`,
+    /// [ADR 0144](../../../../docs/adr/0144-a-client-certificate-can-name-its-user-by-the-whole-subject-dn.md)):
+    /// they then match only a DN the edge vouched for, never an attribute value.
+    pub subjects_dn: bool,
     /// `OSS_SECURITY_PROXY_SECRET`, as its digest.
     pub secret: Option<SecretDigest>,
     /// `OSS_SECURITY_PROXY_USER_HEADER`, default `x-proxy-user`.
@@ -90,15 +94,37 @@ pub fn read_front(get: &impl Fn(&str) -> Option<String>) -> Result<FrontSettings
             ));
         }
     };
+    let subjects_dn =
+        get("OSS_SECURITY_CLIENTCERT_USERNAME_ATTRIBUTE").as_deref() == Some(super::dn::DN_MODE);
     let subjects: Vec<Box<str>> = set("OSS_SECURITY_PROXY_SUBJECTS")
         .map(|v| {
-            v.split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(Box::from)
-                .collect()
+            if subjects_dn {
+                super::dn::split_list(&v)
+                    .into_iter()
+                    .map(Box::from)
+                    .collect()
+            } else {
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(Box::from)
+                    .collect()
+            }
         })
         .unwrap_or_default();
+    // A list written for the other mode would match nothing: refuse it at start.
+    for s in &subjects {
+        if subjects_dn && !super::dn::is_printed(s) {
+            return Err(format!(
+                "OSS_SECURITY_PROXY_SUBJECTS entry [{s}] is not a DN as the edge prints it (RFC 2253, `;` between entries, no space after `,`)"
+            ));
+        }
+        if !subjects_dn && s.contains('=') {
+            return Err(format!(
+                "OSS_SECURITY_PROXY_SUBJECTS entry [{s}] is a DN; set OSS_SECURITY_CLIENTCERT_USERNAME_ATTRIBUTE=DN to list DNs"
+            ));
+        }
+    }
     let secret = match get("OSS_SECURITY_PROXY_SECRET") {
         None => None,
         Some(s) if s.len() < MIN_SECRET_BYTES => {
@@ -179,6 +205,7 @@ pub fn read_front(get: &impl Fn(&str) -> Option<String>) -> Result<FrontSettings
     Ok(FrontSettings {
         proxy: Some(ProxySettings {
             subjects,
+            subjects_dn,
             secret,
             user_header,
             roles_header,
@@ -264,6 +291,33 @@ mod tests {
             assert!(header(refused).is_err(), "{refused}");
         }
         assert!(read(&[("OSS_SECURITY_JWT_URL_PARAMETER", "a&b")]).is_err());
+    }
+
+    // docs/specs/security-parity AC-38
+    #[test]
+    fn in_dn_mode_the_list_holds_printed_dns_split_on_semicolons() {
+        let dn = |list: &'static str| {
+            read(&[
+                ("OSS_SECURITY_CLIENTCERT_USERNAME_ATTRIBUTE", "DN"),
+                ("OSS_SECURITY_PROXY_SUBJECTS", list),
+            ])
+        };
+        let proxy = dn("CN=nginx,O=Acme; CN=lb\\;x,O=Acme")
+            .expect("reads")
+            .proxy
+            .expect("proxy");
+        assert!(proxy.subjects_dn);
+        assert_eq!(
+            proxy.subjects,
+            [Box::from("CN=nginx,O=Acme"), Box::from("CN=lb\\;x,O=Acme")]
+        );
+        for refused in ["nginx,lb", "CN=nginx, O=Acme", "cn=nginx"] {
+            assert!(dn(refused).is_err(), "{refused}");
+        }
+        let cn = read(&[("OSS_SECURITY_PROXY_SUBJECTS", "CN=nginx")]);
+        assert!(cn.is_err(), "a DN listed in attribute mode");
+        let plain = read(&[("OSS_SECURITY_PROXY_SUBJECTS", "nginx")]).expect("reads");
+        assert!(!plain.proxy.expect("proxy").subjects_dn);
     }
 
     #[test]

@@ -43,6 +43,7 @@ fn a_vouched_preface_gives_the_address_subject_and_transport() {
         Start::Vouched(EdgeFacts {
             addr: "203.0.113.7:4242".parse().unwrap(),
             subject: Some("alice".into()),
+            subject_dn: false,
             transport: Transport::Grpc,
         })
     );
@@ -127,7 +128,7 @@ fn a_preface_the_secret_does_not_vouch_for_closes_the_connection() {
     unknown[13] = 0x12;
     assert!(start(&unknown).is_err(), "UDP family");
     let mut long = preface(&[(SECRET, b"sek"), (TRANSPORT, &[2])]);
-    long[14..16].copy_from_slice(&600u16.to_be_bytes());
+    long[14..16].copy_from_slice(&1100u16.to_be_bytes());
     assert!(start(&long).is_err(), "past the bound");
     let mut short = preface(&[(SECRET, b"sek"), (TRANSPORT, &[2])]);
     short.truncate(short.len() - 1);
@@ -139,13 +140,54 @@ fn a_preface_the_secret_does_not_vouch_for_closes_the_connection() {
     assert!(start(&field_past_end).is_err(), "a field past the end");
 }
 
+// docs/specs/security-parity AC-37
+#[test]
+fn a_whole_dn_is_read_from_its_own_field_up_to_its_bound() {
+    let dn = "CN=alice,O=Acme";
+    let p = preface(&[
+        (SECRET, b"sek"),
+        (SUBJECT_DN, dn.as_bytes()),
+        (TRANSPORT, &[2]),
+    ]);
+    match start(&p) {
+        Ok(Start::Vouched(facts)) => {
+            assert_eq!(facts.subject.as_deref(), Some(dn));
+            assert!(facts.subject_dn);
+        }
+        other => panic!("{other:?}"),
+    }
+    let longest = "x".repeat(MAX_SUBJECT_DN);
+    let p = preface(&[
+        (SECRET, b"sek"),
+        (SUBJECT_DN, longest.as_bytes()),
+        (TRANSPORT, &[2]),
+    ]);
+    assert!(
+        matches!(start(&p), Ok(Start::Vouched(f)) if f.subject.as_deref().map(str::len) == Some(512))
+    );
+    let over = "x".repeat(MAX_SUBJECT_DN + 1);
+    let p = preface(&[
+        (SECRET, b"sek"),
+        (SUBJECT_DN, over.as_bytes()),
+        (TRANSPORT, &[2]),
+    ]);
+    assert!(start(&p).is_err(), "a DN over 512 bytes");
+    let both = preface(&[
+        (SECRET, b"sek"),
+        (SUBJECT, b"alice"),
+        (SUBJECT_DN, dn.as_bytes()),
+        (TRANSPORT, &[2]),
+    ]);
+    assert!(start(&both).is_err(), "a name and a DN together");
+}
+
 #[test]
 fn unknown_fields_are_skipped() {
     let p = preface(&[(SECRET, b"sek"), (0x04, b"crc"), (TRANSPORT, &[2])]);
     assert!(matches!(start(&p), Ok(Start::Vouched(_))));
 }
 
-// docs/specs/security-parity AC-15: the bound is the whole preface, 512 bytes and not one more.
+// docs/specs/security-parity AC-15: the bound is the whole preface, 1,024 bytes (AC-37) and not one more.
 #[test]
 fn a_preface_of_exactly_the_bound_is_read_and_one_byte_more_is_not() {
     let fixed = preface(&[(SECRET, b"sek"), (TRANSPORT, &[2])]).len();
@@ -246,6 +288,7 @@ fn a_guard_reads_the_address_subject_and_transport_of_its_connection() {
     let facts = EdgeFacts {
         addr: "203.0.113.7:4242".parse().unwrap(),
         subject: Some("alice".into()),
+        subject_dn: false,
         transport: Transport::H3,
     };
     let head = crate::head::Head::new(8);
@@ -263,9 +306,23 @@ fn a_guard_reads_the_address_subject_and_transport_of_its_connection() {
     };
     let vouched = admission(Some(&facts));
     assert_eq!(vouched.subject(), Some("alice"));
+    assert!(!vouched.subject_is_dn());
+    let dn_facts = EdgeFacts {
+        subject: Some("CN=alice".into()),
+        subject_dn: true,
+        ..facts.clone()
+    };
+    assert!(admission(Some(&dn_facts)).subject_is_dn());
+    let no_name = EdgeFacts {
+        subject: None,
+        subject_dn: true,
+        ..facts.clone()
+    };
+    assert!(!admission(Some(&no_name)).subject_is_dn());
     assert_eq!(vouched.transport(), Some(Transport::H3));
     assert_eq!(vouched.remote_address(), Some(facts.addr));
     let plain = admission(None);
+    assert!(!plain.subject_is_dn());
     assert_eq!(
         (plain.subject(), plain.transport(), plain.remote_address()),
         (None, None, None)

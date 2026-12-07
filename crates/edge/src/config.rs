@@ -66,7 +66,7 @@ pub struct EdgeConfig {
     pub key: Option<PathBuf>,
     /// PEM CA certificates a client certificate is verified against on the `tls` and TLS `grpc` listeners; none asks for none.
     pub client_ca: Option<PathBuf>,
-    /// The subject attribute (`CN`, `O`, `OU`, `C`, `L` or `ST`) a verified certificate's name is read from.
+    /// The subject attribute (`CN`, `O`, `OU`, `C`, `L` or `ST`) a verified certificate's name is read from, or `DN` for the whole subject.
     pub subject_attribute: String,
     /// The per-process secret the server needs to accept the name; required with `client_ca`.
     pub trusted_secret: Option<Secret>,
@@ -215,7 +215,7 @@ impl EdgeConfig {
                 return Err("edge client_ca needs the trusted secret the server shares".into());
             }
             if !crate::subject::known(&self.subject_attribute) {
-                return Err("edge subject_attribute is one of CN, O, OU, C, L, ST".into());
+                return Err("edge subject_attribute is one of CN, O, OU, C, L, ST, DN".into());
             }
         }
         Ok(())
