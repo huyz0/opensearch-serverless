@@ -32,7 +32,8 @@ impl Guard for Guarded {
         // The name shows what the edge vouched for: subject, address and transport.
         let name = match (req.remote_address(), req.transport()) {
             (Some(addr), Some(t)) => {
-                format!("{}@{}/{t:?}", req.subject().unwrap_or("-"), addr.ip())
+                let dn = if req.subject_is_dn() { "dn:" } else { "" };
+                format!("{dn}{}@{}/{t:?}", req.subject().unwrap_or("-"), addr.ip())
             }
             _ => req.subject().unwrap_or("-").to_owned(),
         };
@@ -233,6 +234,28 @@ async fn the_edge_forwards_a_verified_subject_and_drops_a_forged_one() {
     server.shutdown();
 }
 
+// docs/specs/security-parity AC-37
+#[tokio::test(flavor = "multi_thread")]
+async fn in_dn_mode_the_edge_sends_the_whole_subject_as_a_dn() {
+    let (server, budget, upstream) = server();
+    let ca = authority("test ca");
+    let f = files("dn", &ca);
+    let mut config = edge_config(upstream, &f);
+    config.subject_attribute = "DN".to_owned();
+    let edge = Edge::start(config, &budget).expect("starts");
+    // Two CNs are refused in attribute mode; a whole DN carries both, last RDN first.
+    let (der, key) = client(&ca, &["alice", "a,b"]);
+    let got = who(&edge, &f, Some((&der, &key)), &[])
+        .await
+        .expect("served");
+    assert!(
+        got.contains(r#""who":"dn:CN=a\,b,CN=alice@127.0.0.1/H2""#),
+        "{got}"
+    );
+    edge.shutdown();
+    server.shutdown();
+}
+
 /// The answer of `GET /who` over HTTP/1.1 on TLS (no `h2` offered, so the edge passes it through),
 /// with a client certificate and a forged address header.
 async fn who_over_http1(
@@ -362,6 +385,11 @@ fn client_ca_needs_its_secret_a_loopback_upstream_and_a_known_attribute() {
     let mut odd = edge_config(loopback, &f);
     odd.subject_attribute = "cn".to_owned();
     assert!(odd.validate().is_err());
+    let mut whole = edge_config(loopback, &f);
+    whole.subject_attribute = "DN".to_owned();
+    assert!(whole.validate().is_ok());
+    whole.subject_attribute = "dn".to_owned();
+    assert!(whole.validate().is_err());
     let mut none = edge_config(loopback, &f);
     none.tls = None;
     assert!(none.validate().is_err());

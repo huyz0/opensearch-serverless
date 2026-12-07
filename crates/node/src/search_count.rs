@@ -179,6 +179,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
     }
 
     fn count_answer(&self, req: &mut Request<'_>, read_cutoffs: bool) -> Result<Vec<u8>, Answer> {
+        self.narrow_forbidden(req)?;
         let rec = record_body(req)?;
         let url_query = uri_query::count_query(req)?;
         let global = match (req.path_param("index"), req.param("index")) {

@@ -31,6 +31,12 @@ impl<S: BlobStore + 'static> SearchService<S> {
         req: &mut Request<'_>,
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
+        if let Err(answer) = self.narrow_forbidden(req) {
+            return match answer {
+                Answer::Rest(e) => Err(e),
+                Answer::Search(e) => send(resp, &e),
+            };
+        }
         let scroll = req.param("scroll");
         let targets = match scroll {
             Some(_) => multi::Targets::One,

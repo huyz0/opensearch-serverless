@@ -590,6 +590,9 @@ src/security_ldap/dn.rs	new		the first RDN of a distinguished name, for roles na
 src/security_ldap/roles.rs	new		a directory user's roles: attribute values, the role search and nested groups
 src/security_setting/ldap.rs	new		the LDAP domain settings read from the variables
 src/security_setting/proxy.rs	new		the trusted-proxy and anonymous domain settings read from the variables
+src/security_setting/dn.rs	new		certificate DNs listed in settings: split and checked as the edge prints them
+src/security_setting/dn_tests.rs	new		tests of the listed-DN check against recorded Java output
+tests/server/security_cert_dn.rs	new		tests of whole-DN certificate identities and proxies listed by DN
 src/knn_model_query.rs	new		the query, sort and _source choices of a k-NN model search, and the shape of a hit
 src/index_route/mapping_field.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetFieldMappingAction.java	GET /{index}/_mapping/field/{fields}: exact and comma-listed names, include_defaults for geo_point only; a wildcard name is refused
 tests/server/knn_models_train.rs	new		tests of the k-NN training routes over the model store
@@ -908,3 +911,4 @@ tests/server/alerting_workflow_actions.rs	new		the actions of a chained trigger 
 src/ism_route/refresh.rs	new		the refresh of search analyzers: names the indices, with nothing to reload
 tests/server/ism_refresh.rs	new		the refresh of search analyzers against the stock shapes
 tests/server/alerting_uri_input.rs	new		a cluster-metrics input refused at put and when a stored monitor runs
+tests/server/security_dnff_lists.rs	new		_search and _count over a list drop forbidden names

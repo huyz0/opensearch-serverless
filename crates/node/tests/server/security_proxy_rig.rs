@@ -43,6 +43,7 @@ pub(crate) fn digest(secret: &str) -> SecretDigest {
 pub(crate) fn proxy(attr_prefix: Option<&str>) -> ProxySettings {
     ProxySettings {
         subjects: vec![Box::from("nginx")],
+        subjects_dn: false,
         secret: Some(digest(PROXY_SECRET)),
         user_header: "x-proxy-user".to_owned(),
         roles_header: "x-proxy-roles".to_owned(),
@@ -166,6 +167,11 @@ pub(crate) fn audited(file: &std::path::Path, needle: &str) -> String {
 
 /// A preface for 198.51.100.4:7000 vouched for by `secret`, naming `subject`, over `transport`.
 pub(crate) fn preface(secret: &str, subject: Option<&str>, transport: u8) -> Vec<u8> {
+    preface_of(secret, subject.map(|s| (0xE1, s)), transport)
+}
+
+/// [`preface`] with the subject in field `kind`: 0xE1 an attribute value, 0xE3 a whole DN.
+pub(crate) fn preface_of(secret: &str, subject: Option<(u8, &str)>, transport: u8) -> Vec<u8> {
     let mut out = SIGNATURE.to_vec();
     out.extend_from_slice(&[0x21, 0x11, 0, 0]);
     out.extend_from_slice(&[198, 51, 100, 4, 0, 0, 0, 0]);
@@ -177,8 +183,8 @@ pub(crate) fn preface(secret: &str, subject: Option<&str>, transport: u8) -> Vec
         out.extend_from_slice(value);
     };
     tlv(0xE0, secret.as_bytes());
-    if let Some(subject) = subject {
-        tlv(0xE1, subject.as_bytes());
+    if let Some((kind, subject)) = subject {
+        tlv(kind, subject.as_bytes());
     }
     tlv(0xE2, &[transport]);
     let len = u16::try_from(out.len() - 16).expect("short");
@@ -195,6 +201,8 @@ pub(crate) enum Via<'a> {
     Edge(Option<&'a str>),
     /// Through the edge as a gRPC call.
     Grpc,
+    /// Through the edge over h2, with this whole certificate DN.
+    EdgeDn(&'a str),
 }
 
 /// Sends `GET target` with `headers` and answers the status and body.
@@ -251,6 +259,7 @@ pub(crate) fn sent(
         Via::Plain => Vec::new(),
         Via::Edge(subject) => preface(EDGE, subject, 2),
         Via::Grpc => preface(EDGE, None, 4),
+        Via::EdgeDn(dn) => preface_of(EDGE, Some((0xE3, dn)), 2),
     };
     out.extend_from_slice(
         format!(
