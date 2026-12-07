@@ -1,0 +1,44 @@
+# Drain-then-confirm decommission
+
+## Serves
+
+[ADR 0900](../../adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md), slice 3, part 3 ("Scale-in drains first"). Parts 1 and 2 are [ebs-holdings](../ebs-holdings/SPEC.md) and [ebs-copy-confirm](../ebs-copy-confirm/SPEC.md).
+
+A holder that leaves must not take a counted copy with it. Before an operator (or an autoscaler) stops a draining node, every shard it holds must have the rule's copies on other nodes, counted without it.
+
+## Change
+
+Design after two independent reviews (both "build with changes", agreeing on every point below; where they differed, on counting the writer, both readings are kept: hybrid counts S3, EBS-only needs the predicate below).
+
+- **Who asks: the draining holder itself.** Once the node drains (`POST /_serverless/drain`, `Readiness::start_draining`; its lease loses the `search` role and its holder answers `Draining`), an evacuation loop on that node walks `LocalCopies::held_shards()`. Idle shards, shards with no live writer and shards whose register names no writer have no publish to hang off, and only the holder knows what it holds.
+- **Barrier first.** Confirmations it gave just before the flag can still be counted by a writer's gate for up to that gate's deadline. So, before the first register read: wait for the confirm lane to empty, then until the last `Confirmed` answer is older than the largest copy deadline (60 s, the setting's cap). Also, `enough` stops counting a holder whose live lease lacks the `search` role, so a draining holder's confirmation counts for no new swap once writers see its lease.
+- **Index names.** A held shard is `<uuid>/<n>`; the register and the ranking need the index name. The confirm request gains the index name (a new flag bit, `NAMED`; old writers' requests carry none) and the pin log records it in the shard's first frame. A held shard with no known name waits as `unknown_index`.
+- **What it confirms.** For each held shard: read the descriptor (cached) and the commit register. Cases kept apart: a bucketed index waits as `bucket`; a descriptor absent, a tombstone, a uuid mismatch, or a shard number the descriptor lacks (a split's halves are republished gated) means gone, and the shard is released; a register absent while the descriptor names the shard means gone; restoring, read-blocked or a read error waits with that reason, never drops. Otherwise it asks over the key (manifest term, register's current generation): no holder keeps a set above that generation, so it is `Stale` only if the register moved, which re-reads the register. Whole lists only (so never `NeedWhole`). The drain's set shares the generation slot of the next commit at that term (a union: over-pins one generation) and counts toward `MAX_AT_GENERATION` (`TooManyTerms` maps to `NoRoom`: ask a substitute). It also covers every set the drainer itself keeps at a generation at or above the register's: pending commits that may still publish counting it.
+- **How it counts.** Hybrid mode (S3 is the durable copy): S3 counts as the one writer copy whoever the writer is, the drainer included. EBS-only (an obligation on the slice that turns S3 off): the writer counts only if its lease is live, searching or ingesting and not draining, its head's term equals the manifest's, and it keeps its published files; otherwise the rule's `min_copies` must be holders. `copies::{enough, holders_to_ask}` take the writer as an `Option`, asking `min_copies` holders across `min_zones` zones when there is none. The drainer never counts.
+- **When a shard is done.** Once enough, read the register again: if it moved, ask again over the new commit; only when stable, `release_held` (pins and the extents nothing else names). Holdings names stay ("may hold" is safe) and are reconciled in one pass when the walk is empty (at most 1,024 swaps, not one a shard). The loop re-walks `held_shards()` until it is empty, so a pin a late handler added is caught.
+- **API.** With copy confirm on, `POST /_serverless/drain` answers `drained: false` until the evacuation is done (today it answers `drained: true` after the settle, which an autoscaler could trust too early). `GET /_serverless/drain` returns `state`, `held`, `confirmed`, `waiting` by reason (`fleet`, `bucket`, `unknown_index`, `restoring`, `error`), `drained` computed from live state (no pins held), `started_at`, `last_progress_at`. A repeated `POST` is idempotent. The lease carries `drain=evacuating|drained` so a controller sees a fleet's progress without calling each node.
+- **Pace.** At most `OSS_EBS_DRAIN_SHARDS` (8, 1 to 64) shards at once, through the node-wide confirm slots.
+- **Not persisted.** The drain is in memory, as today: a restart cancels it, and the node confirms copies again. The ADR's "drain by CAS on the membership record" is deferred; a controller re-issues the drain. Documented, not hidden.
+- **Target pins** are ordinary generation pins, kept until a later generation supersedes them, not decommission pins released at the end (the ADR's wording; this is the safe reading). The confirm flags gain only `NAMED`.
+- **Gate off or observe.** A newer commit counts the drainer only under `enforce`; the re-read loop runs whatever the mode.
+- **Not in this part:** bucketed shards (they block `drained` as `waiting: bucket`; `OSS_EBS_COPY_CONFIRM` with `OSS_BUCKETS_ENABLED` is refused at start until they are built), the drainer's own writer shards in EBS-only mode (an obligation on the writer hand-over: it must gate first), cancel (undrain), dry-run, repair (part 4).
+
+## Build order
+
+- 3a: `copies` with an optional writer; `enough` ignoring holders without the `search` role; the `NAMED` flag and the index name in pin logs; refusing copy confirm with buckets.
+- 3b: the evacuation loop (barrier, cases, re-read, release, re-walk, final reconcile) over seams, with tests over a scripted link and registers.
+- 3c: the API, the lease attribute, boot wiring behind `OSS_EBS_COPY_CONFIRM`, a booted two-node drain test.
+
+## Acceptance criteria
+
+Written with each sub-part.
+
+## Cost
+
+Per held shard, once a drain: one commit-register GET, one more to confirm it is stable (and one per move), one descriptor GET per distinct index on a cold cache; one confirm call a request to each asked holder (transport only) and the holders' GETs of extents they lack (in hybrid mode, new cost when a target was not already a reader of the shard). Holdings: at most 1,024 chunk swaps at the end. No LIST. A drain of 100,000 shards: about 200,000 GETs plus descriptors, under $0.10 at S3 GET prices. Time: at 8 shards at once and a round trip plus copy each, tens of minutes to hours for a large node (estimate, not measured).
+
+## Risks
+
+- A drain while the fleet cannot meet the rule never completes; that is the intended safety, reported as `waiting: fleet`.
+- `drained` is a claim at a moment: a target lost afterwards leaves a shard short again, for repair (part 4).
+- The drain's set duplicates the holders' set of the published commit, so targets reach their pin share sooner.
