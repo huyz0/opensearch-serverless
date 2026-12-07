@@ -6,6 +6,7 @@
 //! bounded by construction: `max_streams` in flight and `max_connections` open, charged to the
 //! request-body pool when it starts.
 
+pub mod cert_info;
 mod config;
 mod grpc;
 mod h3stream;
