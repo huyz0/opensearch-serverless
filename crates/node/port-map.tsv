@@ -252,6 +252,9 @@ tests/server/security_authz/write_identifiers.rs	new		stock alias identifier soc
 src/alias_route/cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestAliasAction.java@3.10.0	the columns and aliases of the cat alias table for one named alias, from the alias read; the bare route needs a listing and is refused
 src/boot/config/tests/resident.rs	new		tests for the resident page bound and search queue settings
 src/data_stream_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/DataStreamHandler.java	the put, get and delete routes over the stream's alias record; names are literal, the Java's patterns and comma lists need a listing, and the backing index has no `_data_stream_timestamp` mapper
+src/data_stream_route/read.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetDataStreamAction.java@3.10.0	bounded data stream inventory reads with backing and template names
+src/data_stream_route/selection.rs	new		stock data stream index selector and validation behavior
+tests/server/data_stream_route/inventory.rs	new		data stream inventory selector, memory and wire tests
 src/data_stream_route/render.rs	new		the body of a stream read as core renders it
 src/index_route/backing.rs	new		the first backing index of a stream, created under the template that wins the stream's name
 src/rollover_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/RolloverHandler.java	the rollover route for an alias or a data stream: the index first, then one swap of the record; `max_docs` by a count, a body that shapes the index and names aliases for an alias; size conditions are refused
