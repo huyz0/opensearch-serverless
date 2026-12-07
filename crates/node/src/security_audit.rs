@@ -9,7 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 
+pub mod index_sink;
+pub mod webhook;
+
+use crate::security_runtime::SecurityRuntime;
 use crate::security_setting::{AuditSettings, Category};
+use crate::security_state::SecurityState;
+use index_sink::{Counters, Pending, Slot};
 
 /// The longest a line is; a longer one has its path and user cut.
 const FIELD_BYTES: usize = 256;
@@ -27,6 +33,13 @@ pub struct Audit {
     dropped: Arc<AtomicU64>,
     written: Arc<AtomicU64>,
     clock: Box<dyn Fn() -> u64 + Send + Sync>,
+    /// The stored audit configuration and the settings that pick sinks, when
+    /// the node keeps its configuration in the object store.
+    stored: Option<(Arc<SecurityState>, Arc<SecurityRuntime>)>,
+    /// The index sink's queue, its sink and its counters.
+    index: Option<(SyncSender<Pending>, Slot, Arc<Counters>)>,
+    /// The webhook's queue and counters.
+    hook: Option<(SyncSender<Pending>, Arc<webhook::Counters>)>,
 }
 
 /// One event, as the hook saw it.
@@ -87,9 +100,24 @@ impl Audit {
         sink: Option<Box<dyn Write + Send>>,
         clock: Box<dyn Fn() -> u64 + Send + Sync>,
     ) -> Result<Arc<Self>, String> {
+        Self::start_with(settings, sink, clock, None)
+    }
+
+    /// As [`Audit::start`], and with `stored` the configuration is read from
+    /// the node's stored audit document and the sinks its settings name.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be opened for append.
+    pub fn start_with(
+        settings: AuditSettings,
+        sink: Option<Box<dyn Write + Send>>,
+        clock: Box<dyn Fn() -> u64 + Send + Sync>,
+        stored: Option<(Arc<SecurityState>, Arc<SecurityRuntime>)>,
+    ) -> Result<Arc<Self>, String> {
         let written = Arc::new(AtomicU64::new(0));
         let dropped = Arc::new(AtomicU64::new(0));
-        let queue = if settings.any() {
+        let queue = if settings.any() || stored.is_some() {
             let mut out: Box<dyn Write + Send> = match (sink, &settings.file) {
                 (Some(sink), _) => sink,
                 (None, Some(path)) => Box::new(
@@ -121,13 +149,66 @@ impl Audit {
         } else {
             None
         };
+        let (index, hook) = match &stored {
+            Some((_, runtime)) => (
+                Some(Self::spawn_index(runtime)?),
+                Some(Self::spawn_webhook(runtime)?),
+            ),
+            None => (None, None),
+        };
         Ok(Arc::new(Self {
             settings,
             queue,
             dropped,
             written,
             clock,
+            stored,
+            index,
+            hook,
         }))
+    }
+
+    fn spawn_index(
+        runtime: &Arc<SecurityRuntime>,
+    ) -> Result<(SyncSender<Pending>, Slot, Arc<Counters>), String> {
+        // ALLOC: the queue holds at most DEFAULT_QUEUE lines of about 2 KiB.
+        let (tx, rx) = sync_channel::<Pending>(crate::security_setting::DEFAULT_QUEUE);
+        let slot = Slot::default();
+        let counters = Arc::new(Counters::default());
+        let (thread_slot, thread_counters, runtime) = (
+            Arc::clone(&slot),
+            Arc::clone(&counters),
+            Arc::clone(runtime),
+        );
+        std::thread::Builder::new()
+            .name("security-audit-index".to_owned())
+            .spawn(move || {
+                index_sink::run(&rx, &thread_slot, &wall_millis, &runtime, &thread_counters);
+            })
+            .map_err(|e| format!("the audit index thread: {e}"))?;
+        Ok((tx, slot, counters))
+    }
+
+    fn spawn_webhook(
+        runtime: &Arc<SecurityRuntime>,
+    ) -> Result<(SyncSender<Pending>, Arc<webhook::Counters>), String> {
+        // ALLOC: the queue holds at most DEFAULT_QUEUE lines of about 2 KiB.
+        let (tx, rx) = sync_channel::<Pending>(crate::security_setting::DEFAULT_QUEUE);
+        let counters = Arc::new(webhook::Counters::default());
+        let (thread_counters, runtime) = (Arc::clone(&counters), Arc::clone(runtime));
+        std::thread::Builder::new()
+            .name("security-audit-webhook".to_owned())
+            .spawn(move || webhook::run(&rx, &runtime, &wall_millis, &thread_counters))
+            .map_err(|e| format!("the audit webhook thread: {e}"))?;
+        Ok((tx, counters))
+    }
+
+    /// Gives the index sink the node's way to index documents. Until it is
+    /// given, indexed events are counted as not indexed (the log has them).
+    pub fn attach_sink(&self, sink: Arc<dyn oss_ext::doc_sink::DocSink>) {
+        if let Some((_, slot, _)) = &self.index {
+            let _ = slot.set(sink);
+        }
     }
 
     /// The node's audit log: `settings`, written now by wall clock.
@@ -142,7 +223,75 @@ impl Audit {
     /// Whether `category` is recorded.
     #[must_use]
     pub fn enabled(&self, category: Category) -> bool {
-        self.queue.is_some() && self.settings.enabled(category)
+        self.queue.is_some() && self.allows(category, None)
+    }
+
+    /// Whether an event of `category` for `user` is recorded: what the stored
+    /// audit configuration says when one is stored, else the node's settings.
+    fn allows(&self, category: Category, user: Option<&str>) -> bool {
+        if let Some((state, _)) = &self.stored
+            && let Ok(config) = state.config()
+            && let Some(stored) = config.audit()
+        {
+            return stored.records(category.name(), user);
+        }
+        self.settings.enabled(category)
+    }
+
+    /// Whether this node keeps its audit configuration in the object store.
+    #[must_use]
+    pub fn is_stored(&self) -> bool {
+        self.stored.is_some()
+    }
+
+    /// Records that the audit configuration was changed by `user`. Always
+    /// written to the log, whatever the new configuration says, so a change
+    /// that switches auditing off is itself on record.
+    pub fn record_config_change(&self, user: &str) {
+        let Some(queue) = &self.queue else {
+            return;
+        };
+        // ALLOC: one line, once a configuration change.
+        let mut line =
+            String::from("{\"audit_category\":\"AUDIT_CONFIG_CHANGED\",\"audit_timestamp\":");
+        line.push_str(&(self.clock)().to_string());
+        line.push_str(",\"audit_request_effective_user\":");
+        quoted(&mut line, user);
+        line.push_str("}\n");
+        if queue.try_send(line).is_err() {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// `GET audit` on a node with stored configuration: the stored (or
+    /// default) configuration in the plugin's shape, and this node's counters.
+    #[must_use]
+    pub fn describe_stored(&self, config: &str) -> String {
+        let counts = self.index.as_ref().map_or_else(
+            || "{}".to_owned(),
+            |(_, _, c)| {
+                format!(
+                    "{{\"indexed\":{},\"dropped_window_cap\":{},\"dropped_sink_failed\":{},\"not_indexed\":{}}}",
+                    c.indexed.load(Ordering::Relaxed),
+                    c.dropped_window_cap.load(Ordering::Relaxed),
+                    c.dropped_sink_failed.load(Ordering::Relaxed),
+                    c.not_indexed.load(Ordering::Relaxed),
+                )
+            },
+        );
+        let body = config.strip_suffix('}').unwrap_or(config);
+        // ALLOC: one answer a request.
+        format!(
+            "{body},\"stats\":{{\"dropped\":{},\"written\":{},\"index\":{counts},\"webhook\":{{\"posted\":{},\"failed\":{}}}}}}}",
+            self.dropped.load(Ordering::Relaxed),
+            self.written.load(Ordering::Relaxed),
+            self.hook
+                .as_ref()
+                .map_or(0, |(_, c)| c.posted.load(Ordering::Relaxed)),
+            self.hook
+                .as_ref()
+                .map_or(0, |(_, c)| c.failed.load(Ordering::Relaxed)),
+        )
     }
 
     /// Records `event` when its category is enabled; drops and counts it
@@ -151,7 +300,7 @@ impl Audit {
         let Some(queue) = &self.queue else {
             return;
         };
-        if !self.settings.enabled(event.category) {
+        if !self.allows(event.category, event.user) {
             return;
         }
         // ALLOC: one line, at most the cut fields plus fixed text.
@@ -194,6 +343,20 @@ impl Audit {
             line.push_str(&status.to_string());
         }
         line.push_str("}\n");
+        if let Some((tx, _, _)) = &self.index
+            && self.stored.as_ref().is_some_and(|(_, rt)| rt.current().audit_index)
+            // ALLOC: one more copy of the line while an index sink is on.
+            && tx.try_send((event.category.name(), line.clone())).is_err()
+        {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Some((tx, _)) = &self.hook
+            && self.stored.as_ref().is_some_and(|(_, rt)| rt.current().audit_webhook.is_some())
+            // ALLOC: one more copy of the line while a webhook is on.
+            && tx.try_send((event.category.name(), line.clone())).is_err()
+        {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
         match queue.try_send(line) {
             Ok(()) => {}
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
@@ -233,7 +396,7 @@ impl Audit {
 }
 
 /// Milliseconds since the Unix epoch, zero before it.
-fn wall_millis() -> u64 {
+pub fn wall_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))

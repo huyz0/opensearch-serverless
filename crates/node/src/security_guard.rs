@@ -132,10 +132,26 @@ impl Guard for AuthGuard {
             }
             Err(refusal) => {
                 let denial = refused(&self.0, refusal);
-                self.audit(req, Category::FailedLogin, None, Some(denial.status), None);
+                let stored = self.1.as_ref().is_some_and(|a| a.is_stored());
+                let category = if stored && req.authorization().is_some_and(malformed) {
+                    Category::BadHeaders
+                } else {
+                    Category::FailedLogin
+                };
+                self.audit(req, category, None, Some(denial.status), None);
                 Verdict::Deny(denial)
             }
         }
+    }
+}
+
+/// Whether an `Authorization` header is not one this server reads: not a
+/// basic or bearer scheme, or a basic one whose credentials do not decode.
+fn malformed(header: &str) -> bool {
+    match header.split_once(' ') {
+        Some((scheme, _)) if scheme.eq_ignore_ascii_case("bearer") => false,
+        Some((scheme, _)) if scheme.eq_ignore_ascii_case("basic") => basic(header).is_none(),
+        _ => true,
     }
 }
 

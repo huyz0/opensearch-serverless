@@ -7,6 +7,7 @@ use oss_doc::mapping::json::{Json, parse};
 
 use super::Kind;
 use super::authz::{Authz, Filter, MAX_FILTER_BYTES, Scope};
+use super::stored_audit::StoredAudit;
 use super::stored_config::StoredConfig;
 
 /// The built-in role a static administrator holds.
@@ -77,6 +78,7 @@ pub struct Config {
     admin: Option<String>,
     authz: Authz,
     stored: StoredConfig,
+    audit: Option<StoredAudit>,
     admin_roles: Option<Vec<String>>,
 }
 
@@ -175,6 +177,18 @@ impl Config {
     pub fn with_stored(mut self, stored: StoredConfig) -> Self {
         self.stored = stored;
         self
+    }
+
+    /// Puts the stored audit configuration in force.
+    #[must_use]
+    pub fn with_audit(mut self, audit: Option<StoredAudit>) -> Self {
+        self.audit = audit;
+        self
+    }
+
+    /// The stored audit configuration, if one is stored.
+    pub fn audit(&self) -> Option<&StoredAudit> {
+        self.audit.as_ref()
     }
 
     /// The stored `securityconfig`; empty when none is stored.

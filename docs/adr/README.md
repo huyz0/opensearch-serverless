@@ -142,3 +142,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0134](0134-index-gc-deletes-controls-writer-version-retention.md) | Index gc_deletes controls writer version retention | Accepted |
 | [0135](0135-explicit-native-ann-formats.md) | Expose explicit native ANN methods | Proposed |
 | [0170](0170-stored-security-config-and-persisted-security-settings.md) | Stored `securityconfig` in a sixth set, `plugins.security.*` in the cluster register | Accepted |
+| [0171](0171-audit-parity-stored-config-and-bounded-sinks.md) | Stored audit configuration, bounded index and webhook sinks | Accepted |
