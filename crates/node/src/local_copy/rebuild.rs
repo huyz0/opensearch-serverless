@@ -1,6 +1,7 @@
 //! Rebuilding the index of held extents from the copy directory at start,
 //! with no S3 request.
 
+use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
 use oss_blob::copy::{Extents, local_key};
@@ -39,6 +40,15 @@ pub(super) fn rebuild(local: &FsStore, extents: &Extents, shared: &Shared) -> Bl
                 .is_some_and(|(key, offset, len)| extents.hold(key, offset, len).is_ok());
             if held {
                 shared.rebuilt.fetch_add(1, Ordering::Relaxed);
+                if let Some((key, offset, len)) = parse(name) {
+                    // No shard names it until one opens: given up first.
+                    // ALLOC: one entry a held extent, bounded by the index.
+                    shared
+                        .rebuilt_runs
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push_back((key.to_owned(), offset, len));
+                }
             } else {
                 // ALLOC: one name of a page.
                 discard.push(name.to_owned());

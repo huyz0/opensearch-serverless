@@ -860,3 +860,6 @@ src/local_copy/tests.rs	new		the local copy unit tests over the emulator and a t
 src/search_local_copy.rs	new		the search service queues each open's file ranges for a local copy
 src/search_local_copy_tests.rs	new		a shard opened by the search service is copied and a cold reopen reads its files from disk
 src/boot/config/local_copy.rs	new		the OSS_LOCAL_COPY_* settings of the local copies
+src/local_copy/named.rs	new		which extents the opened shards name, to find garbage and the shard to give up first
+src/local_copy/evict.rs	new		lets go of held extents no open shard names, and makes room from the shard opened longest ago
+src/local_copy/tests/evict.rs	new		the local copy tests of letting go of extents and making room

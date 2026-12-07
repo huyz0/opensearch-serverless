@@ -196,6 +196,33 @@ impl Extents {
             .count
     }
 
+    /// The held runs of `key`, `(offset, len)`, in order.
+    #[must_use]
+    pub fn runs_of(&self, key: &str) -> Vec<(u64, u64)> {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        // ALLOC: one key's runs, bounded by the index.
+        held.runs.get(key).cloned().unwrap_or_default()
+    }
+
+    /// The most extents the index holds.
+    #[must_use]
+    pub fn max_len(&self) -> usize {
+        self.max
+    }
+
+    /// The most bytes the index holds.
+    #[must_use]
+    pub fn max_bytes(&self) -> u64 {
+        self.max_bytes
+    }
+
+    /// Whether one more extent of `len` bytes fits within both bounds.
+    #[must_use]
+    pub fn room_for(&self, len: u64) -> bool {
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        held.count < self.max && held.bytes.saturating_add(len) <= self.max_bytes
+    }
+
     /// How many bytes the held extents hold.
     #[must_use]
     pub fn bytes(&self) -> u64 {
@@ -288,6 +315,7 @@ mod tests {
         extents.hold("a", 0, 1).unwrap();
         extents.hold("b", 0, 1).unwrap();
         assert_eq!(extents.hold("c", 0, 1), Err(BlobError::CapacityExceeded));
+        assert!(!extents.room_for(0));
         assert_eq!(extents.drop_key("a"), [(0, 1)]);
         assert!(extents.drop_key("a").is_empty());
         extents.hold("c", 0, 1).unwrap();
@@ -306,6 +334,10 @@ mod tests {
     fn the_byte_bound_refuses_and_every_way_of_forgetting_frees_bytes() {
         let extents = Extents::new(10).with_max_bytes(100);
         extents.hold("a", 0, 60).unwrap();
+        assert!(extents.room_for(40) && !extents.room_for(41));
+        assert_eq!((extents.max_bytes(), extents.max_len()), (100, 10));
+        assert_eq!(extents.runs_of("a"), [(0, 60)]);
+        assert!(extents.runs_of("none").is_empty());
         assert_eq!(extents.hold("b", 0, 41), Err(BlobError::CapacityExceeded));
         extents.hold("b", 0, 40).unwrap();
         extents.hold("b", 0, 40).unwrap();

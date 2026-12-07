@@ -12,6 +12,8 @@ use oss_testkit::TempDir;
 use super::rebuild::parse;
 use super::{LocalCopies, Settings};
 
+mod evict;
+
 const WAIT: Duration = Duration::from_secs(10);
 
 fn body(n: usize, seed: u8) -> Vec<u8> {
@@ -83,7 +85,7 @@ const FILES: [(&str, u64, u64); 3] = [
 ];
 
 fn open(copies: &LocalCopies) -> usize {
-    copies.opened(&mut FILES.iter().copied())
+    copies.opened("i/0", &mut FILES.iter().copied())
 }
 
 // docs/specs/local-copy-wiring AC-3
@@ -143,7 +145,7 @@ fn ac6_a_reopen_queues_nothing_and_makes_no_request() {
     assert!(copies.wait_idle(WAIT));
     assert_eq!(s3.meter().total(), before);
     assert_eq!(copies.stats().queued, 1);
-    assert_eq!(copies.opened(&mut std::iter::empty()), 0);
+    assert_eq!(copies.opened("i/0", &mut std::iter::empty()), 0);
 }
 
 /// A pace that holds the copy at its first charge until opened.
@@ -183,8 +185,11 @@ fn ac6_a_full_queue_drops_the_batch_without_blocking() {
     )
     .unwrap();
     // The first batch is taken and held at the gate; 64 fill the queue.
-    assert_eq!(copies.opened(&mut [("seg/a", 0u64, 1u64)].into_iter()), 1);
-    let deadline = std::time::Instant::now() + WAIT;
+    assert_eq!(
+        copies.opened("i/0", &mut [("seg/a", 0u64, 1u64)].into_iter()),
+        1
+    );
+    let deadline = std::time::Instant::now().checked_add(WAIT).unwrap();
     while s3.meter().count(S3Op::GetRange) == 0 {
         assert!(
             std::time::Instant::now() < deadline,
@@ -193,10 +198,13 @@ fn ac6_a_full_queue_drops_the_batch_without_blocking() {
         std::thread::yield_now();
     }
     for i in 1..=super::QUEUE as u64 {
-        assert_eq!(copies.opened(&mut [("seg/a", i, 1u64)].into_iter()), 1);
+        assert_eq!(
+            copies.opened(&format!("i/{i}"), &mut [("seg/a", i, 1u64)].into_iter()),
+            1
+        );
     }
     assert_eq!(
-        copies.opened(&mut [("seg/a", 9_000u64, 1u64)].into_iter()),
+        copies.opened("j/0", &mut [("seg/a", 9_000u64, 1u64)].into_iter()),
         0
     );
     assert!(!copies.wait_idle(Duration::from_millis(10)));
@@ -204,6 +212,7 @@ fn ac6_a_full_queue_drops_the_batch_without_blocking() {
     assert!(copies.wait_idle(WAIT));
     let stats = copies.stats();
     assert_eq!((stats.queued, stats.dropped, stats.copied), (65, 1, 65));
+    assert_eq!(stats.stale, 0);
 }
 
 // docs/specs/local-copy-wiring AC-4
@@ -239,7 +248,10 @@ fn ac4_copies_stop_at_the_bounds_with_no_request_and_reads_go_to_s3() {
     let copies = start(&dir, &s3, 1 << 20, 1);
     open(&copies);
     assert!(copies.wait_idle(WAIT));
-    assert_eq!((copies.stats().copied, copies.stats().refused), (1, 1));
+    // One extent named and copied; the commit's second is past what the
+    // copies name at this bound, so it is skipped without a GET.
+    let stats = copies.stats();
+    assert_eq!((stats.copied, stats.refused, stats.stale), (1, 0, 1));
     assert_eq!(copies.extents().len(), 1);
 }
 
@@ -311,7 +323,7 @@ fn ac6_an_extent_a_larger_held_one_covers_is_not_queued() {
     assert!(copies.wait_idle(WAIT));
     let before = s3.meter().total();
     assert_eq!(
-        copies.opened(&mut [("seg/a", 0u64, 4_000u64)].into_iter()),
+        copies.opened("i/0", &mut [("seg/a", 0u64, 4_000u64)].into_iter()),
         0
     );
     assert!(copies.wait_idle(WAIT));
@@ -325,7 +337,7 @@ fn ac8_a_failed_extent_is_not_queued_again_for_a_while_and_others_still_copy() {
     let dir = TempDir::new("local-copy-failed");
     let copies = start(&dir, &s3, 1 << 20, 100);
     let missing = [("seg/gone", 0u64, 10u64), ("seg/a", 0, 10_000)];
-    assert_eq!(copies.opened(&mut missing.into_iter()), 2);
+    assert_eq!(copies.opened("i/0", &mut missing.into_iter()), 2);
     assert!(copies.wait_idle(WAIT));
     let stats = copies.stats();
     assert_eq!(
@@ -334,7 +346,7 @@ fn ac8_a_failed_extent_is_not_queued_again_for_a_while_and_others_still_copy() {
         "one failure stops no other"
     );
     let before = s3.meter().total();
-    assert_eq!(copies.opened(&mut missing.into_iter()), 0);
+    assert_eq!(copies.opened("i/0", &mut missing.into_iter()), 0);
     assert!(copies.wait_idle(WAIT));
     assert_eq!(
         s3.meter().total(),
@@ -357,8 +369,8 @@ fn ac8_closing_stops_the_worker_at_its_next_extent() {
     )
     .unwrap();
     let many: Vec<(&str, u64, u64)> = (0..50u64).map(|i| ("seg/a", i * 2, 1)).collect();
-    assert_eq!(copies.opened(&mut many.into_iter()), 50);
-    let deadline = std::time::Instant::now() + WAIT;
+    assert_eq!(copies.opened("i/0", &mut many.into_iter()), 50);
+    let deadline = std::time::Instant::now().checked_add(WAIT).unwrap();
     while s3.meter().count(S3Op::GetRange) == 0 {
         assert!(
             std::time::Instant::now() < deadline,

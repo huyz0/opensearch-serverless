@@ -22,15 +22,21 @@ impl<S: BlobStore + 'static> SearchService<S> {
         self.copies.get()
     }
 
-    /// Notes the open of `files`, once it is charged: queues their extents
-    /// for a local copy when this node keeps copies.
-    pub(super) fn opening(&self, files: &ShardFiles) {
+    /// Notes the open of shard `shard` of `index` at `files`, once it is
+    /// charged: queues their extents for a local copy when this node keeps
+    /// copies.
+    pub(super) fn opening(&self, index: &str, shard: u32, files: &ShardFiles) {
         if let Some(copies) = self.copies.get() {
-            copies.opened(&mut files.names().filter_map(|name| {
-                files
-                    .get(name)
-                    .map(|f| (f.key.as_str(), f.offset, f.length))
-            }));
+            // ALLOC: one shard name an open.
+            let name = format!("{index}/{shard}");
+            copies.opened(
+                &name,
+                &mut files.names().filter_map(|name| {
+                    files
+                        .get(name)
+                        .map(|f| (f.key.as_str(), f.offset, f.length))
+                }),
+            );
         }
     }
 }

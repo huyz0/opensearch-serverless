@@ -11,7 +11,7 @@
 //! The extents live in the `extents` subdirectory of the configured one, so
 //! a directory named by mistake loses nothing outside it at start.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
@@ -23,6 +23,8 @@ use oss_blob::copy::{Extents, LocalFirst, Pace, RatePace, RelayCopier, SystemClo
 use oss_blob::{BlobStore, FsStore};
 use oss_mem::{MemoryBudget, Pool, Reservation};
 
+mod evict;
+mod named;
 mod rebuild;
 mod worker;
 
@@ -35,10 +37,12 @@ const QUEUE: usize = 64;
 /// The subdirectory of the configured directory the extents live in.
 const SUBDIR: &str = "extents";
 
-/// The memory one held extent may take in the index: its run, its share of
-/// a key of at most 1,024 bytes kept once a blob, and the map's overhead.
-/// Reserved from `open_indexes` for every extent the bound allows.
-pub const EXTENT_BYTES: usize = 160;
+/// The memory one extent may take: its run in the index (the key kept once
+/// a blob there) and its entries in what the open shards name (a shared
+/// key pointer in the shard's list and a run in the key's count map), with
+/// the maps' overhead and a share of a key of at most 1,024 bytes. Both are
+/// bounded by `max_extents`; reserved from `open_indexes` for each.
+pub const EXTENT_BYTES: usize = 320;
 
 /// Failed extents remembered, so an open does not queue them again.
 const FAILED_MAX: usize = 10_000;
@@ -77,12 +81,23 @@ pub struct Stats {
     pub bytes: u64,
     /// Extents refused because the bounds were full.
     pub refused: u64,
-    /// Extents whose copy failed; a later open queues them again.
+    /// Extents whose copy failed.
     pub failed: u64,
+    /// Extent files let go and deleted: named by no open shard any more, or
+    /// given up to make room.
+    pub evicted: u64,
+    /// Let-go extent files that could not be deleted; the next start's
+    /// rebuild finds them unheld.
+    pub delete_failed: u64,
+    /// Queued extents skipped because no open shard names them any more.
+    pub stale: u64,
 }
 
 /// One extent to copy, owning its key: `(key, offset, len)`.
 type Owned = (String, u64, u64);
+
+/// A queued batch: the shard (`index/shard`) and its extents to copy.
+type Batch = (String, Vec<Owned>);
 
 /// The counters the worker and the opens share, and the queued batches not
 /// yet done.
@@ -96,6 +111,14 @@ struct Shared {
     bytes: AtomicU64,
     refused: AtomicU64,
     failed: AtomicU64,
+    evicted: AtomicU64,
+    delete_failed: AtomicU64,
+    stale: AtomicU64,
+    /// The extents the rebuild held at start, in key order: the first given
+    /// up to make room while no shard names them.
+    rebuilt_runs: Mutex<VecDeque<Owned>>,
+    /// What the open shards name; locked before the extent index.
+    named: Mutex<named::Named>,
     pending: Mutex<u64>,
     idle: Condvar,
     /// Set when the copies close: the worker stops between extents.
@@ -143,7 +166,7 @@ impl Shared {
 pub struct LocalCopies {
     local: Arc<FsStore>,
     extents: Arc<Extents>,
-    queue: Mutex<Option<SyncSender<Vec<Owned>>>>,
+    queue: Mutex<Option<SyncSender<Batch>>>,
     worker: Mutex<Option<JoinHandle<()>>>,
     shared: Arc<Shared>,
     _index: Reservation,
@@ -192,14 +215,18 @@ impl LocalCopies {
         let dir = path.display();
         let local = Arc::new(FsStore::new(&path).map_err(|e| format!("{dir}: {e}"))?);
         let extents = Arc::new(Extents::new(settings.max_extents).with_max_bytes(settings.bytes));
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            named: Mutex::new(named::Named::new(settings.max_extents)),
+            ..Shared::default()
+        });
         rebuild::rebuild(&local, &extents, &shared).map_err(|e| format!("{dir}: {e}"))?;
         let copier = RelayCopier::new(source, pace).with_extents(Arc::clone(&extents));
-        let (tx, rx) = sync_channel::<Vec<Owned>>(QUEUE);
+        let (tx, rx) = sync_channel::<Batch>(QUEUE);
         let (into, counters) = (Arc::clone(&local), Arc::clone(&shared));
+        let held = Arc::clone(&extents);
         let worker = std::thread::Builder::new()
             .name("local-copy".to_owned())
-            .spawn(move || worker::run(&rx, &copier, &into, &counters))
+            .spawn(move || worker::run(&rx, &copier, (&into, &held), &counters))
             .map_err(|e| format!("the local-copy thread: {e}"))?;
         Ok(Arc::new(Self {
             local,
@@ -228,18 +255,40 @@ impl LocalCopies {
         &self.extents
     }
 
-    /// Queues the extents of a shard's open commit, given as its file
-    /// ranges `(key, offset, len)`, that no held extent covers and whose
-    /// copy did not fail lately. Never blocks: a full queue drops them, and
-    /// a later open queues them again. Returns how many were queued.
-    pub fn opened(&self, files: &mut dyn Iterator<Item = (&str, u64, u64)>) -> usize {
+    /// Notes the open of `shard` (`index/shard`) at a commit whose file
+    /// ranges are `files` `(key, offset, len)`: lets go of the held extents
+    /// only its previous commit named, and queues those no held extent
+    /// covers and whose copy did not fail lately. Never blocks: a full
+    /// queue drops them, and a later open queues them again. Returns how
+    /// many were queued.
+    pub fn opened(&self, shard: &str, files: &mut dyn Iterator<Item = (&str, u64, u64)>) -> usize {
         let now = Instant::now();
         // ALLOC: one entry a file range of one commit, which its manifest bounds.
-        let batch: Vec<Owned> = plan(files)
+        let planned: Vec<Owned> = plan(files)
             .into_iter()
-            .filter(|b| self.extents.covering(b.key, b.offset, b.len).is_none())
-            .filter(|b| !self.shared.waiting(b.key, b.offset, b.len, now))
             .map(|b| (b.key.to_owned(), b.offset, b.len))
+            .collect();
+        {
+            let mut named = self
+                .shared
+                .named
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            // ALLOC: one borrowed entry an extent of the commit.
+            let borrowed: Vec<(&str, u64, u64)> = planned
+                .iter()
+                .map(|(k, o, l)| (k.as_str(), *o, *l))
+                .collect();
+            let unnamed = named.name(shard, &borrowed);
+            let names = evict::let_go(&named, &unnamed, &self.extents);
+            // Deleted under the lock: an open naming one again must not
+            // find its file still there and hold it as copied.
+            evict::delete_all(&self.local, &names, &self.shared);
+        }
+        let batch: Vec<Owned> = planned
+            .into_iter()
+            .filter(|(k, o, l)| self.extents.covering(k, *o, *l).is_none())
+            .filter(|(k, o, l)| !self.shared.waiting(k, *o, *l, now))
             .collect();
         if batch.is_empty() {
             return 0;
@@ -258,7 +307,8 @@ impl LocalCopies {
                 .unwrap_or_else(PoisonError::into_inner);
             *pending = pending.saturating_add(1);
         }
-        match tx.try_send(batch) {
+        // ALLOC: the shard's name with its batch.
+        match tx.try_send((shard.to_owned(), batch)) {
             Ok(()) => {
                 self.shared.queued.fetch_add(1, Ordering::Relaxed);
                 count
@@ -309,6 +359,9 @@ impl LocalCopies {
             bytes: get(&s.bytes),
             refused: get(&s.refused),
             failed: get(&s.failed),
+            evicted: get(&s.evicted),
+            delete_failed: get(&s.delete_failed),
+            stale: get(&s.stale),
         }
     }
 }

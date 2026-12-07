@@ -197,7 +197,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
                     never_fits(&e),
                 ))
             })?;
-        self.opening(&files);
+        self.opening(index, shard, &files);
         // The prefetch's bytes are held for the open alone.
         let (prefetch, _prefetch_held) = self.open_prefetch(&files, &meta);
         // The modules load beside the commit's files: a module's key comes
