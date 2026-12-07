@@ -1,3 +1,8 @@
 # Security plugin parity: evidence
 
 - AC-1: `a_request_reaches_the_upstream_whole_and_its_answer_comes_back`
+- AC-2: `algorithm_regex_and_wildcard_masked_entries_grant_and_are_carried_whole`, `include_lists_mixed_lists_and_masked_fields_grant_nothing`
+- AC-3: `a_masked_entry_is_read_by_its_field_part`, `a_wildcard_masked_field_names_what_it_could_match`
+- AC-4: `an_algorithm_a_regex_and_a_wildcard_mask_as_stock_entries_say`, `a_named_algorithm_hashes_the_salt_then_the_value`, `a_regex_entry_replaces_matches_in_the_text_and_leaves_the_rest`, `a_wildcard_field_name_masks_every_path_it_matches`, `an_entry_that_cannot_be_compiled_masks_by_the_default_digest_never_raw`, `the_first_entry_for_a_path_wins`
+- AC-5: `a_plain_name_is_the_default_digest`, `algorithms_ignore_case_and_dashes`, `a_regex_entry_splits_at_the_last_closing_marker`, `malformed_and_oversized_entries_are_refused`
+- AC-6: `a_regex_that_finds_nothing_never_exposes_a_value_a_later_digest_masks`, `more_masked_entries_than_the_bound_grant_nothing`, `a_wildcard_in_the_middle_of_a_masked_field_still_names_its_parents`

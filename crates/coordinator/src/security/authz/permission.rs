@@ -24,12 +24,13 @@ pub(super) fn index_permission(p: &Json) -> IndexPermission {
             .iter()
             .all(|f| f.starts_with('~') && f.len() > 1 && !f.contains(['*', '?']));
     let masked_list = strings(p, "masked_fields");
-    // Only an array of plain names is a mask list; an algorithm or
-    // regex suffix, a wildcard or an empty name grants nothing.
+    // Only an array of entries the reader can apply is a mask list: a name
+    // (wildcards allowed), `name::ALGORITHM` of a supported algorithm, or
+    // `name::/regex/::replacement` with a regex that compiles within the limits.
+    // Any other entry makes the permission grant nothing.
     let plain_mask = matches!(p.get("masked_fields"), Some(Json::Arr(a)) if a.len() == masked_list.len())
-        && masked_list
-            .iter()
-            .all(|f| !f.is_empty() && !f.contains(['*', '?', ':']));
+        && masked_list.len() <= oss_types::mask::MAX_ENTRIES
+        && masked_list.iter().all(|f| mask_entry_ok(f));
     let field_rules = (present("fls") && !exclude_list)
         || (present("masked_fields") && !plain_mask)
         || (dls.is_none() && present("dls"));
@@ -54,5 +55,19 @@ pub(super) fn index_permission(p: &Json) -> IndexPermission {
         field_rules,
         hidden,
         masked,
+    }
+}
+
+/// Whether the reader can apply `entry`: it parses, and a regex compiles
+/// within the size limit the reader compiles it under.
+fn mask_entry_ok(entry: &str) -> bool {
+    use oss_types::mask::{Action, REGEX_SIZE_LIMIT, parse};
+    match parse(entry).map(|e| e.action) {
+        None => false,
+        Some(Action::Digest(_)) => true,
+        Some(Action::Regex { pattern, .. }) => regex::RegexBuilder::new(pattern)
+            .size_limit(REGEX_SIZE_LIMIT)
+            .build()
+            .is_ok(),
     }
 }

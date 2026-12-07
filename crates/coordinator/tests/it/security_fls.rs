@@ -97,11 +97,10 @@ fn include_lists_mixed_lists_and_masked_fields_grant_nothing() {
     for extra in [
         r#","fls":["visible"]"#,
         r#","fls":["visible","~secret"]"#,
-        r#","masked_fields":["ssn::/x/::y"]"#,
-        r#","masked_fields":["ssn::SHA-256"]"#,
-        r#","masked_fields":["s*"]"#,
-        r#","masked_fields":["s?n"]"#,
         r#","masked_fields":[""]"#,
+        r#","masked_fields":["ssn::MD5"]"#,
+        r#","masked_fields":["ssn::/(x)\\1/::y"]"#,
+        r#","masked_fields":["::SHA-256"]"#,
         r#","fls":["~secret"],"masked_fields":["ssn","a::b"]"#,
         r#","fls":["~sec*"]"#,
         r#","fls":["~s?cret"]"#,
@@ -144,6 +143,33 @@ fn plain_masked_names_grant_and_are_sorted() {
     let got = scope(&c, &["docs1"]).expect("plain names grant");
     assert_eq!(got.masked, ["a.b", "ssn"]);
     assert_eq!(got.hidden, ["secret"]);
+}
+
+// docs/specs/security-parity AC-2
+#[test]
+fn more_masked_entries_than_the_bound_grant_nothing() {
+    let many = |n: usize| {
+        (0..n)
+            .map(|i| format!("\"f{i}\""))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let at = config(&[("r", &role(&format!(r#","masked_fields":[{}]"#, many(100))))]);
+    assert!(scope(&at, &["docs1"]).is_some());
+    let over = config(&[("r", &role(&format!(r#","masked_fields":[{}]"#, many(101))))]);
+    assert_eq!(scope(&over, &["docs1"]), None);
+}
+
+// docs/specs/security-parity AC-2
+#[test]
+fn algorithm_regex_and_wildcard_masked_entries_grant_and_are_carried_whole() {
+    let entries = ["a.*", r"card::/\d{4}-(\d{4})/::X-$1", "s?n", "ssn::SHA-256"];
+    let list = entries.map(|e| format!("{e:?}")).join(",");
+    let c = config(&[("r", &role(&format!(r#","masked_fields":[{list}]"#)))]);
+    let got = scope(&c, &["docs1"]).expect("entries grant");
+    let mut want: Vec<String> = entries.iter().map(|e| (*e).to_owned()).collect();
+    want.sort();
+    assert_eq!(got.masked, want);
 }
 
 // docs/specs/security-complete AC-61
