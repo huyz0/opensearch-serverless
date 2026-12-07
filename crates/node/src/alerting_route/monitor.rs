@@ -225,6 +225,15 @@ fn normalize_inputs(inputs: &mut [Value]) -> Result<(), Refused> {
         let Some(input) = input.as_object_mut() else {
             return Err(illegal("an input must be an object"));
         };
+        if input.contains_key("uri") {
+            return Err(Refused {
+                status: 501,
+                reason: "a cluster metrics input (uri) is not served by this node: \
+                         a monitor's input is a search or a document-level input"
+                    .to_owned(),
+                cause: None,
+            });
+        }
         if let Some(search) = input.get_mut("search").and_then(Value::as_object_mut)
             && let Some(query) = search.get_mut("query")
         {

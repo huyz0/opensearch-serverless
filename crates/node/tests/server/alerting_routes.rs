@@ -468,3 +468,26 @@ fn the_routes_with_no_state_yet_answer_empty_on_both_prefixes() {
         );
     }
 }
+
+// docs/specs/alerting-uri-input AC-1, AC-2
+#[test]
+fn a_cluster_metrics_input_is_refused_at_create_update_and_execute() {
+    let r = rig();
+    let id = named(&r, "uri", false);
+    let mut body = monitor("uri-input", false);
+    body["inputs"] = json!([{"uri": {
+        "api_type": "CLUSTER_HEALTH", "path": "_cluster/health",
+        "path_params": "", "url": "http://localhost:9200/_cluster/health"}}]);
+    let (status, made) = call(&r, "POST", BASE, Some(&body));
+    assert_eq!(status, 501, "{made}");
+    assert!(
+        made["error"]["reason"]
+            .as_str()
+            .is_some_and(|m| m.contains("cluster metrics input")),
+        "{made}"
+    );
+    let (status, put) = call(&r, "PUT", &format!("{BASE}/{id}"), Some(&body));
+    assert_eq!(status, 501, "{put}");
+    let (status, ran) = call(&r, "POST", &format!("{BASE}/_execute"), Some(&body));
+    assert_eq!(status, 501, "{ran}");
+}
