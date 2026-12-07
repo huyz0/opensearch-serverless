@@ -141,3 +141,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0133](0133-zstd-stored-fields-follow-the-index-codec.md) | Zstd stored fields follow the index codec | Accepted |
 | [0134](0134-index-gc-deletes-controls-writer-version-retention.md) | Index gc_deletes controls writer version retention | Accepted |
 | [0135](0135-explicit-native-ann-formats.md) | Expose explicit native ANN methods | Proposed |
+| [0136](0136-authorization-by-resolved-names-and-per-item-checks.md) | Authorization by resolved names, per-item checks and ids in use | Accepted |
