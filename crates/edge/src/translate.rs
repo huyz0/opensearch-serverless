@@ -179,6 +179,7 @@ mod tests {
             ("x-oss-client-dn", "admin"),
             ("x-oss-client-secret", "guess"),
             ("x-oss-client-addr", "10.0.0.1:1"),
+            ("proxy-connection", "keep-alive"),
             ("x-other", "kept"),
             ("x-oss-client-dn", "root"),
         ] {
@@ -190,6 +191,7 @@ mod tests {
         let m = Method::GET;
         let sent = text(&write_head(&head(&m, &headers, true), 4096, 4096).unwrap());
         assert!(!sent.contains("x-oss-client"), "{sent}");
+        assert!(!sent.contains("proxy-connection"), "{sent}");
         assert!(sent.contains("x-other: kept"), "{sent}");
     }
 

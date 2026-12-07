@@ -169,6 +169,23 @@ mod tests {
     }
 
     #[test]
+    fn a_preface_of_exactly_its_bound_is_sent() {
+        let fixed = encode(
+            &Client::at("192.0.2.1:1".parse().expect("addr")),
+            Transport::H2,
+            "s",
+        )
+        .expect("fits")
+        .len();
+        let client = Client {
+            peer: "192.0.2.1:1".parse().expect("addr"),
+            subject: Some(Arc::from("x".repeat(MAX_PREFACE - fixed - 3).as_str())),
+        };
+        let p = encode(&client, Transport::H2, "s").expect("exactly the bound");
+        assert_eq!(p.len(), MAX_PREFACE);
+    }
+
+    #[test]
     fn a_preface_past_its_bound_is_not_sent() {
         let client = Client {
             peer: "192.0.2.1:1".parse().expect("addr"),
