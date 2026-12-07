@@ -58,4 +58,7 @@ pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
         "/{index}/_msearch",
         Rule::Cluster("indices:data/read/msearch"),
     ),
+    // A search that names no index names a point in time; its index is
+    // checked when the view is read.
+    (GET_POST, "/_search", Rule::Body("indices:data/read/search")),
 ];

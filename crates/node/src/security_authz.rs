@@ -239,12 +239,12 @@ const RULES: &[(&[Method], &str, Rule)] = &[
     (
         POST,
         "/{index}/_pit",
-        Rule::Index("indices:data/read/point_in_time/create"),
+        Rule::Filtered("indices:data/read/point_in_time/create"),
     ),
     (
         POST,
         "/{index}/_search/point_in_time",
-        Rule::Index("indices:data/read/point_in_time/create"),
+        Rule::Filtered("indices:data/read/point_in_time/create"),
     ),
 ];
 
