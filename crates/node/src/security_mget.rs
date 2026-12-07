@@ -109,6 +109,7 @@ impl MultiGetSecurity {
                 pattern: None,
                 status: Some(error.status()),
                 source: None,
+                remote: None,
             });
         }
         error

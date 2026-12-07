@@ -36,36 +36,20 @@ pub(crate) struct Head {
 }
 
 impl Head {
-    /// Removes the subject and secret headers from the head, so nothing
-    /// that reads headers sees them, and returns the subject's value when
-    /// `secret` is set, each header appeared once, and the secret matches.
-    pub(crate) fn take_trusted(
-        &mut self,
-        buf: &[u8],
-        secret: Option<&crate::trusted::TrustedSecret>,
-    ) -> Option<Range<usize>> {
-        let named =
-            |r: &Range<usize>, name: &str| buf[r.clone()].eq_ignore_ascii_case(name.as_bytes());
-        let mut subject = (0usize, None);
-        let mut given = (0usize, None);
-        for (n, v) in &self.headers {
-            if named(n, crate::trusted::SUBJECT_HEADER) {
-                subject = (subject.0.saturating_add(1), Some(v.clone()));
-            } else if named(n, crate::trusted::SECRET_HEADER) {
-                given = (given.0.saturating_add(1), Some(v.clone()));
-            }
-        }
-        if subject.0 == 0 && given.0 == 0 {
-            return None;
-        }
-        self.headers.retain(|(n, _)| {
-            !named(n, crate::trusted::SUBJECT_HEADER) && !named(n, crate::trusted::SECRET_HEADER)
-        });
-        let (secret, (1, Some(s)), (1, Some(g))) = (secret?, subject, given) else {
-            return None;
+    /// Removes every header named for the edge's facts, which only the edge preface may carry
+    /// now, so nothing that reads headers sees a client's copy.
+    pub(crate) fn strip_edge_headers(&mut self, buf: &[u8]) {
+        let named = |r: &Range<usize>| {
+            let n = &buf[r.clone()];
+            [
+                crate::trusted::SUBJECT_HEADER,
+                crate::trusted::SECRET_HEADER,
+                crate::trusted::ADDR_HEADER,
+            ]
+            .iter()
+            .any(|h| n.eq_ignore_ascii_case(h.as_bytes()))
         };
-        let text = std::str::from_utf8(&buf[g]).ok()?;
-        (secret.matches(text) && std::str::from_utf8(&buf[s.clone()]).is_ok()).then_some(s)
+        self.headers.retain(|(n, _)| !named(n));
     }
 }
 

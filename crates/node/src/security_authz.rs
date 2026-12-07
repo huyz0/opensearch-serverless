@@ -337,6 +337,7 @@ impl RouteAuthorizer {
             pattern: Some(req.pattern()),
             status: denial.map(|d| d.status),
             source: None,
+            remote: None,
         });
     }
 }

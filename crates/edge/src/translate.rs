@@ -41,11 +41,13 @@ pub fn declared_length(headers: &HeaderMap) -> Result<Option<u64>, Refusal> {
         .ok_or(Refusal::Malformed("content-length is not a number"))
 }
 
-/// The header the server reads a verified client certificate's name from.
-const SUBJECT_HEADER: &str = "x-oss-client-dn";
-
-/// The header holding the secret that vouches for it.
-const SECRET_HEADER: &str = "x-oss-client-secret";
+/// Headers a client may not send: the names the edge's facts once travelled in, and the address
+/// the preface now carries. The server drops them too.
+const EDGE_HEADERS: [&str; 3] = [
+    "x-oss-client-dn",
+    "x-oss-client-secret",
+    "x-oss-client-addr",
+];
 
 /// Everything the head needs from a request.
 pub struct Head<'a> {
@@ -61,8 +63,6 @@ pub struct Head<'a> {
     pub length: Option<u64>,
     /// Whether the stream ends with the headers.
     pub end_of_stream: bool,
-    /// A verified client certificate's name and the secret that vouches for it, for the two headers the server reads.
-    pub trusted: Option<(&'a str, &'a str)>,
 }
 
 /// Writes the HTTP/1.1 head for `head`; `Connection: close`, so a stream is one connection.
@@ -113,8 +113,7 @@ pub fn write_head(
             || name == COOKIE
             || name.as_str() == "keep-alive"
             || name.as_str() == "proxy-connection"
-            || name.as_str() == SUBJECT_HEADER
-            || name.as_str() == SECRET_HEADER
+            || EDGE_HEADERS.contains(&name.as_str())
         {
             continue;
         }
@@ -122,15 +121,6 @@ pub fn write_head(
         out.put_slice(b": ");
         out.put_slice(value.as_bytes());
         out.put_slice(b"\r\n");
-    }
-    // The two headers a client may not send are dropped above; only a verified certificate adds them.
-    if let Some((subject, secret)) = head.trusted {
-        for (name, value) in [(SUBJECT_HEADER, subject), (SECRET_HEADER, secret)] {
-            out.put_slice(name.as_bytes());
-            out.put_slice(b": ");
-            out.put_slice(value.as_bytes());
-            out.put_slice(b"\r\n");
-        }
     }
     let mut cookies = head.headers.get_all(COOKIE).iter();
     if let Some(first) = cookies.next() {
@@ -174,7 +164,6 @@ mod tests {
             headers,
             length: declared_length(headers).unwrap_or(None),
             end_of_stream: end,
-            trusted: None,
         }
     }
 
@@ -184,35 +173,26 @@ mod tests {
 
     // docs/specs/security-complete AC-53
     #[test]
-    fn a_client_cannot_send_the_subject_headers_and_only_a_trusted_pair_is_added() {
+    fn a_client_cannot_send_the_edge_headers() {
         let mut headers = HeaderMap::new();
         for (name, value) in [
             ("x-oss-client-dn", "admin"),
             ("x-oss-client-secret", "guess"),
+            ("x-oss-client-addr", "10.0.0.1:1"),
+            ("proxy-connection", "keep-alive"),
             ("x-other", "kept"),
+            ("x-oss-client-dn", "root"),
         ] {
             headers.append(
                 HeaderName::from_static(name),
                 HeaderValue::from_static(value),
             );
         }
-        headers.append(
-            HeaderName::from_static("x-oss-client-dn"),
-            HeaderValue::from_static("root"),
-        );
         let m = Method::GET;
-        let plain = text(&write_head(&head(&m, &headers, true), 4096, 4096).unwrap());
-        assert!(!plain.contains("x-oss-client"), "{plain}");
-        assert!(plain.contains("x-other: kept"), "{plain}");
-        let mut vouched = head(&m, &headers, true);
-        vouched.trusted = Some(("alice", "sek"));
-        let sent = text(&write_head(&vouched, 4096, 4096).unwrap());
-        assert_eq!(sent.matches("x-oss-client-dn").count(), 1, "{sent}");
-        assert!(sent.contains("x-oss-client-dn: alice\r\n"), "{sent}");
-        assert!(sent.contains("x-oss-client-secret: sek\r\n"), "{sent}");
-        assert!(!sent.contains("admin") && !sent.contains("guess"), "{sent}");
-        // The two added headers count against the head bound.
-        assert!(write_head(&vouched, 4096, 20).is_err());
+        let sent = text(&write_head(&head(&m, &headers, true), 4096, 4096).unwrap());
+        assert!(!sent.contains("x-oss-client"), "{sent}");
+        assert!(!sent.contains("proxy-connection"), "{sent}");
+        assert!(sent.contains("x-other: kept"), "{sent}");
     }
 
     #[test]

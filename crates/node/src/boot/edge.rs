@@ -143,6 +143,14 @@ pub(super) fn start(
     Ok(Front {})
 }
 
+/// Whether the front and the server share a secret: whenever the front runs and bridges over
+/// loopback, so its preface vouches for the client's address (docs/adr/0140), and always with
+/// client certificates, whose check refuses a non-loopback upstream.
+pub(super) fn wants_secret(config: &NodeConfig) -> bool {
+    config.edge.client_ca.is_some()
+        || (config.edge.enabled() && upstream_of(config.http).ip().is_loopback())
+}
+
 /// A fresh per-process secret for the server and the front to share: 32 random bytes, in hex.
 pub(super) fn fresh_secret() -> Result<String, BootError> {
     use ring::rand::{SecureRandom, SystemRandom};
@@ -167,5 +175,30 @@ mod tests {
             upstream_of(at("[2001:db8::1]:9200")),
             at("[2001:db8::1]:9200")
         );
+    }
+
+    // docs/specs/security-parity AC-15
+    #[test]
+    fn the_secret_is_made_when_the_front_bridges_over_loopback() {
+        let at = |s: &str| -> SocketAddr { s.parse().expect("addr") };
+        let base = [
+            ("OSS_NODE_ID", "n1"),
+            ("OSS_STORE", "fs"),
+            ("OSS_FS_ROOT", "/data"),
+        ];
+        let mut config = NodeConfig::from_lookup(|k| {
+            base.iter()
+                .find(|(name, _)| *name == k)
+                .map(|(_, v)| (*v).to_owned())
+        })
+        .expect("valid");
+        assert!(!wants_secret(&config), "no front, no secret");
+        config.edge.h2c = Some(at("127.0.0.1:0"));
+        config.http = at("0.0.0.0:9200");
+        assert!(wants_secret(&config));
+        config.http = at("10.1.2.3:9200");
+        assert!(!wants_secret(&config), "not over loopback");
+        config.edge.client_ca = Some("ca.pem".into());
+        assert!(wants_secret(&config), "client certificates always share it");
     }
 }

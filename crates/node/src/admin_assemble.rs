@@ -118,6 +118,9 @@ pub(crate) fn register(
     } else {
         (router, None)
     };
+    // The edge writes its preface whenever it shares the secret, security on or off, so the
+    // server must read it either way (docs/adr/0140).
+    let router = crate::security_guard::trust(router, config.trusted_secret.as_deref());
     let router = extensions(router, store, config, budget)?;
     let router = plugin_routes(config, router)?;
     let router = crate::script_route::mount(router, store, config, source)?;

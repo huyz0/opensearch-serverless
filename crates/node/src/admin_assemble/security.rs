@@ -116,7 +116,6 @@ pub(super) fn security(
         authenticator = authenticator.with_directory(directory);
     }
     let guard = AuthGuard(Arc::new(authenticator), Some(Arc::clone(&audit)));
-    let router = crate::security_guard::trust(router, config.trusted_secret.as_deref());
     let router = router
         .with_guard(Arc::new(guard))
         .with_authorizer(Arc::new(authorizer));
