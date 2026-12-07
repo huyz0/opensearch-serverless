@@ -57,6 +57,15 @@ fn refused(action: &str) -> RestError {
     )
 }
 
+/// The route's own `403` for `action`, as the stock plugin words it.
+fn stock_denied(state: &SecurityState, req: &Request<'_>, action: &str) -> RestError {
+    let (Some(identity), Ok(config)) = (req.identity(), state.config()) else {
+        return refused(action);
+    };
+    let reason = oss_coordinator::security::forbidden_reason(&config, who(identity), action);
+    RestError::exception(403, oss_rest::Exception::new("security_exception", reason))
+}
+
 /// The view a scope carries, or none when it carries nothing.
 fn view_of(scope: oss_coordinator::security::Scope, salt: &Arc<str>) -> Option<ReadView> {
     if scope.query.is_none() && scope.hidden.is_empty() && scope.masked.is_empty() {
@@ -160,6 +169,10 @@ impl ReadScope for SecurityScope {
         plain
             && !self.system.refuses(&config, user, &[&name])
             && config.index_scope(user, action, &[&name]).is_none()
+    }
+
+    fn denied(&self, req: &Request<'_>, action: &'static str) -> RestError {
+        stock_denied(&self.state, req, action)
     }
 
     fn kept_names(
@@ -267,6 +280,8 @@ impl ReadScope for SecurityScope {
             config.index_scope(user, action, &alias)
         });
         match scope {
+            // A name that was resolved first is refused as the route would have refused it.
+            None if req.resolved_from().is_some() => Err(stock_denied(&self.state, req, action)),
             None => Err(refused(action)),
             Some(scope) => Ok(view_of(scope, &self.salt)),
         }

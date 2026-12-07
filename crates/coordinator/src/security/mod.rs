@@ -30,7 +30,9 @@ mod validate;
 pub use account::{
     account, account_has_no_password, account_reserved, password_change, wrong_current,
 };
-pub use authn::{MAX_HEADER_BYTES, authinfo, authinfo_from, authinfo_in, basic, forbidden};
+pub use authn::{
+    MAX_HEADER_BYTES, authinfo, authinfo_from, authinfo_in, basic, forbidden, forbidden_reason,
+};
 pub use authz::{
     Authz, Filter, Held, IndexPermission, MAX_FILTER_BYTES, Role, Scope, TenantPermission,
 };
