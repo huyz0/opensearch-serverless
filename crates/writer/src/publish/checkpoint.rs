@@ -4,8 +4,10 @@
 use std::time::Duration;
 
 use oss_blob::SwapOutcome;
+use oss_format::ManifestEntry;
 
 use super::PublishError;
+use super::gate::GateCommit;
 use super::packed::expired;
 use super::publisher::{Published, ShardPublisher};
 use super::register::Last;
@@ -56,7 +58,9 @@ impl ShardPublisher {
     /// [`PublishError::PackExpired`] when the commit is past the pack
     /// deadline (it is dropped, and the next publish uploads its files
     /// again), [`PublishError::Stale`] when a newer term holds the register,
-    /// and the store's failures.
+    /// [`PublishError::CopiesShort`] (the commit stays staged) or
+    /// [`PublishError::CopiesStale`] from the copy gate, and the store's
+    /// failures.
     pub fn flush_staged(&mut self) -> Result<Option<Published>, PublishError> {
         if self.adoption_lost() {
             return Err(PublishError::AdoptionLost);
@@ -72,7 +76,41 @@ impl ShardPublisher {
             self.last = None;
             return Err(PublishError::PackExpired);
         }
-        match self.register.swap(last.generation, &staged.manifest)? {
+        let gated = !staged.writer.is_empty();
+        if gated && !self.gate_ready() {
+            self.staged = Some(staged);
+            return Err(PublishError::CopiesShort);
+        }
+        let refs: Vec<ManifestEntry<'_>> = staged
+            .files
+            .iter()
+            .map(|(name, known)| ManifestEntry {
+                name,
+                location: known.location.clone(),
+                length: known.length,
+            })
+            // ALLOC: a staged commit's files: at most manifest::MAX_FILES entries.
+            .collect();
+        let commit = GateCommit {
+            term: staged.term,
+            generation: last.generation,
+            entries: &refs,
+        };
+        let swapped = self.swap_commit(&commit, &staged.manifest, Some(staged.oldest), gated);
+        drop(refs);
+        let swapped = match swapped {
+            Err(PublishError::CopiesShort) => {
+                // Nothing was swapped: the commit stays staged for the next try.
+                self.staged = Some(staged);
+                return Err(PublishError::CopiesShort);
+            }
+            Err(e @ (PublishError::CopiesStale | PublishError::PackExpired)) => {
+                self.last = None;
+                return Err(e);
+            }
+            other => other?,
+        };
+        match swapped {
             SwapOutcome::Applied(now) => {
                 self.strict = false;
                 self.last = Some(Last {

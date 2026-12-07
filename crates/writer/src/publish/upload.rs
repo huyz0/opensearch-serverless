@@ -1,7 +1,7 @@
 //! Putting a commit's fresh files into the store: a file of its own, or a
 //! segment's files as one blob.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lucene_store::Directory;
 use oss_blob::CreateOutcome;
@@ -9,8 +9,12 @@ use oss_format::{FileLocation, encode_segment_header, segment_blob_order};
 
 use super::PublishError;
 use super::blob::SegmentBlob;
+use super::names::segment_name;
+use super::packed::Packable;
 use super::publisher::ShardPublisher;
 use super::register::Known;
+use crate::boot_clock::BootInstant;
+use crate::pack::Part;
 
 /// The buffer a blob's PUT streams through.
 const IO_BUF_BYTES: usize = 64 * 1024;
@@ -113,5 +117,99 @@ impl ShardPublisher {
         }
         blobs.push(blob);
         Ok(())
+    }
+}
+
+impl ShardPublisher {
+    /// Uploads what `known` does not hold, returning every file of the
+    /// commit with its location.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn upload(
+        &mut self,
+        dir: &dyn Directory,
+        files: &[String],
+        term: u64,
+        known: &BTreeMap<String, Known>,
+        uploaded: &mut BTreeMap<String, Known>,
+        blobs: &mut Vec<String>,
+        packed_at: &mut Option<BootInstant>,
+        now_millis: u64,
+    ) -> Result<BTreeMap<String, Known>, PublishError> {
+        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+        let term_dir = format!("t={term}");
+        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+        let mut entries: BTreeMap<String, Known> = BTreeMap::new();
+        // Fresh files by segment; the commit points ride in the last
+        // segment's blob.
+        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+        let mut by_segment: BTreeMap<&str, Vec<(&str, u64)>> = BTreeMap::new();
+        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+        let mut commit_points: Vec<(&str, u64)> = Vec::new();
+        for name in files {
+            if let Some(have) = known.get(name) {
+                entries.insert(name.clone(), have.clone());
+                continue;
+            }
+            let length = dir
+                .file_length(name)
+                // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+                .map_err(|e| PublishError::Directory(format!("{name}: {e}")))?;
+            if length == 0 {
+                self.put_whole(&term_dir, name, uploaded, &mut entries)?;
+                continue;
+            }
+            if name.starts_with("segments") {
+                commit_points.push((name, length));
+            } else {
+                by_segment
+                    .entry(segment_name(name))
+                    .or_default()
+                    .push((name, length));
+            }
+        }
+        // No fresh segment to carry the commit points: they get a blob of
+        // their own, or the manifest would name no commit a reader can open.
+        if by_segment.is_empty() && !commit_points.is_empty() {
+            by_segment.insert("segments", std::mem::take(&mut commit_points));
+        }
+        // Segments that already have files published: their next files,
+        // such as deletions, cannot take the segment's plain name.
+        let published_segments: BTreeSet<&str> = known
+            .keys()
+            .filter(|n| !n.starts_with("segments"))
+            .map(|n| segment_name(n))
+            // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+            .collect();
+        let last = by_segment.keys().next_back().copied();
+        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+        let mut packable: Vec<(Packable, Part)> = Vec::new();
+        for (segment, mut group) in by_segment {
+            if Some(segment) == last {
+                group.extend(commit_points.iter().copied());
+            }
+            // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
+            let plain = format!("{segment}.seg");
+            let taken = published_segments.contains(segment);
+            if let Some(found) =
+                self.pack_candidate(dir, segment, &plain, taken, &mut group, now_millis)?
+            {
+                packable.push(found);
+                continue;
+            }
+            self.put_segment(
+                dir,
+                &term_dir,
+                segment,
+                &plain,
+                taken,
+                &mut group,
+                now_millis,
+                uploaded,
+                &mut entries,
+                blobs,
+            )?;
+        }
+        self.put_packed(packable, packed_at, uploaded, &mut entries)?;
+        Ok(entries)
     }
 }

@@ -38,6 +38,7 @@ src/bulk/run.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/do
 src/bulk/response.rs	port	server/src/main/java/org/opensearch/action/bulk/BulkItemResponse.java@429b4cbc	the bulk response body: took, errors and each item's result or failure
 src/publish/mod.rs	new		the publish module's exports
 src/publish/error.rs	new		the publish error type
+src/publish/gate.rs	new		the copy gate before every commit-register swap (docs/specs/ebs-copy-confirm)
 src/publish/blob.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java	a segment blob as a streamed PUT body
 src/publish/names.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java	the segment name of a Lucene file (IndexFileNames.parseSegmentName)
 src/publish/publisher.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/store/SegmentPublisher.java@429b4cbc	publishCommit: fence, upload fresh files by segment, swap the register; staging in staging.rs and checkpoint.rs, node packs and buckets not ported

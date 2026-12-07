@@ -12,6 +12,7 @@ mod blob;
 mod checkpoint;
 mod commit_register;
 mod error;
+mod gate;
 pub mod lazy;
 mod names;
 mod packed;
@@ -23,6 +24,7 @@ mod upload;
 
 pub use commit_register::{CommitRegister, RegisterValue};
 pub use error::PublishError;
+pub use gate::{CopyGate, GateCommit, GateVerdict};
 pub use names::segment_name;
 pub use packed::PackPlacement;
 pub use publisher::{Published, ShardPublisher};

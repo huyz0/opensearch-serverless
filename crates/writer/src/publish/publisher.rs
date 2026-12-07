@@ -1,7 +1,7 @@
 //! `ShardPublisher`: a shard's commit, file by file, into its segment blobs
 //! and its register.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,13 +11,13 @@ use oss_format::{ManifestEntry, ShardRef, encode_manifest_with_docs};
 
 use super::PublishError;
 use super::commit_register::{CommitRegister, OwnRegister};
-use super::names::segment_name;
-use super::packed::{PackPlacement, Packable, expired};
+use super::gate::GateCommit;
+use super::packed::{PackPlacement, expired};
 use super::register::{Known, Last, fence};
 use super::staging::{Staged, due};
 use crate::boot_clock::BootInstant;
 use crate::bulk::IdGenerator;
-use crate::pack::{Part, SWAP_DEADLINE_MILLIS};
+use crate::pack::SWAP_DEADLINE_MILLIS;
 
 /// What a publish did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +62,8 @@ pub struct ShardPublisher {
     /// reads the register to build on, so a register that moved is never
     /// overwritten.
     pub(super) strict: bool,
+    /// The copy gate every swap asks first, when the node gave one.
+    pub(super) gate: Option<Arc<dyn super::gate::CopyGate>>,
 }
 
 impl std::fmt::Debug for ShardPublisher {
@@ -103,6 +105,7 @@ impl ShardPublisher {
             strict: false,
             digest: None,
             docs: None,
+            gate: None,
         })
     }
 
@@ -156,8 +159,10 @@ impl ShardPublisher {
     /// # Errors
     ///
     /// [`PublishError::Stale`] when a newer term holds the register,
-    /// [`PublishError::Foreign`] when another writer holds this term, and
-    /// the store's, the format's or the directory's failures.
+    /// [`PublishError::Foreign`] when another writer holds this term,
+    /// [`PublishError::CopiesShort`] (the commit is kept for the next try) or
+    /// [`PublishError::CopiesStale`] from the copy gate, and the store's, the
+    /// format's or the directory's failures.
     pub fn publish(
         &mut self,
         dir: &dyn Directory,
@@ -219,11 +224,17 @@ impl ShardPublisher {
     ) -> Result<Published, PublishError> {
         let adopting = self.adopted.is_some();
         let done = self.publish_once(dir, files, term, writer, wal_ordinal, now_millis, routine);
-        if adopting && done.is_err() {
+        if adopting
+            && done
+                .as_ref()
+                .is_err_and(|e| !matches!(e, PublishError::CopiesShort))
+        {
             // The commit adopted from a log was this publish's only chance: a
             // later one builds on the register.
+            // A commit kept short rests on it too.
             self.adopted = None;
             self.last = None;
+            self.staged = None;
         }
         done
     }
@@ -267,6 +278,15 @@ impl ShardPublisher {
         // tried once more over what the register holds.
         for round in 0..2 {
             let remembered = self.last.is_some();
+            // A publish that cannot stage swaps: it reads and uploads
+            // nothing the gate cannot confirm.
+            if writer.is_some()
+                && !(routine && remembered && self.staging.is_some())
+                && !self.gate_ready()
+            {
+                self.adopted = adopted;
+                return Err(PublishError::CopiesShort);
+            }
             let (base, generation) = match self.last.clone() {
                 Some(last) => (last, None),
                 None => {
@@ -278,6 +298,23 @@ impl ShardPublisher {
             // A publisher made again in a term continues what the register holds.
             self.sequence = self.sequence.max(base.stage_seq);
             let generation = generation.unwrap_or(base.generation);
+            let stage_now = routine
+                && remembered
+                && base.term == term
+                && base.writer.as_deref() == writer
+                && self.staging.is_some_and(|age| {
+                    !due(
+                        self.staged
+                            .as_ref()
+                            .map_or(Duration::ZERO, |s| s.oldest.elapsed()),
+                        age,
+                    )
+                });
+            // Nor does one that could have staged but swaps.
+            if writer.is_some() && !stage_now && !self.gate_ready() {
+                self.adopted = adopted;
+                return Err(PublishError::CopiesShort);
+            }
             let mut known = base.files.clone();
             if let Some(staged) = &self.staged {
                 known.extend(staged.files.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -327,18 +364,6 @@ impl ShardPublisher {
                 self.last = None;
                 return Err(PublishError::PackExpired);
             }
-            let stage_now = routine
-                && remembered
-                && base.term == term
-                && base.writer.as_deref() == writer
-                && self.staging.is_some_and(|age| {
-                    !due(
-                        self.staged
-                            .as_ref()
-                            .map_or(Duration::ZERO, |s| s.oldest.elapsed()),
-                        age,
-                    )
-                });
             if stage_now {
                 let oldest = self
                     .staged
@@ -362,14 +387,51 @@ impl ShardPublisher {
                     staged: true,
                 });
             }
-            // A swap whose answer was lost may have landed: the register's
-            // generation is then unknown, and the next publish reads it.
-            let swapped = self.register.swap(generation, &manifest);
-            if swapped.is_err() {
-                self.last = None;
-            }
-            match swapped? {
-                SwapOutcome::Applied(now) => {
+            let commit = GateCommit {
+                term,
+                generation,
+                entries: &refs,
+            };
+            // Every pack the manifest names: this publish's, an adopted
+            // commit's, and a staged or short commit's whose files it reuses.
+            let oldest = packed_at
+                .into_iter()
+                .chain(adopted)
+                .chain(self.staged.as_ref().map(|s| s.oldest))
+                .min();
+            // A commit with no writer (a split's build commit) is never
+            // visible to readers, so it asks no one.
+            match self.swap_commit(&commit, &manifest, oldest, writer.is_some()) {
+                Err(PublishError::CopiesShort) => {
+                    // Nothing was swapped: the register is still at the
+                    // generation asked over, and the commit waits for the
+                    // next try.
+                    self.adopted = adopted;
+                    if self.last.is_none() {
+                        self.last = Some(base);
+                    }
+                    self.keep_short(Staged {
+                        manifest,
+                        files: entries,
+                        term,
+                        // ALLOC: one name a shard with a short commit.
+                        writer: writer.unwrap_or_default().to_owned(),
+                        oldest: oldest.unwrap_or_else(BootInstant::now),
+                    });
+                    return Err(PublishError::CopiesShort);
+                }
+                // A swap whose answer was lost may have landed: the register's
+                // generation is then unknown, and the next publish reads it.
+                Err(e) => {
+                    self.last = None;
+                    if adopted.is_some() && matches!(e, PublishError::CopiesStale) {
+                        // As a lost swap over an adopted commit: the register
+                        // moved past it, and nothing is built over the move.
+                        return Err(PublishError::AdoptionLost);
+                    }
+                    return Err(e);
+                }
+                Ok(SwapOutcome::Applied(now)) => {
                     self.staged = None;
                     self.strict = false;
                     self.last = Some(Last {
@@ -388,7 +450,7 @@ impl ShardPublisher {
                         staged: false,
                     });
                 }
-                SwapOutcome::Conflict(_) => {
+                Ok(SwapOutcome::Conflict(_)) => {
                     self.last = None;
                     self.staged = None;
                     if adopted.is_some() || self.strict {
@@ -404,97 +466,5 @@ impl ShardPublisher {
             }
         }
         Err(PublishError::Stale { term, found: None })
-    }
-
-    /// Uploads what `known` does not hold, returning every file of the
-    /// commit with its location.
-    #[allow(clippy::too_many_arguments)]
-    fn upload(
-        &mut self,
-        dir: &dyn Directory,
-        files: &[String],
-        term: u64,
-        known: &BTreeMap<String, Known>,
-        uploaded: &mut BTreeMap<String, Known>,
-        blobs: &mut Vec<String>,
-        packed_at: &mut Option<BootInstant>,
-        now_millis: u64,
-    ) -> Result<BTreeMap<String, Known>, PublishError> {
-        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-        let term_dir = format!("t={term}");
-        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-        let mut entries: BTreeMap<String, Known> = BTreeMap::new();
-        // Fresh files by segment; the commit points ride in the last
-        // segment's blob.
-        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-        let mut by_segment: BTreeMap<&str, Vec<(&str, u64)>> = BTreeMap::new();
-        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-        let mut commit_points: Vec<(&str, u64)> = Vec::new();
-        for name in files {
-            if let Some(have) = known.get(name) {
-                entries.insert(name.clone(), have.clone());
-                continue;
-            }
-            let length = dir
-                .file_length(name)
-                // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-                .map_err(|e| PublishError::Directory(format!("{name}: {e}")))?;
-            if length == 0 {
-                self.put_whole(&term_dir, name, uploaded, &mut entries)?;
-                continue;
-            }
-            if name.starts_with("segments") {
-                commit_points.push((name, length));
-            } else {
-                by_segment
-                    .entry(segment_name(name))
-                    .or_default()
-                    .push((name, length));
-            }
-        }
-        // No fresh segment to carry the commit points: they get a blob of
-        // their own, or the manifest would name no commit a reader can open.
-        if by_segment.is_empty() && !commit_points.is_empty() {
-            by_segment.insert("segments", std::mem::take(&mut commit_points));
-        }
-        // Segments that already have files published: their next files,
-        // such as deletions, cannot take the segment's plain name.
-        let published_segments: BTreeSet<&str> = known
-            .keys()
-            .filter(|n| !n.starts_with("segments"))
-            .map(|n| segment_name(n))
-            // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-            .collect();
-        let last = by_segment.keys().next_back().copied();
-        // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-        let mut packable: Vec<(Packable, Part)> = Vec::new();
-        for (segment, mut group) in by_segment {
-            if Some(segment) == last {
-                group.extend(commit_points.iter().copied());
-            }
-            // ALLOC: a publish's files, names and keys: at most manifest::MAX_FILES entries.
-            let plain = format!("{segment}.seg");
-            let taken = published_segments.contains(segment);
-            if let Some(found) =
-                self.pack_candidate(dir, segment, &plain, taken, &mut group, now_millis)?
-            {
-                packable.push(found);
-                continue;
-            }
-            self.put_segment(
-                dir,
-                &term_dir,
-                segment,
-                &plain,
-                taken,
-                &mut group,
-                now_millis,
-                uploaded,
-                &mut entries,
-                blobs,
-            )?;
-        }
-        self.put_packed(packable, packed_at, uploaded, &mut entries)?;
-        Ok(entries)
     }
 }
