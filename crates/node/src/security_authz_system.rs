@@ -40,6 +40,28 @@ impl SystemGuard {
     }
 }
 
+impl SystemGuard {
+    /// Whether `user` may read `refs` through a filtered route. With
+    /// `do_not_fail_on_forbidden` a search over a list needs one readable name:
+    /// the handler then keeps only those it may read.
+    #[must_use]
+    pub fn filtered_allows(
+        &self,
+        config: &Config,
+        user: Who<'_>,
+        action: &str,
+        refs: &[&str],
+    ) -> bool {
+        let reads = |names: &[&str]| {
+            !self.refuses(config, user, names) && config.index_scope(user, action, names).is_some()
+        };
+        if refs.len() > 1 && action == "indices:data/read/search" && Self::drops_forbidden(config) {
+            return refs.iter().any(|n| reads(&[n]));
+        }
+        reads(refs)
+    }
+}
+
 /// Whether the stored `key` of the configuration's `dynamic` object is true.
 fn flag(config: &Config, key: &str) -> bool {
     matches!(
