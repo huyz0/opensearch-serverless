@@ -28,6 +28,7 @@ mod patch;
 mod probes;
 mod stored;
 mod tokens;
+mod upgrade;
 
 pub use authinfo::authinfo_route;
 pub(crate) use authinfo::who_of;
@@ -39,6 +40,7 @@ pub use compat::{LEGACY_WARNING, compat_routes};
 pub use dashboards::dashboards_routes;
 pub use probes::probe_routes;
 pub use tokens::token_routes;
+pub use upgrade::upgrade_routes;
 
 use crate::route_util::{read_body, refuse};
 use crate::security_state::SecurityState;
@@ -465,6 +467,7 @@ pub fn all(
             let router = dashboards_routes(router, service)?;
             let router = probe_routes(router, service)?;
             let router = compat_routes(router, service, Some(state))?;
+            let router = upgrade_routes(router, service)?;
             account_routes(router, service, state)
         })?
         .with_legacy_prefix(
