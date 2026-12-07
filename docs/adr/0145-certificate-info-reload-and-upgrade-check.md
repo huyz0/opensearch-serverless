@@ -1,0 +1,81 @@
+# 0145: Certificate info, certificate reload and the configuration upgrade check
+
+**Status:** Accepted after two independent reviews and a tie-break, 2026-12-07 (both "accept with changes"; they split on the fan-out, the tie-break chose it; record at the end)
+
+## Context
+
+Stock's security plugin serves four administrator APIs this server answers with `no handler found`:
+
+- `GET _plugins/_security/api/certificates[/{nodeId}]` (`cert_type`, `timeout`): a nodes action fanned out to every node. The answer has the `_nodes` header, `cluster_name`, and `nodes.{id}` with `name` and `certificates.{type}`. Each certificate is an object with `format`, `alias`, `subject_dn`, `san`, `serial_number`, `issuer_dn`, `has_private_key`, `not_after` and `not_before`. CA certificates (`has_private_key: false`) come before the key material. Stock's `not_before` carries the `not_after` value, which is a bug.
+- `GET _plugins/_security/api/ssl/certs` (deprecated): the local node's `http_certificates_list` and `transport_certificates_list`, key material only. Each entry has `issuer_dn`, `subject_dn`, `san`, `not_before` and `not_after`. A list is `null` when that transport has no key material.
+- `PUT _plugins/_security/api/ssl/{certType}/reloadcerts`: re-reads the node's key material and trust material from its files, only on the node that receives it, and only when `plugins.security.ssl_cert_reload_enabled` is true (default false).
+  - Stock refuses a chain that is not valid now.
+  - By default it also refuses a chain whose subject DNs, issuer DNs or SANs differ from the loaded chain (`enforce_cert_reload_dn_verification`).
+  - An unchanged chain is a no-op that still answers success.
+  - Reloads are serialised.
+- `GET _upgrade_check` and `POST _upgrade_perform`: compare the stored `roles` configuration with the plugin's bundled defaults and patch the differences.
+
+Here TLS ends at each node's in-process edge (`OSS_EDGE_TLS_CERT`/`_KEY`, client CA `OSS_EDGE_TLS_CLIENT_CA`, loaded once at start). The TCP listener (h1 passthrough, h2, gRPC) and the HTTP/3 listener build separate rustls configurations. Node-to-node transport has no TLS. Reserved roles and defaults are code (ADR 0043). `GET /_tasks?nodes=_all` already fans out over the signed node transport to lease-listed peers (`by_query/tasks_all.rs`: 32 at a time, 3 s per node, 10 s overall, failures listed).
+
+## Decision
+
+1. **One in-memory view of each node's edge certificates,** set when the edge loads its material and replaced atomically with each reload. The view holds the parsed fields of the key-material chain and the client-CA certificates. No API reads a file or the store, except reload, which reads the files.
+2. **`GET api/certificates[/{nodeId}]` fans out** to every lease-listed live node with a new transport action, following `tasks_all.rs` (32 at a time; 3 s per node; overall deadline from `timeout`, default 10 s, at most 30 s; one reply at most 64 KiB).
+   - `_nodes.total`, `successful` and `failed` count the lease-listed nodes, as `_nodes` does.
+   - A node that fails or times out is counted in `failed` and listed in `failures`.
+   - `{nodeId}` takes `_local`, `_all`, or comma-separated node ids. An id that no lease lists is left out. `_local` or this node's own id sends no message.
+   - `cert_type` takes `http`, `transport` or `all` (default all). Any other value is `500` `Cannot load SSL certificates info wrong certificate type ...`, as stock.
+   - With one type, only that key appears. `transport` is always `[]` here.
+   - `http` lists the client-CA certificates first, then the key material.
+   - Values are printed as Java prints them: DNs as `X500Principal.getName()` ([ADR 0144](0144-a-client-certificate-can-name-its-user-by-the-whole-subject-dn.md)'s printer); `san` as stock's `SanParser`, a sorted `[[type, value], ...]` string, or `""` when there is none; `serial_number` in decimal; dates as `Instant.toString()`; `format` `pem`; `alias` `null`.
+   - `not_before` carries the real start date (a documented difference).
+3. **`GET api/ssl/certs`** answers this node's `http_certificates_list` (key material) and `transport_certificates_list: null`. A node without edge TLS answers `200` with stock's bad-request body `keystore is not initialized`. The route answers with stock's deprecation `Warning` header.
+4. **`PUT api/ssl/{certType}/reloadcerts`.**
+   - **Setting off:** without `OSS_SECURITY_SSL_CERT_RELOAD_ENABLED=true` (off by default), every `certType` gets stock's `400` message, which names `plugins.security.ssl_cert_reload_enabled`.
+   - **Unknown `certType`:** `403` with stock's `invalid uri path, please use ...`.
+   - **`transport`:** `400` `SSL for transport is disabled`. This is a documented difference; stock answers success with nothing reloaded.
+   - **`http` with no edge TLS:** `400` `SSL for HTTP is disabled`.
+   - **`http`, steps in order:**
+     1. Read the certificate, key and client-CA files, each at most 1 MiB.
+     2. Check the chain against the key, and check that it is valid now.
+     3. Unless `OSS_SECURITY_SSL_CERT_RELOAD_DN_VERIFICATION=false`, refuse a chain whose subject DNs, issuer DNs or SANs differ from the loaded one.
+     4. Build the TCP and HTTP/3 configurations, with a new session cache and ticketer, so a resumption cannot carry the old material.
+     5. Swap both configurations and the view together.
+   - **Failure:** any failure keeps every old configuration and answers `500` with the reason.
+   - **No change:** an unchanged chain is a no-op that answers success.
+   - **Success:** `{"message":"updated http certs"}`.
+   - **Concurrency and scope:** reloads are serialised by a node-wide lock, so a second reload waits. Handshakes already started finish on the configuration they began with; open connections keep theirs. Only the receiving node reloads, so an operator calls each node directly. A load balancer reaches only whichever node answers.
+   - **Audit:** each attempt is audited: who made it, the node, the old and new serial and `not_after`, and the outcome.
+5. **`_upgrade_check`** answers `{"status":"OK","upgradeAvailable":false}`. **`_upgrade_perform`** answers `400` `Unable to upgrade, no differences found in 'roles' config`. Both apply stock's `configs` and `entities` checks: an unknown config is `400` `Found invalid configuration option, valid options are: ...`, and a config other than `roles` is `400` `Unsupported configurations for upgrade, [...]`. The reserved configuration is code, so a bundled difference never exists.
+6. **Authorization.**
+   - **SSL endpoints** (`certificates`, `ssl/certs`, `reloadcerts`): stock serves them only to its super admin (an admin client certificate), or, with `plugins.security.restapi.admin.enabled`, to a user whose roles grant `restapi:admin/ssl/certs/info` (or `restapi:admin/ssl/certs/reload` for reload). This server already answers `ssl/certs` with stock's `403` `Access denied` to everyone, as stock does by default. With `OSS_SECURITY_RESTAPI_ADMIN_ENABLED=true` (off by default) a caller whose roles grant the action through cluster permissions is served. Anyone else, the static administrator included, keeps the `403`. An admin certificate DN (`admin_dn`) has no counterpart yet.
+   - **Upgrade:** `_upgrade_check` and `_upgrade_perform` are administrator-only, as the other configuration routes are.
+   - **Legacy routes:** the router's `/_opendistro/_security` prefix serves the legacy spellings with stock's deprecation `Warning`. It also serves `certificates`, which has no legacy route on stock; this is harmless.
+   - **`ssl/certs` deprecation:** stock's `_plugins` spelling of `ssl/certs` additionally warns that it is deprecated in favour of `certificates`.
+
+## Alternatives rejected
+
+- **`certificates` from the receiving node only.** During a rolling rotation, which reload makes per node, nodes differ, and only a fleet view can confirm a rotation. A one-node total would also contradict `_nodes`.
+- **Copy stock's `not_before` bug.** No client can rely on it, and `ssl/certs` already has the real date.
+- **Reload on a file watch** (stock's `ssl.certificates_hot_reload.enabled`, default off). It adds a timer per node for a rare event. Reload on request covers it.
+- **Answer `transport` reload with success.** That would claim a reload that did not happen.
+
+## Consequences
+
+- No store request is added.
+- `certificates` sends one transport message per lease-listed node per call. The call is administrator-only, and nothing is sent when idle.
+- Reload reads at most 3 MiB of files on request.
+- The view of the certificates takes a few KiB a node.
+- Reload is off by default.
+
+## Review record
+
+Two independent reviews, both "accept with changes". Both required:
+- stock's reload checks (validity, the DN and SAN check, no-op on no change, sessions dropped);
+- an all-or-nothing swap across the TCP and HTTP/3 listeners, serialised;
+- bounded file reads;
+- exact stock messages and statuses (403 for an unknown `certType`, the `'roles'` message, the `configs` and `entities` checks, the `keystore is not initialized` body);
+- the exact action names and the deprecated routes;
+- `not_before` fixed and documented.
+
+One review also required an audit of each reload. They split on fan-out versus local-only. A tie-break chose fan-out, because reload is per node, so nodes differ during a rotation, and `tasks_all.rs` already gives a bounded pattern.
