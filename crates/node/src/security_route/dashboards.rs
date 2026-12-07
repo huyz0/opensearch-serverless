@@ -28,12 +28,18 @@ fn tenancy(view: Option<crate::security_tenant::View>) -> String {
     )
 }
 
-/// The Dashboards sign-in flow this node supports; bearer verification does
-/// not implement a browser OIDC/SAML redirect flow.
-const SIGN_IN: &str = r#""sign_in_options":["BASIC"]"#;
+/// The Dashboards sign-in flows this node supports: basic, and SAML when its domain is on
+/// (docs/adr/0146). No browser OpenID Connect flow is served.
+fn sign_in(saml: bool) -> &'static str {
+    if saml {
+        r#""sign_in_options":["BASIC","SAML"]"#
+    } else {
+        r#""sign_in_options":["BASIC"]"#
+    }
+}
 
 /// The `dashboardsinfo` answer for `name`.
-fn info(name: &str, view: Option<crate::security_tenant::View>) -> String {
+fn info(name: &str, view: Option<crate::security_tenant::View>, saml: bool) -> String {
     // ALLOC: one bounded authenticated name and fixed capability fields.
     let mut user = String::new();
     write_str(&mut user, name);
@@ -53,11 +59,12 @@ fn info(name: &str, view: Option<crate::security_tenant::View>) -> String {
         "{{\"user_name\":{user},\"not_fail_on_forbidden_enabled\":false,\
          \"opensearch_dashboards_mt_enabled\":{mt},\
          \"opensearch_dashboards_index\":\".kibana\",\
-         \"opensearch_dashboards_server_user\":\"kibanaserver\",{tenancy},{SIGN_IN},\
+         \"opensearch_dashboards_server_user\":\"kibanaserver\",{tenancy},{},\
          \"password_validation_error_message\":{message_json},\
          \"password_validation_regex\":{regex},\
          \"resource_sharing_enabled\":false,\"api_tokens_enabled\":false,\
-         \"max_duration_seconds\":0}}"
+         \"max_duration_seconds\":0}}",
+        sign_in(saml)
     )
 }
 
@@ -131,7 +138,12 @@ pub fn dashboards_routes(
                 resp.send(
                     200,
                     JSON,
-                    info(who.name, view.state.as_ref().map(|s| s.tenancy())).as_bytes(),
+                    info(
+                        who.name,
+                        view.state.as_ref().map(|s| s.tenancy()),
+                        view.saml.is_some(),
+                    )
+                    .as_bytes(),
                 )
             },
         )?;
@@ -147,8 +159,9 @@ pub fn dashboards_routes(
             }
             no_body(req)?;
             let body = format!(
-                "{{{},{SIGN_IN}}}",
-                tenancy(read.state.as_ref().map(|s| s.tenancy()))
+                "{{{},{}}}",
+                tenancy(read.state.as_ref().map(|s| s.tenancy())),
+                sign_in(read.saml.is_some())
             );
             resp.send(200, JSON, body.as_bytes())
         },
@@ -175,7 +188,7 @@ pub fn dashboards_routes(
                 changes.iter().map(|(k, v)| (*k, Some(v.as_str()))).collect();
             cluster.set(req, &pairs)?;
             let view = write.state.as_ref().map(|s| s.tenancy());
-            let body = format!("{{{},{SIGN_IN}}}", tenancy(view));
+            let body = format!("{{{},{}}}", tenancy(view), sign_in(write.saml.is_some()));
             resp.send(200, JSON, body.as_bytes())
         },
     )
@@ -185,7 +198,7 @@ pub fn dashboards_routes(
 mod tests {
     #[test]
     fn identity_and_password_pattern_are_encoded_as_json_strings() {
-        let rendered = super::info("a\"\\\n", None);
+        let rendered = super::info("a\"\\\n", None, false);
         let got: serde_json::Value = serde_json::from_str(&rendered).expect("json");
         assert_eq!(got["user_name"], "a\"\\\n");
         assert!(
