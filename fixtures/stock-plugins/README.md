@@ -6,6 +6,7 @@ Answers of the stock OpenSearch 3.10.0 plugins, recorded from a real node. Java 
 |---|---|---|
 | `alerting.json` | alerting: monitors, triggers, destinations, alerts, acknowledge | `alerting.py` |
 | `alerting-workflows.json` | alerting workflows: create, read, update, delete, execute, chained alerts and their acknowledge, chained trigger expressions | `alerting_workflows.py` |
+| `alerting-comments.json` | alert comments: create, update, delete, search, paging and the error shapes | `alerting_comments.py` |
 | `ism.json` | index state management: policies, add, remove, explain, change_policy, retry | `ism.py` |
 | `ad.json` | anomaly detection: detectors, validate, preview, results, tasks | `ad.py` |
 | `ml.json` | ML Commons: models, remote predict, deploy, agents, stats | `ml.py` |

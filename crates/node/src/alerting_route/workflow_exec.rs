@@ -34,7 +34,7 @@ struct Chained<'a> {
 
 fn opened(wid: &str, wname: &str, t: &Chained<'_>, now: i64, execution: &str) -> Value {
     json!({
-        "id": new_id().unwrap_or_default(),
+        "id": alert::alert_id(wid),
         "version": 1,
         "monitor_id": "",
         "workflow_id": wid,

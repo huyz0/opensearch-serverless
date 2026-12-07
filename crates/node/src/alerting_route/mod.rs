@@ -10,6 +10,7 @@
 mod alert;
 mod alert_routes;
 mod bucket_path;
+mod comments;
 mod execute;
 mod execute_bucket;
 mod execute_docs;

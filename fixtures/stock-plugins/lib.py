@@ -69,7 +69,7 @@ def scrub(v, ids, volatile, patterns=()):
         if isinstance(x, list):
             return [walk(i) for i in x]
         if isinstance(x, dict):
-            return {walk(k): ("<volatile>" if k in volatile and not isinstance(i, (dict, list)) and i not in inv else walk(i)) for k, i in x.items()}
+            return {walk(k): ("<volatile>" if k in volatile and not isinstance(i, (dict, list)) and i not in inv else ["<volatile>"] * len(i) if k in volatile and isinstance(i, list) and all(isinstance(n, (int, float)) for n in i) else walk(i)) for k, i in x.items()}
         return x
     return walk(v)
 
