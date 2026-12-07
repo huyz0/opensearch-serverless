@@ -64,7 +64,7 @@ fn missing_policy(id: &str) -> RestError {
 }
 
 /// `IndexNotFoundException` for a name with no index record.
-fn index_missing(index: &str) -> RestError {
+pub(super) fn index_missing(index: &str) -> RestError {
     RestError::exception(
         404,
         Exception::new(
@@ -110,7 +110,7 @@ impl IsmService {
     }
 
     /// The uuid and creation date of index `name`, `None` for no such index.
-    fn index_record(
+    pub(super) fn index_record(
         &self,
         name: &str,
         marker: &mut [u8],
@@ -122,20 +122,6 @@ impl IsmService {
         }
     }
 
-    /// The indices `names` all have records, with their uuids; a missing one
-    /// is the plugin's 404.
-    fn existing(&self, names: &[String], marker: &mut [u8]) -> Result<Vec<String>, RestError> {
-        // ALLOC: one uuid a named index, at most MAX_NAMES.
-        let mut uuids = Vec::with_capacity(names.len());
-        for name in names {
-            let (uuid, _) = self
-                .index_record(name, marker)?
-                .ok_or_else(|| index_missing(name))?;
-            uuids.push(uuid);
-        }
-        Ok(uuids)
-    }
-
     /// `POST /add/{index}` with `{"policy_id", "state"?}`.
     pub(crate) fn add(
         &self,
@@ -143,7 +129,7 @@ impl IsmService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let mut marker = self.marker(req)?;
-        let names = self.targets(req, &mut marker)?;
+        let names = literals(req)?;
         let raw = read_body(req, MAX_BODY_BYTES, "the body is over 64 KiB")?;
         let (policy_id, body) = policy_id_of(&raw)?;
         let state = body.get("state").and_then(Value::as_str);
@@ -152,11 +138,12 @@ impl IsmService {
             .stored(&policy_id, &mut marker, &mut doc)?
             .ok_or_else(|| missing_policy(&policy_id))?;
         let (mut updated, mut refused) = (0u32, Vec::new());
-        for index in &names {
+        for (index, record) in self.records(&names, &mut marker)? {
             // The plugin skips an index it cannot find, counting nothing.
-            let Some((uuid, created)) = self.index_record(index, &mut marker)? else {
+            let Some((uuid, created)) = record else {
                 continue;
             };
+            let index = &index;
             match self.attach(
                 index,
                 &uuid,
@@ -267,7 +254,7 @@ impl IsmService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let mut marker = self.marker(req)?;
-        let names = self.targets(req, &mut marker)?;
+        let names = literals(req)?;
         let raw = read_body(req, MAX_BODY_BYTES, "the body is over 64 KiB")?;
         let (policy_id, body) = policy_id_of(&raw)?;
         let state = body.get("state").and_then(Value::as_str);
@@ -275,23 +262,22 @@ impl IsmService {
         let stored = self
             .stored(&policy_id, &mut marker, &mut doc)?
             .ok_or_else(|| missing_policy(&policy_id))?;
-        let uuids = self.existing(&names, &mut marker)?;
+        let targets = self.existing(&names, &mut marker)?;
         if let Some(state) = state {
             let known = stored["policy"]["states"]
                 .as_array()
                 .is_some_and(|s| s.iter().any(|x| x["name"] == state));
             if !known {
                 let reason = format!("state [{state}] is not a state of policy [{policy_id}]");
-                let all: Vec<_> = names
+                let all: Vec<_> = targets
                     .iter()
-                    .zip(&uuids)
                     .map(|(n, u)| (n.clone(), u.clone(), reason.clone()))
                     .collect();
                 return Self::send(resp, &outcome(0, &all));
             }
         }
         let (mut updated, mut refused) = (0u32, Vec::new());
-        for (index, uuid) in names.iter().zip(&uuids) {
+        for (index, uuid) in &targets {
             let Some(mut record) =
                 self.stored_in(DocKind::IsmManaged, index, &mut marker, &mut doc)?
             else {
@@ -314,7 +300,7 @@ impl IsmService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let mut marker = self.marker(req)?;
-        let names = self.targets(req, &mut marker)?;
+        let names = literals(req)?;
         let raw = read_body(req, MAX_BODY_BYTES, "the body is over 64 KiB")?;
         let body: Value = if raw.is_empty() {
             Value::Null
@@ -322,9 +308,9 @@ impl IsmService {
             serde_json::from_slice(&raw).map_err(|e| bad(format!("invalid body: {e}")))?
         };
         let mut doc = Self::doc_buffer(req)?;
-        let uuids = self.existing(&names, &mut marker)?;
+        let targets = self.existing(&names, &mut marker)?;
         let (mut updated, mut refused) = (0u32, Vec::new());
-        for (index, uuid) in names.iter().zip(&uuids) {
+        for (index, uuid) in &targets {
             let mut no =
                 |reason: &str| refused.push((index.clone(), uuid.clone(), reason.to_owned()));
             let Some(mut record) =
@@ -360,10 +346,10 @@ impl IsmService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let mut marker = self.marker(req)?;
-        let names = self.targets(req, &mut marker)?;
-        let uuids = self.existing(&names, &mut marker)?;
+        let names = literals(req)?;
+        let targets = self.existing(&names, &mut marker)?;
         let (mut updated, mut refused) = (0u32, Vec::new());
-        for (index, uuid) in names.iter().zip(&uuids) {
+        for (index, uuid) in &targets {
             let gone = self
                 .set_of(DocKind::IsmManaged)?
                 .delete(index, &mut marker)
@@ -386,13 +372,16 @@ impl IsmService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let mut marker = self.marker(req)?;
-        let names = self.targets(req, &mut marker)?;
+        let names = literals(req)?;
         let show_policy = req.param("show_policy").is_some_and(|v| v == "true");
         let validate = req.param("validate_action").is_some_and(|v| v == "true");
         let mut doc = Self::doc_buffer(req)?;
         let mut body = serde_json::Map::new();
         let mut total = 0u32;
-        for index in names {
+        let mut queue = names;
+        let mut at = 0;
+        while let Some(index) = queue.get(at).cloned() {
+            at = at.saturating_add(1);
             let managed = self.stored_in(DocKind::IsmManaged, &index, &mut marker, &mut doc)?;
             let entry = match managed {
                 Some(m) => {
@@ -449,6 +438,14 @@ impl IsmService {
                 }
                 None => {
                     if self.index_record(&index, &mut marker)?.is_none() {
+                        if let Some(members) = self.alias_members(&index, &mut marker)? {
+                            for member in members {
+                                if !queue.contains(&member) {
+                                    queue.push(member);
+                                }
+                            }
+                            continue;
+                        }
                         return Err(refuse(
                             400,
                             "action_request_validation_exception",
