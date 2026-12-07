@@ -34,6 +34,10 @@ pub(crate) struct Rig {
 }
 
 pub(crate) fn rig() -> Rig {
+    rig_with(None)
+}
+
+pub(crate) fn rig_with(obo: Option<Arc<oss_node::security_tokens::Obo>>) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
     let now = Arc::new(AtomicU64::new(1_000_000));
     let clock: Clock = {
@@ -81,11 +85,16 @@ pub(crate) fn rig() -> Rig {
         Some((Arc::clone(&state), Arc::clone(&runtime))),
     )
     .expect("audit");
-    let auth = Arc::new(Authenticator::new(Arc::clone(&state), clock));
+    let mut auth = Authenticator::new(Arc::clone(&state), clock);
+    if let Some(obo) = &obo {
+        auth = auth.with_obo(Arc::clone(obo), Arc::clone(&runtime));
+    }
+    let auth = Arc::new(auth);
     let router = routes(Router::new(), &service).expect("routes");
     let router = config_routes(router, &service, &state).expect("config routes");
     let router =
         oss_node::security_route::audit_routes(router, &service, &audit).expect("audit routes");
+    let router = oss_node::security_route::token_routes(router, &service, obo).expect("tokens");
     let router = account_routes(router, &service, &state)
         .expect("account routes")
         .with_guard(Arc::new(AuthGuard(auth, Some(Arc::clone(&audit)))));

@@ -77,7 +77,11 @@ pub struct Authenticator {
     directory_passed: Mutex<HashMap<(String, u64), Directed>>,
     /// Failed tokens in the current window: one shared bucket, so forged
     /// subjects grow nothing.
-    token_failures: Mutex<(u64, u32)>,
+    token_failures: Mutex<HashMap<String, (u64, u32)>>,
+    obo: Option<(
+        Arc<crate::security_tokens::Obo>,
+        Arc<crate::security_runtime::SecurityRuntime>,
+    )>,
 }
 
 /// The cost a bcrypt hash asks for (`$2b$12$...`); past the cap when it is
@@ -121,7 +125,8 @@ impl Authenticator {
             directory: None,
             directory_running: AtomicUsize::new(0),
             directory_passed: Mutex::new(HashMap::new()),
-            token_failures: Mutex::new((0, 0)),
+            token_failures: Mutex::new(HashMap::new()),
+            obo: None,
         }
     }
 
@@ -168,6 +173,18 @@ impl Authenticator {
     #[must_use]
     pub fn with_jwt(mut self, jwt: Jwt) -> Self {
         self.jwt = Some(jwt);
+        self
+    }
+
+    /// Accepts on-behalf-of tokens signed with `obo`'s key while the cluster
+    /// setting in `runtime` leaves them on.
+    #[must_use]
+    pub fn with_obo(
+        mut self,
+        obo: Arc<crate::security_tokens::Obo>,
+        runtime: Arc<crate::security_runtime::SecurityRuntime>,
+    ) -> Self {
+        self.obo = Some((obo, runtime));
         self
     }
 
@@ -274,33 +291,71 @@ impl Authenticator {
     }
 
     /// Admits a bearer `token`, or says why not. A throttled bucket refuses
-    /// before any signature is checked.
+    /// before any signature is checked. API tokens are throttled by their id
+    /// and every other token by one shared bucket, so a stranger's bad
+    /// tokens cannot lock out the holders of API tokens.
     fn admit_token(&self, token: &str) -> Result<Arc<Identity>, Refusal> {
-        let jwt = self.jwt.as_ref().ok_or(Refusal::Unauthorized)?;
         let config = self.state.config().map_err(|_| Refusal::Unavailable)?;
         let now = (self.clock)();
+        let key = crate::security_tokens::id_of(token).unwrap_or("");
         {
-            let bucket = lock(&self.token_failures);
-            if now.saturating_sub(bucket.0) < FAILURE_WINDOW_MILLIS && bucket.1 >= MAX_FAILURES {
+            let buckets = lock(&self.token_failures);
+            if let Some((at, n)) = buckets.get(key)
+                && now.saturating_sub(*at) < FAILURE_WINDOW_MILLIS
+                && *n >= MAX_FAILURES
+            {
                 return Err(Refusal::Throttled);
             }
         }
         let slot = self.slot().ok_or(Refusal::Throttled)?;
-        let verified = jwt.verify(token);
+        let admitted = self.check_token(&config, token);
         drop(slot);
-        // A stored configuration may switch the token domain off, or skip a subject.
-        let verified = verified.filter(|c| config.stored().allows(self.jwt_kind, Some(&c.subject)));
-        match verified.filter(|c| admissible(&config, c)) {
-            Some(claims) => Ok(Identity::token(Arc::from(claims.subject), claims.roles)),
+        match admitted {
+            Some(identity) => Ok(identity),
             None => {
-                let mut bucket = lock(&self.token_failures);
-                if now.saturating_sub(bucket.0) >= FAILURE_WINDOW_MILLIS {
-                    *bucket = (now, 0);
+                let mut buckets = lock(&self.token_failures);
+                if buckets.len() >= MAX_CACHED && !buckets.contains_key(key) {
+                    buckets.retain(|_, (at, _)| now.saturating_sub(*at) < FAILURE_WINDOW_MILLIS);
                 }
-                bucket.1 = bucket.1.saturating_add(1);
+                if buckets.len() < MAX_CACHED || buckets.contains_key(key) {
+                    let bucket = buckets.entry(key.to_owned()).or_insert((now, 0));
+                    if now.saturating_sub(bucket.0) >= FAILURE_WINDOW_MILLIS {
+                        *bucket = (now, 0);
+                    }
+                    bucket.1 = bucket.1.saturating_add(1);
+                }
                 Err(Refusal::Unauthorized)
             }
         }
+    }
+
+    /// The identity `token` vouches for: an API token against the snapshot,
+    /// an on-behalf-of token against its key, or a token of the external domain.
+    fn check_token(
+        &self,
+        config: &oss_coordinator::security::Config,
+        token: &str,
+    ) -> Option<Arc<Identity>> {
+        if crate::security_tokens::is_api(token) {
+            return crate::security_tokens::admit(
+                config,
+                token,
+                crate::security_audit::wall_millis(),
+            );
+        }
+        if let Some((obo, runtime)) = &self.obo
+            && runtime.current().obo_enabled
+            && let Some(identity) = obo.verify(token)
+        {
+            return Some(identity);
+        }
+        let jwt = self.jwt.as_ref()?;
+        let verified = jwt.verify(token);
+        // A stored configuration may switch the token domain off, or skip a subject.
+        let verified = verified.filter(|c| config.stored().allows(self.jwt_kind, Some(&c.subject)));
+        verified
+            .filter(|c| admissible(config, c))
+            .map(|claims| Identity::token(Arc::from(claims.subject), claims.roles))
     }
 
     /// Admits `header`'s user, basic or bearer, or says why not.

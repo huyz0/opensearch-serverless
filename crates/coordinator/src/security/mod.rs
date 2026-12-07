@@ -20,6 +20,7 @@ mod render;
 mod schema;
 mod stored_audit;
 mod stored_config;
+mod tokens;
 mod validate;
 
 pub use account::{
@@ -42,6 +43,10 @@ pub use patch::{Op, apply_ops, bulk_updated, no_updates, parse_ops, patch_docume
 pub use render::{MAX_LIST_BYTES, deleted, missing, render, render_list, saved};
 pub use stored_audit::{CATEGORIES, MAX_AUDIT_BYTES, StoredAudit};
 pub use stored_config::{Domain, DomainKind, MAX_CONFIG_BYTES, StoredConfig};
+pub use tokens::{
+    ApiToken, DOC_PREFIX, MAX_API_TOKENS, MAX_REQUEST_BYTES, NewToken, doc_name, parse_request,
+    valid_id,
+};
 pub use validate::{
     MIN_PASSWORD_CHARS, needs_credentials, password_ok, validate, weak_password, with_hash,
 };

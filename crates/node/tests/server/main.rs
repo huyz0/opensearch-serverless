@@ -253,6 +253,7 @@ mod security_stored_audit;
 mod security_stored_config;
 mod security_tenant_recheck;
 mod security_tenant_refusals;
+mod security_tokens;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod settings_route;
 mod snapshot_delete;

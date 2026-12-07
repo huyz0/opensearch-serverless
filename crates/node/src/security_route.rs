@@ -24,12 +24,14 @@ mod dashboards;
 mod patch;
 mod probes;
 mod stored;
+mod tokens;
 
 pub use account::account_routes;
 pub use admin::config_routes;
 pub use audit::audit_routes;
 pub use dashboards::dashboards_routes;
 pub use probes::probe_routes;
+pub use tokens::token_routes;
 
 use crate::route_util::{read_body, refuse};
 use crate::security_state::SecurityState;

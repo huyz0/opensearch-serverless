@@ -863,3 +863,5 @@ src/security_audit/index_sink/tests.rs	new		window caps and counters of the inde
 src/security_audit/webhook.rs	new		the webhook audit sink with a connect-time address guard
 tests/server/security_stored_audit.rs	new		the stored audit configuration and its sinks over a node
 tests/server/security_stored_config.rs	new		the stored securityconfig and plugins.security settings over a node
+src/security_tokens.rs	new		API token and on-behalf-of token checks, signing and issue
+src/security_route/tokens.rs	new		generateonbehalfoftoken and apitokens routes

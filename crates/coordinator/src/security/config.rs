@@ -79,6 +79,7 @@ pub struct Config {
     authz: Authz,
     stored: StoredConfig,
     audit: Option<StoredAudit>,
+    tokens: BTreeMap<String, super::ApiToken>,
     admin_roles: Option<Vec<String>>,
 }
 
@@ -184,6 +185,24 @@ impl Config {
     pub fn with_audit(mut self, audit: Option<StoredAudit>) -> Self {
         self.audit = audit;
         self
+    }
+
+    /// Adds the API token a stored document holds; a document that does not
+    /// check adds none.
+    pub fn add_token(&mut self, bytes: &[u8]) {
+        if let Some(token) = super::ApiToken::from_stored(bytes) {
+            self.tokens.insert(token.id.clone(), token);
+        }
+    }
+
+    /// The API token `id`, if one is stored.
+    pub fn api_token(&self, id: &str) -> Option<&super::ApiToken> {
+        self.tokens.get(id)
+    }
+
+    /// The stored API tokens, in no order.
+    pub fn api_tokens(&self) -> impl Iterator<Item = &super::ApiToken> {
+        self.tokens.values()
     }
 
     /// The stored audit configuration, if one is stored.

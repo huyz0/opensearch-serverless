@@ -83,3 +83,4 @@ src/search_fuse.rs	new		the hybrid search fusion across shards, split from searc
 src/indices/byte_value.rs	new		parse and print a byte size as a rollover size condition reads one (docs/specs/rollover-size)
 src/security/stored_config.rs	new		the editable securityconfig stored as one document: domain switches the node applies, validated as the plugin validates it
 src/security/stored_audit.rs	new		the editable audit and compliance configuration stored as one document, answered in the recorded shape
+src/security/tokens.rs	new		API token documents, one per token in the settings set
