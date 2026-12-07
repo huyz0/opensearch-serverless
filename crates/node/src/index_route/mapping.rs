@@ -309,6 +309,9 @@ fn mapping_failure(e: &oss_doc::mapping::MappingError) -> Exception {
     // ALLOC: error path; the refusal's message.
     let mut out = if e.ty == oss_doc::mapping::JAVA_PARSE {
         Exception::new("parse_exception", e.reason.clone()).plain()
+    } else if e.ty == "validation_exception" {
+        // `ValidationException` is the plugin's own, not an `OpenSearchException`.
+        Exception::new(e.ty, e.reason.clone()).plain()
     } else {
         Exception::new(e.ty, e.reason.clone())
     };

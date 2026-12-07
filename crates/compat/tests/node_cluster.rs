@@ -342,6 +342,8 @@ mod geo;
 mod hybrid;
 #[path = "node_cluster/knn_admin.rs"]
 mod knn_admin;
+#[path = "node_cluster/knn_binary.rs"]
+mod knn_binary;
 #[path = "node_cluster/knn_faiss_admission.rs"]
 mod knn_faiss_admission;
 #[path = "node_cluster/knn_nested.rs"]

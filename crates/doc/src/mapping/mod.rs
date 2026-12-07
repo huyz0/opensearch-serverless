@@ -26,6 +26,7 @@ mod join;
 pub mod json;
 mod knn;
 mod knn_admission;
+mod knn_binary;
 mod knn_encoder;
 pub(crate) mod knn_exact;
 mod knn_faiss;

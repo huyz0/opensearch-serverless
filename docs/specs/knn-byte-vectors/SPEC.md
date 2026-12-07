@@ -11,7 +11,7 @@ Three independent reviews ([ADR 0127](../../adr/0127-byte-knn-vectors-are-stored
 - AC-1: a `knn_vector` mapped `data_type: byte` over the Lucene engine in `l2`, `innerproduct` or `cosinesimil` is created, indexes documents and answers `knn` queries; the segment's field info records the byte encoding; the mapping echoes `data_type` as `BYTE`, as the recorded stock answer does (`mapping_steps_replay` over `fixtures/compat/knn-options/knn-mappings.json`).
 - AC-2: a document component that is not a whole number, or lies outside -128..127, is refused with the plugin's `[data_type] field was set as [byte] in index mapping. But, KNN vector values ...` message.
 - AC-3: a `knn` query vector over a byte field is checked the same way and refused 400.
-- AC-4: `binary` stays 501 (`half_float` is served: [knn-half-float](../knn-half-float/SPEC.md)).
+- AC-4: `binary` is served: [knn-binary-vectors](../knn-binary-vectors/SPEC.md); `half_float` too: [knn-half-float](../knn-half-float/SPEC.md).
 
 ## Cost
 
