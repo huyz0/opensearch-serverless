@@ -354,6 +354,15 @@ impl Authz {
         })
     }
 
+    /// Whether any of `roles` grants `action` on some index pattern.
+    pub fn grants_anywhere(&self, roles: &[String], action: &str) -> bool {
+        roles
+            .iter()
+            .filter_map(|r| self.roles.get(r))
+            .flat_map(|r| r.indices.iter())
+            .any(|p| !p.field_rules && self.grants(&p.actions, action))
+    }
+
     /// What a read of `indices` carries for `roles`, or `None` when it is not
     /// granted: each index must be covered by a permission granting
     /// `action`; an index with a granting permission that has no `dls` is

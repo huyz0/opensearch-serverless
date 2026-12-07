@@ -402,7 +402,7 @@ fn allowed(
                 return Err(action.to_owned());
             };
             let granted = if matches!(rule, Rule::Filtered(_)) {
-                system.filtered_allows(config, user, action, &refs)
+                system.filtered_allows(config, user, action, &refs, req.pattern())
             } else {
                 !system.refuses(config, user, &refs) && config.indices_allow(user, action, &refs)
             };
