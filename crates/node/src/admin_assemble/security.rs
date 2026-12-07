@@ -100,7 +100,14 @@ pub(super) fn security(
         }
         Err(_) => None,
     };
-    let router = security_route::all(router, &service, &state).map_err(AssembleError::Route)?;
+    let certs = config.security_certs.clone().unwrap_or_else(|| {
+        Arc::new(crate::security_certs::Certificates::new(
+            &config.node_id,
+            "",
+        ))
+    });
+    let router =
+        security_route::all(router, &service, &state, &certs).map_err(AssembleError::Route)?;
     let router = security_route::token_routes(router, &service, obo.clone())
         .map_err(AssembleError::Route)?;
     let audit = if stored {
