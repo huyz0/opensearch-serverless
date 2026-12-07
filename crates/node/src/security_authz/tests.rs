@@ -138,6 +138,14 @@ fn every_repository_and_snapshot_route_needs_all_access() {
 }
 
 #[test]
+fn repository_cleanup_has_its_stock_action() {
+    assert_eq!(
+        rule(Some(Method::Post), "/_snapshot/{repo}/_cleanup"),
+        Some(Rule::Cluster("cluster:admin/repository/_cleanup")),
+    );
+}
+
+#[test]
 fn an_outage_is_not_audited_as_a_privilege_decision() {
     use crate::security_setting::Category;
     assert_eq!(decision_category(None), Some(Category::GrantedPrivileges));

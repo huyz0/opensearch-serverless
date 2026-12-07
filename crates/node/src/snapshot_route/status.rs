@@ -73,7 +73,7 @@ fn boolean(req: &Request<'_>, name: &str) -> Result<bool, RestError> {
     }
 }
 
-fn timed_hints(req: &Request<'_>) -> Result<(), RestError> {
+pub(super) fn timed_hints(req: &Request<'_>) -> Result<(), RestError> {
     let manager = req.param("cluster_manager_timeout");
     let master = req.param("master_timeout");
     if let Some(value) = manager.as_deref() {
@@ -92,7 +92,7 @@ fn timed_hints(req: &Request<'_>) -> Result<(), RestError> {
     Ok(())
 }
 
-fn check_time(value: &str, param: &str) -> Result<(), RestError> {
+pub(super) fn check_time(value: &str, param: &str) -> Result<(), RestError> {
     oss_coordinator::indices::time_value::parse_with_cause(value, param)
         .map(|_| ())
         .map_err(|(reason, number)| {
