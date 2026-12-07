@@ -34,6 +34,18 @@ pub trait ReadScope: Send + Sync {
     fn scope(&self, req: &Request<'_>, action: &'static str)
     -> Result<Option<ReadView>, RestError>;
 
+    /// The names a `_search` or `_count` over a list may keep when the
+    /// configuration drops forbidden names (`do_not_fail_on_forbidden`):
+    /// `Some(list)` to read instead of the request's own, `None` to leave it.
+    /// A refusal when none of the names may be read.
+    fn kept_names(
+        &self,
+        _req: &Request<'_>,
+        _action: &'static str,
+    ) -> Result<Option<String>, RestError> {
+        Ok(None)
+    }
+
     /// The scope of a request's items, each naming its own indices: one
     /// policy snapshot and one identity check, taken once for the request.
     /// A refusal when the caller may not make the request at all. An
@@ -331,6 +343,21 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 .map(|item| item.view)
                 .map_err(Answer::Rest)
         })
+    }
+
+    /// Narrows a `_search` or `_count` over a list to the names the caller may
+    /// read, when the configuration says to drop the rest.
+    pub(super) fn narrow_forbidden(&self, req: &mut Request<'_>) -> Result<(), Answer> {
+        let Some(scope) = self.scope.get() else {
+            return Ok(());
+        };
+        let kept = scope
+            .kept_names(req, "indices:data/read/search")
+            .map_err(Answer::Rest)?;
+        if let Some(kept) = kept {
+            req.rename_path_param("index", kept);
+        }
+        Ok(())
     }
 
     /// The view the request's reads carry, when a scope is installed.
