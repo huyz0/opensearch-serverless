@@ -121,7 +121,13 @@ fn rig_full(front: &FrontSettings, file: Option<&str>, jwt: Option<&JwtSettings>
             serde_json::to_string(&seen).expect("json").as_bytes(),
         )
     };
-    let router = oss_node::security_route::all(Router::new(), &service, &state).expect("routes");
+    let router = oss_node::security_route::all(
+        Router::new(),
+        &service,
+        &state,
+        &std::sync::Arc::new(oss_node::security_certs::Certificates::new("n1", "c")),
+    )
+    .expect("routes");
     let router = router
         .route(Method::Get, "/echo", &["q"], echo)
         .expect("route");

@@ -62,6 +62,9 @@ const BODIES: &[&str] = &[
     r#"{"size":10,"track_total_hits":50,"query":{"match":{"x0":"w3"}}}"#,
     r#"{"size":25,"from":5,"query":{"bool":{"must":[{"match":{"x0":"w3"}}],"should":[{"match":{"x1":"u2"}}],"filter":[{"term":{"k0":"v3"}}]}}}"#,
     r#"{"size":10,"query":{"term":{"tag":"nosuchtag"}}}"#,
+    r#"{"size":10,"track_total_hits":true,"sort":[{"n":"asc"}],"query":{"match":{"x0":"w3 u5 w1 u2"}}}"#,
+    r#"{"size":50,"track_total_hits":true,"sort":[{"n":"desc"},{"k0":"asc"}],"query":{"bool":{"must":[{"match":{"x0":"w3"}}],"filter":[{"range":{"n":{"gte":1000}}}]}}}"#,
+    r#"{"size":10,"sort":[{"k0":"asc"}],"query":{"match":{"x1":"u2"}}}"#,
 ];
 
 /// Both settings in one test: the slice count is process-wide.
@@ -105,6 +108,10 @@ const HEAVY: &[&str] = &[
     r#"{"size":10,"track_total_hits":true,"query":{"match":{"x0":"w3 u5 w1 u2"}}}"#,
     r#"{"size":100,"track_total_hits":true,"query":{"bool":{"must":[{"match":{"x0":"w3"}}],"should":[{"match":{"x1":"u2"}},{"match":{"x1":"w4"}}],"filter":[{"range":{"n":{"gte":1000}}}]}}}"#,
     r#"{"size":10,"track_total_hits":true,"query":{"bool":{"filter":[{"range":{"n":{"gte":1000,"lt":900000}}}]}}}"#,
+    r#"{"size":10,"track_total_hits":true,"sort":[{"n":"asc"}],"query":{"match":{"x0":"w3 u5 w1 u2"}}}"#,
+    r#"{"size":50,"track_total_hits":true,"sort":[{"n":"desc"},{"k0":"asc"}],"query":{"bool":{"must":[{"match":{"x0":"w3"}}],"filter":[{"range":{"n":{"gte":1000}}}]}}}"#,
+    r#"{"size":10,"sort":[{"k0":"asc"}],"query":{"match":{"x1":"u2"}}}"#,
+    r#"{"size":10,"sort":[{"n":"desc"}],"query":{"match_all":{}}}"#,
 ];
 
 fn p50_p90(mut times: Vec<Duration>) -> (Duration, Duration) {

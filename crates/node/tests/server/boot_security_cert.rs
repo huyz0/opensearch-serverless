@@ -23,7 +23,7 @@ use rustls::{ClientConfig, RootCertStore};
 const ADMIN: &str = "admin:Adm1n!Password";
 const API: &str = "/_plugins/_security/api";
 
-struct Pki {
+pub(crate) struct Pki {
     ca: (rcgen::Certificate, KeyPair),
     server_der: rustls::pki_types::CertificateDer<'static>,
     cert: PathBuf,
@@ -31,7 +31,7 @@ struct Pki {
     ca_pem: PathBuf,
 }
 
-fn pki(dir: &TempDir) -> Pki {
+pub(crate) fn pki(dir: &TempDir) -> Pki {
     let mut params = CertificateParams::new(Vec::<String>::new()).expect("params");
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let key = KeyPair::generate().expect("key");
@@ -54,7 +54,7 @@ fn pki(dir: &TempDir) -> Pki {
     }
 }
 
-fn boot(dir: &TempDir, pki: &Pki) -> Node {
+pub(crate) fn boot(dir: &TempDir, pki: &Pki) -> Node {
     let root = dir.path().display().to_string();
     let hash = bcrypt::hash("Adm1n!Password", 4).expect("hash");
     let config = NodeConfig::from_lookup(|key| match key {

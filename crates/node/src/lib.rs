@@ -320,6 +320,7 @@ pub mod security_auth;
 pub mod security_authz;
 #[cfg(feature = "writer")]
 pub(crate) mod security_authz_all_access;
+pub mod security_certs;
 #[cfg(feature = "writer")]
 pub(crate) mod security_directory;
 #[cfg(feature = "writer")]

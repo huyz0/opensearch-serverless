@@ -6,6 +6,7 @@
 //! bounded by construction: `max_streams` in flight and `max_connections` open, charged to the
 //! request-body pool when it starts.
 
+pub mod cert_info;
 mod config;
 mod grpc;
 mod h3stream;
@@ -67,6 +68,7 @@ pub struct Edge {
     h3: Option<SocketAddr>,
     retries: quic::Retries,
     grpc: Option<SocketAddr>,
+    certificates: Option<Vec<cert_info::CertInfo>>,
     _reservation: Reservation,
 }
 
@@ -87,6 +89,13 @@ impl Edge {
         };
         let quic_crypto = match (&config.cert, &config.key, config.h3) {
             (Some(cert), Some(key), Some(_)) => Some(tls::quic(cert, key).map_err(EdgeError::Tls)?),
+            _ => None,
+        };
+        // The certificates a TLS listener serves, for the certificate APIs.
+        let certificates = match &config.cert {
+            Some(cert) if acceptor.is_some() || quic_crypto.is_some() => Some(
+                cert_info::of_files(cert, config.client_ca.as_deref()).map_err(EdgeError::Tls)?,
+            ),
             _ => None,
         };
         let reservation = budget
@@ -191,6 +200,7 @@ impl Edge {
             h3: h3_addr,
             retries,
             grpc: grpc_addr,
+            certificates,
             _reservation: reservation,
         })
     }
@@ -224,6 +234,13 @@ impl Edge {
     #[must_use]
     pub fn grpc_addr(&self) -> Option<SocketAddr> {
         self.grpc
+    }
+
+    /// The certificates the TLS listeners loaded, client-CA certificates first; `None` when no
+    /// listener uses TLS.
+    #[must_use]
+    pub fn certificates(&self) -> Option<&[cert_info::CertInfo]> {
+        self.certificates.as_deref()
     }
 
     /// Stops accepting, drops open connections and returns the memory.

@@ -18,6 +18,9 @@ pub const ALLOW_CONFIG_MODIFICATION: &str =
 pub const ROLES_ENABLED: &str = "plugins.security.restapi.roles_enabled";
 /// The prefix of `plugins.security.restapi.endpoints_disabled.<role>.<ENDPOINT>`.
 pub const ENDPOINTS_DISABLED: &str = "plugins.security.restapi.endpoints_disabled.";
+/// `plugins.security.restapi.admin.enabled`: roles may grant the `restapi:admin/*` actions,
+/// such as reading the certificates.
+pub const ADMIN_API_ENABLED: &str = "plugins.security.restapi.admin.enabled";
 /// `plugins.security.password.validation_regex`.
 pub const PASSWORD_REGEX: &str = "plugins.security.password.validation_regex";
 /// `plugins.security.password.validation_error_message`.
@@ -68,6 +71,8 @@ pub struct Held {
     pub roles_enabled: Option<Vec<String>>,
     /// Endpoints a role may not use.
     pub disabled: Vec<Disabled>,
+    /// Roles may grant the `restapi:admin/*` actions.
+    pub admin_api: bool,
     /// The password rule and its message.
     pub password_regex: Option<String>,
     /// The message shown when the rule refuses.
@@ -108,6 +113,7 @@ impl Default for Held {
             allow_config_write: false,
             roles_enabled: None,
             disabled: Vec::new(),
+            admin_api: false,
             password_regex: None,
             password_message: None,
             audit_index: false,
@@ -140,6 +146,9 @@ impl SecurityRuntime {
                 .value(ALLOW_CONFIG_MODIFICATION)
                 .is_some_and(|v| v.eq_ignore_ascii_case("true")),
             roles_enabled: held.value(ROLES_ENABLED).map(list),
+            admin_api: held
+                .value(ADMIN_API_ENABLED)
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
             ..Held::default()
         };
         // The securityconfig endpoints are never disabled by a setting.
@@ -284,6 +293,17 @@ mod tests {
             Some("lower case, eight or more".to_owned())
         );
         assert_eq!(held.password_refusal("longenough"), None);
+    }
+
+    // docs/specs/security-parity AC-65
+    #[test]
+    fn the_admin_api_switch_is_read_and_off_unless_true() {
+        let rt = SecurityRuntime::new();
+        assert!(!rt.current().admin_api);
+        rt.apply(&source(&[(ADMIN_API_ENABLED, "TRUE")]));
+        assert!(rt.current().admin_api);
+        rt.apply(&source(&[(ADMIN_API_ENABLED, "yes")]));
+        assert!(!rt.current().admin_api);
     }
 
     #[test]
