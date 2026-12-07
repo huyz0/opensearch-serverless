@@ -37,6 +37,9 @@ impl super::Node {
 #[derive(Clone, Default)]
 pub struct Late(Arc<OnceLock<Arc<dyn Handler>>>);
 
+/// What a [`Late`] handler answers with, once set.
+pub(super) type Slot = OnceLock<Arc<dyn Handler>>;
+
 impl Late {
     /// A handle that sets what this handler answers with.
     pub fn slot(&self) -> Arc<OnceLock<Arc<dyn Handler>>> {
@@ -73,6 +76,38 @@ pub fn describe(node_id: &str, ephemeral_id: &str, bound: SocketAddr) -> Discove
         roles: vec![NodeRole::data(), NodeRole::ingest()],
         version: WireVersion::SHELL,
     }
+}
+
+/// Fills the bulk and get slots with handlers over this node's role.
+pub(super) fn wire_bulk_get(
+    assembled: &crate::assemble::Assembled,
+    (bulk, get): &(Arc<Slot>, Arc<Slot>),
+    config: &super::NodeConfig,
+    routes: &dyn Fn() -> Result<crate::descriptor_routes::DescriptorRoutes, super::BootError>,
+) -> Result<(), super::BootError> {
+    let handler = crate::bulk_handler::BulkHandler::new(
+        Arc::clone(&assembled.role),
+        Arc::new(routes()?),
+        &config.node_id,
+    );
+    bulk.set(Arc::new(handler)).ok();
+    let handler =
+        crate::read_forward::GetHandler::new(Arc::clone(&assembled.role), &config.node_id);
+    get.set(Arc::new(handler)).ok();
+    Ok(())
+}
+
+/// The transport server's configuration for this node and process.
+pub(super) fn server_config(
+    config: &super::NodeConfig,
+    ephemeral: &str,
+    max_members: usize,
+) -> oss_transport::server::ServerConfig {
+    oss_transport::server::ServerConfig::new(
+        describe(&config.node_id, ephemeral, config.transport),
+        &config.cluster,
+        max_members,
+    )
 }
 
 #[cfg(test)]

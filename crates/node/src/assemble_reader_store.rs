@@ -125,6 +125,7 @@ mod tests {
             bytes: 1 << 20,
             max_extents: 10,
             bytes_per_second: 1 << 20,
+            confirm: None,
         });
         let (store, copies) =
             local_copies(&config, &emulator, Arc::clone(&emulator), &budget).expect("on");

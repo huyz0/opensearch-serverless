@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use super::write_limit::Bounded;
-use crate::local_copy::Settings;
+use crate::local_copy::{ConfirmLane, Settings};
 
 /// The most bytes the copies may be given: 1 PiB.
 const MAX_BYTES: u64 = 1 << 50;
@@ -20,8 +20,15 @@ pub(in crate::boot) fn read(
     bounded: Bounded<'_>,
 ) -> Result<Option<Settings>, String> {
     let dir = or("OSS_LOCAL_COPY_DIR", "");
+    let confirm = confirm(or, bounded)?;
     if dir.is_empty() {
-        return Ok(None);
+        return match confirm {
+            Some(_) => Err(
+                "OSS_EBS_COPY_CONFIRM needs OSS_LOCAL_COPY_DIR: the copies it confirms live there"
+                    .to_owned(),
+            ),
+            None => Ok(None),
+        };
     }
     if !or("OSS_PAGE_CACHE_DIR", "").is_empty() {
         return Err(
@@ -41,7 +48,29 @@ pub(in crate::boot) fn read(
         bytes,
         max_extents: usize::try_from(max_extents).unwrap_or(usize::MAX),
         bytes_per_second: bounded("OSS_LOCAL_COPY_BYTES_PER_SECOND", "134217728", 1, MAX_BYTES)?,
+        confirm,
     }))
+}
+
+/// `OSS_EBS_COPY_CONFIRM` (`false`): EBS mode's copy confirmations, on a
+/// lane of `OSS_EBS_COPY_CONFIRM_WORKERS` (4) workers and a queue of
+/// `OSS_EBS_COPY_CONFIRM_QUEUE` (64).
+fn confirm(
+    or: &dyn Fn(&str, &str) -> String,
+    bounded: Bounded<'_>,
+) -> Result<Option<ConfirmLane>, String> {
+    match or("OSS_EBS_COPY_CONFIRM", "false").as_str() {
+        "false" => Ok(None),
+        "true" => Ok(Some(ConfirmLane {
+            workers: usize::try_from(bounded("OSS_EBS_COPY_CONFIRM_WORKERS", "4", 1, 64)?)
+                .unwrap_or(4),
+            queue: usize::try_from(bounded("OSS_EBS_COPY_CONFIRM_QUEUE", "64", 1, 4_096)?)
+                .unwrap_or(64),
+        })),
+        other => Err(format!(
+            "OSS_EBS_COPY_CONFIRM [{other}] must be true or false"
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -81,6 +110,7 @@ mod tests {
                 bytes: 1 << 20,
                 max_extents: 100_000,
                 bytes_per_second: 128 << 20,
+                confirm: None,
             }))
         );
         let mut set = ON.to_vec();
@@ -112,6 +142,60 @@ mod tests {
             (
                 vec![ON[0], ON[1], ("OSS_LOCAL_COPY_BYTES_PER_SECOND", "0")],
                 "OSS_LOCAL_COPY_BYTES_PER_SECOND",
+            ),
+        ] {
+            let err = read_with(&vars).unwrap_err();
+            assert!(err.contains(names), "{err}");
+        }
+    }
+
+    // docs/specs/ebs-copy-confirm AC-23
+    #[test]
+    fn copy_confirmations_are_off_by_default_and_need_local_copies() {
+        assert_eq!(read_with(&ON).unwrap().unwrap().confirm, None);
+        let mut on = ON.to_vec();
+        on.push(("OSS_EBS_COPY_CONFIRM", "true"));
+        assert_eq!(
+            read_with(&on).unwrap().unwrap().confirm,
+            Some(ConfirmLane {
+                workers: 4,
+                queue: 64
+            })
+        );
+        on.extend([
+            ("OSS_EBS_COPY_CONFIRM_WORKERS", "2"),
+            ("OSS_EBS_COPY_CONFIRM_QUEUE", "9"),
+        ]);
+        assert_eq!(
+            read_with(&on).unwrap().unwrap().confirm,
+            Some(ConfirmLane {
+                workers: 2,
+                queue: 9
+            })
+        );
+        for (vars, names) in [
+            (vec![("OSS_EBS_COPY_CONFIRM", "true")], "OSS_LOCAL_COPY_DIR"),
+            (
+                vec![ON[0], ON[1], ("OSS_EBS_COPY_CONFIRM", "yes")],
+                "OSS_EBS_COPY_CONFIRM",
+            ),
+            (
+                vec![
+                    ON[0],
+                    ON[1],
+                    ("OSS_EBS_COPY_CONFIRM", "true"),
+                    ("OSS_EBS_COPY_CONFIRM_WORKERS", "0"),
+                ],
+                "OSS_EBS_COPY_CONFIRM_WORKERS",
+            ),
+            (
+                vec![
+                    ON[0],
+                    ON[1],
+                    ("OSS_EBS_COPY_CONFIRM", "true"),
+                    ("OSS_EBS_COPY_CONFIRM_QUEUE", "5000"),
+                ],
+                "OSS_EBS_COPY_CONFIRM_QUEUE",
             ),
         ] {
             let err = read_with(&vars).unwrap_err();

@@ -65,6 +65,19 @@ pub struct Settings {
     pub max_extents: usize,
     /// The most bytes a second the copy reads from S3.
     pub bytes_per_second: u64,
+    /// EBS mode: this node answers copy confirmations, on a transport lane
+    /// of its own; `None` is off.
+    pub confirm: Option<ConfirmLane>,
+}
+
+/// The transport lane copy confirmations run on (`OSS_EBS_COPY_CONFIRM_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConfirmLane {
+    /// Worker threads.
+    pub workers: usize,
+    /// Confirmations that may wait for a worker; past it the answer is the
+    /// transport's rejection (429).
+    pub queue: usize,
 }
 
 /// What the copies have done since the node started.

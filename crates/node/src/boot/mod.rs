@@ -9,6 +9,7 @@ mod ad_loop;
 mod alerting_loop;
 mod async_search;
 mod config;
+mod copy_confirm;
 mod edge;
 mod error;
 mod follow;
@@ -47,15 +48,14 @@ use oss_meta::{ChangeStripes, DeleteMode, DescriptorStore};
 use oss_transport::actions::{read::GET_ACTION, write::BULK_ACTION};
 use oss_transport::auth::{AuthConfig, Authenticator};
 use oss_transport::client::{Client, ClientConfig};
-use oss_transport::server::{Server as TransportServer, ServerConfig as TransportConfig};
+use oss_transport::server::Server as TransportServer;
 use oss_writer::log::{LeaseKeeper, NodeLogCommitter, NodeLogStore};
 
 use crate::assemble::{self, Config, Running, Writer};
-use crate::bulk_handler::BulkHandler;
 use crate::cluster_owner::ClusterRoutes;
 use crate::descriptor_routes::DescriptorRoutes;
 use crate::forward::BulkForwarder;
-use crate::read_forward::{GetForwarder, GetHandler};
+use crate::read_forward::GetForwarder;
 use crate::usage_route;
 use crate::writer::{
     DeadLogParts, DeadLogPass, DeadMailbox, DeadSnapshot, DescriptorIncarnation, HeadAdmission,
@@ -161,9 +161,8 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         },
     ));
     let late = transport::Late::default();
-    let late_slot = late.slot();
     let late_get = transport::Late::default();
-    let late_get_slot = late_get.slot();
+    let late_slots = (late.slot(), late_get.slot());
     let client = Arc::new(Client::new(ClientConfig::default(), budget.clone()));
     let mut registry = Registry::new(Arc::clone(&auth));
     let push_slots = push_wiring::register(&mut registry)?;
@@ -176,14 +175,14 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let joined = join::register(&mut registry, &membership, (&client, &auth, config))?;
     let hints = hints::register(&mut registry).map_err(cluster)?;
     let shard_action = search_shard::register(&mut registry, config)?;
+    let confirm = copy_confirm::register(&mut registry, config)?;
     let mut handlers = registry.into_handlers();
     let tail_slots = tail::Slots::list(&mut handlers);
     let transport_server = TransportServer::bind(
         config.transport,
-        TransportConfig::new(
-            transport::describe(&config.node_id, &ephemeral, config.transport),
-            &config.cluster,
-            MAX_MEMBERS,
+        copy_confirm::with_lane(
+            config,
+            transport::server_config(config, &ephemeral, MAX_MEMBERS),
         ),
         budget.clone(),
         handlers,
@@ -367,14 +366,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     )?;
     let following = follow::start(&assembled, &node_config, Arc::clone(&store), config)?;
     hints.follow(&following, &assembled.search);
-    let handler: Arc<dyn oss_transport::server::Handler> = Arc::new(BulkHandler::new(
-        Arc::clone(&assembled.role),
-        Arc::new(descriptor_routes()?),
-        &config.node_id,
-    ));
-    late_slot.set(handler).ok();
-    let get = GetHandler::new(Arc::clone(&assembled.role), &config.node_id);
-    late_get_slot.set(Arc::new(get)).ok();
+    transport::wire_bulk_get(&assembled, &late_slots, config, &descriptor_routes)?;
     tasks::wire(&assembled, &late_tasks_slot, &client, &auth, &membership);
     tasks::limits(&assembled, config);
     placement::wire(&assembled, &placement_slots, &config.node_id);
@@ -393,6 +385,14 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     // A node still warming enrols without the search role, as its renewals do.
     readiness.stamp(&mut lease_for_enrolment);
     membership.renew(&lease_for_enrolment).map_err(cluster)?;
+    // Claimed only by a process holding its node's lease: renew refuses a duplicate.
+    let at = (&membership, &readiness, &clock);
+    copy_confirm::wire(
+        confirm.as_deref(),
+        &assembled,
+        (config, &ephemeral, &store),
+        at,
+    )?;
     shard_action.age.mark();
     let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
     let view = renew::view_source(config, &client, &auth, &membership);

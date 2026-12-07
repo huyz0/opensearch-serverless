@@ -2,8 +2,10 @@
 //! actions, as a Java node's transport does.
 //!
 //! One accept thread; a reader thread a channel, which reads whole frames
-//! into reserved memory; a fixed pool of workers that run handlers. A full
-//! worker queue answers a rejection (429), an unknown action
+//! into reserved memory; a fixed pool of workers that run handlers, and a
+//! pool and queue of its own for each lane's actions, so a slow action
+//! cannot hold the workers others need. A full worker queue answers a
+//! rejection (429), an unknown action
 //! `ActionNotFoundTransportException`, a frame that cannot be held an error
 //! for its request id, and the channel stays open. A channel that sends no
 //! whole frame in time after connecting, or carries nothing for the idle
@@ -56,6 +58,17 @@ pub trait Handler: Send + Sync {
     fn handle(&self, request: &Request<'_>, out: &mut Output<'_>) -> Result<(), RemoteException>;
 }
 
+/// Actions served by workers and a queue of their own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lane {
+    /// The actions the lane serves.
+    pub actions: Vec<String>,
+    /// Its worker threads.
+    pub workers: usize,
+    /// Its requests that may wait for a worker.
+    pub queue: usize,
+}
+
 /// How the server runs.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -69,6 +82,9 @@ pub struct ServerConfig {
     pub workers: usize,
     /// Requests that may wait for a worker.
     pub queue: usize,
+    /// Lanes: actions with workers and a queue of their own, apart from
+    /// `workers` and `queue`.
+    pub lanes: Vec<Lane>,
     /// The most inbound channels held at once.
     pub max_inbound_channels: usize,
     /// How long a new channel has to send its first whole frame.
@@ -90,6 +106,8 @@ impl ServerConfig {
             max_frame_bytes: 100 * 1024 * 1024,
             workers: 8,
             queue: 256,
+            // ALLOC: none until a lane is added.
+            lanes: Vec::new(),
             max_inbound_channels: max_members.saturating_mul(16),
             handshake_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(300),
@@ -104,6 +122,9 @@ pub type Handlers = HashMap<String, Arc<dyn Handler>>;
 struct Shared {
     config: ServerConfig,
     handlers: Handlers,
+    /// The lane each lane action is queued on, as an index past the shared
+    /// queue's 0.
+    lane_of: HashMap<String, usize>,
     reader: FrameReader,
     channels: AtomicUsize,
     /// Requests taken off a channel and not yet answered: queued or running.
@@ -178,9 +199,30 @@ impl Server {
         let listener = TcpListener::bind(address)?;
         let address = listener.local_addr()?;
         let reader = FrameReader::new(budget, config.max_frame_bytes);
+        // ALLOC: one entry an action a lane serves, set at start.
+        let mut lane_of = HashMap::new();
+        for (i, lane) in config.lanes.iter().enumerate() {
+            if lane.queue == 0 || lane.workers == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a transport lane needs a worker and a queue",
+                ));
+            }
+            for action in &lane.actions {
+                if lane_of
+                    .insert(action.clone(), i.saturating_add(1))
+                    .is_some()
+                {
+                    // ALLOC: one message, refusing to start.
+                    let message = format!("{action} is in two transport lanes");
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+                }
+            }
+        }
         let shared = Arc::new(Shared {
             config,
             handlers,
+            lane_of,
             reader,
             channels: AtomicUsize::new(0),
             in_flight: AtomicUsize::new(0),
@@ -189,14 +231,27 @@ impl Server {
             open: Mutex::new(HashMap::new()),
             next_channel: AtomicU64::new(0),
         });
-        let (jobs, queue) = sync_channel::<Job>(shared.config.queue);
-        let queue = Arc::new(Mutex::new(queue));
-        for _ in 0..shared.config.workers.max(1) {
-            let queue = Arc::clone(&queue);
-            let shared = Arc::clone(&shared);
-            thread::Builder::new()
-                .name("transport-worker".into())
-                .spawn(move || work(&shared, &queue))?;
+        // ALLOC: one queue the shared workers' and one a lane's, set at start.
+        let mut pools = vec![(shared.config.workers, shared.config.queue)];
+        pools.extend(shared.config.lanes.iter().map(|l| (l.workers, l.queue)));
+        // ALLOC: one sender a pool, set at start.
+        let mut jobs = Vec::with_capacity(pools.len());
+        for (pool, (workers, queue)) in pools.into_iter().enumerate() {
+            let (sender, queue) = sync_channel::<Job>(queue);
+            jobs.push(sender);
+            let queue = Arc::new(Mutex::new(queue));
+            // ALLOC: one thread name a pool, set at start.
+            let name = match pool {
+                0 => "transport-worker".to_owned(),
+                lane => format!("transport-lane-{lane}"),
+            };
+            for _ in 0..workers.max(1) {
+                let queue = Arc::clone(&queue);
+                let shared = Arc::clone(&shared);
+                thread::Builder::new()
+                    .name(name.clone())
+                    .spawn(move || work(&shared, &queue))?;
+            }
         }
         let accept_shared = Arc::clone(&shared);
         let accept = thread::Builder::new()
@@ -255,7 +310,7 @@ impl Drop for Server {
     }
 }
 
-fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, jobs: &SyncSender<Job>) {
+fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, jobs: &[SyncSender<Job>]) {
     for stream in listener.incoming() {
         if shared.stopping.load(Ordering::Acquire) {
             return;
@@ -267,7 +322,8 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, jobs: &SyncSender<J
             continue;
         }
         let channel_shared = Arc::clone(shared);
-        let jobs = jobs.clone();
+        // ALLOC: one sender a pool, a channel.
+        let jobs = jobs.to_vec();
         let spawned = thread::Builder::new()
             .name("transport-channel".into())
             .stack_size(256 * 1024)
@@ -298,7 +354,7 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, jobs: &SyncSender<J
     }
 }
 
-fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &SyncSender<Job>) {
+fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &[SyncSender<Job>]) {
     let config = &shared.config;
     let Ok(write_half) = stream.try_clone() else {
         return;
@@ -365,13 +421,17 @@ fn serve_channel(mut stream: TcpStream, shared: &Arc<Shared>, jobs: &SyncSender<
                 );
                 // ALLOC: one action name per request refused for a full queue.
                 let action = frame.variable.action.clone();
+                let lane = shared.lane_of.get(&action).copied().unwrap_or(0);
+                let Some(queue) = jobs.get(lane) else {
+                    return;
+                };
                 let job = Job {
                     frame,
                     writer: Arc::clone(&writer),
                 };
                 // Counted before it can reach a worker, which uncounts it.
                 shared.in_flight.fetch_add(1, Ordering::AcqRel);
-                let sent = jobs.try_send(job);
+                let sent = queue.try_send(job);
                 if sent.is_err() {
                     shared.in_flight.fetch_sub(1, Ordering::AcqRel);
                 }

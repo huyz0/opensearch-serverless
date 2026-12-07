@@ -1,0 +1,164 @@
+//! EBS mode's copy confirmations on the holder (docs/specs/ebs-copy-confirm):
+//! behind `OSS_EBS_COPY_CONFIRM`, off by default. Off, the action answers
+//! `Off` and runs nothing. On, it runs on a transport lane of its own, and
+//! once the node holds its lease answers with a holder over the reader's
+//! local copies and this node's holdings record, claimed for this process.
+
+use std::sync::Arc;
+
+use oss_blob::BlobStore;
+use oss_blob::state::BlobState;
+use oss_cluster::holdings::Holdings;
+use oss_cluster::lease::{LeaseClock, Membership};
+use oss_transport::actions::copy_confirm::COPY_CONFIRM_ACTION;
+use oss_transport::server::{Lane, ServerConfig};
+
+use super::BootError;
+use super::config::NodeConfig;
+use crate::boot::transport::{Late, Slot};
+use crate::copy_confirm::{ConfirmHandler, GroupRecord, Holder, HolderState};
+use crate::lifecycle::Readiness;
+use crate::local_copy::ConfirmLane;
+
+/// The lane, when the switch is on.
+fn lane(config: &NodeConfig) -> Option<ConfirmLane> {
+    config.local_copy.as_ref().and_then(|c| c.confirm)
+}
+
+/// Registers the action: answering `Off` with the switch off, else a slot
+/// [`wire`] fills.
+pub(super) fn register(
+    registry: &mut crate::handlers::Registry,
+    config: &NodeConfig,
+) -> Result<Option<Arc<Slot>>, BootError> {
+    let cluster = |e: crate::handlers::Duplicate| BootError::Cluster(e.to_string());
+    if lane(config).is_none() {
+        registry
+            .add(COPY_CONFIRM_ACTION, ConfirmHandler::new(None))
+            .map_err(cluster)?;
+        return Ok(None);
+    }
+    let late = Late::default();
+    let slot = late.slot();
+    registry.add(COPY_CONFIRM_ACTION, late).map_err(cluster)?;
+    Ok(Some(slot))
+}
+
+/// `transport` with the confirmations' lane, when the switch is on.
+pub(super) fn with_lane(config: &NodeConfig, mut transport: ServerConfig) -> ServerConfig {
+    if let Some(lane) = lane(config) {
+        transport.lanes.push(Lane {
+            // ALLOC: one action name, once a node.
+            actions: vec![COPY_CONFIRM_ACTION.to_owned()],
+            workers: lane.workers,
+            queue: lane.queue,
+        });
+    }
+    transport
+}
+
+/// What a holder asks of this node: whether it drains, and whether its
+/// lease is self-valid by its own clock.
+struct NodeState {
+    membership: Arc<Membership>,
+    readiness: Arc<Readiness>,
+    clock: Arc<dyn LeaseClock>,
+}
+
+impl HolderState for NodeState {
+    fn draining(&self) -> bool {
+        self.readiness.state() == "draining"
+    }
+
+    fn self_valid(&self) -> bool {
+        // Holds a lease, and it is still valid by this node's clock.
+        self.membership.own_expires_at_millis() != 0
+            && self.membership.self_valid_at(self.clock.now_millis())
+    }
+}
+
+/// Fills `slot` with a holder over `search`'s local copies and this node's
+/// holdings record in `store`, claimed for `ephemeral`; nothing with the
+/// switch off.
+///
+/// # Errors
+///
+/// The switch is on and the node keeps no local copies (it serves no
+/// reads), or the record cannot be claimed.
+pub(super) fn wire(
+    slot: Option<&Slot>,
+    assembled: &crate::assemble::Assembled,
+    (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
+    (membership, readiness, clock): (&Arc<Membership>, &Arc<Readiness>, &Arc<dyn LeaseClock>),
+) -> Result<(), BootError> {
+    let Some(slot) = slot else {
+        return Ok(());
+    };
+    let copies = assembled.search.local_copies().ok_or_else(|| {
+        BootError::Cluster(
+            "OSS_EBS_COPY_CONFIRM needs the node's local copies, which only a reader keeps"
+                .to_owned(),
+        )
+    })?;
+    // One owner register write a process start.
+    let holdings = Holdings::claim(
+        Arc::new(BlobState::new(Arc::clone(store))),
+        &config.base,
+        &config.node_id,
+        ephemeral,
+    )
+    .map_err(|e| BootError::Cluster(format!("the holdings record: {e}")))?;
+    let state = NodeState {
+        membership: Arc::clone(membership),
+        readiness: Arc::clone(readiness),
+        clock: Arc::clone(clock),
+    };
+    let holder = Holder::new(
+        Arc::clone(copies) as Arc<dyn crate::copy_confirm::CopyFiles>,
+        Arc::new(GroupRecord::new(Arc::new(holdings))),
+        Arc::new(state),
+    );
+    slot.set(Arc::new(ConfirmHandler::new(Some(Arc::new(holder)))))
+        .ok();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    fn config(confirm: &str) -> NodeConfig {
+        let lookup = |key: &str| match key {
+            "OSS_NODE_ID" => Some("n1".to_owned()),
+            "OSS_STORE" => Some("fs".to_owned()),
+            "OSS_FS_ROOT" => Some("/unused".to_owned()),
+            "OSS_LOCAL_COPY_DIR" => Some("/unused-copies".to_owned()),
+            "OSS_LOCAL_COPY_BYTES" => Some("1048576".to_owned()),
+            "OSS_EBS_COPY_CONFIRM" => Some(confirm.to_owned()),
+            "OSS_EBS_COPY_CONFIRM_WORKERS" => Some("3".to_owned()),
+            "OSS_EBS_COPY_CONFIRM_QUEUE" => Some("7".to_owned()),
+            _ => None,
+        };
+        NodeConfig::from_lookup(lookup).expect("valid")
+    }
+
+    fn transport() -> ServerConfig {
+        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        ServerConfig::new(crate::boot::transport::describe("n1", "e", at), "c", 4)
+    }
+
+    // docs/specs/ebs-copy-confirm AC-23
+    #[test]
+    fn the_lane_is_added_only_with_the_switch_on() {
+        assert!(with_lane(&config("false"), transport()).lanes.is_empty());
+        assert_eq!(
+            with_lane(&config("true"), transport()).lanes,
+            vec![Lane {
+                actions: vec![COPY_CONFIRM_ACTION.to_owned()],
+                workers: 3,
+                queue: 7,
+            }]
+        );
+    }
+}

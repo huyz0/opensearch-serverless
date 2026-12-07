@@ -39,6 +39,7 @@ fn settings(dir: &TempDir, bytes: u64, max_extents: usize) -> Settings {
         bytes,
         max_extents,
         bytes_per_second: 1 << 30,
+        confirm: None,
     }
 }
 
