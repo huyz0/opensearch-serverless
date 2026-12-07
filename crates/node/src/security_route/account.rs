@@ -82,9 +82,9 @@ impl SecurityService {
         }
         let hash = config
             .user(name)
-            .map(|u| u.hash.as_str())
+            .map(|u| u.hash.clone())
             .unwrap_or_default();
-        if !bcrypt::verify(&current, hash).unwrap_or(false) {
+        if !bcrypt::verify(&current, &hash).unwrap_or(false) {
             return Ok(wrong_current());
         }
         req.body().reserve(self.buffer_bytes.saturating_mul(2))?;
@@ -113,6 +113,7 @@ impl SecurityService {
             Json::Obj(stored),
             Some(&existing),
             &mut marker,
+            &mut doc,
         )
     }
 }

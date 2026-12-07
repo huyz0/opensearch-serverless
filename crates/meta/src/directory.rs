@@ -176,6 +176,16 @@ impl Directory {
         Ok(root.version)
     }
 
+    /// The cached document `name` (`Some(None)` for a name remembered as
+    /// absent), without a request: `None` when it must be read.
+    pub fn peek(&self, name: &str, now: u64) -> Option<Option<Arc<[u8]>>> {
+        let st = self.lock();
+        st.entries
+            .get(name)
+            .filter(|e| now.checked_sub(e.at).is_some_and(|age| age < self.max_age))
+            .map(|e| e.doc.clone())
+    }
+
     /// The document `name` of a moved set: the cache, else the shard's marker
     /// and the document (two requests, one for a name the shard lacks). A
     /// cached name older than the max age is read again. `now` is in

@@ -236,6 +236,7 @@ mod security_compat_routes;
 mod security_config_api;
 mod security_dashboards;
 mod security_dashboards_capabilities;
+mod security_directory;
 mod security_hardening;
 mod security_ids_in_use;
 mod security_jwt;
