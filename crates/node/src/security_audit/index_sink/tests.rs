@@ -47,7 +47,7 @@ fn events(category: &'static str, n: usize) -> Vec<Pending> {
         .collect()
 }
 
-// docs/specs/security-parity AC-12
+// docs/specs/security-parity AC-42
 #[test]
 fn a_window_goes_to_the_days_index_as_one_call() {
     let sink = Arc::new(Fake::default());
@@ -67,7 +67,7 @@ fn a_window_goes_to_the_days_index_as_one_call() {
     assert_eq!(counters.indexed.load(Ordering::Relaxed), 3);
 }
 
-// docs/specs/security-parity AC-12
+// docs/specs/security-parity AC-42
 #[test]
 fn a_failed_login_flood_is_capped_and_cannot_crowd_out_other_events() {
     let sink = Arc::new(Fake::default());
@@ -93,7 +93,7 @@ fn a_failed_login_flood_is_capped_and_cannot_crowd_out_other_events() {
     );
 }
 
-// docs/specs/security-parity AC-12
+// docs/specs/security-parity AC-42
 #[test]
 fn the_window_never_holds_more_than_its_cap() {
     let sink = Arc::new(Fake::default());
@@ -113,7 +113,7 @@ fn the_window_never_holds_more_than_its_cap() {
     assert_eq!(counters.dropped_window_cap.load(Ordering::Relaxed), 7);
 }
 
-// docs/specs/security-parity AC-12
+// docs/specs/security-parity AC-42
 #[test]
 fn a_refused_write_and_a_missing_sink_are_counted_not_silent() {
     let failing = Arc::new(Fake {

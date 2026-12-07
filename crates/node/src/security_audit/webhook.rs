@@ -175,7 +175,7 @@ pub fn run(
 mod tests {
     use super::*;
 
-    // docs/specs/security-parity AC-14
+    // docs/specs/security-parity AC-44
     #[test]
     fn only_public_addresses_are_public() {
         for ip in [
@@ -200,7 +200,7 @@ mod tests {
         }
     }
 
-    // docs/specs/security-parity AC-14
+    // docs/specs/security-parity AC-44
     #[test]
     fn an_address_is_https_without_credentials_and_bounded() {
         assert!(address_ok("https://hooks.example.com/a?b=c", false));

@@ -7,7 +7,7 @@ fn config(body: &str) -> StoredAudit {
     StoredAudit::from_body(body.as_bytes()).expect("valid")
 }
 
-// docs/specs/security-parity AC-10
+// docs/specs/security-parity AC-40
 #[test]
 fn an_empty_body_is_the_plugins_defaults_and_nothing_is_recorded() {
     let audit = config("{}");
@@ -24,7 +24,7 @@ fn an_empty_body_is_the_plugins_defaults_and_nothing_is_recorded() {
     );
 }
 
-// docs/specs/security-parity AC-10
+// docs/specs/security-parity AC-40
 #[test]
 fn enabling_records_the_categories_not_disabled_and_not_for_ignored_users() {
     let audit = config(
@@ -42,7 +42,7 @@ fn enabling_records_the_categories_not_disabled_and_not_for_ignored_users() {
     assert!(!off.records("FAILED_LOGIN", None));
 }
 
-// docs/specs/security-parity AC-11
+// docs/specs/security-parity AC-41
 #[test]
 fn what_the_plugin_would_refuse_is_refused() {
     for (body, why) in [

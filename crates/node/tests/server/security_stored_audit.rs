@@ -28,7 +28,7 @@ fn wait_for(r: &Rig, needle: &str) -> String {
 
 const ENABLE: &str = r#"{"enabled":true,"audit":{"disabled_categories":["AUTHENTICATED","GRANTED_PRIVILEGES"],"ignore_users":["quiet"]}}"#;
 
-// docs/specs/security-parity AC-10
+// docs/specs/security-parity AC-40
 #[test]
 fn get_answers_the_plugins_shape_with_this_nodes_counters() {
     let r = rig();
@@ -45,7 +45,7 @@ fn get_answers_the_plugins_shape_with_this_nodes_counters() {
     assert_eq!(body["stats"]["dropped"], 0);
 }
 
-// docs/specs/security-parity AC-10
+// docs/specs/security-parity AC-40
 #[test]
 fn a_stored_configuration_switches_categories_and_users_without_a_restart() {
     let r = rig();
@@ -75,7 +75,7 @@ fn a_stored_configuration_switches_categories_and_users_without_a_restart() {
     assert!(!log(&r).contains("AUTHENTICATED"));
 }
 
-// docs/specs/security-parity AC-11
+// docs/specs/security-parity AC-41
 #[test]
 fn a_change_is_on_record_even_when_it_switches_auditing_off() {
     let r = rig();
@@ -98,7 +98,7 @@ fn a_change_is_on_record_even_when_it_switches_auditing_off() {
     );
 }
 
-// docs/specs/security-parity AC-11
+// docs/specs/security-parity AC-41
 #[test]
 fn a_body_the_plugin_would_refuse_changes_nothing_and_a_patch_edits() {
     let r = rig();
@@ -142,7 +142,7 @@ fn a_body_the_plugin_would_refuse_changes_nothing_and_a_patch_edits() {
     );
 }
 
-// docs/specs/security-parity AC-13
+// docs/specs/security-parity AC-43
 #[test]
 fn an_authorization_header_the_server_cannot_read_is_a_bad_header() {
     let r = rig();
@@ -177,7 +177,7 @@ impl DocSink for Fake {
     }
 }
 
-// docs/specs/security-parity AC-12
+// docs/specs/security-parity AC-42
 #[test]
 fn the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on() {
     let r = rig();
@@ -251,7 +251,7 @@ fn listener_that_records() -> (std::net::SocketAddr, Arc<Mutex<Vec<String>>>) {
     (addr, seen)
 }
 
-// docs/specs/security-parity AC-14
+// docs/specs/security-parity AC-44
 #[test]
 fn the_webhook_posts_one_array_a_window_and_never_reaches_a_private_address_unasked() {
     let (addr, seen) = listener_that_records();
