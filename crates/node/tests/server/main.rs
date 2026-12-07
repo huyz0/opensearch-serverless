@@ -132,6 +132,7 @@ mod ism_node_actions;
 // Shared with `process_defaults`, whose ISM test uses the rest of it.
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod ism_alias_targets;
+mod ism_refresh;
 #[allow(dead_code)]
 mod ism_rig;
 #[cfg(all(feature = "reader", feature = "writer"))]
