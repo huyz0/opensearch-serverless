@@ -1,7 +1,7 @@
 //! The routes that continue or release a scroll or a point in time by id.
 //! The id names the view and its index, never the caller's scope: each
 //! continuation checks the caller against the id's index with the current
-//! roles ([ADR 0136](../../../docs/adr/0136-authorization-by-resolved-names-and-per-item-checks.md)),
+//! roles ([ADR 0137](../../../docs/adr/0137-authorization-by-resolved-names-and-per-item-checks.md)),
 //! so the route itself needs only the stock cluster action. Listing or
 //! clearing every view (`_all`) stays `all_access`.
 
