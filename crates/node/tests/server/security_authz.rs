@@ -6,6 +6,10 @@ mod script_discovery;
 #[path = "security_authz/task_result_delete.rs"]
 mod task_result_delete;
 
+#[cfg(feature = "coordinator")]
+#[path = "security_authz/unscoped_count.rs"]
+mod unscoped_count;
+
 use crate::assemble::{assembled_with, config, start_with};
 use crate::security_authn::{API, call as call_rig, make_user, rig};
 use crate::support;
@@ -242,39 +246,8 @@ fn updating_a_mapping_needs_the_mapping_put_action() {
 }
 
 // docs/specs/security-authz AC-2
-#[test]
-fn a_comma_list_or_encoded_name_is_checked_element_by_element() {
-    let r = node_with(LOGS_RW);
-    let search = |target: &str| send(&r, USER, "POST", target, Some("{}")).0;
-    assert_ne!(search("/docs/_search"), 403);
-    assert_eq!(
-        search("/docs,payroll/_search"),
-        403,
-        "a `*` never spans a comma"
-    );
-    assert_eq!(
-        search("/docs%2Cpayroll/_search"),
-        403,
-        "an encoded comma is a comma"
-    );
-    assert!(
-        search("/docs%2A/_search") != 403,
-        "an encoded wildcard is the wildcard"
-    );
-    assert_eq!(search("/%2A/_search"), 403);
-    assert_eq!(search("/_all/_search"), 403);
-    assert_eq!(
-        search("/docs,-payroll/_search"),
-        403,
-        "an exclusion is refused"
-    );
-    assert_eq!(search("/docs,/_search"), 403, "an empty element is refused");
-    assert_eq!(search("/payroll/_search"), 403);
-    assert!(
-        search("/docs%252Cpayroll/_search") != 200,
-        "double encoding is a name, not a list"
-    );
-}
+#[path = "security_authz/index_selectors.rs"]
+mod index_selectors;
 
 // docs/specs/security-authz AC-3
 #[test]
@@ -362,21 +335,6 @@ fn a_bulk_needs_every_write_action_its_items_may_name() {
 }
 
 // docs/specs/security-authz AC-2: a long list is refused rather than checked name by name.
-#[test]
-fn an_index_list_longer_than_the_cap_is_refused() {
-    let r = node_with(LOGS_RW);
-    let many = vec!["docs"; 300].join(",");
-    assert_eq!(
-        send(&r, USER, "GET", &format!("/{many}/_search"), None).0,
-        403
-    );
-    let few = ["docs"; 3].join(",");
-    assert_ne!(
-        send(&r, USER, "GET", &format!("/{few}/_search"), None).0,
-        403
-    );
-}
-
 // docs/specs/security-authz AC-2: creating an index grants no alias, so an alias in the body stays refused.
 #[path = "security_authz/write_identifiers.rs"]
 mod write_identifiers;

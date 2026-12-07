@@ -68,5 +68,8 @@ fn cat_count_draws_what_count_answers_in_stock_columns() {
     assert_eq!(bad.status, 400, "{}", bad.text());
     assert_eq!((bad.status, bad.text()), (plain.status, plain.text()));
     assert!(get("/events/_count").text().starts_with(r#"{"count":4,"#));
-    assert_eq!(get("/_cat/count").status, 400);
+    let bare = get("/_cat/count");
+    assert_eq!(bare.status, 200, "{}", bare.text());
+    assert_eq!(bare.text().split_whitespace().last(), Some("5"));
+    assert_eq!(get("/_cat/count?h=count").text(), "5\n");
 }

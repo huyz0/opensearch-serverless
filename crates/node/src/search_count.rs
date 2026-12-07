@@ -27,8 +27,16 @@ use super::{Answer, SearchService, send, uri_query};
 mod termination;
 use termination::{min_score_param, terminate_after_param, termination_field};
 
+#[cfg(feature = "coordinator")]
+#[path = "search_count/cat.rs"]
+mod cat;
+#[cfg(feature = "coordinator")]
+#[path = "search_count/global.rs"]
+mod global;
+
 /// The URL parameters `_count` takes.
 const COUNT_PARAMS: &[&str] = &[
+    "index",
     "min_score",
     "terminate_after",
     "q",
@@ -45,26 +53,6 @@ const COUNT_PARAMS: &[&str] = &[
     "expand_wildcards",
 ];
 
-/// What `_cat/count` takes, as stock's cat `RestCountAction` does: the `q`
-/// family, the table's options, and the hints the shell reads and ignores.
-#[cfg(feature = "coordinator")]
-const CAT_COUNT_PARAMS: &[&str] = &[
-    "q",
-    "df",
-    "default_operator",
-    "analyzer",
-    "analyze_wildcard",
-    "lenient",
-    "format",
-    "v",
-    "h",
-    "s",
-    "help",
-    "local",
-    "master_timeout",
-    "cluster_manager_timeout",
-];
-
 /// The routes of `_count` on one index, by GET and POST, and of
 /// `_cat/count`.
 pub(super) fn routes<S: BlobStore + 'static>(
@@ -79,10 +67,19 @@ pub(super) fn routes<S: BlobStore + 'static>(
             router = router.route_with_deferred_query_params(
                 Method::Get,
                 path,
-                CAT_COUNT_PARAMS,
+                cat::CAT_COUNT_PARAMS,
                 move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                     cat.handle_cat_count(req, resp)
                 },
+            )?;
+        }
+        for method in [Method::Get, Method::Post] {
+            let count = Arc::clone(&service);
+            router = router.route_with_deferred_query_params(
+                method,
+                "/_count",
+                COUNT_PARAMS,
+                move |req: &mut Request<'_>, resp: &mut Response<'_>| count.handle_count(req, resp),
             )?;
         }
         router
@@ -167,49 +164,9 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
     }
 
-    /// `GET /_cat/count[/{index}]`: the count `_count` answers, drawn as
-    /// stock's one-row table of when it ran and how many matched.
-    #[cfg(feature = "coordinator")]
-    pub fn handle_cat_count(
-        &self,
-        req: &mut Request<'_>,
-        resp: &mut Response<'_>,
-    ) -> Result<(), RestError> {
-        let format = req.param("format");
-        // `v` reads as the other cat tables read it.
-        let verbose = req
-            .param("v")
-            .is_some_and(|v| !matches!(&*v, "false" | "0" | "off" | "no"));
-        let columns = req.param("h");
-        let sort = req.param("s");
-        // An unknown column or sort key is refused before anything is read.
-        oss_coordinator::cat::count::check((columns.as_deref(), sort.as_deref()))
-            .map_err(RestError::illegal_argument)?;
-        let body = match self.count_body(req, false)? {
-            Ok(body) => body,
-            Err(e) => return send(resp, &e),
-        };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let answer = oss_coordinator::cat::count::answer(
-            count_in(&body),
-            now,
-            (format.as_deref(), verbose),
-            (columns.as_deref(), sort.as_deref()),
-        )
-        .map_err(RestError::illegal_argument)?;
-        let kind = if answer.structured {
-            JSON
-        } else {
-            "text/plain; charset=UTF-8"
-        };
-        resp.send(200, kind, answer.body.as_bytes())
-    }
-
     /// The `_count` answer of `req` as its JSON body, or the search
     /// failure to answer instead.
-    fn count_body(
+    pub(super) fn count_body(
         &self,
         req: &mut Request<'_>,
         read_cutoffs: bool,
@@ -224,6 +181,21 @@ impl<S: BlobStore + 'static> SearchService<S> {
     fn count_answer(&self, req: &mut Request<'_>, read_cutoffs: bool) -> Result<Vec<u8>, Answer> {
         let rec = record_body(req)?;
         let url_query = uri_query::count_query(req)?;
+        let global = match (req.path_param("index"), req.param("index")) {
+            (Some(_), _) => false,
+            (None, Some(index)) if !matches!(index.as_ref(), "" | "_all" | "*") => {
+                req.body().reserve(index.len()).map_err(Answer::Rest)?;
+                req.rename_path_param("index", index.into_owned());
+                false
+            }
+            _ => {
+                req.body().reserve(1).map_err(Answer::Rest)?;
+                req.rename_path_param("index", "*".to_owned());
+                true
+            }
+        };
+        #[cfg(feature = "coordinator")]
+        let options = global.then(|| global::GlobalOptions::of(req)).transpose()?;
         let (min_score, terminate_after) =
             match count_options(req, read_cutoffs, url_query.is_some()) {
                 Ok(options) => options,
@@ -243,7 +215,11 @@ impl<S: BlobStore + 'static> SearchService<S> {
                     };
                 }
             };
-        let targets = self.resolve_targets(req).map_err(Answer::Rest)?;
+        let targets = if global {
+            Targets::Nothing
+        } else {
+            self.resolve_targets(req).map_err(Answer::Rest)?
+        };
         #[cfg(feature = "coordinator")]
         let started = Instant::now();
         let view = self.security_view(req)?;
@@ -269,6 +245,16 @@ impl<S: BlobStore + 'static> SearchService<S> {
         source.terminate_after = terminate_after;
         source.track_total_hits = Some(u64::from(i32::MAX.cast_unsigned()));
         super::scope::narrow(&mut source, view.as_ref())?;
+        #[cfg(feature = "coordinator")]
+        if let Some(options) = options {
+            return self.count_global(req, &source, options, started);
+        }
+        #[cfg(not(feature = "coordinator"))]
+        if global {
+            return Err(Answer::Rest(RestError::illegal_argument(
+                "a deployment-wide count needs the coordinator role",
+            )));
+        }
         if matches!(targets, Targets::Nothing) {
             // ALLOC: one short answer.
             let answer = if terminate_after == 0 {
@@ -348,20 +334,6 @@ impl<S: BlobStore + 'static> SearchService<S> {
         )
         .into_bytes())
     }
-}
-
-/// The count a `_count` body leads with.
-#[cfg(feature = "coordinator")]
-fn count_in(body: &[u8]) -> u64 {
-    const COUNT: &[u8] = b"{\"count\":";
-    body.strip_prefix(COUNT)
-        .unwrap_or_default()
-        .iter()
-        .take_while(|b| b.is_ascii_digit())
-        .fold(0u64, |n, d| {
-            n.saturating_mul(10)
-                .saturating_add(u64::from(d.saturating_sub(b'0')))
-        })
 }
 
 /// The `_count` answer for a search response: its exact total and its

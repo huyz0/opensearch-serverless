@@ -103,6 +103,8 @@ mod by_query_rig;
 mod by_query_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod cluster_assemble;
+#[cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
+mod count_global;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]
 mod data_stream_route;
 #[cfg(all(feature = "reader", feature = "writer"))]

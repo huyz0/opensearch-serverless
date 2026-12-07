@@ -115,6 +115,9 @@ src/shard_matches/mod.rs	new		the search half of a document walk, shared by by-q
 src/by_query/reindex.rs	new		the reindex change: a read from the source, the optional script, a write to the destination, through the bulk machinery
 src/writer/publish_age.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/reconcile/BackgroundReconciler.java	the per-index publish age: refresh_interval bounds the oldest unpublished write; -1 leaves it to the operation count
 src/search_count.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestCountAction.java	_count reads the URL query family only without content and returns the exact total of a size-0 search; URL cutoff and termination status use the search collector and coordinator
+src/search_count/global.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestCountAction.java@3.10.0	the deployment-wide Count request selects bounded concrete targets and shares indexed Count execution
+src/search_count/cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestCountAction.java@3.10.0	CAT count help and result table using the Count route
+tests/server/security_authz/unscoped_count.rs	new		authorization for deployment count
 src/search_count/termination.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestCountAction.java@3.10.0	URL cutoff parsing and termination response fields
 src/search_explain.rs	port	server/src/main/java/org/opensearch/rest/action/search/RestExplainAction.java	_explain of one document on its routed shard, its answer and 404
 tests/knn_explain_preflight.rs	new		GET and POST document explain refuse reachable vector query forms before execution or warm BlobStore reads; lexical explanations still work
@@ -311,6 +314,9 @@ src/snapshot_global_capture.rs	new		reads the global state a take records (ADR 0
 src/snapshot_restore_global.rs	new		the global-state step of a restore (ADR 0068); the Java shell makes the matching change on its own branch
 src/stored_template_source.rs	new		reads the mustache script a template request names out of the stored-script set; stock resolves it through ScriptService over the cluster state, the Java shell over its StoredScriptStore
 src/search_alias.rs	new		the alias source of a search and its registry-backed reader; stock resolves an alias to its indexes in the index-name expression resolver
+src/search_alias/visibility.rs	new		bounded extraction of an index descriptor's hidden visibility setting
+src/search_alias/descriptor_reads.rs	new		request-admitted descriptor reads using the existing metered worker fan-out
+src/search_alias/catalog.rs	new		bounded deployment Count descriptor selection
 src/search_multi.rs	new		a search over a list of indexes or an alias of several, merged by the coordinator; stock resolves the index-name expression to the shards of every index
 src/coordinate_plan.rs	new		which shards a search visits (routing narrowing); stock resolves the shards from the routing values in OperationRouting
 src/pack_holds.rs	new		the live points in time and snapshots as holds on a node pack's index incarnations, read once a pass on the first question; stock's NodePackCollector reads each snapshot's referenced blobs
