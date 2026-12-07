@@ -346,6 +346,11 @@ impl Config {
             .indices_allow(&self.roles_of(who), who.name, action, indices)
     }
 
+    /// Whether `who` holds `action` on some index pattern.
+    pub fn grants_anywhere<'a>(&self, who: impl Into<Who<'a>>, action: &str) -> bool {
+        self.authz.grants_anywhere(&self.roles_of(who), action)
+    }
+
     /// The filter a read of `indices` by `who` carries (document-level
     /// security): none, a query to AND onto the request's, or a refusal.
     pub fn index_filter<'a>(

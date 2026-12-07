@@ -50,7 +50,7 @@
 - AC-39: `a_whole_dn_is_its_own_identity_and_never_an_attribute_name`, `a_proxy_listed_by_dn_is_matched_only_by_a_dn_and_cannot_name_a_dn_user`, `only_a_listed_name_is_a_proxy`, `listing_cert_covers_whole_dns_and_a_dn_shaped_value_is_never_looked_up`
 - AC-40: `a_stored_configuration_switches_categories_and_users_without_a_restart`
 - AC-41: `a_change_is_on_record_even_when_it_switches_auditing_off`
-- AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`
+- AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`, `events_waiting_when_a_window_opens_all_go_in_that_window`
 - AC-43: `a_failed_login_flood_is_capped_and_cannot_crowd_out_other_events`
 - AC-44: `the_webhook_posts_one_array_a_window_and_never_reaches_a_private_address_unasked`
 - AC-45: `an_on_behalf_of_token_acts_as_the_user_with_the_roles_it_was_minted_with`
@@ -80,3 +80,4 @@
 - AC-78: `a_query_takes_an_internal_attribute_and_a_user_without_it_is_refused`, `an_attribute_is_escaped_into_a_string_and_a_missing_one_refuses`, `an_attribute_outside_a_string_refuses`
 - AC-79: `a_search_and_a_count_over_a_list_drop_forbidden_names_only_when_configured`
 - AC-80: `a_notifications_action_opens_only_its_own_routes`
+- AC-81: `a_grant_on_an_index_serves_a_search_and_count_through_its_alias_and_nothing_else`

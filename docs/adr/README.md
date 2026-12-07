@@ -153,3 +153,4 @@ Each record has: **Status** (Proposed, Accepted, Superseded), **Context** (the f
 | [0171](0171-audit-parity-stored-config-and-bounded-sinks.md) | Stored audit configuration, bounded index and webhook sinks | Accepted |
 | [0172](0172-on-behalf-of-and-api-tokens.md) | Stateless on-behalf-of tokens, API tokens as documents in the settings set | Accepted |
 | [0190](0190-sharded-security-directory-sets.md) | Internal users and tenants are sharded directory sets, looked up by name | Accepted |
+| [0191](0191-operational-settings-are-persisted-not-env.md) | Operational settings are persisted settings, not environment variables | Accepted |

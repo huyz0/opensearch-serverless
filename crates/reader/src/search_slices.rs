@@ -119,6 +119,11 @@ pub(crate) fn escalation() -> Escalation {
 /// Searches that were split, since the process started.
 static SPLITS: AtomicU64 = AtomicU64::new(0);
 
+/// Counts one search or aggregation pass that was split.
+pub(crate) fn count_split() {
+    SPLITS.fetch_add(1, Ordering::Relaxed);
+}
+
 /// How many searches were split, since the process started.
 #[doc(hidden)]
 pub fn splits() -> u64 {

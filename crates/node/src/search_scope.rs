@@ -34,6 +34,14 @@ pub trait ReadScope: Send + Sync {
     fn scope(&self, req: &Request<'_>, action: &'static str)
     -> Result<Option<ReadView>, RestError>;
 
+    /// Whether the request names one plain index the caller has no grant on by
+    /// that name, which the route let through to be resolved: it may be an
+    /// alias onto an index the caller may read. The service then answers one
+    /// 403 for anything but one resolved index the caller is checked against.
+    fn deferred(&self, _req: &Request<'_>, _action: &'static str) -> bool {
+        false
+    }
+
     /// The names a `_search` or `_count` over a list may keep when the
     /// configuration drops forbidden names (`do_not_fail_on_forbidden`):
     /// `Some(list)` to read instead of the request's own, `None` to leave it.
@@ -343,6 +351,36 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 .map(|item| item.view)
                 .map_err(Answer::Rest)
         })
+    }
+
+    /// Whether the route let this request's single name through unresolved
+    /// (see [`ReadScope::deferred`]).
+    pub(super) fn deferred(&self, req: &Request<'_>) -> bool {
+        self.scope
+            .get()
+            .is_some_and(|scope| scope.deferred(req, "indices:data/read/search"))
+    }
+
+    /// The targets of a request, or for a deferred one the single 403 that
+    /// answers a missing name, an unreadable member and several members alike.
+    pub(super) fn resolve_for(
+        &self,
+        req: &mut Request<'_>,
+        deferred: bool,
+    ) -> Result<super::multi::Targets, RestError> {
+        let targets = self.resolve_targets(req);
+        if !deferred {
+            return targets;
+        }
+        match targets {
+            Ok(super::multi::Targets::One) if req.resolved_from().is_some() => {
+                Ok(super::multi::Targets::One)
+            }
+            _ => Err(RestError::simple(
+                403,
+                "no permissions for [indices:data/read/search] with the document-level security applied",
+            )),
+        }
     }
 
     /// Narrows a `_search` or `_count` over a list to the names the caller may

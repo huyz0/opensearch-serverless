@@ -200,12 +200,18 @@ fn the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on() {
     );
     r.runtime.apply(&settings(&[
         ("plugins.security.audit.type", "internal_opensearch"),
-        ("plugins.security.audit.config.window_seconds", "5"),
+        ("plugins.security.audit.config.window_seconds", "10"),
     ]));
-    for _ in 0..3 {
-        call(&r, "nobody:wrong", "GET", "/audit", None);
-    }
-    let until = Instant::now() + Duration::from_secs(12);
+    // The three failed logins go together, so they land in one window unless one request
+    // takes ten seconds longer than the first: the window opens at the first of them. The
+    // window's own rule, that events waiting when it opens all go in it, is checked without a
+    // clock by `events_waiting_when_a_window_opens_all_go_in_that_window`.
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| call(&r, "nobody:wrong", "GET", "/audit", None));
+        }
+    });
+    let until = Instant::now() + Duration::from_secs(30);
     while sink.0.lock().expect("lock").is_empty() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(100));
     }
