@@ -159,11 +159,7 @@ fn sort_fields(body: &Value) -> Result<Vec<(String, bool)>, RestError> {
 }
 
 /// Orders two held comments by the request's sort, then by position and id.
-fn order(
-    a: &(Vec<Option<Value>>, Value),
-    b: &(Vec<Option<Value>>, Value),
-    by: &[(String, bool)],
-) -> Ordering {
+fn order(a: &Held, b: &Held, by: &[(String, bool)]) -> Ordering {
     for (i, (_, descending)) in by.iter().enumerate() {
         let c = compare(
             a.0.get(i).and_then(Option::as_ref),
@@ -174,11 +170,13 @@ fn order(
             return c;
         }
     }
-    a.1["seq_no"]
-        .as_i64()
-        .cmp(&b.1["seq_no"].as_i64())
-        .then_with(|| a.1["id"].as_str().cmp(&b.1["id"].as_str()))
+    // Equal on every key: the order they were made in, which an edit keeps.
+    a.2.cmp(&b.2)
 }
+
+/// A comment held for a search: its sort keys, its stored form, and where
+/// it stands (its monitor's place in the search, then its place in the set).
+type Held = (Vec<Option<Value>>, Value, (usize, usize));
 
 fn count(body: &Value, name: &str, default: usize) -> Result<usize, RestError> {
     match &body[name] {
@@ -374,19 +372,19 @@ impl AlertingService {
                 .collect(),
         };
         // ALLOC: the best from+size matches so far, at most MAX_WINDOW of at most MAX_CONTENT_BYTES each.
-        let mut held: Vec<(Vec<Option<Value>>, Value)> = Vec::new();
+        let mut held: Vec<Held> = Vec::new();
         let mut total = 0_usize;
-        for id in &owners {
+        for (place, id) in owners.iter().enumerate() {
             let Ok(sets) = self.alert_set(req, id) else {
                 continue;
             };
             let set = sets.read().map_err(|e| failed(&e))?;
-            for stored in alert::comments(&set) {
+            for (at, stored) in alert::comments(&set).into_iter().enumerate() {
                 let source = &stored["source"];
                 if matches(&query, stored["id"].as_str().unwrap_or_default(), source)? {
                     total = total.saturating_add(1);
                     let keys = by.iter().map(|(f, _)| sort_value(source, f)).collect();
-                    held.push((keys, stored));
+                    held.push((keys, stored, (place, at)));
                 }
             }
             if held.len() > window {
@@ -400,7 +398,7 @@ impl AlertingService {
             .into_iter()
             .skip(from)
             .take(size)
-            .map(|(keys, stored)| {
+            .map(|(keys, stored, _)| {
                 let mut hit = json!({
                     "_index": index_name(now_millis()),
                     "_id": stored["id"],
