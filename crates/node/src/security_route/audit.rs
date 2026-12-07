@@ -24,6 +24,15 @@ fn ok(message: &str) -> Answer {
 }
 
 impl SecurityService {
+    /// Whether an audit configuration is stored; until one is, the node's own
+    /// settings decide what is recorded and `GET` says so.
+    fn has_stored_audit(&self) -> bool {
+        self.state
+            .as_ref()
+            .and_then(|s| s.config().ok())
+            .is_some_and(|c| c.audit().is_some())
+    }
+
     fn current_audit(&self) -> Result<StoredAudit, RestError> {
         let unavailable = || {
             refuse(
@@ -120,7 +129,7 @@ pub fn audit_routes(
                 if let Some(refused) = read.admin_only(req)? {
                     return resp.send(refused.status, JSON, refused.body.as_bytes());
                 }
-                if log.is_stored() {
+                if log.is_stored() && read.has_stored_audit() {
                     let config = read.current_audit()?.render();
                     return resp.send(200, JSON, log.describe_stored(&config).as_bytes());
                 }

@@ -380,7 +380,7 @@ impl Audit {
         };
         format!(
             "{{\"enabled\":{},\"categories\":[{}],\"sink\":\"{sink}\",\"queue\":{},\"dropped\":{},\"written\":{}}}",
-            self.queue.is_some(),
+            self.queue.is_some() && !names.is_empty(),
             names.join(","),
             self.settings.queue,
             self.dropped.load(Ordering::Relaxed),

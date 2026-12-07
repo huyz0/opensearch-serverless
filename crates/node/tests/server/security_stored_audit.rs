@@ -32,6 +32,10 @@ const ENABLE: &str = r#"{"enabled":true,"audit":{"disabled_categories":["AUTHENT
 #[test]
 fn get_answers_the_plugins_shape_with_this_nodes_counters() {
     let r = rig();
+    // Until a configuration is stored the node's own settings answer.
+    let before = call(&r, ADMIN, "GET", "/audit", None);
+    assert!(before.1.contains(r#""sink":"#), "{}", before.1);
+    assert_eq!(call(&r, ADMIN, "PUT", "/audit/config", Some("{}")).0, 200);
     let got = call(&r, ADMIN, "GET", "/audit", None);
     assert_eq!(got.0, 200, "{}", got.1);
     let body: Value = serde_json::from_str(&got.1).expect("json");
