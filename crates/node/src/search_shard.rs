@@ -256,6 +256,8 @@ impl<S: BlobStore + 'static> SearchService<S> {
         };
         let _scratch = reserved.map_err(memory_failure)?;
         let analyzer = Analyzer::standard(None);
+        #[cfg(feature = "coordinator")]
+        self.apply_segment_slices();
         let hits = {
             search_at_effort(
                 open,
