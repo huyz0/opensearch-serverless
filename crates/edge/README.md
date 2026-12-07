@@ -17,5 +17,5 @@ Listeners, TLS configuration, HTTP/2 connection and stream limits, the request a
 
 The opt-in gRPC listener translates stock protobuf Bulk, Search and PIT calls
 through the same REST bridge. Unary Search includes the explicit
-[k-NN subset](../../docs/specs/grpc-knn/SPEC.md); pending method parameters and
+[k-NN subset](../../docs/specs/grpc-knn/SPEC.md); method parameters and
 k-NN streaming are refused before loopback.

@@ -12,8 +12,8 @@ Supported fields are `field`, `vector`, `k`, `min_score`, `max_distance`,
 or context with `oversample_factor`) and `expand_nested_docs`. Preserve optional
 zero/false presence and conflicting modes so shared REST validation decides.
 
-`method_parameters` remains `UNIMPLEMENTED`: HNSW query tuning is independently
-pending. `x_name` remains unsupported with the other named-query protobuf
+`method_parameters` remains `UNIMPLEMENTED` pending separate gRPC qualification
+of HNSW query tuning. `x_name` remains unsupported with the other named-query protobuf
 fields. Nested query containers remain unsupported. A k-NN query anywhere in
 `ServerStreamSearch` is refused before loopback: paging a fresh top-k on each
 page is not a qualified streaming contract. These refusals name their paths.
