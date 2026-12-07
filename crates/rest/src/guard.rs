@@ -175,6 +175,7 @@ impl Identity {
             name,
             token_roles: Some(backend_roles.into()),
             attributes: attributes.into(),
+            permissions: None,
             forwarded_for: None,
             delegated: false,
         })
