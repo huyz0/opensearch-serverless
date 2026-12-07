@@ -17,6 +17,7 @@ pub mod date_histogram_collect;
 pub mod date_histogram_parse;
 pub mod date_histogram_render;
 pub mod date_histogram_zone;
+mod engine_slices;
 pub mod filters;
 pub mod filters_collect;
 pub mod filters_parse;
