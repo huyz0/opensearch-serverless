@@ -32,3 +32,5 @@ src/preface.rs	new		protocol front, no Java counterpart: the PROXY v2 preface ea
 tests/preface.rs	new		gRPC and h3 calls carry the preface; the loopback rule for the secret
 src/cert_info.rs	new		what the security certificate APIs show of a certificate, printed as Java prints it
 src/cert_info_tests.rs	new		tests of the certificate fields against recorded Java output
+src/reload.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/ssl/SslSettingsManager.java	re-reads the edge certificate files and swaps the TCP and HTTP/3 configurations together, keeping the old ones on any refusal
+tests/reload.rs	new		tests of reloading the edge certificates over TLS and HTTP/3 listeners

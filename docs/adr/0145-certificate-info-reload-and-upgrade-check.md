@@ -41,11 +41,12 @@ Here TLS ends at each node's in-process edge (`OSS_EDGE_TLS_CERT`/`_KEY`, client
      3. Unless the persisted cluster setting `plugins.security.ssl.http.enforce_cert_reload_dn_verification` is false, refuse a chain whose subject DNs, issuer DNs or SANs differ from the loaded one.
      4. Build the TCP and HTTP/3 configurations, with a new session cache and ticketer, so a resumption cannot carry the old material.
      5. Swap both configurations and the view together.
-   - **Failure:** any failure keeps every old configuration and answers `500` with the reason.
+   - **Failure:** any failure keeps every old configuration and answers `500` `{"status":"INTERNAL_SERVER_ERROR","message":<reason>}`, a documented difference from stock's error envelope and its three separate name messages.
    - **No change:** an unchanged chain is a no-op that answers success.
    - **Success:** `{"message":"updated http certs"}`.
    - **Concurrency and scope:** reloads are serialised by a node-wide lock, so a second reload waits. Handshakes already started finish on the configuration they began with; open connections keep theirs. Only the receiving node reloads, so an operator calls each node directly. A load balancer reaches only whichever node answers.
-   - **Audit:** each attempt is audited: who made it, the node, the old and new serial and `not_after`, and the outcome.
+   - **Audit:** each attempt that passes the setting and the type check is audited: who made it, the node, the old and new serial and `not_after`, and the outcome. The setting-off `400` and the unknown-type `403` change nothing and are not audited.
+   - **Client CA only:** when only the client-CA file changed, the key material is not checked again for its dates or names, as stock checks only new key material.
 5. **`_upgrade_check`** answers `{"status":"OK","upgradeAvailable":false}`. **`_upgrade_perform`** answers `400` `Unable to upgrade, no differences found in 'roles' config`. Both read `configs` as stock's `CType.fromStringValues` does: an unknown name is ignored (stock logs it; its `Found invalid configuration option` refusal can no longer be reached), a known config other than `roles` is `400` `Unsupported configurations for upgrade, [...]`, and names only stock ignores leave nothing to compare (`Unable to upgrade, no differences found` on a perform). `entities` only narrows which roles a perform patches, so with no difference it changes nothing. The reserved configuration is code, so a bundled difference never exists.
 6. **Authorization.**
    - **SSL endpoints** (`certificates`, `ssl/certs`, `reloadcerts`): stock serves them only to its super admin (an admin client certificate), or, with `plugins.security.restapi.admin.enabled`, to a user whose roles grant `restapi:admin/ssl/certs/info` (or `restapi:admin/ssl/certs/reload` for reload). This server already answers `ssl/certs` with stock's `403` `Access denied` to every administrator and the management API's refusal to anyone else, as stock does by default. When the persisted cluster setting `plugins.security.restapi.admin.enabled` is true (off by default; a cluster setting, as [ADR 0170](0170-stored-security-config-and-persisted-security-settings.md) makes stock's `restapi.*` node settings), a caller whose roles grant the action through cluster permissions is served, `all_access` included. Anyone else keeps the refusal. An admin certificate DN (`admin_dn`) has no counterpart yet.
@@ -56,7 +57,7 @@ Here TLS ends at each node's in-process edge (`OSS_EDGE_TLS_CERT`/`_KEY`, client
 
 ## Delivery
 
-Two pull requests: 16a (the view, `certificates`, `ssl/certs`, the upgrade check) and 16b (reload). Each switch named above is a persisted cluster setting read with the other `plugins.security.*` settings, never an environment variable.
+Two pull requests: 16a (the view, `certificates`, `ssl/certs`, the upgrade check) and 16b (reload). In 16b an audited outcome is cut to the audit log's field bound (256 bytes) like every other field; the reload reads only the node's own files and makes no store request. Each switch named above is a persisted cluster setting read with the other `plugins.security.*` settings, never an environment variable.
 
 ## Alternatives rejected
 

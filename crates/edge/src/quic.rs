@@ -19,12 +19,11 @@ const UNI_STREAMS: u32 = 3;
 /// How many `Retry` packets the listener has sent, for the node's own tests.
 pub(crate) type Retries = Arc<AtomicU64>;
 
-/// Builds the endpoint on `socket`; must run inside the tokio runtime.
-pub(crate) fn endpoint(
-    socket: UdpSocket,
+/// The server settings over `crypto`: the stream and window bounds and the idle timeout.
+pub(crate) fn server_config(
     crypto: quinn::crypto::rustls::QuicServerConfig,
     shared: &Shared,
-) -> std::io::Result<Endpoint> {
+) -> ServerConfig {
     let window = VarInt::from_u64(shared.config.stream_buffer as u64).unwrap_or(VarInt::MAX);
     let connection_window = VarInt::from_u64(
         (shared.config.stream_buffer as u64).saturating_mul(STREAMS_PER_CONNECTION as u64),
@@ -43,9 +42,18 @@ pub(crate) fn endpoint(
         .max_idle_timeout(shared.config.idle_timeout.try_into().ok());
     let mut server = ServerConfig::with_crypto(Arc::new(crypto));
     server.transport_config(Arc::new(transport));
+    server
+}
+
+/// Builds the endpoint on `socket`; must run inside the tokio runtime.
+pub(crate) fn endpoint(
+    socket: UdpSocket,
+    crypto: quinn::crypto::rustls::QuicServerConfig,
+    shared: &Shared,
+) -> std::io::Result<Endpoint> {
     Endpoint::new(
         EndpointConfig::default(),
-        Some(server),
+        Some(server_config(crypto, shared)),
         socket,
         Arc::new(quinn::TokioRuntime),
     )

@@ -21,6 +21,11 @@ pub const ENDPOINTS_DISABLED: &str = "plugins.security.restapi.endpoints_disable
 /// `plugins.security.restapi.admin.enabled`: roles may grant the `restapi:admin/*` actions,
 /// such as reading the certificates.
 pub const ADMIN_API_ENABLED: &str = "plugins.security.restapi.admin.enabled";
+/// `plugins.security.ssl_cert_reload_enabled`: `PUT api/ssl/{certType}/reloadcerts` reloads.
+pub const CERT_RELOAD_ENABLED: &str = "plugins.security.ssl_cert_reload_enabled";
+/// `plugins.security.ssl.http.enforce_cert_reload_dn_verification`: a reload keeps the names.
+pub const CERT_RELOAD_SAME_NAMES: &str =
+    "plugins.security.ssl.http.enforce_cert_reload_dn_verification";
 /// `plugins.security.password.validation_regex`.
 pub const PASSWORD_REGEX: &str = "plugins.security.password.validation_regex";
 /// `plugins.security.password.validation_error_message`.
@@ -73,6 +78,10 @@ pub struct Held {
     pub disabled: Vec<Disabled>,
     /// Roles may grant the `restapi:admin/*` actions.
     pub admin_api: bool,
+    /// Certificates may be reloaded from their files.
+    pub cert_reload: bool,
+    /// A reload must keep the loaded subject DNs, issuer DNs and SANs.
+    pub cert_reload_same_names: bool,
     /// The password rule and its message.
     pub password_regex: Option<String>,
     /// The message shown when the rule refuses.
@@ -114,6 +123,8 @@ impl Default for Held {
             roles_enabled: None,
             disabled: Vec::new(),
             admin_api: false,
+            cert_reload: false,
+            cert_reload_same_names: true,
             password_regex: None,
             password_message: None,
             audit_index: false,
@@ -149,6 +160,12 @@ impl SecurityRuntime {
             admin_api: held
                 .value(ADMIN_API_ENABLED)
                 .is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            cert_reload: held
+                .value(CERT_RELOAD_ENABLED)
+                .is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            cert_reload_same_names: !held
+                .value(CERT_RELOAD_SAME_NAMES)
+                .is_some_and(|v| v.eq_ignore_ascii_case("false")),
             ..Held::default()
         };
         // The securityconfig endpoints are never disabled by a setting.
@@ -304,6 +321,26 @@ mod tests {
         assert!(rt.current().admin_api);
         rt.apply(&source(&[(ADMIN_API_ENABLED, "yes")]));
         assert!(!rt.current().admin_api);
+    }
+
+    // docs/specs/security-parity AC-67
+    #[test]
+    fn reload_is_off_and_keeps_the_names_unless_set_otherwise() {
+        let rt = SecurityRuntime::new();
+        assert!(!rt.current().cert_reload);
+        assert!(rt.current().cert_reload_same_names);
+        rt.apply(&source(&[
+            (CERT_RELOAD_ENABLED, "true"),
+            (CERT_RELOAD_SAME_NAMES, "FALSE"),
+        ]));
+        assert!(rt.current().cert_reload);
+        assert!(!rt.current().cert_reload_same_names);
+        rt.apply(&source(&[(CERT_RELOAD_SAME_NAMES, "no")]));
+        assert!(!rt.current().cert_reload, "unset again");
+        assert!(
+            rt.current().cert_reload_same_names,
+            "only false turns it off"
+        );
     }
 
     #[test]
