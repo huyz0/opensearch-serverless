@@ -23,6 +23,7 @@ impl Mapping {
         let mut byte = false;
         let mut plain_float = true;
         let mut half_float = false;
+        let mut binary = false;
         let mut plain_storage = true;
         let mut engine = None;
         let mut ann_method = false;
@@ -48,6 +49,7 @@ impl Mapping {
                 "data_type" => {
                     byte = text.eq_ignore_ascii_case("byte");
                     half_float = text.eq_ignore_ascii_case("half_float");
+                    binary = text.eq_ignore_ascii_case("binary");
                     plain_float = text.eq_ignore_ascii_case("float");
                 }
                 "mode" => plain_storage &= text == "in_memory",
@@ -207,9 +209,14 @@ impl Mapping {
                         let mut field = KnnField::named(
                             dimension,
                             space,
-                            model.map_or(engine, |_| Some("faiss")),
+                            model
+                                .map(|_| "faiss")
+                                .or(engine)
+                                // The plugin's default engine for a binary field is Faiss.
+                                .or(binary.then_some("faiss")),
                         )
                         .with_byte(byte)
+                        .with_binary(binary)
                         .with_half_float(half_float);
                         field.disk_hnsw =
                             field.engine == Engine::Extended && method == Some("disk_hnsw");

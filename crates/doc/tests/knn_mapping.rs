@@ -49,7 +49,6 @@ fn the_shapes_this_writer_does_not_index_are_unsupported_not_invalid() {
         // A mode or compression level quantizes, which is not indexed.
         r#","mode":"on_disk""#,
         r#","compression_level":"16x""#,
-        r#","data_type":"binary","method":{"name":"hnsw","engine":"lucene"}"#,
         r#","store":true,"method":{"name":"hnsw","engine":"lucene"}"#,
         r#","doc_values":true,"method":{"name":"hnsw","engine":"lucene"}"#,
         r#","mode":"on_disk","method":{"name":"hnsw","engine":"lucene"}"#,
@@ -279,4 +278,35 @@ fn updating_a_nested_legacy_graph_refuses_storage_changes_but_allows_an_exact_si
             .reason
             .contains("exact-only knn_vector [v] with data_type [byte]")
     );
+}
+
+// docs/specs/knn-binary-vectors AC-1, AC-2: the refusals recorded from the stock plugin.
+#[test]
+fn a_binary_field_takes_hamming_and_a_dimension_of_whole_bytes() {
+    let binary = |dim: u32, extra: &str| {
+        let text = format!(
+            r#"{{"properties":{{"v":{{"type":"knn_vector","dimension":{dim},"data_type":"binary"{extra}}}}}}}"#
+        );
+        Mapping::parse_with(text.as_bytes(), ON)
+    };
+    assert!(binary(16, "").is_ok());
+    assert!(
+        binary(
+            16,
+            r#","method":{"name":"hnsw","engine":"lucene","space_type":"hamming"}"#
+        )
+        .is_ok()
+    );
+    assert!(binary(16, r#","method":{"name":"hnsw","engine":"faiss","space_type":"hamming","parameters":{"m":8}}"#).is_ok());
+    let reason = |r: Result<Mapping, oss_doc::mapping::MappingError>| r.unwrap_err().reason;
+    assert!(reason(binary(12, "")).ends_with(
+        "Validation Failed: 1: Dimension should be multiply of 8 for binary vector data type;"
+    ));
+    assert!(
+        reason(binary(16, r#","space_type":"l2""#))
+            .ends_with("Space type [l2] is not supported with [binary] data type")
+    );
+    assert!(reason(binary(16, r#","method":{"name":"ivf","engine":"faiss"}"#)).contains("ivf"));
+    assert!(binary(16, r#","method":{"name":"hnsw","engine":"nmslib"}"#).is_err());
+    assert!(binary(16, r#","method":{"name":"hnsw","parameters":{"foo":1}}"#).is_err());
 }

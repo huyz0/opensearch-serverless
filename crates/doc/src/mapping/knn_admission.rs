@@ -117,7 +117,9 @@ fn template_change() -> MappingError {
 }
 
 fn selected(leaf: &Leaf) -> bool {
+    // A binary field's graph is Lucene's whatever its engine says, as the field with no method.
     leaf.ty() == FieldType::Knn
+        && !matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "BINARY")
         && matches!(leaf.get("method"), Some(Value::Method(m)) if m.name == "hnsw" && m.engine.as_deref().unwrap_or("faiss") == "faiss")
 }
 

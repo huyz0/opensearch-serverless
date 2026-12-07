@@ -206,7 +206,11 @@ impl Leaf {
             .get("space_type")
             .and_then(Value::text)
             .unwrap_or("undefined");
-        let resolved = super::knn::resolve(name, dimension, method.as_ref(), top)?;
+        let resolved = if matches!(self.get("data_type"), Some(Value::Str(t)) if t == "BINARY") {
+            super::knn_binary::resolve(name, dimension, method.as_ref(), top)?
+        } else {
+            super::knn::resolve(name, dimension, method.as_ref(), top)?
+        };
         // A field with no method keeps the mapping as written: the default is
         // applied where the field is indexed, not written back.
         if let (Some(m), Some(i), true) = (
