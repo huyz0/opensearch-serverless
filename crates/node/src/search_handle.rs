@@ -38,9 +38,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
             };
         }
         let scroll = req.param("scroll");
+        let deferred = self.deferred(req);
         let targets = match scroll {
             Some(_) => multi::Targets::One,
-            None => self.resolve_targets(req)?,
+            None => self.resolve_for(req, deferred)?,
         };
         // Held to the end of the search, then the permit, if any, goes back.
         let _admitted = self.slots.get().and_then(|slots| {

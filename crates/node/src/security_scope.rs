@@ -144,6 +144,19 @@ impl ItemScope for Items {
 }
 
 impl ReadScope for SecurityScope {
+    fn deferred(&self, req: &Request<'_>, action: &'static str) -> bool {
+        let (Some(identity), Ok(config), Some(name)) =
+            (req.identity(), self.state.config(), req.path_param("index"))
+        else {
+            return false;
+        };
+        let user = who(identity);
+        let plain = !name.is_empty() && !name.contains(['*', '?', ',']) && name != "_all";
+        plain
+            && !self.system.refuses(&config, user, &[&name])
+            && config.index_scope(user, action, &[&name]).is_none()
+    }
+
     fn kept_names(
         &self,
         req: &Request<'_>,

@@ -51,12 +51,24 @@ impl SystemGuard {
         user: Who<'_>,
         action: &str,
         refs: &[&str],
+        pattern: &str,
     ) -> bool {
         let reads = |names: &[&str]| {
             !self.refuses(config, user, names) && config.index_scope(user, action, names).is_some()
         };
         if refs.len() > 1 && action == "indices:data/read/search" && Self::drops_forbidden(config) {
             return refs.iter().any(|n| reads(&[n]));
+        }
+        // A plain name with no grant of its own may be an alias onto a granted index: the
+        // handler resolves it and checks the members, answering one 403 whatever fails. Only a
+        // caller that holds the action somewhere gets that far, so nobody else costs a read.
+        let plain = |n: &str| !n.is_empty() && !n.contains(['*', '?', ',']) && n != "_all";
+        if matches!(pattern, "/{index}/_search" | "/{index}/_count")
+            && refs.len() == 1
+            && refs.iter().all(|n| plain(n))
+            && !self.refuses(config, user, refs)
+        {
+            return reads(refs) || config.grants_anywhere(user, action);
         }
         reads(refs)
     }
