@@ -49,10 +49,9 @@ jobs:
     # Drafts cost nothing until they are marked ready.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
-    # A cold cache (a root manifest change) rebuilds every dependency: about 6
-    # extra minutes before the tests step. The mutants step has its own 7 minute
-    # cap (MUTANTS_TIME), and nextest kills a hung test after 10.
-    timeout-minutes: 25
+    # A cold root dependency change can use 25 minutes before mutation tests.
+    # Leave room for their separate 7-minute cap and job cleanup.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
