@@ -124,6 +124,8 @@ pub fn rig_full(
     let router = config_routes(router, &service, &state).expect("config routes");
     let router = dashboards_routes(router, &service).expect("dashboards routes");
     let router = probe_routes(router, &service).expect("probe routes");
+    let router =
+        oss_node::security_route::token_routes(router, &service, None).expect("token routes");
     let router = account_routes(router, &service, &state).expect("account routes");
     let audit = oss_node::security_audit::Audit::for_node(
         oss_node::security_setting::AuditSettings::none(),
