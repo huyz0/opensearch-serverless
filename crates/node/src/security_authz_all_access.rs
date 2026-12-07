@@ -8,7 +8,6 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_analyze",
     "/_field_caps",
     "/_msearch/template",
-    "/_search",
     "/_search_shards",
     "/_rank_eval",
     "/_render/template",

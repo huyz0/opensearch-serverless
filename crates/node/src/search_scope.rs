@@ -304,6 +304,35 @@ impl<S: BlobStore + 'static> SearchService<S> {
         }
     }
 
+    /// The body and view of a `_search` that names no index, under a scope:
+    /// the point in time it names holds the index the caller is checked
+    /// against, read once more here without moving its deadline (the search
+    /// then reads it with the deadline). An id that names no view is left to
+    /// the search to answer.
+    pub(super) fn read_pit_source(
+        &self,
+        req: &mut Request<'_>,
+    ) -> Result<(oss_reader::dsl::SearchSource, Option<ReadView>), Answer> {
+        super::uri_query::read_search_source_deciding(req, self.lookup_docs(), |req, probe| {
+            let items = self
+                .item_scope(req)
+                .map_err(Answer::Rest)?
+                .ok_or_else(|| Answer::Rest(RestError::simple(403, "no scope")))?;
+            // Without a point in time there is no index to hold the caller to.
+            let Some(pit) = probe.pit.as_ref() else {
+                return Err(Answer::Rest(RestError::simple(
+                    403,
+                    "no permissions for [indices:data/read/search] on a search that names no index or point in time",
+                )));
+            };
+            let held = self.read_view(req, &pit.id, None, false)?;
+            items
+                .scope(&[held.index.as_str()])
+                .map(|item| item.view)
+                .map_err(Answer::Rest)
+        })
+    }
+
     /// The view the request's reads carry, when a scope is installed.
     pub(super) fn security_view(&self, req: &Request<'_>) -> Result<Option<ReadView>, Answer> {
         self.security_view_for(req, "indices:data/read/search")
