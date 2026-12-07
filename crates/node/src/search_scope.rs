@@ -376,6 +376,14 @@ impl<S: BlobStore + 'static> SearchService<S> {
             Ok(super::multi::Targets::One) if req.resolved_from().is_some() => {
                 Ok(super::multi::Targets::One)
             }
+            // The members stand in the path, so the scope checks each of them and carries one
+            // query for all: members whose grants disagree on it are refused.
+            Ok(super::multi::Targets::Many(members)) => {
+                let written = req.path_param("index").map(|n| n.to_string());
+                // ALLOC: one request's names, at most MAX_INDEXES.
+                req.rename_path_param_from("index", members.join(","), written.unwrap_or_default());
+                Ok(super::multi::Targets::Many(members))
+            }
             _ => Err(RestError::simple(
                 403,
                 "no permissions for [indices:data/read/search] with the document-level security applied",
