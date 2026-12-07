@@ -65,6 +65,7 @@ graph TD
     oss-node -.-> oss-transport
     oss-node --> oss-types
     oss-node -.-> oss-writer
+    oss-node -.-> oss-xmldsig
     oss-plugin-echo --> oss-ext
     oss-plugin-preferences --> oss-plugin-sdk
     oss-plugin-sdk --> oss-ext
