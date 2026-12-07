@@ -280,7 +280,8 @@ pub fn assemble(
         ),
     )
     .map_err(AssembleError::Route)?;
-    let router = refresh_route::routes(router, Arc::new(RefreshService::new(Arc::clone(&role))))
+    let refresh = RefreshService::for_deployment(config, &store, &role)?;
+    let router = refresh_route::routes(router, refresh)
         .and_then(|r| {
             crate::maintenance_route::routes(
                 r,

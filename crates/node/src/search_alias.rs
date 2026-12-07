@@ -106,9 +106,6 @@ pub(super) const GLOBAL_COUNT_CANDIDATES: usize = 256;
 #[cfg(feature = "coordinator")]
 #[path = "search_alias/catalog.rs"]
 mod catalog;
-#[cfg(feature = "coordinator")]
-#[path = "search_alias/descriptor_reads.rs"]
-mod descriptor_reads;
 
 #[cfg(feature = "coordinator")]
 #[path = "search_alias/visibility.rs"]

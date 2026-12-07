@@ -7,8 +7,8 @@ use oss_meta::{DescriptorStore, MetaError, Target, validate_index_or_alias};
 use oss_rest::{Exception, RestError};
 
 use super::super::multi::MAX_INDEXES;
-use super::descriptor_reads::{ReadBudget, reserve, visit_ordered};
 use super::{GLOBAL_COUNT_CANDIDATES, visibility};
+use crate::route_util::descriptor_reads::{ReadBudget, reserve, visit_ordered};
 
 pub(super) fn read(
     store: &DescriptorStore,
