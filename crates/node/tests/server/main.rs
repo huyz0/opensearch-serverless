@@ -285,6 +285,7 @@ mod stored_search_template;
 mod tasks_cancel_selectors;
 mod tasks_cancel_wait;
 mod tasks_forward;
+mod tasks_group_by;
 mod tasks_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod template_legacy;
