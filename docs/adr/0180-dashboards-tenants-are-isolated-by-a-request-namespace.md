@@ -1,4 +1,4 @@
-# 0136: Dashboards tenants are isolated by a per-request index namespace
+# 0180: Dashboards tenants are isolated by a per-request index namespace
 
 **Status:** Accepted after three independent reviews, 2026-12-07 (two agreed on every point but one; a tie-break settled it)
 

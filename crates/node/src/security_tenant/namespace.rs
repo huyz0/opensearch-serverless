@@ -1,5 +1,5 @@
 //! The index a Dashboards tenant's saved objects live in
-//! ([ADR 0136](../../../../docs/adr/0136-dashboards-tenants-are-isolated-by-a-request-namespace.md)).
+//! ([ADR 0180](../../../../docs/adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md)).
 
 use std::borrow::Cow;
 

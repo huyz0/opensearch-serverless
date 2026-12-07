@@ -53,7 +53,7 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 - AC-15.5: `PUT tenancy/config` stores four persisted cluster settings, `GET` and `dashboardsinfo` report them, and tenancy off (the default) keeps today's 501.
 - AC-15.6: the authorizer checks the original `.kibana*` name against roles, plus tenant membership and read-only; a role pattern `.kibana_*` does not reach another tenant's index.
 
-Decision record: [ADR 0136](../../adr/0136-dashboards-tenants-are-isolated-by-a-request-namespace.md).
+Decision record: [ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md).
 
 ## Test plan
 

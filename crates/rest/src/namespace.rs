@@ -1,7 +1,7 @@
 //! A per-request index namespace: a hook that runs after authorization and
 //! before the handler, and the map it may set so every index name the request
 //! carries is read through one function
-//! ([ADR 0136](../../../docs/adr/0136-dashboards-tenants-are-isolated-by-a-request-namespace.md)).
+//! ([ADR 0180](../../../docs/adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md)).
 
 use std::borrow::Cow;
 use std::sync::Arc;
