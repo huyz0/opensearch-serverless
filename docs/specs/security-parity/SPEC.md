@@ -29,7 +29,7 @@ Every slice must hold these rules, and its section says how:
 | 8 | `config` as stored, editable configuration: ordered authentication domains with `order`, `challenge`, `skip_users`, several of one type; `do_not_fail_on_forbidden`, `multi_rolespan_enabled`, `filtered_alias_mode`; `PUT`/`PATCH securityconfig` when `plugins.security.restapi.allow_securityconfig_modification` is on; `GET securityconfig` answering what is enforced. `plugins.security.*` node settings that matter become persisted cluster settings (owner's settings rule, 2026-12-02): `restapi.roles_enabled`, `restapi.endpoints_disabled`, password regex and message, `allowlist`. Secrets stay environment. `auth_failure_listeners` configurable. | ADR must show zero added marker reads (one combined marker), or the bound inside the metadata budget |
 | 9 | Audit parity: `PUT`/`PATCH audit` stored with slice 8's configuration; the stock categories and fields; the `internal_opensearch` sink through the doc sink (batched per node per window, nothing written in a window with no events, a per-window event cap that drops and counts beyond it so a failed-login flood cannot drive writes, and the ADR names how reader and coordinator nodes hand events to a writer and the segment rate this adds); `webhook` (background, bounded queue); compliance read/write history off by default as stock. | at most one batch per node per window, zero when idle |
 | 10 | JWT: `jwt_header`, `jwt_url_parameter`, several keys, `exp` optional when stock allows it. `sign_in_options` stays `["BASIC"]`, stock's default (it reads `kibana.sign_in_options`, not the domains), until a browser sign-in flow exists (slice 13). | none |
-| 11 | LDAP: StartTLS, several hosts with failover, nested groups (bounded depth), `userrolename`/`memberOf`, `skip_users`, and the `ldap` authorization backend for identities from other domains (one cached directory search a login). Client certificates: the full DN as user name when no attribute is set, and certificate identities carried to Java nodes as in slice 3. | no store request; directory calls per cache-missing login |
+| 11 | LDAP. 11a ([ADR 0142](../../adr/0142-ldap-starttls-failover-nested-groups-and-attribute-roles.md)): StartTLS, several hosts with failover, nested groups (bounded depth), `userrolename`/`memberOf`. 11b (its own ADR, since it adds a directory call for users of other domains): the `ldap` authorization backend for identities from other domains (one cached directory search a name), with `skip_users`. 11c: client certificates naming the user by the full DN (as Java's `X500Principal.getName()`) when no attribute is set; certificate identities carried to Java nodes stay with slice 14. | no store request; directory calls per cache-missing login |
 | 12 | Kerberos (SPNEGO) as a native-tier plugin ([ADR 0080](../../adr/0080-one-plugin-system-three-tiers.md)), since it needs GSSAPI. | none |
 | 13 | SAML: `POST api/authtoken` exchanging a signed assertion for a token, IdP metadata fetched in the background as OIDC keys are. | none on the request path |
 | 14 | Service-account tokens (`POST api/internalusers/{name}/authtoken`), on-behalf-of tokens (`generateonbehalfoftoken`, stateless, cluster key) and API tokens (stored with the security documents, revocation by the snapshot, so it reaches every node within one refresh interval). Also carrying an identity this node verified to Java nodes behind the plugin proxy, as a short-lived on-behalf-of token per identity (ADR 0140), never by address trust. | none added if stored in an existing set; else as slice 8 |
@@ -121,6 +121,13 @@ Cost of these: no store request is added; `_msearch` pays one scope computation 
 - AC-28: with a URL parameter, a request with no credential header takes its token from the parameter (percent-decoded name and value, the last wins). The parameter is taken out of the query before routing, so no handler, parameter check, error body or log sees it, and a sent token that fails is `401`, never anonymous. A parameter name a route or every route takes (a plugin proxy prefix takes all) stops the start; an error body names the target without it; a value that does not decode is a sent token, `401`. Tests: `a_url_parameter_carries_the_token_only_without_a_header_and_no_handler_sees_it`, `the_parameter_is_taken_out_and_its_last_value_decoded`, `a_token_parameter_a_route_or_every_route_takes_is_refused`, `an_error_shows_the_target_without_the_parameter`.
 - AC-29: several keys each admit their own tokens; a token is checked only by keys of the family its `alg` names, so an HMAC token signed with a public key's bytes, `alg: none` and a key of another curve are `401`. Tests: `several_keys_each_admit_their_own_tokens_and_no_key_changes_algorithm`.
 
+### Slice 11a ([ADR 0142](../../adr/0142-ldap-starttls-failover-nested-groups-and-attribute-roles.md))
+
+- AC-30: `OSS_SECURITY_LDAP_STARTTLS=true` sends StartTLS first on `ldap://` (any host address, refused with `ldaps://`), accepts only a `success` answer to that request and then verifies TLS as `ldaps://` does; a refused StartTLS, a directory without it or plain bytes after its answer fail the login with no bind in plain text. Tests: `starttls_raises_the_connection_and_any_other_answer_fails_the_login`, `starttls_opens_plain_hosts_and_a_list_holds_up_to_four_of_one_scheme`, `hosts_starttls_nesting_and_the_role_attribute_are_read`.
+- AC-31: `OSS_SECURITY_LDAP_URL` holds 1 to 4 hosts of one scheme, tried in order; a login moves on from a host that is unreachable, gives no answer in its share of the 5 s deadline or answers the service bind busy (51 to 53), and never past any other answer (a refused service bind, a wrong user password). Tests: `a_login_moves_past_unreachable_busy_or_mute_hosts_but_never_past_an_answer`, `starttls_opens_plain_hosts_and_a_list_holds_up_to_four_of_one_scheme`.
+- AC-32: `OSS_SECURITY_LDAP_NESTED_DEPTH` (0 to 8, default 0) reads that many rounds of groups' groups, each DN escaped and packed into OR filters under the 2,048-byte bound, at most 16 role searches a login, a cycle ending. Tests: `nested_groups_are_read_to_the_set_depth_and_a_cycle_ends`, `group_dns_are_escaped_and_packed_under_the_filter_bound`.
+- AC-33: `OSS_SECURITY_LDAP_USER_ROLE_ATTRIBUTE` reads roles from the user entry: a value is the role, a group DN gives its first RDN's value when that RDN is the single `ROLE_NAME` type (RFC 4514 escapes resolved), else the whole DN, and `ROLE_NAME=dn` keeps every DN whole; merged with the role search, duplicates dropped. Tests: `an_attribute_of_the_user_gives_roles_by_value_or_group_dn`, `the_first_rdn_names_the_role_only_when_it_is_the_single_role_name_type`.
+
 ## Test plan
 
 Slice 8: each test fails before the change, because `security/settings/` and the settings do not exist. Slice 1: the test fails on main because the proxy forwards every non-hop header and the client's `X-Forwarded-For` as sent.
@@ -130,6 +137,8 @@ Slice 2: each server test fails on main with 400 `no handler found` (or 405 for 
 Slice 3a: the preface tests fail on main, which has no preface; the passthrough test fails on main because passthrough carried no name.
 
 Slice 3b: the proxy and anonymous tests fail on main with `401` (no such domain) and the echo route sees the proxy headers; `authinfo` answers `remote_address: null`.
+
+Slice 11a: the StartTLS, host and nesting tests fail on main, which has no such settings (one `address`), and the attribute test finds no roles without a role base.
 
 Slice 10: the server tests fail on main with `401` (the header and parameter are not read, the second key is not tried, a token without `exp` is refused) and the echo route sees the parameter; the settings tests fail because the variables do not exist.
 
@@ -143,6 +152,8 @@ Slice 3a: none; no store request, one preface write and parse per connection, un
 
 Slice 3b: none; no store request and no outbound call. A proxy request reads the snapshot already in memory; the header scan runs only with a proxy domain configured.
 
+Slice 11a: none; no store request. A cache-missing LDAP login makes one connection per host tried and, with nesting on, at most 16 role searches, all inside ADR 0094's 5 s, 64 KiB and 4-slot bounds.
+
 Slice 10: none; no store request and no outbound call. A token costs at most 8 signature checks, and the shared failure bucket answers `429` before any check once 5 tokens failed in 10 s. The query copy without the parameter is made only when the parameter is present.
 
 ## Switch
@@ -152,6 +163,8 @@ Slice 8: the stored configuration is read unless `OSS_SECURITY_IGNORE_STORED_CON
 Slice 2: none; new routes only, and each answers as stock.
 
 Slice 3a: none. The preface follows from the secret, which exists only with the front; it has no downside to switch.
+
+Slice 11a: StartTLS, nesting and the role attribute are off unless set, and one URL behaves as before; environment variables, as the other LDAP settings.
 
 Slice 10: the header and parameter are off unless set, `exp` stays required unless `OSS_SECURITY_JWT_REQUIRE_EXP=false`, and a single key behaves as before; all are node-local secrets or trust choices, so environment variables.
 

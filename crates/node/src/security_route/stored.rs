@@ -48,12 +48,13 @@ impl SecurityService {
             None => oss_coordinator::security::securityconfig(self.jwt.as_ref()),
         };
         let Some(l) = &self.ldap else { return config };
-        let host = format!("{}:{}", l.address.host, l.address.port);
+        let first = l.addresses.first();
+        let host = first.map_or_else(String::new, |a| format!("{}:{}", a.host, a.port));
         oss_coordinator::security::securityconfig_ldap(
             &config,
             &oss_coordinator::security::LdapView {
                 host: &host,
-                tls: l.address.tls,
+                tls: first.is_some_and(|a| a.tls || a.starttls),
                 bind_dn: l.bind_dn.as_deref(),
                 user_base: &l.user_base,
                 user_search: &l.user_search,
