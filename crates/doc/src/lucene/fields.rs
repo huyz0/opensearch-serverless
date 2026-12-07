@@ -90,6 +90,8 @@ pub enum NativeVectorFormat {
     Ivf,
     /// Page-aligned HNSW graph layout.
     DiskHnsw,
+    /// The plugin's HNSW graph over vectors stored as half floats (`data_type: half_float`).
+    HalfFloat,
 }
 
 /// What a model-mapped field records of its model: the format's quantizer and
@@ -145,6 +147,9 @@ impl VectorSpec {
                         "disk_hnsw" => Some(NativeVectorFormat::DiskHnsw),
                         _ => None,
                     }
+                }
+                _ if matches!(leaf.get("data_type"), Some(Value::Str(t)) if t == "HALF_FLOAT") => {
+                    Some(NativeVectorFormat::HalfFloat)
                 }
                 _ => None,
             },
