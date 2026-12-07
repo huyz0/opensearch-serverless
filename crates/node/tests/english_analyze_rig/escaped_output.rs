@@ -1,4 +1,4 @@
-//! Escaped keyword output stays inside the production request reservation.
+//! Escaped keyword and whitespace output stays inside the production request reservation.
 
 use super::{ALLOC, PeakWindow, rig, support};
 use oss_blob::BlobStore;
@@ -48,25 +48,37 @@ fn reply(addr: std::net::SocketAddr, input: &[u8]) -> (u16, usize, u64) {
     (status, bytes, digest)
 }
 
-// docs/specs/analyze-output-budget AC-3
-pub(super) fn check() {
+fn input(analyzer: &str) -> Vec<u8> {
     let mut input = Vec::with_capacity(5 << 20);
-    input.extend_from_slice(br#"{"analyzer":"keyword","text":["#);
-    let mut expected_bytes = 11_usize;
-    let mut expected_hash = hash(0xcbf29ce484222325, br#"{"tokens":["#);
-    let term = "\\u0000".repeat(255);
-    for i in 0_usize..3000 {
+    input.extend_from_slice(format!(r#"{{"analyzer":"{analyzer}","text":["#).as_bytes());
+    for i in 0..3000 {
         if i != 0 {
             input.push(b',');
-            expected_hash = hash(expected_hash, b",");
-            expected_bytes = expected_bytes.saturating_add(1);
         }
         input.push(b'"');
         for _ in 0..255 {
             input.extend_from_slice(b"\\u0000");
         }
         input.push(b'"');
-        // Provisional oracle: keyword emits one unchanged token per input,
+    }
+    input.extend_from_slice(b"]}");
+    input
+}
+
+// docs/specs/analyze-output-budget AC-3; docs/specs/native-core-analyze AC-2
+pub(super) fn check(analyzers: &[&str]) {
+    // All client inputs stay alive across one allocation window, so the
+    // measurement never subtracts a prior input's deallocation.
+    let inputs: Vec<_> = analyzers.iter().map(|name| (*name, input(name))).collect();
+    let mut expected_bytes = 11_usize;
+    let mut expected_hash = hash(0xcbf29ce484222325, br#"{"tokens":["#);
+    let term = "\\u0000".repeat(255);
+    for i in 0_usize..3000 {
+        if i != 0 {
+            expected_hash = hash(expected_hash, b",");
+            expected_bytes = expected_bytes.saturating_add(1);
+        }
+        // Provisional oracle: both analyzers emit one unchanged NUL token per input,
         // UTF-16 offsets include the one-unit offset gap between values.
         let start = i.saturating_mul(256);
         let token = format!(
@@ -76,7 +88,6 @@ pub(super) fn check() {
         expected_bytes = expected_bytes.saturating_add(token.len());
         expected_hash = hash(expected_hash, token.as_bytes());
     }
-    input.extend_from_slice(b"]}");
     expected_hash = hash(expected_hash, b"]}");
     expected_bytes = expected_bytes.saturating_add(2);
 
@@ -116,17 +127,19 @@ pub(super) fn check() {
     assert!(gap < 2 << 20, "unexpected startup temporary heap: {gap}");
     let padding = vec![0_u8; gap.saturating_add(4096)];
     let window = PeakWindow::start(&ALLOC);
-    for _ in 0..2 {
-        let actual = reply(server.local_addr(), &input);
-        assert_eq!(actual, (200, expected_bytes, expected_hash));
+    for (name, input) in &inputs {
+        for _ in 0..2 {
+            let actual = reply(server.local_addr(), input);
+            assert_eq!(actual, (200, expected_bytes, expected_hash));
+        }
+        let charged = observed.load(Ordering::Relaxed);
+        let peak = window.peak_bytes();
+        eprintln!("escaped {name} HTTP peak {peak}, retained request reservation {charged}");
+        assert!(
+            peak <= charged,
+            "escaped output peak {peak} exceeds reservation {charged}"
+        );
     }
-    let charged = observed.load(Ordering::Relaxed);
-    let peak = window.peak_bytes();
-    eprintln!("escaped keyword HTTP peak {peak}, retained request reservation {charged}");
-    assert!(
-        peak <= charged,
-        "escaped output peak {peak} exceeds reservation {charged}"
-    );
     assert_eq!(rig.store.store().meter().bytes_read(), 0);
     for op in oss_blob::S3Op::ALL {
         assert_eq!(rig.store.store().meter().count(op), 0);
@@ -134,12 +147,14 @@ pub(super) fn check() {
     drop(padding);
 
     let low = rig::rig(None, 4 << 20);
-    assert_eq!(reply(low.server.local_addr(), &input).0, 429);
-    let small = support::request(
-        low.server.local_addr(),
-        "POST",
-        "/_analyze",
-        Some(br#"{"text":"works"}"#),
-    );
-    assert_eq!(small.status, 200, "{}", small.text());
+    for (_, input) in &inputs {
+        assert_eq!(reply(low.server.local_addr(), input).0, 429);
+        let small = support::request(
+            low.server.local_addr(),
+            "POST",
+            "/_analyze",
+            Some(br#"{"text":"works"}"#),
+        );
+        assert_eq!(small.status, 200, "{}", small.text());
+    }
 }

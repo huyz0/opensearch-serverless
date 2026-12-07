@@ -55,7 +55,7 @@ fn cold_and_warm_english_http_setup_fit_the_fixed_reservation() {
         core_setup_fits_the_fixed_reservation(&rig, name);
     }
     large_input_growth_stays_within_actual_request_reservations(&rig);
-    escaped_output::check();
+    escaped_output::check(&["keyword", "whitespace"]);
 }
 
 // docs/specs/native-core-analyze AC-2

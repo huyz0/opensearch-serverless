@@ -13,7 +13,9 @@ mapping, query, publication or visibility behavior.
 - AC-2: reserve native setup and three times the largest input byte length
   before constructing each analyzer. Production-factory tests cover the exact
   limit and one byte below. Low-budget HTTP returns 429, releases charges and
-  remains usable. Measured cold/warm HTTP allocation stays within reservations.
+  remains usable. Measured cold/warm HTTP allocation stays within reservations,
+  including nonempty escaped keyword/whitespace arrays with bounded streaming
+  clients and 4 MiB refusal/recovery checks.
 - AC-3: global calls add zero BlobStore operations/bytes. Index calls retain
   existing open cost; assert exact cold empty-index cost and warm zero cost.
 - AC-4: preserve the 10,000-token boundary, missing-index errors, unknown
@@ -37,3 +39,5 @@ runtime evidence. Record public REST responses and observe the existing refusal
 before changing the handler.
 
 Existing decisions: [built-in analyzers](../../adr/0129-built-in-analyzers-ride-the-field-analyzer-name.md), [bounded memory](../../adr/0004-bounded-memory-and-streaming.md) and [extension pins](../../adr/0053-the-analyzer-extension-point.md).
+
+Prerequisite: [escaped response admission](../analyze-output-budget/SPEC.md), isolated on `fix/analyze-output-budget`. This slice uses its escaped-size/capacity charging unchanged.
