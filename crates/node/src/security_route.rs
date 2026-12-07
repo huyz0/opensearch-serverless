@@ -93,11 +93,6 @@ impl SecurityService {
         })
     }
 
-    /// The tenancy switches in force, once a state is set.
-    pub(crate) fn tenancy(&self) -> Option<crate::security_tenant::View> {
-        self.state.as_ref().map(|s| s.tenancy())
-    }
-
     /// Serves the routes only to administrators, as `state` knows them, and
     /// tells it of every change so this node sees it at once.
     #[must_use]

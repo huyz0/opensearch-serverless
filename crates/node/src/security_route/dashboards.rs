@@ -92,7 +92,11 @@ pub fn dashboards_routes(
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 no_body(req)?;
                 let who: Who<'_> = super::who_of(req);
-                resp.send(200, JSON, info(who.name, view.tenancy()).as_bytes())
+                resp.send(
+                    200,
+                    JSON,
+                    info(who.name, view.state.as_ref().map(|s| s.tenancy())).as_bytes(),
+                )
             },
         )?;
     }
@@ -106,7 +110,10 @@ pub fn dashboards_routes(
                 return resp.send(refused.status, JSON, refused.body.as_bytes());
             }
             no_body(req)?;
-            let body = format!("{{{},{SIGN_IN}}}", tenancy(read.tenancy()));
+            let body = format!(
+                "{{{},{SIGN_IN}}}",
+                tenancy(read.state.as_ref().map(|s| s.tenancy()))
+            );
             resp.send(200, JSON, body.as_bytes())
         },
     )?;

@@ -430,12 +430,8 @@ fn handle(ctx: Ctx<'_>, inbound: &mut Inbound<&Timed<'_>, &mut [u8]>, stream: &T
         renamed: None,
         index_map: None,
     };
-    if let Some(hook) = shared.router.hook()
-        && let Err(e) = hook.before(&mut req)
-    {
-        let body_done = req.body.is_done() || req.body.drain(DRAIN_LIMIT);
-        drop(req);
-        return refuse(&mut resp, &e, wants_open, !body_done);
+    if let Some(Err(e)) = shared.router.hook().map(|h| h.before(&mut req)) {
+        return refuse(&mut resp, &e, wants_open, true);
     }
     let handled = panic::catch_unwind(AssertUnwindSafe(|| {
         route.handler().handle(&mut req, &mut resp)

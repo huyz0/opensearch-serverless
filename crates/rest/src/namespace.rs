@@ -32,3 +32,17 @@ pub trait RequestHook: Send + Sync {
 
 /// A shared index map, as a request holds it.
 pub type Held = Arc<dyn IndexMap>;
+
+impl crate::router::Router {
+    /// Runs `hook` on each authorized request just before its handler.
+    #[must_use]
+    pub fn with_request_hook(mut self, hook: Arc<dyn RequestHook>) -> Self {
+        self.hook = Some(hook);
+        self
+    }
+
+    /// The request hook, if one is set.
+    pub(crate) fn hook(&self) -> Option<&dyn RequestHook> {
+        self.hook.as_deref()
+    }
+}

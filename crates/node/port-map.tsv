@@ -847,3 +847,7 @@ src/nodes_stats/cluster/node_selectors.rs	port	server/src/main/java/org/opensear
 src/snapshot_route/error_contract_tests.rs	new		exercise HTTP error contracts shared by snapshot and repository routes
 src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCleanupRepositoryAction.java@3.10.0	repository cleanup route and timeout parameters
 tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
+src/index_route/tenant.rs	new		Dashboards tenant saved-object index check and first-write create (ADR 0180)
+src/security_tenant/hook.rs	new		per-request tenant namespace hook and saved-object route allowlist (ADR 0180)
+src/security_tenant/namespace.rs	new		tenant index name derivation as the security plugin names tenant indices (ADR 0180)
+tests/server/security_tenant_isolation.rs	new		tenant isolation, collision and warm-cost tests

@@ -206,7 +206,7 @@ mod warm_cost {
             let spent: Vec<u64> = counts(server)
                 .iter()
                 .zip(&before)
-                .map(|(a, b)| a - b)
+                .map(|(a, b)| a.saturating_sub(*b))
                 .collect();
             best = Some(match best {
                 None => spent,

@@ -202,7 +202,9 @@ impl<'d> ActionReader<'d> {
             // ALLOC: one name or id a line, bounded by the tokenizer's limits.
             "_index" => {
                 action.index = Some(match &self.defaults.index_map {
+                    // ALLOC: one mapped name a line, as the name itself.
                     Some(map) => map.map(text)?.into_owned(),
+                    // ALLOC: as above.
                     None => text.to_owned(),
                 });
             }
