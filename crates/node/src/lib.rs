@@ -71,6 +71,7 @@ mod cluster_state_index;
 pub mod cluster_state_route;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod commit_push;
+pub mod copies_setting;
 #[cfg(feature = "reader")]
 pub mod copy_confirm;
 #[cfg(feature = "writer")]

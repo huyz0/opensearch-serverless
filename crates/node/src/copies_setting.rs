@@ -1,0 +1,99 @@
+//! EBS mode's copy settings (docs/specs/ebs-settings): persisted cluster
+//! settings that replaced the `OSS_EBS_*` variables. The holder's switch
+//! and its lane are read once at start; the publish gate's mode, rule and
+//! timeout are followed while a node runs.
+
+use oss_types::settings::{BoolSetting, ChoiceSetting, IntSetting, LongSetting, Scope, Setting};
+
+/// `serverless.copies.holder.enabled` (was `OSS_EBS_COPY_CONFIRM`): whether
+/// this node keeps copies other writers ask it to confirm, on a lane of its
+/// own. Needs `OSS_LOCAL_COPY_DIR`. Read at start.
+pub const HOLDER_ENABLED: BoolSetting = BoolSetting::new(
+    "serverless.copies.holder.enabled",
+    false,
+    Scope::Node,
+    "Whether a node with local copies confirms copies writers ask it to keep (EBS mode); read at start.",
+);
+
+/// `serverless.copies.confirm.workers` (was `OSS_EBS_COPY_CONFIRM_WORKERS`):
+/// the holder lane's workers. Read at start.
+pub const CONFIRM_WORKERS: IntSetting = IntSetting::new(
+    "serverless.copies.confirm.workers",
+    4,
+    1,
+    64,
+    Scope::Node,
+    "Workers of the holder's copy confirm lane; read at start.",
+);
+
+/// `serverless.copies.confirm.queue` (was `OSS_EBS_COPY_CONFIRM_QUEUE`): the
+/// holder lane's queue; a request past it is refused busy. Read at start.
+pub const CONFIRM_QUEUE: IntSetting = IntSetting::new(
+    "serverless.copies.confirm.queue",
+    64,
+    1,
+    4_096,
+    Scope::Node,
+    "Requests queued on the holder's copy confirm lane before it answers busy; read at start.",
+);
+
+/// `serverless.copies.publish_gate` (was `OSS_EBS_PUBLISH_AFTER_COPIES`):
+/// `off`, `observe` (ask, count, publish anyway) or `enforce` (publish only
+/// with enough copies). A writer that starts with it `off` has no gates
+/// until it restarts; one that starts with it on follows every change.
+pub const PUBLISH_GATE: ChoiceSetting = ChoiceSetting::new(
+    "serverless.copies.publish_gate",
+    "off",
+    &["off", "observe", "enforce"],
+    Scope::Node,
+    "Whether a writer publishes a commit only after holders keep copies: off, observe or enforce. A writer started with it off needs a restart to gate.",
+)
+.dynamic();
+
+/// `serverless.copies.min` (was `OSS_EBS_MIN_COPIES`): copies a commit
+/// needs, the writer's own included.
+pub const MIN_COPIES: IntSetting = IntSetting::new(
+    "serverless.copies.min",
+    2,
+    1,
+    8,
+    Scope::Node,
+    "Copies a commit needs before it publishes, the writer's own included.",
+)
+.dynamic();
+
+/// `serverless.copies.min_zones` (was `OSS_EBS_MIN_ZONES`): zones those
+/// copies span, never more than the copies.
+pub const MIN_ZONES: IntSetting = IntSetting::new(
+    "serverless.copies.min_zones",
+    2,
+    1,
+    8,
+    Scope::Node,
+    "Zones a commit's copies span before it publishes; capped at the copies.",
+)
+.dynamic();
+
+/// `serverless.copies.confirm_timeout_millis` (was
+/// `OSS_EBS_COPY_DEADLINE_MILLIS`): the longest one commit's confirmations
+/// may take. Its maximum is fixed: a drain waits it out.
+pub const CONFIRM_TIMEOUT_MILLIS: LongSetting = LongSetting::new(
+    "serverless.copies.confirm_timeout_millis",
+    10_000,
+    100,
+    60_000,
+    Scope::Node,
+    "The longest, in milliseconds, one commit's copy confirmations may take.",
+)
+.dynamic();
+
+/// Every setting this module defines, for the node's registry.
+pub static SETTINGS: &[&Setting] = &[
+    HOLDER_ENABLED.setting(),
+    CONFIRM_WORKERS.setting(),
+    CONFIRM_QUEUE.setting(),
+    PUBLISH_GATE.setting(),
+    MIN_COPIES.setting(),
+    MIN_ZONES.setting(),
+    CONFIRM_TIMEOUT_MILLIS.setting(),
+];

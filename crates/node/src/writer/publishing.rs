@@ -279,6 +279,11 @@ impl Publishing {
         self.gated && self.copy_gates.set(gates).is_ok()
     }
 
+    /// The copy gates, once installed.
+    pub(super) fn copy_gates(&self) -> Option<&Arc<crate::copy_gate::CopyGates>> {
+        self.copy_gates.get()
+    }
+
     /// Whether a publish of `key` that swaps may start now: false while its
     /// copy gate holds the shard back or the gates are not installed yet,
     /// so a writer takes and restores nothing it could not publish. Makes
@@ -433,6 +438,15 @@ impl super::WriterRole {
         self.publishing
             .as_ref()
             .is_some_and(|p| p.set_copy_gates(gates))
+    }
+
+    /// The copy gates this role's publishers ask, once installed.
+    #[must_use]
+    pub fn copy_gates(&self) -> Option<Arc<crate::copy_gate::CopyGates>> {
+        self.publishing
+            .as_ref()
+            .and_then(|p| p.copy_gates())
+            .map(Arc::clone)
     }
 
     /// The checkpoint age this role stages commits for, when it publishes

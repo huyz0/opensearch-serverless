@@ -36,7 +36,7 @@ Written with each sub-part.
 3a:
 
 - AC-1: A holder whose live lease lacks the `search` role neither counts towards `enough` nor is among `holders_to_ask`; with no writer copy (`None`), the rule's `min_copies` and `min_zones` are met by holders alone.
-- AC-2: `OSS_EBS_COPY_CONFIRM=true` with `OSS_BUCKETS_ENABLED=true` is refused at start, naming both settings; either alone starts as before.
+- AC-2: A node with `OSS_BUCKETS_ENABLED=true` confirms no copies whatever the holder switch says, and starts (the holder switch is a cluster setting since [ebs-settings](../ebs-settings/SPEC.md), so a refusal would stop every bucket node). The start warns of it. Either alone starts as before. Until ebs-settings it was a refusal at start naming both settings.
 - AC-3: A confirm request carries the shard's index name under the `NAMED` flag (at most 255 bytes; an unknown flag bit, `NAMED` without a name, or a longer name is refused written or read; a request without it round-trips as before). The holder records the name in the shard's pin log (frame tag `SHARD_NAMED`; logs written before it replay with no name), keeps the first name it learns, and `held_shards()` returns it after a restart and after a log rewrite.
 
 3b (`oss_node::ebs_drain`, over seams; `copy_gate::ShardGate::keep` asks with any `WriterCopy`):

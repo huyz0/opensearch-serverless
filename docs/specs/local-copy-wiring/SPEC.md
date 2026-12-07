@@ -11,7 +11,7 @@
   - `OSS_LOCAL_COPY_BYTES`: the most bytes of extents held, at least 1 MiB; required with a directory.
   - `OSS_LOCAL_COPY_MAX_EXTENTS`: the most extents held, and the most named by open shards (default 100,000, at most 10,000,000). The index, the named extents and the held shards' pins (EBS mode, docs/specs/ebs-copy-confirm) reserve 400 B an extent from `open_indexes` at start (40 MiB at the default) and the node refuses to start if the pool cannot hold it.
   - `OSS_LOCAL_COPY_BYTES_PER_SECOND`: the copy's pace (default 128 MiB/s).
-  - `OSS_EBS_COPY_CONFIRM` and its `_WORKERS` and `_QUEUE`: EBS mode's copy confirmations over these copies, off by default (docs/specs/ebs-copy-confirm).
+  - `OSS_EBS_COPY_CONFIRM` and its `_WORKERS` and `_QUEUE`: EBS mode's copy confirmations over these copies, off by default (docs/specs/ebs-copy-confirm). Since docs/specs/ebs-settings these are the cluster settings `serverless.copies.holder.enabled`, `serverless.copies.confirm.workers` and `serverless.copies.confirm.queue`, read at start.
   - A directory together with `OSS_PAGE_CACHE_DIR` is refused: both would keep the same bytes on disk. Disk HNSW spill staging and skip-resident prefetch need the page cache's disk tier, so they are off on a node with local copies.
 - With a directory, the reader's store is `LocalFirst` over the hedged S3 store: a range inside a held extent is read from disk, everything else as before. The writer's and janitor's calls do not go through it.
 - At start the extent index is rebuilt from the `extents` subdirectory alone: a file named as an extent with that length is held; any other file, any past the bounds, and the staged file of a copy a crash cut short are deleted. No S3 request.

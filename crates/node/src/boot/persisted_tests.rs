@@ -6,7 +6,7 @@ use oss_blob::{BlobStore, FsStore};
 use oss_meta::ClusterConfig;
 use oss_types::settings::Source;
 
-use super::{moved, node_config, over, warnings};
+use super::{moved, node_config, over, refusals, warnings};
 use crate::boot::config::NodeConfig;
 
 struct Held(BTreeMap<&'static str, &'static str>);
@@ -305,4 +305,103 @@ fn search_pipelines_come_from_the_register_and_their_variable_is_ignored_and_nam
     let on = held(&[("serverless.search.pipelines.enabled", "true")]);
     let c = NodeConfig::from_lookup(over(env(&[]), &on)).expect("valid");
     assert!(c.authoring.search_pipelines);
+}
+
+// docs/specs/ebs-settings AC-1
+#[test]
+fn the_copy_settings_are_read_from_the_register_and_their_variables_ignored() {
+    let local = [
+        ("OSS_LOCAL_COPY_DIR", "/data/copies"),
+        ("OSS_LOCAL_COPY_BYTES", "1048576"),
+    ];
+    let pairs = [
+        local[0],
+        local[1],
+        ("OSS_EBS_COPY_CONFIRM", "true"),
+        ("OSS_EBS_COPY_CONFIRM_WORKERS", "9"),
+        ("OSS_EBS_PUBLISH_AFTER_COPIES", "observe"),
+        ("OSS_EBS_MIN_COPIES", "5"),
+    ];
+    let none = held(&[]);
+    let c = NodeConfig::from_lookup(over(env(&pairs), &none)).expect("valid");
+    let copies = c.local_copy.expect("copies");
+    assert_eq!(copies.confirm, None, "the holder is off by default");
+    assert_eq!(c.publish_after_copies, None, "the gate is off by default");
+    let warned = warnings(&env(&pairs), &none);
+    for key in [
+        "serverless.copies.holder.enabled",
+        "serverless.copies.confirm.workers",
+        "serverless.copies.publish_gate",
+        "serverless.copies.min",
+    ] {
+        // Each moved variable set is named with its setting.
+        assert!(warned.iter().any(|w| w.contains(key)), "{key}: {warned:?}");
+    }
+    let set = held(&[
+        ("serverless.copies.holder.enabled", "true"),
+        ("serverless.copies.confirm.workers", "9"),
+        ("serverless.copies.confirm.queue", "17"),
+        ("serverless.copies.publish_gate", "enforce"),
+        ("serverless.copies.min", "1"),
+        ("serverless.copies.confirm_timeout_millis", "2500"),
+    ]);
+    let c = NodeConfig::from_lookup(over(env(&local), &set)).expect("valid");
+    let lane = c.local_copy.expect("copies").confirm.expect("holder on");
+    assert_eq!((lane.workers, lane.queue), (9, 17));
+    let gate = c.publish_after_copies.expect("gate on");
+    assert!(gate.enforce);
+    assert_eq!(
+        (gate.rule.min_copies(), gate.rule.min_zones()),
+        (1, 1),
+        "zones capped at the copies, not refused"
+    );
+    assert_eq!(gate.deadline_millis, 2500);
+}
+
+// docs/specs/ebs-settings AC-2
+#[test]
+fn an_enforcing_variable_the_register_does_not_match_refuses_the_start() {
+    let enforce = [("OSS_EBS_PUBLISH_AFTER_COPIES", "enforce")];
+    let err = refusals(&env(&enforce), &held(&[])).expect_err("refused");
+    assert!(err.contains("serverless.copies.publish_gate"), "{err}");
+    let observe = held(&[("serverless.copies.publish_gate", "observe")]);
+    assert!(
+        refusals(&env(&enforce), &observe).is_err(),
+        "observe is weaker"
+    );
+    let enforced = held(&[("serverless.copies.publish_gate", "enforce")]);
+    assert_eq!(refusals(&env(&enforce), &enforced), Ok(()));
+    let weaker = [("OSS_EBS_PUBLISH_AFTER_COPIES", "observe")];
+    assert_eq!(refusals(&env(&weaker), &held(&[])), Ok(()), "only warned");
+}
+
+// docs/specs/ebs-settings AC-4
+#[test]
+fn the_holder_switch_leaves_a_node_that_holds_for_nobody_starting_and_warned() {
+    let on = held(&[("serverless.copies.holder.enabled", "true")]);
+    let c = NodeConfig::from_lookup(over(env(&[]), &on)).expect("starts");
+    assert_eq!(c.local_copy, None, "no directory: no copies, nothing held");
+    let warned = warnings(&env(&[]), &on);
+    assert!(
+        warned.iter().any(|w| w.contains("OSS_LOCAL_COPY_DIR")),
+        "{warned:?}"
+    );
+    let buckets = [
+        ("OSS_LOCAL_COPY_DIR", "/data/copies"),
+        ("OSS_LOCAL_COPY_BYTES", "1048576"),
+        ("OSS_BUCKETS_ENABLED", "true"),
+    ];
+    let c = NodeConfig::from_lookup(over(env(&buckets), &on)).expect("starts");
+    assert_eq!(c.local_copy.expect("copies").confirm, None);
+    let warned = warnings(&env(&buckets), &on);
+    assert!(warned.iter().any(|w| w.contains("buckets")), "{warned:?}");
+    let holder = &buckets[..2];
+    let c = NodeConfig::from_lookup(over(env(holder), &on)).expect("starts");
+    assert!(c.local_copy.expect("copies").confirm.is_some());
+    assert!(
+        !warnings(&env(holder), &on)
+            .iter()
+            .any(|w| w.contains("confirms no copies")),
+        "a holder is not warned"
+    );
 }

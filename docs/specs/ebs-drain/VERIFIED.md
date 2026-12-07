@@ -1,7 +1,7 @@
 # Drain-then-confirm decommission: verified
 
 - AC-1: `ac1_a_holder_without_the_search_role_neither_counts_nor_is_asked`, `ac1_with_no_writer_copy_the_rule_is_all_holders` in crates/cluster/tests/copies.rs
-- AC-2: `copy_confirmations_are_refused_with_buckets` in crates/node/src/boot/config/local_copy.rs
+- AC-2: `copy_confirmations_are_off_with_buckets_or_without_copies` in crates/node/src/boot/config/local_copy.rs
 - AC-3: `a_split_commit_fits_its_peer_calls_and_round_trips`, `bad_requests_are_refused_written_or_read` in crates/transport/src/actions/copy_confirm/tests.rs; `ac21_every_op_and_the_shard_round_trip` in crates/node/src/local_copy/pin_log/tests.rs; `ac3_a_held_shards_index_name_survives_a_restart` in crates/node/src/local_copy/tests/pin_named.rs, `ac22_a_growing_log_is_rewritten_and_replays_the_same` in crates/node/src/local_copy/tests/pin_restart.rs
 - AC-4: `ac4_the_object_stores_copy_counts_once_in_a_zone_of_its_own` in crates/cluster/tests/copies.rs; `ac8_the_sets_kept_at_a_generation_or_above_are_listed_in_order` in crates/node/src/local_copy/tests/pin_named.rs
 - AC-5: `ac5_nothing_is_read_before_confirmations_are_quiet_for_the_barrier`, `ac5_a_confirmation_after_the_barrier_keeps_the_shard_until_quiet_again` in crates/node/src/ebs_drain/tests/walks.rs

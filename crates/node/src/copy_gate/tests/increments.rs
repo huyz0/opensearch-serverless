@@ -124,7 +124,7 @@ fn ac32_plan_and_the_remembered_bound() {
     for n in 0..20 {
         gate.remember(&format!("n{n}"), held.clone());
     }
-    let most = gate.gates.config.rule.max_asked() * 2;
+    let most = gate.gates.config().rule.max_asked() * 2;
     let state = gate.state();
     assert_eq!(state.remembered.len(), most);
     assert_eq!(

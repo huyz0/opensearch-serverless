@@ -90,6 +90,36 @@ pub fn moved() -> Vec<(&'static str, &'static Setting)> {
             "OSS_COMMIT_OPEN_FROM_LOGGED",
             staging::OPEN_FROM_LOGGED.setting(),
         ),
+        (
+            "OSS_EBS_COPY_CONFIRM",
+            crate::copies_setting::HOLDER_ENABLED.setting(),
+        ),
+        (
+            "OSS_EBS_COPY_CONFIRM_WORKERS",
+            crate::copies_setting::CONFIRM_WORKERS.setting(),
+        ),
+        (
+            "OSS_EBS_COPY_CONFIRM_QUEUE",
+            crate::copies_setting::CONFIRM_QUEUE.setting(),
+        ),
+        // Read at start, then followed while the node runs (the mode only
+        // once the writer started with it on).
+        (
+            "OSS_EBS_PUBLISH_AFTER_COPIES",
+            crate::copies_setting::PUBLISH_GATE.setting(),
+        ),
+        (
+            "OSS_EBS_MIN_COPIES",
+            crate::copies_setting::MIN_COPIES.setting(),
+        ),
+        (
+            "OSS_EBS_MIN_ZONES",
+            crate::copies_setting::MIN_ZONES.setting(),
+        ),
+        (
+            "OSS_EBS_COPY_DEADLINE_MILLIS",
+            crate::copies_setting::CONFIRM_TIMEOUT_MILLIS.setting(),
+        ),
         // Read from the register while the node runs; the variable is not
         // read at all, and named here so a node that has it set says so.
         (
@@ -159,7 +189,29 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
         }
     }
     out.extend(derived_off(held));
+    out.extend(holder_off(env, held));
     out
+}
+
+/// A warning when the register turns the holder on and this node holds
+/// for nobody: it keeps no local copies, or it serves buckets.
+fn holder_off(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Option<String> {
+    let key = crate::copies_setting::HOLDER_ENABLED;
+    if key.get(held) != Ok(true) {
+        return None;
+    }
+    let why = if env("OSS_LOCAL_COPY_DIR").is_none_or(|d| d.is_empty()) {
+        "it keeps no local copies (OSS_LOCAL_COPY_DIR)"
+    } else if env("OSS_BUCKETS_ENABLED").as_deref() == Some("true") {
+        "it serves buckets, whose copies a drain cannot evacuate yet"
+    } else {
+        return None;
+    };
+    // ALLOC: one line, at start.
+    Some(format!(
+        "[{}] is on, but this node confirms no copies: {why}",
+        key.setting().key
+    ))
 }
 
 /// A warning for each commit switch the register leaves on that is off
@@ -183,6 +235,30 @@ fn derived_off(held: &dyn Source) -> Vec<String> {
         ));
     }
     out
+}
+
+/// Refuses to start a node whose environment asks for a stronger guarantee
+/// than the register gives: `OSS_EBS_PUBLISH_AFTER_COPIES=enforce` with a
+/// register that does not say `enforce` would silently publish commits with
+/// fewer copies after an upgrade.
+///
+/// # Errors
+///
+/// What the operator must set.
+pub fn refusals(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Result<(), String> {
+    let gate = crate::copies_setting::PUBLISH_GATE;
+    if env("OSS_EBS_PUBLISH_AFTER_COPIES").as_deref() == Some("enforce")
+        && gate.get(held).ok() != Some("enforce")
+    {
+        return Err(format!(
+            "OSS_EBS_PUBLISH_AFTER_COPIES=enforce, but the cluster setting [{}] is not enforce: \
+             set it with PUT /_cluster/settings before this node starts. To start a lone node \
+             first, unset the variable, start, PUT enforce and restart; until then this writer \
+             publishes ungated",
+            gate.setting().key
+        ));
+    }
+    Ok(())
 }
 
 /// The cluster register of the store the bootstrap variables in `env`
@@ -216,6 +292,7 @@ pub fn node_config(
         .read(&mut buf)
         .map_err(|e| format!("cluster settings: {e}"))?
         .settings;
+    refusals(&env, &held)?;
     let warned = warnings(&env, &held);
     let config = NodeConfig::from_lookup(over(&env, &held))?;
     Ok((config, warned))

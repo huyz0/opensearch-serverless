@@ -1,0 +1,10 @@
+# EBS mode's copy settings: verified
+
+- AC-1: `the_copy_settings_are_read_from_the_register_and_their_variables_ignored` in crates/node/src/boot/persisted_tests.rs; `the_copy_gate_is_off_by_default_and_checks_its_rule` (zones capped) in crates/node/src/boot/config/copy_gate.rs
+- AC-2: `an_enforcing_variable_the_register_does_not_match_refuses_the_start` in crates/node/src/boot/persisted_tests.rs
+- AC-3: `a_running_gate_follows_the_register_and_keeps_what_it_refuses` in crates/node/src/copy_gate/config.rs; `a_running_writer_follows_the_copy_settings_of_the_cluster_register` in crates/node/tests/ebs_publish_after_copies_boot.rs
+
+- AC-4: `the_holder_switch_leaves_a_node_that_holds_for_nobody_starting_and_warned` in crates/node/src/boot/persisted_tests.rs; `copy_confirmations_are_off_with_buckets_or_without_copies` in crates/node/src/boot/config/local_copy.rs
+- AC-5: `a_running_writer_follows_the_copy_settings_of_the_cluster_register` in crates/node/tests/ebs_publish_after_copies_boot.rs (its gates are installed after the first register read and take the seeded values); the restart warning is a log line, NOT-RUN: no test reads the node's log
+
+Seen red for S-a-i, planted and restored: the register read in the settings poll not putting the gate settings in force fails the booted AC-3 test (the write is still refused after 20 s); so does `serverless.copies.min` planted as ignored by `followed`. The first version of that test passed with the copies ignored: its `PUT` left the mode out, so the gate turned off; both code reviews ("ship with fixes" and "don't ship as is") caught it, and the test now starts with the register seeded and checks enforce still holds after the count goes back to 2. Also from the reviews: the holder switch stopped nodes without copies or with buckets from starting (now warned, AC-4), gates installed after the first register read missed it (AC-5), one refused value dropped the valid one beside it, no word when a writer needs a restart to gate, the start refusal's wording.

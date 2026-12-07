@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use oss_blob::FsStore;
-use oss_node::boot::{Node, NodeConfig, start};
+use oss_node::boot::{Node, start};
 use oss_testkit::TempDir;
 
 fn node(id: &str, root: &Path, copies: &Path) -> Node {
@@ -28,11 +28,6 @@ fn node(id: &str, root: &Path, copies: &Path) -> Node {
                 "OSS_LOCAL_COPY_DIR" => &copies,
                 "OSS_LOCAL_COPY_BYTES" => "16777216",
                 "OSS_LOCAL_COPY_MAX_EXTENTS" => "1000",
-                "OSS_EBS_COPY_CONFIRM" => "true",
-                "OSS_EBS_PUBLISH_AFTER_COPIES" => "enforce",
-                "OSS_EBS_MIN_COPIES" => "2",
-                "OSS_EBS_MIN_ZONES" => "1",
-                "OSS_EBS_COPY_DEADLINE_MILLIS" => "2000",
                 "OSS_REFRESH_VISIBILITY" => "owner",
                 "OSS_DRAIN_SETTLE_MS" => "500",
                 _ => return None,
@@ -40,7 +35,27 @@ fn node(id: &str, root: &Path, copies: &Path) -> Node {
             .to_owned(),
         )
     };
-    start(&NodeConfig::from_lookup(lookup).expect("valid")).expect("starts")
+    let (config, _) = oss_node::boot::persisted::node_config(lookup).expect("valid");
+    start(&config).expect("starts")
+}
+
+/// The cluster's copy settings, in the register every node reads at start.
+fn seed(root: &Path) {
+    let store: Arc<dyn oss_blob::BlobStore> = Arc::new(FsStore::new(root).unwrap());
+    let mut buf = vec![0u8; oss_format::MAX_CLUSTER_SETTINGS_BYTES];
+    oss_meta::ClusterConfig::new(store, "")
+        .unwrap()
+        .update(
+            &[
+                ("serverless.copies.holder.enabled", Some("true")),
+                ("serverless.copies.publish_gate", Some("enforce")),
+                ("serverless.copies.min", Some("2")),
+                ("serverless.copies.min_zones", Some("1")),
+                ("serverless.copies.confirm_timeout_millis", Some("2000")),
+            ],
+            &mut buf,
+        )
+        .unwrap();
 }
 
 /// Whether the local copies under `copies` pin any shard.
@@ -81,6 +96,8 @@ fn until(secs: u64, mut what: impl FnMut() -> bool) -> bool {
 fn a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained() {
     let dir = TempDir::new("ebs-drain-boot");
     let root = dir.path().join("store");
+    std::fs::create_dir_all(&root).unwrap();
+    seed(&root);
     let copies = [dir.path().join("copies-1"), dir.path().join("copies-2")];
     let mut nodes = vec![node("n1", &root, &copies[0]), node("n2", &root, &copies[1])];
     let addr = nodes[0].addr();

@@ -109,12 +109,15 @@ pub(super) fn wire(
     let Some(slot) = slot else {
         return Ok(());
     };
-    let copies = assembled.search.local_copies().ok_or_else(|| {
-        BootError::Cluster(
-            "OSS_EBS_COPY_CONFIRM needs the node's local copies, which only a reader keeps"
-                .to_owned(),
-        )
-    })?;
+    let Some(copies) = assembled.search.local_copies() else {
+        // The holder switch is the cluster's: a node that keeps no copies
+        // (it serves no reads) holds nothing and answers `Off`.
+        eprintln!(
+            "serverless.copies.holder.enabled is on, but this node keeps no local copies: it confirms nothing"
+        );
+        slot.set(Arc::new(ConfirmHandler::new(None))).ok();
+        return Ok(());
+    };
     // One owner register write a process start.
     let holdings = Holdings::claim(
         Arc::new(BlobState::new(Arc::clone(store))),

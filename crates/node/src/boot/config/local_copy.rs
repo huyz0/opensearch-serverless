@@ -20,23 +20,18 @@ pub(in crate::boot) fn read(
     bounded: Bounded<'_>,
 ) -> Result<Option<Settings>, String> {
     let dir = or("OSS_LOCAL_COPY_DIR", "");
-    let confirm = confirm(or, bounded)?;
-    // A drain cannot yet evacuate a bucket member's copies (docs/specs/ebs-drain).
-    if confirm.is_some() && or("OSS_BUCKETS_ENABLED", "false") == "true" {
-        return Err(
-            "OSS_EBS_COPY_CONFIRM cannot be on with OSS_BUCKETS_ENABLED: a drain cannot evacuate bucket members yet"
-                .to_owned(),
-        );
-    }
     if dir.is_empty() {
-        return match confirm {
-            Some(_) => Err(
-                "OSS_EBS_COPY_CONFIRM needs OSS_LOCAL_COPY_DIR: the copies it confirms live there"
-                    .to_owned(),
-            ),
-            None => Ok(None),
-        };
+        // The holder switch is the cluster's; a node keeping no copies
+        // holds nothing, whatever it says (named in a start warning).
+        return Ok(None);
     }
+    // A drain cannot yet evacuate a bucket member's copies
+    // (docs/specs/ebs-drain): a node with buckets holds for nobody.
+    let confirm = if or("OSS_BUCKETS_ENABLED", "false") == "true" {
+        None
+    } else {
+        confirm(or, bounded)?
+    };
     if !or("OSS_PAGE_CACHE_DIR", "").is_empty() {
         return Err(
             "OSS_LOCAL_COPY_DIR and OSS_PAGE_CACHE_DIR cannot both be set: both keep the same bytes on disk"
@@ -59,9 +54,10 @@ pub(in crate::boot) fn read(
     }))
 }
 
-/// `OSS_EBS_COPY_CONFIRM` (`false`): EBS mode's copy confirmations, on a
-/// lane of `OSS_EBS_COPY_CONFIRM_WORKERS` (4) workers and a queue of
-/// `OSS_EBS_COPY_CONFIRM_QUEUE` (64).
+/// `serverless.copies.holder.enabled` (`false`, read at start through the
+/// variable it replaced, `OSS_EBS_COPY_CONFIRM`): EBS mode's copy
+/// confirmations, on a lane of `serverless.copies.confirm.workers` (4)
+/// workers and a queue of `serverless.copies.confirm.queue` (64).
 fn confirm(
     or: &dyn Fn(&str, &str) -> String,
     bounded: Bounded<'_>,
@@ -75,7 +71,7 @@ fn confirm(
                 .unwrap_or(64),
         })),
         other => Err(format!(
-            "OSS_EBS_COPY_CONFIRM [{other}] must be true or false"
+            "serverless.copies.holder.enabled [{other}] must be true or false"
         )),
     }
 }
@@ -181,10 +177,9 @@ mod tests {
             })
         );
         for (vars, names) in [
-            (vec![("OSS_EBS_COPY_CONFIRM", "true")], "OSS_LOCAL_COPY_DIR"),
             (
                 vec![ON[0], ON[1], ("OSS_EBS_COPY_CONFIRM", "yes")],
-                "OSS_EBS_COPY_CONFIRM",
+                "serverless.copies.holder.enabled",
             ),
             (
                 vec![
@@ -210,14 +205,19 @@ mod tests {
         }
     }
 
-    // docs/specs/ebs-drain AC-2
+    // docs/specs/ebs-drain AC-2, docs/specs/ebs-settings AC-4
     #[test]
-    fn copy_confirmations_are_refused_with_buckets() {
+    fn copy_confirmations_are_off_with_buckets_or_without_copies() {
         let mut on = ON.to_vec();
         on.push(("OSS_EBS_COPY_CONFIRM", "true"));
         on.push(("OSS_BUCKETS_ENABLED", "true"));
-        let err = read_with(&on).unwrap_err();
-        assert!(err.contains("OSS_BUCKETS_ENABLED"), "{err}");
+        let held = read_with(&on).unwrap().unwrap();
+        assert_eq!(held.confirm, None, "buckets: the node holds for nobody");
+        assert_eq!(
+            read_with(&[("OSS_EBS_COPY_CONFIRM", "true")]),
+            Ok(None),
+            "no directory: no copies, nothing held, and the node starts"
+        );
         on.pop();
         on.push(("OSS_BUCKETS_ENABLED", "false"));
         assert!(read_with(&on).unwrap().unwrap().confirm.is_some());

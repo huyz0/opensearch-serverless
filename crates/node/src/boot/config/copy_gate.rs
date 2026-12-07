@@ -32,18 +32,13 @@ pub(in crate::boot) fn read(
         "enforce" => true,
         other => {
             return Err(format!(
-                "OSS_EBS_PUBLISH_AFTER_COPIES [{other}] must be off, observe or enforce"
+                "serverless.copies.publish_gate [{other}] must be off, observe or enforce"
             ));
         }
     };
     let copies = bounded("OSS_EBS_MIN_COPIES", "2", 1, 8)?;
     // Two zones by default, never more than the copies asked for.
-    let zones = bounded(
-        "OSS_EBS_MIN_ZONES",
-        if copies < 2 { "1" } else { "2" },
-        1,
-        8,
-    )?;
+    let zones = bounded("OSS_EBS_MIN_ZONES", "2", 1, 8)?.min(copies);
     let rule = CopyRule::new(
         usize::try_from(copies).unwrap_or(2),
         usize::try_from(zones).unwrap_or(2),
@@ -123,15 +118,16 @@ mod tests {
             (3, 1)
         );
         assert!(read_with(&[("OSS_EBS_PUBLISH_AFTER_COPIES", "on")]).is_err());
-        assert!(
-            read_with(&[
-                ("OSS_EBS_PUBLISH_AFTER_COPIES", "enforce"),
-                ("OSS_EBS_MIN_COPIES", "1"),
-                ("OSS_EBS_MIN_ZONES", "2"),
-            ])
-            .is_err(),
-            "more zones than copies"
-        );
+        // docs/specs/ebs-settings AC-1: more zones than copies is capped
+        // at the copies, as a running gate caps it, not refused.
+        let capped = read_with(&[
+            ("OSS_EBS_PUBLISH_AFTER_COPIES", "enforce"),
+            ("OSS_EBS_MIN_COPIES", "1"),
+            ("OSS_EBS_MIN_ZONES", "2"),
+        ])
+        .expect("reads")
+        .expect("on");
+        assert_eq!((capped.rule.min_copies(), capped.rule.min_zones()), (1, 1));
         let one = read_with(&[
             ("OSS_EBS_PUBLISH_AFTER_COPIES", "enforce"),
             ("OSS_EBS_MIN_COPIES", "1"),

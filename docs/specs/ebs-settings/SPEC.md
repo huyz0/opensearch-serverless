@@ -1,0 +1,110 @@
+# EBS mode's copy settings as persisted settings
+
+## Serves
+
+[ADR 0900](../../adr/0900-ebs-mode-with-pluggable-state-shard-copy-and-log-durability.md), slice 3. Huy (2026-12-07):
+- operational knobs are OpenSearch-style persisted settings, not environment variables; the environment keeps only bootstrap and node-local values;
+- the minimum copy count is an index-level setting;
+- copy behaviour (concurrency, throughput) is tunable, reusing stock settings where they fit.
+
+Parts 1 to 3 ([ebs-holdings](../ebs-holdings/SPEC.md), [ebs-copy-confirm](../ebs-copy-confirm/SPEC.md), [ebs-drain](../ebs-drain/SPEC.md)) read every knob from `OSS_EBS_*` and `OSS_LOCAL_COPY_*` environment variables.
+
+## Stock settings that fit
+
+Read from OpenSearch `main` (`RecoverySettings`, `ThrottlingAllocationDecider`, `AwarenessAllocationDecider`, `UnassignedInfo`, `IndexMetadata`):
+
+| Stock key | Stock meaning, default, scope | Our knob today |
+|---|---|---|
+| `index.number_of_replicas` | copies beyond the primary; default 1; index, dynamic | `OSS_EBS_MIN_COPIES` (2 = writer + 1); accepted today and dropped (reads back 0) |
+| `index.auto_expand_replicas` | `<min>-<max>` replicas by node count; index, dynamic | none (accepted and stored) |
+| `cluster.routing.allocation.awareness.attributes` (+ `force.<attr>.values`) | spread copies across zone values; cluster, dynamic | `OSS_EBS_MIN_ZONES`; zones already read from the attribute ([zones](../zones/SPEC.md)) |
+| `indices.recovery.max_bytes_per_sec` | node's recovery traffic, in and out; 40mb; node scope, dynamic | `OSS_LOCAL_COPY_BYTES_PER_SECOND` (128 MiB/s) for the holder's copy pace |
+| `indices.recovery.max_concurrent_file_chunks` | parallel chunks per file; 2 (1 to 5); dynamic | none: a holder copies one file at a time |
+| `indices.recovery.max_concurrent_remote_store_streams` | parallel remote-store downloads; cores/2; dynamic | none |
+| `cluster.routing.allocation.node_concurrent_incoming_recoveries` | recoveries into a node at once; 2; dynamic | `OSS_EBS_COPY_CONFIRM_WORKERS` (4) and `_QUEUE` (64) |
+| `cluster.routing.allocation.node_concurrent_outgoing_recoveries` | recoveries out of a node at once; 2; dynamic | the drain's 8 shards at once |
+| `index.unassigned.node_left.delayed_timeout` (+ the cluster default `cluster.routing.allocation.unassigned.node_left.delayed_timeout`) | wait before re-allocating a departed node's copies; 1m; dynamic | none: repair's grace period (part 4) |
+| `index.write.wait_for_active_shards` | copies a write waits for; 1 | none (not used here: our gate is at publish) |
+
+## Options for review
+
+- **O1, the minimum copy count.**
+  - (a) `index.number_of_replicas`, with copies = replicas + 1 (the writer's copy is the primary). With copies on, the count is stored and read back instead of dropped. With copies off it stays dropped, as today. Stock clients send 1, which gives our default of 2. `auto_expand_replicas` is stored but not acted on.
+  - (b) A new `index.serverless.copies.min`, with the cluster default `serverless.copies.min`. `number_of_replicas` keeps reading back 0.
+- **O2, the minimum zone count.**
+  - (a) Derived: with an awareness attribute set, copies must span `min(copies, zones in the fleet with a live search holder)` zones; without one, a single zone.
+  - (b) Explicit: `index.serverless.copies.min_zones` with a cluster default (2).
+  - (c) Both: (a) as the default, (b) to override.
+- **O3, throughput and concurrency.** Reuse the stock keys, each a dynamic cluster setting the node reads through the settings poll:
+  - `indices.recovery.max_bytes_per_sec` paces the holder's copies, node-wide, inbound. Its default stays our measured 128 MiB/s rather than stock's 40mb. The difference is documented.
+  - `indices.recovery.max_concurrent_file_chunks` sets parallel ranged GETs per copy (default 2, 1 to 5).
+  - `node_concurrent_incoming_recoveries` sets copy-confirm lane workers. The lane is built at start, so a change applies at the next start. Default 4, ours, not stock's 2.
+  - `node_concurrent_outgoing_recoveries` sets a drain's or a repair's shards at once (default 8).
+  - Anything stock has no key for gets a `serverless.copies.*` key.
+- **O4, the switches.**
+  - Copy confirm on or off, and the publish gate mode: one static cluster setting, `serverless.copies.mode` (`off`, `observe` or `enforce`), read at start like the other moved knobs. The old variables are ignored, with a warning.
+  - `OSS_LOCAL_COPY_DIR`, `_BYTES` and `_MAX_EXTENTS` stay in the environment: they describe this node's disk.
+- **O5, the confirm deadline.** `serverless.copies.confirm_timeout`, a dynamic time value (default 10s, at most 60s; the drain's barrier waits out the maximum). Stock's `indices.recovery.internal_action_timeout` (15m) is a different thing.
+- **O6, the repair grace period (part 4).** Use `index.unassigned.node_left.delayed_timeout` and its cluster default, as stock does. It is already accepted and stored.
+
+## Decisions
+
+Two design reviews, then a tie-break on O1, the zone override and O4.
+
+- **O1: a new key, not `number_of_replicas`.** The key is `index.serverless.copies.min` (dynamic, index scope). Its cluster default is `serverless.copies.min` (2). The operator's cap is `serverless.copies.max` (dynamic, cluster, default 8, at most 8); a larger value is refused at `PUT`, 400.
+  - `number_of_replicas` stays as [replicas-accepted](../replicas-accepted/SPEC.md) leaves it: accepted, dropped, reads back 0.
+  - Reasons (the tie-break and review A): Logstash, Beats and templates send 1 by habit. Stock's "replicas 0 while loading" advice would silently lower durability. `auto_expand_replicas` `0-all` means nothing as a floor. The read-back would depend on the mode. In the S3-backed mode a habitual 1 would turn on warm copies (disk and GETs) for most tenants.
+  - A copy here is a node's disk copy. The writer's copy counts; in the hybrid mode the object store also counts as one, in a zone of its own, as today (`NodeConfig::object_store_keeps_commits`).
+- **O2: zones from stock's forced awareness, no per-index knob.**
+  - When `cluster.routing.allocation.awareness.force.<attr>.values` is set, copies span `min(copies, the forced values)` zones. A lost zone does not lower the count; that is stock's own guard against losing an AZ.
+  - When it is unset, the cluster setting `serverless.copies.min_zones` (2) is used, capped at the copies.
+  - Deriving zones from live holders alone was refused: losing an AZ in a 2-AZ fleet would silently lower durability.
+- **O3: reuse stock keys whose meaning matches; give the rest a `serverless.copies.*` key.**
+  - `indices.replication.max_bytes_per_sec` paces a holder's confirm copies. Its default, `-1`, falls back to `indices.recovery.max_bytes_per_sec`, which paces drain and repair copies. Both are dynamic. Ours defaults to 128mb, the measured local copy rate, not stock's 40mb; `include_defaults` and the compatibility page say so.
+  - `cluster.routing.allocation.node_concurrent_outgoing_recoveries` sets a drain's or a repair's shards at once. It is read every walk, default 8 here, not stock's 2.
+  - `indices.recovery.remote_store.parallel_download.max_concurrent_parts` sets parallel ranged GETs a copy, once a holder copies in parallel; until then it is not read.
+  - `max_concurrent_file_chunks` (a source pushing chunks) does not fit, and is not used.
+  - `node_concurrent_incoming_recoveries` is not reused for the confirm lane: stock counts recovering shards and changes it live, while ours counts request workers fixed at start. The lane takes `serverless.copies.confirm.workers` (4) and `serverless.copies.confirm.queue` (64), both static, read at start.
+- **O4: two switches.**
+  - The holder is on when `OSS_LOCAL_COPY_DIR` is set, the node's own disk fact, and buckets are off. `OSS_EBS_COPY_CONFIRM` is gone, and named in a warning when set.
+  - The publish gate is `serverless.copies.publish_gate` (`off`, `observe` or `enforce`), a dynamic cluster setting read at every publish. An operator can step back to `observe` in an incident without restarting writers, and a rolling restart has no mixed modes.
+  - `OSS_EBS_PUBLISH_AFTER_COPIES=enforce` with a register that does not say `enforce` refuses to start, so an upgrade never silently lowers durability. Any other old value is ignored with a warning, as for the other moved knobs.
+- **O5:** `serverless.copies.confirm_timeout_millis`, dynamic, 10,000 ms, from 100 to 60,000. It is in milliseconds, not a stock time value ("10s"), because this repo's settings registry has no time kind yet; the other millisecond knobs are named the same way. The 60s maximum is fixed, since the drain's barrier waits it out. A commit's round takes the value once.
+- **O6:** repair's grace period is `index.unassigned.node_left.delayed_timeout`, with stock's cluster default, `cluster.routing.allocation.unassigned.node_left.delayed_timeout` (1m), in part 4. Repair must not read every index's descriptor when a node leaves: the confirm request carries the index's count, and the holder keeps it with its pins.
+
+Not taken here:
+- `cluster.routing.allocation.exclude._name` as the stock drain trigger (a node finding itself excluded starts its drain, at no request cost) goes in a later change, with the zone-level decommission API.
+- Reporting `index.replication.type: SEGMENT`.
+- `wait_for_active_shards` is left as it is.
+
+## How a per-index count reaches the gates
+
+- A publish round reads the shard's rule (copies from the index's settings, capped by the cluster cap; zones as in O2) once, at its start. A raise applies to the next commit.
+- An open writer must see a settings update with no new request. The path the update takes to the publisher is named, and bounded, in the AC that builds it.
+- A drain asks with the larger of the rule when it started and the rule now, so lowering the count never lets a node leave short.
+- More copies than live search holders: under `enforce`, publishes wait as today (`CopiesShort`). Health turns yellow, with the shard counted as unmet, so the stall is visible.
+
+## Build order
+
+- S-a: the cluster settings above, followed live where dynamic: the gate mode and timeout, the paces, the drain's shards; the lane's workers and queue at start. The holder is on with the local copy directory. Old variables refused or warned.
+- S-b: `index.serverless.copies.min`, the cap and the zones, reaching the writer's gate and the drain per index.
+- S-c: unmet copies in health and stats.
+
+## Cost
+
+No new S3 request: cluster settings ride the existing poll (one GET a node per interval), index settings ride the descriptor reads already made.
+
+## Acceptance criteria
+
+S-a-i (the `OSS_EBS_*` knobs as cluster settings, `oss_node::copies_setting`):
+
+- AC-1: `serverless.copies.holder.enabled` (false), `serverless.copies.confirm.workers` (4, 1 to 64) and `serverless.copies.confirm.queue` (64, 1 to 4,096) are read from the cluster register at start. `serverless.copies.publish_gate` (`off`), `serverless.copies.min` (2, 1 to 8), `serverless.copies.min_zones` (2, 1 to 8) and `serverless.copies.confirm_timeout_millis` (10,000, 100 to 60,000) are read there at start too. The variables they replaced (`OSS_EBS_COPY_CONFIRM`, `_WORKERS`, `_QUEUE`, `OSS_EBS_PUBLISH_AFTER_COPIES`, `OSS_EBS_MIN_COPIES`, `_MIN_ZONES`, `OSS_EBS_COPY_DEADLINE_MILLIS`) are ignored and named in a warning. More zones than copies is capped at the copies, never refused.
+- AC-2: `OSS_EBS_PUBLISH_AFTER_COPIES=enforce` with a register that does not say `enforce` refuses the start, naming the setting; any other value is only warned of.
+- AC-3: A writer started with the gate on follows the register while it runs. The mode (`off` included), the copies, the zones and the timeout are read again at each register read, and taken by the next commit's round. A value its setting refuses keeps the one in force, and a removed key takes the default. Booted: a lone writer under `enforce` refuses a write for want of holders, then takes it once `serverless.copies.min` is set to 1 through `PUT /_cluster/settings`, with no restart. A writer started with the gate `off` has no gates until it restarts (documented in the setting).
+
+- AC-4: The holder switch on in the register never stops a node from starting. A node keeping no local copies, a node serving buckets, and a node with no reader (no local copies kept) confirm nothing: the action answers `Off`, and the start warns why.
+- AC-5: A writer started with the gate `off` that reads it on in the register says, at each newer register read, that it must restart to gate. Gates installed after the first register read still take the register's values: they are applied at every read, not only at a newer register (no request).
+
+Deviations from O4, found while building:
+- A writer turns the gate on only at its next start (O4 said "read at every publish"). Every writer would otherwise carry per-shard gates, and pass-wide parallel flushes, from the start; the mode, rule and timeout of a gate that exists follow the register, `off` included, which keeps the incident path (enforce to observe or off with no restart).
+- The holder switch: the holder stays a switch (a cluster setting read at start), not "on whenever `OSS_LOCAL_COPY_DIR` is set". A holder reconciles its holdings record at every start, one GET for each of the 1,024 chunks. Turning it on for every node that keeps local copies would add that cost to nodes that never hold for anyone, against the S3 cost rule; the reviews had not weighed it. A node that cannot hold (AC-4) ignores the switch, warned, rather than refusing to start. Tests and embedders that build a `NodeConfig` with `from_lookup` read the old variables directly and skip the register; the next register read then puts the register's gate settings (often defaults) in force. Only `persisted::node_config`, which `main` uses, reads the register at start. The drain's gates take the rule and timeout at start until S-b makes them per index.
