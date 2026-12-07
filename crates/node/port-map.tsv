@@ -852,3 +852,4 @@ src/snapshot_route/error_contract_tests.rs	new		exercise HTTP error contracts sh
 src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCleanupRepositoryAction.java@3.10.0	repository cleanup route and timeout parameters
 tests/server/tasks_group_by.rs	new		a task listing grouped by node, flat or by parent (docs/specs/node-tasks AC-15)
 tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
+src/ism_route/noop.rs	new		force_merge and index_priority accepted in a policy and skipped at run (docs/specs/ism-noop-actions)
