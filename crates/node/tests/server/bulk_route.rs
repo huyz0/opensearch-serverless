@@ -2,6 +2,8 @@
 
 use crate::support;
 
+mod streaming;
+
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
@@ -69,6 +71,7 @@ impl Routes for Local {
 
 struct Rig {
     server: Server,
+    store: Arc<Emulator>,
     budget: BulkBudget,
     service: Arc<BulkService>,
 }
@@ -79,7 +82,8 @@ fn rig(slice_bytes: usize) -> Rig {
 
 fn rig_in(slice_bytes: usize, memory: &MemoryBudget) -> Rig {
     let store = Arc::new(Emulator::new(1 << 30, 7));
-    let log = NodeLogStore::new(store as Arc<dyn BlobStore>, "", "node-1").expect("names");
+    let log =
+        NodeLogStore::new(Arc::clone(&store) as Arc<dyn BlobStore>, "", "node-1").expect("names");
     let committer = Arc::new(NodeLogCommitter::new(
         log,
         7,
@@ -113,6 +117,7 @@ fn rig_in(slice_bytes: usize, memory: &MemoryBudget) -> Rig {
     let server = Server::start(listener, support::server_config(), router, memory).expect("starts");
     Rig {
         server,
+        store,
         budget,
         service,
     }
