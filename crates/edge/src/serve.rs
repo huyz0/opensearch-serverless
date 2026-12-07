@@ -157,7 +157,7 @@ async fn h2_connection<IO: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             let _guard = guard;
             match kind {
                 Kind::Http => stream::serve(request, respond, alt_svc, shared, subject).await,
-                Kind::Grpc => grpc::serve(request, respond, shared).await,
+                Kind::Grpc => grpc::serve(request, respond, shared, subject).await,
             }
         });
     }
