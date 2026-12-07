@@ -2363,6 +2363,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oss-xmldsig"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "x509-parser",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,1 @@
+<target xmlns:q="urn:q" ID="target" z="&quot;&amp;&lt;>&#x9;&#xA;&#xD;" xml:lang="en" q:a="1"> a &amp; b &lt; c &gt; d &#xD; e "q" 's' <e></e></target>
