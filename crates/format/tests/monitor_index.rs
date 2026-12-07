@@ -306,3 +306,13 @@ fn a_damaged_delegate_list_is_refused() {
         assert!(MonitorIndex::parse(bad.as_bytes()).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn the_index_bound_holds_every_monitor_and_every_delegate_name_at_their_longest() {
+    // 1,000 entries of 768 bytes, and 2,000 delegate names of 255 bytes with
+    // their quotes, comma and one byte spare.
+    assert_eq!(
+        oss_format::MAX_MONITOR_INDEX_BYTES,
+        1000 * 768 + 2000 * (255 + 4)
+    );
+}
