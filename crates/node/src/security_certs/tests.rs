@@ -1,12 +1,12 @@
 //! Tests; compiled only under `#[cfg(test)]` from the parent module.
 
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 
 use oss_format::NodeLease;
 
 use super::*;
 use crate::forward::ForwardError;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn entry(subject: &str, key: bool) -> CertEntry {
     CertEntry {
@@ -296,10 +296,18 @@ fn the_handler_answers_from_the_view_and_refuses_a_bad_request() {
 }
 
 /// Peers that each take `delay` to answer, counting how many are asked at once.
+///
+/// With `hold` set to `(chunk, total)`, a call does not answer until all `total` were asked or a
+/// one-second grace after `chunk` calls were first in flight together, so the most seen at once does
+/// not depend on how fast threads start.
 struct Slow {
     leases: Vec<NodeLease>,
     delay: Duration,
-    now: Mutex<(usize, usize)>,
+    hold: Option<(usize, usize)>,
+    /// In flight, the most in flight at once, how many were asked, and when `chunk` were first
+    /// in flight together.
+    now: Mutex<(usize, usize, usize, Option<Instant>)>,
+    moved: Condvar,
     asked: Mutex<Vec<Duration>>,
 }
 
@@ -318,12 +326,38 @@ impl CertSend for Slow {
         _cert_type: CertType,
         timeout: Duration,
     ) -> Result<String, ForwardError> {
+        self.asked.lock().expect("lock").push(timeout);
         {
             let mut n = self.now.lock().expect("lock");
             n.0 = n.0.saturating_add(1);
             n.1 = n.1.max(n.0);
+            n.2 = n.2.saturating_add(1);
+            self.moved.notify_all();
+            if let Some((chunk, total)) = self.hold {
+                // A call answers once every call was asked, or a grace period after `chunk`
+                // were first in flight together. A correct fan-out is never held past its grace
+                // and always shows exactly `chunk` together; a narrower one never starts the
+                // grace and fails at the ten-second cap. A wider one is seen when its extra calls
+                // start within the grace, so detection of that one depends on timing (it can
+                // only pass wrongly on a very loaded machine, never fail wrongly). The call that
+                // completes the chunk is the one that starts the grace.
+                if n.1 >= chunk && n.3.is_none() {
+                    n.3 = Some(Instant::now());
+                }
+                let started = Instant::now();
+                while n.2 < total
+                    && n.3
+                        .is_none_or(|full| full.elapsed() < Duration::from_secs(1))
+                    && started.elapsed() < Duration::from_secs(10)
+                {
+                    n = self
+                        .moved
+                        .wait_timeout(n, Duration::from_millis(10))
+                        .expect("lock")
+                        .0;
+                }
+            }
         }
-        self.asked.lock().expect("lock").push(timeout);
         std::thread::sleep(self.delay);
         let mut n = self.now.lock().expect("lock");
         n.0 = n.0.saturating_sub(1);
@@ -332,13 +366,23 @@ impl CertSend for Slow {
 }
 
 fn slow(peers: usize, delay: Duration) -> (Certificates, Arc<Slow>) {
+    slow_held(peers, delay, None)
+}
+
+fn slow_held(
+    peers: usize,
+    delay: Duration,
+    hold: Option<(usize, usize)>,
+) -> (Certificates, Arc<Slow>) {
     let leases = (0..=peers)
         .map(|i| NodeLease::new(&format!("n{i:02}"), "e", "127.0.0.1:1", i64::MAX))
         .collect();
     let slow = Arc::new(Slow {
         leases,
         delay,
-        now: Mutex::new((0, 0)),
+        hold,
+        now: Mutex::new((0, 0, 0, None)),
+        moved: Condvar::new(),
         asked: Mutex::new(Vec::new()),
     });
     let certs = Certificates::new("n00", "c");
@@ -349,7 +393,8 @@ fn slow(peers: usize, delay: Duration) -> (Certificates, Arc<Slow>) {
 // docs/specs/security-parity AC-62
 #[test]
 fn peers_are_asked_a_chunk_at_a_time_each_within_what_is_left() {
-    let (certs, slow) = slow(40, Duration::from_millis(50));
+    // Each call waits for the rest of its chunk, so a full chunk is always seen together.
+    let (certs, slow) = slow_held(40, Duration::ZERO, Some((fanout::FANOUT, 40)));
     let body = certs_gather(&certs, None, CertType::Http, Duration::from_secs(10));
     assert!(
         body.contains(r#""total":41,"successful":41,"failed":0"#),
