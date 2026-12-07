@@ -46,7 +46,10 @@ impl Config {
         if self.is_admin(who) {
             return Ok(self.tenant_exists(name)?.then_some(true));
         }
-        let granted = self.authz.tenants_granted(&self.roles_of(who), &[name]);
+        let granted = self.authz.tenants_granted(
+            super::authz::Held::new(&self.roles_of(who), who.permissions),
+            &[name],
+        );
         match granted.get(name) {
             None => Ok(None),
             Some(writable) => Ok(self.tenant_exists(name)?.then_some(*writable)),

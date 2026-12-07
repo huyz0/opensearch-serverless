@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use oss_doc::mapping::json::Json;
 
 use super::Kind;
-use super::authz::{Authz, Filter, Scope};
+use super::authz::{Authz, Filter, Held, Role, Scope};
 use super::source::{Lookup, LookupError, Source};
 use super::stored_audit::StoredAudit;
 use super::stored_config::StoredConfig;
@@ -25,6 +25,9 @@ pub struct Who<'a> {
     pub name: &'a str,
     /// The token's backend roles; `None` for a stored user.
     pub token: Option<&'a [String]>,
+    /// The role an API token carries of its own, held in addition to the roles its backend
+    /// roles map to.
+    pub permissions: Option<&'a Role>,
     /// The attributes the identity carries (`attr.proxy.*`, ...), as the
     /// request's authentication named them.
     pub attributes: &'a [(Box<str>, Box<str>)],
@@ -37,6 +40,7 @@ impl<'a> Who<'a> {
             name,
             token: None,
             attributes: &[],
+            permissions: None,
         }
     }
 
@@ -46,6 +50,15 @@ impl<'a> Who<'a> {
             name,
             token: Some(backend_roles),
             attributes: &[],
+            permissions: None,
+        }
+    }
+
+    /// The same user holding `permissions` as a role of its own.
+    pub fn with_permissions(self, permissions: &'a Role) -> Self {
+        Self {
+            permissions: Some(permissions),
+            ..self
         }
     }
 
@@ -325,12 +338,16 @@ impl Config {
 
     /// Whether `who` holds what `all_access` holds.
     pub fn all_access<'a>(&self, who: impl Into<Who<'a>>) -> bool {
-        self.authz.all_access(&self.roles_of(who))
+        let who = who.into();
+        self.authz
+            .all_access(Held::new(&self.roles_of(who), who.permissions))
     }
 
     /// Whether `who` may take the cluster-level `action`.
     pub fn cluster_allows<'a>(&self, who: impl Into<Who<'a>>, action: &str) -> bool {
-        self.authz.cluster_allows(&self.roles_of(who), action)
+        let who = who.into();
+        self.authz
+            .cluster_allows(Held::new(&self.roles_of(who), who.permissions), action)
     }
 
     /// Whether `who` may take `action` on every one of `indices` (none
@@ -342,13 +359,19 @@ impl Config {
         indices: &[&str],
     ) -> bool {
         let who = who.into();
-        self.authz
-            .indices_allow(&self.roles_of(who), who.name, action, indices)
+        self.authz.indices_allow(
+            Held::new(&self.roles_of(who), who.permissions),
+            who.name,
+            action,
+            indices,
+        )
     }
 
     /// Whether `who` holds `action` on some index pattern.
     pub fn grants_anywhere<'a>(&self, who: impl Into<Who<'a>>, action: &str) -> bool {
-        self.authz.grants_anywhere(&self.roles_of(who), action)
+        let who = who.into();
+        self.authz
+            .grants_anywhere(Held::new(&self.roles_of(who), who.permissions), action)
     }
 
     /// The filter a read of `indices` by `who` carries (document-level
@@ -362,7 +385,7 @@ impl Config {
         let who = who.into();
         let backend = self.backend_roles_of(who);
         self.authz.index_filter(
-            &self.roles_of(who),
+            Held::new(&self.roles_of(who), who.permissions),
             who.name,
             action,
             indices,
@@ -381,7 +404,7 @@ impl Config {
         let who = who.into();
         let backend = self.backend_roles_of(who);
         self.authz.index_scope(
-            &self.roles_of(who),
+            Held::new(&self.roles_of(who), who.permissions),
             who.name,
             action,
             indices,
@@ -439,7 +462,8 @@ impl Config {
             // ALLOC: one request's tenant set, at most the stored tenants.
             names.iter().map(|n| ((*n).to_owned(), true)).collect()
         } else {
-            self.authz.tenants_granted(&self.roles_of(who), &names)
+            self.authz
+                .tenants_granted(Held::new(&self.roles_of(who), who.permissions), &names)
         };
         // ALLOC: one request's tenant name.
         access.insert(who.name.to_owned(), true);
@@ -455,7 +479,10 @@ impl Config {
             return Some(true);
         }
         self.authz
-            .tenants_granted(&self.roles_of(who), &["global_tenant"])
+            .tenants_granted(
+                Held::new(&self.roles_of(who), who.permissions),
+                &["global_tenant"],
+            )
             .get("global_tenant")
             .copied()
     }
