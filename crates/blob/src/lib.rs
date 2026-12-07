@@ -15,6 +15,7 @@
 
 mod children;
 pub mod chunk;
+pub mod copy;
 pub mod cost;
 #[cfg(feature = "emulator")]
 pub mod emulator;
@@ -43,6 +44,7 @@ pub mod usage;
 mod usage_store;
 
 pub use chunk::{ChunkSink, ChunkSource, SliceSource};
+pub use copy::{LocalFirst, RelayCopier, ShardCopier};
 #[cfg(feature = "emulator")]
 pub use emulator::Emulator;
 pub use error::{BlobError, BlobResult};
