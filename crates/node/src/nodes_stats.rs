@@ -58,6 +58,7 @@ const METRICS: &[&str] = &[
     "caches",
     "remote_store",
     "native_memory",
+    "page_cache",
     "native_allocator",
     "concurrency_limiter",
 ];
@@ -268,9 +269,38 @@ impl NodesService {
             out,
             ",\"native_memory\":{{\"total_estimated_bytes\":{native_bytes}}}"
         )?;
+        if let Some(cache) = &self.page_cache {
+            write_page_cache(out, cache)?;
+        }
         out.push(b'}');
         Ok(())
     }
+}
+
+/// The page cache's counters: what the whole-file and spilled reads hold
+/// (`serverless.page_cache.*`), how many opens each path served, the disk
+/// tier's footprint and the store reads.
+fn write_page_cache(
+    out: &mut Vec<u8>,
+    cache: &lucene_store::page_cache::PageCache,
+) -> Result<(), RestError> {
+    let s = cache.stats();
+    write!(
+        out,
+        ",\"page_cache\":{{\"demand_paging_available\":{},\"heap_open_bytes\":{},\"heap_opens\":{},\
+         \"demand_paged_opens\":{},\"spill_open_bytes\":{},\"spill_opens\":{},\
+         \"disk_footprint_bytes\":{},\"store_requests\":{},\"store_fetched_bytes\":{}}}",
+        lucene_store::page_cache::demand_paging_available(),
+        s.heap_open_bytes,
+        s.heap_opens,
+        s.demand_paged_opens,
+        s.spill_open_bytes,
+        s.spill_opens,
+        s.disk_footprint_bytes,
+        s.requests,
+        s.fetched_bytes,
+    )?;
+    Ok(())
 }
 
 /// The `os` section, from the host's figures.
@@ -372,4 +402,37 @@ pub(super) fn routes(router: Router, service: &Arc<NodesService>) -> Result<Rout
         )?;
     }
     Ok(router)
+}
+
+#[cfg(test)]
+mod page_cache_tests {
+    use super::write_page_cache;
+    use lucene_store::page_cache::{PageCache, PageCacheConfig};
+
+    // docs/specs/page-cache-file-limits AC-4
+    #[test]
+    fn the_page_caches_counters_are_reported_as_numbers_beside_whether_demand_paging_works() {
+        let cache = PageCache::new(PageCacheConfig::default()).expect("cache");
+        let mut out = b"{\"x\":0".to_vec();
+        write_page_cache(&mut out, &cache).expect("written");
+        out.push(b'}');
+        let v: serde_json::Value = serde_json::from_slice(&out).expect("JSON");
+        let section = &v["page_cache"];
+        for key in [
+            "heap_open_bytes",
+            "heap_opens",
+            "demand_paged_opens",
+            "spill_open_bytes",
+            "spill_opens",
+            "disk_footprint_bytes",
+            "store_requests",
+            "store_fetched_bytes",
+        ] {
+            assert_eq!(section[key], 0, "{key} of a cache nothing has read");
+        }
+        assert_eq!(
+            section["demand_paging_available"],
+            lucene_store::page_cache::demand_paging_available()
+        );
+    }
 }

@@ -331,3 +331,25 @@ fn the_page_cache_limits_come_from_the_register_and_their_variables_are_ignored_
         "default, not the variable"
     );
 }
+
+// docs/specs/page-cache-file-limits AC-5
+#[test]
+fn a_heap_bound_under_the_floor_is_named_in_a_warning() {
+    let none = |_: &str| None;
+    let said = warnings(
+        &none,
+        &held(&[("serverless.page_cache.heap_bytes", "1048576")]),
+    );
+    assert!(
+        said.iter()
+            .any(|w| w.contains("serverless.page_cache.heap_bytes") && w.contains("16777216")),
+        "{said:?}"
+    );
+    for fine in ["0", "16777216", "33554432"] {
+        let quiet = warnings(&none, &held(&[("serverless.page_cache.heap_bytes", fine)]));
+        assert!(
+            quiet.iter().all(|w| !w.contains("heap_bytes")),
+            "{fine}: {quiet:?}"
+        );
+    }
+}

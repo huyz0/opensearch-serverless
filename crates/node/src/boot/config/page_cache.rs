@@ -120,7 +120,7 @@ pub(in crate::boot) fn read(
 }
 
 /// The least a heap bound may be: a node's pinned files alone come near it.
-const MIN_HEAP_BYTES: u64 = 16 << 20;
+pub(in crate::boot) const MIN_HEAP_BYTES: u64 = 16 << 20;
 
 /// What tunes the page cache besides its tier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
