@@ -21,6 +21,7 @@ mod schema;
 mod source;
 mod stored_audit;
 mod stored_config;
+mod tenant_held;
 mod validate;
 
 pub use account::{

@@ -137,10 +137,11 @@ pub fn access(
             // ALLOC: one refusal, fixed global name.
             .ok_or_else(|| Refusal::Forbidden(name.to_owned()));
     }
-    let (_, writable) = config
-        .tenant_access(who)
-        .into_iter()
-        .find(|(held, _)| held == name)
+    // A lookup that failed is a refusal, never a grant.
+    let writable = config
+        .tenant_held(who, name)
+        .ok()
+        .flatten()
         // ALLOC: one refusal, bounded by the parsed tenant header.
         .ok_or_else(|| Refusal::Forbidden(name.to_owned()))?;
     if !view.enabled {

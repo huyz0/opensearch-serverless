@@ -168,3 +168,104 @@ fn the_node_looks_a_moved_users_up_by_name_and_bounds_cold_lookups() {
     // A cached name still answers when the budget is spent.
     assert!(config.user_checked("user-1000").expect("cached").is_some());
 }
+
+/// A rig whose tenants set holds exactly 1000 names.
+fn full_tenants() -> crate::security_route::Rig {
+    let r = rig();
+    let set = DocSet::new(
+        Arc::clone(&r.store) as Arc<dyn BlobStore>,
+        "",
+        DocKind::SecurityTenants,
+    )
+    .expect("set");
+    let mut marker = vec![0u8; BUF];
+    for i in 0..1000 {
+        set.put(
+            &format!("tenant-{i}"),
+            br#"{"description":"d"}"#,
+            false,
+            &mut marker,
+        )
+        .expect("seeds");
+    }
+    r
+}
+
+#[test]
+fn the_1001st_tenant_moves_the_set_and_lists_by_page() {
+    let r = full_tenants();
+    let put = call(
+        &r,
+        "PUT",
+        &format!("{API}/tenants/tenant-1000"),
+        Some(r#"{"description":"new"}"#),
+    );
+    assert_eq!(put.0, 201, "{}", put.1);
+    for name in ["tenant-1", "tenant-1000"] {
+        let read = call(&r, "GET", &format!("{API}/tenants/{name}"), None);
+        assert_eq!(read.0, 200, "{}", read.1);
+    }
+    assert_eq!(call(&r, "GET", &format!("{API}/tenants"), None).0, 400);
+    let mut count = 0;
+    let mut from = 0u64;
+    loop {
+        let page = call(
+            &r,
+            "GET",
+            &format!("{API}/tenants?size=500&from={from}"),
+            None,
+        );
+        assert_eq!(page.0, 200, "{}", page.1);
+        let json: serde_json::Value = serde_json::from_str(&page.1).expect("json");
+        let object = json.as_object().expect("object");
+        count += object.keys().filter(|k| k.starts_with("tenant-")).count();
+        match object.get("_next_from").and_then(serde_json::Value::as_u64) {
+            Some(next) => from = next,
+            None => break,
+        }
+    }
+    assert_eq!(count, 1001);
+}
+
+#[test]
+fn a_requested_tenant_is_checked_by_name_in_a_moved_set() {
+    let r = full_tenants();
+    call(
+        &r,
+        "PUT",
+        &format!("{API}/tenants/tenant-1000"),
+        Some(r#"{"description":"n"}"#),
+    );
+    let now = Arc::new(AtomicU64::new(1_000_000));
+    let clock: Clock = {
+        let now = Arc::clone(&now);
+        Arc::new(move || now.load(Ordering::SeqCst))
+    };
+    let blobs = Arc::clone(&r.store) as Arc<dyn BlobStore>;
+    let budget = MemoryBudget::new(
+        &BudgetConfig::new(128 << 20)
+            .with_pool(Pool::RequestBodies, 64 << 20)
+            .expect("fits"),
+    );
+    let state = SecurityState::new(
+        &blobs,
+        "",
+        BUF,
+        10_000,
+        (
+            "admin".to_owned(),
+            bcrypt::hash("Adm1n!Password", 4).expect("hash"),
+        ),
+        &budget,
+        clock,
+    )
+    .expect("state");
+    let config = state.config().expect("config");
+    assert_eq!(config.tenant_held("admin", "tenant-1000"), Ok(Some(true)));
+    assert_eq!(config.tenant_held("admin", "tenant-7"), Ok(Some(true)));
+    assert_eq!(config.tenant_held("admin", "no-such-tenant"), Ok(None));
+    assert_eq!(config.tenant_held("admin", "global_tenant"), Ok(Some(true)));
+    // Someone with no role granting it holds nothing, and their own private tenant is theirs.
+    assert_eq!(config.tenant_held("carol", "tenant-7"), Ok(None));
+    assert_eq!(config.tenant_held("carol", "carol"), Ok(Some(true)));
+}

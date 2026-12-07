@@ -15,3 +15,8 @@ Slice 2, run 2026-12-07 in a Linux sandbox: `cargo test -p oss-node --all-featur
 - AC-8: `the_1001st_user_moves_the_set_and_every_route_still_answers`
 - AC-9: `a_moved_list_needs_a_page_and_pages_cover_every_user_once`
 - AC-10: `the_node_looks_a_moved_users_up_by_name_and_bounds_cold_lookups`, `the_bucket_allows_a_burst_then_the_refill_rate`
+
+Slice 3, run 2026-12-07 in a Linux sandbox: `cargo test -p oss-node --all-features --test server security_directory`. Written with the code, not seen failing first.
+
+- AC-11: `the_1001st_tenant_moves_the_set_and_lists_by_page`
+- AC-12: `a_requested_tenant_is_checked_by_name_in_a_moved_set`
