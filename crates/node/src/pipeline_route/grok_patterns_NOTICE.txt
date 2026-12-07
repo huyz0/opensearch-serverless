@@ -1,0 +1,8 @@
+Notice for the Grok pattern data bundled from OpenSearch 3.10.0.
+
+OpenSearch (https://opensearch.org/)
+Copyright OpenSearch Contributors
+
+This product includes software developed by
+Elasticsearch (http://www.elastic.co).
+Copyright 2009-2018 Elasticsearch

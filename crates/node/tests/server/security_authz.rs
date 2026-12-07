@@ -3,6 +3,9 @@
 #[path = "security_authz/script_discovery.rs"]
 mod script_discovery;
 
+#[path = "security_authz/grok_discovery.rs"]
+mod grok_discovery;
+
 #[path = "security_authz/task_result_delete.rs"]
 mod task_result_delete;
 

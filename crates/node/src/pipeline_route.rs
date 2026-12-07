@@ -6,6 +6,8 @@
 //! `oss-coordinator`'s `pipeline_admin`; and `_simulate`, which runs a stored
 //! or an inline pipeline over sample documents and stores nothing.
 
+mod grok_discovery;
+
 use std::sync::Arc;
 
 use oss_blob::BlobStore;
@@ -170,7 +172,7 @@ fn failed(e: &MetaError) -> RestError {
 ///
 /// A route registered twice.
 pub fn routes(router: Router, service: &Arc<PipelineService>) -> Result<Router, RouteError> {
-    let mut router = router;
+    let mut router = grok_discovery::routes(router)?;
     for method in [Method::Put, Method::Post, Method::Get, Method::Delete] {
         let service = Arc::clone(service);
         router = router.route(

@@ -212,3 +212,75 @@ fn a_simulation_reads_the_set_once_and_an_inline_one_not_at_all() {
     assert_eq!(total(&r), before, "an inline simulation makes no request");
     assert_eq!(r.store.meter().count(S3Op::List), 0);
 }
+
+#[test]
+fn grok_discovery_streams_the_whole_bank_in_default_and_sorted_order() {
+    use oss_doc::mapping::json::{Json, parse};
+
+    let r = rig();
+    let total = || -> u64 { S3Op::ALL.iter().map(|op| r.store.meter().count(*op)).sum() };
+    let before = total();
+    let default = call(&r, "GET", "/_ingest/processor/grok", None);
+    let sorted = call(&r, "GET", "/_ingest/processor/grok?s", None);
+    for reply in [&default, &sorted] {
+        assert_eq!(reply.status, 200, "{}", text(reply));
+        assert_eq!(
+            reply.header("content-type"),
+            Some("application/json; charset=UTF-8")
+        );
+    }
+    let normal = parse(&default.body).unwrap();
+    let ordered = parse(&sorted.body).unwrap();
+    let Some(Json::Obj(normal)) = normal.get("patterns") else {
+        panic!("a pattern map is required")
+    };
+    let Some(Json::Obj(ordered)) = ordered.get("patterns") else {
+        panic!("a pattern map is required")
+    };
+    assert_eq!(normal.len(), 312);
+    assert_eq!(normal.first().unwrap().0, "S3_REQUEST_LINE");
+    assert_eq!(ordered.first().unwrap().0, "BACULA_CAPACITY");
+    assert!(ordered.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    let mut normal: Vec<_> = normal.iter().collect();
+    normal.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    assert!(normal.into_iter().eq(ordered));
+    let filtered = call(
+        &r,
+        "GET",
+        "/_ingest/processor/grok?s=true&filter_path=patterns.WORD",
+        None,
+    );
+    assert_eq!(filtered.status, 200, "{}", text(&filtered));
+    assert_eq!(text(&filtered), r#"{"patterns":{"WORD":"\\b\\w+\\b"}}"#);
+    assert_eq!(total(), before);
+}
+
+#[test]
+fn grok_discovery_validates_the_stock_sort_option() {
+    let r = rig();
+    for (query, reason) in [
+        (
+            "?s=wrong",
+            "Failed to parse value [wrong] as only [true] or [false] are allowed.",
+        ),
+        (
+            "?s=wrong&ecs_compatibility=v1",
+            "Failed to parse value [wrong] as only [true] or [false] are allowed.",
+        ),
+        (
+            "?ecs_compatibility=v1",
+            "contains unrecognized parameter: [ecs_compatibility]",
+        ),
+    ] {
+        let reply = call(&r, "GET", &format!("/_ingest/processor/grok{query}"), None);
+        assert_eq!(reply.status, 400, "{}", text(&reply));
+        assert!(text(&reply).contains(reason), "{}", text(&reply));
+    }
+    let nonbreaking = call(&r, "GET", "/_ingest/processor/grok?s=%C2%A0", None);
+    assert_eq!(nonbreaking.status, 400, "{}", text(&nonbreaking));
+    for sort in ["s=false", "s=%20", "s=%1C"] {
+        let reply = call(&r, "GET", &format!("/_ingest/processor/grok?{sort}"), None);
+        assert_eq!(reply.status, 200, "{}", text(&reply));
+        assert!(text(&reply).starts_with(r#"{"patterns":{"S3_REQUEST_LINE":"#));
+    }
+}

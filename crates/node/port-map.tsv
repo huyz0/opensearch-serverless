@@ -180,6 +180,7 @@ src/template_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverl
 src/template_route/simulation.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestSimulateIndexTemplateAction.java@3.10.0	template previews from request-local candidates and two read-only snapshots
 tests/server/security_authz/template_preview.rs	new		authorization socket assertions for the endpoint
 src/pipeline_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/PipelineHandler.java	the _ingest/pipeline put, get and delete routes over the document set; simulate is not here
+src/pipeline_route/grok_discovery.rs	port	modules/ingest-common/src/main/java/org/opensearch/ingest/common/GrokProcessorGetAction.java@3.10.0	serve the built-in Grok pattern bank in default or sorted order
 src/usage_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/UsageHandler.java@feature/serverlessshell	GET /_serverless/usage: node id, clock, and each index's cost units, requests and bytes
 src/snapshot_route.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/rest/SnapshotHandler.java	the read-only _snapshot routes over the snapshot reader
 src/snapshot_route/status.rs	new		the stock RestSnapshotsStatusAction paths and parameters over native capture records

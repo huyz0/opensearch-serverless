@@ -13,6 +13,11 @@ const SNAPSHOT_STATUS: Rule = Rule::Cluster("cluster:admin/snapshot/status");
 pub(super) const RULES: &[(&[Method], &str, Rule)] = &[
     (
         &[Method::Get],
+        "/_ingest/processor/grok",
+        Rule::Cluster("cluster:admin/ingest/processor/grok/get"),
+    ),
+    (
+        &[Method::Get],
         "/_script_language",
         Rule::Cluster("cluster:admin/script_language/get"),
     ),
