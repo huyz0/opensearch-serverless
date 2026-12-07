@@ -243,6 +243,7 @@ pub mod pack_holds;
 pub mod pack_pass;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod page_cache_disk;
+pub mod page_cache_setting;
 #[cfg(feature = "reader")]
 pub mod painless_setting;
 #[cfg(all(feature = "writer", feature = "coordinator"))]

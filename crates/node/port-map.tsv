@@ -846,3 +846,4 @@ tests/nodes_routes/cluster_stats_selectors.rs	new		cluster stats selector and va
 src/nodes_stats/cluster/node_selectors.rs	port	server/src/main/java/org/opensearch/cluster/node/DiscoveryNodes.java@3.10.0	resolves ordered node name, host, attribute and role selectors over held leases
 src/snapshot_route/error_contract_tests.rs	new		exercise HTTP error contracts shared by snapshot and repository routes
 src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCleanupRepositoryAction.java@3.10.0	repository cleanup route and timeout parameters
+src/page_cache_setting.rs	new		the page cache file limits; lucene-rust exposes them and the shell has no page cache
