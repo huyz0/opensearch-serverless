@@ -20,6 +20,7 @@ mod ad_tasks;
 mod ad_top;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod alerting_actions;
+mod alerting_comments_stock;
 mod alerting_docs;
 mod alerting_execute;
 mod alerting_findings;
