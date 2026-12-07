@@ -92,6 +92,8 @@ pub struct Authenticator {
     /// Failed tokens in the current window: one shared bucket, so forged
     /// subjects grow nothing.
     token_failures: Mutex<(u64, u32)>,
+    /// The trusted-proxy and anonymous domains in front of the others.
+    pub(crate) front: crate::security_proxy::Front,
 }
 
 /// The cost a bcrypt hash asks for (`$2b$12$...`); past the cap when it is
@@ -142,6 +144,7 @@ impl Authenticator {
             directory_passed: Mutex::new(HashMap::new()),
             checked: AtomicU64::new(0),
             token_failures: Mutex::new((0, 0)),
+            front: crate::security_proxy::Front::default(),
         }
     }
 

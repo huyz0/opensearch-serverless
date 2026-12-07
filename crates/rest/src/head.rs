@@ -51,6 +51,23 @@ impl Head {
         };
         self.headers.retain(|(n, _)| !named(n));
     }
+
+    /// Copies into `out` every header `pick` names a claim for, and removes those it marks
+    /// `true`, so nothing that reads headers later sees them.
+    pub(crate) fn take_claims<C: Copy>(
+        &mut self,
+        buf: &[u8],
+        pick: impl Fn(&[u8]) -> Option<(C, bool)>,
+        out: &mut Vec<(C, Range<usize>, Range<usize>)>,
+    ) {
+        self.headers.retain(|(n, v)| match pick(&buf[n.clone()]) {
+            Some((claim, strip)) => {
+                out.push((claim, n.clone(), v.clone()));
+                !strip
+            }
+            None => true,
+        });
+    }
 }
 
 /// The head's limits.

@@ -186,6 +186,7 @@ impl Local {
             ),
             renamed: None,
             index_map: None,
+            remote: None,
         };
         // ALLOC: the reply, at most MAX_REPLY_BYTES (the writer refuses past it).
         let mut out = Capped(Vec::new());

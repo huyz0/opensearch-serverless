@@ -337,7 +337,7 @@ impl RouteAuthorizer {
             pattern: Some(req.pattern()),
             status: denial.map(|d| d.status),
             source: None,
-            remote: None,
+            remote: req.remote_address().map(|a| a.ip()),
         });
     }
 }

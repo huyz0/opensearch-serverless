@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use oss_blob::BlobStore;
 use oss_coordinator::security::{
-    Answer, Kind, Who, authinfo_in, builtin, deleted, missing, needs_credentials, password_ok,
-    protection, read_builtin, render, saved, validate, weak_password, with_hash,
+    Answer, Kind, builtin, deleted, missing, needs_credentials, password_ok, protection,
+    read_builtin, render, saved, validate, weak_password, with_hash,
 };
 use oss_doc::mapping::json::{Json, parse};
 use oss_format::{DocKind, MAX_DOC_BYTES};
@@ -20,12 +20,16 @@ use oss_rest::{JSON, Method, Request, Response, RestError, RouteError, Router};
 mod account;
 mod admin;
 mod audit;
+mod authinfo;
 mod compat;
 mod dashboards;
 mod dirs;
 mod patch;
 mod probes;
 mod stored;
+
+pub use authinfo::authinfo_route;
+pub(crate) use authinfo::who_of;
 
 pub use account::account_routes;
 pub use admin::{admin_refusal, config_routes};
@@ -247,6 +251,9 @@ impl SecurityService {
         marker: &mut [u8],
         doc: &mut [u8],
     ) -> Result<Answer, RestError> {
+        if let Some(answer) = reserved_user(kind, name) {
+            return Ok(answer);
+        }
         if kind == Kind::InternalUsers
             && let Err(answer) = self.credentials(&mut stored, existing)
         {
@@ -431,6 +438,13 @@ pub fn routes(router: Router, service: &Arc<SecurityService>) -> Result<Router, 
     Ok(router)
 }
 
+/// The refusal of a stored user named as the anonymous user, which anonymous requests act
+/// as: a stored user of that name would share what is kept by user name with them.
+pub(crate) fn reserved_user(kind: Kind, name: &str) -> Option<Answer> {
+    (kind == Kind::InternalUsers && name == crate::security_guard::ANONYMOUS_USER)
+        .then(|| oss_coordinator::security::account_reserved(name))
+}
+
 /// Registers the security document, authinfo, configuration, and account routes.
 ///
 /// # Errors
@@ -456,45 +470,4 @@ pub fn all(
             "/_plugins/_security",
             LEGACY_WARNING,
         )
-}
-
-/// `GET` and `POST /_plugins/_security/authinfo`: who the caller is, its
-/// roles and tenants, as the plugin answers.
-///
-/// # Errors
-///
-/// A route registered twice.
-pub fn authinfo_route(router: Router, state: &Arc<SecurityState>) -> Result<Router, RouteError> {
-    let get = authinfo_one(router, state, Method::Get)?;
-    authinfo_one(get, state, Method::Post)
-}
-
-fn authinfo_one(
-    router: Router,
-    state: &Arc<SecurityState>,
-    m: Method,
-) -> Result<Router, RouteError> {
-    let state = Arc::clone(state);
-    router.route(
-        m,
-        "/_plugins/_security/authinfo",
-        &[],
-        move |req: &mut Request<'_>, resp: &mut Response<'_>| {
-            let config = state.config().map_err(|_| {
-                refuse(
-                    503,
-                    "security_exception",
-                    "the security configuration is unavailable",
-                )
-            })?;
-            let body = authinfo_in(&config, who_of(req), req.header("securitytenant"));
-            resp.send(200, JSON, body.as_bytes())
-        },
-    )
-}
-
-/// Who `req` acts as; no one when no guard ran.
-pub(crate) fn who_of<'r>(req: &'r Request<'_>) -> Who<'r> {
-    req.identity()
-        .map_or(Who::stored(""), crate::security_who::who)
 }

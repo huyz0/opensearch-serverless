@@ -15,6 +15,8 @@ pub struct Admission<'a> {
     pub(crate) authorization: Option<&'a str>,
     pub(crate) facts: Option<&'a crate::preface::EdgeFacts>,
     pub(crate) tenant: RequestedTenant<'a>,
+    pub(crate) query: &'a str,
+    pub(crate) proxy: Option<&'a crate::proxy_claims::ProxyClaims<'a>>,
 }
 
 impl<'a> Admission<'a> {
@@ -53,6 +55,21 @@ impl<'a> Admission<'a> {
     pub fn tenant(&self) -> RequestedTenant<'a> {
         self.tenant
     }
+
+    /// The value of query parameter `name`, percent-decoded, the last if repeated as stock
+    /// reads it; `None` when absent or when it does not decode.
+    pub fn query_param(&self, name: &str) -> Option<std::borrow::Cow<'a, str>> {
+        let raw = self.query.split('&').rev().find_map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (crate::query::decode_component(key, true).ok()? == name).then_some(value)
+        })?;
+        crate::query::decode_component(raw, true).ok()
+    }
+
+    /// The proxy headers taken out of the request, when a proxy domain is configured.
+    pub fn proxy_claims(&self) -> Option<&'a crate::proxy_claims::ProxyClaims<'a>> {
+        self.proxy
+    }
 }
 
 /// Who a request acts as: a name, and for a request a token vouched for the
@@ -62,6 +79,8 @@ impl<'a> Admission<'a> {
 pub struct Identity {
     name: Arc<str>,
     token_roles: Option<Arc<[String]>>,
+    attributes: Arc<[(Box<str>, Box<str>)]>,
+    forwarded_for: Option<Option<std::net::SocketAddr>>,
 }
 
 impl Identity {
@@ -70,6 +89,8 @@ impl Identity {
         Arc::new(Self {
             name,
             token_roles: None,
+            attributes: Arc::new([]),
+            forwarded_for: None,
         })
     }
 
@@ -78,7 +99,45 @@ impl Identity {
         Arc::new(Self {
             name,
             token_roles: Some(backend_roles.into()),
+            attributes: Arc::new([]),
+            forwarded_for: None,
         })
+    }
+
+    /// A user a trusted proxy vouched for: its backend roles, its attributes (named as stock
+    /// names them, `attr.proxy.<name>`) and the client address the proxy forwarded:
+    /// `None` when it forwarded none, `Some(None)` when what it forwarded did not parse.
+    pub fn proxied(
+        name: Arc<str>,
+        backend_roles: Vec<String>,
+        attributes: Vec<(Box<str>, Box<str>)>,
+        forwarded_for: Option<Option<std::net::SocketAddr>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            name,
+            token_roles: Some(backend_roles.into()),
+            attributes: attributes.into(),
+            forwarded_for,
+        })
+    }
+
+    /// The value of attribute `name`, if the identity carries it.
+    pub fn attribute(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(n, _)| &**n == name)
+            .map(|(_, v)| &**v)
+    }
+
+    /// The names of the attributes the identity carries, in order.
+    pub fn attribute_names(&self) -> impl Iterator<Item = &str> {
+        self.attributes.iter().map(|(n, _)| &**n)
+    }
+
+    /// The client address a trusted proxy forwarded for this identity: `None` when it
+    /// forwarded none, `Some(None)` when what it forwarded did not parse.
+    pub fn forwarded_for(&self) -> Option<Option<std::net::SocketAddr>> {
+        self.forwarded_for
     }
 
     /// The user's name.

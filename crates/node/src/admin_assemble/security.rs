@@ -108,13 +108,15 @@ pub(super) fn security(
         .with_system(crate::security_authz::SystemGuard::new(
             &config.system_index_patterns,
         ));
-    let mut authenticator =
-        Authenticator::new(Arc::clone(&state), clock).with_domain(config.security_jwt.as_ref());
+    let mut authenticator = Authenticator::new(Arc::clone(&state), Arc::clone(&clock))
+        .with_domain(config.security_jwt.as_ref())
+        .with_front(&config.security_front, clock);
     if let Some(settings) = &config.security_ldap {
         let directory =
             crate::security_ldap::Ldap::new(settings.clone()).map_err(AssembleError::Security)?;
         authenticator = authenticator.with_directory(directory);
     }
+    let router = crate::security_proxy::proxy_headers(router, &authenticator);
     let guard = AuthGuard(Arc::new(authenticator), Some(Arc::clone(&audit)));
     let router = router
         .with_guard(Arc::new(guard))

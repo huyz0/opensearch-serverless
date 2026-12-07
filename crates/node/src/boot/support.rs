@@ -216,6 +216,8 @@ pub(super) fn apply_janitor_and_hibernation(
     node.security = config.security;
     node.security_admin.clone_from(&config.security_admin);
     node.security_jwt.clone_from(&config.security_jwt);
+    node.security_ldap.clone_from(&config.security_ldap);
+    node.security_front.clone_from(&config.security_front);
     node.security_refresh_millis = config.security_refresh_millis;
     node.security_audit.clone_from(&config.security_audit);
     node.evict_headroom_percent = config.evict_headroom_percent;
