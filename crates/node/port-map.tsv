@@ -870,6 +870,11 @@ src/copy_confirm/group.rs	new		group commit of holdings adds from concurrent con
 src/copy_confirm/tests.rs	new		the copy confirm holder and handler tests and their fakes
 src/copy_confirm/tests/batch.rs	new		the copy confirm tests of group commit, names refused before a copy and record errors
 src/copy_gate.rs	new		the writer's copy gate: holders asked before a commit swap (docs/specs/ebs-copy-confirm)
+src/ebs_drain.rs	new		a draining holder's evacuation of its held shards in EBS mode: barrier, asks, register re-read, release
+src/ebs_drain/seams.rs	new		what a drain runs over and reports: its seams and status
+src/ebs_drain/tests.rs	new		the drain's test fakes: held shards, registers, the record and a scripted link
+src/ebs_drain/tests/asks.rs	new		the drain's tests of what it asks, of whom, and when a shard goes
+src/ebs_drain/tests/walks.rs	new		the drain's tests of the barrier, waiting shards, backoff, stop and the final reconcile
 src/copy_gate/link.rs	new		the signed transport call that asks one holder to confirm
 src/copy_gate/holder.rs	new		asking one holder for one commit, whole or increment
 src/copy_gate/plan.rs	new		what a writer sends one holder: whole list, increment or nothing

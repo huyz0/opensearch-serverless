@@ -76,3 +76,38 @@ fn ac3_a_held_shards_index_name_survives_a_restart() {
     want.push(("i/1".to_owned(), Some("metrics".into())));
     assert_eq!(held, want);
 }
+
+// docs/specs/ebs-drain AC-8
+#[test]
+fn ac8_the_sets_kept_at_a_generation_or_above_are_listed_in_order() {
+    let dir = TempDir::new("pins-from");
+    let s3 = s3();
+    let copies = start(&dir, &s3, 1 << 20, 100);
+    let shard = ("i/0", Some("logs"));
+    copies
+        .copy(shard, key(1, 5), Files::Whole, &[file("seg/a", 0, 1_000)])
+        .unwrap();
+    copies
+        .copy(
+            shard,
+            key(1, 6),
+            Files::Over(key(1, 5)),
+            &[file("pack/p", 0, 500)],
+        )
+        .unwrap();
+    let from = |g| {
+        copies
+            .sets_from("i/0", g)
+            .into_iter()
+            .map(|(k, files)| (k.generation, files.to_vec()))
+            .collect::<Vec<_>>()
+    };
+    let six = vec![file("pack/p", 0, 500), file("seg/a", 0, 1_000)];
+    assert_eq!(
+        from(5),
+        [(5, vec![file("seg/a", 0, 1_000)]), (6, six.clone())]
+    );
+    assert_eq!(from(6), [(6, six)]);
+    assert!(from(7).is_empty());
+    assert!(copies.sets_from("i/9", 0).is_empty());
+}

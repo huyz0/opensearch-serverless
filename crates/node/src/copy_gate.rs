@@ -11,10 +11,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use oss_cluster::copies::{Confirmation, CopyRule, enough, holders_to_ask};
+use oss_cluster::copies::{Confirmation, CopyRule, WriterCopy, enough_with, holders_to_ask_with};
 use oss_cluster::placement::{ROLE_SEARCH, ShardKey, readers_for};
 use oss_format::{NodeLease, ShardRef};
-use oss_transport::actions::copy_confirm::{CopyConfirmRequest, CopyConfirmResponse};
+use oss_transport::actions::copy_confirm::{CopyConfirmRequest, CopyConfirmResponse, CopyFile};
 use oss_writer::publish::{CopyGate, GateCommit, GateVerdict};
 
 use crate::push_link::Leases;
@@ -232,8 +232,14 @@ impl ShardGate {
 
     /// The shard's live search nodes other than this one, in placement
     /// order, cut at a few times the most the rule asks; the whole ranking
-    /// when the cut spans fewer zones than the rule needs.
-    fn ranked<'a>(&self, leases: &'a [NodeLease], now_millis: i64) -> Vec<&'a str> {
+    /// when the cut and `writer`'s copy span fewer zones than the rule
+    /// needs.
+    fn ranked<'a>(
+        &self,
+        writer: WriterCopy<'_>,
+        leases: &'a [NodeLease],
+        now_millis: i64,
+    ) -> Vec<&'a str> {
         let g = &self.gates;
         let key = ShardKey::new(&self.index, i32::try_from(self.shard).unwrap_or(i32::MAX));
         let live = || {
@@ -243,14 +249,22 @@ impl ShardGate {
         };
         let limit = g.config.rule.max_asked().saturating_mul(RANKED_PER_ASKED);
         let cut = readers_for(key, live(), ROLE_SEARCH, limit);
+        let (copy, zone) = match writer {
+            WriterCopy::Node(node) => (true, lease_of(leases, node).and_then(NodeLease::zone)),
+            WriterCopy::Regional => (true, None),
+            WriterCopy::Absent => (false, None),
+        };
         // ALLOC: one zone a node of the cut, at most the cut.
         let zones: std::collections::BTreeSet<&str> = cut
             .iter()
             .filter_map(|n| lease_of(leases, n).and_then(NodeLease::zone))
-            .chain(lease_of(leases, &g.node_id).and_then(NodeLease::zone))
+            .chain(zone)
             .collect();
-        // The writer's copy spans one zone, named or not.
-        if cut.len() < limit || zones.len().max(1) >= g.config.rule.min_zones() {
+        // A writer's copy spans one zone, named or not; the regional copy
+        // one apart from every node's.
+        let regional = usize::from(writer == WriterCopy::Regional);
+        let spanned = zones.len().max(usize::from(copy)).saturating_add(regional);
+        if cut.len() < limit || spanned >= g.config.rule.min_zones() {
             return cut;
         }
         readers_for(key, live(), ROLE_SEARCH, leases.len())
@@ -275,9 +289,11 @@ impl ShardGate {
         }
     }
 
-    /// The holders the rule asks over `leases`, skipping `excluded`.
+    /// The holders the rule asks over `leases` besides `writer`'s copy,
+    /// skipping `excluded`.
     fn to_ask<'a>(
         &self,
+        writer: WriterCopy<'_>,
         ranked: &[&'a str],
         excluded: &[String],
         leases: &[NodeLease],
@@ -286,14 +302,7 @@ impl ShardGate {
         // ALLOC: one name a holder excluded.
         let excluded: Vec<&str> = excluded.iter().map(String::as_str).collect();
         let g = &self.gates;
-        holders_to_ask(
-            g.config.rule,
-            &g.node_id,
-            ranked,
-            &excluded,
-            leases,
-            now_millis,
-        )
+        holders_to_ask_with(g.config.rule, writer, ranked, &excluded, leases, now_millis)
     }
 
     fn decide(&self, commit: &GateCommit<'_>, deadline: Instant) -> GateVerdict {
@@ -306,15 +315,28 @@ impl ShardGate {
         let Ok(all) = plan::resolve(&g.base, &shard, commit.entries) else {
             return GateVerdict::Short;
         };
-        let key = (commit.term, commit.generation);
+        let writer = WriterCopy::Node(&g.node_id);
+        self.decide_files(writer, (commit.term, commit.generation), &all, deadline)
+    }
+
+    /// Asks holders to keep the commit at `key` whose extents are `all`,
+    /// until they and `writer`'s copy are enough or `deadline` passes.
+    fn decide_files(
+        &self,
+        writer: WriterCopy<'_>,
+        key: plan::Key,
+        all: &Arc<[CopyFile]>,
+        deadline: Instant,
+    ) -> GateVerdict {
+        let g = &self.gates;
         let leases = g.leases.current();
-        let ranked = self.ranked(&leases, (g.clock)());
+        let ranked = self.ranked(writer, &leases, (g.clock)());
         let mut excluded = self.cooling(Instant::now());
         // ALLOC: one entry a holder that confirmed, at most the rule's asked.
         let mut confirmed: Vec<(String, String)> = Vec::new();
         for round in 0..2 {
             let ask: Vec<&NodeLease> = self
-                .to_ask(&ranked, &excluded, &leases, (g.clock)())
+                .to_ask(writer, &ranked, &excluded, &leases, (g.clock)())
                 .into_iter()
                 .filter(|n| !confirmed.iter().any(|(c, _)| c == n))
                 .filter_map(|n| lease_of(&leases, n))
@@ -328,7 +350,7 @@ impl ShardGate {
                     .substitutes
                     .fetch_add(ask.len() as u64, Ordering::Relaxed);
             }
-            let answers = self.ask_all(&ask, key, &all, deadline);
+            let answers = self.ask_all(&ask, key, all, deadline);
             let mut stale = false;
             for (node, answer) in answers {
                 match answer {
@@ -347,7 +369,7 @@ impl ShardGate {
             if stale {
                 return GateVerdict::Stale;
             }
-            if self.enough_now(&confirmed) {
+            if self.enough_now(writer, &confirmed) {
                 return GateVerdict::Enough;
             }
             if Instant::now() >= deadline {
@@ -356,7 +378,7 @@ impl ShardGate {
         }
         // Nobody left to ask, perhaps nobody at all: the writer's own copy
         // may be enough (a rule of one copy in one zone).
-        if self.enough_now(&confirmed) {
+        if self.enough_now(writer, &confirmed) {
             GateVerdict::Enough
         } else {
             GateVerdict::Short
@@ -366,7 +388,7 @@ impl ShardGate {
     /// Whether the writer and the holders `confirmed` (node, ephemeral id)
     /// make enough copies, counted against the leases as they are now: a
     /// holder replaced while it was asked counts nothing.
-    fn enough_now(&self, confirmed: &[(String, String)]) -> bool {
+    fn enough_now(&self, writer: WriterCopy<'_>, confirmed: &[(String, String)]) -> bool {
         let g = &self.gates;
         let now = g.leases.current();
         let counted: Vec<Confirmation<'_>> = confirmed
@@ -374,7 +396,22 @@ impl ShardGate {
             .map(|(node, ephemeral)| Confirmation { node, ephemeral })
             // ALLOC: one entry a holder that confirmed.
             .collect();
-        enough(g.config.rule, &g.node_id, &counted, &now, (g.clock)())
+        enough_with(g.config.rule, writer, &counted, &now, (g.clock)())
+    }
+
+    /// Asks holders to keep the commit at `key` whose extents are `files`,
+    /// besides `writer`'s copy, within `budget`, whatever the mode and
+    /// with no backoff: a drain's ask (docs/specs/ebs-drain).
+    pub fn keep(
+        &self,
+        writer: WriterCopy<'_>,
+        key: (u64, u64),
+        files: &Arc<[CopyFile]>,
+        budget: Duration,
+    ) -> GateVerdict {
+        let now = Instant::now();
+        let deadline = now.checked_add(budget).unwrap_or(now);
+        self.decide_files(writer, key, files, deadline)
     }
 
     /// Settles the shard's backoff after `verdict`.
@@ -405,9 +442,10 @@ impl CopyGate for ShardGate {
         }
         let leases = g.leases.current();
         let at = (g.clock)();
-        let ranked = self.ranked(&leases, at);
+        let writer = WriterCopy::Node(&g.node_id);
+        let ranked = self.ranked(writer, &leases, at);
         let excluded = self.cooling(now);
-        let ask = self.to_ask(&ranked, &excluded, &leases, at);
+        let ask = self.to_ask(writer, &ranked, &excluded, &leases, at);
         let would: Vec<Confirmation<'_>> = ask
             .iter()
             .filter_map(|n| lease_of(&leases, n))
@@ -417,7 +455,7 @@ impl CopyGate for ShardGate {
             })
             // ALLOC: one entry a candidate, at most the rule's asked.
             .collect();
-        let feasible = enough(g.config.rule, &g.node_id, &would, &leases, at);
+        let feasible = enough_with(g.config.rule, writer, &would, &leases, at);
         if !feasible {
             g.stats.infeasible.fetch_add(1, Ordering::Relaxed);
         }

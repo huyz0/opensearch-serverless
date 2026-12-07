@@ -400,6 +400,37 @@ impl LocalCopies {
             .collect()
     }
 
+    /// The sets `shard`'s pins keep at `generation` or above, each with its
+    /// key and its extents sorted: commits a writer may still publish
+    /// counting this node, which a drain has other holders keep too.
+    pub fn sets_from(&self, shard: &str, generation: u64) -> Vec<(CommitKey, Arc<[CopyFile]>)> {
+        let pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(held) = pins.by_shard.get(shard) else {
+            return Vec::new();
+        };
+        held.pins
+            .each()
+            .filter(|(key, _)| key.generation >= generation)
+            .map(|(key, set)| {
+                let files: Arc<[CopyFile]> = set
+                    .iter()
+                    .map(|(blob, offset, len)| CopyFile {
+                        key: blob.to_string(),
+                        offset: *offset,
+                        len: *len,
+                    })
+                    // ALLOC: one extent of a kept set, bounded by the pins' share.
+                    .collect();
+                (key, files)
+            })
+            // ALLOC: at most the shard's kept sets, a few.
+            .collect()
+    }
+
     /// Gives up every pin of `shard` (a drain or repair let it go) and
     /// lets go of the extents nothing else names.
     pub fn release_held(&self, shard: &str) {

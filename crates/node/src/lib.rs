@@ -91,6 +91,8 @@ pub mod descriptor_routes;
 pub mod doc_route;
 #[cfg(feature = "writer")]
 pub mod drain_gate;
+#[cfg(all(feature = "reader", feature = "writer"))]
+pub mod ebs_drain;
 #[cfg(feature = "extensions")]
 pub mod extension_host;
 #[cfg(all(feature = "extensions", feature = "writer"))]

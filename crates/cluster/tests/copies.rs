@@ -1,7 +1,7 @@
 //! docs/specs/ebs-copy-confirm AC-2 to AC-5 over hand-built leases.
 
 use oss_cluster::copies::{
-    Confirmation, CopyRule, enough, enough_with, holders_to_ask, holders_to_ask_with,
+    Confirmation, CopyRule, WriterCopy, enough, enough_with, holders_to_ask, holders_to_ask_with,
 };
 use oss_cluster::placement::ROLE_SEARCH;
 use oss_format::NodeLease;
@@ -346,38 +346,105 @@ fn ac1_a_holder_without_the_search_role_neither_counts_nor_is_asked() {
 fn ac1_with_no_writer_copy_the_rule_is_all_holders() {
     let rule = CopyRule::new(2, 2).unwrap();
     let members = fleet();
-    assert!(!enough_with(rule, None, &[ok("b1", "e-b1")], &members, NOW));
     assert!(!enough_with(
         rule,
-        None,
+        WriterCopy::Absent,
+        &[ok("b1", "e-b1")],
+        &members,
+        NOW
+    ));
+    assert!(!enough_with(
+        rule,
+        WriterCopy::Absent,
         &[ok("a1", "e-a1"), ok("a2", "e-a2")],
         &members,
         NOW
     ));
     assert!(enough_with(
         rule,
-        None,
+        WriterCopy::Absent,
         &[ok("a1", "e-a1"), ok("b1", "e-b1")],
         &members,
         NOW
     ));
-    let asked = holders_to_ask_with(rule, None, &["a1", "a2", "b1", "c1"], &[], &members, NOW);
+    let asked = holders_to_ask_with(
+        rule,
+        WriterCopy::Absent,
+        &["a1", "a2", "b1", "c1"],
+        &[],
+        &members,
+        NOW,
+    );
     assert_eq!(asked.len(), 2);
     assert!(asked.contains(&"a1") && (asked.contains(&"b1") || asked.contains(&"c1")));
     let one = CopyRule::new(1, 1).unwrap();
     assert!(
-        !enough_with(one, None, &[], &members, NOW),
+        !enough_with(one, WriterCopy::Absent, &[], &members, NOW),
         "nothing at all"
     );
-    assert!(enough_with(one, None, &[ok("x", "e-x")], &members, NOW));
+    assert!(enough_with(
+        one,
+        WriterCopy::Absent,
+        &[ok("x", "e-x")],
+        &members,
+        NOW
+    ));
     // With no writer, the one zone is spanned by a node that names one.
     assert_eq!(
-        holders_to_ask_with(one, None, &["x", "a1"], &[], &members, NOW),
+        holders_to_ask_with(one, WriterCopy::Absent, &["x", "a1"], &[], &members, NOW),
         ["a1"]
     );
     // The drainer itself is excluded, whatever the ranking says.
     assert_eq!(
-        holders_to_ask_with(rule, None, &["w", "b1", "a1"], &["w"], &members, NOW),
+        holders_to_ask_with(
+            rule,
+            WriterCopy::Absent,
+            &["w", "b1", "a1"],
+            &["w"],
+            &members,
+            NOW
+        ),
         ["b1", "a1"]
+    );
+}
+
+// docs/specs/ebs-drain AC-4
+#[test]
+fn ac4_the_object_stores_copy_counts_once_in_a_zone_of_its_own() {
+    let rule = CopyRule::new(2, 2).unwrap();
+    let members = fleet();
+    let s3 = WriterCopy::Regional;
+    assert!(!enough_with(rule, s3, &[], &members, NOW), "one copy");
+    // Any one holder makes two copies in two zones, whatever its zone.
+    for (node, ephemeral) in [("a1", "e-a1"), ("b1", "e-b1"), ("x", "e-x")] {
+        assert!(
+            enough_with(rule, s3, &[ok(node, ephemeral)], &members, NOW),
+            "{node}"
+        );
+    }
+    let three = CopyRule::new(3, 3).unwrap();
+    assert!(!enough_with(
+        three,
+        s3,
+        &[ok("a1", "e-a1"), ok("a2", "e-a2")],
+        &members,
+        NOW
+    ));
+    assert!(enough_with(
+        three,
+        s3,
+        &[ok("a1", "e-a1"), ok("b1", "e-b1")],
+        &members,
+        NOW
+    ));
+    // One holder asked for two copies in two zones, two in distinct zones
+    // for three in three, and no node is skipped as the writer.
+    assert_eq!(
+        holders_to_ask_with(rule, s3, &["w", "a1"], &[], &members, NOW),
+        ["w"]
+    );
+    assert_eq!(
+        holders_to_ask_with(three, s3, &["a1", "a2", "b1"], &[], &members, NOW),
+        ["a1", "b1"]
     );
 }

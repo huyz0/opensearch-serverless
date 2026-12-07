@@ -116,15 +116,64 @@ pub fn enough(
     members: &[NodeLease],
     now_millis: i64,
 ) -> bool {
-    enough_with(rule, Some(writer), confirmed, members, now_millis)
+    enough_with(
+        rule,
+        WriterCopy::Node(writer),
+        confirmed,
+        members,
+        now_millis,
+    )
 }
 
-/// [`enough`], with no writer copy when `writer` is `None` (a drain that
-/// counts holders alone): then the rule's `min_copies` must all be holders.
+/// The copy a commit has besides its holders'.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriterCopy<'a> {
+    /// The writer node's own copy: one copy, in the zone its lease names
+    /// (one zone when it names none).
+    Node(&'a str),
+    /// The object store's copy (the hybrid mode, where S3 stays durable):
+    /// one copy in a zone of its own, since no zone's loss takes it.
+    Regional,
+    /// No copy but the holders' (a drain in EBS-only mode with no live
+    /// writer): the rule's `min_copies` must all be holders.
+    Absent,
+}
+
+impl<'a> WriterCopy<'a> {
+    /// The writer's node, which is never counted or asked as a holder.
+    fn node(self) -> Option<&'a str> {
+        match self {
+            Self::Node(node) => Some(node),
+            Self::Regional | Self::Absent => None,
+        }
+    }
+
+    /// The copies and zones the writer's copy brings: its node or the
+    /// regional copy's marker, and the zone it is in when known.
+    fn counted(self, members: &'a [NodeLease]) -> (Option<&'a str>, Option<&'a str>) {
+        match self {
+            Self::Node(node) => (
+                Some(node),
+                members
+                    .iter()
+                    .find(|l| l.node_id == node)
+                    .and_then(NodeLease::zone),
+            ),
+            Self::Regional => (Some(REGIONAL), Some(REGIONAL)),
+            Self::Absent => (None, None),
+        }
+    }
+}
+
+/// The regional copy's node and zone in the counts: a name no lease holds,
+/// since node ids and zones never hold a NUL.
+const REGIONAL: &str = "\0regional";
+
+/// [`enough`] for any [`WriterCopy`].
 #[must_use]
 pub fn enough_with(
     rule: CopyRule,
-    writer: Option<&str>,
+    writer: WriterCopy<'_>,
     confirmed: &[Confirmation<'_>],
     members: &[NodeLease],
     now_millis: i64,
@@ -133,16 +182,9 @@ pub fn enough_with(
     let mut nodes: BTreeSet<&str> = BTreeSet::new();
     // ALLOC: one entry a zone, at most the holders asked and the writer.
     let mut zones: BTreeSet<&str> = BTreeSet::new();
-    if let Some(writer) = writer {
-        nodes.insert(writer);
-        if let Some(zone) = members
-            .iter()
-            .find(|l| l.node_id == writer)
-            .and_then(NodeLease::zone)
-        {
-            zones.insert(zone);
-        }
-    }
+    let (node, zone) = writer.counted(members);
+    nodes.extend(node);
+    zones.extend(zone);
     for c in confirmed {
         let Some(lease) = live(members, c.node, now_millis) else {
             continue;
@@ -154,8 +196,15 @@ pub fn enough_with(
             zones.insert(zone);
         }
     }
-    // A counted copy is in some zone, named or not.
-    let spanned = zones.len().max(usize::from(!nodes.is_empty()));
+    // A counted copy on a node is in some zone, named or not; the regional
+    // copy's zone is apart from every node's.
+    let regional = usize::from(writer == WriterCopy::Regional);
+    let on_nodes = nodes.len().saturating_sub(regional);
+    let spanned = zones
+        .len()
+        .saturating_sub(regional)
+        .max(usize::from(on_nodes > 0))
+        .saturating_add(regional);
     nodes.len() >= rule.min_copies && spanned >= rule.min_zones
 }
 
@@ -182,43 +231,46 @@ pub fn holders_to_ask<'a>(
     members: &[NodeLease],
     now_millis: i64,
 ) -> Vec<&'a str> {
-    holders_to_ask_with(rule, Some(writer), ranked, excluded, members, now_millis)
+    holders_to_ask_with(
+        rule,
+        WriterCopy::Node(writer),
+        ranked,
+        excluded,
+        members,
+        now_millis,
+    )
 }
 
-/// [`holders_to_ask`], with no writer copy when `writer` is `None`: then it
-/// asks `min_copies` holders across `min_zones` zones, at most
+/// [`holders_to_ask`] for any [`WriterCopy`]: with [`WriterCopy::Absent`]
+/// it asks `min_copies` holders across `min_zones` zones, at most
 /// `max(min_copies, min_zones)`.
 #[must_use]
 pub fn holders_to_ask_with<'a>(
     rule: CopyRule,
-    writer: Option<&str>,
+    writer: WriterCopy<'_>,
     ranked: &[&'a str],
     excluded: &[&str],
     members: &[NodeLease],
     now_millis: i64,
 ) -> Vec<&'a str> {
+    let own = writer.node();
     let candidates = ranked
         .iter()
         .copied()
-        .filter(|n| Some(*n) != writer && !excluded.contains(n))
+        .filter(|n| Some(*n) != own && !excluded.contains(n))
         // Only a node whose confirmation could count.
         .filter(|n| live(members, n, now_millis).is_some_and(searching));
+    let (copy, zone) = writer.counted(members);
+    let floor = usize::from(copy.is_some());
     // ALLOC: at most `max_asked`, one more with no writer copy: 8 at the
     // largest rule.
     let mut asked: Vec<&'a str> = Vec::with_capacity(
         rule.max_asked()
-            .saturating_add(usize::from(writer.is_none())),
+            .saturating_add(1usize.saturating_sub(floor)),
     );
     // ALLOC: one entry a zone spanned, at most `min_zones`.
-    let mut zones: BTreeSet<&str> = BTreeSet::new();
+    let mut zones: BTreeSet<&str> = zone.into_iter().collect();
     let zone_of = |node: &str| live(members, node, now_millis).and_then(NodeLease::zone);
-    if let Some(zone) = writer
-        .and_then(|w| members.iter().find(|l| l.node_id == w))
-        .and_then(NodeLease::zone)
-    {
-        zones.insert(zone);
-    }
-    let floor = usize::from(writer.is_some());
     for node in candidates.clone() {
         // The writer's copy spans one zone, named or not.
         if zones.len().max(floor) >= rule.min_zones {
