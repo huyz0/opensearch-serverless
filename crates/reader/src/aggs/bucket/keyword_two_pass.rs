@@ -14,6 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use lucene_aggs::agg_reduce::reduce;
 use lucene_aggs::bucket_aggs::{AggNode, AggResult, Globals, aggregate_tree};
 use lucene_search::BooleanQuery;
 use lucene_search::field_norms::FieldNorms;
@@ -23,6 +24,7 @@ use lucene_search::segment_match::MinScore;
 use oss_blob::BlobStore;
 
 use crate::OpenShard;
+use crate::aggs::bucket::engine_slices;
 use crate::aggs::bucket::filters_collect::{self, Queries};
 use crate::aggs::bucket::{BUCKET_LIMIT, keyword_collect, keyword_subs, sub_order, terms_collect};
 use crate::aggs::metric::{Metric, MetricAgg};
@@ -65,22 +67,30 @@ impl<S: BlobStore + 'static> Run<'_, '_, S> {
             // ALLOC: empty.
             return Ok(Vec::new());
         }
-        // ALLOC: one index a segment: one slice, the whole shard in order.
-        let slices = [(0..self.segments.len()).collect::<Vec<usize>>()];
+        // ALLOC: one index a segment: one slice, the whole shard in order, or
+        // a few runs of consecutive segments (`engine_slices`).
+        let slices = engine_slices::plan(self.segments, self.query, nodes);
         // A `top_hits` under a bucket scores the query, behind no `min_score`.
         let scoring = MinScore {
             min: f32::NEG_INFINITY,
             norms: self.norms,
         };
-        Ok(aggregate_tree(
+        let globals = Globals::new(ords).with_bucket_limit(BUCKET_LIMIT);
+        let parts = aggregate_tree(
             self.segments,
             self.shard.reader.segment_readers(),
             self.query,
             nodes,
-            &Globals::new(ords).with_bucket_limit(BUCKET_LIMIT),
+            &globals,
             &slices,
             nodes.iter().any(AggNode::needs_scores).then_some(&scoring),
         )
+        .and_then(|parts| {
+            if parts.len() > 1 {
+                crate::search_slices::count_split();
+            }
+            reduce(nodes, parts, BUCKET_LIMIT)
+        })
         .map_err(|e| match e {
             lucene_search::Error::TooManyBuckets(made, limit) => {
                 terms_collect::too_many_buckets(made, limit)
@@ -93,10 +103,8 @@ impl<S: BlobStore + 'static> Run<'_, '_, S> {
             },
             // ALLOC: error path; one message.
             e => engine_error(&e.to_string()),
-        })?
-        .into_iter()
-        .next()
-        .unwrap_or_default())
+        })?;
+        Ok(parts)
     }
 }
 

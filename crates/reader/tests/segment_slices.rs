@@ -103,6 +103,49 @@ fn slices_return_the_hits_and_totals_of_one_collector() {
     set_escalation_micros(500, 1_500);
 }
 
+/// Aggregations a slice split merges exactly (integer values, so sums are
+/// exact): metrics, a `histogram` with a metric under it, `range` and
+/// `filters`. A `terms` is not split and must answer as ever.
+const AGGS: &[&str] = &[
+    r#"{"size":0,"track_total_hits":true,"aggs":{"s":{"stats":{"field":"n"}},"a":{"avg":{"field":"n"}},"c":{"value_count":{"field":"n"}}}}"#,
+    r#"{"size":0,"aggs":{"h":{"histogram":{"field":"n","interval":5000},"aggs":{"m":{"max":{"field":"n"}},"s":{"sum":{"field":"n"}}}}}}"#,
+    r#"{"size":0,"query":{"match":{"x0":"w3"}},"aggs":{"h":{"histogram":{"field":"n","interval":20000,"min_doc_count":0}}}}"#,
+    r#"{"size":0,"aggs":{"r":{"range":{"field":"n","ranges":[{"to":1000},{"from":1000,"to":50000},{"from":50000}]},"aggs":{"s":{"sum":{"field":"n"}}}}}}"#,
+    r#"{"size":0,"aggs":{"f":{"filters":{"filters":{"a":{"term":{"k0":"v3"}},"b":{"match":{"x0":"w3"}}}},"aggs":{"mx":{"max":{"field":"n"}}}}}}"#,
+    r#"{"size":0,"aggs":{"t":{"terms":{"field":"k0","size":5},"aggs":{"s":{"sum":{"field":"n"}}}}}}"#,
+];
+
+/// A split pass merges to the aggregations of an unsplit one.
+#[test]
+fn split_aggregations_equal_unsplit_ones() {
+    let shard = shard();
+    let mut split_some = false;
+    for body in AGGS {
+        set_max_slices(1);
+        let one = run(&shard, body);
+        for n in [2, 3, 8] {
+            set_max_slices(n);
+            let before = splits();
+            let many = run(&shard, body);
+            split_some |= splits() > before;
+            assert_eq!(
+                format!("{:?}", many.aggregations),
+                format!("{:?}", one.aggregations),
+                "{n} slices: {body}"
+            );
+            assert_eq!(many.total, one.total, "{n} slices total: {body}");
+        }
+    }
+    set_max_slices(1);
+    assert!(split_some, "no aggregation was split: nothing was compared");
+    // Setting 1 never splits.
+    let before = splits();
+    for body in AGGS {
+        run(&shard, body);
+    }
+    assert_eq!(splits(), before, "a pass split with the setting at 1");
+}
+
 /// Queries with a lot to scan: every match counted, and no pruning.
 const HEAVY: &[&str] = &[
     r#"{"size":10,"track_total_hits":true,"query":{"match":{"x0":"w3 u5 w1 u2"}}}"#,
@@ -125,6 +168,30 @@ fn timings() {
     let shard = shard();
     for body in BODIES.iter().chain(HEAVY) {
         for n in [1, 4] {
+            set_max_slices(n);
+            for _ in 0..3 {
+                run(&shard, body);
+            }
+            let times: Vec<Duration> = (0..30)
+                .map(|_| {
+                    let t = Instant::now();
+                    run(&shard, body);
+                    t.elapsed()
+                })
+                .collect();
+            let (p50, p90) = p50_p90(times);
+            println!("{n} slices p50 {p50:?} p90 {p90:?}  {body}");
+        }
+    }
+    set_max_slices(1);
+}
+
+#[test]
+#[ignore = "a timing run; prints its numbers"]
+fn agg_timings() {
+    let shard = shard();
+    for body in AGGS {
+        for n in [1, 2, 4] {
             set_max_slices(n);
             for _ in 0..3 {
                 run(&shard, body);
