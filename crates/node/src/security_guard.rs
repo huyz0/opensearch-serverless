@@ -116,6 +116,14 @@ impl AuthGuard {
 
 impl Guard for AuthGuard {
     fn admit(&self, req: &Admission<'_>) -> Verdict {
+        // The SAML exchange is open: its caller has no credentials yet (docs/adr/0146).
+        if req.authorization().is_none()
+            && crate::security_saml::exchange::is_exchange(req.method(), req.path())
+            && self.0.saml.as_ref().is_some_and(|s| s.current().is_some())
+        {
+            let name = crate::security_saml::exchange::EXCHANGE_CALLER;
+            return Verdict::Allow(Some(Identity::token(Arc::from(name), Vec::new())));
+        }
         let mut listed = false;
         if let Some(domain) = self.0.proxy() {
             listed = domain.lists(req.subject(), req.subject_is_dn());
@@ -282,11 +290,19 @@ fn refused(auth: &Authenticator, refusal: Refusal) -> Denial {
             status: 401,
             content_type: TEXT,
             body: "Unauthorized".to_owned(),
-            challenge: Some(if auth.has_jwt() {
-                "Basic realm=\"OpenSearch Security\", Bearer"
-            } else {
-                "Basic realm=\"OpenSearch Security\""
-            }),
+            // With SAML on, its IdP challenge alone, as stock sends its one challenging domain's.
+            challenge: Some(
+                match auth
+                    .saml
+                    .as_ref()
+                    .and_then(|s| s.current())
+                    .and_then(|s| s.challenge())
+                {
+                    Some(idp) => idp.into(),
+                    None if auth.has_jwt() => "Basic realm=\"OpenSearch Security\", Bearer".into(),
+                    None => "Basic realm=\"OpenSearch Security\"".into(),
+                },
+            ),
         },
         Refusal::Throttled => Denial {
             status: 429,

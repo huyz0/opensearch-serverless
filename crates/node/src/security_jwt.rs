@@ -369,3 +369,30 @@ impl crate::security_auth::Authenticator {
         }
     }
 }
+
+/// The domain `settings` describe. With `start`, a provider's keys are
+/// fetched by a task that starts now.
+pub fn domain(
+    settings: &crate::security_setting::JwtSettings,
+    fetch: &crate::security_fetch::Fetch,
+    now: &crate::security_jwt::WallClock,
+    start: bool,
+) -> Jwt {
+    use crate::security_setting::Keys;
+    match &settings.keys {
+        Keys::Fixed(key) => Jwt::new(key.clone(), settings.rules.clone(), Arc::clone(now)),
+        Keys::Several(keys) => Jwt::keys(keys.clone(), settings.rules.clone(), Arc::clone(now)),
+        Keys::Discovered(discovery) => {
+            let live = crate::security_oidc::Live::new(
+                discovery.clone(),
+                settings.rules.clone(),
+                Arc::clone(fetch),
+                Arc::clone(now),
+            );
+            if start {
+                live.spawn();
+            }
+            Jwt::live(live, Arc::clone(now))
+        }
+    }
+}

@@ -82,6 +82,8 @@ pub(super) fn security(
         Some(l) => service.with_ldap(l.clone()),
         None => service,
     };
+    let saml = saml_slot(config);
+    let service = service.with_saml(Arc::clone(&saml));
     let service = Arc::new(match &config.security_jwt {
         Some(crate::security_setting::JwtSettings {
             keys: crate::security_setting::Keys::Discovered(d),
@@ -89,6 +91,29 @@ pub(super) fn security(
         }) => service.with_openid(rules.clone(), d.url.clone()),
         other => service.with_jwt_rules(other.as_ref().map(|j| j.rules.clone())),
     });
+    let gate = Arc::clone(&service);
+    let boot = config.security_saml.clone();
+    cluster.with_security_admin(
+        Box::new(move |req| Ok(gate.admin_only(req)?.map(|a| (a.status, a.body)))),
+        Box::new(move |merged| {
+            use oss_types::settings::Source as _;
+            let pairs = merged.with_prefix(crate::security_runtime::SAML_PREFIX);
+            let get = |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| (*v).to_owned())
+            };
+            match crate::security_setting::saml::saml_settings(&get, &boot)? {
+                Some(crate::security_saml::settings::SamlSettings {
+                    metadata: crate::security_saml::settings::Metadata::Content(xml),
+                    idp_entity_id,
+                    ..
+                }) => crate::security_saml::metadata::parse(&xml, &idp_entity_id).map(drop),
+                _ => Ok(()),
+            }
+        }),
+    );
     let obo = match std::env::var("OSS_SECURITY_OBO_KEY") {
         Ok(key) => {
             let previous = std::env::var("OSS_SECURITY_OBO_KEY_PREVIOUS").ok();
@@ -161,10 +186,38 @@ pub(super) fn security(
     if let Some(obo) = obo {
         authenticator = authenticator.with_obo(obo, Arc::clone(&config.live.security));
     }
+    let runtime = Arc::downgrade(&config.live.security);
+    let follow = Arc::clone(&saml);
+    let followed = config.live.security.on_change(Box::new(move |_| {
+        follow.follow(&|| {
+            runtime
+                .upgrade()
+                .map(|r| r.current().saml.clone())
+                .unwrap_or_default()
+        });
+    }));
+    if !followed {
+        return Err(AssembleError::Security(
+            "the security settings already have a SAML follower".to_owned(),
+        ));
+    }
+    authenticator = authenticator.with_saml(saml);
     let router = crate::security_proxy::proxy_headers(router, &authenticator);
     let guard = AuthGuard(Arc::new(authenticator), Some(Arc::clone(&audit)));
     let router = router
         .with_guard(Arc::new(guard))
         .with_authorizer(Arc::new(authorizer));
     Ok((router, Security { state, audit }))
+}
+
+/// The SAML slot, which follows the `plugins.security.saml.*` settings: URL metadata is
+/// fetched with a 1 MiB bound by the domain's own task, through a lookup that reaches private
+/// addresses only when its setting allows (docs/adr/0146).
+fn saml_slot(config: &Config) -> Arc<crate::security_saml::slot::SamlSlot> {
+    let bound = crate::security_saml::metadata::MAX_METADATA as u64;
+    crate::security_saml::slot::SamlSlot::new(
+        config.security_saml.clone(),
+        Arc::new(move |private| crate::security_fetch::guarded_fetch(bound, private)),
+        Arc::new(crate::security_jwt::wall_secs),
+    )
 }

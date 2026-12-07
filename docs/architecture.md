@@ -93,6 +93,7 @@ graph TD
     oss-writer --> oss-meta
     oss-writer --> oss-rest
     oss-writer --> oss-types
+    oss-xmldsig
 ```
 <!-- crate-map:end -->
 
@@ -102,6 +103,7 @@ lucene-rust, the engine and the only sibling project used as code, comes in belo
 |---|---|---|
 | `oss-types` | identifiers, value types | [crates/types](../crates/types/README.md) |
 | `oss-mem` | memory budget, pools, buffer pool | [crates/mem](../crates/mem/README.md) |
+| `oss-xmldsig` | a strict XML parser, exclusive canonicalisation and enveloped XML-DSig verification for SAML (standalone) | [crates/xmldsig](../crates/xmldsig/README.md) |
 | `oss-anomaly` | the anomaly detection model: Random Cut Forest, thresholder, shingling, checkpoint | [crates/anomaly](../crates/anomaly/README.md) |
 | `oss-ml` | the ML Commons plugin's model side: connector credential cipher now, model runners later (wraps `lucene-ml`) | [crates/ml](../crates/ml/README.md) |
 | `oss-testkit` | test-only: counting allocator, peak-memory assertions | [crates/testkit](../crates/testkit/README.md) |

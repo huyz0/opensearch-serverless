@@ -924,3 +924,29 @@ src/security_route/certs.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd397
 src/security_certs/reload.rs	new		the node view of an edge certificate reload and its outcome
 src/security_route/reload.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/dlic/rest/api/SecuritySSLCertsApiAction.java	the reloadcerts route, its settings, answers and audit
 src/security_audit/reload.rs	new		the audit line of a certificate reload
+src/boot/config/tenant.rs	new		the tenant-level variables, moved out of boot config to keep it under the size limit
+src/security_route/saml.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the authtoken exchange route and its answers
+src/security_saml.rs	new		the SAML domain's module root
+src/security_saml/conditions.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	subject, conditions and session checks as java-saml's strict mode runs them
+src/security_saml/exchange.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the posted body, the ACS URL resolution and the per-node replay set
+src/security_saml/exchange_tests.rs	new		tests of the posted body, the ACS URL rules and the replay set
+src/security_saml/live.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/Saml2SettingsProvider.java	IdP metadata held by the node, fetched in the background
+src/security_saml/live_tests.rs	new		tests of fixed and fetched metadata and staleness
+src/security_saml/slot.rs	new		the SAML domain in force, rebuilt when its persisted settings change
+src/security_saml/slot_tests.rs	new		tests of rebuilding the domain from its settings
+src/security_saml/metadata.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/Saml2SettingsProvider.java	the IdP's SSO and SLO URLs and signing keys from its metadata
+src/security_saml/metadata_tests.rs	new		tests of entity choice, bindings, key use and caps
+src/security_saml/request.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/HTTPSamlAuthenticator.java	the AuthnRequest challenge and the LogoutRequest URL
+src/security_saml/request_tests.rs	new		tests of the redirect requests and the JDK quoting
+src/security_saml/response.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the response's structure, issuers and signatures
+src/security_saml/response_tests.rs	new		tests of each response check with planted refusals and a JDK-signed fixture
+src/security_saml/service.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the domain: exchange, throttle, challenge, token check and logout URL
+src/security_saml/service_tests.rs	new		end-to-end tests of the domain with a test IdP
+src/security_saml/settings.rs	new		the SAML domain's settings
+src/security_saml/test_idp.rs	new		a test IdP signing responses with a key made at test time
+src/security_saml/token.rs	port	security@2d8200d0444572cff07b589e8d95f9128fd3970c/src/main/java/org/opensearch/security/auth/http/saml/AuthTokenProcessorHandler.java	the exchanged HS512 token, its key derivation and expiry
+src/security_saml/token_tests.rs	new		tests of the token against JDK-recorded values
+src/security_setting/saml.rs	new		the SAML domain's variables
+src/security_setting/saml_tests.rs	new		tests of the SAML variables
+tests/server/security_saml.rs	new		SAML sign-in through a served node
+tests/server/boot_security_saml.rs	new		SAML sign-in on a booted node configured by its variables
