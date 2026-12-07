@@ -294,5 +294,6 @@ mod template_route;
 mod templates_default_cost;
 mod update_route;
 
+mod lexical_pre_refresh;
 mod search_view_budget;
 mod vector_refresh_publication;
