@@ -40,6 +40,8 @@ struct State {
     moved: bool,
     /// The root version the cache is valid for; 0 before the first read.
     version: i64,
+    /// Moves on every local change, so a read begun before it is not cached.
+    epoch: u64,
     entries: HashMap<String, Entry>,
     bytes: usize,
 }
@@ -115,6 +117,7 @@ impl Directory {
         st.entries.clear();
         st.bytes = 0;
         st.version = 0;
+        st.epoch = st.epoch.wrapping_add(1);
     }
 
     fn shard_set(&self, shard: u32) -> Result<DocSet, MetaError> {
@@ -209,7 +212,7 @@ impl Directory {
             {
                 return Ok(e.doc.clone());
             }
-            st.version
+            (st.version, st.epoch)
         };
         let found = self
             .shard_set(shard_of(name))?
@@ -221,7 +224,7 @@ impl Directory {
             .saturating_add(found.as_ref().map_or(0, |d| d.len()));
         let mut st = self.lock();
         // A change seen while reading may have made what was read old.
-        if st.version == seen && seen != 0 && bytes <= self.budget {
+        if (st.version, st.epoch) == seen && seen.0 != 0 && bytes <= self.budget {
             while st.bytes.saturating_add(bytes) > self.budget {
                 let Some(oldest) = st
                     .entries

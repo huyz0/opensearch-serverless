@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use oss_coordinator::security::{Lookup, LookupError, User, UserSource};
-use oss_meta::Directory;
+use oss_meta::{Directory, MetaError};
 
 use crate::security_state::Clock;
 
@@ -107,17 +107,19 @@ impl UserSource for DirectorySource {
         if let Some(hit) = self.dir.peek(name, now) {
             return hit.map_or(Lookup::Absent, |bytes| parsed(&bytes));
         }
-        if !self.take_token(now) {
-            return Lookup::Failed(LookupError::Throttled);
-        }
         let Some(mut bufs) = lock(&self.pool).pop() else {
             return Lookup::Failed(LookupError::Throttled);
         };
+        if !self.take_token(now) {
+            lock(&self.pool).push(bufs);
+            return Lookup::Failed(LookupError::Throttled);
+        }
         let found = self.dir.get(name, now, &mut bufs.marker, &mut bufs.doc);
         lock(&self.pool).push(bufs);
         match found {
             Ok(Some(bytes)) => parsed(&bytes),
-            Ok(None) => Lookup::Absent,
+            // A name that can never be stored is no user, not an outage.
+            Ok(None) | Err(MetaError::InvalidDocName(_)) => Lookup::Absent,
             Err(_) => Lookup::Failed(LookupError::Unavailable),
         }
     }

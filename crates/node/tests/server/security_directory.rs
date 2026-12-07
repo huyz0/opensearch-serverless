@@ -160,6 +160,11 @@ fn the_node_looks_a_moved_users_up_by_name_and_bounds_cold_lookups() {
         refused >= 100,
         "only {refused} of 200 cold names were refused"
     );
+    // A name that can never be stored is absent, not an outage.
+    now.fetch_add(60_000, Ordering::SeqCst);
+    for odd in ["DOMAIN\\user", "a,b", "_x"] {
+        assert!(config.user_checked(odd).expect("absent").is_none(), "{odd}");
+    }
     // A cached name still answers when the budget is spent.
     assert!(config.user_checked("user-1000").expect("cached").is_some());
 }

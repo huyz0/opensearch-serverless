@@ -80,10 +80,14 @@ impl SecurityService {
         if config.is_admin(name) {
             return Ok(account_reserved(name));
         }
-        let hash = config
-            .user(name)
-            .map(|u| u.hash.clone())
-            .unwrap_or_default();
+        let Ok(user) = config.user_checked(name) else {
+            return Err(refuse(
+                503,
+                "security_exception",
+                "the user could not be looked up; retry",
+            ));
+        };
+        let hash = user.map(|u| u.hash.clone()).unwrap_or_default();
         if !bcrypt::verify(&current, &hash).unwrap_or(false) {
             return Ok(wrong_current());
         }
