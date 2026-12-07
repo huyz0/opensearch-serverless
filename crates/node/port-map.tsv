@@ -910,3 +910,4 @@ tests/server/alerting_comments_stock.rs	new		the stock alert comment recording r
 tests/server/alerting_workflow_actions.rs	new		the actions of a chained trigger sent, throttled and failed like a monitor's
 src/ism_route/refresh.rs	new		the refresh of search analyzers: names the indices, with nothing to reload
 tests/server/ism_refresh.rs	new		the refresh of search analyzers against the stock shapes
+src/security_route/upgrade.rs	new		the configuration upgrade check and perform, answered as stock with nothing to upgrade
