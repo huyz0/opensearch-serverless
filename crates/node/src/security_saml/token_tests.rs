@@ -204,6 +204,6 @@ fn expiry_follows_stock_grammar_and_bases() {
     );
     for bad in ["", "later", "now + x", "now + -1", "now + 1 + 2", "+ 5"] {
         let err = Expiry::parse(bad).unwrap_err();
-        assert!(err.contains("OSS_SECURITY_SAML_JWT_EXPIRY"), "{bad:?}");
+        assert!(err.contains("plugins.security.saml.jwt.expiry"), "{bad:?}");
     }
 }

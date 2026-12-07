@@ -154,4 +154,18 @@ fn a_stored_saml_domain_is_read_and_skips_its_users() {
     let basic_only =
         StoredConfig::from_body(body(&format!(r#""b":{BASIC}"#)).as_bytes()).expect("valid");
     assert!(!basic_only.allows(DomainKind::Saml, Some("alice")));
+    let empty = r#"{"http_authenticator":{"type":"saml","config":{}}}"#;
+    assert!(
+        StoredConfig::from_body(body(&format!(r#""s":{empty}"#)).as_bytes()).is_ok(),
+        "an empty config is no config"
+    );
+    let configured = r#"{"http_authenticator":{"type":"saml","config":{"idp":{"metadata_url":"https://idp/md"}}}}"#;
+    let refused = StoredConfig::from_body(body(&format!(r#""s":{configured}"#)).as_bytes())
+        .expect_err("a saml config is refused, not ignored");
+    assert_eq!(refused.status, 400);
+    assert!(
+        refused.body.contains("plugins.security.saml.*"),
+        "{}",
+        refused.body
+    );
 }

@@ -28,6 +28,7 @@ fn settings(idp: &Idp, slo: Option<&str>) -> SamlSettings {
         subject_key: None,
         expiry: Expiry::default(),
         force_authn: None,
+        allow_private: false,
     }
 }
 
@@ -299,9 +300,6 @@ fn metadata_from_a_url_is_absent_until_fetched() {
     let mut bad = settings(&idp, None);
     bad.metadata = Metadata::Content(b"<x/>".to_vec());
     assert!(Saml::new(bad, Arc::new(|_| Err(String::new())), Arc::new(|| 0)).is_err());
-    let mut unread = settings(&idp, None);
-    unread.metadata = Metadata::File("/x".to_owned());
-    assert!(Saml::new(unread, Arc::new(|_| Err(String::new())), Arc::new(|| 0)).is_err());
 }
 
 #[test]
@@ -336,5 +334,68 @@ fn the_request_path_never_fetches_metadata() {
         calls.load(Ordering::SeqCst),
         1,
         "the request path made no call"
+    );
+}
+
+// docs/specs/security-parity AC-59
+#[test]
+fn a_token_lives_only_as_long_as_its_idp() {
+    let idp = Idp::new();
+    let (saml, _) = domain(settings(&idp, None));
+    let answer = saml
+        .exchange(&body(&idp.sign(BASE, "_assert1"), Some(REQUEST)))
+        .unwrap();
+    let token = token_of(&answer);
+    let (same, _) = domain(settings(&idp, None));
+    assert_eq!(same.idp(), saml.idp());
+    assert!(
+        same.verify(token).is_some(),
+        "another node with the same settings"
+    );
+    let mut roles = settings(&idp, None);
+    roles.roles_key = Some("groups".to_owned());
+    assert!(domain(roles).0.verify(token).is_some(), "not an IdP change");
+    let mut other = settings(&idp, None);
+    other.idp_entity_id = "http://other-idp".to_owned();
+    other.metadata = Metadata::Content(
+        idp.metadata("https://idp.example.com/sso", None)
+            .replace(IDP, "http://other-idp")
+            .into_bytes(),
+    );
+    let (moved, _) = domain(other);
+    assert_ne!(moved.idp(), saml.idp());
+    assert!(moved.verify(token).is_none(), "another IdP refuses it");
+    let mut url = settings(&idp, None);
+    url.metadata = Metadata::Url("https://idp.example.com/md".to_owned());
+    assert!(
+        domain(url).0.verify(token).is_none(),
+        "another metadata source"
+    );
+}
+
+// docs/specs/security-parity AC-56
+#[test]
+fn a_rebuilt_domain_keeps_the_assertions_already_taken() {
+    let idp = Idp::new();
+    let (saml, _) = domain(settings(&idp, None));
+    let signed = body(&idp.sign(BASE, "_assert1"), Some(REQUEST));
+    assert!(saml.exchange(&signed).is_ok());
+    let now: WallClock = Arc::new(|| u64::try_from(NOW).unwrap());
+    let fetch: Fetch = Arc::new(|_| Err("no network".to_owned()));
+    let rebuilt = Saml::after(
+        settings(&idp, None),
+        fetch.clone(),
+        Arc::clone(&now),
+        Some(&saml),
+    )
+    .unwrap();
+    assert!(
+        rebuilt.exchange(&signed).is_err(),
+        "replayed after a rebuild"
+    );
+    let fresh = Saml::new(settings(&idp, None), fetch, now).unwrap();
+    assert!(
+        fresh.exchange(&signed).is_ok(),
+        "a new domain alone does not know it"
     );
 }

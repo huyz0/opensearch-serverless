@@ -141,8 +141,8 @@ pub struct NodeConfig {
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
     /// The LDAP domain (`OSS_SECURITY_LDAP_*`), when a URL is set.
     pub security_ldap: Option<crate::security_ldap::LdapSettings>,
-    /// The SAML domain (`OSS_SECURITY_SAML_*`), when a metadata source is set.
-    pub security_saml: Option<crate::security_saml::settings::SamlSettings>,
+    /// The SAML domain's node-local values: its exchange key and a metadata file.
+    pub security_saml: crate::security_setting::saml::SamlBoot,
     /// The trusted-proxy and anonymous domains (`OSS_SECURITY_PROXY_*`, `OSS_SECURITY_ANONYMOUS_AUTH`).
     pub security_front: crate::security_setting::FrontSettings,
     /// The audit log (`OSS_SECURITY_AUDIT_*`).
@@ -436,7 +436,7 @@ impl NodeConfig {
             security_admin,
             security_jwt,
             security_ldap: crate::security_setting::read_ldap(&get)?,
-            security_saml: crate::security_setting::read_saml(&get)?,
+            security_saml: crate::security_setting::read_saml_boot(&get)?,
             security_front: crate::security_setting::read_front(&get)?,
             security_audit: crate::security_setting::read_audit(&get)?,
             security_refresh_millis,

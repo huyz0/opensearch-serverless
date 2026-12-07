@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use oss_rest::{JSON, Length, Method, Request, Response, RouteError, Router};
+use oss_rest::{JSON, Length, Method, Request, Response, RestError, RouteError, Router};
 
 use super::SecurityService;
 use crate::route_util::{read_body, refuse};
@@ -15,13 +15,14 @@ use crate::security_saml::service::{Refused, Saml};
 pub const AUTHTOKEN: &str = "/_plugins/_security/api/authtoken";
 const TEXT: &str = "text/plain; charset=UTF-8";
 
-/// Registers the exchange when the SAML domain is on.
+/// Registers the exchange when the node has a SAML slot; while the slot holds no domain the
+/// path answers as one nothing serves.
 ///
 /// # Errors
 ///
 /// A route registered twice.
 pub fn saml_routes(router: Router, service: &Arc<SecurityService>) -> Result<Router, RouteError> {
-    let Some(saml) = service.saml.clone() else {
+    let Some(slot) = service.saml.clone() else {
         return Ok(router);
     };
     router.route(
@@ -29,13 +30,16 @@ pub fn saml_routes(router: Router, service: &Arc<SecurityService>) -> Result<Rou
         AUTHTOKEN,
         &[],
         move |req: &mut Request<'_>, resp: &mut Response<'_>| {
+            let Some(saml) = slot.current() else {
+                return Err(RestError::no_handler(req.raw_path(), Method::Post));
+            };
             let body = read_body(req, MAX_BODY, "a SAML exchange is larger than 256 KiB")?;
             answer(&saml, &body, resp)
         },
     )
 }
 
-fn answer(saml: &Saml, body: &[u8], resp: &mut Response<'_>) -> Result<(), oss_rest::RestError> {
+fn answer(saml: &Saml, body: &[u8], resp: &mut Response<'_>) -> Result<(), RestError> {
     match saml.exchange(body) {
         Ok(token) => resp.send(200, JSON, token.as_bytes()),
         Err(Refused::BadRequest(reason)) => Err(refuse(400, "security_exception", reason)),

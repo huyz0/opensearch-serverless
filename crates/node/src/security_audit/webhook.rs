@@ -88,8 +88,9 @@ pub fn address_ok(url: &str, plain: bool) -> bool {
 
 /// A name lookup that drops every address the policy refuses.
 #[derive(Debug)]
-struct Guarded {
-    private_ok: bool,
+pub(crate) struct Guarded {
+    /// Private, loopback and link-local addresses are kept too.
+    pub(crate) private_ok: bool,
 }
 
 impl Resolver for Guarded {

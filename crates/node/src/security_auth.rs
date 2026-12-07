@@ -103,7 +103,7 @@ pub struct Authenticator {
     /// Directory roles for users of other domains, when configured.
     pub(crate) directory_roles: Option<Arc<crate::security_ldap_authz::DirectoryRoles>>,
     /// The SAML domain, whose exchanged tokens are tried before the token domain's.
-    pub(crate) saml: Option<Arc<crate::security_saml::service::Saml>>,
+    pub(crate) saml: Option<Arc<crate::security_saml::slot::SamlSlot>>,
 }
 
 /// The cost a bcrypt hash asks for (`$2b$12$...`); past the cap when it is
@@ -203,7 +203,7 @@ impl Authenticator {
 
     /// Accepts tokens the SAML domain exchanged.
     #[must_use]
-    pub fn with_saml(mut self, saml: Arc<crate::security_saml::service::Saml>) -> Self {
+    pub fn with_saml(mut self, saml: Arc<crate::security_saml::slot::SamlSlot>) -> Self {
         self.saml = Some(saml);
         self
     }
