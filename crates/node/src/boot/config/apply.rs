@@ -20,8 +20,9 @@ pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config
         .page_cache
         .as_ref()
         .map_or(0, |d| d.disk_hnsw_spill_bytes);
-    to.resident_page_bytes = from.resident_page_bytes;
-    to.page_cache_eviction_chances = from.page_cache_eviction_chances;
+    to.resident_page_bytes = from.tuning.resident_page_bytes;
+    to.page_cache_eviction_chances = from.tuning.eviction_chances;
+    to.page_cache_limits = from.tuning.limits;
     to.index_confirm_millis = from.index_confirm_millis;
 }
 

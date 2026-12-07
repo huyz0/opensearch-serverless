@@ -10,6 +10,7 @@
 #[cfg(feature = "coordinator")]
 mod hook;
 mod managed;
+mod noop;
 mod policy;
 mod routes;
 mod templates;

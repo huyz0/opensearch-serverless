@@ -7,6 +7,8 @@ use oss_doc::mapping::json::{Json, parse};
 
 use super::Kind;
 use super::authz::{Authz, Filter, MAX_FILTER_BYTES, Scope};
+use super::stored_audit::StoredAudit;
+use super::stored_config::StoredConfig;
 
 /// The built-in role a static administrator holds.
 pub const ALL_ACCESS: &str = "all_access";
@@ -75,6 +77,9 @@ pub struct Config {
     tenants: Vec<String>,
     admin: Option<String>,
     authz: Authz,
+    stored: StoredConfig,
+    audit: Option<StoredAudit>,
+    admin_roles: Option<Vec<String>>,
 }
 
 fn strings(doc: &Json, key: &str) -> Vec<String> {
@@ -165,6 +170,51 @@ impl Config {
             Kind::ActionGroups => self.authz.add_group(name, doc),
             Kind::InternalUsers => {}
         }
+    }
+
+    /// Puts the stored `securityconfig` in force.
+    #[must_use]
+    pub fn with_stored(mut self, stored: StoredConfig) -> Self {
+        self.stored = stored;
+        self
+    }
+
+    /// Puts the stored audit configuration in force.
+    #[must_use]
+    pub fn with_audit(mut self, audit: Option<StoredAudit>) -> Self {
+        self.audit = audit;
+        self
+    }
+
+    /// The stored audit configuration, if one is stored.
+    pub fn audit(&self) -> Option<&StoredAudit> {
+        self.audit.as_ref()
+    }
+
+    /// The stored `securityconfig`; empty when none is stored.
+    pub fn stored(&self) -> &StoredConfig {
+        &self.stored
+    }
+
+    /// Limits management-API access to these roles (the cluster setting
+    /// `plugins.security.restapi.roles_enabled`) in place of `all_access`.
+    /// The static administrator keeps access whatever is listed.
+    #[must_use]
+    pub fn with_admin_roles(mut self, roles: Option<Vec<String>>) -> Self {
+        self.admin_roles = roles;
+        self
+    }
+
+    /// Whether holding `roles` opens the management API: `all_access`, or
+    /// any role the cluster setting lists.
+    pub fn grants_admin(&self, roles: &[String]) -> bool {
+        roles.iter().any(|r| {
+            r == ALL_ACCESS
+                || self
+                    .admin_roles
+                    .as_ref()
+                    .is_some_and(|listed| listed.iter().any(|l| l == r))
+        })
     }
 
     /// The user `name`, if there is one.

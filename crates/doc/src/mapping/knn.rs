@@ -123,7 +123,7 @@ pub fn parse_dimension(name: &str, node: &Json) -> Result<i32, MappingError> {
     Ok(value)
 }
 
-/// Reads `data_type`: `float` and `byte` are indexed.
+/// Reads `data_type`: `float`, `byte`, `half_float` and `binary` are indexed.
 ///
 /// # Errors
 ///
@@ -134,12 +134,8 @@ pub fn parse_data_type(node: &Json) -> Result<String, MappingError> {
     match text.to_ascii_lowercase().as_str() {
         "float" => Ok(text),
         "byte" => Ok("BYTE".to_owned()),
-        "binary" | "half_float" => {
-            // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
-            Err(MappingError::unsupported(&format!(
-                "knn_vector data_type [{text}]"
-            )))
-        }
+        "half_float" => Ok("HALF_FLOAT".to_owned()),
+        "binary" => Ok("BINARY".to_owned()),
         _ => Err(MappingError::illegal_argument(
             "Invalid value provided for [data_type] field. Supported values are [binary,byte,float,half_float]",
         )),

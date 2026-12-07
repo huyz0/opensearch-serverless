@@ -102,9 +102,9 @@ fn an_invalid_policy_is_refused_naming_what_is_wrong() {
             with(
                 POLICY,
                 "{\"read_only\":{}}",
-                "{\"force_merge\":{\"max_num_segments\":1}}",
+                "{\"shrink\":{\"num_new_shards\":1}}",
             ),
-            "force_merge",
+            "shrink",
         ),
         (
             with(POLICY, "\"min_index_age\":\"1d\"", "\"min_doc_count\":5"),

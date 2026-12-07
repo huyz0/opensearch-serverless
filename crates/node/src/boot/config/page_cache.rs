@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use super::write_limit::Bounded;
+use crate::assemble_config::FileLimits;
 
 /// The most a tier may be given: 1 PiB, far past any disk and far under what
 /// its page records could address.
@@ -116,6 +117,61 @@ pub(in crate::boot) fn read(
         disk_hnsw_spill_bytes,
         warm,
     }))
+}
+
+/// The least a heap bound may be: a node's pinned files alone come near it.
+pub(in crate::boot) const MIN_HEAP_BYTES: u64 = 16 << 20;
+
+/// What tunes the page cache besides its tier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tuning {
+    /// `OSS_RESIDENT_PAGE_BYTES`: most demand-filled page bytes kept resident; 0 is the default.
+    pub resident_page_bytes: u64,
+    /// `OSS_PAGE_CACHE_EVICTION_CHANCES`: eviction passes a re-read disk-tier page survives; 1 is the plain CLOCK.
+    pub eviction_chances: u8,
+    /// The cluster settings `serverless.page_cache.*`: how files read whole are held.
+    pub limits: FileLimits,
+}
+
+/// Reads the page cache's [`Tuning`]; `tier` is whether a disk tier is set.
+pub(in crate::boot) fn read_tuning(
+    tier: bool,
+    bounded: Bounded<'_>,
+    flag: &dyn Fn(&str, &str) -> Result<bool, String>,
+) -> Result<Tuning, String> {
+    Ok(Tuning {
+        resident_page_bytes: read_resident(bounded)?,
+        eviction_chances: read_chances(bounded)?,
+        limits: read_limits(tier, bounded, flag)?,
+    })
+}
+
+/// Reads the page cache's file limits, the cluster settings
+/// `serverless.page_cache.heap_bytes`, `.spill_bytes` and `.demand_paging`
+/// (answered through the `OSS_PAGE_CACHE_*` names by the register layer). A
+/// spill bound without the tier (`tier`) is moot, as the register is shared
+/// by nodes with and without one, so it reads as 0.
+pub(in crate::boot) fn read_limits(
+    tier: bool,
+    bounded: Bounded<'_>,
+    flag: &dyn Fn(&str, &str) -> Result<bool, String>,
+) -> Result<FileLimits, String> {
+    let heap_bytes = bounded("OSS_PAGE_CACHE_HEAP_BYTES", "0", 0, MAX_BYTES)?;
+    // A register is shared and cannot refuse a start: a bound under the
+    // floor is raised to it.
+    let heap_bytes = if heap_bytes == 0 {
+        0
+    } else {
+        heap_bytes.max(MIN_HEAP_BYTES)
+    };
+    let spill = bounded("OSS_PAGE_CACHE_SPILL_BYTES", "0", 0, MAX_BYTES)?;
+    let spill_bytes = if tier { spill } else { 0 };
+    let demand_paging = flag("OSS_PAGE_CACHE_DEMAND_PAGING", "true")?;
+    Ok(FileLimits {
+        heap_bytes,
+        spill_bytes,
+        demand_paging,
+    })
 }
 
 /// Reads `OSS_PAGE_CACHE_EVICTION_CHANCES`: how many eviction passes a page

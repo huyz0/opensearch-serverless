@@ -125,6 +125,9 @@ pub struct NodesService {
     /// Reads this process's and host's figures, and when the node started.
     sampler: crate::proc_stats::Sampler,
     started: std::time::Instant,
+    /// The page cache the node's searches read through, whose counters
+    /// `GET /_nodes/stats` reports under `page_cache`.
+    page_cache: Option<Arc<lucene_store::page_cache::PageCache>>,
 }
 
 impl NodesService {
@@ -143,7 +146,15 @@ impl NodesService {
             http,
             sampler: crate::proc_stats::Sampler::default(),
             started: std::time::Instant::now(),
+            page_cache: None,
         }
+    }
+
+    /// Reports `cache`'s counters in the node's stats.
+    #[must_use]
+    pub fn with_page_cache(mut self, cache: Arc<lucene_store::page_cache::PageCache>) -> Self {
+        self.page_cache = Some(cache);
+        self
     }
 
     fn info(&self, req: &mut Request<'_>, resp: &mut Response<'_>) -> Result<(), RestError> {
