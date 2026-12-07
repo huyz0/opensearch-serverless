@@ -197,6 +197,8 @@ pub mod lease_view;
 #[cfg(feature = "writer")]
 pub mod lifecycle;
 pub mod lifecycle_bus;
+#[cfg(feature = "reader")]
+pub mod local_copy;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod ltr_route;
 pub mod ltr_setting;

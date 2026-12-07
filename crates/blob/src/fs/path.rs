@@ -31,7 +31,7 @@ pub(crate) const MAX_COMPONENT_BYTES: usize = 255;
 pub(crate) const MAX_COMPONENTS: usize = 64;
 
 /// The prefix of a staged file's name, the Java's `TEMP_FILE_PREFIX`.
-const STAGED_PREFIX: &str = "pending-";
+pub(crate) const STAGED_PREFIX: &str = "pending-";
 
 /// Checks `key` as S3 would ([`check_key`]) and as a filesystem must: every
 /// component non-empty, not `.` or `..`, at most 255 bytes, free of `\` and

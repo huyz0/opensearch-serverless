@@ -194,3 +194,35 @@ fn ac3_a_full_index_refuses_before_any_request() {
         "no orphan file"
     );
 }
+
+#[test]
+fn staged_files_a_crash_left_are_cleared_and_nothing_else() {
+    let dir = TempDir::new("copy-staged");
+    let local = FsStore::new(dir.path()).unwrap();
+    local
+        .put("seg/a/0", &mut SliceSource::new(b"kept"), &mut [0u8; BUF])
+        .unwrap();
+    let reserved = ".opensearch-register-locks#";
+    for (sub, name) in [
+        ("", "pending-1"),
+        ("seg/a", "pending-2"),
+        ("seg/a", "a-lock"),
+    ] {
+        let at = dir.path().join(sub).join(reserved);
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join(name), b"partial").unwrap();
+    }
+    assert_eq!(local.clear_staged().unwrap(), 2);
+    assert_eq!(local.clear_staged().unwrap(), 0);
+    assert!(
+        dir.path()
+            .join("seg/a")
+            .join(reserved)
+            .join("a-lock")
+            .exists()
+    );
+    assert_eq!(
+        read_all(&local, "seg/a/0", ByteRange::Full).unwrap(),
+        b"kept"
+    );
+}

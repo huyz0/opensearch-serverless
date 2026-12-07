@@ -83,6 +83,10 @@ required-features = ["emulator"]
 name = "shard_copy_faults"
 required-features = ["emulator"]
 
+[[test]]
+name = "shard_copy_extents"
+required-features = ["emulator"]
+
 # Its own binary: the counting allocator is process-wide.
 [[test]]
 name = "shard_copy_peak"

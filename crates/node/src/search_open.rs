@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use oss_blob::{BlobError, BlobStore};
 use oss_mem::{Pool, Reservation};
-use oss_reader::commit_push::NewestSource;
-use oss_reader::commit_push::ShardKey;
+use oss_reader::commit_push::{NewestSource, PushedCommits, ShardKey};
 use oss_reader::failure::{Failure, Meta, SearchError};
 use oss_reader::open_cost::open_bytes;
 use oss_reader::{ReadAhead, ReaderError, ShardFiles, open_located_with};
@@ -14,7 +13,6 @@ use oss_rest::RestError;
 
 use super::{Answer, Held, SearchService};
 use crate::open_indexes::{Found, Lead};
-use oss_reader::commit_push::PushedCommits;
 
 impl<S: BlobStore + 'static> SearchService<S> {
     /// Installs what a cold open asks for a staging writer's newest commit.
@@ -189,15 +187,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
                 ));
             }
         };
-        let bytes = open_bytes(&files, &meta, &self.cache);
-        let charge = self.charge(bytes).map_err(|e| {
-            Answer::Rest(RestError::breaker(
-                &e,
-                "open_indexes",
-                "<open_index>",
-                never_fits(&e),
-            ))
-        })?;
+        let charge = self
+            .charge(open_bytes(&files, &meta, &self.cache))
+            .map_err(|e| {
+                Answer::Rest(RestError::breaker(
+                    &e,
+                    "open_indexes",
+                    "<open_index>",
+                    never_fits(&e),
+                ))
+            })?;
+        self.opening(&files);
         // The prefetch's bytes are held for the open alone.
         let (prefetch, _prefetch_held) = self.open_prefetch(&files, &meta);
         // The modules load beside the commit's files: a module's key comes

@@ -5,6 +5,9 @@ use std::sync::Arc;
 use oss_blob::{BlobStore, GetHedge, HedgedGets, Shared};
 use oss_mem::MemoryBudget;
 
+use crate::assemble::AssembleError;
+use crate::local_copy::LocalCopies;
+
 /// Buffers the store's bodies stream through, a node's worth.
 pub(crate) const STORE_BUFFERS: usize = 16;
 
@@ -22,6 +25,31 @@ pub(crate) fn reader_store(
         budget.clone(),
     );
     (Arc::new(hedged), hedge)
+}
+
+/// The reader's store and the local copies it reads through, if any.
+pub(crate) type WithCopies = (Arc<dyn BlobStore>, Option<Arc<LocalCopies>>);
+
+/// The reader's store over `reader` and the local copies `config` asks
+/// for: `reader` alone when it asks for none, else `reader` with ranges
+/// inside held extents read from disk, the copies reading from `store`.
+///
+/// # Errors
+///
+/// [`AssembleError::Store`] when the copy directory cannot be opened or
+/// `budget` cannot hold the extent index.
+pub(crate) fn local_copies(
+    config: &crate::assemble::Config,
+    store: &Arc<dyn BlobStore>,
+    reader: Arc<dyn BlobStore>,
+    budget: &MemoryBudget,
+) -> Result<WithCopies, AssembleError> {
+    let Some(settings) = &config.local_copy else {
+        return Ok((reader, None));
+    };
+    let copies =
+        LocalCopies::start(settings, Arc::clone(store), budget).map_err(AssembleError::Store)?;
+    Ok((copies.reader_store(reader), Some(copies)))
 }
 
 #[cfg(test)]
@@ -76,5 +104,45 @@ mod tests {
         assert_eq!(hedge.stats().sent, 1);
         assert!(held[0].wait_arrived(Duration::from_secs(5)));
         held[0].release(Release::Land);
+    }
+
+    // docs/specs/local-copy-wiring AC-1
+    #[test]
+    fn the_reader_store_is_unchanged_without_local_copies_and_wrapped_with_them() {
+        let emulator: Arc<dyn BlobStore> = Arc::new(Emulator::new(1 << 20, 1));
+        let mut config = crate::assemble::Config::new("", "node-1", [0; 6]);
+        let budget = MemoryBudget::new(
+            &BudgetConfig::new(1 << 20)
+                .with_pool(Pool::OpenIndexes, 1 << 20)
+                .expect("fits"),
+        );
+        let (store, copies) =
+            local_copies(&config, &emulator, Arc::clone(&emulator), &budget).expect("off");
+        assert!(Arc::ptr_eq(&store, &emulator) && copies.is_none());
+        let dir = oss_testkit::TempDir::new("assemble-local-copy");
+        config.local_copy = Some(crate::local_copy::Settings {
+            dir: dir.path().to_path_buf(),
+            bytes: 1 << 20,
+            max_extents: 10,
+            bytes_per_second: 1 << 20,
+        });
+        let (store, copies) =
+            local_copies(&config, &emulator, Arc::clone(&emulator), &budget).expect("on");
+        assert!(!Arc::ptr_eq(&store, &emulator) && copies.is_some());
+        drop(copies);
+        // An index the pool cannot hold is refused at start.
+        config.local_copy.as_mut().expect("set").max_extents = 1 << 20;
+        assert!(matches!(
+            local_copies(&config, &emulator, Arc::clone(&emulator), &budget),
+            Err(AssembleError::Store(_))
+        ));
+        config.local_copy.as_mut().expect("set").max_extents = 10;
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, b"x").expect("write");
+        config.local_copy.as_mut().expect("set").dir = file;
+        assert!(matches!(
+            local_copies(&config, &emulator, Arc::clone(&emulator), &budget),
+            Err(AssembleError::Store(_))
+        ));
     }
 }

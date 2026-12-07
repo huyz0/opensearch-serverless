@@ -6,7 +6,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 
-use super::path::{RESERVED_DIR, check_fs_key, io_error, resolve, staged_name};
+use super::path::{RESERVED_DIR, STAGED_PREFIX, check_fs_key, io_error, resolve, staged_name};
 use super::{FsStore, create_dirs, discard, sync_dir};
 use crate::error::{BlobError, BlobResult};
 use crate::op::S3Op;
@@ -78,6 +78,44 @@ impl FsStore {
             self.meter.record_error();
         }
         Ok(outcome)
+    }
+
+    /// Deletes the staged files a streamed create left when the process
+    /// died mid-write, anywhere under the store's root, and returns how
+    /// many. Only for a store no create is writing to now: a live create's
+    /// staged file would go too. Makes no metered request.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error walking the tree or deleting a file.
+    pub fn clear_staged(&self) -> BlobResult<u64> {
+        let mut cleared = 0u64;
+        // ALLOC: one path a directory not yet walked, bounded by the tree.
+        let mut dirs = vec![self.root.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(&dir).map_err(|e| io_error(&e))? {
+                let entry = entry.map_err(|e| io_error(&e))?;
+                if !entry.file_type().map_err(|e| io_error(&e))?.is_dir() {
+                    continue;
+                }
+                if entry.file_name() != RESERVED_DIR {
+                    dirs.push(entry.path());
+                    continue;
+                }
+                for staged in fs::read_dir(entry.path()).map_err(|e| io_error(&e))? {
+                    let staged = staged.map_err(|e| io_error(&e))?;
+                    if staged
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(STAGED_PREFIX)
+                    {
+                        fs::remove_file(staged.path()).map_err(|e| io_error(&e))?;
+                        cleared = cleared.saturating_add(1);
+                    }
+                }
+            }
+        }
+        Ok(cleared)
     }
 }
 

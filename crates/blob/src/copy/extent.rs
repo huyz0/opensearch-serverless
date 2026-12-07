@@ -51,16 +51,19 @@ pub fn plan<'a>(files: &mut dyn Iterator<Item = (&'a str, u64, u64)>) -> Vec<Blo
 }
 
 /// The extents held locally, by remote key: what a local read may be
-/// served from, and the only bytes a peer is served. Bounded in entries.
+/// served from, and the only bytes a peer is served. Bounded in entries
+/// and, when asked, in the bytes they hold.
 pub struct Extents {
     held: RwLock<Held>,
     max: usize,
+    max_bytes: u64,
 }
 
 #[derive(Default)]
 struct Held {
     runs: BTreeMap<String, Vec<(u64, u64)>>,
     count: usize,
+    bytes: u64,
 }
 
 impl Extents {
@@ -70,7 +73,15 @@ impl Extents {
         Self {
             held: RwLock::new(Held::default()),
             max,
+            max_bytes: u64::MAX,
         }
+    }
+
+    /// The same index, also holding at most `max_bytes` bytes of extents.
+    #[must_use]
+    pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
+        self
     }
 
     /// Records the extent `len` bytes from `offset` of `key` as held
@@ -78,7 +89,7 @@ impl Extents {
     ///
     /// # Errors
     ///
-    /// [`BlobError::CapacityExceeded`] past the bound, and
+    /// [`BlobError::CapacityExceeded`] past either bound, and
     /// [`BlobError::InvalidArgument`] for an end past `u64::MAX`; nothing
     /// changes.
     pub fn hold(&self, key: &str, offset: u64, len: u64) -> BlobResult<()> {
@@ -96,10 +107,11 @@ impl Extents {
         {
             return Ok(());
         }
-        if held.count >= self.max {
+        if held.count >= self.max || held.bytes.saturating_add(len) > self.max_bytes {
             return Err(BlobError::CapacityExceeded);
         }
         held.count = held.count.saturating_add(1);
+        held.bytes = held.bytes.saturating_add(len);
         // ALLOC: one key and one run a held extent, at most `max`.
         let runs = held.runs.entry(key.to_owned()).or_default();
         let at = runs.partition_point(|run| *run < (offset, len));
@@ -125,13 +137,16 @@ impl Extents {
     /// Forgets the one extent `len` bytes from `offset` of `key`.
     pub fn release(&self, key: &str, offset: u64, len: u64) {
         let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
-        let Held { runs, count } = &mut *held;
+        let Held { runs, count, bytes } = &mut *held;
         let Some(key_runs) = runs.get_mut(key) else {
             return;
         };
         let before = key_runs.len();
         key_runs.retain(|&run| run != (offset, len));
-        *count = count.saturating_sub(before.saturating_sub(key_runs.len()));
+        if key_runs.len() < before {
+            *count = count.saturating_sub(1);
+            *bytes = bytes.saturating_sub(len);
+        }
         if key_runs.is_empty() {
             runs.remove(key);
         }
@@ -142,6 +157,8 @@ impl Extents {
         let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
         let runs = held.runs.remove(key).unwrap_or_default();
         held.count = held.count.saturating_sub(runs.len());
+        let freed = runs.iter().fold(0u64, |sum, run| sum.saturating_add(run.1));
+        held.bytes = held.bytes.saturating_sub(freed);
         runs
     }
 
@@ -154,7 +171,7 @@ impl Extents {
         dropped: &mut dyn FnMut(&str, u64, u64),
     ) {
         let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
-        let Held { runs, count } = &mut *held;
+        let Held { runs, count, bytes } = &mut *held;
         runs.retain(|key, runs| {
             runs.retain(|&(offset, len)| {
                 if keep(key, offset, len) {
@@ -162,6 +179,7 @@ impl Extents {
                 } else {
                     dropped(key, offset, len);
                     *count = count.saturating_sub(1);
+                    *bytes = bytes.saturating_sub(len);
                     false
                 }
             });
@@ -176,6 +194,15 @@ impl Extents {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .count
+    }
+
+    /// How many bytes the held extents hold.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.held
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .bytes
     }
 
     /// Whether none is held.
@@ -273,5 +300,23 @@ mod tests {
         assert!(!extents.is_empty());
         extents.retain(&|_, _, _| false, &mut |_, _, _| {});
         assert!(extents.is_empty());
+    }
+
+    #[test]
+    fn the_byte_bound_refuses_and_every_way_of_forgetting_frees_bytes() {
+        let extents = Extents::new(10).with_max_bytes(100);
+        extents.hold("a", 0, 60).unwrap();
+        assert_eq!(extents.hold("b", 0, 41), Err(BlobError::CapacityExceeded));
+        extents.hold("b", 0, 40).unwrap();
+        extents.hold("b", 0, 40).unwrap();
+        assert_eq!(extents.bytes(), 100);
+        extents.release("b", 0, 40);
+        extents.release("b", 0, 40);
+        assert_eq!(extents.bytes(), 60);
+        extents.hold("c", 5, 30).unwrap();
+        extents.drop_key("a");
+        assert_eq!(extents.bytes(), 30);
+        extents.retain(&|_, _, _| false, &mut |_, _, _| {});
+        assert_eq!((extents.bytes(), extents.len()), (0, 0));
     }
 }

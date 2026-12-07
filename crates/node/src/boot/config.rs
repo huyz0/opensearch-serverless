@@ -14,6 +14,7 @@ pub(super) mod authoring;
 pub(super) mod commits;
 pub(super) mod edge;
 pub(super) mod geo;
+pub(super) mod local_copy;
 pub(super) mod ltr;
 pub(super) mod membership;
 mod packs;
@@ -190,6 +191,8 @@ pub struct NodeConfig {
     pub edge: edge::EdgeSettings,
     /// `OSS_PAGE_CACHE_DIR` and `OSS_PAGE_CACHE_BYTES`: a disk tier for the page cache.
     pub page_cache: Option<page_cache::DiskCache>,
+    /// `OSS_LOCAL_COPY_*`: local copies of the shards this node opens; none is off.
+    pub local_copy: Option<crate::local_copy::Settings>,
     /// `OSS_RESIDENT_PAGE_BYTES`: most demand-filled page bytes kept resident; 0 is the default.
     pub resident_page_bytes: u64,
     /// `OSS_PAGE_CACHE_EVICTION_CHANCES`: eviction passes a re-read disk-tier page survives; 1 is the plain CLOCK.
@@ -361,9 +364,6 @@ impl NodeConfig {
         let write_limit = write_limit::read(&bounded)?;
         let search_slots = search_slots::read(&bounded)?;
         let page_cache = page_cache::read(&or("OSS_PAGE_CACHE_DIR", ""), &bounded, &flag)?;
-        let resident_page_bytes = page_cache::read_resident(&bounded)?;
-        let page_cache_eviction_chances = page_cache::read_chances(&bounded)?;
-        let roles = roles::read(get("OSS_ROLES"))?;
         let proactive_rust_reapers_only = flag("OSS_PROACTIVE_RUST_REAPERS_ONLY", "true")?;
         let proactive_reapers = bounded("OSS_PROACTIVE_REAPERS", "2", 1, 16)?;
         let proactive_max_concurrent = bounded("OSS_PROACTIVE_MAX_CONCURRENT", "16", 1, 64)?;
@@ -380,7 +380,6 @@ impl NodeConfig {
                 &ORPHAN_SLICE_INTERVAL_MILLIS.default().to_string(),
             ))
             .map_err(|e| format!("OSS_ORPHAN_SLICE_MS: {e}"))?;
-        let proactive_pass_millis = bounded("OSS_PROACTIVE_PASS_MS", "60000", 1, 3_600_000)?;
         let search_shard_action = flag("OSS_SEARCH_SHARD_ACTION", "true")?;
         let search_shard_max_lease_age_millis = bounded(
             "OSS_SEARCH_SHARD_ACTION_MAX_LEASE_AGE_MILLIS",
@@ -416,9 +415,10 @@ impl NodeConfig {
             search_queue: search_queue::read(&bounded, search_slots.slots)?,
             edge: edge::read(&get, &bounded)?,
             page_cache,
-            resident_page_bytes,
-            page_cache_eviction_chances,
-            roles,
+            local_copy: local_copy::read(&or, &bounded)?,
+            resident_page_bytes: page_cache::read_resident(&bounded)?,
+            page_cache_eviction_chances: page_cache::read_chances(&bounded)?,
+            roles: roles::read(get("OSS_ROLES"))?,
             orphan_slice_budget: usize::try_from(orphan_slice_budget).unwrap_or(0),
             orphan_slice_millis: u64::try_from(orphan_slice_millis).unwrap_or(u64::MAX),
             janitor_dry_run,
@@ -482,7 +482,7 @@ impl NodeConfig {
             proactive_reapers: usize::try_from(proactive_reapers).unwrap_or(2),
             proactive_rust_reapers_only,
             proactive_max_concurrent: usize::try_from(proactive_max_concurrent).unwrap_or(16),
-            proactive_pass_millis,
+            proactive_pass_millis: bounded("OSS_PROACTIVE_PASS_MS", "60000", 1, 3_600_000)?,
             merge: crate::writer::MergeConfig::read(&get)?,
             search_shard_action,
             search_shard_max_lease_age_millis,

@@ -16,6 +16,7 @@ pub(in crate::boot) fn apply(from: &NodeConfig, to: &mut crate::assemble::Config
     });
     oss_reader::painless_switch::set_native_compile(from.painless_native_compile);
     to.page_cache_disk = from.page_cache.as_ref().map(|d| (d.dir.clone(), d.bytes));
+    to.local_copy.clone_from(&from.local_copy);
     to.disk_hnsw_spill_bytes = from
         .page_cache
         .as_ref()

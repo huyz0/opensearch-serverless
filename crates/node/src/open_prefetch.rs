@@ -178,6 +178,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
             skip_resident: self.skip_resident(),
             ..OpenPrefetch::default()
         };
+        if self.local_copies().is_some() {
+            // A joined range would cross extent edges and miss the copies.
+            config.gap_bytes = 0;
+        }
         let ranges = prefetch::plan_for_cache(files, &self.cache, &|_| false, &config);
         let planned = prefetch::planned_bytes(&ranges);
         if prefetch::stages_disk_hnsw(&self.cache) {

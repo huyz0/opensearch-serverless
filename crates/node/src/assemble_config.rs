@@ -172,6 +172,8 @@ pub struct Config {
     /// A disk tier for the page cache: its directory and the most bytes of
     /// slots it holds; none keeps nothing past a read.
     pub page_cache_disk: Option<(std::path::PathBuf, u64)>,
+    /// Local copies of the shards this node opens; none keeps none.
+    pub local_copy: Option<crate::local_copy::Settings>,
     /// Additional local disk bytes for Disk HNSW, or zero to disable staging.
     pub disk_hnsw_spill_bytes: u64,
     /// The most bytes of demand-filled pages kept resident; 0 leaves the
@@ -280,6 +282,7 @@ impl Config {
             janitor_max_views: 10_000,
             janitor_pin_reuse_millis: 0,
             page_cache_disk: None,
+            local_copy: None,
             disk_hnsw_spill_bytes: 0,
             resident_page_bytes: 0,
             page_cache_eviction_chances: 1,

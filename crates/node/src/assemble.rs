@@ -187,6 +187,8 @@ pub fn assemble(
     let buffers = BufferPool::new(budget, Pool::Transport, SMALL_BUFFER, STORE_BUFFERS)
         .map_err(|e| AssembleError::Memory(format!("{e:?}")))?;
     let (reader, get_hedge) = reader_store(&store, budget);
+    let (reader, copies) =
+        crate::assemble_reader_store::local_copies(config, &store, reader, budget)?;
     let pooled = Arc::new(
         PooledStore::new(Shared::new(reader), buffers).with_wait(config.store_buffer_wait),
     );
@@ -199,6 +201,9 @@ pub fn assemble(
         &config.node_id,
         budget,
     ));
+    if let Some(copies) = copies {
+        search.set_local_copies(copies);
+    }
     crate::search_modules::install(&search, &store, &config.base, budget);
     crate::search::alias::install(&search, &store, config).map_err(AssembleError::Store)?;
     let mut publishing = config.publishing(Arc::clone(&store));
