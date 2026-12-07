@@ -303,6 +303,11 @@ impl Leaf {
             }
             let ty = resolve_type(&ty_name, sub, "no handler for type")?;
             let leaf = Leaf::parse(sub, ty, sub_node, true)?;
+            if super::knn::is_native_ann(&leaf) {
+                return Err(MappingError::illegal_argument(
+                    "native ANN fields must be defined in properties, outside multi-fields",
+                ));
+            }
             self.fields.retain(|(n, _)| n != sub);
             // ALLOC: one name a multi-field; mapping parse path.
             self.fields.push((sub.clone(), leaf));

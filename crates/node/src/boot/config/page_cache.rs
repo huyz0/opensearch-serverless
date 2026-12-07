@@ -17,6 +17,8 @@ pub struct DiskCache {
     pub dir: PathBuf,
     /// The most bytes of slots it holds.
     pub bytes: u64,
+    /// The additional bytes available for locally staged Disk HNSW files.
+    pub disk_hnsw_spill_bytes: u64,
     /// What this node answers a joining reader with; none, and it answers
     /// nothing.
     pub warm: Option<WarmPeer>,
@@ -66,11 +68,18 @@ pub(in crate::boot) fn read(
     flag: &dyn Fn(&str, &str) -> Result<bool, String>,
 ) -> Result<Option<DiskCache>, String> {
     let warm = flag("OSS_WARM_ON_JOIN", "false")?;
+    let disk_hnsw_spill_bytes = bounded("OSS_DISK_HNSW_SPILL_BYTES", "0", 0, MAX_BYTES)?;
     if dir.is_empty() {
         if warm {
             return Err("OSS_WARM_ON_JOIN needs OSS_PAGE_CACHE_DIR".to_owned());
         }
+        if disk_hnsw_spill_bytes != 0 {
+            return Err("OSS_DISK_HNSW_SPILL_BYTES needs OSS_PAGE_CACHE_DIR".to_owned());
+        }
         return Ok(None);
+    }
+    if !cfg!(unix) && disk_hnsw_spill_bytes != 0 {
+        return Err("OSS_DISK_HNSW_SPILL_BYTES requires Unix".to_owned());
     }
     let bytes = bounded("OSS_PAGE_CACHE_BYTES", "0", 0, MAX_BYTES)?;
     if bytes < 1 << 20 {
@@ -104,6 +113,7 @@ pub(in crate::boot) fn read(
     Ok(Some(DiskCache {
         dir: PathBuf::from(dir),
         bytes,
+        disk_hnsw_spill_bytes,
         warm,
     }))
 }
@@ -249,5 +259,24 @@ mod tests {
         let err = read_with(&[("OSS_WARM_ON_JOIN", "true")]).expect_err("refused");
         assert!(err.contains("OSS_PAGE_CACHE_DIR"), "{err}");
         assert_eq!(read_with(&[]), Ok(None));
+    }
+
+    #[test]
+    fn disk_hnsw_staging_needs_an_opt_in_quota_and_a_local_tier() {
+        let setting = ("OSS_DISK_HNSW_SPILL_BYTES", "536870912");
+        assert!(
+            read_with(&[setting])
+                .unwrap_err()
+                .contains("OSS_PAGE_CACHE_DIR")
+        );
+        assert_eq!(read_with(&TIER).unwrap().unwrap().disk_hnsw_spill_bytes, 0);
+        let mut vars = TIER.to_vec();
+        vars.push(setting);
+        let disk = read_with(&vars);
+        if cfg!(unix) {
+            assert_eq!(disk.unwrap().unwrap().disk_hnsw_spill_bytes, 512 << 20);
+        } else {
+            assert!(disk.unwrap_err().contains("requires Unix"));
+        }
     }
 }

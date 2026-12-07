@@ -189,7 +189,7 @@ impl Indexer {
                         "no model for field [{name}]"
                     )));
                 }
-                (None, _) => numbers.vector_graph(name, v.m, v.beam_width),
+                (None, _) => numbers::configure_vector(numbers, name, v)?,
             }
         }
         // ALLOC: one entry a new field, bounded as `slots`.

@@ -35,6 +35,7 @@ pub use store::StoreChoice;
 
 /// The smallest memory total the pools' shares make workable.
 pub const MIN_MEMORY_BYTES: usize = 512 << 20;
+pub(crate) const WRITE_BUFFER_PERCENT: usize = 15;
 
 /// How a node is configured.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -66,6 +66,8 @@ impl Shard<'_> {
                 .indexer
                 .tombstone(&mut self.writer, id, seq_no, primary_term, version)
                 .map_err(Refused::Mapping)?;
+            self.before_native_block(std::slice::from_ref(&tombstone), &[])
+                .map_err(Refused::Mapping)?;
             // ALLOC: one tombstone a replayed delete.
             let docs = vec![tombstone];
             if live {
@@ -107,6 +109,8 @@ impl Shard<'_> {
                 ),
             };
             if let Some(grown) = parsed.as_ref().and_then(|p| p.grown.as_ref()) {
+                self.enable_native_flush(super::merge::native_bytes_per_doc(grown.root()) != 0)
+                    .map_err(|e| Self::engine(&e))?;
                 // ALLOC: the grown mapping, bounded by the total fields limit.
                 self.mapping = Arc::new(grown.clone());
                 self.fast.invalidate();

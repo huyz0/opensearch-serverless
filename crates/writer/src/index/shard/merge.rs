@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use lucene_index::merge_policy::MergePolicyConfig;
+use oss_doc::mapping::{Mapper, Object, Value};
 
 use super::{Shard, message};
 
@@ -39,6 +40,43 @@ pub(super) struct Merging {
     gate: Arc<dyn MergeGate>,
 }
 
+/// Per-row allowance for the default disk graph. The in-memory neighbour
+/// and score arrays coexist with renumbered adjacency and the outgoing
+/// records. Include the graph's upper levels, growable buffers and
+/// per-row bookkeeping in addition to level-zero edges.
+pub(super) const DISK_GRAPH_BYTES_PER_DOC: u64 = 768;
+
+/// Estimated decoded construction bytes per document across mapped native
+/// fields. Include the gathered float rows and their work copies, plus
+/// routing tables or graph adjacency and ordinal state.
+pub(super) fn native_bytes_per_doc(object: &Object) -> u64 {
+    object
+        .children()
+        .iter()
+        .map(|(_, mapper)| match mapper {
+            Mapper::Object(child) => native_bytes_per_doc(child),
+            Mapper::Leaf(leaf) => {
+                let Some(Value::Method(method)) = leaf.get("method") else {
+                    return 0;
+                };
+                if method.engine.as_deref() != Some("extended") {
+                    return 0;
+                }
+                let structural: u64 = match method.name.as_str() {
+                    "ivf" => 256,
+                    "disk_hnsw" => DISK_GRAPH_BYTES_PER_DOC,
+                    _ => return 0,
+                };
+                let dim = match leaf.get("dimension") {
+                    Some(Value::Int(dim)) => u64::try_from(*dim).unwrap_or(0),
+                    _ => 0,
+                };
+                structural.saturating_add(dim.saturating_mul(16))
+            }
+        })
+        .fold(0, u64::saturating_add)
+}
+
 impl<'d> Shard<'d> {
     /// Merges this shard's small segments after each refresh, when `gate`
     /// allows it.
@@ -61,19 +99,21 @@ impl<'d> Shard<'d> {
         if before <= merging.settings.segments_per_tier {
             return Ok(false);
         }
-        // Segments at half the cap or more are left alone by the policy, so
-        // only the smaller ones can merge and only they count.
-        let (mergeable, held) = self.mergeable()?;
-        if mergeable <= merging.settings.segments_per_tier {
-            return Ok(false);
-        }
-        // A merge holds its inputs and its output at once; merges in one call
-        // run one after another, each at most the cap.
-        let peak = held
-            .min(merging.settings.max_merged_segment_bytes)
-            .saturating_mul(2);
-        let Some(guard) = merging.gate.try_start(peak) else {
-            return Ok(false);
+        let native = native_bytes_per_doc(self.mapping.root());
+        let ordinary_guard = if native == 0 {
+            let (mergeable, held) = self.mergeable()?;
+            if mergeable <= merging.settings.segments_per_tier {
+                return Ok(false);
+            }
+            let peak = held
+                .min(merging.settings.max_merged_segment_bytes)
+                .saturating_mul(2);
+            let Some(guard) = merging.gate.try_start(peak) else {
+                return Ok(false);
+            };
+            Some(guard)
+        } else {
+            None
         };
         #[allow(clippy::cast_precision_loss)]
         let config = MergePolicyConfig {
@@ -83,9 +123,21 @@ impl<'d> Shard<'d> {
             ..MergePolicyConfig::default()
         };
         self.writer.set_merge_policy(Some(config));
-        let merged = self.writer.maybe_merge();
+        let merged = if native == 0 {
+            self.writer.maybe_merge()
+        } else {
+            // The selected group's physical size includes inputs whose
+            // delete-adjusted size is small. A graph can also be built when
+            // the selected inputs were too small to have graphs of their own.
+            self.writer.maybe_merge_with_admission(|bytes, max_docs| {
+                let peak = bytes
+                    .saturating_mul(2)
+                    .saturating_add(max_docs.saturating_mul(native));
+                merging.gate.try_start(peak)
+            })
+        };
         self.writer.set_merge_policy(None);
-        drop(guard);
+        drop(ordinary_guard);
         merged.map_err(|e| message(&e))?;
         Ok(self.writer.segment_infos().segments.len() < before)
     }
@@ -110,5 +162,38 @@ impl<'d> Shard<'d> {
             }
         }
         Ok((count, total))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_bytes_per_doc;
+    use crate::mapping::{Mapping, ParseOptions};
+
+    #[test]
+    fn a_nested_native_mapping_reserves_codec_construction_space() {
+        let mapping = |engine, method| {
+            let source = r#"{"properties":{"obj":{"properties":{"v":{"type":"knn_vector","dimension":8,"method":{"engine":"ENGINE","name":"METHOD"}}}}}}"#
+                .replace("ENGINE", engine)
+                .replace("METHOD", method);
+            Mapping::parse_with(
+                source.as_bytes(),
+                ParseOptions {
+                    knn: Some(true),
+                    ..ParseOptions::default()
+                },
+            )
+            .unwrap()
+        };
+        for (engine, method, expected) in [
+            ("extended", "ivf", 384),
+            ("extended", "disk_hnsw", 896),
+            ("lucene", "hnsw", 0),
+        ] {
+            assert_eq!(
+                native_bytes_per_doc(mapping(engine, method).root()),
+                expected
+            );
+        }
     }
 }

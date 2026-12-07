@@ -105,7 +105,10 @@ impl<S: BlobStore + 'static> SearchService<S> {
         shard: u32,
         source: &SearchSource,
     ) -> Result<ShardQuery<S>, Box<SearchError>> {
-        self.query_shard_reserving(index, shard, source, &|_| Ok(()))
+        let held = self
+            .open_shard_ahead(index, shard, false, oss_reader::ReadAhead::default())
+            .map_err(into_error)?;
+        self.query_held(held, index, shard, source, None, true)
     }
 
     /// As [`Self::query_shard`], first asking `reserve` for the bytes this
@@ -148,7 +151,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         let held = self
             .open_shard_ahead(index, shard, false, ahead)
             .map_err(into_error)?;
-        self.query_held(held, index, shard, source, reserve, true)
+        self.query_held(held, index, shard, source, Some(reserve), true)
     }
 
     /// As [`Self::query_shard_reserving`], over shard `shard` of the view
@@ -168,7 +171,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         reserve: &dyn Fn(usize) -> std::io::Result<()>,
     ) -> Result<ShardQuery<S>, Box<SearchError>> {
         let held = self.open_frozen(view, shard, id).map_err(into_error)?;
-        self.query_held(held, &view.index, shard, source, reserve, false)
+        self.query_held(held, &view.index, shard, source, Some(reserve), false)
     }
 
     fn query_held(
@@ -177,7 +180,7 @@ impl<S: BlobStore + 'static> SearchService<S> {
         index: &str,
         shard: u32,
         source: &SearchSource,
-        reserve: &dyn Fn(usize) -> std::io::Result<()>,
+        reserve: Option<&dyn Fn(usize) -> std::io::Result<()>>,
         overlay: bool,
     ) -> Result<ShardQuery<S>, Box<SearchError>> {
         let (held, view) = if overlay {
@@ -187,7 +190,17 @@ impl<S: BlobStore + 'static> SearchService<S> {
             (held, None)
         };
         let open = view.as_deref().unwrap_or(&held.shard);
-        reserve(hits_bytes(source, open)).map_err(|e| {
+        let reservation = match reserve {
+            Some(reserve) => reserve(hits_bytes(source, open)).map(|()| None),
+            None => {
+                let bytes = oss_reader::knn::native_ann_bytes(source, open);
+                (bytes != 0)
+                    .then(|| self.budget.try_reserve(oss_mem::Pool::RequestBodies, bytes))
+                    .transpose()
+                    .map_err(std::io::Error::other)
+            }
+        };
+        let _reservation = reservation.map_err(|e| {
             // ALLOC: error path; one box and the names.
             Box::new(SearchError::on_shard(
                 429,

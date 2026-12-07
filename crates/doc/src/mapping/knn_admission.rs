@@ -1,6 +1,7 @@
-//! New Faiss HNSW contracts require an implementation, while stored fields retain theirs.
+//! Admission of new vector methods and preservation of stored field contracts.
 
 use super::json::Json;
+use super::knn::{is_native_ann, native_ann_template_error};
 use super::{FieldType, Leaf, Mapper, Mapping, MappingError, Object, ParseOptions, Value};
 
 pub(super) struct Update<'a> {
@@ -9,6 +10,33 @@ pub(super) struct Update<'a> {
 }
 
 impl Mapping {
+    pub(super) fn has_native_ann(&self) -> bool {
+        has_native_ann(self.root())
+    }
+
+    pub(super) fn check_native_ann_admission(
+        &self,
+        previous: Option<&Self>,
+    ) -> Result<(), MappingError> {
+        if self
+            .templates()
+            .iter()
+            .any(super::Template::selects_native_ann)
+        {
+            return Err(native_ann_template_error());
+        }
+        // A pre-ANN write did not pass the portable replay ceiling.
+        if let Some(previous) = previous
+            && self.has_native_ann()
+            && !previous.has_native_ann()
+        {
+            return Err(MappingError::illegal_argument(
+                "the first native ANN field must be set at index creation; create a new index and reindex",
+            ));
+        }
+        Ok(())
+    }
+
     /// Parse an update against this stored mapping, retaining legacy field contracts.
     /// Callers account for parsing and comparison heap as for other mapping parsing.
     /// Use [`Self::parse_update_with_reservation`] for a node-budgeted comparison.
@@ -73,6 +101,13 @@ impl Mapping {
         }
         Ok(())
     }
+}
+
+fn has_native_ann(object: &Object) -> bool {
+    object.children().iter().any(|(_, mapper)| match mapper {
+        Mapper::Object(child) => has_native_ann(child),
+        Mapper::Leaf(leaf) => is_native_ann(leaf),
+    })
 }
 
 fn template_change() -> MappingError {

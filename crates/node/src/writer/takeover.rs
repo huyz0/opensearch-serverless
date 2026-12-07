@@ -167,6 +167,9 @@ impl WriterRole {
             self.merging_for_open(),
             fill,
         )?;
+        if let Some(gate) = &self.native_flush {
+            slot.set_native_flush(Arc::clone(gate))?;
+        }
         let done = settle(&mut slot)?;
         self.names.insert(&index.uuid, &index.name);
         // ALLOC: one key a shard opened.

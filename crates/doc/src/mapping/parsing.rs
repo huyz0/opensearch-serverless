@@ -16,6 +16,7 @@ impl Mapping {
         mapping.check_knn(options)?;
         if !stored {
             mapping.check_new_knn_encoders()?;
+            mapping.check_native_ann_admission(previous.as_ref().map(|p| p.mapping))?;
             mapping.check_new_faiss_hnsw(previous)?;
         }
         mapping.check_nested(options)?;

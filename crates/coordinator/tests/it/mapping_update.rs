@@ -4,6 +4,27 @@
 use oss_coordinator::indices::mapping_update::{
     ATTEMPTS, MappingPlan, plan, plan_with_reservation, status_of,
 };
+
+#[test]
+fn native_ann_does_not_change_the_mapping_used_by_accepted_wal_records() {
+    let stored = r#"{"dynamic":false,"properties":{"v":{"type":"knn_vector","dimension":2,"method":{"engine":"extended","name":"ivf"}}}}"#;
+    let update = br#"{"properties":{"formerly_ignored":{"type":"long"}}}"#;
+    let options = oss_doc::mapping::ParseOptions {
+        knn: Some(true),
+        ..oss_doc::mapping::ParseOptions::default()
+    };
+    let merge = |mapping, body: &[u8]| {
+        plan_with_reservation(Some(mapping), Some(body), options, &mut |_| Ok(()))
+    };
+    let refused = merge(stored, update).expect_err("an update could expand an accepted WAL record");
+    assert_eq!(refused.status, 400);
+    assert!(refused.reason.contains("reindex"), "{}", refused.reason);
+    assert_eq!(merge(stored, b"{}").unwrap(), MappingPlan::Unchanged);
+    assert!(matches!(
+        merge(r#"{"dynamic":false}"#, update).unwrap(),
+        MappingPlan::Replace(_)
+    ));
+}
 use oss_doc::mapping::{MappingError, ParseOptions};
 
 const A: &str = r#"{"properties":{"a":{"type":"keyword"}}}"#;

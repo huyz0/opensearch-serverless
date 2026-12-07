@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{OpenPrefetch, plan, planned_bytes};
+use super::{OpenPrefetch, plan, plan_excluding, planned_bytes};
 use crate::shard_files::{FileRange, ShardFiles};
 
 fn table(files: &[(&str, &str, u64, u64)]) -> ShardFiles {
@@ -61,6 +61,29 @@ fn a_gap_wider_than_the_limit_splits_a_range() {
     let merged = plan(&files, &pin_si, 4096, &config);
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].len, 1010);
+}
+
+#[test]
+fn deferred_ann_payloads_are_not_read_or_bridged_by_open_prefetch() {
+    let files = table(&[
+        ("_0.before", "a", 0, 100),
+        ("_0.dhc", "a", 100, 10),
+        ("_0.dhn", "a", 110, 10000),
+        ("_0.fnm", "a", 10110, 50),
+        ("_0.si", "a", 10160, 80),
+    ]);
+    let config = OpenPrefetch::default();
+    assert_eq!(plan(&files, &pin_si, 4096, &config).len(), 1);
+    let ranges = plan_excluding(
+        &files,
+        &pin_si,
+        &|_| false,
+        &|name| name.ends_with(".dhc") || name.ends_with(".dhn"),
+        4096,
+        &config,
+    );
+    let spans: Vec<_> = ranges.iter().map(|r| (r.start, r.len)).collect();
+    assert_eq!(spans, [(0, 100), (10110, 130)]);
 }
 
 #[test]

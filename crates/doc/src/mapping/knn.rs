@@ -188,7 +188,7 @@ pub fn parse_method(node: &Json) -> Result<KnnMethod, MappingError> {
                 Json::Null => engine_null = true,
                 Json::Str(s) => {
                     let lower = s.to_ascii_lowercase();
-                    if !matches!(lower.as_str(), "lucene" | "faiss" | "nmslib") {
+                    if !matches!(lower.as_str(), "lucene" | "faiss" | "nmslib" | "extended") {
                         // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).
                         return Err(MappingError::mapper_parsing(&format!(
                             "Invalid engine: {s}"
@@ -303,6 +303,22 @@ pub fn resolve(
     }
     match method.engine.as_deref() {
         Some("lucene") => {}
+        Some("extended") => {
+            if !matches!(method.name.as_str(), "ivf" | "disk_hnsw")
+                || space != "l2"
+                || method
+                    .params
+                    .as_ref()
+                    .is_none_or(|params| !params.is_empty())
+            {
+                return Err(MappingError::unsupported(
+                    "extended k-NN requires ivf or disk_hnsw, l2, and default parameters",
+                ));
+            }
+            check_dimension(dimension, "extended")?;
+            check_set(name, dimension)?;
+            return Ok(Some(resolved));
+        }
         Some("faiss") => {
             let kept = super::knn_faiss::resolve(name, dimension, method, space, resolved)?;
             return Ok(Some(kept));
@@ -406,7 +422,18 @@ pub(super) fn check_set(name: &str, dimension: i32) -> Result<(), MappingError> 
     Ok(())
 }
 
-use super::{FieldType, Mapping, ParseOptions, Value};
+use super::{FieldType, Leaf, Mapping, ParseOptions, Value};
+
+pub(super) fn is_native_ann(leaf: &Leaf) -> bool {
+    leaf.ty() == FieldType::Knn
+        && matches!(leaf.get("method"), Some(Value::Method(m)) if m.engine.as_deref() == Some("extended"))
+}
+
+pub(super) fn native_ann_template_error() -> MappingError {
+    MappingError::illegal_argument(
+        "native ANN fields must be defined in properties, outside dynamic templates",
+    )
+}
 
 impl Mapping {
     /// A `knn_vector` field is accepted only by a caller that indexes it,
@@ -416,6 +443,13 @@ impl Mapping {
         for (name, leaf) in self.leaves() {
             if leaf.ty() != FieldType::Knn {
                 continue;
+            }
+            if is_native_ann(leaf)
+                && matches!(leaf.get("data_type"), Some(Value::Str(kind)) if kind == "BYTE")
+            {
+                return Err(MappingError::unsupported(
+                    "extended k-NN requires float vectors",
+                ));
             }
             if !options.knn_models && leaf.get("model_id").and_then(Value::text).is_some() {
                 // ALLOC: mapping parse, merge or error path; bounded by the mapping text (MAX_MAPPING_BYTES).

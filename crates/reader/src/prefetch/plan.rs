@@ -60,18 +60,45 @@ pub fn plan_skipping(
     page_size: u64,
     config: &OpenPrefetch,
 ) -> Vec<Range> {
-    // ALLOC: one entry a picked file, at most the manifest's file limit.
-    let mut by_blob: BTreeMap<&str, Vec<(u64, u64, &str)>> = BTreeMap::new();
+    plan_excluding(files, pinned, resident, &|_| false, page_size, config)
+}
+
+struct Extent<'a> {
+    offset: u64,
+    len: u64,
+    /// Excluded files are a boundary between read ranges.
+    name: Option<&'a str>,
+}
+
+/// Plans open ranges without reading excluded file bytes, even as gaps.
+/// The file table describes nonoverlapping extents within each blob.
+pub(crate) fn plan_excluding(
+    files: &ShardFiles,
+    pinned: &dyn Fn(&str) -> bool,
+    resident: &dyn Fn(&str) -> bool,
+    exclude: &dyn Fn(&str) -> bool,
+    page_size: u64,
+    config: &OpenPrefetch,
+) -> Vec<Range> {
+    // ALLOC: one entry a picked or excluded file, at most the manifest's file limit.
+    let mut by_blob: BTreeMap<&str, Vec<Extent<'_>>> = BTreeMap::new();
     let mut picked = 0u64;
     for name in files.names() {
         let Some(file) = files.get(name) else {
             continue;
         };
-        if file.length == 0
-            || file.key == crate::empty_commit::INLINE_KEY
-            || !(pinned(name) || file.length <= page_size)
-            || resident(name)
-        {
+        if file.length == 0 || file.key == crate::empty_commit::INLINE_KEY {
+            continue;
+        }
+        if exclude(name) {
+            by_blob.entry(file.key.as_str()).or_default().push(Extent {
+                offset: file.offset,
+                len: file.length,
+                name: None,
+            });
+            continue;
+        }
+        if !(pinned(name) || file.length <= page_size) || resident(name) {
             continue;
         }
         let Some(total) = picked.checked_add(file.length) else {
@@ -81,17 +108,22 @@ pub fn plan_skipping(
             continue;
         }
         picked = total;
-        by_blob
-            .entry(file.key.as_str())
-            .or_default()
-            .push((file.offset, file.length, name));
+        by_blob.entry(file.key.as_str()).or_default().push(Extent {
+            offset: file.offset,
+            len: file.length,
+            name: Some(name),
+        });
     }
     // ALLOC: one range a blob at most, bounded by the picked files.
     let mut ranges = Vec::new();
     for (key, mut members) in by_blob {
-        members.sort_unstable();
+        members.sort_unstable_by_key(|extent| extent.offset);
         let mut open: Option<Range> = None;
-        for (offset, len, name) in members {
+        for Extent { offset, len, name } in members {
+            let Some(name) = name else {
+                ranges.extend(open.take());
+                continue;
+            };
             let end = offset.saturating_add(len);
             if let Some(range) = open.as_mut() {
                 let range_end = range.start.saturating_add(range.len);

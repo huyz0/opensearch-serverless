@@ -18,6 +18,7 @@ use crate::mapping::{Mapping, MappingError};
 mod commit;
 mod count;
 mod digest;
+mod flush;
 mod get;
 mod growth;
 mod merge;
@@ -26,6 +27,7 @@ mod replay;
 mod retention;
 mod soft;
 
+pub use flush::{FlushCredit, FlushGate};
 pub use get::Fetched;
 pub use merge::{MergeGate, MergeGuard, MergeSettings};
 use soft::soft_delete;
@@ -112,6 +114,7 @@ pub struct Shard<'d> {
     gc_deletes_millis: Option<u64>,
     reader: Option<DirectoryReader>,
     merging: Option<merge::Merging>,
+    native_flush: Option<flush::NativeFlush>,
     merge_failures: u64,
     primary_term: i64,
     max_seq_no: i64,
@@ -158,6 +161,7 @@ impl<'d> Shard<'d> {
             gc_deletes_millis: Some(GC_DELETES_MILLIS),
             reader: None,
             merging: None,
+            native_flush: None,
             merge_failures: 0,
             primary_term,
             max_seq_no,
@@ -280,6 +284,8 @@ impl<'d> Shard<'d> {
         docs: Vec<ExplicitDocument>,
         vectors: Vec<Vec<DocumentVector>>,
     ) -> Result<(), Refused> {
+        self.before_native_block(&docs, &vectors)
+            .map_err(Refused::Mapping)?;
         let has_vectors = vectors.iter().any(|v| !v.is_empty());
         match (replaces, has_vectors) {
             (false, false) if trusted => self.writer.add_explicit_documents_trusted(docs),
@@ -351,6 +357,8 @@ impl<'d> Shard<'d> {
         // The Java publishes a document's mapping update before the engine
         // plans it, so the update holds even when the write conflicts.
         if let Some(grown) = parsed.as_ref().and_then(|p| p.grown.as_ref()) {
+            self.enable_native_flush(merge::native_bytes_per_doc(grown.root()) != 0)
+                .map_err(|e| Self::engine(&e))?;
             // ALLOC: the grown mapping, bounded by the total fields limit; this shard's own.
             self.mapping = Arc::new(grown.clone());
             self.fast.invalidate();
@@ -443,6 +451,8 @@ impl<'d> Shard<'d> {
         let tombstone = self
             .indexer
             .tombstone(&mut self.writer, id, seq_no, self.primary_term, p.version)
+            .map_err(Refused::Mapping)?;
+        self.before_native_block(std::slice::from_ref(&tombstone), &[])
             .map_err(Refused::Mapping)?;
         // ALLOC: one tombstone a delete.
         let docs = vec![tombstone];

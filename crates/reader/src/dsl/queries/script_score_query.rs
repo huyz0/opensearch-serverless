@@ -216,6 +216,7 @@ pub fn parse(p: &mut Parser<'_>) -> Result<More, DslError> {
                 boost,
                 ignore_unmapped: false,
                 method_parameters: None,
+                rescore: None,
                 expand_nested_docs: false,
                 script_space: Some(space),
             }))
