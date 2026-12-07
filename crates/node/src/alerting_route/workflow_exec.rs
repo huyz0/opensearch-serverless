@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::alert::{self, history_doc};
 use super::alert_routes::HISTORY_INDEX;
 use super::execute::instant;
+use super::notify;
 use super::workflow_expr::evaluate;
 use super::{AlertingService, alerting, bad, failed, now_millis, status_cause};
 use crate::route_util::{flag, read_body};
@@ -61,7 +62,8 @@ fn opened(wid: &str, wname: &str, t: &Chained<'_>, now: i64, execution: &str) ->
 }
 
 /// The chained alerts after a run, or `None` when it changes nothing: an
-/// ACTIVE alert whose trigger holds again is kept and its version moves, an
+/// ACTIVE alert (or one a failed action left in ERROR) whose trigger holds
+/// again is kept active and its version moves, an
 /// acknowledged one is left as it is, a trigger that cleared completes its
 /// alert, and a trigger whose expression failed leaves its alert alone.
 fn after_run(
@@ -81,10 +83,14 @@ fn after_run(
                 next.push(opened(wf.0, wf.1, t, now, execution));
                 changed = true;
             }
-            (Some(old), true, false) if old["state"] == "ACTIVE" => {
+            (Some(old), true, false)
+                if matches!(old["state"].as_str(), Some("ACTIVE" | "ERROR")) =>
+            {
                 let mut a = old.clone();
+                // An alert a failed action left in ERROR is active again.
+                a["state"] = json!("ACTIVE");
+                a["error_message"] = Value::Null;
                 a["version"] = json!(old["version"].as_i64().unwrap_or(0).saturating_add(1));
-                a["execution_id"] = json!(execution);
                 a["last_notification_time"] = json!(now);
                 a["associated_alert_ids"] = json!(t.associated);
                 next.push(a);
@@ -157,12 +163,17 @@ impl AlertingService {
         );
         let (results, outcomes) = chained_results(wf, &fired, &alert_ids);
         if !dryrun {
-            self.record_chained(
-                tenant,
-                (wid, wf["name"].as_str().unwrap_or_default()),
-                &outcomes,
-                &execution,
-            )?;
+            let ctx = json!({
+                "monitor": {"_id": wid, "name": wf["name"], "enabled": wf["enabled"]},
+                "periodStart": instant(started),
+                "error": null,
+                "alertGeneratingMonitors": fired,
+                "monitorIdToAlertIdsMap": alert_ids
+                    .iter()
+                    .map(|(id, ids)| (id.clone(), json!(ids)))
+                    .collect::<serde_json::Map<String, Value>>(),
+            });
+            self.record_chained(tenant, (wid, wf), &outcomes, (&execution, &ctx, end))?;
         }
         Ok(json!({
             "execution_id": execution,
@@ -188,22 +199,26 @@ impl AlertingService {
         Ok(serde_json::from_slice(buf.get(..len).unwrap_or_default()).ok())
     }
 
-    /// Records the chained alerts of a run in the workflow's register.
+    /// Records the chained alerts of a run in the workflow's register, then
+    /// sends the actions of its chained triggers that are due, once each: a
+    /// send is recorded before it is made and a failed one leaves its alert
+    /// in ERROR, as a monitor's.
     fn record_chained(
         &self,
         tenant: &str,
-        wf: (&str, &str),
+        (wid, wf): (&str, &Value),
         outcomes: &[Chained<'_>],
-        execution: &str,
+        (execution, ctx, end): (&str, &Value, i64),
     ) -> Result<(), RestError> {
         let now = now_millis();
-        let set = self.alert_set_of(tenant, wf.0)?;
+        let name = wf["name"].as_str().unwrap_or_default();
+        let set = self.alert_set_of(tenant, wid)?;
+        let mut sends = Vec::new();
         set.change(|current| {
             let alerts = alert::parse(current)
                 .map_err(|_| MetaError::InvalidArgument("a stored alert set is unreadable"))?;
-            let Some(next) = after_run(&alerts, wf, outcomes, now, execution) else {
-                return Ok(None);
-            };
+            let moved = after_run(&alerts, (wid, name), outcomes, now, execution);
+            let mut next = moved.clone().unwrap_or_else(|| alerts.clone());
             let done = alert::completed(&alerts, &next, now, tenant);
             if let (Some(sink), false) = (&self.history, done.is_empty()) {
                 let docs: Vec<Doc> = done.iter().map(history_doc).collect();
@@ -214,10 +229,28 @@ impl AlertingService {
                     return Err(MetaError::InvalidArgument("alert history is not writable"));
                 }
             }
-            Ok(Some(alert::write(current, next)))
+            let (due, stamped) = if self.sender.is_some() {
+                notify::due(
+                    &mut next,
+                    wf,
+                    ctx,
+                    (
+                        end,
+                        &notify::Run {
+                            completed: &done,
+                            execution,
+                        },
+                    ),
+                )
+            } else {
+                (Vec::new(), false)
+            };
+            sends = due;
+            Ok((moved.is_some() || stamped).then(|| alert::write(current, next)))
         })
         .map(|_| ())
-        .map_err(|e| failed(&e))
+        .map_err(|e| failed(&e))?;
+        self.deliver(&set, sends, now)
     }
 
     /// `POST /workflows/{id}/_execute`.

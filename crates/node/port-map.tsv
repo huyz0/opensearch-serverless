@@ -897,5 +897,6 @@ tests/server/security_directory.rs	new		internal users past 1000 names through t
 tests/server/security_attr_dls.rs	new		DLS queries take stored-user attributes
 src/alerting_route/comments.rs	new		the alert comment routes: create, update, delete and search over the comments in an alert set
 tests/server/alerting_comments_stock.rs	new		the stock alert comment recording replayed against the routes
+tests/server/alerting_workflow_actions.rs	new		the actions of a chained trigger sent, throttled and failed like a monitor's
 src/ism_route/refresh.rs	new		the refresh of search analyzers: names the indices, with nothing to reload
 tests/server/ism_refresh.rs	new		the refresh of search analyzers against the stock shapes
