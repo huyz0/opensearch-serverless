@@ -198,6 +198,8 @@ pub struct KnnField {
     pub engine: Engine,
     /// Whether the vectors are bytes (`data_type: byte`), not floats.
     pub byte: bool,
+    /// Whether the vectors are half floats (`data_type: half_float`).
+    pub half_float: bool,
     /// Whether the extended method is Disk HNSW.
     pub disk_hnsw: bool,
     /// Whether the index stores the values without an ANN graph.
@@ -207,6 +209,13 @@ pub struct KnnField {
 }
 
 impl KnnField {
+    /// The field with its `data_type` half float or not.
+    #[must_use]
+    pub fn with_half_float(mut self, half_float: bool) -> Self {
+        self.half_float = half_float;
+        self
+    }
+
     /// The field with its `data_type` byte or float.
     #[must_use]
     pub fn with_byte(mut self, byte: bool) -> Self {
@@ -230,6 +239,7 @@ impl KnnField {
                 _ => Engine::Lucene,
             },
             byte: false,
+            half_float: false,
             disk_hnsw: false,
             exact_only: false,
             supports_rescore: false,
