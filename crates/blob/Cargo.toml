@@ -31,6 +31,9 @@ rustix = { version = "=1.1.4", default-features = false, features = ["fs", "std"
 [features]
 # The in-process S3 emulator, for tests in this crate and the crates above.
 emulator = []
+# The state store conformance kit, for backends in this crate and above
+# (docs/specs/state-store/SPEC.md).
+conformance = []
 
 [dev-dependencies]
 proptest = { workspace = true }
@@ -63,6 +66,14 @@ required-features = ["emulator"]
 [[test]]
 name = "registers"
 required-features = ["emulator"]
+
+[[test]]
+name = "state_conformance"
+required-features = ["emulator", "conformance"]
+
+[[test]]
+name = "state_conformance_faults"
+required-features = ["conformance"]
 
 [[test]]
 name = "s3"
