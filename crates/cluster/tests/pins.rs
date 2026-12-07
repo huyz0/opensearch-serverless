@@ -156,6 +156,8 @@ enum Step {
     NewTerm,
     /// A request seen before arrives again.
     Replay(usize),
+    /// The holder restarts: its pins are what a snapshot restores.
+    Restart,
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -167,6 +169,7 @@ fn step() -> impl Strategy<Value = Step> {
         4 => any::<usize>().prop_map(Step::Publish),
         1 => Just(Step::NewTerm),
         2 => any::<usize>().prop_map(Step::Replay),
+        1 => Just(Step::Restart),
     ]
 }
 
@@ -176,6 +179,19 @@ type Attempt = (CommitKey, BTreeSet<u32>, bool);
 
 /// A request as sent: its key, shape and extents.
 type Sent = (CommitKey, Files, Vec<u32>);
+
+/// The pins a snapshot of `pins` restores, checked to be the same.
+fn snapshot(pins: &ShardPins<u32>) -> ShardPins<u32> {
+    let mut restored = ShardPins::new();
+    for (k, set) in pins.each() {
+        restored.restore(k, set.iter().copied());
+    }
+    let sets = |p: &ShardPins<u32>| -> Vec<(CommitKey, BTreeSet<u32>)> {
+        p.each().map(|(k, set)| (k, set.clone())).collect()
+    };
+    assert_eq!(sets(&restored), sets(pins), "a snapshot restores every set");
+    restored
+}
 
 /// Applies one request, checking that nothing pinned goes unreleased and
 /// nothing released stays pinned; the refusal, if any.
@@ -319,6 +335,9 @@ proptest! {
                 Step::NewTerm => {
                     let term = writers.last().map_or(1, |w| w.0).saturating_add(1);
                     writers.push((term, BTreeMap::new()));
+                }
+                Step::Restart => {
+                    pins = snapshot(&pins);
                 }
                 Step::Replay(i) => {
                     if !seen.is_empty() {

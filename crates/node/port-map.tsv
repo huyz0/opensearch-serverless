@@ -869,3 +869,7 @@ src/copy_confirm/tests.rs	new		the copy confirm holder and handler tests and the
 src/copy_confirm/tests/batch.rs	new		the copy confirm tests of group commit, names refused before a copy and record errors
 src/local_copy/held.rs	new		a held shard's pinned copies in EBS mode: pinned before copying, fsynced, never evicted
 src/local_copy/tests/held.rs	new		the held shard copy tests
+src/local_copy/pin_log.rs	new		a held shard's pin log on local disk: appended and fsynced before confirming, replayed at start, rewritten past twice its size
+src/local_copy/pin_log/codec.rs	new		the pin log's CRC-checked frames and payloads
+src/local_copy/pin_log/tests.rs	new		unit tests of the pin log codec
+src/local_copy/tests/pin_restart.rs	new		tests of pins surviving a restart through their log

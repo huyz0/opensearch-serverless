@@ -4,7 +4,7 @@
 //! (synced creates), and checked to be held and still pinned for the commit
 //! before the confirmation.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
@@ -15,6 +15,7 @@ use oss_cluster::pins::{CommitKey, Files, PinRefusal, ShardPins};
 use oss_transport::actions::copy_confirm::CopyFile;
 
 use super::named::{Run, held_name};
+use super::pin_log::{LogState, Op, Pending, PinFiles};
 use super::{LocalCopies, Owned, Shared, evict, worker};
 use crate::copy_confirm::{CopyFailure, CopyFiles};
 
@@ -73,17 +74,35 @@ fn failure(refusal: PinRefusal) -> CopyFailure {
     }
 }
 
+/// One held shard's pins and where its log stands.
+#[derive(Default)]
+pub(super) struct Held {
+    pins: ShardPins<Run>,
+    log: LogState,
+}
+
 /// The held shards' pinned sets, and the entries they store in all.
 #[derive(Default)]
 pub(super) struct Pins {
-    by_shard: HashMap<String, ShardPins<Run>>,
+    by_shard: HashMap<String, Held>,
     stored: usize,
 }
 
 impl Pins {
     /// Whether `shard` still pins `key`.
     pub(super) fn keeps(&self, shard: &str, key: CommitKey) -> bool {
-        self.by_shard.get(shard).is_some_and(|p| p.keeps(key))
+        self.by_shard.get(shard).is_some_and(|h| h.pins.keeps(key))
+    }
+
+    /// Every kept set of `shard`, with its extents.
+    #[cfg(test)]
+    pub(super) fn snapshot(&self, shard: &str) -> Vec<(CommitKey, Vec<Owned>)> {
+        self.by_shard.get(shard).map_or_else(Vec::new, |h| {
+            h.pins
+                .each()
+                .map(|(k, set)| (k, set.iter().map(owned).collect()))
+                .collect()
+        })
     }
 }
 
@@ -93,6 +112,54 @@ fn owned(run: &Run) -> Owned {
     (run.0.to_string(), run.1, run.2)
 }
 
+/// Every extent `pins` pins, borrowed from `pinned`, as `Named` takes them.
+fn borrowed(pinned: &BTreeSet<Run>) -> Vec<(&str, u64, u64)> {
+    // ALLOC: one borrowed entry an extent the shard pins.
+    pinned.iter().map(|(k, o, l)| (&**k, *o, *l)).collect()
+}
+
+/// Replays the pin logs of `files` into `shared` before any copy or
+/// eviction: every held shard's pins named again under its held name, with
+/// no cap (the pins were taken within it). Returns the logs cut short.
+///
+/// # Errors
+///
+/// A log could not be read, cut or removed.
+pub(super) fn restore(files: &PinFiles, shared: &Shared) -> std::io::Result<u64> {
+    let replayed = files.replay()?;
+    let mut named = shared.named.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut pins = shared.pins.lock().unwrap_or_else(PoisonError::into_inner);
+    for (shard, replayed_pins, log) in replayed.shards {
+        let pinned = replayed_pins.pinned();
+        let name = held_name(&shard);
+        if named.pin(&name, &borrowed(&pinned), usize::MAX).is_none() {
+            // More pins than the index holds now: the bound shrank. Given
+            // up, so a writer's increment is answered `NeedWhole`.
+            files.remove(&shard)?;
+            shared.discarded.fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        // The keys the named extents hold, shared with the pins.
+        let mut shared_keys = ShardPins::new();
+        for (key, set) in replayed_pins.each() {
+            shared_keys.restore(key, set.iter().map(|(k, o, l)| (named.intern(k), *o, *l)));
+        }
+        pins.stored = pins.stored.saturating_add(shared_keys.stored());
+        // ALLOC: one entry a held shard, bounded by the pins' share of the index.
+        pins.by_shard.insert(
+            shard,
+            Held {
+                pins: shared_keys,
+                log,
+            },
+        );
+    }
+    shared
+        .discarded
+        .fetch_add(replayed.discarded, Ordering::Relaxed);
+    Ok(replayed.torn)
+}
+
 impl LocalCopies {
     /// The pins' share of the extent bound.
     fn pin_cap(&self) -> usize {
@@ -100,17 +167,19 @@ impl LocalCopies {
     }
 
     /// Pins `files` for `shard` at `key`, names what the shard pins now,
-    /// and lets go of what it no longer does, deleting under the named lock.
-    /// Past the pins' share of the bound, in extents named or in entries the
-    /// sets store, keeps only what the request's generation did not release.
-    /// Returns every extent `key`'s set holds, the base's included.
+    /// logs the change, and lets go of what it no longer pins, deleting
+    /// under the named lock. Past the pins' share of the bound, in extents
+    /// named or in entries the sets store, keeps only what the request's
+    /// generation did not release. Returns every extent `key`'s set holds,
+    /// the base's included, and the log's append to fsync before the
+    /// copies count.
     fn pin(
         &self,
         shard: &str,
         key: CommitKey,
         shape: Files,
         files: &[CopyFile],
-    ) -> Result<Vec<Run>, CopyFailure> {
+    ) -> Result<(Vec<Run>, Option<Pending>), CopyFailure> {
         let name = held_name(shard);
         let cap = self.pin_cap();
         let mut named = self
@@ -131,54 +200,83 @@ impl LocalCopies {
             .unwrap_or_else(PoisonError::into_inner);
         let pins = &mut *pins;
         // ALLOC: one entry a held shard, bounded by the pins' share of the index.
-        let entry = pins.by_shard.entry(shard.to_owned()).or_default();
-        let old = entry.stored();
-        entry.release_below(key.generation);
-        let before = entry.clone();
-        let mut result = entry
+        let held = pins.by_shard.entry(shard.to_owned()).or_default();
+        let others = pins.stored.saturating_sub(held.pins.stored());
+        let mut next = held.pins.clone();
+        let mut result = next
             .apply(key, shape, &runs)
             .refused
             .map_or(Ok(()), |r| Err(failure(r)));
-        let stored = pins
-            .stored
-            .saturating_sub(old)
-            .saturating_add(entry.stored());
-        let pinned = entry.pinned();
-        // ALLOC: one borrowed entry an extent the shard pins.
-        let borrowed: Vec<(&str, u64, u64)> =
-            pinned.iter().map(|(k, o, l)| (&**k, *o, *l)).collect();
-        let named_now = if stored > cap {
+        let unnamed = if others.saturating_add(next.stored()) > cap {
             None
         } else {
-            named.pin(&name, &borrowed, cap)
+            named.pin(&name, &borrowed(&next.pinned()), cap)
         };
-        let unnamed = match named_now {
-            Some(unnamed) => unnamed,
-            None => {
-                *entry = before;
-                result = Err(CopyFailure::NoRoom);
-                let kept = entry.pinned();
-                // ALLOC: one borrowed entry an extent the shard still pins.
-                let borrowed: Vec<(&str, u64, u64)> =
-                    kept.iter().map(|(k, o, l)| (&**k, *o, *l)).collect();
-                named.pin(&name, &borrowed, usize::MAX).unwrap_or_default()
+        let unnamed = unnamed.unwrap_or_else(|| {
+            // Past the share: only the release stands.
+            next = held.pins.clone();
+            next.release_below(key.generation);
+            result = Err(CopyFailure::NoRoom);
+            named
+                .pin(&name, &borrowed(&next.pinned()), usize::MAX)
+                .unwrap_or_default()
+        });
+        let op = if result.is_ok() {
+            Some(Op::Apply(key, shape, runs))
+        } else {
+            (next.sets() != held.pins.sets()).then_some(Op::Release(key.generation))
+        };
+        let pending = match op.map(|op| self.pin_files.record(shard, &mut held.log, &op, &next)) {
+            None => None,
+            Some(Ok(pending)) => pending,
+            Some(Err(_)) => {
+                // Not on disk: the pins stay as they were, and what this
+                // request named is let go.
+                let back = named
+                    .pin(&name, &borrowed(&held.pins.pinned()), usize::MAX)
+                    .unwrap_or_default();
+                if held.pins.is_empty() {
+                    pins.by_shard.remove(shard);
+                }
+                let names = evict::let_go(&named, &back, &self.extents);
+                evict::delete_all(&self.local, &names, &self.shared);
+                self.shared.failed.fetch_add(1, Ordering::Relaxed);
+                // A refusal stays one: the writer acts on it either way.
+                return Err(result.err().unwrap_or(CopyFailure::Failed));
             }
         };
-        pins.stored = pins
-            .stored
-            .saturating_sub(old)
-            .saturating_add(entry.stored());
+        held.pins = next;
+        pins.stored = others.saturating_add(held.pins.stored());
         // ALLOC: one run an extent of the key's set, keys shared.
-        let set: Vec<Run> = entry
+        let set: Vec<Run> = held
+            .pins
             .set(key)
             .map(|s| s.iter().cloned().collect())
             .unwrap_or_default();
-        if entry.is_empty() {
+        if held.pins.is_empty() {
+            let logged = held.log.len > 0;
             pins.by_shard.remove(shard);
+            if logged {
+                // Replays to nothing: removed now if it can be, else at start.
+                let _ = self.pin_files.remove(shard);
+            }
         }
         let names = evict::let_go(&named, &unnamed, &self.extents);
         evict::delete_all(&self.local, &names, &self.shared);
-        result.map(|()| set)
+        result.map(|()| (set, pending))
+    }
+
+    /// Marks `shard`'s log stale after a failed fsync: the next change
+    /// rewrites it whole.
+    fn stale(&self, shard: &str) {
+        let mut pins = self
+            .shared
+            .pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = pins.by_shard.get_mut(shard) {
+            held.log.stale = true;
+        }
     }
 
     /// Whether the run held over `extent` is on disk: claimed, so no copy
@@ -286,7 +384,12 @@ impl LocalCopies {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if let Some(gone) = pins.by_shard.remove(shard) {
-                pins.stored = pins.stored.saturating_sub(gone.stored());
+                pins.stored = pins.stored.saturating_sub(gone.pins.stored());
+                if gone.log.len > 0 {
+                    // A log left behind replays the pins at start: kept,
+                    // not lost.
+                    let _ = self.pin_files.remove(shard);
+                }
             }
         }
         let unnamed = named.pin(&name, &[], usize::MAX).unwrap_or_default();
@@ -305,7 +408,14 @@ impl CopyFiles for LocalCopies {
     ) -> Result<(), CopyFailure> {
         // Every extent the commit's set holds: an increment's base too, so
         // a base whose copy never finished is copied now.
-        let set = self.pin(shard, key, shape, files)?;
+        let (set, pending) = self.pin(shard, key, shape, files)?;
+        if let Some(pending) = pending
+            && self.pin_files.sync(pending).is_err()
+        {
+            self.stale(shard);
+            self.shared.failed.fetch_add(1, Ordering::Relaxed);
+            return Err(CopyFailure::Failed);
+        }
         // ALLOC: one copy buffer a confirmation in flight, bounded by the
         // threads that answer them.
         let mut buf = vec![0u8; COPY_BUFFER];

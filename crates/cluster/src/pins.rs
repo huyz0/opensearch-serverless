@@ -214,6 +214,23 @@ impl<E: Ord + Clone> ShardPins<E> {
         Ok(())
     }
 
+    /// Every kept set with its key, in generation order: what a snapshot
+    /// of these pins writes.
+    pub fn each(&self) -> impl Iterator<Item = (CommitKey, &BTreeSet<E>)> {
+        self.sets
+            .iter()
+            .map(|(&(generation, term), set)| (CommitKey { term, generation }, set))
+    }
+
+    /// Adds `extents` to `key`'s set with no check: restores a set a
+    /// snapshot of these pins wrote, never a request's.
+    pub fn restore(&mut self, key: CommitKey, extents: impl IntoIterator<Item = E>) {
+        self.sets
+            .entry((key.generation, key.term))
+            .or_default()
+            .extend(extents);
+    }
+
     /// Lets go of everything (a drain or repair gave the shard up).
     /// Returns what was pinned.
     pub fn clear(&mut self) -> BTreeSet<E> {

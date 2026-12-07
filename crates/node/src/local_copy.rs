@@ -26,6 +26,7 @@ use oss_mem::{MemoryBudget, Pool, Reservation};
 mod evict;
 mod held;
 mod named;
+mod pin_log;
 mod rebuild;
 mod worker;
 
@@ -94,6 +95,10 @@ pub struct Stats {
     pub delete_failed: u64,
     /// Queued extents skipped because no open shard names them any more.
     pub stale: u64,
+    /// Pin logs cut back at start: a crash cut an append short.
+    pub torn_pins: u64,
+    /// Pin log appends fsynced.
+    pub pin_syncs: u64,
 }
 
 /// One extent to copy, owning its key: `(key, offset, len)`.
@@ -128,6 +133,8 @@ struct Shared {
     stop: AtomicBool,
     /// Extents whose copy failed, and when, at most `FAILED_MAX`.
     failures: Mutex<HashMap<Owned, Instant>>,
+    /// Pin logs cut short at start: a crash cut an append.
+    torn_pins: AtomicU64,
     /// The held shards' pinned sets (EBS mode); locked after `named`.
     pins: Mutex<held::Pins>,
     /// Extents being copied now, by the worker or a holder: one copy of an
@@ -181,6 +188,8 @@ pub struct LocalCopies {
     /// The copier a held shard's confirmations copy with, paced apart from
     /// the worker's.
     holder: RelayCopier,
+    /// The held shards' pin logs.
+    pin_files: pin_log::PinFiles,
     shared: Arc<Shared>,
     _index: Reservation,
 }
@@ -233,6 +242,12 @@ impl LocalCopies {
             ..Shared::default()
         });
         rebuild::rebuild(&local, &extents, &shared).map_err(|e| format!("{dir}: {e}"))?;
+        let pins_dir = settings.dir.join(pin_log::SUBDIR);
+        let pins_shown = pins_dir.display().to_string();
+        let pin_files =
+            pin_log::PinFiles::new(pins_dir).map_err(|e| format!("{pins_shown}: {e}"))?;
+        let torn = held::restore(&pin_files, &shared).map_err(|e| format!("{pins_shown}: {e}"))?;
+        shared.torn_pins.fetch_add(torn, Ordering::Relaxed);
         let holder_pace = Arc::new(RatePace::new(
             settings.bytes_per_second,
             SystemClock::default(),
@@ -253,6 +268,7 @@ impl LocalCopies {
             queue: Mutex::new(Some(tx)),
             worker: Mutex::new(Some(worker)),
             holder,
+            pin_files,
             shared,
             _index: index,
         }))
@@ -382,6 +398,8 @@ impl LocalCopies {
             evicted: get(&s.evicted),
             delete_failed: get(&s.delete_failed),
             stale: get(&s.stale),
+            torn_pins: get(&s.torn_pins),
+            pin_syncs: self.pin_files.syncs(),
         }
     }
 }
