@@ -70,3 +70,51 @@ fn a_grant_on_an_index_serves_a_search_and_count_through_its_alias_and_nothing_e
         assert_eq!(reply.1, refused[0].1.1, "{target} answers differently");
     }
 }
+
+const THREE: &str = r#"{"index_permissions":[
+    {"index_patterns":["docs","docs2"],"allowed_actions":["read"],
+     "dls":"{\"term\":{\"owner\":\"${user.name}\"}}"},
+    {"index_patterns":["open"],"allowed_actions":["read"]}]}"#;
+
+// docs/specs/security-parity AC-82
+#[test]
+fn an_alias_of_several_indices_is_served_only_when_every_member_is_granted_one_query() {
+    let dir = TempDir::new("alias-many");
+    let n = node_with(&dir, THREE);
+    for (name, owner) in [("docs2", "u"), ("open", "u"), ("hidden", "u")] {
+        assert_eq!(
+            admin(
+                &n,
+                "PUT",
+                &format!("/{name}"),
+                Some(r#"{"mappings":{"properties":{"owner":{"type":"keyword"}}}}"#)
+            )
+            .0,
+            200
+        );
+        let put = admin(
+            &n,
+            "PUT",
+            &format!("/{name}/_doc/1?refresh=true"),
+            Some(&format!(r#"{{"owner":"{owner}"}}"#)),
+        );
+        assert_eq!(put.0, 201, "{put:?}");
+    }
+    let actions = r#"{"actions":[
+        {"add":{"index":"docs","alias":"same"}},{"add":{"index":"docs2","alias":"same"}},
+        {"add":{"index":"docs","alias":"differ"}},{"add":{"index":"open","alias":"differ"}},
+        {"add":{"index":"docs","alias":"partial"}},{"add":{"index":"hidden","alias":"partial"}}]}"#;
+    assert_eq!(admin(&n, "POST", "/_aliases", Some(actions)).0, 200);
+    let body = Some(r#"{"track_total_hits":true}"#);
+    let same = send(&n, USER, "POST", "/same/_search", body);
+    assert_eq!(same.0, 200, "{same:?}");
+    // Two of docs' documents belong to u, and docs2's one.
+    assert_eq!(total(&same.1), 3, "{same:?}");
+    assert!(!same.1.contains(r#""owner":"v""#), "{same:?}");
+    let first = send(&n, USER, "POST", "/partial/_search", body);
+    for target in ["/differ/_search", "/partial/_search"] {
+        let r = send(&n, USER, "POST", target, body);
+        assert_eq!(r.0, 403, "{target}: {r:?}");
+        assert_eq!(r.1, first.1, "{target} answers differently");
+    }
+}

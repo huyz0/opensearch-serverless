@@ -81,3 +81,4 @@
 - AC-79: `a_search_and_a_count_over_a_list_drop_forbidden_names_only_when_configured`
 - AC-80: `a_notifications_action_opens_only_its_own_routes`
 - AC-81: `a_grant_on_an_index_serves_a_search_and_count_through_its_alias_and_nothing_else`
+- AC-82: `an_alias_of_several_indices_is_served_only_when_every_member_is_granted_one_query`
