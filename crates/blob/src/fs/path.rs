@@ -110,6 +110,10 @@ pub(crate) fn io_error(err: &io::Error) -> BlobError {
         io::ErrorKind::Unsupported => BlobError::InvalidArgument(
             "filesystem cannot hard-link, so it cannot create atomically",
         ),
+        // Only the streamed create's length cap raises this.
+        io::ErrorKind::InvalidData => {
+            BlobError::InvalidArgument("streamed body differs from its declared length")
+        }
         _ => BlobError::Unavailable,
     }
 }

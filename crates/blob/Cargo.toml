@@ -76,6 +76,19 @@ name = "state_conformance_faults"
 required-features = ["conformance"]
 
 [[test]]
+name = "shard_copy"
+required-features = ["emulator"]
+
+[[test]]
+name = "shard_copy_faults"
+required-features = ["emulator"]
+
+# Its own binary: the counting allocator is process-wide.
+[[test]]
+name = "shard_copy_peak"
+required-features = ["emulator"]
+
+[[test]]
 name = "s3"
 required-features = ["emulator"]
 

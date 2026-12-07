@@ -28,6 +28,9 @@ mod list;
 mod lock;
 mod path;
 mod register;
+mod streamed;
+
+pub(crate) use path::io_error;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -42,7 +45,7 @@ use crate::register::{RegisterRead, SwapOutcome};
 use crate::store::{
     BlobStore, ByteRange, CreateOutcome, GetOutcome, ListPage, ObjectMeta, check_buf, check_list,
 };
-use path::{RESERVED_DIR, check_fs_key, io_error, resolve, staged_name};
+use path::{RESERVED_DIR, check_fs_key, resolve, staged_name};
 
 /// An object store kept in a directory, with S3's semantics where a
 /// filesystem can give them.
@@ -143,7 +146,7 @@ fn copy_exact(body: &mut dyn ChunkSource, buf: &mut [u8], out: &mut File) -> Blo
 /// Creates `dir` and any missing directory above it, then syncs the
 /// parent of each one it created, so a new key's directories survive a
 /// power failure with the key, on a filesystem that does not journal them.
-fn create_dirs(dir: &Path) -> BlobResult<()> {
+pub(super) fn create_dirs(dir: &Path) -> BlobResult<()> {
     let mut first_new = None;
     let mut at = Some(dir);
     while let Some(d) = at {
@@ -173,13 +176,13 @@ fn create_dirs(dir: &Path) -> BlobResult<()> {
 
 /// Removes a staged file, ignoring failure: one left behind is invisible
 /// to every listing.
-fn discard(staged: &Path) {
+pub(super) fn discard(staged: &Path) {
     let _ = fs::remove_file(staged);
 }
 
 /// Makes a directory's new entries durable. Windows has no directory
 /// handle to sync, and the Java's `IOUtils.fsync` skips it there too.
-fn sync_dir(dir: &Path) -> BlobResult<()> {
+pub(super) fn sync_dir(dir: &Path) -> BlobResult<()> {
     #[cfg(unix)]
     {
         File::open(dir)
