@@ -61,6 +61,42 @@ fn info(name: &str, view: Option<crate::security_tenant::View>) -> String {
     )
 }
 
+/// The cluster settings a tenancy config body sets. `default_tenant` and
+/// `preferred_tenants` are accepted only empty, since neither is served.
+fn tenancy_changes(body: &[u8]) -> Result<Vec<(&'static str, String)>, oss_rest::RestError> {
+    let bad = |m: &str| refuse(400, "illegal_argument_exception", m.to_owned());
+    let doc: serde_json::Value =
+        serde_json::from_slice(body).map_err(|e| oss_rest::RestError::json_parse(e.to_string()))?;
+    let obj = doc
+        .as_object()
+        .ok_or_else(|| bad("a tenancy config is a JSON object"))?;
+    let mut out = Vec::new();
+    for (key, value) in obj {
+        match key.as_str() {
+            "multitenancy_enabled" | "private_tenant_enabled" => {
+                let on = value
+                    .as_bool()
+                    .ok_or_else(|| bad("a tenancy flag is true or false"))?;
+                let setting = if key == "multitenancy_enabled" {
+                    crate::security_setting::MULTITENANCY_ENABLED.key()
+                } else {
+                    crate::security_setting::PRIVATE_TENANT_ENABLED.key()
+                };
+                out.push((setting, on.to_string()));
+            }
+            "default_tenant" if value.as_str() == Some("") => {}
+            "preferred_tenants" if value.as_array().is_some_and(Vec::is_empty) => {}
+            "default_tenant" | "preferred_tenants" => {
+                return Err(bad(
+                    "default_tenant and preferred_tenants are not supported here",
+                ));
+            }
+            other => return Err(bad(&format!("unknown tenancy field [{other}]"))),
+        }
+    }
+    Ok(out)
+}
+
 /// These information reads have no update body. At most one pooled chunk is
 /// inspected, without retaining or parsing a caller's proposed policy.
 fn no_body(req: &mut Request<'_>) -> Result<(), oss_rest::RestError> {
@@ -126,11 +162,21 @@ pub fn dashboards_routes(
             if let Some(refused) = write.admin_only(req)? {
                 return resp.send(refused.status, JSON, refused.body.as_bytes());
             }
-            Err(refuse(
-                501,
-                "not_implemented",
-                "multi-tenancy is set with serverless.security.multitenancy.enabled and .private_tenant_enabled through PUT /_cluster/settings; this route does not store them",
-            ))
+            let Some(cluster) = &write.cluster else {
+                return Err(refuse(
+                    501,
+                    "not_implemented",
+                    "multi-tenancy is set with serverless.security.multitenancy.enabled and .private_tenant_enabled through PUT /_cluster/settings; this node cannot store them here",
+                ));
+            };
+            let body = crate::route_util::read_body(req, 4096, "a tenancy config is at most 4 KiB")?;
+            let changes = tenancy_changes(&body)?;
+            let pairs: Vec<(&str, Option<&str>)> =
+                changes.iter().map(|(k, v)| (*k, Some(v.as_str()))).collect();
+            cluster.set(req, &pairs)?;
+            let view = write.state.as_ref().map(|s| s.tenancy());
+            let body = format!("{{{},{SIGN_IN}}}", tenancy(view));
+            resp.send(200, JSON, body.as_bytes())
         },
     )
 }

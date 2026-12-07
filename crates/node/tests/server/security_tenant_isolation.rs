@@ -312,3 +312,92 @@ mod warm_cost {
 fn java_hash(text: &str) -> i32 {
     oss_node::security_tenant::namespace::java_hash(text)
 }
+
+#[test]
+fn msearch_headers_read_the_same_namespace() {
+    let dir = TempDir::new("tenant-msearch");
+    let n = isolated(&dir);
+    let wrote = with(
+        &n,
+        "admin:Adm1n!Password",
+        "PUT",
+        "/.kibana/_doc/1?refresh=true",
+        &["team-a"],
+        Some(r#"{"a":1}"#),
+    );
+    assert_eq!(wrote.0, 201, "{wrote:?}");
+    let body = "{\"index\":\".kibana\"}\n{\"query\":{\"match_all\":{}}}\n";
+    let mine = with(
+        &n,
+        "admin:Adm1n!Password",
+        "POST",
+        "/.kibana/_msearch",
+        &["team-a"],
+        Some(body),
+    );
+    assert!(mine.1.contains("\"value\":1"), "{mine:?}");
+    let theirs = with(
+        &n,
+        "admin:Adm1n!Password",
+        "POST",
+        "/.kibana/_msearch",
+        &["team-b"],
+        Some(body),
+    );
+    assert!(!theirs.1.contains("\"value\":1"), "{theirs:?}");
+    let named = "{\"index\":\".kibana_1_other\"}\n{}\n";
+    let refused = with(
+        &n,
+        "admin:Adm1n!Password",
+        "POST",
+        "/.kibana/_msearch",
+        &["team-a"],
+        Some(named),
+    );
+    assert!(
+        refused.1.contains("not available under a tenant"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn put_tenancy_config_stores_the_settings_and_securityconfig_follows_them() {
+    let dir = TempDir::new("tenant-put-config");
+    let n = node(&dir);
+    let tenancy = "/_plugins/_security/api/tenancy/config";
+    let put = admin(
+        &n,
+        "PUT",
+        tenancy,
+        Some(
+            r#"{"multitenancy_enabled":true,"private_tenant_enabled":false,"default_tenant":"","preferred_tenants":[]}"#,
+        ),
+    );
+    assert_eq!(put.0, 200, "{put:?}");
+    assert!(put.1.contains("\"multitenancy_enabled\":true"), "{put:?}");
+    assert!(
+        put.1.contains("\"private_tenant_enabled\":false"),
+        "{put:?}"
+    );
+    let config = admin(&n, "GET", "/_plugins/_security/api/securityconfig", None);
+    let json: Value = serde_json::from_str(&config.1).expect("json");
+    let kibana = &json["config"]["dynamic"]["kibana"];
+    assert_eq!(kibana["multitenancy_enabled"], true, "{config:?}");
+    assert_eq!(kibana["private_tenant_enabled"], false, "{config:?}");
+    // the private tenant is switched off, a stored tenant is served
+    let private = with(&n, USER, "GET", "/docs/_count", &["private"], None);
+    assert_eq!(private.0, 403, "{private:?}");
+    let named = with(&n, USER, "GET", "/docs/_count", &["team-a"], None);
+    assert_eq!(named.0, 200, "{named:?}");
+    for bad in [
+        r#"{"default_tenant":"team-a"}"#,
+        r#"{"preferred_tenants":["private"]}"#,
+        r#"{"surprise":true}"#,
+        r#"{"multitenancy_enabled":"yes"}"#,
+    ] {
+        let r = admin(&n, "PUT", tenancy, Some(bad));
+        assert_eq!(r.0, 400, "{bad}: {r:?}");
+    }
+    let denied = with(&n, USER, "PUT", tenancy, &[], Some("{}"));
+    assert_eq!(denied.0, 403, "{denied:?}");
+}

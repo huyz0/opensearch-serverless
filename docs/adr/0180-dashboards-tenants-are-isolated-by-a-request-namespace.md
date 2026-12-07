@@ -32,6 +32,10 @@ Rewriting in each handler (one miss crosses tenants); a pre-routing proxy (canno
 ## Amendment: what the first build does (2026-12-07)
 
 - `_msearch` is served (headers are mapped through the same map); scroll, PIT, aliases, settings writes, templates and every other route naming a Dashboards index are 501.
-- `PUT tenancy/config` does not store anything yet: it answers 501 and names the cluster settings. The settings are `serverless.security.multitenancy.enabled` (default false) and `.private_tenant_enabled` (default true). `default_tenant` and `preferred_tenants` stay empty.
+- `PUT tenancy/config` writes the two cluster settings (`default_tenant` and `preferred_tenants` are accepted only empty), and the `securityconfig` kibana block reports the enforced values. The settings are `serverless.security.multitenancy.enabled` (default false) and `.private_tenant_enabled` (default true). `default_tenant` and `preferred_tenants` stay empty.
 - The checked-index memory is keyed by the exact tenant, so a tenant whose name collides with another's is checked again and gets 409 (found by a test that failed first).
 - Request bodies on routes outside the allowlist (`_reindex` sources, `more_like_this` documents) are not mapped, as on stock; `terms` lookups are already refused with security on.
+
+## Amendment: the default stays off (2026-12-07)
+
+Two independent reviews, briefed with the code and the build rule and not with a conclusion, both said keep the switch and default off. What is measured (S3 requests per request, idle cost) is clean, but the rule also asks for write p99, search regression and crash tests, and nothing is measured at many tenant indexes. First measurements before flipping: a sweep of 1k, 10k, 100k tenants with one write each, checking that requests per operation stay flat and node memory grows only linearly; crash tests for a create killed midway, concurrent first writes and a stale cache entry; and a real Dashboards login that makes a private tenant. When they pass, the default becomes on and the switch goes.

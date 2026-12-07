@@ -15,3 +15,4 @@
 - AC-15.4: `a_warm_tenant_request_makes_the_requests_of_its_physical_twin`
 - AC-15.5: `the_capability_answers_follow_the_cluster_setting`
 - AC-15.6: `a_tenants_objects_are_its_own`
+- AC-15.5 (PUT and securityconfig): `put_tenancy_config_stores_the_settings_and_securityconfig_follows_them`; `_msearch`: `msearch_headers_read_the_same_namespace`

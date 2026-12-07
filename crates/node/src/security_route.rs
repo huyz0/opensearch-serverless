@@ -56,6 +56,8 @@ pub struct SecurityService {
     buffer_bytes: usize,
     cost: u32,
     state: Option<Arc<SecurityState>>,
+    /// Where `PUT tenancy/config` stores its settings.
+    pub(crate) cluster: Option<Arc<crate::cluster_route::ClusterService>>,
     jwt: Option<oss_coordinator::security::Rules>,
     openid: Option<(oss_coordinator::security::Rules, String)>,
     ldap: Option<crate::security_ldap::LdapSettings>,
@@ -90,12 +92,20 @@ impl SecurityService {
             buffer_bytes,
             cost,
             state: None,
+            cluster: None,
             jwt: None,
             openid: None,
             ldap: None,
             stored: None,
             runtime: None,
         })
+    }
+
+    /// Lets `PUT tenancy/config` store its settings in the cluster register.
+    #[must_use]
+    pub fn with_cluster(mut self, cluster: Arc<crate::cluster_route::ClusterService>) -> Self {
+        self.cluster = Some(cluster);
+        self
     }
 
     /// Serves the routes only to administrators, as `state` knows them, and

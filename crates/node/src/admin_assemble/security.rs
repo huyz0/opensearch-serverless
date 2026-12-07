@@ -19,6 +19,7 @@ pub(super) fn security(
     store: &Arc<dyn BlobStore>,
     config: &Config,
     budget: &MemoryBudget,
+    cluster: &Arc<crate::cluster_route::ClusterService>,
 ) -> Result<(Router, Security), AssembleError> {
     let admin = config.security_admin.clone().ok_or_else(|| {
         AssembleError::Security(
@@ -70,6 +71,7 @@ pub(super) fn security(
     )
     .map_err(|e| AssembleError::Store(e.to_string()))?
     .with_state(Arc::clone(&state))
+    .with_cluster(Arc::clone(cluster))
     .with_runtime(live);
     if stored {
         service = service
