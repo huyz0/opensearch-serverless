@@ -43,5 +43,5 @@ mapping and memory reservation remain in force (ADR 0058). No defaults,
 quotas, deployment configuration or S3 mechanisms change. A wire preflight estimates vector slots, message/field structure and string
 expansion against the existing four-message reservation before dynamic decoding.
 Requests exceeding that reservation are `RESOURCE_EXHAUSTED`; no new setting
-or quota is introduced. The vector tests qualify the new paths, not all prior
-non-vector reflection behavior.
+or quota is introduced. The vector tests qualify the new request paths; whole-response decoding and
+other prior reflection paths are not measured by this probe.
