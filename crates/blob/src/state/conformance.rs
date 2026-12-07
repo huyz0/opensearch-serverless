@@ -1,8 +1,13 @@
-//! A conformance kit for [`StateStore`] backends: [`check`] runs every
-//! guarantee the roles rely on against one backend and returns the first
-//! violation it finds. A new backend passes it before any role uses it;
-//! `tests/state_conformance_faults.rs` plants a faulty backend for each kind of check, so
-//! the kit itself is seen failing.
+//! A conformance kit for [`StateStore`] backends. [`check`] runs every
+//! guarantee the roles rely on against one client, and [`check_shared`]
+//! runs the cross-client ones against two clients of one store. Each
+//! returns the first violation found. A new backend passes both before any
+//! role uses it. `tests/state_conformance_faults.rs` plants a faulty
+//! backend for each check, so the kit itself is seen failing.
+//!
+//! An `Err` from a write is ambiguous (it may have applied), so the kit
+//! treats an error during the race as a lost race and judges the outcome
+//! by what a read finds afterwards.
 
 use std::fmt;
 
@@ -38,7 +43,7 @@ type Checked<T> = Result<T, Violation>;
 fn fail<T>(check: &'static str, detail: impl fmt::Debug) -> Checked<T> {
     Err(Violation {
         check,
-        // ALLOC: the kit's own few short keys and values, test support only.
+        // ALLOC: one short description, on the failure path of a test kit.
         detail: format!("{detail:?}"),
     })
 }
@@ -47,38 +52,18 @@ fn ok<T>(check: &'static str, r: Result<T, BlobError>) -> Checked<T> {
     r.or_else(|e| fail(check, e))
 }
 
-/// Runs every check against `store`, under keys starting with `prefix`,
-/// which must hold no keys yet. Deletes what it wrote when every check
-/// passes.
-///
-/// # Errors
-///
-/// The first [`Violation`] found.
-pub fn check(store: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
-    // ALLOC: the kit's own few short keys and values, test support only.
-    let key = format!("{prefix}reg");
-    let g1 = create_then_read(store, &key)?;
-    let g2 = swaps(store, &key, g1)?;
-    let g3 = delete_and_recreate(store, &key, g1, g2)?;
-    // ALLOC: the kit's own few short keys and values, test support only.
-    race(store, &format!("{prefix}race"))?;
-    // ALLOC: the kit's own few short keys and values, test support only.
-    let listed = listing(store, &format!("{prefix}list/"))?;
-    let _ = store.delete(&key, g3);
-    for (k, g) in listed {
-        let _ = store.delete(&k, g);
-    }
-    Ok(())
+// ALLOC: one short key, the prefix plus a name; the kit writes a dozen.
+fn key(prefix: &str, name: &str) -> String {
+    format!("{prefix}{name}")
 }
 
-fn read_value(
-    store: &dyn StateStore,
-    key: &str,
-    check: &'static str,
-) -> Checked<Option<(u64, Vec<u8>)>> {
+type Value = Option<(u64, Vec<u8>)>;
+
+fn read_value(store: &dyn StateStore, key: &str, check: &'static str) -> Checked<Value> {
     let mut buf = [0u8; 64];
-    // ALLOC: the kit's own few short keys and values, test support only.
-    Ok(ok(check, store.read(key, &mut buf))?.map(|r| (r.generation, buf[..r.len].to_vec())))
+    let found = ok(check, store.read(key, &mut buf))?;
+    // ALLOC: a value of at most 64 bytes, the kit's own.
+    Ok(found.map(|r| (r.generation, buf[..r.len].to_vec())))
 }
 
 fn expect_value(
@@ -93,145 +78,239 @@ fn expect_value(
     }
 }
 
-fn create_then_read(store: &dyn StateStore, key: &str) -> Checked<u64> {
-    if read_value(store, key, "read_absent")?.is_some() {
-        return fail("read_absent", "a register under an unused prefix");
+fn applied(check: &'static str, outcome: Result<SwapOutcome, BlobError>) -> Checked<u64> {
+    match ok(check, outcome)? {
+        SwapOutcome::Applied(g) if g != ABSENT_GENERATION => Ok(g),
+        other => fail(check, other),
     }
-    let g = match ok("create_applies", store.create(key, b"a"))? {
-        SwapOutcome::Applied(g) if g != ABSENT_GENERATION => g,
-        other => return fail("create_applies", other),
-    };
-    expect_value(store, key, (g, b"a"), "create_then_read")?;
-    match ok("create_present_conflicts", store.create(key, b"x"))? {
-        SwapOutcome::Conflict(_) => {}
-        other => return fail("create_present_conflicts", other),
+}
+
+fn conflicts(check: &'static str, outcome: Result<SwapOutcome, BlobError>) -> Checked<()> {
+    match ok(check, outcome)? {
+        SwapOutcome::Conflict(_) => Ok(()),
+        other => fail(check, other),
     }
-    expect_value(store, key, (g, b"a"), "create_present_conflicts")?;
+}
+
+/// Runs every single-client check against `store`, under keys starting
+/// with `prefix`, which must hold no keys yet. Deletes what it wrote when
+/// every check passes.
+///
+/// # Errors
+///
+/// The first [`Violation`] found.
+pub fn check(store: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
+    let reg = key(prefix, "reg");
+    let g1 = create_then_read(store, &reg)?;
+    let g2 = swaps(store, &reg, g1)?;
+    let g3 = delete_and_recreate(store, &reg, g1, g2)?;
+    let g4 = swap_creates(store, &key(prefix, "fresh"))?;
+    race(store, &key(prefix, "race"))?;
+    let listed = listing(store, &key(prefix, "list/"))?;
+    let _ = store.delete(&reg, g3);
+    let _ = store.delete(&key(prefix, "fresh"), g4);
+    for (k, g) in listed {
+        let _ = store.delete(&k, g);
+    }
+    Ok(())
+}
+
+/// Runs the cross-client checks: `a` and `b` are two clients of one store,
+/// such as two nodes. A write through one is seen by a read through the
+/// other, and a client that remembers a superseded generation is refused.
+///
+/// # Errors
+///
+/// The first [`Violation`] found.
+pub fn check_shared(a: &dyn StateStore, b: &dyn StateStore, prefix: &str) -> Result<(), Violation> {
+    let k = key(prefix, "shared");
+    let g1 = applied("shared_create", a.create(&k, b"a"))?;
+    expect_value(b, &k, (g1, b"a"), "shared_read_after_write")?;
+    let g2 = applied("shared_swap", b.swap(&k, g1, b"b"))?;
+    conflicts("shared_stale_swap_conflicts", a.swap(&k, g1, b"x"))?;
+    expect_value(a, &k, (g2, b"b"), "shared_read_after_write")?;
+    if ok("shared_stale_delete", a.delete(&k, g1))? {
+        return fail(
+            "shared_stale_delete",
+            "deleted at a generation another client replaced",
+        );
+    }
+    if !ok("shared_delete", a.delete(&k, g2))? {
+        return fail("shared_delete", "refused at the current generation");
+    }
+    match read_value(b, &k, "shared_delete")? {
+        None => Ok(()),
+        found => fail("shared_delete", found),
+    }
+}
+
+fn create_then_read(store: &dyn StateStore, reg: &str) -> Checked<u64> {
+    if let Some(found) = read_value(store, reg, "read_absent")? {
+        return fail("read_absent", found);
+    }
+    let g = applied("create_applies", store.create(reg, b"a"))?;
+    expect_value(store, reg, (g, b"a"), "create_then_read")?;
+    conflicts("create_present_conflicts", store.create(reg, b"x"))?;
+    expect_value(store, reg, (g, b"a"), "create_present_conflicts")?;
     Ok(g)
 }
 
-fn swaps(store: &dyn StateStore, key: &str, g: u64) -> Checked<u64> {
+fn swaps(store: &dyn StateStore, reg: &str, g: u64) -> Checked<u64> {
     for stale in [g.wrapping_add(7), ABSENT_GENERATION] {
-        match ok("swap_stale_conflicts", store.swap(key, stale, b"x"))? {
-            SwapOutcome::Conflict(_) => {}
-            other => return fail("swap_stale_conflicts", other),
-        }
+        conflicts("swap_stale_conflicts", store.swap(reg, stale, b"x"))?;
     }
-    expect_value(store, key, (g, b"a"), "swap_stale_conflicts")?;
-    let g2 = match ok("swap_current_applies", store.swap(key, g, b"b"))? {
-        SwapOutcome::Applied(g2) if g2 != g && g2 != ABSENT_GENERATION => g2,
-        other => return fail("swap_current_applies", other),
-    };
-    expect_value(store, key, (g2, b"b"), "swap_current_applies")?;
-    match ok(
+    expect_value(store, reg, (g, b"a"), "swap_stale_conflicts")?;
+    let g2 = applied("swap_current_applies", store.swap(reg, g, b"b"))?;
+    if g2 <= g {
+        return fail("swap_generation_increases", (g, g2));
+    }
+    expect_value(store, reg, (g2, b"b"), "swap_current_applies")?;
+    conflicts(
         "swap_absent_key_conflicts",
-        // ALLOC: the kit's own few short keys and values, test support only.
-        store.swap(&format!("{key}-none"), g, b"x"),
-    )? {
-        SwapOutcome::Conflict(_) => Ok(g2),
-        other => fail("swap_absent_key_conflicts", other),
-    }
+        store.swap(&key(reg, "-none"), g, b"x"),
+    )?;
+    Ok(g2)
 }
 
-fn delete_and_recreate(store: &dyn StateStore, key: &str, g1: u64, g2: u64) -> Checked<u64> {
-    if ok("delete_wrong_generation", store.delete(key, g1))? {
+fn delete_and_recreate(store: &dyn StateStore, reg: &str, g1: u64, g2: u64) -> Checked<u64> {
+    if ok(
+        "delete_absent_is_false",
+        store.delete(&key(reg, "-none"), g1),
+    )? {
+        return fail(
+            "delete_absent_is_false",
+            "deleted a key that was never written",
+        );
+    }
+    if ok("delete_wrong_generation", store.delete(reg, g1))? {
         return fail(
             "delete_wrong_generation",
             "deleted at a superseded generation",
         );
     }
-    if !ok("delete_current", store.delete(key, g2))? {
+    if !ok("delete_current", store.delete(reg, g2))? {
         return fail("delete_current", "refused at the current generation");
     }
-    if let Some(found) = read_value(store, key, "delete_current")? {
+    if let Some(found) = read_value(store, reg, "delete_current")? {
         return fail("delete_current", found);
     }
-    let g3 = match ok("recreate", store.create(key, b"c"))? {
-        SwapOutcome::Applied(g3) => g3,
-        other => return fail("recreate", other),
-    };
+    let g3 = applied("recreate", store.create(reg, b"c"))?;
     for old in [g1, g2] {
-        match ok(
+        conflicts(
             "recreate_refuses_old_generation",
-            store.swap(key, old, b"x"),
-        )? {
-            SwapOutcome::Conflict(_) => {}
-            other => return fail("recreate_refuses_old_generation", other),
-        }
+            store.swap(reg, old, b"x"),
+        )?;
     }
-    expect_value(store, key, (g3, b"c"), "recreate_refuses_old_generation")?;
+    expect_value(store, reg, (g3, b"c"), "recreate_refuses_old_generation")?;
     Ok(g3)
 }
 
-fn race(store: &dyn StateStore, key: &str) -> Checked<()> {
-    let g = match ok("race", store.create(key, b"0"))? {
-        SwapOutcome::Applied(g) => g,
-        other => return fail("race", other),
-    };
+// A swap from absent creates, at a generation unlike the one before a
+// delete: the ABA case a deterministic first generation would allow.
+fn swap_creates(store: &dyn StateStore, fresh: &str) -> Checked<u64> {
+    let g1 = applied(
+        "swap_from_absent_creates",
+        store.swap(fresh, ABSENT_GENERATION, b"f"),
+    )?;
+    expect_value(store, fresh, (g1, b"f"), "swap_from_absent_creates")?;
+    if !ok("swap_from_absent_creates", store.delete(fresh, g1))? {
+        return fail(
+            "swap_from_absent_creates",
+            "refused delete at the current generation",
+        );
+    }
+    let g2 = applied(
+        "swap_from_absent_creates",
+        store.swap(fresh, ABSENT_GENERATION, b"g"),
+    )?;
+    conflicts(
+        "swap_recreate_refuses_old_generation",
+        store.swap(fresh, g1, b"x"),
+    )?;
+    expect_value(
+        store,
+        fresh,
+        (g2, b"g"),
+        "swap_recreate_refuses_old_generation",
+    )?;
+    Ok(g2)
+}
+
+fn race(store: &dyn StateStore, reg: &str) -> Checked<()> {
+    let g = applied("race", store.create(reg, b"0"))?;
+    // ALLOC: one outcome a racer, RACERS of them.
     let outcomes: Vec<_> = std::thread::scope(|s| {
+        // ALLOC: one handle a racer, RACERS of them.
         let racers: Vec<_> = RACER_VALUES
             .iter()
-            .map(|v| s.spawn(move || store.swap(key, g, std::slice::from_ref(v))))
-            // ALLOC: the kit's own few short keys and values, test support only.
+            .map(|v| {
+                (
+                    *v,
+                    s.spawn(move || store.swap(reg, g, std::slice::from_ref(v))),
+                )
+            })
+            // ALLOC: RACERS handles.
             .collect();
-        // ALLOC: the kit's own few short keys and values, test support only.
-        racers.into_iter().map(|r| r.join()).collect()
+        // ALLOC: RACERS outcomes.
+        racers.into_iter().map(|(v, r)| (v, r.join())).collect()
     });
-    // ALLOC: the kit's own few short keys and values, test support only.
-    let mut applied = Vec::new();
-    for outcome in outcomes {
+    let mut winner = None;
+    let mut errors = 0usize;
+    for (value, outcome) in outcomes {
         match outcome {
-            Ok(Ok(SwapOutcome::Applied(g2))) => applied.push(g2),
+            Ok(Ok(SwapOutcome::Applied(g2))) if winner.is_none() => winner = Some((g2, value)),
+            Ok(Ok(SwapOutcome::Applied(g2))) => return fail("race_one_applies", (winner, g2)),
             Ok(Ok(SwapOutcome::Conflict(_))) => {}
-            other => return fail("race", other),
+            Ok(Err(_)) => errors = errors.saturating_add(1),
+            Err(_) => return fail("race", "a racer panicked"),
         }
     }
-    let [winner] = applied[..] else {
-        return fail("race_one_applies", applied);
-    };
-    let _ = store.delete(key, winner);
+    let found = read_value(store, reg, "race_winner_holds")?;
+    match (winner, found) {
+        (Some((g2, v)), Some((held, value))) if held == g2 && value == [v] => {}
+        // Every racer lost on errors: an ambiguous write may have applied,
+        // but nothing reported Applied, so at most one value may be held.
+        (None, Some((held, value))) if errors > 0 && (held == g || value.len() == 1) => {}
+        other => return fail("race_winner_holds", (other, errors)),
+    }
+    if let Some((held, _)) = read_value(store, reg, "race")? {
+        let _ = store.delete(reg, held);
+    }
     Ok(())
 }
 
 fn listing(store: &dyn StateStore, prefix: &str) -> Checked<Vec<(String, u64)>> {
-    // ALLOC: the kit's own few short keys and values, test support only.
-    let mut made = Vec::new();
+    // ALLOC: four keys the listing writes and later deletes.
+    let mut made = Vec::with_capacity(4);
     for name in ["c", "a", "b"] {
-        // ALLOC: the kit's own few short keys and values, test support only.
-        let key = format!("{prefix}{name}");
-        match ok("listing", store.create(&key, b""))? {
-            SwapOutcome::Applied(g) => made.push((key, g)),
-            other => return fail("listing", other),
-        }
+        let k = key(prefix, name);
+        let g = applied("listing", store.create(&k, b""))?;
+        made.push((k, g));
     }
-    // ALLOC: the kit's own few short keys and values, test support only.
-    let outside = format!("{}x", prefix.strip_suffix('/').unwrap_or(prefix));
+    let outside = key(prefix.strip_suffix('/').unwrap_or(prefix), "x");
     if let SwapOutcome::Applied(g) = ok("listing", store.create(&outside, b""))? {
         made.push((outside, g));
     }
     let page = |after: Option<&str>, max: usize| -> Checked<(Vec<String>, bool)> {
-        // ALLOC: the kit's own few short keys and values, test support only.
-        let mut seen = Vec::new();
+        // ALLOC: at most three keys a page.
+        let mut seen = Vec::with_capacity(3);
+        // LIST: one bounded page, the guarantee under check.
         let got = ok(
             "listing",
-            // ALLOC: the kit's own few short keys and values, test support only.
-            // LIST: one bounded page, the guarantee under check.
-            store.list(prefix, after, max, &mut |k| seen.push(k.to_owned())),
+            store.list(prefix, after, max, &mut |k| seen.push(key(k, ""))),
         )?;
         if got.keys != seen.len() {
             return fail("list_counts_keys", (got, seen));
         }
         Ok((seen, got.truncated))
     };
-    let names =
-        // ALLOC: the kit's own few short keys and values, test support only.
-        |ks: &[&str]| -> Vec<String> { ks.iter().map(|k| format!("{prefix}{k}")).collect() };
+    // ALLOC: at most three expected keys.
+    let names = |ks: &[&str]| -> Vec<String> { ks.iter().map(|k| key(prefix, k)).collect() };
     let all = page(None, 10)?;
     if all != (names(&["a", "b", "c"]), false) {
         return fail("list_in_byte_order", all);
     }
-    // ALLOC: the kit's own few short keys and values, test support only.
-    let after = page(Some(&format!("{prefix}a")), 10)?;
+    let after = page(Some(&key(prefix, "a")), 10)?;
     if after != (names(&["b", "c"]), false) {
         return fail("list_after_cursor", after);
     }

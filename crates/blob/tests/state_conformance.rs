@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use oss_blob::emulator::http::S3Server;
-use oss_blob::state::conformance::check;
+use oss_blob::state::conformance::{check, check_shared};
 use oss_blob::{
     BlobState, BlobStore, Credentials, Emulator, FsStore, MemState, Meter, S3Config, S3Op, S3Store,
     StateStore, SwapOutcome,
@@ -18,28 +18,39 @@ fn emulator() -> Arc<Emulator> {
 
 #[test]
 fn blob_state_over_the_emulator_passes() {
-    check(&BlobState::new(emulator()), "conf/").unwrap();
+    let store = emulator();
+    check(&BlobState::new(store.clone()), "conf/").unwrap();
+    check_shared(
+        &BlobState::new(store.clone()),
+        &BlobState::new(store),
+        "conf/",
+    )
+    .unwrap();
 }
 
 #[test]
 fn blob_state_over_the_s3_client_passes() {
     let creds = Credentials::new("test-access", "test-secret");
     let server = S3Server::start(emulator(), "test-bucket", "us-east-1", creds.clone()).unwrap();
-    let client = S3Store::new(S3Config::new(
-        &server.endpoint(),
-        "test-bucket",
-        "us-east-1",
-        creds,
-    ))
-    .unwrap();
-    check(&BlobState::new(Arc::new(client)), "conf/").unwrap();
+    let client = || {
+        let c = S3Config::new(
+            &server.endpoint(),
+            "test-bucket",
+            "us-east-1",
+            creds.clone(),
+        );
+        BlobState::new(Arc::new(S3Store::new(c).unwrap()))
+    };
+    check(&client(), "conf/").unwrap();
+    check_shared(&client(), &client(), "conf/").unwrap();
 }
 
 #[test]
 fn blob_state_over_the_fs_store_passes() {
     let dir = TempDir::new("state-conformance");
-    let store = FsStore::new(dir.path()).unwrap();
-    check(&BlobState::new(Arc::new(store)), "conf/").unwrap();
+    let client = || BlobState::new(Arc::new(FsStore::new(dir.path()).unwrap()));
+    check(&client(), "conf/").unwrap();
+    check_shared(&client(), &client(), "conf/").unwrap();
 }
 
 #[test]

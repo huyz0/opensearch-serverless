@@ -18,19 +18,34 @@ pub mod conformance;
 mod mem;
 
 pub use blob::BlobState;
-pub use mem::MemState;
+pub use mem::{ENTRY_OVERHEAD, MemState};
 
 use crate::error::BlobResult;
-use crate::register::{RegisterRead, SwapOutcome};
+use crate::register::{MAX_REGISTER_VALUE, RegisterRead, SwapOutcome};
 use crate::store::ListPage;
 
 /// A store of registers: small values written only by compare-and-swap on
 /// a generation, plus one bounded listing.
 ///
-/// Every method returns at once with the backend's answer; none retries a
-/// conflict. [`crate::register::ABSENT_GENERATION`] names a register that
-/// does not exist.
+/// [`crate::register::ABSENT_GENERATION`] names a register that does not
+/// exist. A [`SwapOutcome::Conflict`] is never retried for the caller.
+///
+/// **An `Err` from a write is ambiguous:** the write may have applied (a
+/// lost response on S3, a leader change on a consensus backend). The caller
+/// reads before deciding again, as with `Conflict(None)`.
+///
+/// **Generations** increase with each swap of a register. A register
+/// created after a delete starts at a generation no earlier version had;
+/// the object-store and in-memory backends draw it at random from 2^62
+/// values, so this holds with overwhelming probability, not by
+/// construction.
 pub trait StateStore: Send + Sync {
+    /// The longest value this backend holds in one register. Callers keep
+    /// larger records out of registers or split them.
+    fn max_value(&self) -> usize {
+        MAX_REGISTER_VALUE
+    }
+
     /// Reads the register at `key` into the front of `buf`: its generation
     /// and value length, or `None` when there is none. A value that does
     /// not fit `buf` is [`crate::BlobError::InvalidArgument`].

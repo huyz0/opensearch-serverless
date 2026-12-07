@@ -13,8 +13,18 @@ use crate::register::{
 };
 use crate::store::{ListPage, MAX_LIST_KEYS, check_key};
 
+/// Bytes charged for each register beyond its key and value: the map node,
+/// the generation and two heap headers, rounded up.
+pub const ENTRY_OVERHEAD: usize = 96;
+
+fn charge(key: &str, value: &[u8]) -> usize {
+    key.len()
+        .saturating_add(value.len())
+        .saturating_add(ENTRY_OVERHEAD)
+}
+
 /// Registers in a byte-ordered map, bounded by the bytes of keys and
-/// values it holds.
+/// values it holds plus [`ENTRY_OVERHEAD`] for each register.
 #[derive(Debug)]
 pub struct MemState {
     inner: Mutex<Inner>,
@@ -37,7 +47,7 @@ impl MemState {
         }
     }
 
-    /// Bytes of keys and values held now.
+    /// Bytes charged now: keys, values and [`ENTRY_OVERHEAD`] each.
     pub fn bytes(&self) -> usize {
         self.lock().bytes
     }
@@ -52,15 +62,11 @@ impl MemState {
 
     // Stores `value` at `generation`, charging the bytes it adds.
     fn put(&self, inner: &mut Inner, key: &str, generation: u64, value: &[u8]) -> BlobResult<()> {
-        let old = inner
-            .registers
-            .get(key)
-            .map_or(0, |(_, v)| key.len().saturating_add(v.len()));
+        let old = inner.registers.get(key).map_or(0, |(_, v)| charge(key, v));
         let after = inner
             .bytes
             .saturating_sub(old)
-            .saturating_add(key.len())
-            .saturating_add(value.len());
+            .saturating_add(charge(key, value));
         if after > self.max_bytes {
             return Err(BlobError::CapacityExceeded);
         }
@@ -134,9 +140,7 @@ impl StateStore for MemState {
             _ => return Ok(false),
         }
         if let Some((_, value)) = inner.registers.remove(key) {
-            inner.bytes = inner
-                .bytes
-                .saturating_sub(key.len().saturating_add(value.len()));
+            inner.bytes = inner.bytes.saturating_sub(charge(key, &value));
         }
         Ok(true)
     }
@@ -177,24 +181,24 @@ mod tests {
 
     #[test]
     fn writes_past_the_byte_bound_are_refused_and_change_nothing() {
-        let state = MemState::new(10);
+        let state = MemState::new(10 + ENTRY_OVERHEAD);
         assert_eq!(
             state.create("k", b"123456789"),
             Ok(SwapOutcome::Applied(state_generation(&state, "k")))
         );
-        assert_eq!(state.bytes(), 10);
+        assert_eq!(state.bytes(), 10 + ENTRY_OVERHEAD);
         let Ok(SwapOutcome::Applied(g)) =
             state.swap("k", state_generation(&state, "k"), b"12345678")
         else {
             panic!("a smaller value fits");
         };
-        assert_eq!(state.bytes(), 9);
+        assert_eq!(state.bytes(), 9 + ENTRY_OVERHEAD);
         assert_eq!(state.create("j", b"1"), Err(BlobError::CapacityExceeded));
         assert_eq!(
             state.swap("k", g, b"1234567890"),
             Err(BlobError::CapacityExceeded)
         );
-        assert_eq!(state.bytes(), 9);
+        assert_eq!(state.bytes(), 9 + ENTRY_OVERHEAD);
         assert!(state.delete("k", g).unwrap());
         assert_eq!(state.bytes(), 0);
     }
@@ -233,7 +237,7 @@ mod tests {
             state.read("k", &mut [0u8; 3]),
             Err(BlobError::InvalidArgument(_))
         ));
-        assert_eq!(state.bytes(), 5);
+        assert_eq!(state.bytes(), 5 + ENTRY_OVERHEAD);
     }
 
     #[test]
