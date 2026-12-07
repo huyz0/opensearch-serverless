@@ -256,6 +256,7 @@ mod security_revocation;
 mod security_route;
 mod security_stored_audit;
 mod security_stored_config;
+mod security_tenant_cost;
 mod security_tenant_isolation;
 mod security_tenant_recheck;
 mod security_tenant_refusals;

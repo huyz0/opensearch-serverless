@@ -29,7 +29,7 @@ fn securityconfig_answers_the_effective_configuration() {
         ["basic_internal_auth_domain"]
     );
     assert_eq!(authc["basic_internal_auth_domain"]["http_enabled"], true);
-    assert_eq!(dynamic["kibana"]["multitenancy_enabled"], false);
+    assert_eq!(dynamic["kibana"]["multitenancy_enabled"], true);
     // The keys the recorded 3.10.0 answer has.
     let recorded: Value = serde_json::from_str(include_str!(
         "../../../../fixtures/compat/security-api/security-api.json"

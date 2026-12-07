@@ -160,6 +160,12 @@ impl SecurityState {
         self
     }
 
+    /// The tenancy switches themselves, shared with the clone returned.
+    #[must_use]
+    pub fn tenancy_switches(&self) -> crate::security_tenant::Tenancy {
+        self.tenancy.clone()
+    }
+
     /// The tenancy switches in force now.
     pub fn tenancy(&self) -> crate::security_tenant::View {
         self.tenancy.view()
