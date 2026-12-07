@@ -100,6 +100,7 @@ pub(super) fn start(
     let checkpoint = assembled.role.checkpoint_age();
     // Installed after this starts: looked up at each read.
     let role = Arc::clone(&assembled.role);
+    let copies = assembled.search.local_copies().map(Arc::clone);
     let get_hedge = Arc::clone(&assembled.get_hedge);
     let plugin_settings = Arc::clone(&assembled.plugin_settings);
     let events = assembled.events.clone();
@@ -127,8 +128,13 @@ pub(super) fn start(
             }
             // Every read, newer or not, and no request: gates installed after
             // the first read still take what the register says.
+            let now = feed.live().current();
             if let Some(gates) = role.copy_gates() {
-                gates.set_config(gates.config().followed(&*feed.live().current()));
+                gates.set_config(gates.config().followed(&*now));
+            }
+            if let Some(copies) = &copies {
+                let tuning = crate::copy_tuning::Tuning::read(&*now);
+                copies.set_rates(tuning.recovery, tuning.replication);
             }
             // Each plugin is told its settings once, and again when they change.
             plugin_settings.deliver(&*feed.live().current(), &events, crate::clock::now_millis());

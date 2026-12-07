@@ -30,6 +30,7 @@ fn node(id: &str, root: &Path, copies: &Path) -> Node {
                 "OSS_LOCAL_COPY_MAX_EXTENTS" => "1000",
                 "OSS_REFRESH_VISIBILITY" => "owner",
                 "OSS_DRAIN_SETTLE_MS" => "500",
+                "OSS_CLUSTER_SETTINGS_POLL_MS" => "100",
                 _ => return None,
             }
             .to_owned(),
@@ -101,6 +102,22 @@ fn a_drained_holder_hands_its_shard_to_another_node_before_it_answers_drained() 
     let copies = [dir.path().join("copies-1"), dir.path().join("copies-2")];
     let mut nodes = vec![node("n1", &root, &copies[0]), node("n2", &root, &copies[1])];
     let addr = nodes[0].addr();
+    // docs/specs/ebs-settings AC-6 and AC-7: the stock copy keys are
+    // followed live; the drain below walks one shard at a time.
+    assert_eq!(nodes[0].copy_rates(), Some((Some(128 << 20), 128 << 20)));
+    let tune = concat!(
+        r#"{"persistent":{"indices.recovery.max_bytes_per_sec":"40mb","#,
+        r#""indices.replication.max_bytes_per_sec":"0","#,
+        r#""cluster.routing.allocation.node_concurrent_outgoing_recoveries":1}}"#
+    );
+    let tuned = support::request(addr, "PUT", "/_cluster/settings", Some(tune.as_bytes()));
+    assert_eq!(tuned.status, 200, "{}", tuned.text());
+    let followed = Some((Some(40 << 20), 0));
+    assert!(
+        until(10, || nodes.iter().all(|n| n.copy_rates() == followed)),
+        "{:?}",
+        nodes[1].copy_rates()
+    );
     assert_eq!(support::request(addr, "PUT", "/logs", None).status, 200);
     let put = support::request(addr, "PUT", "/logs/_doc/1", Some(br#"{"n":1}"#));
     assert!((200..300).contains(&put.status), "{}", put.text());

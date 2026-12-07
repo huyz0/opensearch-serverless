@@ -395,3 +395,34 @@ fn ac8_closing_stops_the_worker_at_its_next_extent() {
         "the rest of the batch is not copied"
     );
 }
+
+// docs/specs/ebs-settings AC-6
+#[test]
+fn ac6_the_rates_in_force_follow_what_the_register_says() {
+    let dir = TempDir::new("lc-rates");
+    let s3 = s3();
+    let copies = LocalCopies::start(
+        &settings(&dir, 1 << 20, 16),
+        Arc::clone(&s3) as Arc<dyn BlobStore>,
+        &budget(),
+    )
+    .unwrap();
+    assert_eq!(
+        copies.rates(),
+        (Some(1 << 30), 1 << 30),
+        "the settings' rate"
+    );
+    copies.set_rates(40 << 20, 0);
+    assert_eq!(
+        copies.rates(),
+        (Some(40 << 20), 0),
+        "reader and holder apart"
+    );
+    copies.set_rates(0, 1 << 20);
+    assert_eq!(copies.rates(), (Some(0), 1 << 20));
+
+    // Given its own pace, the worker keeps it; the holder's still follows.
+    let own = start(&TempDir::new("lc-rates-own"), &s3, 1 << 20, 16);
+    own.set_rates(5, 7);
+    assert_eq!(own.rates(), (None, 7));
+}

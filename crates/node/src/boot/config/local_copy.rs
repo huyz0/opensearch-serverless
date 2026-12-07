@@ -49,7 +49,9 @@ pub(in crate::boot) fn read(
         dir: PathBuf::from(dir),
         bytes,
         max_extents: usize::try_from(max_extents).unwrap_or(usize::MAX),
-        bytes_per_second: bounded("OSS_LOCAL_COPY_BYTES_PER_SECOND", "134217728", 1, MAX_BYTES)?,
+        // `indices.recovery.max_bytes_per_sec` in the register sets it while
+        // the node runs (crate::copy_tuning); this is its default.
+        bytes_per_second: crate::copy_tuning::DEFAULT_RECOVERY,
         confirm,
     }))
 }
@@ -122,7 +124,9 @@ mod tests {
             ("OSS_LOCAL_COPY_BYTES_PER_SECOND", "1000"),
         ]);
         let got = read_with(&set).unwrap().unwrap();
-        assert_eq!((got.max_extents, got.bytes_per_second), (7, 1000));
+        // docs/specs/ebs-settings AC-6: the rate is the register's
+        // `indices.recovery.max_bytes_per_sec` now; the variable is ignored.
+        assert_eq!((got.max_extents, got.bytes_per_second), (7, 128 << 20));
     }
 
     // docs/specs/local-copy-wiring AC-2
@@ -141,10 +145,6 @@ mod tests {
             (
                 vec![ON[0], ON[1], ("OSS_LOCAL_COPY_MAX_EXTENTS", "0")],
                 "OSS_LOCAL_COPY_MAX_EXTENTS",
-            ),
-            (
-                vec![ON[0], ON[1], ("OSS_LOCAL_COPY_BYTES_PER_SECOND", "0")],
-                "OSS_LOCAL_COPY_BYTES_PER_SECOND",
             ),
         ] {
             let err = read_with(&vars).unwrap_err();

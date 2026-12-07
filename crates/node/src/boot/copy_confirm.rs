@@ -84,12 +84,17 @@ impl HolderState for NodeState {
 }
 
 /// What [`wire`] reaches the node's state through: its membership,
-/// readiness, clock, and the transport client and signer.
+/// readiness, clock, the transport client and signer, and the cluster
+/// register as the node follows it.
 type At<'a> = (
     &'a Arc<Membership>,
     &'a Arc<Readiness>,
     &'a Arc<dyn LeaseClock>,
-    (&'a Arc<Client>, &'a Arc<Authenticator>),
+    (
+        &'a Arc<Client>,
+        &'a Arc<Authenticator>,
+        Arc<oss_types::settings::Live>,
+    ),
 );
 
 /// Fills `slot` with a holder over `search`'s local copies and this node's
@@ -104,7 +109,7 @@ pub(super) fn wire(
     slot: Option<&Arc<Slot>>,
     assembled: &crate::assemble::Assembled,
     (config, ephemeral, store): (&NodeConfig, &str, &Arc<dyn BlobStore>),
-    (membership, readiness, clock, link): At<'_>,
+    (membership, readiness, clock, (client, auth, live)): At<'_>,
 ) -> Result<(), BootError> {
     let Some(slot) = slot else {
         return Ok(());
@@ -133,7 +138,8 @@ pub(super) fn wire(
     };
     // What the node's drain reads of this holder's confirmations.
     let activity: Arc<crate::copy_confirm::Activity> = Arc::default();
-    let parts = ebs_drain::parts(config, store, membership, link).map_err(BootError::Cluster)?;
+    let parts =
+        ebs_drain::parts(config, store, membership, (client, auth)).map_err(BootError::Cluster)?;
     // A drain asked before the record is reconciled answers `starting`,
     // and starts once the evacuation is built.
     let drain = ebs_drain::NodeDrain::new();
@@ -170,7 +176,7 @@ pub(super) fn wire(
             );
             slot.set(Arc::new(ConfirmHandler::new(Some(Arc::new(holder)))))
                 .ok();
-            ebs_drain::install(&drain, parts, copies, activity, holdings);
+            ebs_drain::install(&drain, parts, copies, activity, holdings, live);
         })
         .map_err(|e| BootError::Cluster(format!("the holdings reconcile thread: {e}")))?;
     Ok(())

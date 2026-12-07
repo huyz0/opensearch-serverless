@@ -24,8 +24,8 @@ use crate::ebs_drain::{DrainCommits, DrainConfig, Evacuation, HoldingsRecord, Se
 use crate::lifecycle::Evacuate;
 use crate::local_copy::LocalCopies;
 
-/// Shards one walk asks about at once.
-pub(in crate::boot) const SHARDS: usize = 8;
+/// Shards one walk asks about at once until the register is read.
+pub(in crate::boot) const SHARDS: usize = crate::copy_tuning::DEFAULT_OUTGOING;
 
 /// Where a node's drain stands before its evacuation is built.
 enum Stage {
@@ -191,6 +191,7 @@ pub(in crate::boot) fn install(
     copies: Arc<LocalCopies>,
     activity: Arc<Activity>,
     holdings: Arc<Holdings>,
+    live: Arc<oss_types::settings::Live>,
 ) {
     let evacuation = Evacuation::new(
         Seams {
@@ -209,6 +210,11 @@ pub(in crate::boot) fn install(
             regional: parts.regional,
         },
     );
+    // `node_concurrent_outgoing_recoveries`, as the node follows the
+    // register, read at each walk.
+    evacuation.set_shards_source(Box::new(move || {
+        crate::copy_tuning::Tuning::read(&*live.current()).outgoing
+    }));
     drain.install(evacuation);
 }
 

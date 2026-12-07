@@ -248,3 +248,86 @@ fn ac9_a_stop_wakes_a_drain_sleeping_on_the_thread() {
         stopped.elapsed()
     );
 }
+
+/// Shards in flight by uuid, and the most at once.
+type Flying = (Mutex<(BTreeMap<String, usize>, usize)>, std::sync::Condvar);
+
+/// The most distinct shards whose asks were in flight at once, over a drain
+/// of four held shards. Its first walk finds them all waiting (no ask) and
+/// its source says `first`; the next walk asks, its source saying `then`.
+fn most_at_once(first: usize, then: usize) -> usize {
+    let flying: Arc<Flying> = Arc::default();
+    let target = Arc::new(AtomicUsize::new(first));
+    let (seen, wanted) = (Arc::clone(&flying), Arc::clone(&target));
+    let link = Link::new(Box::new(move |lease, request| {
+        let (lock, woken) = &*seen;
+        let mut state = lock.lock().expect("flying");
+        *state.0.entry(request.index_uuid.clone()).or_default() += 1;
+        state.1 = state.1.max(state.0.len());
+        woken.notify_all();
+        // Each ask waits until as many shards as the walk's source said are
+        // in flight, 2 s at most: a walk asking fewer cannot reach more.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while state.0.len() < wanted.load(Ordering::SeqCst) && Instant::now() < deadline {
+            state = woken
+                .wait_timeout(state, Duration::from_millis(20))
+                .expect("flying")
+                .0;
+        }
+        let n = state.0.get_mut(&request.index_uuid).expect("flying");
+        *n -= 1;
+        if *n == 0 {
+            state.0.remove(&request.index_uuid);
+        }
+        CopyConfirmResponse::Confirmed {
+            ephemeral_id: lease.ephemeral_id.clone(),
+        }
+    }));
+    let shards = ["u1", "u2", "u3", "u4"];
+    let held: Vec<_> = shards
+        .iter()
+        .map(|u| (format!("{u}/0"), Some("logs")))
+        .collect();
+    let held: Vec<_> = held.iter().map(|(s, i)| (s.as_str(), *i)).collect();
+    let held = FakeHeld::with(&held);
+    let looks: Vec<_> = shards
+        .iter()
+        .map(|u| (*u, vec![Look::Wait(Waiting::Bucket), commit(1, 5)]))
+        .collect();
+    let commits = FakeCommits::with(&looks);
+    let run = drain(
+        &held,
+        FakeQuiet::quiet(),
+        &commits,
+        &Arc::default(),
+        &link,
+        (2, 2),
+        true,
+    );
+    let read = Arc::new(AtomicUsize::new(0));
+    let reads = Arc::clone(&read);
+    assert!(run.drain.set_shards_source(Box::new(move || {
+        let n = if reads.fetch_add(1, Ordering::SeqCst) == 0 {
+            first
+        } else {
+            then
+        };
+        target.store(n, Ordering::SeqCst);
+        n
+    })));
+    assert!(!run.drain.set_shards_source(Box::new(|| 1)), "set once");
+    run.drain.run();
+    assert_eq!(run.drain.status().phase, Phase::Drained);
+    assert_eq!(held.released().len(), 4);
+    assert!(read.load(Ordering::SeqCst) >= 2, "read at each walk");
+    flying.0.lock().expect("flying").1
+}
+
+// docs/specs/ebs-settings AC-7
+#[test]
+fn ac7_a_walk_asks_about_as_many_shards_at_once_as_its_source_says_now() {
+    assert_eq!(most_at_once(4, 1), 1, "one shard at a time");
+    assert_eq!(most_at_once(1, 4), 4, "all four at once, read again");
+    // 0 asks about one at a time rather than none.
+    assert_eq!(most_at_once(4, 0), 1);
+}

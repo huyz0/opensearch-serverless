@@ -94,7 +94,8 @@ fn registry_check(
                 .check_update(key, value.as_deref())
                 .err()
                 .map(|e| e.message),
-            None => crate::cluster_plugin_keys::refusal(key, value.as_deref()),
+            None => crate::cluster_plugin_keys::refusal(key, value.as_deref())
+                .or_else(|| crate::copy_tuning::refusal(key, value.as_deref())),
         };
         if let Some(message) = refused {
             // ALLOC: error path; the refusal's words.
@@ -103,7 +104,11 @@ fn registry_check(
         if known.is_some() || key.starts_with(oss_types::settings::INDEX_PREFIX) {
             continue;
         }
-        if value.is_some() && !SHELL_KEYS.contains(&key.as_str()) && !is_remote_store(key) {
+        if value.is_some()
+            && !SHELL_KEYS.contains(&key.as_str())
+            && !crate::copy_tuning::KEYS.contains(&key.as_str())
+            && !is_remote_store(key)
+        {
             // ALLOC: one message a key nothing reads, bounded by the body.
             warnings.push(format!(
                 "[{key}] is stored and not read by this node: it is not a setting this node defines"

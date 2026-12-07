@@ -386,13 +386,9 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     readiness.stamp(&mut lease_for_enrolment);
     membership.renew(&lease_for_enrolment).map_err(cluster)?;
     // Claimed only by a process holding its node's lease: renew refuses a duplicate.
-    let at = (&membership, &readiness, &clock, (&client, &auth));
-    copy_confirm::wire(
-        confirm.as_ref(),
-        &assembled,
-        (config, &ephemeral, &store),
-        at,
-    )?;
+    let (live, held) = (following.live(), (config, ephemeral.as_str(), &store));
+    let at = (&membership, &readiness, &clock, (&client, &auth, live));
+    copy_confirm::wire(confirm.as_ref(), &assembled, held, at)?;
     shard_action.age.mark();
     let (probe, change_hook) = hints::start(&hints, &client, &auth, &membership, config, &store);
     let view = renew::view_source(config, &client, &auth, &membership);

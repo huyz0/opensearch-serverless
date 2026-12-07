@@ -201,6 +201,10 @@ pub struct LocalCopies {
     /// The copier a held shard's confirmations copy with, paced apart from
     /// the worker's.
     holder: RelayCopier,
+    /// The holder copier's pace, set while the node runs.
+    holder_pace: Arc<RatePace<SystemClock>>,
+    /// The worker's pace, when [`Self::start`] made it.
+    reader_pace: std::sync::OnceLock<Arc<RatePace<SystemClock>>>,
     /// The held shards' pin logs.
     pin_files: pin_log::PinFiles,
     shared: Arc<Shared>,
@@ -225,7 +229,10 @@ impl LocalCopies {
             settings.bytes_per_second,
             SystemClock::default(),
         ));
-        Self::start_paced(settings, source, pace, budget)
+        let copies =
+            Self::start_paced(settings, source, Arc::clone(&pace) as Arc<dyn Pace>, budget)?;
+        let _ = copies.reader_pace.set(pace);
+        Ok(copies)
     }
 
     /// As [`LocalCopies::start`], paced by `pace`.
@@ -265,8 +272,11 @@ impl LocalCopies {
             settings.bytes_per_second,
             SystemClock::default(),
         ));
-        let holder =
-            RelayCopier::new(Arc::clone(&source), holder_pace).with_extents(Arc::clone(&extents));
+        let holder = RelayCopier::new(
+            Arc::clone(&source),
+            Arc::clone(&holder_pace) as Arc<dyn Pace>,
+        )
+        .with_extents(Arc::clone(&extents));
         let copier = RelayCopier::new(source, pace).with_extents(Arc::clone(&extents));
         let (tx, rx) = sync_channel::<Batch>(QUEUE);
         let (into, counters) = (Arc::clone(&local), Arc::clone(&shared));
@@ -281,10 +291,32 @@ impl LocalCopies {
             queue: Mutex::new(Some(tx)),
             worker: Mutex::new(Some(worker)),
             holder,
+            holder_pace,
+            reader_pace: std::sync::OnceLock::new(),
             pin_files,
             shared,
             _index: index,
         }))
+    }
+
+    /// Puts the rates in force (docs/specs/ebs-settings AC-6): `reader` for
+    /// the shards this node opens, `holder` for the copies it keeps for
+    /// others; 0 paces nothing.
+    pub fn set_rates(&self, reader: u64, holder: u64) {
+        if let Some(pace) = self.reader_pace.get() {
+            pace.set_rate(reader);
+        }
+        self.holder_pace.set_rate(holder);
+    }
+
+    /// The rates in force: the worker's (`None` when given its own pace)
+    /// and the holder's.
+    #[must_use]
+    pub fn rates(&self) -> (Option<u64>, u64) {
+        (
+            self.reader_pace.get().map(|p| p.rate()),
+            self.holder_pace.rate(),
+        )
     }
 
     /// The reader's store: `remote` with ranges inside held extents read

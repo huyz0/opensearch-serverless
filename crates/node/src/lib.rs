@@ -76,6 +76,7 @@ pub mod copies_setting;
 pub mod copy_confirm;
 #[cfg(feature = "writer")]
 pub mod copy_gate;
+pub mod copy_tuning;
 #[cfg(all(feature = "writer", feature = "coordinator"))]
 pub(crate) mod core_settings;
 #[cfg(all(feature = "reader", feature = "writer"))]

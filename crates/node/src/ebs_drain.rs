@@ -73,6 +73,9 @@ pub struct Evacuation {
     stopped: AtomicBool,
     /// Set by the first [`Self::start`].
     started: AtomicBool,
+    /// Where each walk reads its shards at once, when set; else the
+    /// config's.
+    shards_from: std::sync::OnceLock<Box<dyn Fn() -> usize + Send + Sync>>,
     /// Every shard let go, for the record at the end.
     released: Mutex<Vec<String>>,
     /// Woken by [`Self::stop`] when the drain sleeps on the thread.
@@ -139,6 +142,7 @@ impl Evacuation {
             status: Mutex::default(),
             stopped: AtomicBool::new(false),
             started: AtomicBool::new(false),
+            shards_from: std::sync::OnceLock::new(),
             released: Mutex::default(),
             woken: Condvar::new(),
             sleep,
@@ -150,6 +154,20 @@ impl Evacuation {
     #[must_use]
     pub fn status(&self) -> DrainStatus {
         self.state().clone()
+    }
+
+    /// Reads the shards a walk asks about at once from `from` at each walk
+    /// (at least 1); false when a source was set already.
+    pub fn set_shards_source(&self, from: Box<dyn Fn() -> usize + Send + Sync>) -> bool {
+        self.shards_from.set(from).is_ok()
+    }
+
+    /// The shards a walk asks about at once now.
+    fn shards(&self) -> usize {
+        self.shards_from
+            .get()
+            .map_or(self.config.shards, |from| from())
+            .max(1)
     }
 
     /// Runs the drain on a thread of its own, once: whether this call
@@ -278,7 +296,7 @@ impl Evacuation {
         let mut released = 0u64;
         // ALLOC: one entry a reason, at most six.
         let mut waiting: BTreeMap<Waiting, usize> = BTreeMap::new();
-        for batch in held.chunks(self.config.shards) {
+        for batch in held.chunks(self.shards()) {
             if self.stopped.load(Ordering::Acquire) {
                 break;
             }

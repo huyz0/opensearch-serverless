@@ -190,6 +190,13 @@ pub fn warnings(env: &dyn Fn(&str) -> Option<String>, held: &dyn Source) -> Vec<
     }
     out.extend(derived_off(held));
     out.extend(holder_off(env, held));
+    if env("OSS_LOCAL_COPY_BYTES_PER_SECOND").is_some() {
+        out.push(format!(
+            "OSS_LOCAL_COPY_BYTES_PER_SECOND is ignored: {} and {} are cluster settings now; set them with PUT /_cluster/settings",
+            crate::copy_tuning::RECOVERY_RATE,
+            crate::copy_tuning::REPLICATION_RATE
+        ));
+    }
     out
 }
 

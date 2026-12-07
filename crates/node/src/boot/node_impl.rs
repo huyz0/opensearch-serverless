@@ -46,6 +46,14 @@ impl Node {
             .map(|age| age.get())
     }
 
+    /// The local copies' rates in force, reader's and holder's, which
+    /// follow the cluster register; `None` on a node keeping no copies.
+    #[cfg(all(feature = "reader", feature = "coordinator"))]
+    pub fn copy_rates(&self) -> Option<(Option<u64>, u64)> {
+        let running = self.running.as_ref()?;
+        running.search.local_copies().map(|c| c.rates())
+    }
+
     /// Whether the node's searches prune cold shards, by the cluster
     /// register it follows; `None` on a node not running.
     #[cfg(all(feature = "reader", feature = "coordinator"))]
