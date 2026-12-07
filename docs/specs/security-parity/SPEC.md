@@ -77,6 +77,8 @@ Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_for
 - AC-72: a DLS scope refuses a `global` aggregation, a join query and inner hits, on `_search`, scroll pages and `_msearch` items. Test: `a_dls_user_cannot_run_a_global_aggregation_or_a_join_query`.
 - AC-73: `_msearch` needs the cluster action `indices:data/read/msearch`; each item is checked by name before anything is resolved, answers its own 403 item when refused, and carries its own DLS query, one policy snapshot for the whole request. Tests: `each_msearch_item_is_checked_by_name_and_carries_its_own_scope`, `msearch_needs_its_cluster_action`.
 
+- AC-74: a user that is not `all_access` cannot name a system index (the stock plugins' configuration, history and model indices, and the operator's `OSS_SYSTEM_INDEX_PATTERNS`) on a document route, a search, or an `_msearch` item, whatever its grants; the administrator still can. Names are checked as written: an alias onto a system index and multi-get are not covered yet (ADR 0150 point 6). Test: `a_read_everything_user_cannot_name_a_system_index` (crates/node/tests/server/security_system_indices.rs).
+
 Cost of these: no store request is added; `_msearch` pays one scope computation per item and holds one item's filter at a time.
 ### Slice 15 ([ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md))
 

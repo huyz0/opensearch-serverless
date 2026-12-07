@@ -30,3 +30,4 @@
 - AC-71: `an_id_with_a_keep_alive_past_the_cap_is_not_one_this_node_wrote`
 - AC-72: `a_dls_user_cannot_run_a_global_aggregation_or_a_join_query`
 - AC-73: `each_msearch_item_is_checked_by_name_and_carries_its_own_scope`, `msearch_needs_its_cluster_action`
+- AC-74: `a_read_everything_user_cannot_name_a_system_index`

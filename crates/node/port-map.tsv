@@ -872,3 +872,4 @@ tests/server/security_stored_audit.rs	new		the stored audit configuration and it
 tests/server/security_stored_config.rs	new		the stored securityconfig and plugins.security settings over a node
 src/security_route/compat.rs	new		stock 3.10 route forms: singular user and actiongroup, whole-kind PUT, per-user cache flush
 src/security_authz_handler.rs	new		the management API patterns whose handlers decide, split out of security_authz.rs
+src/security_authz_system.rs	new		the system indices a caller that is not all_access may not name, stock list plus the operator list

@@ -16,6 +16,7 @@ use oss_coordinator::security::Config;
 /// A [`ReadScope`] over the security snapshot.
 pub struct SecurityScope {
     state: Arc<SecurityState>,
+    system: crate::security_authz::SystemGuard,
     salt: Arc<str>,
 }
 
@@ -36,8 +37,16 @@ impl SecurityScope {
     pub fn with_salt(state: Arc<SecurityState>, salt: &str) -> Self {
         Self {
             state,
+            system: crate::security_authz::SystemGuard::default(),
             salt: Arc::from(salt),
         }
+    }
+
+    /// The same scope, also refusing the system indices `guard` names.
+    #[must_use]
+    pub fn with_system(mut self, guard: crate::security_authz::SystemGuard) -> Self {
+        self.system = guard;
+        self
     }
 }
 
@@ -65,6 +74,7 @@ fn view_of(scope: oss_coordinator::security::Scope, salt: &Arc<str>) -> Option<R
 /// tenant the request began with.
 struct Items {
     config: Arc<Config>,
+    system: crate::security_authz::SystemGuard,
     name: String,
     token: Option<Vec<String>>,
     action: &'static str,
@@ -83,6 +93,9 @@ impl ItemScope for Items {
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| refused(self.action))?
             .concat();
+        if self.system.refuses(&self.config, user, &names) {
+            return Err(refused(self.action));
+        }
         match self.config.index_scope(user, self.action, &names) {
             None => Err(refused(self.action)),
             Some(scope) => Ok(view_of(scope, &self.salt)),
@@ -106,6 +119,7 @@ impl ReadScope for SecurityScope {
         }
         Ok(Box::new(Items {
             config,
+            system: self.system.clone(),
             name: identity.name().to_owned(),
             token: identity.token_roles().map(<[String]>::to_vec),
             action,
@@ -140,6 +154,9 @@ impl ReadScope for SecurityScope {
         let Some(names) = elements(&expression) else {
             return Err(refused(action));
         };
+        if self.system.refuses(&config, user, &names) {
+            return Err(refused(action));
+        }
         match config.index_scope(user, action, &names) {
             None => Err(refused(action)),
             Some(scope) => Ok(view_of(scope, &self.salt)),

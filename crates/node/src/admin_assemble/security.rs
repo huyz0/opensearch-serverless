@@ -103,7 +103,11 @@ pub(super) fn security(
     .map_err(AssembleError::Security)?;
     let router = crate::security_route::audit_routes(router, &service, &audit)
         .map_err(AssembleError::Route)?;
-    let authorizer = RouteAuthorizer::new(Arc::clone(&state)).with_audit(Arc::clone(&audit));
+    let authorizer = RouteAuthorizer::new(Arc::clone(&state))
+        .with_audit(Arc::clone(&audit))
+        .with_system(crate::security_authz::SystemGuard::new(
+            &config.system_index_patterns,
+        ));
     let mut authenticator =
         Authenticator::new(Arc::clone(&state), clock).with_domain(config.security_jwt.as_ref());
     if let Some(settings) = &config.security_ldap {

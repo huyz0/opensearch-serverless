@@ -21,8 +21,11 @@ pub use handler::HANDLER;
 mod knn;
 #[path = "security_authz_maintenance.rs"]
 mod maintenance;
+#[path = "security_authz_system.rs"]
+mod system;
 #[path = "security_authz_table.rs"]
 mod table;
+pub use system::SystemGuard;
 
 const JSON: &str = "application/json; charset=UTF-8";
 const TEXT: &str = "text/plain; charset=UTF-8";
@@ -291,18 +294,30 @@ pub(crate) fn elements(expression: &str) -> Option<Vec<&str>> {
 pub struct RouteAuthorizer {
     state: Arc<SecurityState>,
     audit: Option<Arc<crate::security_audit::Audit>>,
+    system: SystemGuard,
 }
 
 impl RouteAuthorizer {
     /// An authorizer over `state`.
     pub fn new(state: Arc<SecurityState>) -> Self {
-        Self { state, audit: None }
+        Self {
+            state,
+            audit: None,
+            system: SystemGuard::default(),
+        }
     }
 
     /// The same authorizer, recording its decisions in `audit`.
     #[must_use]
     pub fn with_audit(mut self, audit: Arc<crate::security_audit::Audit>) -> Self {
         self.audit = Some(audit);
+        self
+    }
+
+    /// The same authorizer, also refusing the system indices `guard` names.
+    #[must_use]
+    pub fn with_system(mut self, guard: SystemGuard) -> Self {
+        self.system = guard;
         self
     }
 
@@ -348,6 +363,7 @@ fn refuse(config: &Config, user: Who<'_>, action: &str) -> Denial {
 
 fn allowed(
     config: &Config,
+    system: &SystemGuard,
     user: Who<'_>,
     rule: Rule,
     req: &Authorization<'_>,
@@ -382,6 +398,9 @@ fn allowed(
             let Some(refs) = elements(&expression) else {
                 return Err(action.to_owned());
             };
+            if system.refuses(config, user, &refs) {
+                return Err(action.to_owned());
+            }
             let granted = if matches!(rule, Rule::Filtered(_)) {
                 config.index_scope(user, action, &refs).is_some()
             } else {
@@ -469,7 +488,7 @@ impl RouteAuthorizer {
                 challenge: None,
             });
         }
-        allowed(&config, user, rule, req)
+        allowed(&config, &self.system, user, rule, req)
             .err()
             .or_else(|| read_only(tenant, rule, req))
             .map(|action| refuse(&config, user, &action))
