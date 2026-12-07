@@ -17,6 +17,14 @@ use crate::query::{QueryParams, decode_component};
 use crate::router::{PathParam, Route};
 use crate::tenant::RequestedTenant;
 
+/// A path parameter a handler renamed, and what it stood for when it resolved one.
+#[derive(Debug)]
+pub(crate) struct Renamed {
+    name: &'static str,
+    value: String,
+    from: Option<String>,
+}
+
 /// One request.
 #[derive(Debug)]
 pub struct Request<'a> {
@@ -30,7 +38,7 @@ pub struct Request<'a> {
     pub(crate) principal: Option<Arc<Identity>>,
     pub(crate) head_buf: &'a [u8],
     pub(crate) body: Body<'a>,
-    pub(crate) renamed: Option<(&'static str, String)>,
+    pub(crate) renamed: Option<Renamed>,
     pub(crate) index_map: Option<crate::namespace::Held>,
 }
 
@@ -48,11 +56,11 @@ impl<'a> Request<'a> {
     /// A path parameter bound by the route's `{name}`, percent-decoded.
     /// Decoding was checked when the request was routed.
     pub fn path_param(&self, name: &str) -> Option<Cow<'a, str>> {
-        if let Some((renamed, value)) = &self.renamed
-            && *renamed == name
+        if let Some(renamed) = &self.renamed
+            && renamed.name == name
         {
             // ALLOC: one name a renamed request.
-            return Some(Cow::Owned(value.clone()));
+            return Some(Cow::Owned(renamed.value.clone()));
         }
         let path = self.path;
         let raw = self
@@ -115,7 +123,27 @@ impl<'a> Request<'a> {
     /// Makes [`Request::path_param`] answer `value` for `name`, as when the
     /// path had named it: a name that stands for another, resolved.
     pub fn rename_path_param(&mut self, name: &'static str, value: String) {
-        self.renamed = Some((name, value));
+        self.renamed = Some(Renamed {
+            name,
+            value,
+            from: None,
+        });
+    }
+
+    /// [`Self::rename_path_param`] for an alias resolved to its one index:
+    /// `from` is the name the request gave, which [`Self::resolved_from`] keeps.
+    pub fn rename_path_param_from(&mut self, name: &'static str, value: String, from: String) {
+        self.renamed = Some(Renamed {
+            name,
+            value,
+            from: Some(from),
+        });
+    }
+
+    /// The name the request gave for what a resolving rename stands for: an
+    /// alias before its index; none when nothing was resolved.
+    pub fn resolved_from(&self) -> Option<&str> {
+        self.renamed.as_ref()?.from.as_deref()
     }
 
     /// A query parameter, percent-decoded; the last one wins when repeated.

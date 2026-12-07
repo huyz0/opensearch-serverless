@@ -79,6 +79,8 @@ Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_for
 
 - AC-74: a user that is not `all_access` cannot name a system index (the stock plugins' configuration, history and model indices, and the operator's `OSS_SYSTEM_INDEX_PATTERNS`) on a document route, a search, or an `_msearch` item, whatever its grants; the administrator still can. Names are checked as written: an alias onto a system index and multi-get are not covered yet (ADR 0150 point 6). Test: `a_read_everything_user_cannot_name_a_system_index` (crates/node/tests/server/security_system_indices.rs).
 
+- AC-75: a role granting read on an alias name only serves `_search` through that alias when it resolves to one index, with the grant's own DLS query, and still refuses the index under another name. The reverse (a grant on the index, a request through the alias) and aliases of several indices are not served yet: they need the resolution-error answer ADR 0150 point 1 describes. Test: `a_grant_on_an_alias_serves_a_search_through_it_with_its_own_filter` (crates/node/tests/server/security_alias_grants.rs).
+
 Cost of these: no store request is added; `_msearch` pays one scope computation per item and holds one item's filter at a time.
 ### Slice 15 ([ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md))
 

@@ -157,7 +157,16 @@ impl ReadScope for SecurityScope {
         if self.system.refuses(&config, user, &names) {
             return Err(refused(action));
         }
-        match config.index_scope(user, action, &names) {
+        let scope = config.index_scope(user, action, &names).or_else(|| {
+            // An alias resolved to one index: a grant on the alias name reaches
+            // it, as ADR 0051 holds; a grant on neither is refused.
+            let alias = elements(req.resolved_from()?)?;
+            if self.system.refuses(&config, user, &alias) {
+                return None;
+            }
+            config.index_scope(user, action, &alias)
+        });
+        match scope {
             None => Err(refused(action)),
             Some(scope) => Ok(view_of(scope, &self.salt)),
         }

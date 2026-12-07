@@ -873,3 +873,6 @@ tests/server/security_stored_config.rs	new		the stored securityconfig and plugin
 src/security_route/compat.rs	new		stock 3.10 route forms: singular user and actiongroup, whole-kind PUT, per-user cache flush
 src/security_authz_handler.rs	new		the management API patterns whose handlers decide, split out of security_authz.rs
 src/security_authz_system.rs	new		the system indices a caller that is not all_access may not name, stock list plus the operator list
+tests/server/security_alias_grants.rs	new		a grant on an alias name serves a search through the alias
+tests/server/security_system_indices.rs	new		a user that is not all_access cannot name a system index
+tests/server/security_ids_in_use.rs	new		scroll ids, _msearch items and DLS refusals for a scoped user
