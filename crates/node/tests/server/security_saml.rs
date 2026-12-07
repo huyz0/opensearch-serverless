@@ -70,6 +70,7 @@ fn rig() -> Rig {
         subject_key: None,
         expiry: Expiry::default(),
         force_authn: None,
+        allow_private: false,
     };
     let at = u64::try_from(NOW).expect("positive");
     let saml = Saml::new(
@@ -78,6 +79,7 @@ fn rig() -> Rig {
         Arc::new(move || at),
     )
     .expect("domain");
+    let saml = oss_node::security_saml::slot::SamlSlot::fixed(saml);
     let service = Arc::new(
         SecurityService::new(&blobs, "", 1 << 16, 4)
             .expect("service")

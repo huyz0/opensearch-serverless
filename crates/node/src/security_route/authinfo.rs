@@ -7,6 +7,7 @@ use oss_rest::{JSON, Method, Request, Response, RouteError, Router};
 
 use crate::route_util::refuse;
 use crate::security_saml::service::Saml;
+use crate::security_saml::slot::SamlSlot;
 use crate::security_state::SecurityState;
 
 /// `GET` and `POST /_plugins/_security/authinfo`: who the caller is, its
@@ -18,7 +19,7 @@ use crate::security_state::SecurityState;
 pub fn authinfo_route(
     router: Router,
     state: &Arc<SecurityState>,
-    saml: Option<&Arc<Saml>>,
+    saml: Option<&Arc<SamlSlot>>,
 ) -> Result<Router, RouteError> {
     let get = authinfo_one(router, state, saml, Method::Get)?;
     authinfo_one(get, state, saml, Method::Post)
@@ -27,7 +28,7 @@ pub fn authinfo_route(
 fn authinfo_one(
     router: Router,
     state: &Arc<SecurityState>,
-    saml: Option<&Arc<Saml>>,
+    saml: Option<&Arc<SamlSlot>>,
     m: Method,
 ) -> Result<Router, RouteError> {
     let state = Arc::clone(state);
@@ -56,7 +57,11 @@ fn authinfo_one(
                 req.remote_address(),
                 &carried,
             );
-            if let Some(url) = saml.as_ref().and_then(|s| logout_url(s, req)) {
+            if let Some(url) = saml
+                .as_ref()
+                .and_then(|s| s.current())
+                .and_then(|s| logout_url(&s, req))
+            {
                 with_logout(&mut body, &url);
             }
             resp.send(200, JSON, body.as_bytes())

@@ -28,6 +28,11 @@ fn tenancy(view: Option<crate::security_tenant::View>) -> String {
     )
 }
 
+/// Whether a SAML domain is in force now.
+fn saml_on(service: &SecurityService) -> bool {
+    service.saml.as_ref().is_some_and(|s| s.current().is_some())
+}
+
 /// The Dashboards sign-in flows this node supports: basic, and SAML when its domain is on
 /// (docs/adr/0146). No browser OpenID Connect flow is served.
 fn sign_in(saml: bool) -> &'static str {
@@ -141,7 +146,7 @@ pub fn dashboards_routes(
                     info(
                         who.name,
                         view.state.as_ref().map(|s| s.tenancy()),
-                        view.saml.is_some(),
+                        saml_on(&view),
                     )
                     .as_bytes(),
                 )
@@ -161,7 +166,7 @@ pub fn dashboards_routes(
             let body = format!(
                 "{{{},{}}}",
                 tenancy(read.state.as_ref().map(|s| s.tenancy())),
-                sign_in(read.saml.is_some())
+                sign_in(saml_on(&read))
             );
             resp.send(200, JSON, body.as_bytes())
         },
@@ -188,7 +193,7 @@ pub fn dashboards_routes(
                 changes.iter().map(|(k, v)| (*k, Some(v.as_str()))).collect();
             cluster.set(req, &pairs)?;
             let view = write.state.as_ref().map(|s| s.tenancy());
-            let body = format!("{{{},{}}}", tenancy(view), sign_in(write.saml.is_some()));
+            let body = format!("{{{},{}}}", tenancy(view), sign_in(saml_on(&write)));
             resp.send(200, JSON, body.as_bytes())
         },
     )

@@ -75,6 +75,7 @@ impl Authenticator {
             .saml
             .as_ref()
             .filter(|_| crate::security_saml::token::is_hs512(token))
+            .and_then(|s| s.current())
             && let Some(v) = saml.verify(token)
         {
             // A stored configuration may switch the SAML domain off, or skip a subject.

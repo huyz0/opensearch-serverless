@@ -126,3 +126,31 @@ fn while_nothing_is_held_the_task_retries_sooner() {
         "once held, the interval applies"
     );
 }
+
+#[test]
+fn dropping_the_metadata_ends_its_task_at_once() {
+    let idp = TestIdp::new();
+    let xml = idp.metadata("https://i/sso", None).into_bytes();
+    let (now, _) = clock();
+    let fetch: Fetch = Arc::new(move |_| Ok(xml.clone()));
+    let live = Live::fetched("https://i/md", IDP, fetch, now);
+    let ended = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::clone(&live.stop);
+    let watched = Arc::clone(&ended);
+    live.spawn_every(Duration::from_secs(3_600), Duration::from_secs(3_600));
+    for _ in 0..500 {
+        if live.current().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let watcher = std::thread::spawn(move || {
+        // Stopped well before the hour the task would otherwise sleep.
+        if stop.wait(Duration::from_secs(30)) {
+            watched.store(1, Ordering::SeqCst);
+        }
+    });
+    drop(live);
+    watcher.join().unwrap();
+    assert_eq!(ended.load(Ordering::SeqCst), 1);
+}

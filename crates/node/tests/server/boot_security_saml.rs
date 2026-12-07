@@ -1,6 +1,7 @@
-//! SAML on a booted node, configured by its variables (docs/adr/0146): the 401 names the IdP,
-//! Dashboards learns the SAML option, and a fresh signed response is exchanged for a token that
-//! signs in.
+//! SAML on a booted node, turned on by its persisted `plugins.security.saml.*` settings with the
+//! exchange key in the node's environment (docs/adr/0146): only the security administrator may
+//! write them, the 401 then names the IdP, Dashboards learns the SAML option, a fresh signed
+//! response is exchanged for a token that signs in, and removing the settings turns SAML off.
 #![cfg(all(feature = "reader", feature = "writer", feature = "coordinator"))]
 
 use base64::Engine as _;
@@ -11,21 +12,18 @@ use oss_testkit::TempDir;
 use crate::security_saml::test_idp::{BASE, IDP, Idp, REQUEST, SP};
 use crate::support;
 
-fn boot(dir: &TempDir, metadata: &str) -> Node {
+const ADMIN: &str = "admin:Adm1n!Password";
+const SETTINGS: &str = "/_cluster/settings";
+
+fn boot(dir: &TempDir) -> Node {
     let root = dir.path().join("store").to_string_lossy().into_owned();
     let hash = bcrypt::hash("Adm1n!Password", 4).expect("hashes");
-    let metadata = metadata.to_owned();
     let lookup = |key: &str| match key {
         "OSS_SECURITY_ADMIN_USER" => Some("admin".to_owned()),
         "OSS_SECURITY_ADMIN_HASH" => Some(hash.clone()),
-        "OSS_SECURITY_SAML_METADATA_CONTENT" => Some(metadata.clone()),
-        "OSS_SECURITY_SAML_IDP_ENTITY_ID" => Some(IDP.to_owned()),
-        "OSS_SECURITY_SAML_SP_ENTITY_ID" => Some(SP.to_owned()),
-        "OSS_SECURITY_SAML_DASHBOARDS_URL" => Some("https://dash.example.com".to_owned()),
         "OSS_SECURITY_SAML_EXCHANGE_KEY" => {
             Some("dGhlIHNhbWwgZXhjaGFuZ2Uga2V5IG9mIHRoaXMgdGVzdCBpZHA".to_owned())
         }
-        "OSS_SECURITY_SAML_ROLES_KEY" => Some("roles".to_owned()),
         "OSS_NODE_ID" => Some("n1".to_owned()),
         "OSS_STORE" => Some("fs".to_owned()),
         "OSS_FS_ROOT" => Some(root.clone()),
@@ -50,11 +48,41 @@ fn current() -> String {
         .replace("2026-12-07T18:00:00Z", &at(3600))
 }
 
+fn call(n: &Node, who: Option<&str>, method: &str, path: &str, body: &str) -> support::Reply {
+    support::request_as(n.addr(), method, path, Some(body.as_bytes()), who)
+}
+
+fn saml_settings(metadata: &str) -> String {
+    serde_json::json!({"persistent": {
+        "plugins.security.saml.idp.metadata_content": metadata,
+        "plugins.security.saml.idp.entity_id": IDP,
+        "plugins.security.saml.sp.entity_id": SP,
+        "plugins.security.saml.kibana_url": "https://dash.example.com",
+        "plugins.security.saml.roles_key": "roles",
+    }})
+    .to_string()
+}
+
+// docs/specs/security-parity AC-57
 #[test]
 fn a_booted_node_signs_in_a_saml_user() {
     let dir = TempDir::new("boot-saml");
     let idp = Idp::new();
-    let n = boot(&dir, &idp.metadata("https://idp.example.com/sso", None));
+    let n = boot(&dir);
+    let before = support::request_as(n.addr(), "GET", "/_plugins/_security/authinfo", None, None);
+    assert_eq!(
+        before.header("www-authenticate"),
+        Some("Basic realm=\"OpenSearch Security\""),
+        "no SAML until its settings are written"
+    );
+    let set = call(
+        &n,
+        Some(ADMIN),
+        "PUT",
+        SETTINGS,
+        &saml_settings(&idp.metadata("https://idp.example.com/sso", None)),
+    );
+    assert_eq!(set.status, 200, "{}", set.text());
     let refused = support::request_as(n.addr(), "GET", "/_plugins/_security/authinfo", None, None);
     assert_eq!(refused.status, 401);
     let challenge = refused.header("www-authenticate").expect("challenge");
@@ -109,4 +137,94 @@ fn a_booted_node_signs_in_a_saml_user() {
         info.text().contains(r#""sso_logout_url":null"#),
         "no SLO in this IdP's metadata"
     );
+    let off = r#"{"persistent":{"plugins.security.saml.idp.metadata_content":null,"plugins.security.saml.idp.entity_id":null,"plugins.security.saml.sp.entity_id":null,"plugins.security.saml.kibana_url":null,"plugins.security.saml.roles_key":null}}"#;
+    let cleared = call(&n, Some(ADMIN), "PUT", SETTINGS, off);
+    assert_eq!(cleared.status, 200, "{}", cleared.text());
+    let gone = call(&n, None, "POST", "/_plugins/_security/api/authtoken", &body);
+    assert_eq!(
+        gone.status,
+        401,
+        "the exchange is closed again: {}",
+        gone.text()
+    );
+    let after = support::request_as(n.addr(), "GET", "/_plugins/_security/authinfo", None, None);
+    assert_eq!(
+        after.header("www-authenticate"),
+        Some("Basic realm=\"OpenSearch Security\"")
+    );
+}
+
+// docs/specs/security-parity AC-59
+#[test]
+fn only_the_security_administrator_writes_the_saml_settings() {
+    let dir = TempDir::new("boot-saml-admin");
+    let n = boot(&dir);
+    for (path, body) in [
+        (
+            "roles/settings_writer",
+            r#"{"cluster_permissions":["cluster:admin/settings/update"]}"#,
+        ),
+        ("internalusers/ops", r#"{"password":"Zz9!longEnough"}"#),
+        ("rolesmapping/settings_writer", r#"{"users":["ops"]}"#),
+    ] {
+        let r = call(
+            &n,
+            Some(ADMIN),
+            "PUT",
+            &format!("/_plugins/_security/api/{path}"),
+            body,
+        );
+        assert!(r.status == 200 || r.status == 201, "{path}: {}", r.text());
+    }
+    let ops = Some("ops:Zz9!longEnough");
+    let other = call(
+        &n,
+        ops,
+        "PUT",
+        SETTINGS,
+        r#"{"persistent":{"serverless.sql.enabled":"true"}}"#,
+    );
+    assert_eq!(
+        other.status,
+        200,
+        "other settings stay open to the role: {}",
+        other.text()
+    );
+    let idp = r#"{"persistent":{"plugins.security.saml.idp.entity_id":"http://evil"}}"#;
+    let refused = call(&n, ops, "PUT", SETTINGS, idp);
+    assert_eq!(refused.status, 403, "{}", refused.text());
+    assert!(
+        refused.text().contains("No permission to access REST API"),
+        "{}",
+        refused.text()
+    );
+    let bad = call(
+        &n,
+        Some(ADMIN),
+        "PUT",
+        SETTINGS,
+        r#"{"persistent":{"plugins.security.saml.idp.metadata_url":"ftp://idp/md"}}"#,
+    );
+    assert_eq!(bad.status, 400, "{}", bad.text());
+    assert!(bad.text().contains("must be https"), "{}", bad.text());
+    let partial = call(
+        &n,
+        Some(ADMIN),
+        "PUT",
+        SETTINGS,
+        r#"{"persistent":{"plugins.security.saml.idp.metadata_url":"https://idp.example.com/md"}}"#,
+    );
+    assert_eq!(
+        partial.status,
+        400,
+        "the whole set is judged: {}",
+        partial.text()
+    );
+    assert!(
+        partial.text().contains("idp.entity_id"),
+        "{}",
+        partial.text()
+    );
+    let read = call(&n, Some(ADMIN), "GET", SETTINGS, "");
+    assert!(!read.text().contains("evil"), "{}", read.text());
 }
