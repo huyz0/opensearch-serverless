@@ -12,6 +12,8 @@ use crate::security_state::SecurityState;
 
 #[path = "security_authz_doc_reads.rs"]
 mod doc_reads;
+#[path = "security_authz_ids.rs"]
+mod ids;
 #[path = "security_authz_knn.rs"]
 mod knn;
 #[path = "security_authz_maintenance.rs"]

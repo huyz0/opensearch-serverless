@@ -232,6 +232,7 @@ mod security_config_api;
 mod security_dashboards;
 mod security_dashboards_capabilities;
 mod security_hardening;
+mod security_ids_in_use;
 mod security_jwt;
 mod security_ldap;
 #[cfg(all(feature = "reader", feature = "writer"))]

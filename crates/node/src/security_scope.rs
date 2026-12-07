@@ -4,12 +4,14 @@
 
 use std::sync::Arc;
 
+use oss_coordinator::security::Who;
 use oss_rest::{Request, RestError};
 
-use crate::search::scope::{ReadScope, ReadView};
+use crate::search::scope::{ItemScope, ReadScope, ReadView};
 use crate::security_authz::elements;
 use crate::security_state::SecurityState;
 use crate::security_who::who;
+use oss_coordinator::security::Config;
 
 /// A [`ReadScope`] over the security snapshot.
 pub struct SecurityScope {
@@ -46,7 +48,69 @@ fn refused(action: &str) -> RestError {
     )
 }
 
+/// The view a scope carries, or none when it carries nothing.
+fn view_of(scope: oss_coordinator::security::Scope, salt: &Arc<str>) -> Option<ReadView> {
+    if scope.query.is_none() && scope.hidden.is_empty() && scope.masked.is_empty() {
+        return None;
+    }
+    Some(ReadView {
+        query: scope.query,
+        hidden: scope.hidden,
+        masked: scope.masked,
+        salt: Arc::clone(salt),
+    })
+}
+
+/// The items of one multi-request under the policy snapshot, identity and
+/// tenant the request began with.
+struct Items {
+    config: Arc<Config>,
+    name: String,
+    token: Option<Vec<String>>,
+    action: &'static str,
+    salt: Arc<str>,
+}
+
+impl ItemScope for Items {
+    fn scope(&self, names: &[&str]) -> Result<Option<ReadView>, RestError> {
+        let user = match &self.token {
+            Some(roles) => Who::token(&self.name, roles),
+            None => Who::stored(&self.name),
+        };
+        let names = names
+            .iter()
+            .map(|n| elements(n))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| refused(self.action))?
+            .concat();
+        match self.config.index_scope(user, self.action, &names) {
+            None => Err(refused(self.action)),
+            Some(scope) => Ok(view_of(scope, &self.salt)),
+        }
+    }
+}
+
 impl ReadScope for SecurityScope {
+    fn items(
+        &self,
+        req: &Request<'_>,
+        action: &'static str,
+    ) -> Result<Box<dyn ItemScope>, RestError> {
+        let identity = req.identity().ok_or_else(|| refused(action))?;
+        let config = self.state.config().map_err(|_| refused(action))?;
+        let user = who(identity);
+        if crate::security_tenant::access(&config, user, req.tenant()).is_err() {
+            return Err(refused(action));
+        }
+        Ok(Box::new(Items {
+            config,
+            name: identity.name().to_owned(),
+            token: identity.token_roles().map(<[String]>::to_vec),
+            action,
+            salt: Arc::clone(&self.salt),
+        }))
+    }
+
     fn scope(
         &self,
         req: &Request<'_>,
@@ -74,17 +138,7 @@ impl ReadScope for SecurityScope {
         };
         match config.index_scope(user, action, &names) {
             None => Err(refused(action)),
-            Some(scope)
-                if scope.query.is_none() && scope.hidden.is_empty() && scope.masked.is_empty() =>
-            {
-                Ok(None)
-            }
-            Some(scope) => Ok(Some(ReadView {
-                query: scope.query,
-                hidden: scope.hidden,
-                masked: scope.masked,
-                salt: Arc::clone(&self.salt),
-            })),
+            Some(scope) => Ok(view_of(scope, &self.salt)),
         }
     }
 }

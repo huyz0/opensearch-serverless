@@ -847,3 +847,4 @@ src/nodes_stats/cluster/node_selectors.rs	port	server/src/main/java/org/opensear
 src/snapshot_route/error_contract_tests.rs	new		exercise HTTP error contracts shared by snapshot and repository routes
 src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCleanupRepositoryAction.java@3.10.0	repository cleanup route and timeout parameters
 tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
+src/security_authz_ids.rs	new		the routes that continue or release a scroll or point in time by id and the _msearch routes, each held to the stock cluster action; the index is checked per use
