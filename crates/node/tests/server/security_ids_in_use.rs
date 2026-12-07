@@ -138,3 +138,40 @@ fn msearch_needs_its_cluster_action() {
     assert_eq!(r.0, 403, "{r:?}");
     assert!(r.1.contains("indices:data/read/msearch"), "{r:?}");
 }
+
+const BASIC_ON: &str = r#"{"dynamic":{"do_not_fail_on_forbidden":true,"authc":{"basic_internal_auth_domain":{"http_authenticator":{"type":"basic","challenge":true},"authentication_backend":{"type":"intern"},"http_enabled":true,"order":4}}}}"#;
+
+#[test]
+fn an_msearch_item_drops_forbidden_names_when_the_configuration_says_so() {
+    let dir = TempDir::new("ids-dnff");
+    let n = node_with(&dir, MSEARCHER);
+    let body = concat!(
+        r#"{"index":"docs,other"}"#,
+        "\n",
+        r#"{"track_total_hits":true}"#,
+        "\n"
+    );
+    let before = send(&n, USER, "POST", "/_msearch", Some(body));
+    let v: serde_json::Value = serde_json::from_str(&before.1).expect("json");
+    assert_eq!(v["responses"][0]["status"], 403, "{before:?}");
+    let allow = admin(
+        &n,
+        "PUT",
+        "/_cluster/settings",
+        Some(
+            r#"{"persistent":{"plugins.security.restapi.allow_securityconfig_modification":true}}"#,
+        ),
+    );
+    assert_eq!(allow.0, 200, "{allow:?}");
+    let saved = admin(
+        &n,
+        "PUT",
+        "/_plugins/_security/api/securityconfig/config",
+        Some(BASIC_ON),
+    );
+    assert_eq!(saved.0, 200, "{saved:?}");
+    let after = send(&n, USER, "POST", "/_msearch", Some(body));
+    let v: serde_json::Value = serde_json::from_str(&after.1).expect("json");
+    assert_eq!(v["responses"][0]["status"], 200, "{after:?}");
+    assert_eq!(v["responses"][0]["hits"]["total"]["value"], 2, "{after:?}");
+}

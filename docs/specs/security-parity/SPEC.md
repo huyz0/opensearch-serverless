@@ -77,6 +77,12 @@ Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_for
 - AC-72: a DLS scope refuses a `global` aggregation, a join query and inner hits, on `_search`, scroll pages and `_msearch` items. Test: `a_dls_user_cannot_run_a_global_aggregation_or_a_join_query`.
 - AC-73: `_msearch` needs the cluster action `indices:data/read/msearch`; each item is checked by name before anything is resolved, answers its own 403 item when refused, and carries its own DLS query, one policy snapshot for the whole request. Tests: `each_msearch_item_is_checked_by_name_and_carries_its_own_scope`, `msearch_needs_its_cluster_action`.
 
+- AC-74: a user that is not `all_access` cannot name a system index (the stock plugins' configuration, history and model indices, and the operator's `OSS_SYSTEM_INDEX_PATTERNS`) on a document route, a search, or an `_msearch` item, whatever its grants; the administrator still can. Names are checked as written: an alias onto a system index and multi-get are not covered yet (ADR 0150 point 6). Test: `a_read_everything_user_cannot_name_a_system_index` (crates/node/tests/server/security_system_indices.rs).
+
+- AC-75: a role granting read on an alias name only serves `_search` through that alias when it resolves to one index, with the grant's own DLS query, and still refuses the index under another name. The reverse (a grant on the index, a request through the alias) and aliases of several indices are not served yet: they need the resolution-error answer ADR 0150 point 1 describes. Test: `a_grant_on_an_alias_serves_a_search_through_it_with_its_own_filter` (crates/node/tests/server/security_alias_grants.rs).
+
+- AC-76: with `do_not_fail_on_forbidden` stored true, an `_msearch` item naming several indices drops the ones the caller may not read and reads the rest; with it false the item is refused. `do_not_fail_on_forbidden_empty` answers an item with nothing left as empty. `_search` and `_count` over a list are not done yet: the list is resolved before the scope is taken. Test: `an_msearch_item_drops_forbidden_names_when_the_configuration_says_so` (crates/node/tests/server/security_ids_in_use.rs).
+
 Cost of these: no store request is added; `_msearch` pays one scope computation per item and holds one item's filter at a time.
 ### Slice 15 ([ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md))
 

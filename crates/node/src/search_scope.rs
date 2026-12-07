@@ -52,9 +52,20 @@ pub trait ReadScope: Send + Sync {
 
 /// The scope of the items of one multi-request.
 pub trait ItemScope: Send {
-    /// The view an item naming `names` carries; `None` when none applies. A
+    /// What an item naming `names` may read and the view it carries. A
     /// refusal when the caller may not read what the item names.
-    fn scope(&self, names: &[&str]) -> Result<Option<ReadView>, RestError>;
+    fn scope(&self, names: &[&str]) -> Result<ItemView, RestError>;
+}
+
+/// What one item may read.
+#[derive(Debug, Default)]
+pub struct ItemView {
+    /// The view the item carries; `None` when none applies.
+    pub view: Option<ReadView>,
+    /// The names the item may read when the configuration drops forbidden
+    /// names and some were dropped (a comma list; empty when none are left);
+    /// `None` when the item reads what it named.
+    pub only: Option<String>,
 }
 
 /// The keys that return field values by a route other than `_source`.

@@ -226,6 +226,7 @@ mod search_default_pipeline_setting;
 mod search_pipeline_route;
 mod security_account;
 mod security_action_scopes;
+mod security_alias_grants;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_authn;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -257,6 +258,7 @@ mod security_revocation;
 mod security_route;
 mod security_stored_audit;
 mod security_stored_config;
+mod security_system_indices;
 mod security_tenant_cost;
 mod security_tenant_isolation;
 mod security_tenant_recheck;

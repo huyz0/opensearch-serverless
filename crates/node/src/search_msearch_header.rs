@@ -159,6 +159,17 @@ pub(super) struct Header {
 }
 
 impl Header {
+    /// The same header naming `index`.
+    pub(super) fn with_index(&self, index: String) -> Self {
+        Self {
+            index,
+            // ALLOC: one item's routing text.
+            routing: self.routing.clone(),
+            shards: self.shards.clone(),
+            ignore_unavailable: self.ignore_unavailable,
+        }
+    }
+
     /// The item's routing and preferred shards.
     pub(super) fn route(&self) -> Route<'_> {
         Route {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use oss_coordinator::security::Who;
 use oss_rest::{Request, RestError};
 
-use crate::search::scope::{ItemScope, ReadScope, ReadView};
+use crate::search::scope::{ItemScope, ItemView, ReadScope, ReadView};
 use crate::security_authz::elements;
 use crate::security_state::SecurityState;
 use crate::security_who::who;
@@ -16,6 +16,7 @@ use oss_coordinator::security::Config;
 /// A [`ReadScope`] over the security snapshot.
 pub struct SecurityScope {
     state: Arc<SecurityState>,
+    system: crate::security_authz::SystemGuard,
     salt: Arc<str>,
 }
 
@@ -36,8 +37,16 @@ impl SecurityScope {
     pub fn with_salt(state: Arc<SecurityState>, salt: &str) -> Self {
         Self {
             state,
+            system: crate::security_authz::SystemGuard::default(),
             salt: Arc::from(salt),
         }
+    }
+
+    /// The same scope, also refusing the system indices `guard` names.
+    #[must_use]
+    pub fn with_system(mut self, guard: crate::security_authz::SystemGuard) -> Self {
+        self.system = guard;
+        self
     }
 }
 
@@ -65,14 +74,23 @@ fn view_of(scope: oss_coordinator::security::Scope, salt: &Arc<str>) -> Option<R
 /// tenant the request began with.
 struct Items {
     config: Arc<Config>,
+    system: crate::security_authz::SystemGuard,
     name: String,
     token: Option<Vec<String>>,
     action: &'static str,
     salt: Arc<str>,
 }
 
+impl Items {
+    /// Whether the caller may read `name` at all, as the item would.
+    fn reads(&self, user: Who<'_>, name: &[&str]) -> bool {
+        !self.system.refuses(&self.config, user, name)
+            && self.config.index_scope(user, self.action, name).is_some()
+    }
+}
+
 impl ItemScope for Items {
-    fn scope(&self, names: &[&str]) -> Result<Option<ReadView>, RestError> {
+    fn scope(&self, names: &[&str]) -> Result<ItemView, RestError> {
         let user = match &self.token {
             Some(roles) => Who::token(&self.name, roles),
             None => Who::stored(&self.name),
@@ -83,9 +101,42 @@ impl ItemScope for Items {
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| refused(self.action))?
             .concat();
-        match self.config.index_scope(user, self.action, &names) {
+        // With the configuration's `do_not_fail_on_forbidden`, a list drops
+        // the names the caller may not read and reads the rest.
+        let mut only = None;
+        let kept: Vec<&str>;
+        let names = if names.len() > 1
+            && crate::security_authz::SystemGuard::drops_forbidden(&self.config)
+        {
+            kept = names
+                .iter()
+                .copied()
+                .filter(|n| self.reads(user, &[n]))
+                .collect();
+            if kept.len() < names.len() {
+                // ALLOC: one item's names, at most MAX_ELEMENTS of them.
+                only = Some(kept.join(","));
+            }
+            if kept.is_empty() {
+                return if crate::security_authz::SystemGuard::empty_when_none_left(&self.config) {
+                    Ok(ItemView { view: None, only })
+                } else {
+                    Err(refused(self.action))
+                };
+            }
+            &kept
+        } else {
+            &names
+        };
+        if self.system.refuses(&self.config, user, names) {
+            return Err(refused(self.action));
+        }
+        match self.config.index_scope(user, self.action, names) {
             None => Err(refused(self.action)),
-            Some(scope) => Ok(view_of(scope, &self.salt)),
+            Some(scope) => Ok(ItemView {
+                view: view_of(scope, &self.salt),
+                only,
+            }),
         }
     }
 }
@@ -106,6 +157,7 @@ impl ReadScope for SecurityScope {
         }
         Ok(Box::new(Items {
             config,
+            system: self.system.clone(),
             name: identity.name().to_owned(),
             token: identity.token_roles().map(<[String]>::to_vec),
             action,
@@ -140,7 +192,19 @@ impl ReadScope for SecurityScope {
         let Some(names) = elements(&expression) else {
             return Err(refused(action));
         };
-        match config.index_scope(user, action, &names) {
+        if self.system.refuses(&config, user, &names) {
+            return Err(refused(action));
+        }
+        let scope = config.index_scope(user, action, &names).or_else(|| {
+            // An alias resolved to one index: a grant on the alias name reaches
+            // it, as ADR 0051 holds; a grant on neither is refused.
+            let alias = elements(req.resolved_from()?)?;
+            if self.system.refuses(&config, user, &alias) {
+                return None;
+            }
+            config.index_scope(user, action, &alias)
+        });
+        match scope {
             None => Err(refused(action)),
             Some(scope) => Ok(view_of(scope, &self.salt)),
         }
