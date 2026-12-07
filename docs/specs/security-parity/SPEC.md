@@ -52,7 +52,7 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 - AC-6: entries covering one path apply in order up to the first digest (a regex that finds nothing never exposes a value a later digest masks), a permission with more than 100 entries grants nothing, and a wildcard in the middle of a masked field (`a.*.c`) still makes its parents (`a`, `a.b`) refused as references. Test: `a_regex_that_finds_nothing_never_exposes_a_value_a_later_digest_masks` (source_mask_tests.rs), `more_masked_entries_than_the_bound_grant_nothing` (crates/coordinator/tests/it/security_fls.rs), `a_wildcard_in_the_middle_of_a_masked_field_still_names_its_parents` (search_scope.rs).
 - AC-5: the entry grammar parses `field`, `field::ALGORITHM` (case and `-` ignored) and `field::/re/::text`, and refuses an empty field, an unknown algorithm, a missing closing marker and a pattern or replacement over 256 bytes. Test: the `mask` tests in crates/types/src/mask.rs.
 
-Cost of slice 6 ([ADR 0136](../../adr/0136-masking-algorithms-and-regex-rules-compile-once-and-never-show-the-value.md)): CPU only (one regex compile per entry per request, then linear time in the source bytes); no store request; no switch.
+Cost of slice 6 ([ADR 0160](../../adr/0160-masking-algorithms-and-regex-rules-compile-once-and-never-show-the-value.md)): CPU only (one regex compile per entry per request, then linear time in the source bytes); no store request; no switch.
 
 ## Test plan
 

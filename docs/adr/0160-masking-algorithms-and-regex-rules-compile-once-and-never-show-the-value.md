@@ -1,4 +1,4 @@
-# 0136: Masking algorithms and regex rules compile once and never show the value
+# 0160: Masking algorithms and regex rules compile once and never show the value
 
 **Status:** Accepted after independent review, 2026-12-07
 
