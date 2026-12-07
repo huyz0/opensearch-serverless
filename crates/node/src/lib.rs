@@ -333,6 +333,7 @@ pub mod security_ldap;
 pub mod security_oidc;
 #[cfg(feature = "writer")]
 pub mod security_route;
+pub mod security_runtime;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod security_scope;
 pub mod security_setting;

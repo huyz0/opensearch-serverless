@@ -44,17 +44,30 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 
 - AC-1: a request under a proxied plugin prefix carrying `X-Proxy-User`, `X-Proxy-Roles`, `X-Proxy-Ext-Dept`, `X-Forwarded-For`, `Forwarded` and `X-Real-IP` reaches the upstream with none of them, and with exactly one `X-Forwarded-Host` and `X-Forwarded-Proto`, this node's, while `Authorization` and other headers still pass unchanged. Test: `a_request_reaches_the_upstream_whole_and_its_answer_comes_back` (crates/node/tests/plugin_proxy.rs, which now sends those headers).
 
+### Slice 8 ([ADR 0170](../../adr/0170-stored-security-config-and-persisted-security-settings.md))
+
+- AC-2: with nothing stored, every authentication domain the node has stays on and `GET securityconfig` answers what it did before. Test: `nothing_stored_leaves_every_domain_on` (crates/coordinator/tests/stored_config.rs).
+- AC-3: `PUT securityconfig/config` and `PATCH securityconfig` answer stock's 403 and read nothing while `plugins.security.restapi.allow_securityconfig_modification` is not `true`; with it on a valid body is stored in `security/settings/` and answered `'config' updated.`. Tests: `a_write_is_refused_until_the_cluster_setting_allows_it`, `a_stored_authc_turns_on_only_the_kinds_it_lists_enabled`, `skip_users_are_never_authenticated_by_the_domain`.
+- AC-4: a body the plugin would refuse (not JSON, an unknown key, a bad type, an authenticator type this server does not provide, an `order` out of range) is a 400 and stores nothing. Tests: `what_the_plugin_would_refuse_is_refused`, `a_body_the_plugin_would_refuse_stores_nothing`.
+- AC-5: the static administrator signs in whatever is stored, including when the stored configuration switches the basic domain off for every other user. Test: `the_static_administrator_signs_in_whatever_is_stored`.
+- AC-6: `GET securityconfig` answers what is enforced (the stored switches over the node's own domains, a domain the document omits listed switched off), and `PATCH` edits that answer. Tests: `the_answer_is_what_is_enforced`, `the_answer_is_what_is_enforced_and_a_patch_edits_it`.
+- AC-7: a stored document that does not check is ignored on read: the node serves the defaults and the other five sets still load. Tests: `a_stored_document_that_does_not_check_serves_the_defaults`, `a_stored_document_that_does_not_check_leaves_the_node_serving_the_defaults`.
+- AC-8: `plugins.security.restapi.roles_enabled`, `endpoints_disabled.<role>.<ENDPOINT>`, `password.validation_regex` and `password.validation_error_message` are read from the cluster register (lists included) and take effect without a restart; the static administrator is never refused by them and the `securityconfig` endpoints can never be disabled. Tests: `the_settings_are_read_from_the_register`, `a_rule_that_is_not_a_regex_is_not_put_in_force`, `roles_enabled_opens_the_management_api_to_the_roles_it_lists`, `the_password_rule_and_its_message_apply_to_internal_users`, `a_disabled_endpoint_refuses_the_role_but_never_the_static_administrator`.
+- AC-9: reading the stored configuration costs one marker GET an interval on a serving node (six in all with the other five sets) and nothing between refreshes or idle. Test: `reading_the_stored_configuration_costs_one_marker_an_interval_and_none_between`.
+
+Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_forbidden` and `filtered_alias_mode` (the authorization slice), `auth_failure_listeners` enforcement, several domains of one kind.
+
 ## Test plan
 
-Slice 1: the test fails on main because the proxy forwards every non-hop header and the client's `X-Forwarded-For` as sent.
+Slice 8: each test fails before the change, because `security/settings/` and the settings do not exist. Slice 1: the test fails on main because the proxy forwards every non-hop header and the client's `X-Forwarded-For` as sent.
 
 ## S3 request budget
 
-Slice 1: unchanged (the proxy makes no store request). Each later slice states its own.
+Slice 1: unchanged (the proxy makes no store request). Slice 8: one more marker GET an interval on a node serving requests (five to six), none idle, a document GET only when the marker moved; `plugins.security.*` ride the register read that already runs (no request). Each later slice states its own.
 
 ## Switch
 
-Slice 1: none. Forwarding a forgeable identity or address has no upside, so there is nothing to switch.
+Slice 8: the stored configuration is read unless `OSS_SECURITY_IGNORE_STORED_CONFIG` is set (recovery); a node built without it reads five sets, which the existing tests pin; writing it is off until `allow_securityconfig_modification` is true. Slice 1: none. Forwarding a forgeable identity or address has no upside, so there is nothing to switch.
 
 ## Risks
 
