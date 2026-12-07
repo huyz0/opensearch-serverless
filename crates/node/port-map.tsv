@@ -42,6 +42,7 @@ src/search_open.rs	new		the open of a shard for a search (pool charge, commit, e
 src/search_shard.rs	new		one shard's query and the selected hits of its result, for a coordinator in the same process; the Java runs the query phase and the fetch phase in the engine
 src/coordinate.rs	new		one search over an index's shards run by this node's readers through the coordinator's merge
 src/bulk_route.rs	new		the _bulk route over the node's writer role: streamed slices charged to the bulk budget
+src/bulk_streaming_route.rs	port	server/src/main/java/org/opensearch/rest/action/document/RestBulkStreamingAction.java@3.10.0	streaming bulk parameters and the response on non-streaming channels
 src/open_prefetch.rs	new		whether a cold open prefetches (index, cluster, node, default) and the open_indexes bytes it holds meanwhile
 src/writer/publishing/checkpoint_age.rs	new		the checkpoint age shared by the publish pass and the cluster settings thread; the shell reads CommitStaging's age from the cluster settings it is given
 src/writer/publishing.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/node/BackgroundReconciler.java	the publish pass: lazyPublishDue then SegmentPublisher.publish, the manifest remembered as the newest commit; the timer, per-index refresh_interval age and log ordinal are not ported yet
@@ -251,6 +252,9 @@ tests/server/security_authz/write_identifiers.rs	new		stock alias identifier soc
 src/alias_route/cat.rs	port	server/src/main/java/org/opensearch/rest/action/cat/RestAliasAction.java@3.10.0	the columns and aliases of the cat alias table for one named alias, from the alias read; the bare route needs a listing and is refused
 src/boot/config/tests/resident.rs	new		tests for the resident page bound and search queue settings
 src/data_stream_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/DataStreamHandler.java	the put, get and delete routes over the stream's alias record; names are literal, the Java's patterns and comma lists need a listing, and the backing index has no `_data_stream_timestamp` mapper
+src/data_stream_route/read.rs	port	server/src/main/java/org/opensearch/rest/action/admin/indices/RestGetDataStreamAction.java@3.10.0	bounded data stream inventory reads with backing and template names
+src/data_stream_route/selection.rs	new		stock data stream index selector and validation behavior
+tests/server/data_stream_route/inventory.rs	new		data stream inventory selector, memory and wire tests
 src/data_stream_route/render.rs	new		the body of a stream read as core renders it
 src/index_route/backing.rs	new		the first backing index of a stream, created under the template that wins the stream's name
 src/rollover_route/mod.rs	port	serverless/shell/src/main/java/org/opensearch/serverless/indexadmin/RolloverHandler.java	the rollover route for an alias or a data stream: the index first, then one swap of the record; `max_docs` by a count, a body that shapes the index and names aliases for an alias; size conditions are refused
@@ -847,3 +851,9 @@ src/nodes_stats/cluster/node_selectors.rs	port	server/src/main/java/org/opensear
 src/snapshot_route/error_contract_tests.rs	new		exercise HTTP error contracts shared by snapshot and repository routes
 src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/action/admin/cluster/RestCleanupRepositoryAction.java@3.10.0	repository cleanup route and timeout parameters
 src/page_cache_setting.rs	new		the page cache file limits; lucene-rust exposes them and the shell has no page cache
+tests/server/tasks_group_by.rs	new		a task listing grouped by node, flat or by parent (docs/specs/node-tasks AC-15)
+tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
+src/ism_route/noop.rs	new		force_merge and index_priority accepted in a policy and skipped at run (docs/specs/ism-noop-actions)
+src/admin_assemble/security.rs	new		the security routes and request guards a node assembles
+src/security_route/stored.rs	new		securityconfig as stored configuration: GET, PUT and PATCH, the password rule and disabled endpoints
+src/security_runtime.rs	new		the plugins.security.* cluster settings followed live from the register

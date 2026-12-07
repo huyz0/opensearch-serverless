@@ -5,7 +5,7 @@ use crate::support;
 use std::net::TcpListener;
 use std::sync::Arc;
 
-use oss_blob::{BlobStore, Emulator, S3Op};
+use oss_blob::{BlobStore, Emulator, Rounds, S3Op, Shared};
 use oss_format::{AliasRecord, DocKind, IndexRecord};
 use oss_mem::MemoryBudget;
 use oss_meta::{AliasClock, AliasMutations, DeleteMode, DescriptorStore, DocSet, PitClock, Target};
@@ -27,6 +27,7 @@ const PLAIN: &str = r#"{"index_patterns":["plain-*"]}"#;
 struct Rig {
     server: Server,
     store: Arc<Emulator>,
+    rounds: Arc<Rounds<Shared>>,
     clock: PitClock,
 }
 
@@ -42,8 +43,15 @@ impl Rig {
 }
 
 fn rig() -> Rig {
+    rig_with_stream_budget(BUF, MemoryBudget::new(&support::budget_config()))
+}
+
+fn rig_with_stream_budget(register_bytes: usize, budget: MemoryBudget) -> Rig {
     let store = Arc::new(Emulator::new(1 << 28, 5));
-    let blobs = || Arc::clone(&store) as Arc<dyn BlobStore>;
+    let rounds = Arc::new(Rounds::new(Shared::new(
+        Arc::clone(&store) as Arc<dyn BlobStore>
+    )));
+    let blobs = || Arc::clone(&rounds) as Arc<dyn BlobStore>;
     let mut marker = vec![0u8; BUF];
     for (name, source) in [("logs", LOGS), ("metrics", METRICS), ("plain", PLAIN)] {
         DocSet::new(blobs(), "", DocKind::IndexTemplate)
@@ -76,19 +84,19 @@ fn rig() -> Rig {
         Arc::clone(&deletes),
         descriptors(),
         Arc::clone(&clock),
-        BUF,
+        register_bytes,
         TTL,
     ));
     let router = index_routes(Router::new(), indices).expect("routes");
     let router = routes(router, streams).expect("routes");
     let router = delete_routes(router, deletes).expect("routes");
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
-    let budget = MemoryBudget::new(&support::budget_config());
     let server =
         Server::start(listener, support::server_config(), router, &budget).expect("starts");
     Rig {
         server,
         store,
+        rounds,
         clock,
     }
 }
@@ -264,13 +272,12 @@ fn a_missing_stream_is_404_and_a_lost_backing_index_is_red() {
     let r = rig();
     let missing = call(&r, "GET", "/_data_stream/logs-9", None);
     assert_eq!(missing.status, 404);
-    assert_eq!(
-        json(&missing)["error"]["type"],
-        "resource_not_found_exception"
-    );
+    assert_eq!(json(&missing)["error"]["type"], "index_not_found_exception");
     assert_eq!(call(&r, "DELETE", "/_data_stream/logs-9", None).status, 404);
     assert_eq!(call(&r, "PUT", "/logs-3", None).status, 200);
-    assert_eq!(call(&r, "GET", "/_data_stream/logs-3", None).status, 404);
+    let concrete = call(&r, "GET", "/_data_stream/logs-3", None);
+    assert_eq!(concrete.status, 200);
+    assert_eq!(json(&concrete), serde_json::json!({"data_streams":[]}));
     assert_eq!(call(&r, "DELETE", "/_data_stream/logs-3", None).status, 404);
     assert_eq!(call(&r, "PUT", "/_data_stream/logs-1", None).status, 200);
     r.descriptors()
@@ -317,16 +324,12 @@ fn the_write_index_of_a_stream_cannot_be_deleted() {
 
 // AC-7
 #[test]
-fn a_pattern_a_list_and_a_listing_are_refused_without_a_request() {
+fn a_pattern_and_list_in_mutations_are_refused_without_a_request() {
     let r = rig();
     let before = total(&r);
     for (method, target) in [
-        ("GET", "/_data_stream/logs-*"),
-        ("GET", "/_data_stream/_all"),
-        ("GET", "/_data_stream/a,b"),
         ("PUT", "/_data_stream/a,b"),
         ("DELETE", "/_data_stream/logs-*"),
-        ("GET", "/_data_stream"),
     ] {
         let reply = call(&r, method, target, None);
         assert_eq!(reply.status, 501, "{method} {target}: {}", reply.text());
@@ -379,3 +382,6 @@ fn the_requests_are_the_budget_rows() {
         "the guard's reads over a delete of a one-shard index",
     );
 }
+
+#[path = "data_stream_route/inventory.rs"]
+mod inventory;

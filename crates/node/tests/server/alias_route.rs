@@ -2,6 +2,10 @@
 
 #[path = "alias_route/head_selectors.rs"]
 mod head_selectors;
+#[path = "alias_route/timeouts.rs"]
+mod timeouts;
+#[path = "alias_route/write_identifiers.rs"]
+mod write_identifiers;
 
 use crate::support;
 
@@ -115,10 +119,6 @@ fn plural_alias_mutations_match_singular_responses_and_store_costs() {
     };
     assert_eq!(mutate("_aliases"), mutate("_alias"));
 }
-
-// AC-1
-#[path = "alias_route/write_identifiers.rs"]
-mod write_identifiers;
 
 #[test]
 fn an_add_creates_the_alias_and_it_reads_back() {
