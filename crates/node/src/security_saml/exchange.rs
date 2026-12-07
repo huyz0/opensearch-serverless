@@ -59,7 +59,7 @@ pub struct Posted {
 /// # Errors
 ///
 /// [`Bad`]: the body is too large, not a JSON object, has no string `SAMLResponse`, or the response is
-/// not base64. The body bound keeps the decoded response under the parser's [`MAX_RESPONSE`].
+/// not base64. The body bound keeps the decoded response under the parser's [`MAX_RESPONSE`](super::response::MAX_RESPONSE).
 pub fn posted(body: &[u8]) -> Result<Posted, Bad> {
     if body.len() > MAX_BODY {
         return Err(Bad::Invalid("the body is too large".to_owned()));
