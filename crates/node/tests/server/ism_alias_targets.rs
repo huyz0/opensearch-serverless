@@ -40,3 +40,42 @@ fn an_alias_target_manages_each_member_once_and_a_pattern_is_refused() {
     let removed = json(&call(&r, "POST", "/_plugins/_ism/remove/logs", None));
     assert_eq!(removed["updated_indices"], 2, "{removed}");
 }
+
+// docs/specs/ism-explain-all AC-1
+#[test]
+fn an_index_less_explain_lists_the_managed_indices_a_page_at_a_time() {
+    let r = rig();
+    for (i, name) in ["a-1", "a-2", "a-3", "plain"].iter().enumerate() {
+        seed(&r, name, i64::try_from(i).expect("small"));
+    }
+    assert_eq!(
+        call(&r, "PUT", "/_plugins/_ism/policies/logs", Some(POLICY)).status,
+        201
+    );
+    let added = call(&r, "POST", "/_plugins/_ism/add/a-1,a-2,a-3", Some(ADD));
+    assert_eq!(added.status, 200, "{}", added.text());
+    let all = json(&call(&r, "GET", "/_plugins/_ism/explain", None));
+    assert_eq!(all["total_managed_indices"], 3, "{all}");
+    assert_eq!(all["a-2"]["policy_id"], "logs");
+    assert!(all.get("plain").is_none());
+    let page = json(&call(
+        &r,
+        "POST",
+        "/_plugins/_ism/explain?size=1&from=1",
+        None,
+    ));
+    assert_eq!(page["total_managed_indices"], 3, "{page}");
+    assert!(
+        page.get("a-2").is_some() && page.get("a-1").is_none(),
+        "{page}"
+    );
+    let desc = json(&call(
+        &r,
+        "GET",
+        "/_plugins/_ism/explain?size=1&sortOrder=desc",
+        None,
+    ));
+    assert!(desc.get("a-3").is_some(), "{desc}");
+    let refused = call(&r, "GET", "/_plugins/_ism/explain?queryString=a", None);
+    assert_eq!(refused.status, 400, "{}", refused.text());
+}
