@@ -81,3 +81,4 @@ src/pruning_digest.rs	port	serverless/shell/src/main/java/org/opensearch/serverl
 src/plugin_jobs.rs	new		a plugin's scheduled jobs for one tenant (job framework, slice 5b); no Java counterpart
 tests/plugin_jobs.rs	new		the plugin job register: order, bounds, damage and the key
 src/verdicts.rs	new		the register counting death verdicts a minute across the cluster (ADR 0113 stage 2); the Java shell never reads it
+src/snapshot_record/detail.rs	new		file totals from a shell snapshot record, using its captured files and lengths

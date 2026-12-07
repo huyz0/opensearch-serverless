@@ -17,6 +17,15 @@ const HOURS: i64 = 60 * MINUTES;
 const DAYS: i64 = 24 * HOURS;
 
 impl TimeValue {
+    /// Wraps a duration already expressed in milliseconds.
+    #[must_use]
+    pub fn from_millis(duration: i64) -> Self {
+        Self {
+            duration,
+            unit_nanos: MILLIS,
+        }
+    }
+
     /// The duration in nanoseconds, saturating as `TimeUnit.toNanos` does.
     pub fn nanos(&self) -> i64 {
         self.duration.saturating_mul(self.unit_nanos)

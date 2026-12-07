@@ -348,3 +348,5 @@ fn snapshot_reads_cost_what_the_spec_budgets() {
     assert_eq!(status, 200);
     budget::check("snapshot.get_legacy.requests", n, "a legacy snapshot");
 }
+
+mod status;

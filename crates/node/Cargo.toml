@@ -59,6 +59,7 @@ writer = [
     "dep:webpki-roots",
     "dep:oss-ml",
     "dep:zip",
+    "dep:serde",
     "dep:serde_json",
 ]
 # The Kubernetes membership provider (docs/adr/0105): endpoint slices over ureq, off by default.
@@ -84,6 +85,7 @@ oss-coordinator = { workspace = true, optional = true }
 bcrypt = { workspace = true, optional = true }
 ring = { workspace = true, optional = true }
 oss-doc = { workspace = true, optional = true }
+serde = { version = "=1.0.229", features = ["derive"], optional = true }
 # A forwarded search's query as the JSON the reader parses.
 serde_json = { version = "=1.0.145", optional = true }
 jiff = { workspace = true, optional = true }

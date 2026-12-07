@@ -127,7 +127,8 @@ pub use snapshot_capture::DescribedIndex;
 pub use snapshot_restore::{CopyBuffers, RestoreError, SnapshotRestorer};
 pub use snapshot_take::{Reservation, SnapshotTaker, TakeError};
 pub use snapshots::{
-    MAX_REPOSITORIES, RestoreRead, SnapshotRead, SnapshotReadError, SnapshotReader,
+    MAX_REPOSITORIES, MAX_SNAPSHOT_STATUS_CANDIDATES, RestoreRead, SnapshotRead, SnapshotReadError,
+    SnapshotReader, SnapshotStatusRecord,
 };
 pub use stock_export::{ExportError, ExportTarget, ExportedFile};
 pub use stock_export_take::{
