@@ -136,7 +136,8 @@ impl Certificates {
     pub fn ssl_certs(&self) -> String {
         let Some(http) = self.http() else {
             // ALLOC: a fixed body.
-            return r#"{"status":"BAD_REQUEST","message":"keystore is not initialized"}"#.to_owned();
+            return r#"{"status":"BAD_REQUEST","message":"keystore is not initialized"}"#
+                .to_owned();
         };
         // ALLOC: one node's certificates, a few KiB, on an administrator request.
         let mut out = String::from(r#"{"http_certificates_list":["#);
@@ -201,14 +202,12 @@ impl Handler for CertsHandler {
 /// Reads a peer's answer, for the forwarder.
 /// A body that is not one JSON object is refused, so it cannot break the listing it joins.
 pub(crate) fn read_peer(message: &[u8]) -> Option<String> {
-    read_answer(&mut Input::new(message))
-        .ok()
-        .filter(|b| {
-            matches!(
-                oss_doc::mapping::json::parse(b.as_bytes()),
-                Ok(oss_doc::mapping::json::Json::Obj(_))
-            )
-        })
+    read_answer(&mut Input::new(message)).ok().filter(|b| {
+        matches!(
+            oss_doc::mapping::json::parse(b.as_bytes()),
+            Ok(oss_doc::mapping::json::Json::Obj(_))
+        )
+    })
 }
 
 #[cfg(test)]

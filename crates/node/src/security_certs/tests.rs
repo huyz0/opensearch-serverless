@@ -41,10 +41,7 @@ fn a_node_lists_its_http_certificates_as_stock_writes_them() {
             r#""not_after":"2027-01-01T00:00:00Z","not_before":"2026-01-01T00:00:00Z"}]}"#
         )
     );
-    assert_eq!(
-        certs.local_body(CertType::Transport),
-        r#"{"transport":[]}"#
-    );
+    assert_eq!(certs.local_body(CertType::Transport), r#"{"transport":[]}"#);
     assert_eq!(
         certs.local_body(CertType::TransportClient),
         r#"{"transport_client":[]}"#
@@ -154,7 +151,10 @@ fn every_live_node_is_asked_and_one_that_fails_is_counted_and_listed() {
         .expect("lock")
         .iter()
         .map(|(id, t)| {
-            assert!(*t <= fanout::PER_NODE, "one peer waits at most the per-node bound");
+            assert!(
+                *t <= fanout::PER_NODE,
+                "one peer waits at most the per-node bound"
+            );
             id.clone()
         })
         .collect();
@@ -173,24 +173,50 @@ const NOW: i64 = 1_000;
 #[test]
 fn a_selection_by_local_id_or_name_asks_only_those_nodes() {
     let (certs, peers) = rig(vec![("n2", Some(r#"{"http":[]}"#))]);
-    let local = certs_gather(&certs, Some("_local"), CertType::Http, Duration::from_secs(10));
+    let local = certs_gather(
+        &certs,
+        Some("_local"),
+        CertType::Http,
+        Duration::from_secs(10),
+    );
     assert!(local.starts_with(r#"{"_nodes":{"total":1,"successful":1,"failed":0},"#));
-    assert!(peers.asked.lock().expect("lock").is_empty(), "_local sends nothing");
+    assert!(
+        peers.asked.lock().expect("lock").is_empty(),
+        "_local sends nothing"
+    );
     let own = certs_gather(&certs, Some("n1"), CertType::Http, Duration::from_secs(10));
     assert_eq!(own, local, "the node's own id sends nothing either");
     assert!(peers.asked.lock().expect("lock").is_empty());
-    let named = certs_gather(&certs, Some("second, nX"), CertType::Http, Duration::from_secs(10));
+    let named = certs_gather(
+        &certs,
+        Some("second, nX"),
+        CertType::Http,
+        Duration::from_secs(10),
+    );
     assert!(
         named.starts_with(r#"{"_nodes":{"total":1,"successful":1,"failed":0},"#),
         "{named}"
     );
     assert!(named.contains(r#""n2":{"name":"second""#));
-    let all = certs_gather(&certs, Some("_all"), CertType::Http, Duration::from_secs(10));
+    let all = certs_gather(
+        &certs,
+        Some("_all"),
+        CertType::Http,
+        Duration::from_secs(10),
+    );
     assert!(all.contains(r#""total":3"#), "{all}");
     let star = certs_gather(&certs, Some("*"), CertType::Http, Duration::from_secs(10));
     assert!(star.contains(r#""total":3"#), "{star}");
-    let none = certs_gather(&certs, Some("n4,n5"), CertType::Http, Duration::from_secs(10));
-    assert!(none.starts_with(r#"{"_nodes":{"total":0,"successful":0,"failed":0},"#), "{none}");
+    let none = certs_gather(
+        &certs,
+        Some("n4,n5"),
+        CertType::Http,
+        Duration::from_secs(10),
+    );
+    assert!(
+        none.starts_with(r#"{"_nodes":{"total":0,"successful":0,"failed":0},"#),
+        "{none}"
+    );
 }
 
 // docs/specs/security-parity AC-62
@@ -198,9 +224,15 @@ fn a_selection_by_local_id_or_name_asks_only_those_nodes() {
 fn past_the_overall_deadline_a_peer_is_not_asked_and_counts_as_failed() {
     let (certs, peers) = rig(vec![("n2", Some(r#"{"http":[]}"#))]);
     let body = certs_gather(&certs, None, CertType::Http, Duration::ZERO);
-    assert!(body.contains(r#""total":3,"successful":1,"failed":2"#), "{body}");
+    assert!(
+        body.contains(r#""total":3,"successful":1,"failed":2"#),
+        "{body}"
+    );
     assert!(body.contains(r#""reason":"timed out""#), "{body}");
-    assert!(body.contains(r#""n1":{"name":"n1""#), "this node still answers");
+    assert!(
+        body.contains(r#""n1":{"name":"n1""#),
+        "this node still answers"
+    );
     assert!(peers.asked.lock().expect("lock").is_empty());
 }
 
@@ -226,7 +258,10 @@ fn a_peer_answer_must_be_one_json_object() {
         .expect("write");
         buf
     };
-    assert_eq!(read_peer(&wire(r#"{"http":[]}"#)).as_deref(), Some(r#"{"http":[]}"#));
+    assert_eq!(
+        read_peer(&wire(r#"{"http":[]}"#)).as_deref(),
+        Some(r#"{"http":[]}"#)
+    );
     assert_eq!(read_peer(&wire(r#"[1]"#)), None);
     assert_eq!(read_peer(&wire(r#"{"http":"#)), None);
     assert_eq!(read_peer(&[]), None);
@@ -316,9 +351,16 @@ fn slow(peers: usize, delay: Duration) -> (Certificates, Arc<Slow>) {
 fn peers_are_asked_a_chunk_at_a_time_each_within_what_is_left() {
     let (certs, slow) = slow(40, Duration::from_millis(50));
     let body = certs_gather(&certs, None, CertType::Http, Duration::from_secs(10));
-    assert!(body.contains(r#""total":41,"successful":41,"failed":0"#), "{body}");
+    assert!(
+        body.contains(r#""total":41,"successful":41,"failed":0"#),
+        "{body}"
+    );
     let n = slow.now.lock().expect("lock");
-    assert_eq!(n.1, fanout::FANOUT, "the first chunk runs together, never more");
+    assert_eq!(
+        n.1,
+        fanout::FANOUT,
+        "the first chunk runs together, never more"
+    );
     let asked = slow.asked.lock().expect("lock");
     assert_eq!(asked.len(), 40);
     assert!(asked.iter().all(|t| *t == fanout::PER_NODE), "{asked:?}");
@@ -330,7 +372,10 @@ fn a_chunk_that_starts_past_the_deadline_is_never_asked() {
     let (certs, slow) = slow(40, Duration::from_millis(300));
     let overall = Duration::from_millis(250);
     let body = certs_gather(&certs, None, CertType::Http, overall);
-    assert!(body.contains(r#""total":41,"successful":33,"failed":8"#), "{body}");
+    assert!(
+        body.contains(r#""total":41,"successful":33,"failed":8"#),
+        "{body}"
+    );
     assert_eq!(body.matches(r#""reason":"timed out""#).count(), 8, "{body}");
     let asked = slow.asked.lock().expect("lock");
     assert_eq!(asked.len(), fanout::FANOUT, "only the first chunk");
@@ -355,11 +400,20 @@ fn a_listing_reserves_every_answer_before_it_asks() {
         (c, p)
     };
     assert!(
-        certs.gather(None, CertType::Http, Duration::from_secs(1)).is_err(),
+        certs
+            .gather(None, CertType::Http, Duration::from_secs(1))
+            .is_err(),
         "three nodes need six answers' room"
     );
-    assert!(peers.asked.lock().expect("lock").is_empty(), "nothing was asked");
-    assert!(certs.gather(Some("n1,n2"), CertType::Http, Duration::from_secs(1)).is_ok());
+    assert!(
+        peers.asked.lock().expect("lock").is_empty(),
+        "nothing was asked"
+    );
+    assert!(
+        certs
+            .gather(Some("n1,n2"), CertType::Http, Duration::from_secs(1))
+            .is_ok()
+    );
 }
 
 const MAX_BODY: usize = oss_transport::actions::security_certs::MAX_CERTS_BODY;

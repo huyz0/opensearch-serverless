@@ -5,11 +5,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use oss_cluster::LeaseClock;
 use oss_doc::mapping::json::write_str;
 use oss_format::NodeLease;
 use oss_mem::{Exhausted, Pool};
 use oss_transport::actions::security_certs::{CERTS_ACTION, CertType, MAX_CERTS_BODY};
-use oss_cluster::LeaseClock;
 use oss_transport::auth::Authenticator;
 use oss_transport::client::Client;
 
@@ -184,13 +184,15 @@ impl Certificates {
         chosen.sort_by(|a, b| a.id.cmp(&b.id));
         // The answers and the body copied from them: twice the most every node may send.
         let _held = match &self.budget {
-            Some(budget) => Some(budget.try_reserve(
-                Pool::RequestBodies,
-                chosen
-                    .len()
-                    .saturating_mul(MAX_CERTS_BODY)
-                    .saturating_mul(2),
-            )?),
+            Some(budget) => Some(
+                budget.try_reserve(
+                    Pool::RequestBodies,
+                    chosen
+                        .len()
+                        .saturating_mul(MAX_CERTS_BODY)
+                        .saturating_mul(2),
+                )?,
+            ),
             None => None,
         };
         let started = Instant::now();

@@ -70,9 +70,15 @@ fn the_loaded_files_list_the_client_ca_first_then_the_key_material() {
     let keys: Vec<bool> = listed.iter().map(|c| c.has_private_key).collect();
     assert_eq!(keys, [false, false, true]);
     assert_eq!(of_files(&cert, None).expect("loads").len(), 1);
-    std::fs::write(&cert, "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
-        .expect("bad");
-    assert!(of_files(&cert, None).is_err(), "a certificate that does not parse");
+    std::fs::write(
+        &cert,
+        "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+    )
+    .expect("bad");
+    assert!(
+        of_files(&cert, None).is_err(),
+        "a certificate that does not parse"
+    );
     assert!(of_files(&dir.join("missing.pem"), None).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
