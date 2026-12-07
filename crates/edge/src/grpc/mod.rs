@@ -10,7 +10,11 @@ mod call;
 mod fields;
 mod frame;
 mod health;
+mod knn;
+#[cfg(test)]
+mod knn_tests;
 mod pit;
+mod preflight;
 pub(crate) mod query;
 mod respond;
 mod rest;
@@ -105,7 +109,7 @@ async fn serve_call(
         );
         return;
     };
-    let (parts, mut body) = request.into_parts();
+    let (mut parts, mut body) = request.into_parts();
     let content_type = parts
         .headers
         .get("content-type")
@@ -147,9 +151,25 @@ async fn serve_call(
         Ok(m) => m,
         Err(s) => return trailers_only(&mut respond, &s),
     };
+    if matches!(path.as_str(), SEARCH | STREAM_SEARCH)
+        && let Err(s) = preflight::search(&message, shared.config.grpc_max_message)
+    {
+        return trailers_only(&mut respond, &s);
+    }
+    // The bridge body is REST JSON; preserve client metadata with its original identity.
+    parts
+        .headers
+        .insert("content-type", HeaderValue::from_static("application/json"));
+    parts
+        .headers
+        .insert("accept", HeaderValue::from_static("application/json"));
+    let context = call::Context {
+        shared: &shared,
+        headers: &parts.headers,
+    };
     if path == STREAM_SEARCH {
         return match search::stream_request(&message) {
-            Ok(plan) => streaming::serve(&shared, &mut respond, &plan, limit).await,
+            Ok(plan) => streaming::serve(&context, &mut respond, &plan, limit).await,
             Err(s) => trailers_only(&mut respond, &s),
         };
     }
@@ -159,9 +179,9 @@ async fn serve_call(
             SEARCH => (search::request(&message)?, "SearchResponse"),
             CREATE_PIT => (pit::create(&message)?, "CreatePITResponse"),
             DELETE_PIT => (pit::delete(&message)?, "DeletePITResponse"),
-            _ => return health::check(&shared, &message).await,
+            _ => return health::check(&context, &message).await,
         };
-        rest::roundtrip(&shared, &rest, &schema::message(response)).await
+        rest::roundtrip(&context, &rest, &schema::message(response)).await
     };
     let answer = match limit {
         Some(d) => tokio::time::timeout(d, work)

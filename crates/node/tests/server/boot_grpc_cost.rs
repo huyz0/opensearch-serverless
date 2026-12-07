@@ -164,3 +164,94 @@ fn a_grpc_bulk_and_search_make_the_blob_requests_their_rest_twins_make() {
     });
     assert_eq!(grpc_search, rest_search, "search, in S3Op::ALL order");
 }
+
+#[test]
+#[ignore = "slow"]
+fn knn_grpc_cost_matches_rest_and_frontend_refusals_make_no_blob_calls() {
+    let server = S3Server::start(
+        Arc::new(Emulator::new(1 << 28, 10)),
+        BUCKET,
+        REGION,
+        Credentials::new(ACCESS, SECRET),
+    )
+    .expect("emulator");
+    let node = boot(&server.endpoint());
+    let mapping = json!({"settings":{"index.knn":true},"mappings":{"properties":{
+        "v":{"type":"knn_vector","dimension":2,"method":{"name":"hnsw","engine":"lucene"}},
+        "tag":{"type":"keyword"}}}});
+    assert_eq!(
+        rest(&node, "PUT", "/vectors", Some(&mapping.to_string())).0,
+        200
+    );
+    assert_eq!(
+        rest(
+            &node,
+            "PUT",
+            "/vectors/_doc/1?refresh=true",
+            Some(r#"{"v":[1,0],"tag":"a"}"#)
+        )
+        .0,
+        201
+    );
+    quiet(&server, Duration::from_millis(1_600));
+    let body = json!({"query":{"knn":{"v":{"vector":[1,0],"k":1,"filter":{"term":{"tag":"a"}}}}}})
+        .to_string();
+    assert_eq!(rest(&node, "POST", "/vectors/_search", Some(&body)).0, 200);
+    let rest_cost = spent(&server, || {
+        assert_eq!(rest(&node, "POST", "/vectors/_search", Some(&body)).0, 200);
+    });
+    let grpc_cost = spent(&server, || {
+        let request = json!({"index":["vectors"],"searchRequestBody":{"query":{"knn":{
+            "field":"v","vector":[1,0],"k":1,"filter":{"term":{"field":"tag","value":{"string":"a"}}}}}}});
+        let answer =
+            grpc(&node, SEARCH, "SearchRequest", "SearchResponse", &request).expect("search");
+        assert_eq!(answer["hits"]["hits"][0]["xId"], "1");
+    });
+    println!("knn REST={rest_cost:?} gRPC={grpc_cost:?} in S3Op::ALL order");
+    assert_eq!(grpc_cost, rest_cost, "S3Op::ALL order");
+    let refused_cost = spent(&server, || {
+        for (query, code) in [
+            (
+                json!({"knn":{"field":"v","vector":[1,0],"k":1,"methodParameters":{}}}),
+                12,
+            ),
+            (
+                json!({"knn":{"field":"v","vector":[1,0],"k":1,"xName":"q"}}),
+                12,
+            ),
+            (
+                json!({"knn":{"field":"v","vector":[1,0],"k":1,"filter":{"fuzzy":{}}}}),
+                12,
+            ),
+            (json!({"knn":{"vector":[1,0],"k":1}}), 3),
+            (json!({"knn":{"field":"v","vector":["NaN"],"k":1}}), 3),
+        ] {
+            let request = json!({"index":["never-opened"],"searchRequestBody":{"query":query}});
+            let error = grpc(&node, SEARCH, "SearchRequest", "SearchResponse", &request)
+                .expect_err("frontend refusal");
+            assert_eq!(error.0, code, "{error:?}");
+        }
+        for query in [
+            json!({"knn":{"field":"v","vector":[1,0],"k":1}}),
+            json!({"bool":{"must":[{"knn":{"field":"v","vector":[1,0],"k":1}}]}}),
+        ] {
+            let request = json!({"index":["never-opened"],"searchRequestBody":{"query":query}});
+            let error = grpc(
+                &node,
+                "/org.opensearch.protobufs.services.SearchService/ServerStreamSearch",
+                "SearchRequest",
+                "SearchResponse",
+                &request,
+            )
+            .expect_err("stream refusal");
+            assert_eq!(error.0, 12, "{error:?}");
+            assert!(error.1.contains("query.knn"), "{error:?}");
+        }
+    });
+    println!("knn frontend refusals={refused_cost:?} in S3Op::ALL order");
+    assert_eq!(
+        refused_cost,
+        vec![0; S3Op::ALL.len()],
+        "frontend refusals touch no objects"
+    );
+}

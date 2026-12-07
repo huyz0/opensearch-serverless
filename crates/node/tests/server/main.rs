@@ -58,6 +58,7 @@ mod boot_get_cold;
 mod boot_give_back;
 mod boot_grpc;
 mod boot_grpc_cost;
+mod boot_grpc_knn;
 mod boot_h2_cost;
 mod boot_h3_cost;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]

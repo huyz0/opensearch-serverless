@@ -3,17 +3,25 @@
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
+use http::{HeaderMap, Method};
 use tokio::io::AsyncWriteExt;
 
 use super::status::{INTERNAL, RESOURCE_EXHAUSTED, Status, UNAVAILABLE};
 use crate::preface::{self, Client, Transport};
 use crate::stream::Shared;
+use crate::translate::{self, Head, Refusal};
 use crate::upstream::Response;
 
 tokio::task_local! {
     /// The client of the gRPC call this task serves; its preface goes on every upstream request
     /// the call makes. Outside a call (a unit test) no preface is written.
     pub(crate) static CLIENT: Arc<Client>;
+}
+
+/// Per-call HTTP metadata. Verified identity travels in the authenticated preface.
+pub(crate) struct Context<'a> {
+    pub(crate) shared: &'a Shared,
+    pub(crate) headers: &'a HeaderMap,
 }
 
 /// The answer: its REST status and body.
@@ -25,11 +33,13 @@ pub(crate) struct Answer {
 /// Sends `method target` with `body` (JSON when not empty) and reads the whole answer, which is
 /// at most `max_message` bytes: a longer one is `RESOURCE_EXHAUSTED`, never buffered past it.
 pub(crate) async fn unary(
-    shared: &Shared,
+    context: &Context<'_>,
     method: &str,
     target: &str,
     body: &[u8],
 ) -> Result<Answer, Status> {
+    let shared = context.shared;
+    let head = request_head(context, method, target, body.len())?;
     let client = CLIENT.try_with(Arc::clone).ok();
     if client.is_none() && shared.config.trusted_secret.is_some() {
         // A call outside its client's scope would reach the node unvouched.
@@ -43,18 +53,8 @@ pub(crate) async fn unary(
         ));
     };
     let (rd, mut wr) = socket.into_split();
-    // ALLOC: one request head, a few hundred bytes, plus the body already bounded by `max_message`.
-    let mut head = format!(
-        "{method} {target} HTTP/1.1\r\nhost: {}\r\nconnection: close\r\naccept: application/json\r\n",
-        shared.config.upstream
-    );
-    // ALLOC: a content-length line, a few bytes.
-    head.push_str(&format!(
-        "content-type: application/json\r\ncontent-length: {}\r\n\r\n",
-        body.len()
-    ));
     let sent = async {
-        wr.write_all(head.as_bytes()).await?;
+        wr.write_all(&head).await?;
         wr.write_all(body).await
     };
     sent.await
@@ -87,6 +87,42 @@ pub(crate) async fn unary(
     Ok(Answer {
         status,
         body: out.freeze(),
+    })
+}
+
+fn request_head(
+    context: &Context<'_>,
+    method: &str,
+    target: &str,
+    length: usize,
+) -> Result<BytesMut, Status> {
+    let shared = context.shared;
+    let method = Method::from_bytes(method.as_bytes())
+        .map_err(|_| Status::new(INTERNAL, "invalid REST method"))?;
+    // ALLOC: the upstream authority, at most one socket address.
+    let authority = shared.config.upstream.to_string();
+    let head = Head {
+        method: &method,
+        target,
+        authority: Some(&authority),
+        headers: context.headers,
+        length: Some(
+            u64::try_from(length)
+                .map_err(|_| Status::new(RESOURCE_EXHAUSTED, "request length overflow"))?,
+        ),
+        end_of_stream: length == 0,
+    };
+    translate::write_head(
+        &head,
+        shared.config.max_initial_line,
+        shared.config.max_header_bytes,
+    )
+    .map_err(|refusal| match refusal {
+        Refusal::Malformed(reason) => Status::new(super::status::INVALID_ARGUMENT, reason),
+        Refusal::TooLarge => Status::new(
+            RESOURCE_EXHAUSTED,
+            "REST request headers exceed the node limit",
+        ),
     })
 }
 
@@ -128,9 +164,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn identity_metadata_uses_the_shared_header_checks() {
+        let (mut shared, _seen) = stub(answer("200 OK", "{}")).await;
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            http::HeaderValue::from_static("Basic dTpw"),
+        );
+        headers.insert("securitytenant", http::HeaderValue::from_static("private"));
+        headers.insert("x-oss-client-dn", http::HeaderValue::from_static("forged"));
+        headers.insert(
+            "x-oss-client-secret",
+            http::HeaderValue::from_static("forged-secret"),
+        );
+        let head = request_head(
+            &Context {
+                shared: &shared,
+                headers: &headers,
+            },
+            "POST",
+            "/docs/_search",
+            2,
+        )
+        .expect("head");
+        let head = String::from_utf8(head.to_vec()).expect("ASCII");
+        assert!(head.contains("authorization: Basic dTpw\r\n"));
+        assert!(head.contains("securitytenant: private\r\n"));
+        assert!(!head.contains("x-oss-client-"));
+        shared.config.trusted_secret = Some(crate::config::Secret::new("verified-secret"));
+        let head = request_head(
+            &Context {
+                shared: &shared,
+                headers: &headers,
+            },
+            "POST",
+            "/docs/_search",
+            2,
+        )
+        .expect("trusted head");
+        let head = String::from_utf8(head.to_vec()).expect("ASCII");
+        assert!(!head.contains("x-oss-client-"));
+        assert!(!head.contains("forged"));
+        shared.config.max_header_bytes = 1;
+        assert_eq!(
+            request_head(
+                &Context {
+                    shared: &shared,
+                    headers: &headers,
+                },
+                "POST",
+                "/docs/_search",
+                2
+            )
+            .expect_err("over node head limit")
+            .code,
+            RESOURCE_EXHAUSTED
+        );
+        headers.insert("te", http::HeaderValue::from_static("invalid"));
+        assert_eq!(
+            request_head(
+                &Context {
+                    shared: &shared,
+                    headers: &headers,
+                },
+                "POST",
+                "/docs/_search",
+                2
+            )
+            .expect_err("invalid metadata")
+            .code,
+            super::super::status::INVALID_ARGUMENT
+        );
+    }
+
+    #[tokio::test]
     async fn the_request_carries_its_body_and_the_answer_comes_back() {
         let (shared, seen) = stub(answer("200 OK", "12345678")).await;
-        let got = unary(&shared, "POST", "/x", b"{}").await.expect("answer");
+        let got = unary(
+            &Context {
+                shared: &shared,
+                headers: &HeaderMap::new(),
+            },
+            "POST",
+            "/x",
+            b"{}",
+        )
+        .await
+        .expect("answer");
         assert_eq!((got.status, &got.body[..]), (200, &b"12345678"[..]));
         let head = seen.await.expect("joined");
         assert!(head.starts_with("POST /x HTTP/1.1\r\n"), "{head}");
@@ -140,7 +260,16 @@ mod tests {
     #[tokio::test]
     async fn an_answer_over_the_message_limit_is_refused() {
         let (shared, _seen) = stub(answer("200 OK", "123456789")).await;
-        let refused = unary(&shared, "GET", "/x", b"").await;
+        let refused = unary(
+            &Context {
+                shared: &shared,
+                headers: &HeaderMap::new(),
+            },
+            "GET",
+            "/x",
+            b"",
+        )
+        .await;
         assert_eq!(refused.err().map(|s| s.code), Some(RESOURCE_EXHAUSTED));
     }
 
@@ -148,7 +277,17 @@ mod tests {
     async fn an_answer_without_a_body_ends_at_its_head() {
         let (shared, _seen) =
             stub(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n".to_vec()).await;
-        let got = unary(&shared, "GET", "/x", b"").await.expect("answer");
+        let got = unary(
+            &Context {
+                shared: &shared,
+                headers: &HeaderMap::new(),
+            },
+            "GET",
+            "/x",
+            b"",
+        )
+        .await
+        .expect("answer");
         assert_eq!((got.status, got.body.len()), (204, 0));
     }
 }
