@@ -891,3 +891,4 @@ src/security_route/dirs.rs	new		one stored security document read or written whi
 tests/server/security_directory.rs	new		internal users past 1000 names through the routes and the security state
 src/alerting_route/comments.rs	new		the alert comment routes: create, update, delete and search over the comments in an alert set
 tests/server/alerting_comments_stock.rs	new		the stock alert comment recording replayed against the routes
+tests/server/alerting_workflow_actions.rs	new		the actions of a chained trigger sent, throttled and failed like a monitor's

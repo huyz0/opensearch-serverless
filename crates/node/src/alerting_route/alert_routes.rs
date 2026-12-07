@@ -138,7 +138,7 @@ impl AlertingService {
     }
 
     /// Sends `sends`; the ones that fail leave their alert in ERROR.
-    fn deliver(
+    pub(super) fn deliver(
         &self,
         set: &Alerts,
         sends: Vec<notify::Dispatch>,

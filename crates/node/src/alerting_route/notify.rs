@@ -144,6 +144,7 @@ fn trigger_of<'a>(monitor: &'a Value, id: &Value) -> Option<&'a Value> {
             t.get("query_level_trigger")
                 .or_else(|| t.get("bucket_level_trigger"))
                 .or_else(|| t.get("document_level_trigger"))
+                .or_else(|| t.get("chained_alert_trigger"))
         })
         .find(|t| t["id"] == *id)
 }
