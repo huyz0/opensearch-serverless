@@ -99,7 +99,9 @@ impl ReadScope for SecurityScope {
         let identity = req.identity().ok_or_else(|| refused(action))?;
         let config = self.state.config().map_err(|_| refused(action))?;
         let user = who(identity);
-        if crate::security_tenant::access(&config, user, req.tenant()).is_err() {
+        if crate::security_tenant::access(&config, user, req.tenant(), self.state.tenancy())
+            .is_err()
+        {
             return Err(refused(action));
         }
         Ok(Box::new(Items {
