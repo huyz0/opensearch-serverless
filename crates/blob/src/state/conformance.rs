@@ -265,10 +265,13 @@ fn swaps(store: &dyn StateStore, reg: &str, g: u64) -> Checked<u64> {
 }
 
 fn delete_and_recreate(store: &dyn StateStore, reg: &str, g1: u64, g2: u64) -> Checked<u64> {
-    if ok(
-        "delete_absent_is_false",
-        store.delete(&key(reg, "-none"), g1),
-    )? {
+    let none = key(reg, "-none");
+    if ok("delete_absent_is_false", store.delete(&none, g1))?
+        || ok(
+            "delete_absent_is_false",
+            store.delete(&none, ABSENT_GENERATION),
+        )?
+    {
         return fail(
             "delete_absent_is_false",
             "deleted a key that was never written",

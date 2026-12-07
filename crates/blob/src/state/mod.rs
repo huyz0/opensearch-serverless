@@ -32,7 +32,9 @@ use crate::store::ListPage;
 ///
 /// **An `Err` from a write is ambiguous:** the write may have applied (a
 /// lost response on S3, a leader change on a consensus backend). The caller
-/// reads before deciding again, as with `Conflict(None)`.
+/// reads before deciding again, as with `Conflict(None)`. A backend may
+/// know some errors are definite (an argument or capacity refusal checked
+/// before anything changed); callers may still treat them as ambiguous.
 ///
 /// **Generations** increase with each swap of a register. A register
 /// created after a delete starts at a generation no earlier version had;

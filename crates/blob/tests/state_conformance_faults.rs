@@ -2,9 +2,9 @@
 //! (docs/specs/state-store/SPEC.md, AC-2): a small store that is correct
 //! with no fault, and planted faults that each make one named check fail.
 //!
-//! Checks with no planted fault here, and why: `read_absent` and
-//! `create_applies` fail on any store that cannot hold a register at all,
-//! which no backend under test is; `shared_*` cross-client checks are
+//! Checks with no planted fault here, and why: `read_absent`,
+//! `create_applies` and `create_then_read` fail on any store that cannot
+//! hold a register at all, and are seen failing by the used-prefix test; `shared_*` cross-client checks are
 //! planted together by two stores that do not share their view
 //! (`a_client_that_misses_another_clients_write_is_caught`).
 
@@ -50,6 +50,8 @@ enum Fault {
     ListStaleSize,
     ListCursorMustExist,
     RaceAlwaysAmbiguous,
+    SwapFromAbsentConstant,
+    DeleteAbsentGenerationIsTrue,
 }
 
 struct Toy {
@@ -197,6 +199,7 @@ impl StateStore for Toy {
                 return Ok(SwapOutcome::Conflict(Some(held)));
             }
             (g, Fault::GenerationDecreases) if g != ABSENT_GENERATION => g.saturating_sub(1),
+            (ABSENT_GENERATION, Fault::SwapFromAbsentConstant) => 1 << 32,
             (g, _) => self.next(g)?,
         };
         let stored = match self.fault {
@@ -238,6 +241,7 @@ impl StateStore for Toy {
         let held = map.get(key).map(|e| e.0);
         let ok = match (held, self.fault) {
             (None, Fault::DeleteAbsentIsTrue) => true,
+            (None, Fault::DeleteAbsentGenerationIsTrue) => expected == ABSENT_GENERATION,
             (Some(_), Fault::DeleteIgnoresGeneration) => true,
             (Some(g), _) => g == expected,
             (None, _) => false,
@@ -329,7 +333,8 @@ fn violation(fault: Fault) -> Violation {
     let toy = Toy::new(fault);
     check(&toy, "t/")
         .and_then(|()| check_size_bound(&toy, "t/"))
-        .expect_err("a planted fault passes the kit")
+        .err()
+        .unwrap_or_else(|| panic!("{fault:?} passes the kit"))
 }
 
 #[test]
@@ -387,6 +392,14 @@ fn each_planted_fault_is_caught_by_its_check() {
         (Fault::ListStaleSize, "list_size_after_swap"),
         (Fault::ListCursorMustExist, "list_cursor_between_keys"),
         (Fault::RaceAlwaysAmbiguous, "race_never_settles"),
+        (
+            Fault::SwapFromAbsentConstant,
+            "swap_recreate_refuses_old_generation",
+        ),
+        (
+            Fault::DeleteAbsentGenerationIsTrue,
+            "delete_absent_is_false",
+        ),
     ];
     for (fault, want) in cases {
         assert_eq!(violation(fault).check, want, "{fault:?}");
