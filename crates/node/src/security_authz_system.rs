@@ -5,10 +5,12 @@
 //! by the route as it is without this, and an alias onto one is not followed.
 
 use oss_coordinator::security::{Config, Who};
-use oss_coordinator::system_indices::SystemIndices;
+use std::sync::Arc;
+
+use oss_coordinator::system_indices::{LiveSystemIndices, SystemIndices};
 
 /// The indices of the stock plugins that hold their configuration, history
-/// and models. An operator's `OSS_SYSTEM_INDEX_PATTERNS` adds to them.
+/// and models. The operator's `serverless.system_indices.patterns` adds to them.
 const STOCK: &str = ".opendistro_security,.opendistro-alerting-config,.opendistro-alerting-alert*,\
 .opendistro-alerting-finding*,.opendistro-ism-config,.opendistro-ism-managed-index-history*,\
 .plugins-ml-*,.opensearch-sap-*";
@@ -17,7 +19,7 @@ const STOCK: &str = ".opendistro_security,.opendistro-alerting-config,.opendistr
 #[derive(Debug, Clone)]
 pub struct SystemGuard {
     stock: SystemIndices,
-    configured: SystemIndices,
+    configured: Arc<LiveSystemIndices>,
 }
 
 impl SystemGuard {
@@ -26,7 +28,17 @@ impl SystemGuard {
     pub fn new(configured: &str) -> Self {
         Self {
             stock: SystemIndices::parse(STOCK),
-            configured: SystemIndices::parse(configured),
+            configured: Arc::new(LiveSystemIndices::fixed(configured)),
+        }
+    }
+
+    /// The stock plugins' system indices and the operator's list as it is
+    /// while the node runs.
+    #[must_use]
+    pub fn live(configured: Arc<LiveSystemIndices>) -> Self {
+        Self {
+            stock: SystemIndices::parse(STOCK),
+            configured,
         }
     }
 

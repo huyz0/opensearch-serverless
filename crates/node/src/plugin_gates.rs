@@ -49,6 +49,9 @@ pub struct PluginGates {
     pub tenancy: Arc<AtomicBool>,
     /// `serverless.security.multitenancy.private_tenant_enabled`.
     pub private_tenant: Arc<AtomicBool>,
+    /// `serverless.system_indices.patterns`: the names callers may not use and snapshots refuse.
+    #[cfg(feature = "writer")]
+    pub system_indices: Arc<oss_coordinator::system_indices::LiveSystemIndices>,
     /// The `plugins.security.*` settings the security routes follow.
     pub security: Arc<crate::security_runtime::SecurityRuntime>,
     /// The `serverless.split.*` settings: unit splits and their size.
@@ -122,6 +125,9 @@ impl PluginGates {
             crate::ism_setting::set_noop_accepted(on);
         }
         self.security.apply(held);
+        #[cfg(feature = "writer")]
+        self.system_indices
+            .set(crate::security_setting::SYSTEM_INDICES.get(held));
         #[cfg(feature = "coordinator")]
         if let Ok(on) = crate::settings::replicas::REPLICAS_ACCEPT.get(held) {
             oss_coordinator::indices::replicas::set_accepted(on);
@@ -150,6 +156,8 @@ impl PluginGates {
         ] {
             Self::set(flag, on);
         }
+        self.system_indices
+            .set(&config.snapshots.system_index_patterns);
     }
 
     /// Whether `flag` is on now.
@@ -199,6 +207,18 @@ mod tests {
         assert!(PluginGates::on(&gates.search_pipelines));
         gates.apply(&Held(BTreeMap::new()));
         assert!(!PluginGates::on(&gates.search_pipelines), "default off");
+    }
+
+    #[cfg(feature = "writer")]
+    #[test]
+    fn the_register_sets_the_system_indices_and_an_unset_key_clears_them() {
+        let gates = PluginGates::default();
+        gates.apply(&Held(
+            [("serverless.system_indices.patterns", ".kibana*")].into(),
+        ));
+        assert!(gates.system_indices.contains(".kibana_1"));
+        gates.apply(&Held(BTreeMap::new()));
+        assert!(!gates.system_indices.contains(".kibana_1"));
     }
 
     #[test]

@@ -315,7 +315,7 @@ pub fn assemble(
     if let Some(state) = &sec {
         search.set_read_scope(Arc::new(
             crate::security_scope::SecurityScope::new(Arc::clone(state)).with_system(
-                crate::security_authz::SystemGuard::new(&config.system_index_patterns),
+                crate::security_authz::SystemGuard::live(Arc::clone(&config.live.system_indices)),
             ),
         ));
     }
