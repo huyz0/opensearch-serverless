@@ -62,6 +62,7 @@ pub struct SecurityService {
     sets: [DocSet; 5],
     /// The internal users, which move to shards past 1000 names.
     users: Directory,
+    tenants: Directory,
     buffer_bytes: usize,
     cost: u32,
     state: Option<Arc<SecurityState>>,
@@ -92,6 +93,7 @@ impl SecurityService {
         let set = |kind: Kind| DocSet::new(Arc::clone(store), base, doc_kind(kind));
         Ok(Self {
             users: Directory::new(Arc::clone(store), base, doc_kind(Kind::InternalUsers), 0)?,
+            tenants: Directory::new(Arc::clone(store), base, doc_kind(Kind::Tenants), 0)?,
             sets: [
                 set(Kind::Roles)?,
                 set(Kind::RolesMapping)?,
@@ -369,7 +371,7 @@ pub fn routes(router: Router, service: &Arc<SecurityService>) -> Result<Router, 
     ];
     for (kind, path) in LISTS {
         // A moved set of users is listed by page ([ADR 0190](../../../docs/adr/0190-sharded-security-directory-sets.md)).
-        let params: &[&str] = if kind == Kind::InternalUsers {
+        let params: &[&str] = if matches!(kind, Kind::InternalUsers | Kind::Tenants) {
             PAGE_PARAMS
         } else {
             &[]

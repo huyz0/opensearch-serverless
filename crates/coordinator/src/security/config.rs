@@ -76,13 +76,14 @@ pub struct Mapping {
 pub struct Config {
     users: BTreeMap<String, User>,
     mappings: BTreeMap<String, Mapping>,
-    tenants: Vec<String>,
+    pub(super) tenants: Vec<String>,
     admin: Option<String>,
-    authz: Authz,
+    pub(super) authz: Authz,
     stored: StoredConfig,
     audit: Option<StoredAudit>,
     admin_roles: Option<Vec<String>>,
     source: Source,
+    pub(super) tenant_source: Source,
 }
 
 fn strings(doc: &Json, key: &str) -> Vec<String> {
