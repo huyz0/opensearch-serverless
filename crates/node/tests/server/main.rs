@@ -258,6 +258,7 @@ mod security_ldap_hosts;
 mod security_limits;
 mod security_mget;
 mod security_mget_alias;
+mod security_notifications_actions;
 mod security_oidc;
 mod security_patch;
 #[cfg(all(feature = "reader", feature = "writer"))]

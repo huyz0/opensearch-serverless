@@ -912,3 +912,6 @@ src/ism_route/refresh.rs	new		the refresh of search analyzers: names the indices
 tests/server/ism_refresh.rs	new		the refresh of search analyzers against the stock shapes
 tests/server/alerting_uri_input.rs	new		a cluster-metrics input refused at put and when a stored monitor runs
 tests/server/security_dnff_lists.rs	new		_search and _count over a list drop forbidden names
+src/security_authz_notifications.rs	new		notifications routes and their stock cluster actions
+tests/server/security_notifications_actions.rs	new		notifications cluster actions open only their routes
+src/alerting_route/comments/tests.rs	new		unit tests of the comment routes
