@@ -18,15 +18,22 @@ use oss_rest::{JSON, Method, Request, Response, RouteError, Router};
 use super::SecurityService;
 use crate::route_util::refuse;
 
-/// The tenancy settings as the node has them: tenancy off, no default tenant.
-const TENANCY: &str = r#""multitenancy_enabled":false,"private_tenant_enabled":false,"default_tenant":"","preferred_tenants":[]"#;
+/// The tenancy settings as the node has them (the cluster register's
+/// `serverless.security.multitenancy.*`), with no default or preferred tenant.
+fn tenancy(view: Option<crate::security_tenant::View>) -> String {
+    let on = view.is_some_and(|v| v.enabled);
+    let private = on && view.is_some_and(|v| v.private);
+    format!(
+        r#""multitenancy_enabled":{on},"private_tenant_enabled":{private},"default_tenant":"","preferred_tenants":[]"#
+    )
+}
 
 /// The Dashboards sign-in flow this node supports; bearer verification does
 /// not implement a browser OIDC/SAML redirect flow.
 const SIGN_IN: &str = r#""sign_in_options":["BASIC"]"#;
 
 /// The `dashboardsinfo` answer for `name`.
-fn info(name: &str) -> String {
+fn info(name: &str, view: Option<crate::security_tenant::View>) -> String {
     // ALLOC: one bounded authenticated name and fixed capability fields.
     let mut user = String::new();
     write_str(&mut user, name);
@@ -40,11 +47,13 @@ fn info(name: &str) -> String {
         format!("Password must contain at least {MIN_PASSWORD_CHARS} Unicode characters.");
     let mut message_json = String::new();
     write_str(&mut message_json, &message);
+    let tenancy = tenancy(view);
+    let mt = view.is_some_and(|v| v.enabled);
     format!(
         "{{\"user_name\":{user},\"not_fail_on_forbidden_enabled\":false,\
-         \"opensearch_dashboards_mt_enabled\":false,\
+         \"opensearch_dashboards_mt_enabled\":{mt},\
          \"opensearch_dashboards_index\":\".kibana\",\
-         \"opensearch_dashboards_server_user\":\"kibanaserver\",{TENANCY},{SIGN_IN},\
+         \"opensearch_dashboards_server_user\":\"kibanaserver\",{tenancy},{SIGN_IN},\
          \"password_validation_error_message\":{message_json},\
          \"password_validation_regex\":{regex},\
          \"resource_sharing_enabled\":false,\"api_tokens_enabled\":false,\
@@ -75,6 +84,7 @@ pub fn dashboards_routes(
 ) -> Result<Router, RouteError> {
     let mut router = router;
     for method in [Method::Get, Method::Post] {
+        let view = Arc::clone(service);
         router = router.route(
             method,
             "/_plugins/_security/dashboardsinfo",
@@ -82,7 +92,7 @@ pub fn dashboards_routes(
             move |req: &mut Request<'_>, resp: &mut Response<'_>| {
                 no_body(req)?;
                 let who: Who<'_> = super::who_of(req);
-                resp.send(200, JSON, info(who.name).as_bytes())
+                resp.send(200, JSON, info(who.name, view.tenancy()).as_bytes())
             },
         )?;
     }
@@ -96,7 +106,7 @@ pub fn dashboards_routes(
                 return resp.send(refused.status, JSON, refused.body.as_bytes());
             }
             no_body(req)?;
-            let body = format!("{{{TENANCY},{SIGN_IN}}}");
+            let body = format!("{{{},{SIGN_IN}}}", tenancy(read.tenancy()));
             resp.send(200, JSON, body.as_bytes())
         },
     )?;
@@ -112,7 +122,7 @@ pub fn dashboards_routes(
             Err(refuse(
                 501,
                 "not_implemented",
-                "multi-tenancy is off on this node and is not configurable",
+                "multi-tenancy is set with serverless.security.multitenancy.enabled and .private_tenant_enabled through PUT /_cluster/settings; this route does not store them",
             ))
         },
     )
@@ -122,7 +132,7 @@ pub fn dashboards_routes(
 mod tests {
     #[test]
     fn identity_and_password_pattern_are_encoded_as_json_strings() {
-        let rendered = super::info("a\"\\\n");
+        let rendered = super::info("a\"\\\n", None);
         let got: serde_json::Value = serde_json::from_str(&rendered).expect("json");
         assert_eq!(got["user_name"], "a\"\\\n");
         assert!(

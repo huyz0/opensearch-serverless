@@ -110,3 +110,68 @@ fn another_tenants_index_and_unlisted_routes_are_refused() {
         assert_eq!(r.0, 501, "{method} {path}: {r:?}");
     }
 }
+
+#[test]
+fn the_capability_answers_follow_the_cluster_setting() {
+    let dir = TempDir::new("tenant-capability");
+    let n = node(&dir);
+    let off = admin(&n, "GET", "/_plugins/_security/api/tenancy/config", None);
+    assert!(off.1.contains("\"multitenancy_enabled\":false"), "{off:?}");
+    let body = r#"{"persistent":{"serverless.security.multitenancy.enabled":true}}"#;
+    assert_eq!(admin(&n, "PUT", "/_cluster/settings", Some(body)).0, 200);
+    let on = admin(&n, "GET", "/_plugins/_security/api/tenancy/config", None);
+    assert!(on.1.contains("\"multitenancy_enabled\":true"), "{on:?}");
+    assert!(on.1.contains("\"private_tenant_enabled\":true"), "{on:?}");
+    let info = with(
+        &n,
+        USER,
+        "GET",
+        "/_plugins/_security/dashboardsinfo",
+        &[],
+        None,
+    );
+    assert!(
+        info.1.contains("\"opensearch_dashboards_mt_enabled\":true"),
+        "{info:?}"
+    );
+}
+
+#[test]
+fn two_tenants_whose_names_collide_never_share_an_index() {
+    let dir = TempDir::new("tenant-collision");
+    let n = node(&dir);
+    let admin_put = |path: &str, body: &str| {
+        let r = admin(&n, "PUT", path, Some(body));
+        assert!(r.0 == 200 || r.0 == 201, "{path}: {r:?}");
+    };
+    // "x-_y" and "x.@y" share a Java hash and a sanitised suffix.
+    let role = r#"{"index_permissions":[{"index_patterns":[".kibana*"],"allowed_actions":["indices_all"]}],
+        "tenant_permissions":[{"tenant_patterns":["x-_y","x.@y"],"allowed_actions":["kibana_all_write"]}]}"#;
+    admin_put("/_plugins/_security/api/roles/dash", role);
+    admin_put("/_plugins/_security/api/tenants/x-_y", "{}");
+    admin_put("/_plugins/_security/api/tenants/x.@y", "{}");
+    admin_put(
+        "/_plugins/_security/api/rolesmapping/dash",
+        r#"{"users":["u"]}"#,
+    );
+    admin_put(
+        "/.kibana",
+        r#"{"mappings":{"properties":{"a":{"type":"integer"}}}}"#,
+    );
+    let on = admin(&n, "PUT", "/_cluster/settings", Some(tenancy_on()));
+    assert_eq!(on.0, 200, "{on:?}");
+    let first = with(
+        &n,
+        USER,
+        "PUT",
+        "/.kibana/_doc/1",
+        &["x-_y"],
+        Some(r#"{"a":1}"#),
+    );
+    assert_eq!(first.0, 201, "{first:?}");
+    for method in ["GET", "PUT"] {
+        let body = (method == "PUT").then_some(r#"{"a":2}"#);
+        let clash = with(&n, USER, method, "/.kibana/_doc/1", &["x.@y"], body);
+        assert_eq!(clash.0, 409, "{method}: {clash:?}");
+    }
+}

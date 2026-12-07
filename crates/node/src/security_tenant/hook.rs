@@ -101,7 +101,8 @@ impl IndexMap for Namespace {
 pub struct TenantHook {
     tenancy: Tenancy,
     indices: Arc<IndexService>,
-    known: Mutex<HashMap<String, Instant>>,
+    /// Checked tenant indices: the exact tenant each was stamped for, and when.
+    known: Mutex<HashMap<String, (String, Instant)>>,
 }
 
 impl TenantHook {
@@ -115,21 +116,26 @@ impl TenantHook {
         }
     }
 
-    fn trusted(&self, index: &str) -> bool {
+    /// Whether `index` was checked for exactly `tenant` recently. A tenant
+    /// whose name collides with another's finds the other's entry and is
+    /// checked again.
+    fn trusted(&self, index: &str, tenant: &str) -> bool {
         let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        known.get(index).is_some_and(|at| at.elapsed() < KNOWN_FOR)
+        known
+            .get(index)
+            .is_some_and(|(held, at)| held == tenant && at.elapsed() < KNOWN_FOR)
     }
 
-    fn remember(&self, index: &str) {
+    fn remember(&self, index: &str, tenant: &str) {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         if known.len() >= KNOWN_MAX {
-            known.retain(|_, at| at.elapsed() < KNOWN_FOR);
+            known.retain(|_, (_, at)| at.elapsed() < KNOWN_FOR);
             if known.len() >= KNOWN_MAX {
                 known.clear();
             }
         }
         // ALLOC: one entry a checked tenant index, at most KNOWN_MAX.
-        known.insert(index.to_owned(), Instant::now());
+        known.insert(index.to_owned(), (tenant.to_owned(), Instant::now()));
     }
 }
 
@@ -178,14 +184,14 @@ impl RequestHook for TenantHook {
             mapped.push(map.map(".kibana")?.into_owned());
         }
         for index in mapped.iter().filter(|i| i.starts_with(".kibana_")) {
-            if self.trusted(index) {
+            if self.trusted(index, &tenant) {
                 continue;
             }
             if self
                 .indices
                 .ensure_tenant_index(req, index, &tenant, writes)?
             {
-                self.remember(index);
+                self.remember(index, &tenant);
             }
         }
         req.set_index_map(Arc::new(map));
