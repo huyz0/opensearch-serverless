@@ -14,10 +14,14 @@ const TCP6: u8 = 0x21;
 const SECRET: u8 = 0xE0;
 const SUBJECT: u8 = 0xE1;
 const TRANSPORT: u8 = 0xE2;
+/// A certificate's whole subject DN, in place of `SUBJECT` (ADR 0144).
+const SUBJECT_DN: u8 = 0xE3;
 /// The most bytes a preface takes, its fixed part included.
-pub(crate) const MAX_PREFACE: usize = 512;
-/// The longest certificate name the edge sends (ADR 0099).
+pub(crate) const MAX_PREFACE: usize = 1024;
+/// The longest certificate attribute value the edge sends (ADR 0099).
 const MAX_SUBJECT: usize = 128;
+/// The longest whole subject DN the edge sends (ADR 0144).
+const MAX_SUBJECT_DN: usize = 512;
 
 /// How a client reached the edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +41,8 @@ pub enum Transport {
 pub(crate) struct EdgeFacts {
     pub(crate) addr: SocketAddr,
     pub(crate) subject: Option<Box<str>>,
+    /// Whether `subject` is a whole subject DN rather than one attribute's value.
+    pub(crate) subject_dn: bool,
     pub(crate) transport: Transport,
 }
 
@@ -192,6 +198,7 @@ fn parse(
         _ => return Err(bad()),
     };
     let (mut vouched, mut subject, mut transport) = (None, None, None);
+    let mut subject_dn = false;
     while !rest.is_empty() {
         let kind = take(&mut rest, 1)?[0];
         let len = usize::from(port(take(&mut rest, 2)?));
@@ -199,6 +206,10 @@ fn parse(
         let slot_taken = match kind {
             SECRET => vouched.replace(secret.matches_bytes(value)).is_some(),
             SUBJECT => subject.replace(value).is_some(),
+            SUBJECT_DN => {
+                subject_dn = true;
+                subject.replace(value).is_some()
+            }
             TRANSPORT => transport.replace(value).is_some(),
             _ => false,
         };
@@ -218,19 +229,30 @@ fn parse(
     };
     let subject = match subject {
         None => None,
-        Some(s) if !s.is_empty() && s.len() <= MAX_SUBJECT => Some(
-            std::str::from_utf8(s)
-                .ok()
-                .filter(|s| !s.chars().any(char::is_control))
-                .ok_or_else(bad)?
-                // ALLOC: one name per connection, at most MAX_SUBJECT bytes.
-                .into(),
-        ),
+        Some(s)
+            if !s.is_empty()
+                && s.len()
+                    <= if subject_dn {
+                        MAX_SUBJECT_DN
+                    } else {
+                        MAX_SUBJECT
+                    } =>
+        {
+            Some(
+                std::str::from_utf8(s)
+                    .ok()
+                    .filter(|s| !s.chars().any(char::is_control))
+                    .ok_or_else(bad)?
+                    // ALLOC: one name per connection, at most MAX_SUBJECT_DN bytes.
+                    .into(),
+            )
+        }
         Some(_) => return Err(bad()),
     };
     Ok(EdgeFacts {
         addr,
         subject,
+        subject_dn,
         transport,
     })
 }

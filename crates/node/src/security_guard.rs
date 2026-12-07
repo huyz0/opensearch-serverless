@@ -118,7 +118,7 @@ impl Guard for AuthGuard {
     fn admit(&self, req: &Admission<'_>) -> Verdict {
         let mut listed = false;
         if let Some(domain) = self.0.proxy() {
-            listed = domain.lists(req.subject());
+            listed = domain.lists(req.subject(), req.subject_is_dn());
             match domain.claim(req, &|| self.0.config()) {
                 Outcome::Admit(identity) => {
                     let name = identity.name().to_owned();
@@ -153,14 +153,19 @@ impl Guard for AuthGuard {
         // A name a trusted front vouched for wins over any credentials sent; it is
         // namespaced, so it cannot equal a stored, administrator, directory or token name.
         // A listed proxy's own name is never an identity.
+        // A whole DN has a prefix of its own, so no attribute value (which may hold `=` and
+        // `,`) can stand for it (ADR 0144).
         if let Some(name) = req.subject().filter(|_| !listed) {
+            let (prefix, kind) = if req.subject_is_dn() {
+                ("certdn", crate::security_ldap_authz::Kind::CertDn)
+            } else {
+                ("cert", crate::security_ldap_authz::Kind::Cert)
+            };
             let identity = Identity::token(
-                Arc::from(format!("cert:{name}")),
-                vec![format!("cert:{name}")],
+                Arc::from(format!("{prefix}:{name}")),
+                vec![format!("{prefix}:{name}")],
             );
-            let identity =
-                self.0
-                    .with_roles_of(crate::security_ldap_authz::Kind::Cert, name, identity);
+            let identity = self.0.with_roles_of(kind, name, identity);
             self.audit(
                 req,
                 Category::Authenticated,

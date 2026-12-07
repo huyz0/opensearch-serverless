@@ -80,14 +80,21 @@ async fn connection(
         return;
     };
     // The name the verified client certificate carries, read once for the connection.
+    let dn = shared.config.subject_attribute == crate::subject::DN;
     let subject: Option<Arc<str>> = secured
         .get_ref()
         .1
         .peer_certificates()
         .and_then(<[_]>::first)
-        .and_then(|leaf| crate::subject::name_of(leaf.as_ref(), &shared.config.subject_attribute))
+        .and_then(|leaf| {
+            if dn {
+                crate::subject_dn::dn_of(leaf.as_ref())
+            } else {
+                crate::subject::name_of(leaf.as_ref(), &shared.config.subject_attribute)
+            }
+        })
         .map(Arc::from);
-    let client = Client { peer, subject };
+    let client = Client { peer, subject, dn };
     if secured.get_ref().1.alpn_protocol() == Some(b"h2".as_slice()) {
         h2_connection(secured, kind, alt_svc, shared, Arc::new(client)).await;
     } else if kind == Kind::Http {
