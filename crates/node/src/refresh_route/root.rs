@@ -128,7 +128,7 @@ impl Catalog {
             let (name, scope) = if all {
                 ("_all", Missing::Deployment)
             } else {
-                (expression, Missing::Literal)
+                (expression, Missing::Expression)
             };
             return Err(missing(name, scope));
         }

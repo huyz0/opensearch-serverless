@@ -18,6 +18,12 @@ pub(super) fn legacy_remote(node: &str) -> Result<(), String> {
 
 pub(super) fn remote_outcome(node: &str) -> Result<(), oss_node::writer::RefreshFailure> {
     use oss_node::writer::RefreshFailure;
+    if node == "node-6" {
+        return Err(RefreshFailure::Failed(format!(
+            "{}é tail",
+            "a".repeat(1023)
+        )));
+    }
     if node == "node-5" {
         return Err(RefreshFailure::Failed(
             "injected owner refresh failure".to_owned(),
@@ -270,10 +276,12 @@ fn root_refresh_distinguishes_an_unavailable_owner_from_a_failed_refresh() {
 }
 
 pub(super) fn owner_of(index: &IndexInfo, shard: u32) -> Owner {
-    if index.name == "remote" && shard == 1 {
+    if index.name == "docs-private" || (index.name == "remote" && shard == 1) {
         Owner::Node("node-2".into())
     } else if index.name == "counted" {
         Owner::Node("node-4".into())
+    } else if index.name == "broken-long" {
+        Owner::Node("node-6".into())
     } else if matches!(index.name.as_str(), "dead" | "broken") {
         Owner::Node(
             if index.name == "dead" {
@@ -286,6 +294,110 @@ pub(super) fn owner_of(index: &IndexInfo, shard: u32) -> Owner {
     } else {
         Owner::Local
     }
+}
+
+#[test]
+fn root_refresh_combines_wildcard_prefixes_and_honors_hidden_indices_and_exclusions() {
+    let r = rig_with_refresh_catalog(true);
+    let catalog = refresh_descriptors(&r.store);
+    let mut scratch = vec![0; REGISTER];
+    let mut hidden = IndexRecord::new("docs-private", "docs-private", 1);
+    hidden.settings = br#"{"index.hidden":true}"#;
+    catalog
+        .create(&hidden, 1, &mut scratch)
+        .expect("hidden index");
+    let before = r.store.meter().count(S3Op::List);
+    let only_docs = call(&r, "GET", "/_refresh?index=d*,w*,-wide", None);
+    assert_eq!(only_docs.status, 200, "{}", only_docs.text());
+    assert_eq!(json_of(&only_docs)["_shards"]["total"], 1);
+    assert_eq!(r.store.meter().count(S3Op::List) - before, 1);
+
+    let expanded = call(
+        &r,
+        "GET",
+        "/_refresh?index=d*,w*,-wide&expand_wildcards=open,hidden",
+        None,
+    );
+    assert_eq!(expanded.status, 200, "{}", expanded.text());
+    assert_eq!(json_of(&expanded)["_shards"]["total"], 2);
+    assert_eq!(json_of(&expanded)["_shards"]["successful"], 2);
+}
+
+#[test]
+fn root_refresh_rejects_bad_index_and_expansion_before_object_storage() {
+    let r = rig_with_refresh_catalog(true);
+    let counts = || S3Op::ALL.map(|op| r.store.meter().count(op));
+    let before = counts();
+    let expansion = call(&r, "GET", "/_refresh?expand_wildcards=bogus", None);
+    assert_eq!(expansion.status, 400);
+    assert_eq!(
+        json_of(&expansion)["error"]["reason"],
+        "No valid expand wildcard value [bogus]"
+    );
+    let bad = call(&r, "GET", "/_refresh?index=_invalid", None);
+    assert_eq!(bad.status, 400);
+    assert_eq!(
+        json_of(&bad)["error"]["type"],
+        "invalid_index_name_exception"
+    );
+    assert_eq!(json_of(&bad)["error"]["index"], "_invalid");
+    let expression = ["docs"; 65].join(",");
+    let over = call(&r, "GET", &format!("/_refresh?index={expression}"), None);
+    assert_eq!(over.status, 429, "{}", over.text());
+    assert!(over.text().contains("at most 64 terms"));
+    assert_eq!(counts(), before);
+
+    let missing = call(
+        &r,
+        "GET",
+        "/_refresh?index=missing&ignore_unavailable=true&allow_no_indices=false",
+        None,
+    );
+    assert_eq!(missing.status, 404);
+    assert_eq!(
+        json_of(&missing)["error"]["resource.type"],
+        "index_expression"
+    );
+}
+
+#[test]
+fn root_refresh_refuses_an_alias_with_too_many_members_before_resolving_them() {
+    let r = rig_with_refresh_catalog(true);
+    let catalog = refresh_descriptors(&r.store);
+    let names = (0..257).map(|n| format!("member-{n}")).collect::<Vec<_>>();
+    let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut scratch = vec![0; REGISTER];
+    catalog
+        .create_alias(&AliasRecord::new("large-alias", &names), 1, &mut scratch)
+        .expect("alias");
+    let counts = || S3Op::ALL.map(|op| r.store.meter().count(op));
+    let before = counts();
+    let reply = call(&r, "GET", "/_refresh?index=large-alias", None);
+    assert_eq!(reply.status, 429, "{}", reply.text());
+    assert!(reply.text().contains("at most 256 concrete indices"));
+    for ((op, before), after) in S3Op::ALL.into_iter().zip(before).zip(counts()) {
+        assert_eq!(after - before, u64::from(op == S3Op::Get), "{op:?}");
+    }
+}
+
+#[test]
+fn root_refresh_bounds_each_failure_reason_at_a_utf8_boundary() {
+    let r = rig_with_refresh_catalog(true);
+    let catalog = refresh_descriptors(&r.store);
+    let mut scratch = vec![0; REGISTER];
+    for name in ["broken", "broken-long"] {
+        catalog
+            .create(&IndexRecord::new(name, name, 1), 1, &mut scratch)
+            .expect("index");
+    }
+    let reply = call(&r, "GET", "/_refresh?index=broken,broken-long", None);
+    assert_eq!(reply.status, 500, "{}", reply.text());
+    let body = json_of(&reply);
+    let failures = body["_shards"]["failures"].as_array().expect("failures");
+    assert_eq!(failures.len(), 2);
+    assert_eq!(failures[0]["index"], "broken");
+    assert_eq!(failures[1]["index"], "broken-long");
+    assert_eq!(failures[1]["reason"]["reason"], "a".repeat(1023));
 }
 
 #[test]
