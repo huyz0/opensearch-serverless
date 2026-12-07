@@ -134,8 +134,18 @@ impl AlertingService {
         let mut runs = Vec::new();
         let mut fired: Vec<String> = Vec::new();
         let mut alert_ids: Vec<(String, Vec<String>)> = Vec::new();
+        let order = delegates(wf);
+        // A chained run is checked before any delegate runs: a monitor edited
+        // since the put must not leave half a run recorded.
+        let chains: Vec<(String, String)> = order
+            .iter()
+            .filter_map(|(id, from)| Some((id.clone(), from.clone()?)))
+            .collect();
+        self.check_chains(None, &m, &chains)?;
+        let sources: std::collections::BTreeSet<&str> =
+            chains.iter().map(|(_, from)| from.as_str()).collect();
         let mut seen: BTreeMap<String, Narrow> = BTreeMap::new();
-        for (id, from) in delegates(wf) {
+        for (id, from) in order.iter().map(|(i, f)| (i.clone(), f.clone())) {
             let Some(entry) = index.get(&id).filter(|e| !e.is_workflow()) else {
                 continue;
             };
@@ -146,7 +156,9 @@ impl AlertingService {
                 let narrow = from.as_deref().and_then(|f| seen.get(f));
                 let (answer, found) =
                     self.run_doc_narrowed((tenant, Some(&id)), &monitor, end, dryrun, narrow)?;
-                seen.insert(id.clone(), found);
+                if sources.contains(id.as_str()) {
+                    seen.insert(id.clone(), found);
+                }
                 answer
             } else if from.is_some() {
                 return Err(alerting(
@@ -362,7 +374,7 @@ fn delegates(wf: &Value) -> Vec<(String, Option<String>)> {
         .flatten()
         .filter_map(|d| {
             Some((
-                d["order"].as_i64()?,
+                d["order"].as_i64().unwrap_or(0),
                 d["monitor_id"].as_str()?.to_owned(),
                 d["chained_monitor_findings"]["monitor_id"]
                     .as_str()

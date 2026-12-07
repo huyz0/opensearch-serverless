@@ -336,7 +336,7 @@ impl AlertingService {
     ) -> Result<(), RestError> {
         let m = self.monitors(req)?;
         let checked = self.checked_workflow(req, false)?;
-        self.check_chains(req, &m, &checked.chains)?;
+        self.check_chains(Some(req), &m, &checked.chains)?;
         let id = new_id().map_err(|e| refuse(500, "alerting_exception", e.to_string()))?;
         let put = Self::store_workflow(&m, &id, &checked, PutGuard::Absent, (0, 0))?;
         answer(resp, 201, &id, put, &checked.stored)
@@ -364,7 +364,7 @@ impl AlertingService {
             (None, _) => None,
         };
         let checked = self.checked_workflow(req, true)?;
-        self.check_chains(req, &m, &checked.chains)?;
+        self.check_chains(Some(req), &m, &checked.chains)?;
         let wanted = (seq.unwrap_or_default(), term.unwrap_or(1));
         let put = Self::store_workflow(&m, &id, &checked, PutGuard::Exists { if_seq_no }, wanted)?;
         answer(resp, 200, &id, put, &checked.stored)

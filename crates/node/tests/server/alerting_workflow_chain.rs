@@ -326,3 +326,103 @@ fn the_stock_chain_recording_replays_its_puts_with_only_the_listed_gaps() {
     steps.dedup();
     assert_eq!(steps, GAPS, "{}", found.join("\n"));
 }
+
+// AC-4
+#[test]
+fn a_chain_runs_through_three_delegates_and_in_a_dry_run() {
+    let w = world();
+    let ids: Vec<String> = [("da", "a:y"), ("db", "b:y"), ("dc", "b:y")]
+        .iter()
+        .map(|(n, q)| w.monitor(n, q, &[ONE]))
+        .collect();
+    let flow = w.workflow("three", &[&ids[0], &ids[1], &ids[2]], &[(1, 0), (2, 1)]);
+    w.run(&flow);
+    w.store.add(ONE, "e1", true, true);
+    w.store.add(ONE, "e2", true, true);
+    w.store.add(ONE, "e3", false, true);
+    // dc keeps what db kept, not what db alone would have matched: a dry
+    // run chains the same way and moves no checkpoint.
+    let (status, dry) = call(
+        &w.r,
+        "POST",
+        &format!("{WORKFLOWS}/{flow}/_execute?dryrun=true"),
+        Some(&json!({})),
+    );
+    assert_eq!(status, 200, "{dry}");
+    let keys = |run: &Value, n: usize| -> BTreeSet<String> {
+        run["monitor_run_results"][n]["input_results"]["results"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    };
+    assert_eq!(keys(&dry, 2), set(&["e1|chain-one", "e2|chain-one"]));
+    assert_eq!(w.run(&flow)[2], set(&["e1|chain-one", "e2|chain-one"]));
+}
+
+// AC-4
+#[test]
+fn narrowing_comes_before_the_cut_of_a_run_that_matched_too_many() {
+    let w = world();
+    let (da, db) = (
+        w.monitor("da", "a:y", &[ONE]),
+        w.monitor("db", "b:y", &[ONE]),
+    );
+    let flow = w.workflow("many", &[&da, &db], &[(1, 0)]);
+    w.run(&flow);
+    for n in 0..10_050 {
+        w.store.add(ONE, &format!("b{n:05}"), false, true);
+    }
+    w.store.add(ONE, "late", true, true);
+    let ran = w.run(&flow);
+    assert_eq!(
+        ran[1],
+        set(&["late|chain-one"]),
+        "the one document the source matched"
+    );
+}
+
+// AC-3
+#[test]
+fn a_monitor_edited_since_the_put_refuses_the_run_before_anything_runs() {
+    let w = world();
+    let (da, db) = (
+        w.monitor("da", "a:y", &[ONE]),
+        w.monitor("db", "b:y", &[ONE]),
+    );
+    let flow = w.workflow("edited", &[&da, &db], &[(1, 0)]);
+    w.run(&flow);
+    let mut query = monitor("db", false);
+    query["name"] = json!("db");
+    let (status, put) = call(&w.r, "PUT", &format!("{BASE}/{db}"), Some(&query));
+    assert_eq!(status, 200, "{put}");
+    w.store.add(ONE, "e1", true, true);
+    let (status, ran) = call(
+        &w.r,
+        "POST",
+        &format!("{WORKFLOWS}/{flow}/_execute"),
+        Some(&json!({})),
+    );
+    assert_eq!(status, 501, "{ran}");
+    // The source did not run either: its checkpoint still waits for e1.
+    let (status, again) = call(
+        &w.r,
+        "POST",
+        &format!("{WORKFLOWS}/{flow}/_execute?dryrun=true"),
+        Some(&json!({})),
+    );
+    assert_eq!(status, 501, "{again}");
+    let (_, plain) = call(
+        &w.r,
+        "POST",
+        &format!("{BASE}/{da}/_execute?dryrun=true"),
+        Some(&json!({})),
+    );
+    assert!(
+        plain["input_results"]["results"][0]
+            .to_string()
+            .contains("e1"),
+        "{plain}"
+    );
+}

@@ -25,9 +25,10 @@ pub(super) fn source_of(delegate: &Value) -> Result<Option<String>, RestError> {
     if chain.is_null() {
         return Ok(None);
     }
-    if chain["monitor_ids"]
-        .as_array()
-        .is_some_and(|ids| !ids.is_empty())
+    if !matches!(&chain["monitor_ids"], Value::Null)
+        && chain["monitor_ids"]
+            .as_array()
+            .is_none_or(|ids| !ids.is_empty())
     {
         return Err(refuse(
             501,
@@ -84,36 +85,59 @@ pub(super) fn normalize(stored: &mut Map<String, Value>) {
 }
 
 impl AlertingService {
-    /// Checks the monitors a put chains: the source is a document-level
-    /// monitor (a query-level one is the plugin's 400) and so is the
-    /// delegate that reads it (anything else is not served here). Reads one
-    /// body for each monitor named, only when the put has a chain.
+    /// The types of the monitors `ids` name, one body read each: `None` for
+    /// an id that is not a monitor of the tenant.
+    fn kinds(
+        m: &Monitors,
+        ids: &BTreeSet<&str>,
+    ) -> Result<BTreeMap<String, Option<String>>, RestError> {
+        let index = m.index().map_err(|e| failed(&e))?;
+        // ALLOC: one body buffer, MAX_MONITOR_BYTES, reused by each read.
+        let mut buf = vec![0u8; MAX_MONITOR_BYTES];
+        let mut out = BTreeMap::new();
+        for id in ids {
+            let Some(entry) = index.get(id).filter(|e| !e.is_workflow()) else {
+                out.insert((*id).to_owned(), None);
+                continue;
+            };
+            let len = m
+                .body_of(entry, &mut buf)
+                .map_err(|e| failed(&e))?
+                .ok_or_else(|| not_served("a monitor whose body is unreadable"))?;
+            let body: Value = serde_json::from_slice(buf.get(..len).unwrap_or_default())
+                .map_err(|_| not_served("a monitor whose body is unreadable"))?;
+            out.insert(
+                (*id).to_owned(),
+                body["monitor_type"].as_str().map(str::to_owned),
+            );
+        }
+        Ok(out)
+    }
+
+    /// Checks the monitors a put or a run chains: the source is a
+    /// document-level monitor (a query-level one is the plugin's 400) and so
+    /// is the delegate that reads it (anything else is not served here).
+    /// Reads each monitor named once, only when there is a chain.
     pub(super) fn check_chains(
         &self,
-        req: &mut Request<'_>,
+        req: Option<&mut Request<'_>>,
         m: &Monitors,
         chains: &[(String, String)],
     ) -> Result<(), RestError> {
         if chains.is_empty() {
             return Ok(());
         }
-        req.body().reserve(MAX_MONITOR_BYTES)?;
-        let index = m.index().map_err(|e| failed(&e))?;
-        // ALLOC: one body buffer a put, MAX_MONITOR_BYTES, reused by each read.
-        let mut buf = vec![0u8; MAX_MONITOR_BYTES];
-        let mut kind = |id: &str| -> Result<Option<String>, RestError> {
-            let Some(entry) = index.get(id).filter(|e| !e.is_workflow()) else {
-                return Ok(None);
-            };
-            let Some(len) = m.body_of(entry, &mut buf).map_err(|e| failed(&e))? else {
-                return Ok(None);
-            };
-            let body: Value =
-                serde_json::from_slice(buf.get(..len).unwrap_or_default()).unwrap_or(Value::Null);
-            Ok(body["monitor_type"].as_str().map(str::to_owned))
-        };
+        if let Some(req) = req {
+            req.body().reserve(MAX_MONITOR_BYTES)?;
+        }
+        let ids: BTreeSet<&str> = chains
+            .iter()
+            .flat_map(|(t, s)| [t.as_str(), s.as_str()])
+            .collect();
+        let kinds = Self::kinds(m, &ids)?;
+        let kind = |id: &str| kinds.get(id).and_then(Option::as_deref);
         for (target, source) in chains {
-            match kind(source)?.as_deref() {
+            match kind(source) {
                 None | Some(DOC_LEVEL) => {}
                 Some("query_level_monitor") => {
                     let reason = "Query level monitor can't be part of chained findings";
@@ -125,7 +149,7 @@ impl AlertingService {
                 }
                 Some(other) => return Err(not_served(&format!("a {other} as the source"))),
             }
-            if kind(target)?.is_some_and(|k| k != DOC_LEVEL) {
+            if kind(target).is_some_and(|k| k != DOC_LEVEL) {
                 return Err(not_served(
                     "a delegate that is not a document-level monitor",
                 ));

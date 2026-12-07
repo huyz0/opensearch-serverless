@@ -71,6 +71,13 @@ fn triggers(source: &str, matched: &[&Value]) -> bool {
     })
 }
 
+/// Whether a chained delegate keeps document `id` of `index`: in an index
+/// its source matched in, only the documents the source matched.
+fn allowed(only: Option<&Narrow>, index: &str, id: &str) -> bool {
+    only.and_then(|n| n.get(index))
+        .is_none_or(|ids| ids.contains(id))
+}
+
 impl AlertingService {
     /// The shards a monitor walks: the live units of a shard mode, never a
     /// retired one whose documents are still published.
@@ -129,7 +136,7 @@ impl AlertingService {
                         let Some(last) = page.last().map(|h| h.seq_no) else {
                             break;
                         };
-                        for hit in &page {
+                        for hit in page.iter().filter(|h| allowed(only, index, &h.id)) {
                             let at_doc = found.entry((index.clone(), hit.id.clone())).or_default();
                             if !at_doc.contains(&at) {
                                 at_doc.push(at);
@@ -144,14 +151,8 @@ impl AlertingService {
                 keep.insert(key, newest);
             }
         }
-        // A chained delegate keeps, in an index its source matched in, only
-        // the documents the source matched.
         let docs = found
             .into_iter()
-            .filter(|((index, id), _)| {
-                only.and_then(|n| n.get(index))
-                    .is_none_or(|ids| ids.contains(id))
-            })
             .take(MAX_DOCS)
             .map(|((index, id), queries)| Found { index, id, queries })
             .collect();
@@ -253,6 +254,7 @@ impl AlertingService {
                 }),
             );
         }
+        // ALLOC: the documents of one run, at most MAX_DOCS ids, kept by a workflow only for a source.
         let mut matched = Narrow::new();
         for d in &docs {
             matched
