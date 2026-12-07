@@ -3,7 +3,9 @@
 //! confirmation counts on them, and replayed at start before any eviction.
 //!
 //! A log is frames: the payload's length and CRC-32 (each a little-endian
-//! `u32`), then the payload. The first frame names the shard; the rest are
+//! `u32`), then the payload. The first frame names the shard, and its index
+//! when known (docs/specs/ebs-drain: a format older binaries cannot read,
+//! so they discard such a log; no rollback past it); the rest are
 //! a request applied ([`Op::Apply`]), a release alone ([`Op::Release`], a
 //! request refused after its generation let sets go) or a set restored
 //! ([`Op::Restore`], what a rewrite writes). Replay stops at the first
@@ -70,11 +72,16 @@ pub(super) struct Pending {
     file: File,
 }
 
+/// One held shard a replay found: its name, its index name when the log
+/// knows it, its pins and its log.
+pub(super) type Replay = (String, Option<String>, ShardPins<Run>, LogState);
+
 /// What a replay found.
 #[derive(Debug, Default)]
 pub(super) struct Replayed {
-    /// Each held shard with pins: its name, its pins and its log.
-    pub shards: Vec<(String, ShardPins<Run>, LogState)>,
+    /// Each held shard with pins: its name, its index name when the log
+    /// knows it, its pins and its log.
+    pub shards: Vec<Replay>,
     /// Logs cut at a frame that did not check.
     pub torn: u64,
     /// Files removed: staged rewrites, logs that name no shard of theirs,
@@ -164,7 +171,7 @@ impl PinFiles {
     /// what this one left.
     pub(super) fn record(
         &self,
-        shard: &str,
+        (shard, index): (&str, Option<&str>),
         state: &mut LogState,
         op: &Op<Run>,
         next: &ShardPins<Run>,
@@ -173,12 +180,12 @@ impl PinFiles {
             return Err(io::Error::other("a pin log fsync failed: restart"));
         }
         if state.stale || self.cut(shard, state) {
-            self.rewrite(shard, state, next)?;
+            self.rewrite((shard, index), state, next)?;
             return Ok(None);
         }
-        let pending = self.append(shard, state, op)?;
+        let pending = self.append((shard, index), state, op)?;
         if state.len > COMPACT_MIN.max(state.rewritten.saturating_mul(2))
-            && self.rewrite(shard, state, next).is_ok()
+            && self.rewrite((shard, index), state, next).is_ok()
         {
             return Ok(None);
         }
@@ -193,11 +200,16 @@ impl PinFiles {
                 .map_or(true, |m| !m.is_file() || m.len() < state.len)
     }
 
-    fn append(&self, shard: &str, state: &mut LogState, op: &Op<Run>) -> io::Result<Pending> {
+    fn append(
+        &self,
+        (shard, index): (&str, Option<&str>),
+        state: &mut LogState,
+        op: &Op<Run>,
+    ) -> io::Result<Pending> {
         // ALLOC: one request's frames, bounded by its 256 files.
         let mut bytes = Vec::new();
         if state.len == 0 {
-            frame(&mut bytes, |p| shard_payload(p, shard))?;
+            frame(&mut bytes, |p| shard_payload(p, shard, index))?;
         }
         frame(&mut bytes, |p| op_payload(p, op))?;
         let path = self.path(shard);
@@ -228,7 +240,7 @@ impl PinFiles {
     /// The staged file could not be written or put in place.
     pub(super) fn rewrite(
         &self,
-        shard: &str,
+        (shard, index): (&str, Option<&str>),
         state: &mut LogState,
         pins: &ShardPins<Run>,
     ) -> io::Result<()> {
@@ -242,7 +254,7 @@ impl PinFiles {
         // ALLOC: one restore frame's runs, at most `RESTORE_RUNS`.
         let mut chunk: Vec<Run> = Vec::with_capacity(RESTORE_RUNS);
         let mut len = 0u64;
-        frame(&mut bytes, |p| shard_payload(p, shard))?;
+        frame(&mut bytes, |p| shard_payload(p, shard, index))?;
         for (key, set) in pins.each() {
             let mut runs = set.iter();
             loop {
@@ -343,14 +355,14 @@ impl PinFiles {
         path: &Path,
         keys: &mut HashSet<Arc<str>>,
         torn: &mut u64,
-    ) -> io::Result<Option<(String, ShardPins<Run>, LogState)>> {
+    ) -> io::Result<Option<Replay>> {
         let file = File::open(path)?;
         let on_disk = file.metadata()?.len();
         let mut reader = BufReader::new(file);
         // ALLOC: one frame's payload at a time, at most `MAX_FRAME`.
         let mut payload = Vec::new();
         let mut valid = 0u64;
-        let mut shard: Option<String> = None;
+        let mut shard: Option<(String, Option<String>)> = None;
         let mut pins = ShardPins::new();
         let mut intern = |key: &str| -> Arc<str> {
             keys.get(key).cloned().unwrap_or_else(|| {
@@ -361,8 +373,8 @@ impl PinFiles {
         };
         while let Some(len) = read_frame(&mut reader, &mut payload)? {
             match (&shard, parse(&payload, &mut intern)) {
-                (None, Some(Parsed::Shard(name))) if self.path(&name) == path => {
-                    shard = Some(name);
+                (None, Some(Parsed::Shard(name, index))) if self.path(&name) == path => {
+                    shard = Some((name, index));
                 }
                 (Some(_), Some(Parsed::Op(op))) => match op {
                     Op::Apply(key, files, runs) => {
@@ -377,7 +389,7 @@ impl PinFiles {
             }
             valid = valid.saturating_add(len);
         }
-        let Some(shard) = shard else {
+        let Some((shard, index)) = shard else {
             return Ok(None);
         };
         if valid != on_disk {
@@ -394,7 +406,7 @@ impl PinFiles {
             rewritten: 0,
             stale: false,
         };
-        Ok(Some((shard, pins, state)))
+        Ok(Some((shard, index, pins, state)))
     }
 }
 

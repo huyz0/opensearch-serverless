@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 
 use oss_format::NodeLease;
 
+use crate::placement::ROLE_SEARCH;
+
 /// The most copies a rule may ask for.
 pub const MAX_COPIES: usize = 8;
 
@@ -102,6 +104,10 @@ fn live<'a>(members: &'a [NodeLease], node: &str, now_millis: i64) -> Option<&'a
 /// counted copy's lease names it, and the writer's copy spans one zone even
 /// when its lease names none (so `min_zones` 1 holds on a fleet with no
 /// zones).
+///
+/// A holder counts only while its lease advertises the search role: a
+/// draining or warming node's confirmation counts for no swap once the
+/// writer sees its lease.
 #[must_use]
 pub fn enough(
     rule: CopyRule,
@@ -110,31 +116,52 @@ pub fn enough(
     members: &[NodeLease],
     now_millis: i64,
 ) -> bool {
+    enough_with(rule, Some(writer), confirmed, members, now_millis)
+}
+
+/// [`enough`], with no writer copy when `writer` is `None` (a drain that
+/// counts holders alone): then the rule's `min_copies` must all be holders.
+#[must_use]
+pub fn enough_with(
+    rule: CopyRule,
+    writer: Option<&str>,
+    confirmed: &[Confirmation<'_>],
+    members: &[NodeLease],
+    now_millis: i64,
+) -> bool {
     // ALLOC: one entry a confirmation, at most the holders asked.
     let mut nodes: BTreeSet<&str> = BTreeSet::new();
     // ALLOC: one entry a zone, at most the holders asked and the writer.
     let mut zones: BTreeSet<&str> = BTreeSet::new();
-    nodes.insert(writer);
-    if let Some(zone) = members
-        .iter()
-        .find(|l| l.node_id == writer)
-        .and_then(NodeLease::zone)
-    {
-        zones.insert(zone);
+    if let Some(writer) = writer {
+        nodes.insert(writer);
+        if let Some(zone) = members
+            .iter()
+            .find(|l| l.node_id == writer)
+            .and_then(NodeLease::zone)
+        {
+            zones.insert(zone);
+        }
     }
     for c in confirmed {
         let Some(lease) = live(members, c.node, now_millis) else {
             continue;
         };
-        if lease.ephemeral_id != c.ephemeral || !nodes.insert(c.node) {
+        if lease.ephemeral_id != c.ephemeral || !searching(lease) || !nodes.insert(c.node) {
             continue;
         }
         if let Some(zone) = lease.zone() {
             zones.insert(zone);
         }
     }
-    // The writer's copy is in some zone, named or not.
-    nodes.len() >= rule.min_copies && zones.len().max(1) >= rule.min_zones
+    // A counted copy is in some zone, named or not.
+    let spanned = zones.len().max(usize::from(!nodes.is_empty()));
+    nodes.len() >= rule.min_copies && spanned >= rule.min_zones
+}
+
+/// Whether `lease` advertises the search role.
+fn searching(lease: &NodeLease) -> bool {
+    lease.roles().iter().any(|r| r == ROLE_SEARCH)
 }
 
 /// The holders `writer` asks for a commit of a shard whose live nodes
@@ -155,26 +182,46 @@ pub fn holders_to_ask<'a>(
     members: &[NodeLease],
     now_millis: i64,
 ) -> Vec<&'a str> {
+    holders_to_ask_with(rule, Some(writer), ranked, excluded, members, now_millis)
+}
+
+/// [`holders_to_ask`], with no writer copy when `writer` is `None`: then it
+/// asks `min_copies` holders across `min_zones` zones, at most
+/// `max(min_copies, min_zones)`.
+#[must_use]
+pub fn holders_to_ask_with<'a>(
+    rule: CopyRule,
+    writer: Option<&str>,
+    ranked: &[&'a str],
+    excluded: &[&str],
+    members: &[NodeLease],
+    now_millis: i64,
+) -> Vec<&'a str> {
     let candidates = ranked
         .iter()
         .copied()
-        .filter(|n| *n != writer && !excluded.contains(n))
-        .filter(|n| live(members, n, now_millis).is_some());
-    // ALLOC: at most `max_asked` names, 8 at the largest rule.
-    let mut asked: Vec<&'a str> = Vec::with_capacity(rule.max_asked());
+        .filter(|n| Some(*n) != writer && !excluded.contains(n))
+        // Only a node whose confirmation could count.
+        .filter(|n| live(members, n, now_millis).is_some_and(searching));
+    // ALLOC: at most `max_asked`, one more with no writer copy: 8 at the
+    // largest rule.
+    let mut asked: Vec<&'a str> = Vec::with_capacity(
+        rule.max_asked()
+            .saturating_add(usize::from(writer.is_none())),
+    );
     // ALLOC: one entry a zone spanned, at most `min_zones`.
     let mut zones: BTreeSet<&str> = BTreeSet::new();
     let zone_of = |node: &str| live(members, node, now_millis).and_then(NodeLease::zone);
-    if let Some(zone) = members
-        .iter()
-        .find(|l| l.node_id == writer)
+    if let Some(zone) = writer
+        .and_then(|w| members.iter().find(|l| l.node_id == w))
         .and_then(NodeLease::zone)
     {
         zones.insert(zone);
     }
+    let floor = usize::from(writer.is_some());
     for node in candidates.clone() {
         // The writer's copy spans one zone, named or not.
-        if zones.len().max(1) >= rule.min_zones {
+        if zones.len().max(floor) >= rule.min_zones {
             break;
         }
         if asked.contains(&node) {
@@ -186,7 +233,7 @@ pub fn holders_to_ask<'a>(
         }
     }
     for node in candidates {
-        if asked.len() >= rule.min_copies.saturating_sub(1) {
+        if asked.len() >= rule.min_copies.saturating_sub(floor) {
             break;
         }
         if !asked.contains(&node) {

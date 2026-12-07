@@ -38,7 +38,8 @@ pub enum CopyFailure {
 /// Copies extents of blobs onto this node's disk and keeps them for a
 /// held shard.
 pub trait CopyFiles: Send + Sync {
-    /// Pins `files` for shard `shard` (`index_uuid/n`) at commit `key`, as
+    /// Pins `files` for shard `shard` (`index_uuid/n`, of the index named
+    /// `index` when the writer said) at commit `key`, as
     /// [`Files`] says (the whole list or an increment over a base, whose
     /// extents the commit keeps too), and copies every one, returning only
     /// when each is on disk and fsynced and still kept for `key`.
@@ -48,7 +49,7 @@ pub trait CopyFiles: Send + Sync {
     /// Why they could not be.
     fn copy(
         &self,
-        shard: &str,
+        shard: (&str, Option<&str>),
         key: CommitKey,
         shape: Files,
         files: &[CopyFile],
@@ -128,7 +129,7 @@ impl Holder {
             Files::Over(CommitKey { term, generation })
         });
         self.copier
-            .copy(&shard, key, shape, &ask.files)
+            .copy((&shard, ask.index_name.as_deref()), key, shape, &ask.files)
             .map_err(|e| match e {
                 CopyFailure::NoRoom => Refusal::NoRoom,
                 CopyFailure::Busy => Refusal::Busy,

@@ -201,6 +201,8 @@ fn request(
         parent: oss_transport::stream::TaskId::default(),
         // ALLOC: one uuid a request.
         index_uuid: gate.uuid.clone(),
+        // ALLOC: the index name, once a request.
+        index_name: Some(gate.index.clone()),
         shard: gate.shard,
         term: key.0,
         generation: key.1,

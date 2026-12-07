@@ -131,7 +131,7 @@ struct FakeCopier {
 impl CopyFiles for FakeCopier {
     fn copy(
         &self,
-        shard: &str,
+        (shard, _): (&str, Option<&str>),
         key: CommitKey,
         shape: Files,
         files: &[CopyFile],
@@ -201,6 +201,7 @@ fn fixture() -> Fixture {
 fn ask(shard: u32) -> CopyConfirmRequest {
     CopyConfirmRequest {
         index_uuid: "uuid".to_owned(),
+        index_name: Some("logs".to_owned()),
         shard,
         term: 1,
         generation: 1,

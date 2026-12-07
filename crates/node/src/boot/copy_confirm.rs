@@ -122,7 +122,15 @@ pub(super) fn wire(
     std::thread::Builder::new()
         .name("holdings-reconcile".to_owned())
         .spawn(move || {
-            let Some(holdings) = reconciled(holdings, &copies.held_shards()) else {
+            let Some(holdings) = reconciled(
+                holdings,
+                &copies
+                    .held_shards()
+                    .into_iter()
+                    .map(|(shard, _)| shard)
+                    // ALLOC: one name a held shard, once at start.
+                    .collect::<Vec<_>>(),
+            ) else {
                 return;
             };
             let holder = Holder::new(

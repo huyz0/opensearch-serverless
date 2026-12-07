@@ -21,6 +21,13 @@ pub(in crate::boot) fn read(
 ) -> Result<Option<Settings>, String> {
     let dir = or("OSS_LOCAL_COPY_DIR", "");
     let confirm = confirm(or, bounded)?;
+    // A drain cannot yet evacuate a bucket member's copies (docs/specs/ebs-drain).
+    if confirm.is_some() && or("OSS_BUCKETS_ENABLED", "false") == "true" {
+        return Err(
+            "OSS_EBS_COPY_CONFIRM cannot be on with OSS_BUCKETS_ENABLED: a drain cannot evacuate bucket members yet"
+                .to_owned(),
+        );
+    }
     if dir.is_empty() {
         return match confirm {
             Some(_) => Err(
@@ -201,5 +208,21 @@ mod tests {
             let err = read_with(&vars).unwrap_err();
             assert!(err.contains(names), "{err}");
         }
+    }
+
+    // docs/specs/ebs-drain AC-2
+    #[test]
+    fn copy_confirmations_are_refused_with_buckets() {
+        let mut on = ON.to_vec();
+        on.push(("OSS_EBS_COPY_CONFIRM", "true"));
+        on.push(("OSS_BUCKETS_ENABLED", "true"));
+        let err = read_with(&on).unwrap_err();
+        assert!(err.contains("OSS_BUCKETS_ENABLED"), "{err}");
+        on.pop();
+        on.push(("OSS_BUCKETS_ENABLED", "false"));
+        assert!(read_with(&on).unwrap().unwrap().confirm.is_some());
+        let mut off = ON.to_vec();
+        off.push(("OSS_BUCKETS_ENABLED", "true"));
+        assert_eq!(read_with(&off).unwrap().unwrap().confirm, None);
     }
 }

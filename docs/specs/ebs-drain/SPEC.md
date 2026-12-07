@@ -33,6 +33,16 @@ Design after two independent reviews (both "build with changes", agreeing on eve
 
 Written with each sub-part.
 
+3a:
+
+- AC-1: A holder whose live lease lacks the `search` role neither counts towards `enough` nor is among `holders_to_ask`; with no writer copy (`None`), the rule's `min_copies` and `min_zones` are met by holders alone.
+- AC-2: `OSS_EBS_COPY_CONFIRM=true` with `OSS_BUCKETS_ENABLED=true` is refused at start, naming both settings; either alone starts as before.
+- AC-3: A confirm request carries the shard's index name under the `NAMED` flag (at most 255 bytes; an unknown flag bit, `NAMED` without a name, or a longer name is refused written or read; a request without it round-trips as before). The holder records the name in the shard's pin log (frame tag `SHARD_NAMED`; logs written before it replay with no name), keeps the first name it learns, and `held_shards()` returns it after a restart and after a log rewrite.
+
+A held shard whose log was started without a name (a log written before this change) is rewritten with the name by the first change a named request makes; an idle shard held since before the upgrade keeps no name until then and waits as `unknown_index`. The name is taken on trust: the drain checks that the descriptor it finds by that name has the shard's uuid before acting (3b).
+
+Rollout: holders are upgraded before writers (an older holder refuses the `NAMED` flag as malformed, so a newer writer's gated commits come back short until it is upgraded). The pin log format moves forward only: an older binary cannot read a `SHARD_NAMED` frame and discards that log, and with it the pins behind confirmations already counted, so a holder is not rolled back past this change while it holds confirmed copies.
+
 ## Cost
 
 Per held shard, once a drain: one commit-register GET, one more to confirm it is stable (and one per move), one descriptor GET per distinct index on a cold cache; one confirm call a request to each asked holder (transport only) and the holders' GETs of extents they lack (in hybrid mode, new cost when a target was not already a reader of the shard). Holdings: at most 1,024 chunk swaps at the end. No LIST. A drain of 100,000 shards: about 200,000 GETs plus descriptors, under $0.10 at S3 GET prices. Time: at 8 shards at once and a round trip plus copy each, tens of minutes to hours for a large node (estimate, not measured).

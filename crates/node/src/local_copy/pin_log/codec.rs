@@ -18,6 +18,7 @@ const TAG_SHARD: u8 = 1;
 const TAG_APPLY: u8 = 2;
 const TAG_RELEASE: u8 = 3;
 const TAG_RESTORE: u8 = 4;
+const TAG_SHARD_NAMED: u8 = 5;
 
 /// Appends one frame whose payload `write` puts in.
 ///
@@ -80,10 +81,19 @@ fn read_full(reader: &mut impl Read, buf: &mut [u8]) -> io::Result<bool> {
     }
 }
 
-/// Writes the shard frame's payload; `false` if the name is too long.
-pub(super) fn shard_payload(out: &mut Vec<u8>, shard: &str) -> bool {
-    out.push(TAG_SHARD);
-    put_str(out, shard)
+/// Writes the shard frame's payload, with the shard's index name when
+/// known; `false` if a name is too long.
+pub(super) fn shard_payload(out: &mut Vec<u8>, shard: &str, index: Option<&str>) -> bool {
+    match index {
+        None => {
+            out.push(TAG_SHARD);
+            put_str(out, shard)
+        }
+        Some(index) => {
+            out.push(TAG_SHARD_NAMED);
+            put_str(out, shard) && put_str(out, index)
+        }
+    }
 }
 
 /// Writes `op`'s payload; `false` if a key is too long.
@@ -147,7 +157,8 @@ fn put_runs(out: &mut Vec<u8>, runs: &[Run]) -> bool {
 /// A decoded frame.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Parsed {
-    Shard(String),
+    /// The shard, and its index name when the log knows it.
+    Shard(String, Option<String>),
     Op(Op<Run>),
 }
 
@@ -156,7 +167,11 @@ pub(super) enum Parsed {
 pub(super) fn parse(payload: &[u8], intern: &mut dyn FnMut(&str) -> Arc<str>) -> Option<Parsed> {
     let mut at = Cursor(payload);
     let parsed = match at.u8()? {
-        TAG_SHARD => Parsed::Shard(at.str()?.to_owned()),
+        TAG_SHARD => Parsed::Shard(at.str()?.to_owned(), None),
+        TAG_SHARD_NAMED => {
+            let shard = at.str()?.to_owned();
+            Parsed::Shard(shard, Some(at.str()?.to_owned()))
+        }
         TAG_APPLY => {
             let key = at.key()?;
             let files = match at.u8()? {

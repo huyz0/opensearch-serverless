@@ -883,4 +883,5 @@ src/local_copy/pin_log.rs	new		a held shard's pin log on local disk: appended an
 src/local_copy/pin_log/codec.rs	new		the pin log's CRC-checked frames and payloads
 src/local_copy/pin_log/tests.rs	new		unit tests of the pin log codec
 src/local_copy/tests/pin_restart.rs	new		tests of pins surviving a restart through their log
+src/local_copy/tests/pin_named.rs	new		tests of a held shard's index name surviving a restart
 src/boot/copy_confirm.rs	new		EBS mode copy confirmations wired at boot behind OSS_EBS_COPY_CONFIRM, on their own transport lane

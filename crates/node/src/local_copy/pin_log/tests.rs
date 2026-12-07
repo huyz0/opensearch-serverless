@@ -46,8 +46,14 @@ fn ac21_every_op_and_the_shard_round_trip() {
         assert_eq!(reread(&framed(&op)), Some(Parsed::Op(op)));
     }
     let mut out = Vec::new();
-    frame(&mut out, |p| shard_payload(p, "idx/3")).unwrap();
-    assert_eq!(reread(&out), Some(Parsed::Shard("idx/3".to_owned())));
+    frame(&mut out, |p| shard_payload(p, "idx/3", None)).unwrap();
+    assert_eq!(reread(&out), Some(Parsed::Shard("idx/3".to_owned(), None)));
+    out.clear();
+    frame(&mut out, |p| shard_payload(p, "idx/3", Some("logs"))).unwrap();
+    assert_eq!(
+        reread(&out),
+        Some(Parsed::Shard("idx/3".to_owned(), Some("logs".to_owned())))
+    );
 }
 
 #[test]
@@ -123,6 +129,6 @@ fn ac21_a_frame_past_its_bounds_is_refused_and_appends_nothing() {
         .map(|i| run(&format!("{}{i}", "k".repeat(1_000)), 0, 1))
         .collect();
     assert!(frame(&mut out, |p| op_payload(p, &Op::Restore(key(1, 1), many))).is_err());
-    assert!(frame(&mut out, |p| shard_payload(p, &"s".repeat(70_000))).is_err());
+    assert!(frame(&mut out, |p| shard_payload(p, &"s".repeat(70_000), None)).is_err());
     assert_eq!(out, vec![7u8], "nothing appended");
 }

@@ -5,9 +5,11 @@
 //! Only Rust nodes speak it; a Java node answers it with an unknown-action
 //! refusal. A request names the shard, the commit (its term and the
 //! register generation it is published over), whether its files are the
-//! commit's whole list or add to a base commit the holder holds (a flag;
-//! any other flag is refused, so a later meaning fails loudly on an older
-//! node), and at most [`MAX_CONFIRM_FILES`] extents of blobs within
+//! commit's whole list or add to a base commit the holder holds (the
+//! `OVER` flag), optionally the index's name (the `NAMED` flag, at most
+//! [`MAX_CONFIRM_NAME_BYTES`]; any other flag is refused, so a later
+//! meaning fails loudly on an older node: holders are upgraded before
+//! writers), and at most [`MAX_CONFIRM_FILES`] extents of blobs within
 //! [`MAX_CONFIRM_BYTES`]; [`split_files`] cuts a larger commit into
 //! requests. A confirmation names the holder's process, so the writer
 //! counts it only while that process's lease is live; the holder's zone
@@ -36,9 +38,15 @@ pub const MAX_CONFIRM_KEY_BYTES: usize = 1024;
 /// The longest index uuid a request names.
 pub const MAX_CONFIRM_UUID_BYTES: usize = 64;
 
+/// The longest index name a request names.
+pub const MAX_CONFIRM_NAME_BYTES: usize = 255;
+
 /// The wire flag of a request whose files add to a base commit, whose term
 /// and generation follow the flags.
 const FLAG_OVER: i64 = 1;
+
+/// The wire flag of a request that names its index, after the base.
+const FLAG_NAMED: i64 = 2;
 
 const CONFIRMED: u8 = 0;
 const REFUSED: u8 = 1;
@@ -50,6 +58,10 @@ pub struct CopyConfirmRequest {
     pub parent: TaskId,
     /// The index's uuid.
     pub index_uuid: String,
+    /// The index's name, at most [`MAX_CONFIRM_NAME_BYTES`]: a holder keeps
+    /// it with its pins, so a drain can find the shard's register. `None`
+    /// from a writer that does not send it.
+    pub index_name: Option<String>,
     /// The shard's number.
     pub shard: u32,
     /// The writer's term.
@@ -140,6 +152,17 @@ fn check_len(text: &str, max: usize) -> Result<(), WireError> {
     Ok(())
 }
 
+/// Checks an index name: not empty, at most [`MAX_CONFIRM_NAME_BYTES`].
+fn check_name(name: &str) -> Result<(), WireError> {
+    if name.is_empty() {
+        return Err(WireError::malformed(
+            "a copy confirm request",
+            "an index name is not empty",
+        ));
+    }
+    check_len(name, MAX_CONFIRM_NAME_BYTES)
+}
+
 fn write_u64(out: &mut Output<'_>, value: u64, what: &'static str) -> Result<(), WireError> {
     let value = i64::try_from(value)
         .map_err(|_| WireError::too_large(what, i64::MAX as usize, usize::MAX))?;
@@ -157,8 +180,9 @@ impl CopyConfirmRequest {
     /// # Errors
     ///
     /// [`WireError::TooLarge`] for more than [`MAX_CONFIRM_FILES`] files, a
-    /// uuid or key past its bound, a number past `i64::MAX`, or past the
-    /// writer's limit.
+    /// uuid, index name or key past its bound, a number past `i64::MAX`, or
+    /// past the writer's limit; [`WireError::Malformed`] for an empty index
+    /// name.
     pub fn write(&self, out: &mut Output<'_>) -> Result<(), WireError> {
         const WHAT: &str = "a copy confirm request";
         if self.files.len() > MAX_CONFIRM_FILES {
@@ -174,13 +198,20 @@ impl CopyConfirmRequest {
         out.vlong(i64::from(self.shard))?;
         write_u64(out, self.term, WHAT)?;
         write_u64(out, self.generation, WHAT)?;
-        match self.base {
-            None => out.vlong(0)?,
-            Some((term, generation)) => {
-                out.vlong(FLAG_OVER)?;
-                write_u64(out, term, WHAT)?;
-                write_u64(out, generation, WHAT)?;
-            }
+        let named = if self.index_name.is_some() {
+            FLAG_NAMED
+        } else {
+            0
+        };
+        let over = if self.base.is_some() { FLAG_OVER } else { 0 };
+        out.vlong(named | over)?;
+        if let Some((term, generation)) = self.base {
+            write_u64(out, term, WHAT)?;
+            write_u64(out, generation, WHAT)?;
+        }
+        if let Some(name) = &self.index_name {
+            check_name(name)?;
+            out.string(name)?;
         }
         // The count is at most 256, so it fits.
         out.vint(i32::try_from(self.files.len()).unwrap_or(i32::MAX))?;
@@ -198,9 +229,9 @@ impl CopyConfirmRequest {
     /// # Errors
     ///
     /// [`WireError::TooLarge`] for more than [`MAX_CONFIRM_FILES`] files or
-    /// a uuid or key past its bound; [`WireError::Malformed`] for a
-    /// negative number, a shard past 32 bits, an unknown flag, or bytes
-    /// left over.
+    /// a uuid, index name or key past its bound; [`WireError::Malformed`]
+    /// for a negative number, a shard past 32 bits, an unknown flag, the
+    /// name flag with a missing or empty name, or bytes left over.
     pub fn read(input: &mut Input<'_>) -> Result<Self, WireError> {
         const WHAT: &str = "a copy confirm request";
         let parent = TaskId::read(input)?;
@@ -210,10 +241,24 @@ impl CopyConfirmRequest {
             .map_err(|_| WireError::malformed(WHAT, "a shard fits 32 bits"))?;
         let term = read_u64(input, WHAT)?;
         let generation = read_u64(input, WHAT)?;
-        let base = match input.vlong(WHAT)? {
-            0 => None,
-            FLAG_OVER => Some((read_u64(input, WHAT)?, read_u64(input, WHAT)?)),
-            _ => return Err(WireError::malformed(WHAT, "only the base flag is defined")),
+        let flags = input.vlong(WHAT)?;
+        if flags & !(FLAG_OVER | FLAG_NAMED) != 0 {
+            return Err(WireError::malformed(
+                WHAT,
+                "only the base and name flags are defined",
+            ));
+        }
+        let base = if flags & FLAG_OVER == 0 {
+            None
+        } else {
+            Some((read_u64(input, WHAT)?, read_u64(input, WHAT)?))
+        };
+        let index_name = if flags & FLAG_NAMED == 0 {
+            None
+        } else {
+            let name = input.string(WHAT)?;
+            check_name(&name)?;
+            Some(name)
         };
         let count = usize::try_from(input.vint(WHAT)?)
             .map_err(|_| WireError::malformed(WHAT, "a count is not negative"))?;
@@ -233,6 +278,7 @@ impl CopyConfirmRequest {
         Ok(Self {
             parent,
             index_uuid,
+            index_name,
             shard,
             term,
             generation,
@@ -286,194 +332,4 @@ impl CopyConfirmResponse {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn bytes_of(write: impl FnOnce(&mut Output<'_>) -> Result<(), WireError>) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        write(&mut Output::new(&mut bytes, 1 << 20)).unwrap();
-        bytes
-    }
-
-    fn file(i: usize, key_len: usize) -> CopyFile {
-        let mut key = format!("segments/i#uuid#7/t=3/b{i}-");
-        key.extend(std::iter::repeat_n('k', key_len.saturating_sub(key.len())));
-        CopyFile {
-            key,
-            offset: u64::MAX >> 1,
-            len: u64::MAX >> 1,
-        }
-    }
-
-    fn request(files: Vec<CopyFile>) -> CopyConfirmRequest {
-        CopyConfirmRequest {
-            parent: TaskId::default(),
-            index_uuid: "u".repeat(MAX_CONFIRM_UUID_BYTES),
-            shard: u32::MAX,
-            term: u64::MAX >> 1,
-            generation: u64::MAX >> 1,
-            base: Some((u64::MAX >> 1, u64::MAX >> 1)),
-            files,
-        }
-    }
-
-    /// A request's header and its file count, then `rest` written after.
-    fn forged(
-        uuid: &str,
-        shard: i64,
-        flags: i64,
-        count: i32,
-        rest: impl FnOnce(&mut Output<'_>) -> Result<(), WireError>,
-    ) -> Vec<u8> {
-        bytes_of(|out| {
-            TaskId::default().write(out)?;
-            out.string(uuid)?;
-            out.vlong(shard)?;
-            out.vlong(0)?;
-            out.vlong(0)?;
-            out.vlong(flags)?;
-            out.vint(count)?;
-            rest(out)
-        })
-    }
-
-    fn reads(bytes: &[u8]) -> Result<CopyConfirmRequest, WireError> {
-        CopyConfirmRequest::read(&mut Input::new(bytes))
-    }
-
-    // docs/specs/ebs-copy-confirm AC-1
-    #[test]
-    fn a_split_commit_fits_its_peer_calls_and_round_trips() {
-        for (count, key_len) in [(1000, 30), (300, MAX_CONFIRM_KEY_BYTES), (1, 1)] {
-            let files: Vec<CopyFile> = (0..count).map(|i| file(i, key_len)).collect();
-            let batches = split_files(files.clone());
-            assert_eq!(batches.concat(), files, "in order, nothing lost");
-            for batch in batches {
-                assert!(!batch.is_empty() && batch.len() <= MAX_CONFIRM_FILES);
-                let request = request(batch);
-                let bytes = bytes_of(|out| request.write(out));
-                assert!(
-                    bytes.len() <= 64 << 10,
-                    "{} bytes for {key_len}-byte keys",
-                    bytes.len()
-                );
-                assert_eq!(reads(&bytes).unwrap(), request);
-            }
-        }
-        assert_eq!(
-            split_files((0..600).map(|i| file(i, 10)).collect()).len(),
-            3,
-            "by count"
-        );
-        assert_eq!(
-            split_files((0..120).map(|i| file(i, MAX_CONFIRM_KEY_BYTES)).collect()).len(),
-            3,
-            "by bytes: 59 keys of 1 KiB a request"
-        );
-        assert!(split_files(Vec::new()).is_empty());
-    }
-
-    // docs/specs/ebs-copy-confirm AC-1
-    #[test]
-    fn bad_requests_are_refused_written_or_read() {
-        let mut sink = Vec::new();
-        let mut out = Output::new(&mut sink, 1 << 20);
-        let over = request((0..=MAX_CONFIRM_FILES).map(|i| file(i, 10)).collect());
-        assert!(matches!(
-            over.write(&mut out),
-            Err(WireError::TooLarge { .. })
-        ));
-        let long_key = request(vec![file(0, MAX_CONFIRM_KEY_BYTES + 1)]);
-        assert!(matches!(
-            long_key.write(&mut out),
-            Err(WireError::TooLarge { .. })
-        ));
-        let long_uuid = CopyConfirmRequest {
-            index_uuid: "u".repeat(MAX_CONFIRM_UUID_BYTES + 1),
-            ..request(Vec::new())
-        };
-        assert!(matches!(
-            long_uuid.write(&mut out),
-            Err(WireError::TooLarge { .. })
-        ));
-        let huge = CopyConfirmRequest {
-            term: u64::MAX,
-            ..request(Vec::new())
-        };
-        assert!(huge.write(&mut out).is_err());
-
-        let no_files = |_: &mut Output<'_>| Ok(());
-        assert!(reads(&forged("u", 0, 0, 0, no_files)).is_ok());
-        let over = forged("u", 0, FLAG_OVER, 0, no_files);
-        assert!(reads(&over).is_err(), "the base flag without its base");
-        let whole = CopyConfirmRequest {
-            base: None,
-            ..request(Vec::new())
-        };
-        assert_eq!(reads(&bytes_of(|out| whole.write(out))).unwrap(), whole);
-        assert!(matches!(
-            reads(&forged("u", 0, 0, 257, no_files)),
-            Err(WireError::TooLarge { .. })
-        ));
-        let uuid = "u".repeat(MAX_CONFIRM_UUID_BYTES + 1);
-        assert!(matches!(
-            reads(&forged(&uuid, 0, 0, 0, no_files)),
-            Err(WireError::TooLarge { .. })
-        ));
-        assert!(
-            reads(&forged("u", i64::from(u32::MAX) + 1, 0, 0, no_files)).is_err(),
-            "a shard past 32 bits"
-        );
-        assert!(
-            matches!(
-                reads(&forged("u", 0, 2, 0, no_files)),
-                Err(WireError::Malformed { .. })
-            ),
-            "an unknown flag"
-        );
-        assert!(
-            reads(&forged("u", 0, 0, -1, no_files)).is_err(),
-            "a negative count"
-        );
-        let key = "k".repeat(MAX_CONFIRM_KEY_BYTES + 1);
-        let long = forged("u", 0, 0, 1, |out| {
-            out.string(&key)?;
-            out.vlong(0)?;
-            out.vlong(0)
-        });
-        assert!(matches!(reads(&long), Err(WireError::TooLarge { .. })));
-        let mut trailing = bytes_of(|out| request(vec![file(0, 10)]).write(out));
-        trailing.push(0);
-        assert!(reads(&trailing).is_err());
-    }
-
-    // docs/specs/ebs-copy-confirm AC-1
-    #[test]
-    fn each_answer_round_trips_and_unknown_ones_are_refused() {
-        let mut answers = vec![CopyConfirmResponse::Confirmed {
-            ephemeral_id: "e1".to_owned(),
-        }];
-        answers.extend(Refusal::ALL.into_iter().map(CopyConfirmResponse::Refused));
-        for answer in answers {
-            let bytes = bytes_of(|out| answer.write(out));
-            assert_eq!(
-                CopyConfirmResponse::read(&mut Input::new(&bytes)).unwrap(),
-                answer
-            );
-            let mut trailing = bytes.clone();
-            trailing.push(0);
-            assert!(CopyConfirmResponse::read(&mut Input::new(&trailing)).is_err());
-        }
-        assert_eq!(
-            Refusal::ALL.map(Refusal::code),
-            [0, 1, 2, 3, 4, 5, 6, 7, 8],
-            "codes are pinned"
-        );
-        for bad in [[2u8, 0], [REFUSED, 9]] {
-            assert!(
-                CopyConfirmResponse::read(&mut Input::new(&bad)).is_err(),
-                "{bad:?}"
-            );
-        }
-    }
-}
+mod tests;

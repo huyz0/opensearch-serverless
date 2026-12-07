@@ -123,6 +123,7 @@ fn request(index_uuid: &str) -> CopyConfirmRequest {
     CopyConfirmRequest {
         parent: TaskId::EMPTY,
         index_uuid: index_uuid.to_owned(),
+        index_name: Some("logs".to_owned()),
         shard: 0,
         term: 1,
         generation: 1,

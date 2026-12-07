@@ -1,6 +1,9 @@
 //! docs/specs/ebs-copy-confirm AC-2 to AC-5 over hand-built leases.
 
-use oss_cluster::copies::{Confirmation, CopyRule, enough, holders_to_ask};
+use oss_cluster::copies::{
+    Confirmation, CopyRule, enough, enough_with, holders_to_ask, holders_to_ask_with,
+};
+use oss_cluster::placement::ROLE_SEARCH;
 use oss_format::NodeLease;
 
 const NOW: i64 = 1_000_000;
@@ -13,6 +16,7 @@ fn lease(node: &str, ephemeral: &str, zone: Option<&str>) -> NodeLease {
         NOW.saturating_add(60_000),
     );
     lease.set_zone(zone.map(str::to_owned));
+    lease.set_roles([ROLE_SEARCH.to_owned()]);
     lease
 }
 
@@ -317,5 +321,63 @@ fn ac34_a_writer_with_no_zone_spans_one_zone_and_no_more() {
     assert!(
         !enough(two_zones, "w", &[ok("a1", "e-a1")], &members, NOW),
         "the writer's zone may be a"
+    );
+}
+
+// docs/specs/ebs-drain AC-1
+#[test]
+fn ac1_a_holder_without_the_search_role_neither_counts_nor_is_asked() {
+    let rule = CopyRule::new(2, 2).unwrap();
+    let mut members = fleet();
+    assert!(enough(rule, "w", &[ok("b1", "e-b1")], &members, NOW));
+    // b1 drains: its lease no longer says search.
+    members
+        .iter_mut()
+        .find(|l| l.node_id == "b1")
+        .unwrap()
+        .set_roles(Vec::<String>::new());
+    assert!(!enough(rule, "w", &[ok("b1", "e-b1")], &members, NOW));
+    let asked = holders_to_ask(rule, "w", &["b1", "c1"], &[], &members, NOW);
+    assert_eq!(asked, ["c1"]);
+}
+
+// docs/specs/ebs-drain AC-1
+#[test]
+fn ac1_with_no_writer_copy_the_rule_is_all_holders() {
+    let rule = CopyRule::new(2, 2).unwrap();
+    let members = fleet();
+    assert!(!enough_with(rule, None, &[ok("b1", "e-b1")], &members, NOW));
+    assert!(!enough_with(
+        rule,
+        None,
+        &[ok("a1", "e-a1"), ok("a2", "e-a2")],
+        &members,
+        NOW
+    ));
+    assert!(enough_with(
+        rule,
+        None,
+        &[ok("a1", "e-a1"), ok("b1", "e-b1")],
+        &members,
+        NOW
+    ));
+    let asked = holders_to_ask_with(rule, None, &["a1", "a2", "b1", "c1"], &[], &members, NOW);
+    assert_eq!(asked.len(), 2);
+    assert!(asked.contains(&"a1") && (asked.contains(&"b1") || asked.contains(&"c1")));
+    let one = CopyRule::new(1, 1).unwrap();
+    assert!(
+        !enough_with(one, None, &[], &members, NOW),
+        "nothing at all"
+    );
+    assert!(enough_with(one, None, &[ok("x", "e-x")], &members, NOW));
+    // With no writer, the one zone is spanned by a node that names one.
+    assert_eq!(
+        holders_to_ask_with(one, None, &["x", "a1"], &[], &members, NOW),
+        ["a1"]
+    );
+    // The drainer itself is excluded, whatever the ranking says.
+    assert_eq!(
+        holders_to_ask_with(rule, None, &["w", "b1", "a1"], &["w"], &members, NOW),
+        ["b1", "a1"]
     );
 }

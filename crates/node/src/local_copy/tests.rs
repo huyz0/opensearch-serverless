@@ -14,6 +14,7 @@ use super::{LocalCopies, Settings};
 
 mod evict;
 mod held;
+mod pin_named;
 mod pin_restart;
 
 const WAIT: Duration = Duration::from_secs(10);

@@ -33,7 +33,7 @@ fn hold(
     shape: Files,
     files: &[CopyFile],
 ) -> Result<(), CopyFailure> {
-    copies.copy("i/0", k, shape, files)
+    copies.copy(("i/0", Some("logs")), k, shape, files)
 }
 
 fn keeps(copies: &LocalCopies, k: CommitKey) -> bool {
@@ -280,6 +280,8 @@ fn ac22_a_growing_log_is_rewritten_and_replays_the_same() {
     assert!(keeps(&copies, key(1, 198)) && keeps(&copies, key(1, 199)));
     assert!(!keeps(&copies, key(1, 197)));
     assert_eq!(named(&copies), 2);
+    // docs/specs/ebs-drain AC-3: a rewritten log keeps the index name.
+    assert_eq!(copies.held_shards(), super::pin_named::logs_held());
 }
 
 // docs/specs/ebs-copy-confirm AC-20
@@ -451,7 +453,7 @@ fn ac22_replay_reproduces_the_live_pins_over_random_histories() {
                     } else {
                         Files::Over(key(1u64.saturating_add(rng.below(3)), g.saturating_sub(1)))
                     };
-                    let _ = copies.copy(shard, k, shape, &files);
+                    let _ = copies.copy((shard, None), k, shape, &files);
                 }
             }
         }

@@ -41,7 +41,7 @@ fn hold(
     shape: Files,
     files: &[CopyFile],
 ) -> Result<(), CopyFailure> {
-    copies.copy("i/0", k, shape, files)
+    copies.copy(("i/0", None), k, shape, files)
 }
 
 // docs/specs/ebs-copy-confirm AC-16

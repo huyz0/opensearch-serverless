@@ -5,8 +5,8 @@
 //! before the confirmation.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
 
 use oss_blob::ShardCopier;
 use oss_blob::copy::{Blob, local_key};
@@ -79,6 +79,8 @@ fn failure(refusal: PinRefusal) -> CopyFailure {
 pub(super) struct Held {
     pins: ShardPins<Run>,
     log: LogState,
+    /// The shard's index name, from a writer's request or the log.
+    index: Option<Arc<str>>,
 }
 
 /// The held shards' pinned sets, and the entries they store in all.
@@ -129,7 +131,7 @@ pub(super) fn restore(files: &PinFiles, shared: &Shared) -> std::io::Result<u64>
     let replayed = files.replay()?;
     let mut named = shared.named.lock().unwrap_or_else(PoisonError::into_inner);
     let mut pins = shared.pins.lock().unwrap_or_else(PoisonError::into_inner);
-    for (shard, replayed_pins, log) in replayed.shards {
+    for (shard, index, replayed_pins, log) in replayed.shards {
         let pinned = replayed_pins.pinned();
         let name = held_name(&shard);
         if named.pin(&name, &borrowed(&pinned), usize::MAX).is_none() {
@@ -151,6 +153,7 @@ pub(super) fn restore(files: &PinFiles, shared: &Shared) -> std::io::Result<u64>
             Held {
                 pins: shared_keys,
                 log,
+                index: index.map(Arc::from),
             },
         );
     }
@@ -175,7 +178,7 @@ impl LocalCopies {
     /// copies count.
     fn pin(
         &self,
-        shard: &str,
+        (shard, index): (&str, Option<&str>),
         key: CommitKey,
         shape: Files,
         files: &[CopyFile],
@@ -201,6 +204,13 @@ impl LocalCopies {
         let pins = &mut *pins;
         // ALLOC: one entry a held shard, bounded by the pins' share of the index.
         let held = pins.by_shard.entry(shard.to_owned()).or_default();
+        if held.index.is_none() && index.is_some() {
+            // ALLOC: the index name, once a held shard.
+            held.index = index.map(Arc::from);
+            // A log started without the name (before writers sent it) is
+            // rewritten with it by this request's change.
+            held.log.stale |= held.log.len > 0;
+        }
         let others = pins.stored.saturating_sub(held.pins.stored());
         let mut next = held.pins.clone();
         let mut result = next
@@ -226,7 +236,10 @@ impl LocalCopies {
         } else {
             (next.sets() != held.pins.sets()).then_some(Op::Release(key.generation))
         };
-        let pending = match op.map(|op| self.pin_files.record(shard, &mut held.log, &op, &next)) {
+        let pending = match op.map(|op| {
+            self.pin_files
+                .record((shard, held.index.as_deref()), &mut held.log, &op, &next)
+        }) {
             None => None,
             Some(Ok(pending)) => pending,
             Some(Err(_)) => {
@@ -369,10 +382,11 @@ impl LocalCopies {
     }
 
     /// The shards this process keeps pinned sets of, as the holdings
-    /// record names them: what a restarted process records before it
-    /// confirms anything. A shard with a pin counts even if a file of its
-    /// set is missing, so the record errs towards more repair.
-    pub fn held_shards(&self) -> Vec<String> {
+    /// record names them, each with its index name when known: what a
+    /// restarted process records before it confirms anything, and what a
+    /// drain evacuates. A shard with a pin counts even if a file of its set
+    /// is missing, so the record errs towards more repair.
+    pub fn held_shards(&self) -> Vec<(String, Option<Arc<str>>)> {
         let pins = self
             .shared
             .pins
@@ -381,8 +395,8 @@ impl LocalCopies {
         pins.by_shard
             .iter()
             .filter(|(_, held)| !held.pins.is_empty())
-            .map(|(shard, _)| shard.clone())
-            // ALLOC: one name a held shard, once at start.
+            .map(|(shard, held)| (shard.clone(), held.index.clone()))
+            // ALLOC: one name a held shard, once a walk.
             .collect()
     }
 
@@ -419,14 +433,14 @@ impl LocalCopies {
 impl CopyFiles for LocalCopies {
     fn copy(
         &self,
-        shard: &str,
+        (shard, index): (&str, Option<&str>),
         key: CommitKey,
         shape: Files,
         files: &[CopyFile],
     ) -> Result<(), CopyFailure> {
         // Every extent the commit's set holds: an increment's base too, so
         // a base whose copy never finished is copied now.
-        let (set, pending) = self.pin(shard, key, shape, files)?;
+        let (set, pending) = self.pin((shard, index), key, shape, files)?;
         if let Some(pending) = pending
             && self.pin_files.sync(pending).is_err()
         {
