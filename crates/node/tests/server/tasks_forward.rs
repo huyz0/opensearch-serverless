@@ -457,3 +457,33 @@ fn every_peer_wave_is_cancelled_before_any_completion_wait() {
     assert_eq!(waves.cancelled.load(Ordering::SeqCst), PEERS);
     assert_eq!(waves.waited.load(Ordering::SeqCst), PEERS);
 }
+
+#[test]
+fn bulk_cancel_reports_a_missing_task_on_the_receiving_node() {
+    let r = rig_as("local");
+    let before = requests(&r);
+    let reply = call(
+        &r,
+        "POST",
+        "/_tasks/_cancel?task_id=local:9223372036854775807",
+        None,
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let body: serde_json::Value = serde_json::from_str(&reply.text()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "nodes": {},
+            "node_failures": [{
+                "type": "failed_node_exception",
+                "reason": "Failed node [local]",
+                "node_id": "local",
+                "caused_by": {
+                    "type": "resource_not_found_exception",
+                    "reason": "task [local:9223372036854775807] is not found"
+                }
+            }]
+        })
+    );
+    assert_eq!(requests(&r), before);
+}

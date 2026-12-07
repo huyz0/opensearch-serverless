@@ -11,3 +11,5 @@ Stock OpenSearch 3.10.0 returned the recorded group shapes, selector errors and 
 - AC-7: `bulk_cancel_checks_the_stock_cluster_action` grants the stock action and tests denial for a user with task listing permissions. `a_forwarded_bulk_cancellation_observes_the_same_owner_scope` checks ownership at the receiving registry.
 
 `bulk_cancel_reports_a_missing_task_on_a_live_peer` reproduces the stock HTTP 200 response with empty node groups and a nested resource-not-found cause without an extra object-store request. `selects_a_lease_by_name_ipv6_host_or_zone` and `role_filters_follow_selector_order_and_stock_boolean_rules` exercise host, name, attribute and ordered role selection. `unreadable_peers_do_not_discard_the_successful_task_group` checks that a malformed or oversized peer response preserves successful groups.
+
+`bulk_cancel_reports_a_missing_task_on_the_receiving_node` checks the nested stock failure for a missing local task when the task selector is given, including the largest signed task number.

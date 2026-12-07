@@ -153,3 +153,70 @@ fn snapshot_status_distinguishes_partial_and_failed_captures() {
         assert_eq!(shards["1"]["stage"], "FAILURE");
     }
 }
+
+#[test]
+fn snapshot_status_reports_combined_selector_validation_and_numeric_time_errors() {
+    use serde_json::json;
+
+    let r = rig_with(roomy());
+    let meter = r.store.meter();
+    let before = S3Op::ALL.map(|op| meter.count(op));
+    let combined = call(&r, "GET", "/_snapshot/_status?snapshot=a,b&index=logs");
+    assert_eq!(combined.status, 400, "{}", combined.text());
+    let combined: Value = serde_json::from_str(&combined.text()).unwrap();
+    assert_eq!(
+        combined["error"]["type"],
+        "action_request_validation_exception"
+    );
+    assert_eq!(
+        combined["error"]["reason"],
+        concat!(
+            "Validation Failed: 1: index list filter is supported only when a single ",
+            "'repository' is passed, but found 'repository' param = [_all];",
+            "2: index list filter is supported only when a single 'snapshot' is passed, ",
+            "but found 'snapshot' param = [[a, b]];",
+        )
+    );
+
+    let timeout = call(&r, "GET", "/_snapshot/_status?master_timeout=nopems");
+    assert_eq!(timeout.status, 400, "{}", timeout.text());
+    let timeout: Value = serde_json::from_str(&timeout.text()).unwrap();
+    assert_eq!(timeout["error"]["type"], "illegal_argument_exception");
+    assert_eq!(timeout["error"]["reason"], "failed to parse [nopems]");
+    assert_eq!(
+        timeout["error"]["caused_by"],
+        json!({"type":"number_format_exception","reason":"For input string: \"nope\""})
+    );
+    for selector in ["%20", "bad%2Frepo"] {
+        let empty = call(
+            &r,
+            "GET",
+            &format!("/_snapshot/_status?repository={selector}"),
+        );
+        assert_eq!(
+            (empty.status, empty.text().as_str()),
+            (200, r#"{"snapshots":[]}"#)
+        );
+    }
+    assert_eq!(S3Op::ALL.map(|op| meter.count(op)), before);
+}
+
+#[test]
+fn snapshot_status_refuses_an_oversized_shard_projection() {
+    use oss_blob::SliceSource;
+
+    let r = rig_with(roomy());
+    seed(&r);
+    let key = oss_format::snapshot_legacy_key("", "backups", "too-wide").unwrap();
+    let record = br#"{"repo":"backups","name":"too-wide","uuid":"snapuuid00000000000004","shallow":true,"start_time_in_millis":1,"end_time_in_millis":2,"indices":{"logs":{"uuid":"uuidlogs0000000000000A","number_of_shards":4097,"shards":[]}}}"#;
+    r.store
+        .put(&key, &mut SliceSource::new(record), &mut [0; 4096])
+        .expect("legacy snapshot");
+    let listed = r.store.meter().count(S3Op::List);
+    let reply = call(&r, "GET", "/_snapshot/backups/too-wide/_status");
+    assert_eq!(reply.status, 429, "{}", reply.text());
+    let value: Value = serde_json::from_str(&reply.text()).unwrap();
+    assert_eq!(value["error"]["type"], "circuit_breaking_exception");
+    assert!(value.get("snapshots").is_none());
+    assert_eq!(r.store.meter().count(S3Op::List), listed);
+}
