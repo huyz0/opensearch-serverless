@@ -1,0 +1,5 @@
+<target ID="target" a="x y z">
+  line one
+  line two
+&lt;raw&gt;&amp;
+</target>

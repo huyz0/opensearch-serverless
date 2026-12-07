@@ -26,6 +26,7 @@ members = [
     "crates/node",
     "crates/compat",
     "crates/chunkjson",
+    "crates/xmldsig",
     "crates/ext",
     "crates/ext-wasm",
     "crates/ext-grpc",
@@ -74,6 +75,7 @@ oss-transport = { path = "crates/transport" }
 oss-rest = { path = "crates/rest" }
 oss-doc = { path = "crates/doc" }
 chunkjson = { path = "crates/chunkjson" }
+oss-xmldsig = { path = "crates/xmldsig" }
 # A struct that owns a value and what borrows it, in safe code.
 self_cell = "1"
 # Password hashes of internal users, as the security plugin stores them (bcrypt, `$2b$`).

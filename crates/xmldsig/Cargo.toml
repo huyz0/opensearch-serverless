@@ -1,0 +1,22 @@
+[package]
+name = "oss-xmldsig"
+description = "A strict XML parser, exclusive canonicalisation and enveloped XML-DSig verification for one narrow profile, as SAML responses use it"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+publish = false
+repository = "https://github.com/huyz0/opensearch-serverless"
+
+# No dependency on any other crate of this workspace, so the crate can move to
+# its own repository unchanged. Every external dependency is pinned exactly.
+[dependencies]
+# RSA and ECDSA signature checks and SHA-2 digests.
+ring = "=0.17.14"
+# Reads the public key out of an X.509 certificate.
+x509-parser = { version = "=0.17.0", default-features = false }
+# DigestValue and SignatureValue.
+base64 = "=0.22.1"
+
+[lints]
+workspace = true
