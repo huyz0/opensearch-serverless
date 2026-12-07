@@ -28,3 +28,10 @@ Per request: one string compare on index names and, when a tenant is set, one na
 ## Alternatives rejected
 
 Rewriting in each handler (one miss crosses tenants); a pre-routing proxy (cannot see bodies or the route); creating indices when a tenant is configured (scales with configured tenants); creating in the writer (it would need templates and mappings); keeping the 501.
+
+## Amendment: what the first build does (2026-12-07)
+
+- `_msearch` is served (headers are mapped through the same map); scroll, PIT, aliases, settings writes, templates and every other route naming a Dashboards index are 501.
+- `PUT tenancy/config` does not store anything yet: it answers 501 and names the cluster settings. The settings are `serverless.security.multitenancy.enabled` (default false) and `.private_tenant_enabled` (default true). `default_tenant` and `preferred_tenants` stay empty.
+- The checked-index memory is keyed by the exact tenant, so a tenant whose name collides with another's is checked again and gets 409 (found by a test that failed first).
+- Request bodies on routes outside the allowlist (`_reindex` sources, `more_like_this` documents) are not mapped, as on stock; `terms` lookups are already refused with security on.

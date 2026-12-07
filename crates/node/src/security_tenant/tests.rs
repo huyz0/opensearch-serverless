@@ -97,3 +97,34 @@ fn a_private_name_cannot_supply_or_upgrade_shared_global_access() {
         Err(Refusal::Unsupported)
     );
 }
+
+#[test]
+fn an_enabled_view_serves_held_tenants_and_the_private_switch_gates_the_users_own() {
+    let config = Config::default();
+    let who = Who::stored("u");
+    let admin_view = View {
+        enabled: true,
+        private: true,
+    };
+    // A user holds their own private tenant, never a stored one they were not granted.
+    assert_eq!(
+        access(&config, who, RequestedTenant::Named("private"), admin_view),
+        Ok(Some(true))
+    );
+    assert!(matches!(
+        access(&config, who, RequestedTenant::Named("nope"), admin_view),
+        Err(Refusal::Forbidden(_))
+    ));
+    let no_private = View {
+        enabled: true,
+        private: false,
+    };
+    assert!(matches!(
+        access(&config, who, RequestedTenant::Named("private"), no_private),
+        Err(Refusal::Forbidden(_))
+    ));
+    assert_eq!(
+        access(&config, who, RequestedTenant::Named("private"), View::OFF),
+        Err(Refusal::Unsupported)
+    );
+}

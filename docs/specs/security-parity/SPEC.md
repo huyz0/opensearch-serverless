@@ -50,7 +50,7 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 - AC-15.2: a request naming `.kibana_<other>` shapes, a comma list or an unlisted route naming a Dashboards index under a tenant is refused 501 and changes nothing.
 - AC-15.3: two tenants whose names share a Java hash or a sanitized suffix get different indices or a 409, never shared objects.
 - AC-15.4: the tenant index is made on the first write only; a read of a missing one is `index_not_found` and makes nothing; a warm tenant adds zero store requests and bytes; two nodes over one emulator agree; an idle tenant costs zero.
-- AC-15.5: `PUT tenancy/config` stores four persisted cluster settings, `GET` and `dashboardsinfo` report them, and tenancy off (the default) keeps today's 501.
+- AC-15.5: two persisted cluster settings turn tenancy on and the private tenant on or off, `GET tenancy/config` and `dashboardsinfo` report them, and tenancy off (the default) keeps today's 501. `PUT tenancy/config` storing them is not built yet (it answers 501 naming the settings).
 - AC-15.6: the authorizer checks the original `.kibana*` name against roles, plus tenant membership and read-only; a role pattern `.kibana_*` does not reach another tenant's index.
 
 Decision record: [ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md).
