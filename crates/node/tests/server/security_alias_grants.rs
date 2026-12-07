@@ -68,6 +68,10 @@ fn a_grant_on_an_index_serves_a_search_and_count_through_its_alias_and_nothing_e
     for (target, reply) in &refused {
         assert_eq!(reply.0, 403, "{target}: {reply:?}");
         assert_eq!(reply.1, refused[0].1.1, "{target} answers differently");
+        assert!(
+            reply.1.contains("security_exception"),
+            "{target}: {reply:?}"
+        );
     }
 }
 

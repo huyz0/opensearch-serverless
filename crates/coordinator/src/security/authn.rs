@@ -156,22 +156,24 @@ fn array<'a>(out: &mut String, items: impl Iterator<Item = &'a str>) {
     out.push(']');
 }
 
-/// The body of the `403` a user is refused an `action` with, as the stock
-/// plugin answers it.
-pub fn forbidden<'a>(config: &'a Config, who: impl Into<Who<'a>>, action: &str) -> String {
+/// The reason text of the stock `403` for `who` and `action`.
+pub fn forbidden_reason<'a>(config: &'a Config, who: impl Into<Who<'a>>, action: &str) -> String {
     let who = who.into();
     let name = who.name;
     let backend = config.backend_roles_of(who);
     // ALLOC: one answer a request, bounded by the stored document.
+    format!(
+        "no permissions for [{action}] and User [name={name}, backend_roles=[{}], requestedTenant=null]",
+        backend.join(", ")
+    )
+}
+
+/// The body of the `403` a user is refused an `action` with, as the stock
+/// plugin answers it.
+pub fn forbidden<'a>(config: &'a Config, who: impl Into<Who<'a>>, action: &str) -> String {
+    // ALLOC: one answer a request, bounded by the stored document.
     let mut reason = String::new();
-    write_str(
-        &mut reason,
-        // ALLOC: one answer a request, bounded by the stored document.
-        &format!(
-            "no permissions for [{action}] and User [name={name}, backend_roles=[{}], requestedTenant=null]",
-            backend.join(", ")
-        ),
-    );
+    write_str(&mut reason, &forbidden_reason(config, who, action));
     // ALLOC: one message on a refused request.
     format!(
         r#"{{"error":{{"root_cause":[{{"type":"security_exception","reason":{reason}}}],"type":"security_exception","reason":{reason}}},"status":403}}"#
