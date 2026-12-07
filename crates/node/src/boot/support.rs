@@ -217,6 +217,7 @@ pub(super) fn apply_janitor_and_hibernation(
     node.security_admin.clone_from(&config.security_admin);
     node.security_jwt.clone_from(&config.security_jwt);
     node.security_ldap.clone_from(&config.security_ldap);
+    node.security_saml.clone_from(&config.security_saml);
     node.security_front.clone_from(&config.security_front);
     node.security_refresh_millis = config.security_refresh_millis;
     node.security_audit.clone_from(&config.security_audit);

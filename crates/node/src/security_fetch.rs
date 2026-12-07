@@ -40,6 +40,12 @@ pub fn allowed(url: &str) -> bool {
 /// The real fetcher: one agent, no redirects, no proxy, no idle connections.
 #[must_use]
 pub fn http_fetch() -> Fetch {
+    http_fetch_limited(MAX_BODY)
+}
+
+/// [`http_fetch`] reading at most `limit` bytes of an answer.
+#[must_use]
+pub fn http_fetch_limited(limit: u64) -> Fetch {
     let config = Config::builder()
         .max_redirects(0)
         .proxy(None)
@@ -58,7 +64,7 @@ pub fn http_fetch() -> Fetch {
         response
             .body_mut()
             .with_config()
-            .limit(MAX_BODY)
+            .limit(limit)
             .read_to_vec()
             .map_err(|e| e.to_string())
     })
@@ -135,6 +141,14 @@ mod tests {
         let exact = vec![b'x'; usize::try_from(MAX_BODY).expect("fits")];
         let url = once(answer("200 OK", "", &exact));
         assert_eq!(http_fetch()(&url).expect("at the bound").len(), exact.len());
+    }
+
+    #[test]
+    fn a_limited_fetcher_reads_up_to_its_own_bound() {
+        let url = once(answer("200 OK", "", b"12345"));
+        assert!(http_fetch_limited(4)(&url).is_err());
+        let url = once(answer("200 OK", "", b"1234"));
+        assert_eq!(http_fetch_limited(4)(&url).expect("at the bound"), b"1234");
     }
 
     // docs/specs/security-complete AC-30

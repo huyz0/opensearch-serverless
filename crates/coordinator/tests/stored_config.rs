@@ -138,3 +138,20 @@ fn the_stored_text_round_trips() {
     assert_eq!(StoredConfig::from_stored(stored.as_bytes()), cfg);
     assert!(cfg.flag("multi_rolespan_enabled", true));
 }
+
+// docs/specs/security-parity AC-57
+#[test]
+fn a_stored_saml_domain_is_read_and_skips_its_users() {
+    let saml = r#"{"authentication_backend":{"type":"noop"},"http_authenticator":{"type":"saml","challenge":true},"http_enabled":true,"order":5,"skip_users":["svc"]}"#;
+    let cfg = StoredConfig::from_body(body(&format!(r#""saml_auth_domain":{saml}"#)).as_bytes())
+        .expect("valid");
+    assert!(cfg.allows(DomainKind::Saml, Some("alice")));
+    assert!(!cfg.allows(DomainKind::Saml, Some("svc")));
+    assert!(
+        !cfg.allows(DomainKind::Jwt, Some("alice")),
+        "only saml is listed"
+    );
+    let basic_only =
+        StoredConfig::from_body(body(&format!(r#""b":{BASIC}"#)).as_bytes()).expect("valid");
+    assert!(!basic_only.allows(DomainKind::Saml, Some("alice")));
+}

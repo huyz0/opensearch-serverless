@@ -27,7 +27,10 @@ pub(super) fn deny(
     wants_open: bool,
     has_body: bool,
 ) -> bool {
-    let challenge = denial.challenge.map(|c| [("www-authenticate", c)]);
+    let challenge = denial
+        .challenge
+        .as_deref()
+        .map(|c| [("www-authenticate", c)]);
     let sent = resp
         .start(
             denial.status,

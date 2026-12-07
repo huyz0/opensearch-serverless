@@ -52,6 +52,8 @@ pub enum DomainKind {
     Jwt,
     /// A bearer token from an OpenID Connect provider.
     Openid,
+    /// A bearer token exchanged for a SAML response.
+    Saml,
 }
 
 /// What one stored domain says.
@@ -107,6 +109,7 @@ fn kind_of(name: &str, domain: &Json) -> Result<DomainKind, Answer> {
         (Some("basic"), None | Some("intern" | "internal")) => Ok(DomainKind::Basic),
         (Some("jwt"), _) => Ok(DomainKind::Jwt),
         (Some("openid"), _) => Ok(DomainKind::Openid),
+        (Some("saml"), _) => Ok(DomainKind::Saml),
         // ALLOC: error path; one message.
         (Some(other), _) => Err(bad(&format!(
             "authc domain [{name}] has an authenticator of type [{other}] that this server does not provide"

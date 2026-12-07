@@ -61,6 +61,10 @@ writer = [
     "dep:zip",
     "dep:serde",
     "dep:serde_json",
+    "dep:oss-xmldsig",
+    "dep:jiff",
+    "dep:base64",
+    "dep:flate2",
 ]
 # The Kubernetes membership provider (docs/adr/0105): endpoint slices over ureq, off by default.
 kubernetes = ["dep:ureq", "dep:serde_json", "dep:oss-cluster"]
@@ -90,6 +94,12 @@ serde = { version = "=1.0.229", features = ["derive"], optional = true }
 # A forwarded search's query as the JSON the reader parses.
 serde_json = { version = "=1.0.145", optional = true }
 jiff = { workspace = true, optional = true }
+# SAML responses: the strict XML parser and signature check (docs/adr/0146).
+oss-xmldsig = { workspace = true, optional = true }
+# SAML: the response, the AuthnRequest and the exchanged token's parts.
+base64 = { version = "=0.22.1", optional = true }
+# SAML: the redirect binding deflates the AuthnRequest.
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"], optional = true }
 oss-ext = { workspace = true }
 oss-ext-wasm = { workspace = true, optional = true }
 oss-ext-native = { workspace = true, optional = true }

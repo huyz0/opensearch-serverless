@@ -64,6 +64,8 @@ pub struct Config {
     pub security_jwt: Option<crate::security_setting::JwtSettings>,
     /// The LDAP domain, when configured.
     pub security_ldap: Option<crate::security_ldap::LdapSettings>,
+    /// The SAML domain, when configured.
+    pub security_saml: Option<crate::security_saml::settings::SamlSettings>,
     /// The trusted-proxy and anonymous domains.
     pub security_front: crate::security_setting::FrontSettings,
     /// The secret a front presents with a verified client-certificate name; none without a front that verifies certificates.
@@ -228,6 +230,7 @@ impl Config {
             security_admin: None,
             security_jwt: None,
             security_ldap: None,
+            security_saml: None,
             security_front: crate::security_setting::FrontSettings::default(),
             trusted_secret: None,
             security_audit: crate::security_setting::AuditSettings::default(),
