@@ -102,6 +102,8 @@ Not in slice 14: stock's permission-list tokens (needs an authorizer change, a f
 
 - AC-79: with `do_not_fail_on_forbidden` stored true, a `_search` or `_count` over a list of names reads only the names the caller may read (a name with no grant, or a system index, is dropped before the list is resolved); with it false the request is refused; a list with nothing left to read is refused even with `do_not_fail_on_forbidden_empty` (that answer is only for `_msearch` items). Other filtered routes (explain, term vectors) still refuse a list with a forbidden name. No store requests are added: the list is narrowed by name from the configuration snapshot. Test: `a_search_and_a_count_over_a_list_drop_forbidden_names_only_when_configured` (crates/node/tests/server/security_dnff_lists.rs).
 
+- AC-80: the notifications routes take the stock plugin's cluster actions (`cluster:admin/opensearch/notifications/configs/{create,update,delete,get}`, `.../features`, `.../channels/get`) instead of `all_access`; a role holding one reaches only the routes it names, and the test send (`/feature/test/{id}`, an outbound call) stays `all_access`. The handlers read and write the plugin's own documents, so the cluster action cannot exceed the caller's index grants. No store requests are added. Test: `a_notifications_action_opens_only_its_own_routes` (crates/node/tests/server/security_notifications_actions.rs).
+
 Cost of these: no store request is added; `_msearch` pays one scope computation per item and holds one item's filter at a time.
 ### Slice 15 ([ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md))
 

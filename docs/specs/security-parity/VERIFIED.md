@@ -68,3 +68,4 @@
 - AC-77: `a_dls_user_opens_a_point_in_time_and_searches_it_without_an_index`
 - AC-78: `a_query_takes_an_internal_attribute_and_a_user_without_it_is_refused`, `an_attribute_is_escaped_into_a_string_and_a_missing_one_refuses`, `an_attribute_outside_a_string_refuses`
 - AC-79: `a_search_and_a_count_over_a_list_drop_forbidden_names_only_when_configured`
+- AC-80: `a_notifications_action_opens_only_its_own_routes`
