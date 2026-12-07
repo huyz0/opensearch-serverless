@@ -5,10 +5,13 @@
 //! alias, so a literal index costs what it always did.
 
 use oss_meta::{MetaError, Target};
-use oss_rest::RestError;
+use oss_rest::{Request, RestError};
 
 use super::managed::{MAX_NAMES, index_missing};
 use super::{IsmService, bad, failed};
+
+/// The most indices an index-less explain lists.
+const MAX_PAGE: usize = 100;
 
 /// A named index and its uuid and creation date, `None` when it has no record.
 type Named = (String, Option<(String, i64)>);
@@ -90,5 +93,40 @@ impl IsmService {
                     .ok_or_else(|| index_missing(&name))
             })
             .collect()
+    }
+
+    /// The managed indices an index-less explain lists: a page of the names
+    /// in the managed set (one read of its marker), in name order, and how
+    /// many indices are managed in all.
+    ///
+    /// # Errors
+    ///
+    /// 400 for a `queryString` or a paging value that is not a number.
+    pub(super) fn managed_page(
+        &self,
+        req: &Request<'_>,
+        marker: &mut [u8],
+    ) -> Result<(Vec<String>, u32), RestError> {
+        let number = |name: &str, default: usize| -> Result<usize, RestError> {
+            req.param(name).map_or(Ok(default), |v| {
+                v.parse::<usize>()
+                    .map_err(|_| bad(format!("[{name}] must be a number")))
+            })
+        };
+        if req.param("queryString").is_some_and(|q| !q.is_empty()) {
+            return Err(bad("queryString is not served: name the indices"));
+        }
+        let (from, size) = (number("from", 0)?, number("size", 20)?.min(MAX_PAGE));
+        let mut names = self
+            .set_of(oss_format::DocKind::IsmManaged)?
+            .names(marker)
+            .map_err(|e| failed(&e))?;
+        names.sort_unstable();
+        if req.param("sortOrder").is_some_and(|o| o == "desc") {
+            names.reverse();
+        }
+        let all = u32::try_from(names.len()).unwrap_or(u32::MAX);
+        // ALLOC: one name a listed index, at most MAX_PAGE.
+        Ok((names.into_iter().skip(from).take(size).collect(), all))
     }
 }
