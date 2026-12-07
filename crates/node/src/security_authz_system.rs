@@ -40,6 +40,30 @@ impl SystemGuard {
     }
 }
 
+/// Whether the stored `key` of the configuration's `dynamic` object is true.
+fn flag(config: &Config, key: &str) -> bool {
+    matches!(
+        config.stored().dynamic().and_then(|d| d.get(key)),
+        Some(oss_doc::mapping::json::Json::Bool(true))
+    )
+}
+
+impl SystemGuard {
+    /// Whether the configuration drops forbidden names from a list instead
+    /// of refusing it (`do_not_fail_on_forbidden`).
+    #[must_use]
+    pub fn drops_forbidden(config: &Config) -> bool {
+        flag(config, "do_not_fail_on_forbidden")
+    }
+
+    /// Whether a list with nothing left to read answers empty instead of
+    /// refusing (`do_not_fail_on_forbidden_empty`).
+    #[must_use]
+    pub fn empty_when_none_left(config: &Config) -> bool {
+        flag(config, "do_not_fail_on_forbidden_empty")
+    }
+}
+
 impl Default for SystemGuard {
     fn default() -> Self {
         Self::new("")

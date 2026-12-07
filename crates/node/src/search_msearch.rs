@@ -23,7 +23,7 @@ use oss_rest::{
 use oss_reader::dsl::url_params::UrlParams;
 
 use super::multi::{NO_HITS, parse_flag};
-use super::scope::{ItemScope, ReadView};
+use super::scope::{ItemScope, ItemView, ReadView};
 use super::uri_query::route::Route;
 use super::{Answer, SearchService, bad_request};
 
@@ -230,21 +230,32 @@ impl<'s, 'r, 'a, S: BlobStore + 'static> Items<'s, 'r, 'a, S> {
     /// anything is resolved, so a refusal tells nothing of what exists, then
     /// run under its own view.
     fn item(&self, header: &Header) -> Vec<u8> {
-        let view = match &self.scope {
+        let item = match &self.scope {
             Some(scope) => {
                 let names: Vec<&str> = std::iter::once(header.index.as_str()).collect();
                 match scope.scope(&names) {
-                    Ok(view) => view,
+                    Ok(item) => item,
                     Err(e) => return rest_item(&e),
                 }
             }
-            None => None,
+            None => ItemView::default(),
         };
+        let view = item.view;
         if let Some(view) = &view
             && let Err(answer) = view.check_body(&self.body)
         {
             return answer_item(answer);
         }
+        // A list the configuration lets drop its forbidden names reads the rest.
+        let narrowed;
+        let header = match &item.only {
+            Some(only) if only.is_empty() => return Self::answered(Ok(NO_HITS.to_vec())),
+            Some(only) => {
+                narrowed = header.with_index(only.clone());
+                &narrowed
+            }
+            None => header,
+        };
         match self.item_targets(header) {
             Err(e) => rest_item(&e),
             Ok(targets) if targets.is_empty() => Self::answered(Ok(NO_HITS.to_vec())),

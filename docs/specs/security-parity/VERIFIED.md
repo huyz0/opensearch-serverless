@@ -32,3 +32,4 @@
 - AC-73: `each_msearch_item_is_checked_by_name_and_carries_its_own_scope`, `msearch_needs_its_cluster_action`
 - AC-74: `a_read_everything_user_cannot_name_a_system_index`
 - AC-75: `a_grant_on_an_alias_serves_a_search_through_it_with_its_own_filter`
+- AC-76: `an_msearch_item_drops_forbidden_names_when_the_configuration_says_so`

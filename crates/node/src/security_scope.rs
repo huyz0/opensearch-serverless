@@ -7,7 +7,7 @@ use std::sync::Arc;
 use oss_coordinator::security::Who;
 use oss_rest::{Request, RestError};
 
-use crate::search::scope::{ItemScope, ReadScope, ReadView};
+use crate::search::scope::{ItemScope, ItemView, ReadScope, ReadView};
 use crate::security_authz::elements;
 use crate::security_state::SecurityState;
 use crate::security_who::who;
@@ -81,8 +81,16 @@ struct Items {
     salt: Arc<str>,
 }
 
+impl Items {
+    /// Whether the caller may read `name` at all, as the item would.
+    fn reads(&self, user: Who<'_>, name: &[&str]) -> bool {
+        !self.system.refuses(&self.config, user, name)
+            && self.config.index_scope(user, self.action, name).is_some()
+    }
+}
+
 impl ItemScope for Items {
-    fn scope(&self, names: &[&str]) -> Result<Option<ReadView>, RestError> {
+    fn scope(&self, names: &[&str]) -> Result<ItemView, RestError> {
         let user = match &self.token {
             Some(roles) => Who::token(&self.name, roles),
             None => Who::stored(&self.name),
@@ -93,12 +101,42 @@ impl ItemScope for Items {
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| refused(self.action))?
             .concat();
-        if self.system.refuses(&self.config, user, &names) {
+        // With the configuration's `do_not_fail_on_forbidden`, a list drops
+        // the names the caller may not read and reads the rest.
+        let mut only = None;
+        let kept: Vec<&str>;
+        let names = if names.len() > 1
+            && crate::security_authz::SystemGuard::drops_forbidden(&self.config)
+        {
+            kept = names
+                .iter()
+                .copied()
+                .filter(|n| self.reads(user, &[n]))
+                .collect();
+            if kept.len() < names.len() {
+                // ALLOC: one item's names, at most MAX_ELEMENTS of them.
+                only = Some(kept.join(","));
+            }
+            if kept.is_empty() {
+                return if crate::security_authz::SystemGuard::empty_when_none_left(&self.config) {
+                    Ok(ItemView { view: None, only })
+                } else {
+                    Err(refused(self.action))
+                };
+            }
+            &kept
+        } else {
+            &names
+        };
+        if self.system.refuses(&self.config, user, names) {
             return Err(refused(self.action));
         }
-        match self.config.index_scope(user, self.action, &names) {
+        match self.config.index_scope(user, self.action, names) {
             None => Err(refused(self.action)),
-            Some(scope) => Ok(view_of(scope, &self.salt)),
+            Some(scope) => Ok(ItemView {
+                view: view_of(scope, &self.salt),
+                only,
+            }),
         }
     }
 }
