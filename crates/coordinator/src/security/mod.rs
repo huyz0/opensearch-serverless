@@ -18,6 +18,7 @@ mod jwt;
 mod patch;
 mod render;
 mod schema;
+mod source;
 mod stored_audit;
 mod stored_config;
 mod validate;
@@ -43,6 +44,7 @@ pub use patch::{
     resources_updated,
 };
 pub use render::{MAX_LIST_BYTES, deleted, missing, render, render_list, saved};
+pub use source::{Lookup, LookupError, Source, UserSource};
 pub use stored_audit::{CATEGORIES, MAX_AUDIT_BYTES, StoredAudit};
 pub use stored_config::{Domain, DomainKind, MAX_CONFIG_BYTES, StoredConfig};
 pub use validate::{

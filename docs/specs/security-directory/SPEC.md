@@ -24,7 +24,13 @@ Slices, each its own PR:
 - AC-6: Pages cover every name exactly once, in whole shards. Test: `pages_cover_every_name_once_by_whole_shards`.
 - AC-7: The root, the shard function and the change log round-trip and refuse what the crate does not write. Tests: `a_root_round_trips_with_its_log`, `the_log_names_what_changed_and_forgets_the_old`, `a_shard_is_stable_and_spread`, `a_malformed_root_is_refused`, `keys_sit_beside_the_flat_marker`.
 
-Slices 2 and 3 add their own criteria here when they start.
+Slice 2 (internal users):
+
+- AC-8: The 1001st internal user moves the set; get, put, replace and delete by name then go to the shards, and a name that is not there is 404. Test: `the_1001st_user_moves_the_set_and_every_route_still_answers`.
+- AC-9: A moved list is refused (400) without `size` and with a `size` over 1000; with it, pages by `from`/`_next_from` cover every user once. Test: `a_moved_list_needs_a_page_and_pages_cover_every_user_once`.
+- AC-10: The node's snapshot finds a moved user by name, answers an unknown name as absent, and a cold name beyond the per-node budget is throttled (never "absent"); a cached name still answers. A JWT or directory login naming a user that could not be looked up is not admitted. Tests: `the_node_looks_a_moved_users_up_by_name_and_bounds_cold_lookups`, `the_bucket_allows_a_burst_then_the_refill_rate`.
+
+Slice 3 adds its own criteria here when it starts.
 
 ## Test plan
 

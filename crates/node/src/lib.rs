@@ -321,6 +321,8 @@ pub mod security_authz;
 #[cfg(feature = "writer")]
 pub(crate) mod security_authz_all_access;
 #[cfg(feature = "writer")]
+pub(crate) mod security_directory;
+#[cfg(feature = "writer")]
 pub mod security_fetch;
 #[cfg(feature = "writer")]
 pub mod security_guard;

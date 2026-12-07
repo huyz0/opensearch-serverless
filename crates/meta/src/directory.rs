@@ -40,6 +40,8 @@ struct State {
     moved: bool,
     /// The root version the cache is valid for; 0 before the first read.
     version: i64,
+    /// Moves on every local change, so a read begun before it is not cached.
+    epoch: u64,
     entries: HashMap<String, Entry>,
     bytes: usize,
 }
@@ -115,6 +117,7 @@ impl Directory {
         st.entries.clear();
         st.bytes = 0;
         st.version = 0;
+        st.epoch = st.epoch.wrapping_add(1);
     }
 
     fn shard_set(&self, shard: u32) -> Result<DocSet, MetaError> {
@@ -176,6 +179,16 @@ impl Directory {
         Ok(root.version)
     }
 
+    /// The cached document `name` (`Some(None)` for a name remembered as
+    /// absent), without a request: `None` when it must be read.
+    pub fn peek(&self, name: &str, now: u64) -> Option<Option<Arc<[u8]>>> {
+        let st = self.lock();
+        st.entries
+            .get(name)
+            .filter(|e| now.checked_sub(e.at).is_some_and(|age| age < self.max_age))
+            .map(|e| e.doc.clone())
+    }
+
     /// The document `name` of a moved set: the cache, else the shard's marker
     /// and the document (two requests, one for a name the shard lacks). A
     /// cached name older than the max age is read again. `now` is in
@@ -199,7 +212,7 @@ impl Directory {
             {
                 return Ok(e.doc.clone());
             }
-            st.version
+            (st.version, st.epoch)
         };
         let found = self
             .shard_set(shard_of(name))?
@@ -211,7 +224,7 @@ impl Directory {
             .saturating_add(found.as_ref().map_or(0, |d| d.len()));
         let mut st = self.lock();
         // A change seen while reading may have made what was read old.
-        if st.version == seen && seen != 0 && bytes <= self.budget {
+        if (st.version, st.epoch) == seen && seen.0 != 0 && bytes <= self.budget {
             while st.bytes.saturating_add(bytes) > self.budget {
                 let Some(oldest) = st
                     .entries
