@@ -463,6 +463,17 @@ mod tests {
     }
 
     #[test]
+    fn comments_equal_on_every_sort_key_keep_the_order_they_were_made_in() {
+        let by = [("created_time".to_owned(), false)];
+        let held = |at: usize| -> Held { (vec![Some(json!(5))], json!({"id": "z"}), (0, at)) };
+        assert_eq!(order(&held(0), &held(1), &by), Ordering::Less);
+        assert_eq!(order(&held(1), &held(0), &by), Ordering::Greater);
+        assert_eq!(order(&held(1), &held(1), &by), Ordering::Equal);
+        let later = (vec![Some(json!(6))], json!({"id": "a"}), (0, 0));
+        assert_eq!(order(&held(1), &later, &by), Ordering::Less);
+    }
+
+    #[test]
     fn the_index_name_carries_the_utc_date() {
         assert_eq!(
             index_name(1_796_601_600_000),
