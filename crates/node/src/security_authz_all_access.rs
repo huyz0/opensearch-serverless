@@ -107,6 +107,8 @@ pub(crate) const ALL_ACCESS: &[&str] = &[
     "/_plugins/_alerting/monitors/_execute",
     "/_plugins/_alerting/monitors/alerts",
     "/_plugins/_alerting/alerts",
+    "/_plugins/_alerting/comments/{id}",
+    "/_plugins/_alerting/comments/_search",
     "/_plugins/_alerting/monitors/{id}/_acknowledge/alerts",
     "/_plugins/_alerting/monitors/{id}/_execute",
     "/_plugins/_alerting/monitors/{id}",
