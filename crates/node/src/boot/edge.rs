@@ -85,6 +85,7 @@ pub(super) fn start(
     running: &Running,
     budget: &MemoryBudget,
     secret: Option<&str>,
+    certs: &crate::security_certs::Certificates,
 ) -> Result<Front, BootError> {
     use std::time::Duration;
     proxy_secret_needs_tls(config)?;
@@ -116,9 +117,26 @@ pub(super) fn start(
     edge.stream_buffer = s.stream_buffer;
     edge.connection_overhead = s.connection_overhead;
     edge.threads = s.threads;
-    oss_edge::Edge::start(edge, budget)
-        .map(|e| Front { edge: Some(e) })
-        .map_err(|e| BootError::Config(format!("edge: {e:?}")))
+    let edge = oss_edge::Edge::start(edge, budget)
+        .map_err(|e| BootError::Config(format!("edge: {e:?}")))?;
+    if let Some(loaded) = edge.certificates() {
+        certs.set_http(loaded.iter().map(entry_of).collect());
+    }
+    Ok(Front { edge: Some(edge) })
+}
+
+/// A certificate as the node's view holds it.
+#[cfg(feature = "edge")]
+fn entry_of(c: &oss_edge::cert_info::CertInfo) -> crate::security_certs::CertEntry {
+    crate::security_certs::CertEntry {
+        subject_dn: c.subject_dn.clone(),
+        issuer_dn: c.issuer_dn.clone(),
+        san: c.san.clone(),
+        serial_number: c.serial_number.clone(),
+        not_before: c.not_before.clone(),
+        not_after: c.not_after.clone(),
+        has_private_key: c.has_private_key,
+    }
 }
 
 /// Without it, a listener the operator asked for is refused, not ignored.
@@ -128,6 +146,7 @@ pub(super) fn start(
     _running: &Running,
     _budget: &MemoryBudget,
     _secret: Option<&str>,
+    _certs: &crate::security_certs::Certificates,
 ) -> Result<Front, BootError> {
     let _ = upstream_of;
     proxy_secret_needs_tls(config)?;

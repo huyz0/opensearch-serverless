@@ -340,6 +340,8 @@ pub mod security_oidc;
 pub mod security_proxy;
 #[cfg(feature = "writer")]
 pub mod security_route;
+#[cfg(feature = "writer")]
+pub mod security_certs;
 pub mod security_runtime;
 #[cfg(all(feature = "reader", feature = "writer"))]
 pub mod security_scope;
