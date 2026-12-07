@@ -44,6 +44,17 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 
 - AC-1: a request under a proxied plugin prefix carrying `X-Proxy-User`, `X-Proxy-Roles`, `X-Proxy-Ext-Dept`, `X-Forwarded-For`, `Forwarded` and `X-Real-IP` reaches the upstream with none of them, and with exactly one `X-Forwarded-Host` and `X-Forwarded-Proto`, this node's, while `Authorization` and other headers still pass unchanged. Test: `a_request_reaches_the_upstream_whole_and_its_answer_comes_back` (crates/node/tests/plugin_proxy.rs, which now sends those headers).
 
+### Slice 15
+
+- AC-15.1: with tenancy on, a named or private tenant request on an allowlisted saved-object route reads and writes only that tenant's index; the global tenant and another tenant see none of its objects, including through bulk bodies, mget docs and msearch headers.
+- AC-15.2: a request naming `.kibana_<other>` shapes, a comma list or an unlisted route naming a Dashboards index under a tenant is refused 501 and changes nothing.
+- AC-15.3: two tenants whose names share a Java hash or a sanitized suffix get different indices or a 409, never shared objects.
+- AC-15.4: the tenant index is made on the first write only; a read of a missing one is `index_not_found` and makes nothing; a warm tenant adds zero store requests and bytes; two nodes over one emulator agree; an idle tenant costs zero.
+- AC-15.5: `PUT tenancy/config` stores four persisted cluster settings, `GET` and `dashboardsinfo` report them, and tenancy off (the default) keeps today's 501.
+- AC-15.6: the authorizer checks the original `.kibana*` name against roles, plus tenant membership and read-only; a role pattern `.kibana_*` does not reach another tenant's index.
+
+Decision record: [ADR 0136](../../adr/0136-dashboards-tenants-are-isolated-by-a-request-namespace.md).
+
 ## Test plan
 
 Slice 1: the test fails on main because the proxy forwards every non-hop header and the client's `X-Forwarded-For` as sent.
