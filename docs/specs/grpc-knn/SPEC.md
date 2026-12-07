@@ -38,7 +38,11 @@ error is not representable on this protobuf wire.
 Primary recordings: `fixtures/compat/knn-search/knn-search-{l2,cosine,innerproduct}.json`
 and `fixtures/compat/knn-options/knn-lucene-query-options.json`, OpenSearch
 3.10.0 build `b9f09249b4a9922f0d0bc5bb8f62f90cf95e5eea`.
-The protobuf pin is `crates/edge/proto/PIN`. Existing frontend response/status
+The protobuf pin is `crates/edge/proto/PIN`. Hit scores restore float precision
+before widening to the protobuf double, as stock 3.10
+[SearchHitProtoUtils.processScore](https://github.com/opensearch-project/OpenSearch/blob/3.10.0/modules/transport-grpc/src/main/java/org/opensearch/transport/grpc/proto/response/search/SearchHitProtoUtils.java#L154)
+widens [SearchHit.getScore](https://github.com/opensearch-project/OpenSearch/blob/3.10.0/server/src/main/java/org/opensearch/search/SearchHit.java#L304).
+Document numbers retain their source precision. Existing frontend response/status
 mapping and memory reservation remain in force (ADR 0058). No defaults,
 quotas, deployment configuration or S3 mechanisms change. A wire preflight estimates vector slots, message/field structure and string
 expansion against the existing four-message reservation before dynamic decoding.
