@@ -130,7 +130,13 @@ pub fn rig_full(
     };
     let auth = Arc::new(auth);
     // Every security route as a node mounts them, legacy prefix included.
-    let router = oss_node::security_route::all(Router::new(), &service, &state).expect("routes");
+    let router = oss_node::security_route::all(
+        Router::new(),
+        &service,
+        &state,
+        &std::sync::Arc::new(oss_node::security_certs::Certificates::new("n1", "c")),
+    )
+    .expect("routes");
     let router =
         oss_node::security_route::token_routes(router, &service, None).expect("token routes");
     let audit = oss_node::security_audit::Audit::for_node(

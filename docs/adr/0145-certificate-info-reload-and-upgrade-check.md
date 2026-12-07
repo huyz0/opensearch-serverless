@@ -24,21 +24,21 @@ Here TLS ends at each node's in-process edge (`OSS_EDGE_TLS_CERT`/`_KEY`, client
    - `_nodes.total`, `successful` and `failed` count the lease-listed nodes, as `_nodes` does.
    - A node that fails or times out is counted in `failed` and listed in `failures`.
    - `{nodeId}` takes `_local`, `_all`, or comma-separated node ids. An id that no lease lists is left out. `_local` or this node's own id sends no message.
-   - `cert_type` takes `http`, `transport` or `all` (default all). Any other value is `500` `Cannot load SSL certificates info wrong certificate type ...`, as stock.
-   - With one type, only that key appears. `transport` is always `[]` here.
+   - `cert_type` takes `all` (the default), `http`, `transport` or `transport_client`, matched exactly as stock's registry matches its ids. Any other value is `500` `Cannot load SSL certificates info Validation Failed: 1: wrong certificate type ...`, as stock; stock ends the message with its registry object's default `toString`, which names a hash, so the list `[http, transport, transport_client]` stands in for it.
+   - With one type, only that key appears, and with `all` the keys come in stock's order, `http`, `transport`, `transport_client`. The transport lists are always `[]` here.
    - `http` lists the client-CA certificates first, then the key material.
    - Values are printed as Java prints them: DNs as `X500Principal.getName()` ([ADR 0144](0144-a-client-certificate-can-name-its-user-by-the-whole-subject-dn.md)'s printer); `san` as stock's `SanParser`, a sorted `[[type, value], ...]` string, or `""` when there is none; `serial_number` in decimal; dates as `Instant.toString()`; `format` `pem`; `alias` `null`.
    - `not_before` carries the real start date (a documented difference).
 3. **`GET api/ssl/certs`** answers this node's `http_certificates_list` (key material) and `transport_certificates_list: null`. A node without edge TLS answers `200` with stock's bad-request body `keystore is not initialized`. The route answers with stock's deprecation `Warning` header.
 4. **`PUT api/ssl/{certType}/reloadcerts`.**
-   - **Setting off:** without `OSS_SECURITY_SSL_CERT_RELOAD_ENABLED=true` (off by default), every `certType` gets stock's `400` message, which names `plugins.security.ssl_cert_reload_enabled`.
+   - **Setting off:** unless the persisted cluster setting `plugins.security.ssl_cert_reload_enabled` is true (off by default), every `certType` gets stock's `400` message, which names it.
    - **Unknown `certType`:** `403` with stock's `invalid uri path, please use ...`.
    - **`transport`:** `400` `SSL for transport is disabled`. This is a documented difference; stock answers success with nothing reloaded.
    - **`http` with no edge TLS:** `400` `SSL for HTTP is disabled`.
    - **`http`, steps in order:**
      1. Read the certificate, key and client-CA files, each at most 1 MiB.
      2. Check the chain against the key, and check that it is valid now.
-     3. Unless `OSS_SECURITY_SSL_CERT_RELOAD_DN_VERIFICATION=false`, refuse a chain whose subject DNs, issuer DNs or SANs differ from the loaded one.
+     3. Unless the persisted cluster setting `plugins.security.ssl.http.enforce_cert_reload_dn_verification` is false, refuse a chain whose subject DNs, issuer DNs or SANs differ from the loaded one.
      4. Build the TCP and HTTP/3 configurations, with a new session cache and ticketer, so a resumption cannot carry the old material.
      5. Swap both configurations and the view together.
    - **Failure:** any failure keeps every old configuration and answers `500` with the reason.
@@ -48,10 +48,15 @@ Here TLS ends at each node's in-process edge (`OSS_EDGE_TLS_CERT`/`_KEY`, client
    - **Audit:** each attempt is audited: who made it, the node, the old and new serial and `not_after`, and the outcome.
 5. **`_upgrade_check`** answers `{"status":"OK","upgradeAvailable":false}`. **`_upgrade_perform`** answers `400` `Unable to upgrade, no differences found in 'roles' config`. Both apply stock's `configs` and `entities` checks: an unknown config is `400` `Found invalid configuration option, valid options are: ...`, and a config other than `roles` is `400` `Unsupported configurations for upgrade, [...]`. The reserved configuration is code, so a bundled difference never exists.
 6. **Authorization.**
-   - **SSL endpoints** (`certificates`, `ssl/certs`, `reloadcerts`): stock serves them only to its super admin (an admin client certificate), or, with `plugins.security.restapi.admin.enabled`, to a user whose roles grant `restapi:admin/ssl/certs/info` (or `restapi:admin/ssl/certs/reload` for reload). This server already answers `ssl/certs` with stock's `403` `Access denied` to everyone, as stock does by default. With `OSS_SECURITY_RESTAPI_ADMIN_ENABLED=true` (off by default) a caller whose roles grant the action through cluster permissions is served. Anyone else, the static administrator included, keeps the `403`. An admin certificate DN (`admin_dn`) has no counterpart yet.
+   - **SSL endpoints** (`certificates`, `ssl/certs`, `reloadcerts`): stock serves them only to its super admin (an admin client certificate), or, with `plugins.security.restapi.admin.enabled`, to a user whose roles grant `restapi:admin/ssl/certs/info` (or `restapi:admin/ssl/certs/reload` for reload). This server already answers `ssl/certs` with stock's `403` `Access denied` to every administrator and the management API's refusal to anyone else, as stock does by default. When the persisted cluster setting `plugins.security.restapi.admin.enabled` is true (off by default; a cluster setting, as [ADR 0170](0170-stored-security-config-and-persisted-security-settings.md) makes stock's `restapi.*` node settings), a caller whose roles grant the action through cluster permissions is served, `all_access` included. Anyone else keeps the refusal. An admin certificate DN (`admin_dn`) has no counterpart yet.
+   - **Route rule:** the route authorizer lets these routes through to any authenticated caller (`Rule::Open`, as `api/account`), because a role, not only an administrator, may be granted them; the handler then answers every refusal above. The management routes' authorizer check, which admits administrators only, would refuse a granted role before the handler could see it.
    - **Upgrade:** `_upgrade_check` and `_upgrade_perform` are administrator-only, as the other configuration routes are.
    - **Legacy routes:** the router's `/_opendistro/_security` prefix serves the legacy spellings with stock's deprecation `Warning`. It also serves `certificates`, which has no legacy route on stock; this is harmless.
    - **`ssl/certs` deprecation:** stock's `_plugins` spelling of `ssl/certs` additionally warns that it is deprecated in favour of `certificates`.
+
+## Delivery
+
+Two pull requests: 16a (the view, `certificates`, `ssl/certs`, the upgrade check) and 16b (reload). Each switch named above is a persisted cluster setting read with the other `plugins.security.*` settings, never an environment variable.
 
 ## Alternatives rejected
 

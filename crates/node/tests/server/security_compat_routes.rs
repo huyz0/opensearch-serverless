@@ -423,6 +423,7 @@ fn every_security_route_answers_under_the_legacy_prefix() {
         oss_rest::Router::new(),
         &std::sync::Arc::new(service),
         &r.state,
+        &std::sync::Arc::new(oss_node::security_certs::Certificates::new("n1", "c")),
     )
     .expect("routes")
     .routes();

@@ -74,6 +74,8 @@ pub struct Config {
     pub security_refresh_millis: u64,
     /// The bcrypt cost an internal user's password is hashed at.
     pub security_bcrypt_cost: u32,
+    /// The node's edge certificates, for the certificate APIs; none outside a booted node.
+    pub security_certs: Option<std::sync::Arc<crate::security_certs::Certificates>>,
     /// `serverless.geospatial.index_fields`: whether a create accepts `geo_point` fields.
     pub geo: bool,
     /// Whether the read-only snapshot routes are served: `serverless.snapshots.enabled`.
@@ -231,6 +233,7 @@ impl Config {
             security_audit: crate::security_setting::AuditSettings::default(),
             security_refresh_millis: 10_000,
             security_bcrypt_cost: crate::security_route::DEFAULT_COST,
+            security_certs: None,
             geo: false,
             snapshots: false,
             snapshots_take: false,

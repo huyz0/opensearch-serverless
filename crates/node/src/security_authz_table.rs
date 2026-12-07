@@ -70,6 +70,7 @@ pub(super) fn table() -> &'static std::collections::HashMap<&'static str, Entry>
             .chain(ids::RULES.iter())
             .chain(knn::RULES.iter())
             .chain(maintenance::RULES.iter())
+            .chain(super::handler::SSL.iter())
         {
             if let Entry::Rows(rows) = map
                 .entry(*pattern)

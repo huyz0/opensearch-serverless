@@ -129,7 +129,7 @@ pub fn upgrade_routes(
 mod tests {
     use super::*;
 
-    // docs/specs/security-parity AC-44
+    // docs/specs/security-parity AC-60
     #[test]
     fn a_check_finds_nothing_and_a_perform_is_stocks_refusal() {
         assert_eq!(
@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(answer(false, Some("nonsense")).status, 200);
     }
 
-    // docs/specs/security-parity AC-44
+    // docs/specs/security-parity AC-60
     #[test]
     fn a_type_other_than_roles_is_unsupported_for_both() {
         for perform in [false, true] {
