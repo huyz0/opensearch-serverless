@@ -92,6 +92,7 @@ pub fn read_ldap(get: &impl Fn(&str) -> Option<String>) -> Result<Option<LdapSet
             "OSS_SECURITY_LDAP_USER_SEARCH and _ROLE_SEARCH name the value as {0}".to_owned(),
         );
     }
+    let bind_dn_set = bind_dn.is_some();
     Ok(Some(LdapSettings {
         addresses,
         bind_dn,
@@ -105,7 +106,69 @@ pub fn read_ldap(get: &impl Fn(&str) -> Option<String>) -> Result<Option<LdapSet
         role_name: set("OSS_SECURITY_LDAP_ROLE_NAME").unwrap_or_else(|| "cn".to_owned()),
         user_role_attribute: set("OSS_SECURITY_LDAP_USER_ROLE_ATTRIBUTE"),
         nested_depth,
+        authz: read_authz(&set, bind_dn_set)?,
         ca,
+    }))
+}
+
+/// The most names in `OSS_SECURITY_LDAP_AUTHZ_SKIP_USERS`.
+pub const MAX_SKIP_USERS: usize = 64;
+
+/// The role lookup for users of other domains, if `OSS_SECURITY_LDAP_AUTHZ_DOMAINS` names any
+/// ([ADR 0143](../../../../docs/adr/0143-ldap-gives-roles-to-users-of-other-domains.md)).
+fn read_authz(
+    set: &impl Fn(&str) -> Option<String>,
+    service_account: bool,
+) -> Result<Option<crate::security_ldap_authz::AuthzSettings>, String> {
+    use crate::security_ldap_authz::{AuthzSettings, Kind};
+    let Some(domains) = set("OSS_SECURITY_LDAP_AUTHZ_DOMAINS") else {
+        return Ok(None);
+    };
+    // ALLOC: at most four kinds, once, at start.
+    let mut kinds = Vec::new();
+    for name in domains.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        let kind = Kind::parse(name).ok_or_else(|| {
+            format!(
+                "OSS_SECURITY_LDAP_AUTHZ_DOMAINS names [{name}], not jwt, openid, proxy or cert"
+            )
+        })?;
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    if kinds.is_empty() {
+        return Ok(None);
+    }
+    if !service_account {
+        return Err("OSS_SECURITY_LDAP_AUTHZ_DOMAINS needs OSS_SECURITY_LDAP_BIND_DN".to_owned());
+    }
+    let ttl = match set("OSS_SECURITY_LDAP_AUTHZ_TTL_SECONDS") {
+        None => 3600,
+        Some(t) => t
+            .parse::<u64>()
+            .ok()
+            .filter(|t| (60..=86_400).contains(t))
+            .ok_or_else(|| {
+                format!("OSS_SECURITY_LDAP_AUTHZ_TTL_SECONDS is [{t}], not 60 to 86400")
+            })?,
+    };
+    // ALLOC: at most MAX_SKIP_USERS names, once, at start.
+    let skip_users: Vec<String> = set("OSS_SECURITY_LDAP_AUTHZ_SKIP_USERS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if skip_users.len() > MAX_SKIP_USERS {
+        return Err(format!(
+            "OSS_SECURITY_LDAP_AUTHZ_SKIP_USERS lists at most {MAX_SKIP_USERS} names"
+        ));
+    }
+    Ok(Some(AuthzSettings {
+        kinds,
+        ttl_millis: ttl.saturating_mul(1000),
+        skip_users,
     }))
 }
 
@@ -213,6 +276,57 @@ mod tests {
             ],
         ] {
             assert!(get(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    // docs/specs/security-parity AC-34
+    #[test]
+    fn role_lookups_for_other_domains_need_a_service_account_and_bounded_settings() {
+        use crate::security_ldap_authz::Kind;
+        let read = |extra: &[(&str, &str)]| {
+            let mut vars = vec![
+                ("OSS_SECURITY_LDAP_URL", "ldaps://a.example"),
+                ("OSS_SECURITY_LDAP_USER_BASE", "dc=x"),
+                ("OSS_SECURITY_LDAP_BIND_DN", "cn=svc"),
+                ("OSS_SECURITY_LDAP_BIND_PASSWORD", "pw"),
+            ];
+            vars.extend_from_slice(extra);
+            read_ldap(&|k: &str| {
+                vars.iter()
+                    .rev()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            })
+        };
+        assert_eq!(read(&[]).expect("valid").expect("on").authz, None);
+        let on = read(&[
+            ("OSS_SECURITY_LDAP_AUTHZ_DOMAINS", "jwt, cert,jwt"),
+            ("OSS_SECURITY_LDAP_AUTHZ_SKIP_USERS", "svc-*, ops"),
+        ])
+        .expect("valid")
+        .expect("on")
+        .authz
+        .expect("authz");
+        assert_eq!(on.kinds, vec![Kind::Jwt, Kind::Cert]);
+        assert_eq!(on.ttl_millis, 3_600_000);
+        assert_eq!(on.skip_users, vec!["svc-*", "ops"]);
+        let many = vec!["n"; 65].join(",");
+        for bad in [
+            vec![("OSS_SECURITY_LDAP_AUTHZ_DOMAINS", "ldap")],
+            vec![
+                ("OSS_SECURITY_LDAP_AUTHZ_DOMAINS", "jwt"),
+                ("OSS_SECURITY_LDAP_BIND_DN", ""),
+            ],
+            vec![
+                ("OSS_SECURITY_LDAP_AUTHZ_DOMAINS", "jwt"),
+                ("OSS_SECURITY_LDAP_AUTHZ_TTL_SECONDS", "59"),
+            ],
+            vec![
+                ("OSS_SECURITY_LDAP_AUTHZ_DOMAINS", "jwt"),
+                ("OSS_SECURITY_LDAP_AUTHZ_SKIP_USERS", many.as_str()),
+            ],
+        ] {
+            assert!(read(&bad).is_err(), "{bad:?}");
         }
     }
 }

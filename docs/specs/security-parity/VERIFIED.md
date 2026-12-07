@@ -42,6 +42,8 @@
 - AC-31: `a_login_moves_past_unreachable_busy_or_mute_hosts_but_never_past_an_answer`, `starttls_opens_plain_hosts_and_a_list_holds_up_to_four_of_one_scheme`
 - AC-32: `nested_groups_are_read_to_the_set_depth_and_a_cycle_ends`, `group_dns_are_escaped_and_packed_under_the_filter_bound`
 - AC-33: `an_attribute_of_the_user_gives_roles_by_value_or_group_dn`, `the_first_rdn_names_the_role_only_when_it_is_the_single_role_name_type`
+- AC-34: `a_token_user_gets_its_directory_roles_after_its_own_once_per_ttl`, `skipped_names_and_domains_not_listed_are_never_looked_up`, `skipped_names_match_whole_with_star_and_question_mark`, `role_lookups_for_other_domains_need_a_service_account_and_bounded_settings`
+- AC-35: `an_unreachable_directory_serves_the_last_roles_and_pauses_every_lookup`
 - AC-40: `a_stored_configuration_switches_categories_and_users_without_a_restart`
 - AC-41: `a_change_is_on_record_even_when_it_switches_auditing_off`
 - AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`

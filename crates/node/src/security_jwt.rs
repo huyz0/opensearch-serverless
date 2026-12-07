@@ -323,6 +323,12 @@ impl Jwt {
 }
 
 impl crate::security_auth::Authenticator {
+    /// A token user with its directory roles added, when token users are looked up.
+    fn token_roles(&self, identity: Arc<Identity>) -> Arc<Identity> {
+        let name = identity.name().to_owned();
+        self.with_roles_of(self.token_kind(), &name, identity)
+    }
+
     /// Admits a request by its credentials. With a custom JWT header (`token_header` is
     /// `Some`), that header's value is a token and `Authorization` is basic only; without one,
     /// `Authorization` is basic or bearer. Only a request with neither falls back to the token
@@ -340,14 +346,25 @@ impl crate::security_auth::Authenticator {
         match token_header {
             Some(Some(value)) => {
                 let token = token_in(value).ok_or(Refusal::Unauthorized)?;
-                return self.admit_token(token);
+                return self.admit_token(token).map(|i| self.token_roles(i));
             }
             Some(None) if authorization.is_some() => return self.admit_basic(authorization),
-            None if authorization.is_some() => return self.admit_identity(authorization),
+            None if authorization.is_some() => {
+                let bearer = authorization.is_some_and(|a| {
+                    a.get(..7)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("bearer "))
+                });
+                let identity = self.admit_identity(authorization)?;
+                return Ok(if bearer {
+                    self.token_roles(identity)
+                } else {
+                    identity
+                });
+            }
             _ => {}
         }
         match url_token {
-            Some(token) => self.admit_token(token),
+            Some(token) => self.admit_token(token).map(|i| self.token_roles(i)),
             None => Err(Refusal::Unauthorized),
         }
     }
