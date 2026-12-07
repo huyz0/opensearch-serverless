@@ -390,6 +390,7 @@ src/ism_setting.rs	new		serverless.ism.enabled
 src/ism_route/mod.rs	new		the index state management policy service over a document set; the Java plugin is ported natively by ADR 0077
 src/ism_route/policy.rs	new		policy validation: the actions and conditions a serverless node can run
 src/ism_route/routes.rs	new		the route table under /_plugins/_ism and /_opendistro/_ism
+src/ism_route/targets.rs	new		the indices an ISM request names, aliases expanded to their members
 src/ml_setting.rs	new		serverless.ml.enabled
 src/ml_route/mod.rs	new		the ML Commons model group service over a document set and name claims; the Java plugin is ported natively by ADR 0079
 src/ml_route/claims.rs	new		the conditional-create name claims of model groups
@@ -427,6 +428,7 @@ src/ad_setting.rs	new		serverless.ad.enabled
 src/ad_route/mod.rs	new		the anomaly detection detector service over a document set; the Java plugin is ported natively by ADR 0078
 src/ad_route/detector.rs	new		detector validation: the features, filters and bounds a serverless node can run
 src/ad_route/search.rs	new		the _search query a detectors id can answer without reading every detector
+src/ad_route/stats.rs	new		the stats routes: detector counts by kind and this node's counters
 src/ad_route/routes.rs	new		the route table under /_plugins/_anomaly_detection and /_opendistro/_anomaly_detection
 src/ad_route/windows.rs	new		the reader search for a detector's windows and the windows read back from its answer
 src/ad_route/windows_tests.rs	new		tests of windows.rs
@@ -856,6 +858,11 @@ src/snapshot_route/cleanup.rs	port	server/src/main/java/org/opensearch/rest/acti
 src/page_cache_setting.rs	new		the page cache file limits; lucene-rust exposes them and the shell has no page cache
 tests/server/tasks_group_by.rs	new		a task listing grouped by node, flat or by parent (docs/specs/node-tasks AC-15)
 tests/server/alias_route/timeouts.rs	new		stock timeout ordering and metered mutation fixtures
+src/security_authz_ids.rs	new		the routes that continue or release a scroll or point in time by id and the _msearch routes, each held to the stock cluster action; the index is checked per use
+src/index_route/tenant.rs	new		Dashboards tenant saved-object index check and first-write create (ADR 0180)
+src/security_tenant/hook.rs	new		per-request tenant namespace hook and saved-object route allowlist (ADR 0180)
+src/security_tenant/namespace.rs	new		tenant index name derivation as the security plugin names tenant indices (ADR 0180)
+tests/server/security_tenant_isolation.rs	new		tenant isolation, collision and warm-cost tests
 src/ism_route/noop.rs	new		force_merge and index_priority accepted in a policy and skipped at run (docs/specs/ism-noop-actions)
 tests/server/boot_knn_half_float.rs	new		half_float k-NN vectors stored as half floats (docs/specs/knn-half-float)
 src/admin_assemble/security.rs	new		the security routes and request guards a node assembles
@@ -866,3 +873,5 @@ src/security_audit/index_sink/tests.rs	new		window caps and counters of the inde
 src/security_audit/webhook.rs	new		the webhook audit sink with a connect-time address guard
 tests/server/security_stored_audit.rs	new		the stored audit configuration and its sinks over a node
 tests/server/security_stored_config.rs	new		the stored securityconfig and plugins.security settings over a node
+src/security_route/compat.rs	new		stock 3.10 route forms: singular user and actiongroup, whole-kind PUT, per-user cache flush
+src/security_authz_handler.rs	new		the management API patterns whose handlers decide, split out of security_authz.rs

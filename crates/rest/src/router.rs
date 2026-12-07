@@ -140,11 +140,14 @@ pub struct Router {
     prefixes: Vec<Route>,
     guard: Option<Arc<dyn Guard>>,
     authorizer: Option<Arc<dyn Authorizer>>,
+    pub(crate) hook: Option<Arc<dyn crate::namespace::RequestHook>>,
     admission: Option<Arc<dyn SearchAdmission>>,
     cost: Option<Arc<dyn crate::cost::CostScope>>,
     trusted: Option<crate::trusted::TrustedSecret>,
     gate: Option<Arc<AtomicBool>>,
     owner: Option<&'static str>,
+    /// Deprecated path prefixes served by the routes under their successors.
+    legacy: Vec<router_legacy::LegacyPrefix>,
 }
 
 /// Where a path and method lead.
@@ -399,12 +402,13 @@ impl Router {
         Ok(self)
     }
 
-    /// Resolves `method` on the raw `path`, binding path parameters into
-    /// `bound` (cleared first; it never holds more than [`MAX_SEGMENTS`]).
-    pub(crate) fn resolve<'r>(
+    /// Resolves `method` on `path` and binds parameters from `bind`, a path
+    /// of the same segments (`path` itself, or a deprecated spelling of it).
+    pub(super) fn resolve_as<'r>(
         &'r self,
         method: Option<Method>,
         path: &str,
+        bind: &str,
         bound: &mut Vec<PathParam>,
     ) -> Resolved<'r> {
         let mut best: Option<&Route> = None;
@@ -431,7 +435,7 @@ impl Router {
         }
         match best {
             Some(route) => {
-                for (seg, range) in route.segments.iter().zip(split(path)) {
+                for (seg, range) in route.segments.iter().zip(split(bind)) {
                     if let Segment::Param(name) = seg {
                         bound.push((name, range));
                     }
@@ -478,21 +482,15 @@ impl Router {
     }
 }
 
-/// Whether `path` is the prefix route's path or under it, on whole segments.
-fn under(route: &Route, path: &str) -> bool {
-    let mut segs = split(path);
-    route.segments.iter().all(|seg| match (seg, segs.next()) {
-        (Segment::Literal(lit), Some(r)) => path[r] == **lit,
-        _ => false,
-    })
-}
-
+#[path = "router_legacy.rs"]
+mod router_legacy;
 #[path = "router_list.rs"]
 mod router_list;
 pub use router_list::{GatedRoute, RouteRegistration};
 #[path = "router_split.rs"]
 mod router_split;
 pub(crate) use router_split::split;
+use router_split::under;
 
 #[cfg(test)]
 #[path = "router_tests.rs"]

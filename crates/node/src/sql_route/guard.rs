@@ -35,7 +35,7 @@ impl SqlGuard for NameGuard {
         // The body route may have allowed an earlier policy. Tenancy and the
         // named-index action must both be allowed by this held configuration.
         if principal.is_some()
-            && crate::security_tenant::access(&config, who, tenant).is_ok()
+            && crate::security_tenant::access(&config, who, tenant, self.state.tenancy()).is_ok()
             && config.indices_allow(who, action, names)
         {
             Ok(())

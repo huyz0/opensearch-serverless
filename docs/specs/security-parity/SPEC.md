@@ -20,7 +20,7 @@ Every slice must hold these rules, and its section says how:
 | # | Content | Cost verdict |
 |---|---|---|
 | 1 | The plugin proxy stops forwarding a client's address headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP` and the common client-IP names; its own `X-Forwarded-Host` and `-Proto` replace the client's) and the documented proxy-identity headers (`x-proxy-*`), so a Java node cannot be handed a forged identity or address through this node. Deployment rule: a Java node must not list these nodes in `xff.internalProxies`, since they vouch for nothing until slice 3. | none |
-| 2 | Missing management routes: `POST authinfo`, the `/_opendistro/_security` prefix for every security route, the deprecated singular routes (`api/user`, `api/actiongroup`), `PUT` of a whole collection, `DELETE api/cache/user/{name}`, `tenantinfo`, `api/certificates` (the edge's own certificates, read from its files), `api/permissions`. | none: same handlers, same snapshot |
+| 2 | Missing management routes: `POST authinfo`, the `/_opendistro/_security` prefix for every security route (with stock's deprecation `Warning`), the deprecated singular routes (`api/user`, `api/actiongroup`), `PUT` of a whole kind for roles, mappings and action groups, `DELETE api/cache/user/{username}`. (`api/permissions` is not a 3.10.0 route.) | none: same handlers, same snapshot |
 | 3 | Trusted-proxy authentication (`proxy` and `extended-proxy`: `x-proxy-user`, `x-proxy-roles`, attribute headers) and the client address (`xff`). The node cannot see peer IPs, so stock's IP trust becomes the ADR 0099 channel: the edge (or an mTLS-verified proxy) proves itself, and the main listener strips the headers from anyone else. The plugin proxy then carries an identity this node verified to Java nodes over that same kind of channel, never by IP trust, and slice 1's blanket address drop becomes "forward the verified address". Anonymous authentication (`anonymous_auth_enabled`, the `opendistro_security_anonymous` user and backend role). | none; one header scan a request |
 | 4 | Authorization breadth: per-item checks for `_bulk`, `_msearch`, `_mget`; plugin routes by their stock action names in place of `all_access`; aliases resolved for authorization through the alias read the route already makes (routing cache), never a second read; `do_not_fail_on_forbidden` dropping forbidden names from comma lists and aliases; system-index protection for plugin indices. | none for checks; an alias read only where the route already reads it |
 | 5 | Field-level security: include lists, `*` and `?` patterns, `/regex/` entries, mixed lists as stock reads them, and union across roles in place of the "must be identical" refusal. | CPU only, bounded by source bytes |
@@ -32,9 +32,9 @@ Every slice must hold these rules, and its section says how:
 | 11 | LDAP: StartTLS, several hosts with failover, nested groups (bounded depth), `userrolename`/`memberOf`, `skip_users`, and the `ldap` authorization backend for identities from other domains (one cached directory search a login). Client certificates: the full DN as user name when no attribute is set, and certificate identities carried to Java nodes as in slice 3. | no store request; directory calls per cache-missing login |
 | 12 | Kerberos (SPNEGO) as a native-tier plugin ([ADR 0080](../../adr/0080-one-plugin-system-three-tiers.md)), since it needs GSSAPI. | none |
 | 13 | SAML: `POST api/authtoken` exchanging a signed assertion for a token, IdP metadata fetched in the background as OIDC keys are. | none on the request path |
-| 14 | On-behalf-of tokens (`generateonbehalfoftoken`, stateless, cluster key) and API tokens (stored with the security documents, revocation by the snapshot, so it reaches every node within one refresh interval). | none added if stored in an existing set; else as slice 8 |
-| 15 | Multitenancy isolation: `.kibana` rewritten to the tenant's index (`.kibana_<hash>_<tenant>`) per request, tenant indices made on first write (an idle tenant costs nothing; a tenant index not made yet is remembered, so a second Dashboards request for it makes no store read), `tenancy/config` `PUT`, private tenant on. | none per request after the first; one index per active tenant, and per active user with private tenants on, each costing nothing while idle |
-| 16 | Remaining: `_upgrade_check`/`_upgrade_perform` (nothing to migrate), `api/ssl/{http,transport}/reloadcerts` (edge reload), `authinfo` `remote_address` from slice 3. | none |
+| 14 | Service-account tokens (`POST api/internalusers/{name}/authtoken`), on-behalf-of tokens (`generateonbehalfoftoken`, stateless, cluster key) and API tokens (stored with the security documents, revocation by the snapshot, so it reaches every node within one refresh interval). | none added if stored in an existing set; else as slice 8 |
+| 15 | Multitenancy isolation: `.kibana` rewritten to the tenant's index (`.kibana_<hash>_<tenant>`) per request, `tenantinfo`, tenant indices made on first write (an idle tenant costs nothing; a tenant index not made yet is remembered, so a second Dashboards request for it makes no store read), `tenancy/config` `PUT`, private tenant on. | none per request after the first; one index per active tenant, and per active user with private tenants on, each costing nothing while idle |
+| 16 | Remaining: `api/certificates[/{nodeId}]` (the edge's certificates, each node's own, gathered over the transport for an administrator), `_upgrade_check`/`_upgrade_perform` (nothing to migrate), `api/ssl/{http,transport}/reloadcerts` (edge reload), `authinfo` `remote_address` from slice 3. | none |
 
 Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `nodesdn` and node DNs (no Java transport authentication here), the `.opendistro_security` index and `securityadmin.sh` (configuration lives in the object store, ADR 0043).
 
@@ -43,6 +43,14 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 ### Slice 1
 
 - AC-1: a request under a proxied plugin prefix carrying `X-Proxy-User`, `X-Proxy-Roles`, `X-Proxy-Ext-Dept`, `X-Forwarded-For`, `Forwarded` and `X-Real-IP` reaches the upstream with none of them, and with exactly one `X-Forwarded-Host` and `X-Forwarded-Proto`, this node's, while `Authorization` and other headers still pass unchanged. Test: `a_request_reaches_the_upstream_whole_and_its_answer_comes_back` (crates/node/tests/plugin_proxy.rs, which now sends those headers).
+
+### Slice 2
+
+- AC-10: every security route answers under `/_opendistro/_security` as under `/_plugins/_security`, with stock's `Warning: 299 - "[_opendistro/_security] is a deprecated endpoint path. Please use _plugins/_security instead."`, authorized by the same action-table row (the router resolves the successor pattern) and authenticated alike; a path that only shares the prefix's letters is not served. Tests: `the_opendistro_prefix_serves_every_route_with_a_deprecation_warning`, `every_security_route_answers_under_the_legacy_prefix`, `a_legacy_path_finds_the_successor_route_and_binds_its_own_segments`, `only_whole_segments_match_and_other_paths_are_untouched`, `prefixes_must_have_the_same_segments_and_be_registered_once`.
+- AC-11: `POST /_plugins/_security/authinfo` answers what `GET` answers. Test: `authinfo_answers_post_as_it_answers_get`.
+- AC-12: `GET|PUT|DELETE api/user/{name}`, `GET api/user` and the same for `api/actiongroup` behave as `internalusers` and `actiongroups` do, administrator only, and a role's `endpoints_disabled` (slice 8) applies to them as to the plural forms. Tests: `the_singular_routes_read_write_and_delete_their_kinds`, `a_disabled_endpoint_refuses_the_role_but_never_the_static_administrator`.
+- AC-13: `PUT api/{roles,rolesmapping,actiongroups}` with a body keyed by name stores every document, answering `{"status":"OK","message":"Resources updated."}`; every document is validated before the first write; stock's 400 messages for a body that is not JSON, not a non-empty object, a value that is not an object, and more documents than the limit (100 here, as for a bulk patch; stock 1,000); a shipped name is 403; users and tenants take no whole-kind `PUT` (405), as on stock; a role's `endpoints_disabled` refuses the whole-kind `PUT` and `PATCH` and the list `GET` as it refuses one document. Tests: `a_put_of_a_whole_kind_checks_every_document_before_writing`, `a_put_of_a_whole_kind_costs_what_a_bulk_patch_costs`.
+- AC-14: `DELETE api/cache/user/{username}` answers `Cache invalidated for user: <name>` to an administrator and 403 to anyone else, and makes that user's remembered login on this node (password and directory) be checked again, with no configuration re-read; users sharing its bucket (one in 64) are checked again too. `DELETE api/cache` makes every remembered login be checked again. Tests: `a_per_user_cache_flush_answers_as_stock_and_only_to_administrators`, `a_flush_makes_a_remembered_login_check_again`, `a_flush_makes_a_remembered_directory_login_ask_again`.
 
 ### Slice 8 ([ADR 0170](../../adr/0170-stored-security-config-and-persisted-security-settings.md))
 
@@ -62,19 +70,45 @@ Not planned, with reason: `transport_enabled`, `disable_intertransport_auth`, `n
 
 Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_forbidden` and `filtered_alias_mode` (the authorization slice), `auth_failure_listeners` enforcement, several domains of one kind.
 
+### Slice 7, first part (ids in use, `_msearch`, DLS refusals; [ADR 0150](../../adr/0150-authorization-by-resolved-names-and-per-item-checks.md))
+
+- AC-70: a user holding the cluster action `indices:data/read/scroll` and a DLS read on an index starts a scroll and continues it by id with no other grant, and every page carries only documents its role allows; a role that loses the action loses the id on the next page; a user without the action is refused before the id is read. Tests: `a_dls_user_with_the_scroll_action_continues_its_scroll_under_its_scope`, `a_scroll_id_gives_another_user_that_users_scope_and_needs_the_action` (crates/node/tests/server/security_ids_in_use.rs).
+- AC-71: a scroll id whose keep-alive is past the one-hour cap is not an id this node wrote, so a forged id cannot extend a view by a store write. Test: `an_id_with_a_keep_alive_past_the_cap_is_not_one_this_node_wrote` (crates/node/src/search_scroll_id.rs).
+- AC-72: a DLS scope refuses a `global` aggregation, a join query and inner hits, on `_search`, scroll pages and `_msearch` items. Test: `a_dls_user_cannot_run_a_global_aggregation_or_a_join_query`.
+- AC-73: `_msearch` needs the cluster action `indices:data/read/msearch`; each item is checked by name before anything is resolved, answers its own 403 item when refused, and carries its own DLS query, one policy snapshot for the whole request. Tests: `each_msearch_item_is_checked_by_name_and_carries_its_own_scope`, `msearch_needs_its_cluster_action`.
+
+Cost of these: no store request is added; `_msearch` pays one scope computation per item and holds one item's filter at a time.
+### Slice 15 ([ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md))
+
+- AC-15.1: with tenancy on, a named or private tenant request on an allowlisted saved-object route reads and writes only that tenant's index; the global tenant and another tenant see none of its objects, including through bulk bodies and mget docs.
+- AC-15.2: a request naming `.kibana_<other>` shapes, or an unlisted route naming a Dashboards index, under a tenant is refused 501 and changes nothing.
+- AC-15.3: two tenants whose names share a Java hash and a sanitized suffix never share an index: the second gets 409.
+- AC-15.4: the tenant index is made on the first write only; a warm tenant request makes the store requests of the same request on the physical index.
+- AC-15.5: two persisted cluster settings turn tenancy and the private tenant on, `GET tenancy/config` and `dashboardsinfo` report them, and tenancy off (the default) keeps the 501. `PUT tenancy/config` stores them in the register (`default_tenant` and `preferred_tenants` accepted only empty), and the `securityconfig` kibana block reports what the settings enforce.
+- AC-15.6: the authorizer checks the original `.kibana*` name against roles, plus tenant membership and read-only.
+
 ## Test plan
 
 Slice 8: each test fails before the change, because `security/settings/` and the settings do not exist. Slice 1: the test fails on main because the proxy forwards every non-hop header and the client's `X-Forwarded-For` as sent.
+
+Slice 2: each server test fails on main with 400 `no handler found` (or 405 for the whole-kind `PUT`).
 
 ## S3 request budget
 
 Slice 1: unchanged (the proxy makes no store request). Slice 8: one more marker GET an interval on a node serving requests (five to six), none idle, a document GET only when the marker moved; `plugins.security.*` ride the register read that already runs (no request). Each later slice states its own.
 
+Slice 2: a legacy path costs what its successor costs. A whole-kind `PUT` costs no more than a bulk patch of the same whole-document adds, and the same writes: per document one marker and one document GET to check, then a marker swap to write (as AC-7 of security-complete). A role mapping also reads the marker and document of each role it maps, so it costs more than a role. Measured on the emulator, two new documents into a fresh rig: roles 9 GETs and 4 PUTs, mappings 15 GETs and 4 PUTs, no LIST (`a_put_of_a_whole_kind_costs_what_a_bulk_patch_costs`). A cache flush makes no request: `DELETE api/cache` re-reads the markers on the next request as before; the per-user flush only moves an in-memory counter.
+
 ## Switch
 
 Slice 8: the stored configuration is read unless `OSS_SECURITY_IGNORE_STORED_CONFIG` is set (recovery); a node built without it reads five sets, which the existing tests pin; writing it is off until `allow_securityconfig_modification` is true. Slice 1: none. Forwarding a forgeable identity or address has no upside, so there is nothing to switch.
 
+Slice 2: none; new routes only, and each answers as stock.
+
 ## Risks
 
+- Parity of the `Warning` text, the bulk `PUT` answers and limits and the per-user flush answers follows the stock 3.10.0.0 source (`OPENDISTRO_API_DEPRECATION_MESSAGE`, `processBulkPutRequest`, the cache action), not a recorded stock response. Stock's `Warning` agent field is `OpenSearch-<version>-<hash>`; this node sends `-`.
+- The legacy prefix serves every `_plugins/_security` route, a few more than stock lists under `_opendistro` (for example `api/cache/user`). Extra routes answer as their successors do, so a client written for stock sees nothing it would not on the new prefix.
+- A whole-kind `PUT` is validated whole before the first write, but its writes are not atomic across documents: a failed marker swap part way leaves the earlier documents written, as a bulk patch does.
 - A Java node that lists these nodes in `xff.internalProxies` used to read the client's `X-Forwarded-For` through them, and so did any proxy authentication behind them. Both stop: such a node now sees every proxied client as this node's address. An `ip` auth-failure listener there would block every client behind one node after one client's failures, a `hosts` role mapping matching node addresses would grant its role to every proxied client, and its audit loses the client address. The deployment rule above (never list these nodes as internal proxies) avoids all three; slice 3 brings a verified address back.
 - Stock lets operators rename the remote-IP and proxy headers. The proxy identity is safe whatever its name, because stock trusts it only once the remote-IP header from a listed proxy is present, and the common names of that header are dropped. A renamed remote-IP header outside the dropped list would reopen it, which is why the deployment rule is the real control and the list is defence in depth.

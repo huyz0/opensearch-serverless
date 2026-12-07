@@ -210,6 +210,7 @@ mod tests {
             routing: Some("d-route".into()),
             pipeline: Some("d-pipe".into()),
             require_alias: true,
+            index_map: None,
         };
         let ops = read(
             &defaults,

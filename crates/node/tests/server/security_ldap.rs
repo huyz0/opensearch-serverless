@@ -283,6 +283,34 @@ fn a_directory_name_that_a_stored_user_holds_is_refused() {
     assert_eq!(as_user(&r, "root", "root-pw"), unauthorized());
 }
 
+// docs/specs/security-parity AC-14
+#[test]
+fn a_flush_makes_a_remembered_directory_login_ask_again() {
+    let r = rigged();
+    assert_eq!(as_user(&r, "alice", "alice-pw").0, 200);
+    assert_eq!(as_user(&r, "alice", "alice-pw").0, 200);
+    let asked = || r.dir.connections.load(Ordering::SeqCst);
+    assert_eq!(asked(), 1, "the second login was remembered");
+    let flush = |path: &str| {
+        call(
+            &r.rig,
+            Some(ADMIN),
+            "DELETE",
+            &format!("{API}/{path}"),
+            None,
+        )
+        .0
+    };
+    assert_eq!(flush("cache/user/alice"), 200);
+    assert_eq!(as_user(&r, "alice", "alice-pw").0, 200);
+    assert_eq!(asked(), 2, "a per-user flush is not answered from memory");
+    assert_eq!(as_user(&r, "alice", "alice-pw").0, 200);
+    assert_eq!(asked(), 2, "remembered again");
+    assert_eq!(flush("cache"), 200);
+    assert_eq!(as_user(&r, "alice", "alice-pw").0, 200);
+    assert_eq!(asked(), 3, "the whole-cache flush too");
+}
+
 // AC-36
 #[test]
 fn a_pass_is_remembered_by_a_keyed_hash() {

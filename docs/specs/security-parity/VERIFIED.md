@@ -9,8 +9,24 @@
 - AC-7: `a_stored_document_that_does_not_check_leaves_the_node_serving_the_defaults`
 - AC-8: `roles_enabled_opens_the_management_api_to_the_roles_it_lists`
 - AC-9: `reading_the_stored_configuration_costs_one_marker_an_interval_and_none_between`
+- AC-15.1: `a_tenants_objects_are_its_own`, `bulk_and_mget_bodies_read_the_same_namespace`
+- AC-15.2: `another_tenants_index_and_unlisted_routes_are_refused`
+- AC-15.3: `two_tenants_whose_names_collide_never_share_an_index`
+- AC-15.4: `a_warm_tenant_request_makes_the_requests_of_its_physical_twin`
+- AC-15.5: `the_capability_answers_follow_the_cluster_setting`
+- AC-15.6: `a_tenants_objects_are_its_own`
+- AC-15.5 (PUT and securityconfig): `put_tenancy_config_stores_the_settings_and_securityconfig_follows_them`; `_msearch`: `msearch_headers_read_the_same_namespace`
+- AC-10: `the_opendistro_prefix_serves_every_route_with_a_deprecation_warning`, `every_security_route_answers_under_the_legacy_prefix`, `a_legacy_path_finds_the_successor_route_and_binds_its_own_segments`, `only_whole_segments_match_and_other_paths_are_untouched`, `prefixes_must_have_the_same_segments_and_be_registered_once`
+- AC-11: `authinfo_answers_post_as_it_answers_get`
+- AC-12: `the_singular_routes_read_write_and_delete_their_kinds`, `a_disabled_endpoint_refuses_the_role_but_never_the_static_administrator`
+- AC-13: `a_put_of_a_whole_kind_checks_every_document_before_writing`, `a_put_of_a_whole_kind_costs_what_a_bulk_patch_costs`
+- AC-14: `a_per_user_cache_flush_answers_as_stock_and_only_to_administrators`, `a_flush_makes_a_remembered_login_check_again`, `a_flush_makes_a_remembered_directory_login_ask_again`
 - AC-40: `a_stored_configuration_switches_categories_and_users_without_a_restart`
 - AC-41: `a_change_is_on_record_even_when_it_switches_auditing_off`
 - AC-42: `the_index_sink_is_off_by_default_and_writes_one_batch_a_window_when_on`
 - AC-43: `a_failed_login_flood_is_capped_and_cannot_crowd_out_other_events`
 - AC-44: `the_webhook_posts_one_array_a_window_and_never_reaches_a_private_address_unasked`
+- AC-70: `a_dls_user_with_the_scroll_action_continues_its_scroll_under_its_scope`, `a_scroll_id_gives_another_user_that_users_scope_and_needs_the_action`
+- AC-71: `an_id_with_a_keep_alive_past_the_cap_is_not_one_this_node_wrote`
+- AC-72: `a_dls_user_cannot_run_a_global_aggregation_or_a_join_query`
+- AC-73: `each_msearch_item_is_checked_by_name_and_carries_its_own_scope`, `msearch_needs_its_cluster_action`

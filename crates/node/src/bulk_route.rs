@@ -204,6 +204,7 @@ impl BulkService {
             routing: req.param("routing").map(|v| v.into_owned()),
             pipeline: req.param("pipeline").map(|v| v.into_owned()),
             require_alias: req.param("require_alias").is_some_and(|v| v == "true"),
+            index_map: req.index_map(),
         };
         let refresh = refresh(req.param("refresh").as_deref())?;
         crate::doc_route::write_params::check_ack(req)?;

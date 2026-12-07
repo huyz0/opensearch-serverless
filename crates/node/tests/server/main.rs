@@ -13,6 +13,7 @@ mod ad_preview;
 mod ad_results;
 mod ad_routes;
 mod ad_run;
+mod ad_stats;
 mod ad_stock;
 mod ad_takeover;
 mod ad_tasks;
@@ -129,6 +130,7 @@ mod ism_delete_action;
 mod ism_node_actions;
 // Shared with `process_defaults`, whose ISM test uses the rest of it.
 #[cfg(all(feature = "reader", feature = "writer"))]
+mod ism_alias_targets;
 #[allow(dead_code)]
 mod ism_rig;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -230,10 +232,13 @@ mod security_authn;
 #[cfg(all(feature = "reader", feature = "writer"))]
 mod security_authz;
 mod security_builtin;
+#[cfg(all(feature = "reader", feature = "writer"))]
+mod security_compat_routes;
 mod security_config_api;
 mod security_dashboards;
 mod security_dashboards_capabilities;
 mod security_hardening;
+mod security_ids_in_use;
 mod security_jwt;
 mod security_ldap;
 #[cfg(all(feature = "reader", feature = "writer"))]
@@ -252,6 +257,7 @@ mod security_revocation;
 mod security_route;
 mod security_stored_audit;
 mod security_stored_config;
+mod security_tenant_isolation;
 mod security_tenant_recheck;
 mod security_tenant_refusals;
 #[cfg(all(feature = "coordinator", feature = "reader", feature = "writer"))]

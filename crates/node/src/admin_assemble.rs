@@ -59,7 +59,9 @@ pub(crate) fn register(
         .with_plugin_settings(Arc::clone(plugin_settings));
     let descriptors = DescriptorStore::new(Arc::clone(store), &config.base, config.delete_mode)
         .map_err(store_error)?;
-    let router = cluster_route::routes(router, Arc::new(settings)).map_err(AssembleError::Route)?;
+    let settings = Arc::new(settings);
+    let router =
+        cluster_route::routes(router, Arc::clone(&settings)).map_err(AssembleError::Route)?;
     let cat = CatService::new(descriptors).with_list_record_bytes(config.pit_buffer_bytes);
     let router = cat_route::routes(router, Arc::new(cat)).map_err(AssembleError::Route)?;
     let router = if config.snapshots {
@@ -111,7 +113,7 @@ pub(crate) fn register(
     let router =
         template_route::wired(router, templates.map(Arc::new)).map_err(AssembleError::Route)?;
     let (router, state) = if config.security {
-        let (router, state) = security::security(router, store, config, budget)?;
+        let (router, state) = security::security(router, store, config, budget, &settings)?;
         (router, Some(state))
     } else {
         (router, None)
