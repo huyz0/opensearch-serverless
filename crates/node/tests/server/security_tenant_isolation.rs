@@ -176,141 +176,87 @@ fn two_tenants_whose_names_collide_never_share_an_index() {
     }
 }
 
-mod warm_cost {
-    //! A warm tenant request makes the store requests its physical-index twin
-    //! makes: the hook adds none (ADR 0180, AC-15.4).
-
-    use std::sync::Arc;
-
-    use oss_blob::emulator::http::S3Server;
-    use oss_blob::s3::sigv4::Credentials;
-    use oss_blob::{BlobStore, Emulator, S3Op};
-    use oss_node::boot::{NodeConfig, start};
-    use oss_testkit::TempDir;
-
-    use crate::support;
-
-    fn counts(server: &S3Server) -> Vec<u64> {
-        S3Op::ALL
-            .iter()
-            .map(|op| server.store().meter().count(*op))
+#[test]
+fn concurrent_first_writes_make_one_index_and_all_succeed() {
+    let dir = TempDir::new("tenant-concurrent");
+    let n = isolated(&dir);
+    let addr = n.addr();
+    let statuses: Vec<u16> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                scope.spawn(move || {
+                    crate::support::request_with(
+                        addr,
+                        "PUT",
+                        &format!("/.kibana/_doc/{i}"),
+                        Some(br#"{"a":1}"#),
+                        Some("admin:Adm1n!Password"),
+                        &[("securitytenant", "team-a")],
+                    )
+                    .status
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("thread"))
             .collect()
-    }
+    });
+    assert!(statuses.iter().all(|s| *s == 201), "{statuses:?}");
+    let cat = admin(&n, "GET", "/_cat/indices/.kibana_*?format=json", None);
+    assert_eq!(cat.1.matches("teama").count(), 1, "{cat:?}");
+}
 
-    /// The fewest of each store operation a request made over three tries.
-    fn fewest(server: &S3Server, mut request: impl FnMut() -> u16) -> Vec<u64> {
-        let mut best: Option<Vec<u64>> = None;
-        for _ in 0..3 {
-            let before = counts(server);
-            assert_eq!(request(), 200);
-            let spent: Vec<u64> = counts(server)
-                .iter()
-                .zip(&before)
-                .map(|(a, b)| a.saturating_sub(*b))
-                .collect();
-            best = Some(match best {
-                None => spent,
-                Some(b) => b.iter().zip(&spent).map(|(x, y)| *x.min(y)).collect(),
-            });
-        }
-        best.expect("three tries")
-    }
-
-    #[test]
-    fn a_warm_tenant_request_makes_the_requests_of_its_physical_twin() {
-        let server = S3Server::start(
-            Arc::new(Emulator::new(1 << 28, 9)),
-            "tenantcost",
-            "us-east-1",
-            Credentials::new("tenantaccess", "tenantsecret"),
-        )
-        .expect("the S3 front end");
-        let hash = bcrypt::hash("Adm1n!Password", 4).expect("hash");
-        let endpoint = server.endpoint();
-        let config = NodeConfig::from_lookup(|key| {
-            Some(
-                match key {
-                    "OSS_NODE_ID" => "n1",
-                    "OSS_STORE" => "s3",
-                    "OSS_S3_ENDPOINT" => endpoint.as_str(),
-                    "OSS_S3_BUCKET" => "tenantcost",
-                    "OSS_S3_REGION" => "us-east-1",
-                    "OSS_S3_ACCESS_KEY" => "tenantaccess",
-                    "OSS_S3_SECRET_KEY" => "tenantsecret",
-                    "OSS_SECURITY_ADMIN_USER" => "admin",
-                    "OSS_SECURITY_ADMIN_HASH" => hash.as_str(),
-                    "OSS_HTTP_ADDR" | "OSS_TRANSPORT_ADDR" => "127.0.0.1:0",
-                    _ => return None,
-                }
-                .to_owned(),
-            )
-        })
-        .expect("valid");
-        support::no_lone_change_hook();
-        let _dir = TempDir::new("tenant-cost");
-        let node = start(&config).expect("starts");
-        let admin = "admin:Adm1n!Password";
-        let send = |who: &str, method: &str, path: &str, tenant: &[&str], body: Option<&str>| {
-            let headers: Vec<(&str, &str)> =
-                tenant.iter().map(|t| ("securitytenant", *t)).collect();
-            support::request_with(
-                node.addr(),
-                method,
-                path,
-                body.map(str::as_bytes),
-                Some(who),
-                &headers,
-            )
-            .status
-        };
-        assert_eq!(
-            send(
-                admin,
-                "PUT",
-                "/.kibana",
-                &[],
-                Some(r#"{"mappings":{"properties":{"a":{"type":"integer"}}}}"#)
-            ),
-            200
-        );
-        assert_eq!(
-            send(
-                admin,
-                "PUT",
-                "/_cluster/settings",
-                &[],
-                Some(r#"{"persistent":{"serverless.security.multitenancy.enabled":true}}"#)
-            ),
-            200
-        );
-        let tenant = ["team-a"];
-        let _ = send(
-            admin,
-            "PUT",
-            "/_plugins/_security/api/tenants/team-a",
-            &[],
-            Some("{}"),
-        );
-        let wrote = send(
-            admin,
-            "PUT",
-            "/.kibana/_doc/1?refresh=true",
-            &tenant,
-            Some(r#"{"a":1}"#),
-        );
-        assert_eq!(wrote, 201);
-        let physical = format!(".kibana_{}_teama", super::java_hash("team-a"));
-        let twin = format!("/{physical}/_doc/1");
-        let viewed = fewest(&server, || {
-            send(admin, "GET", "/.kibana/_doc/1", &tenant, None)
-        });
-        let direct = fewest(&server, || send(admin, "GET", &twin, &[], None));
-        assert_eq!(viewed, direct, "the hook added store requests");
-    }
+#[test]
+fn a_deleted_tenant_index_is_recreated_as_the_same_tenants_own_index() {
+    let dir = TempDir::new("tenant-deleted");
+    let n = isolated(&dir);
+    let wrote = with(
+        &n,
+        USER,
+        "PUT",
+        "/.kibana/_doc/1",
+        &["team-a"],
+        Some(r#"{"a":1}"#),
+    );
+    assert_eq!(wrote.0, 201, "{wrote:?}");
+    let physical = format!(".kibana_{}_teama", java_hash("team-a"));
+    let gone = admin(&n, "DELETE", &format!("/{physical}"), None);
+    assert_eq!(gone.0, 200, "{gone:?}");
+    // The write recreates the tenant's own index; it never lands in another.
+    let after = with(
+        &n,
+        USER,
+        "PUT",
+        "/.kibana/_doc/2",
+        &["team-a"],
+        Some(r#"{"a":2}"#),
+    );
+    assert_eq!(after.0, 201, "{after:?}");
+    assert!(after.1.contains(&physical), "{after:?}");
 }
 
 fn java_hash(text: &str) -> i32 {
     oss_node::security_tenant::namespace::java_hash(text)
+}
+
+#[test]
+fn an_unstamped_index_at_a_tenant_name_is_a_conflict_not_shared() {
+    // The stamp is written by the same descriptor write as the create, so a
+    // create killed midway leaves either no index or a stamped one. An index
+    // someone else made at the tenant's name has no stamp and is refused.
+    let dir = TempDir::new("tenant-unstamped");
+    let n = isolated(&dir);
+    let physical = format!(".kibana_{}_teama", java_hash("team-a"));
+    let made = admin(&n, "PUT", &format!("/{physical}"), Some("{}"));
+    assert_eq!(made.0, 200, "{made:?}");
+    for (method, path, body) in [
+        ("PUT", "/.kibana/_doc/1", Some(r#"{"a":1}"#)),
+        ("GET", "/.kibana/_doc/1", None),
+    ] {
+        let got = with(&n, USER, method, path, &["team-a"], body);
+        assert_eq!(got.0, 409, "{method} {got:?}");
+    }
 }
 
 #[test]

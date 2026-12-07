@@ -23,12 +23,22 @@ pub enum Refusal {
 }
 
 /// The tenancy switches a node follows, set from the cluster register.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Tenancy {
     /// Private and named tenants are isolated, not refused.
     pub enabled: Arc<AtomicBool>,
     /// A user may select their own private tenant.
     pub private: Arc<AtomicBool>,
+}
+
+impl Default for Tenancy {
+    /// Both switches on, the settings' defaults.
+    fn default() -> Self {
+        Self {
+            enabled: Arc::new(AtomicBool::new(true)),
+            private: Arc::new(AtomicBool::new(true)),
+        }
+    }
 }
 
 impl Tenancy {

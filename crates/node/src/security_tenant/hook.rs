@@ -16,7 +16,7 @@ use crate::index_route::IndexService;
 const KNOWN_MAX: usize = 8192;
 
 /// How long a checked tenant index is trusted before it is read again.
-const KNOWN_FOR: Duration = Duration::from_secs(300);
+const KNOWN_FOR: Duration = Duration::from_secs(60);
 
 /// The most Dashboards names one request may name.
 const MAX_NAMES: usize = 8;

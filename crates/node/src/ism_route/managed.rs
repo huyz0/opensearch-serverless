@@ -372,7 +372,12 @@ impl IsmService {
         resp: &mut Response<'_>,
     ) -> Result<(), RestError> {
         let mut marker = self.marker(req)?;
-        let names = literals(req)?;
+        let (names, all) = if req.path_param("index").is_some() {
+            (literals(req)?, None)
+        } else {
+            let (page, all) = self.managed_page(req, &mut marker)?;
+            (page, Some(all))
+        };
         let show_policy = req.param("show_policy").is_some_and(|v| v == "true");
         let validate = req.param("validate_action").is_some_and(|v| v == "true");
         let mut doc = Self::doc_buffer(req)?;
@@ -457,7 +462,10 @@ impl IsmService {
             };
             body.insert(index, entry);
         }
-        body.insert("total_managed_indices".to_owned(), json!(total));
+        body.insert(
+            "total_managed_indices".to_owned(),
+            json!(all.unwrap_or(total)),
+        );
         Self::send(resp, &Value::Object(body))
     }
 }

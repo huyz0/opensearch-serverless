@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use oss_blob::register::ABSENT_GENERATION;
 use oss_blob::{BlobError, BlobStore, ByteRange, SliceSource, SwapOutcome};
-use oss_format::{DocKind, DocSetMarker, MAX_DOC_NAME_BYTES, doc_content_key, doc_set_marker_key};
+use oss_format::{DocKind, DocSetMarker, MOVED_ENTRY, doc_content_key, doc_set_marker_key};
 
 use crate::error::MetaError;
 use crate::pit::new_id;
@@ -25,7 +25,11 @@ const ATTEMPTS: u32 = 10;
 mod fenced;
 pub use fenced::Token;
 
+mod moved;
+mod names;
 mod update;
+
+use names::validate_doc_name;
 
 /// One set of documents under a deployment's base.
 pub struct DocSet {
@@ -115,10 +119,16 @@ impl DocSet {
                 marker: DocSetMarker::new(0),
                 generation: ABSENT_GENERATION,
             }),
-            Some(read) => Ok(Read {
-                marker: DocSetMarker::parse(buf.get(..read.len).unwrap_or_default())?,
-                generation: read.generation,
-            }),
+            Some(read) => {
+                let marker = DocSetMarker::parse(buf.get(..read.len).unwrap_or_default())?;
+                if marker.content(MOVED_ENTRY).is_some() {
+                    return Err(MetaError::Moved);
+                }
+                Ok(Read {
+                    marker,
+                    generation: read.generation,
+                })
+            }
         }
     }
 
@@ -279,6 +289,22 @@ impl DocSet {
             .map(|_| ())
     }
 
+    /// As [`DocSet::put_counted`], for a set that holds at most `cap` names.
+    ///
+    /// # Errors
+    ///
+    /// As [`DocSet::put_counted`].
+    pub fn put_capped(
+        &self,
+        name: &str,
+        source: &[u8],
+        require_absent: bool,
+        cap: usize,
+        marker_buf: &mut [u8],
+    ) -> Result<Put, MetaError> {
+        self.put_inner(name, source, require_absent, cap, marker_buf)
+    }
+
     /// As [`DocSet::put`], telling the change count after it and whether it
     /// replaced a document.
     ///
@@ -291,6 +317,23 @@ impl DocSet {
         name: &str,
         source: &[u8],
         require_absent: bool,
+        marker_buf: &mut [u8],
+    ) -> Result<Put, MetaError> {
+        self.put_inner(
+            name,
+            source,
+            require_absent,
+            self.kind.max_docs(),
+            marker_buf,
+        )
+    }
+
+    fn put_inner(
+        &self,
+        name: &str,
+        source: &[u8],
+        require_absent: bool,
+        cap: usize,
         marker_buf: &mut [u8],
     ) -> Result<Put, MetaError> {
         validate_doc_name(name, self.kind)?;
@@ -315,7 +358,7 @@ impl DocSet {
             let exists = marker.content(name).is_some();
             let refusal = if require_absent && exists {
                 Some(MetaError::AlreadyExists)
-            } else if !exists && marker.entries.len() >= self.kind.max_docs() {
+            } else if !exists && marker.entries.len() >= cap {
                 Some(MetaError::TooManyDocs)
             } else {
                 None
@@ -425,76 +468,4 @@ impl DocSet {
             self.drop_content(id);
         }
     }
-}
-
-/// Refuses a name the Java refuses for a template or pipeline
-/// (`Names.validateId`), with its message.
-fn validate_doc_name(name: &str, kind: DocKind) -> Result<(), MetaError> {
-    let what = match kind {
-        DocKind::IndexTemplate | DocKind::ComponentTemplate => "template",
-        DocKind::IngestPipeline | DocKind::SearchPipeline => "pipeline",
-        DocKind::StoredScript => "script",
-        DocKind::LtrStores => "store",
-        DocKind::LtrFeatureSets => "feature set",
-        DocKind::LtrFeatures => "feature",
-        DocKind::LtrModels | DocKind::KnnModels | DocKind::MlModels => "model",
-        DocKind::KnnModelRefs => "index",
-        DocKind::KnnModelTombstone => "tombstone",
-        DocKind::IsmPolicies => "policy",
-        DocKind::MlModelGroups => "model group",
-        DocKind::MlConnectors => "connector",
-        DocKind::MlAgents => "agent",
-        DocKind::AdDetectors => "detector",
-        DocKind::IsmManaged => "managed index",
-        DocKind::NotificationConfigs | DocKind::NotificationCatalogue => "notification config",
-        DocKind::IsmTemplates => "template",
-        DocKind::ObservabilityObjects => "observability object",
-        DocKind::ReportDefinitions => "report definition",
-        DocKind::PluginState => "plugin state key",
-        DocKind::SecurityRoles
-        | DocKind::SecurityRolesMapping
-        | DocKind::SecurityInternalUsers
-        | DocKind::SecurityTenants
-        | DocKind::SecurityActionGroups
-        | DocKind::SecuritySettings => "security document",
-    };
-    let refuse = |why: String| {
-        // ALLOC: one message, once, for a refused name
-        Err(MetaError::InvalidDocName(format!(
-            "Invalid {what} name [{name}], {why}"
-        )))
-    };
-    if name.is_empty() {
-        // ALLOC: one message, once, for a refused name
-        return refuse("must not be empty".to_owned());
-    }
-    if name.len() > MAX_DOC_NAME_BYTES {
-        // ALLOC: one message, once, for a refused name
-        return refuse(format!(
-            "name is too long: ({} > {MAX_DOC_NAME_BYTES})",
-            name.len()
-        ));
-    }
-    if name.chars().any(char::is_control) {
-        // ALLOC: one message, once, for a refused name
-        return refuse("must not contain control characters".to_owned());
-    }
-    if let Some(c) = name.chars().find(|c| {
-        matches!(
-            c,
-            '/' | '\\' | '#' | '*' | '?' | '"' | '<' | '>' | '|' | ','
-        )
-    }) {
-        // ALLOC: one message, once, for a refused name
-        return refuse(format!("must not contain '{c}'"));
-    }
-    if name == "." || name == ".." {
-        // ALLOC: one message, once, for a refused name
-        return refuse("must not be '.' or '..'".to_owned());
-    }
-    if name.starts_with('_') {
-        // ALLOC: one message, once, for a refused name
-        return refuse("must not start with '_'".to_owned());
-    }
-    Ok(())
 }

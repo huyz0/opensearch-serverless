@@ -876,3 +876,6 @@ src/security_authz_system.rs	new		the system indices a caller that is not all_ac
 tests/server/security_alias_grants.rs	new		a grant on an alias name serves a search through the alias
 tests/server/security_system_indices.rs	new		a user that is not all_access cannot name a system index
 tests/server/security_ids_in_use.rs	new		scroll ids, _msearch items and DLS refusals for a scoped user
+src/security_directory.rs	new		the moved users set as the snapshot's user source, with a per-node bound on cold lookups (ADR 0190)
+src/security_route/dirs.rs	new		one stored security document read or written whichever form its kind is in, and paged lists of a moved set
+tests/server/security_directory.rs	new		internal users past 1000 names through the routes and the security state

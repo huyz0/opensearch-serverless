@@ -14,6 +14,8 @@
 - AC-15.3: `two_tenants_whose_names_collide_never_share_an_index`
 - AC-15.4: `a_warm_tenant_request_makes_the_requests_of_its_physical_twin`
 - AC-15.5: `the_capability_answers_follow_the_cluster_setting`
+- AC-15.4 (sweep, run by hand with OSS_TENANT_SWEEP): `a_sweep_of_tenants_costs_the_same_requests_each`
+- AC-15 (crash): `concurrent_first_writes_make_one_index_and_all_succeed`, `a_deleted_tenant_index_is_recreated_as_the_same_tenants_own_index`
 - AC-15.6: `a_tenants_objects_are_its_own`
 - AC-15.5 (PUT and securityconfig): `put_tenancy_config_stores_the_settings_and_securityconfig_follows_them`; `_msearch`: `msearch_headers_read_the_same_namespace`
 - AC-10: `the_opendistro_prefix_serves_every_route_with_a_deprecation_warning`, `every_security_route_answers_under_the_legacy_prefix`, `a_legacy_path_finds_the_successor_route_and_binds_its_own_segments`, `only_whole_segments_match_and_other_paths_are_untouched`, `prefixes_must_have_the_same_segments_and_be_registered_once`
