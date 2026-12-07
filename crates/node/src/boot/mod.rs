@@ -8,6 +8,7 @@
 mod ad_loop;
 mod alerting_loop;
 mod async_search;
+mod certs;
 mod config;
 mod edge;
 mod error;
@@ -170,6 +171,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     registry.add(BULK_ACTION, late).map_err(cluster)?;
     registry.add(GET_ACTION, late_get).map_err(cluster)?;
     let late_tasks_slot = tasks::register(&mut registry)?;
+    let certs = certs::register(&mut registry, config, (&client, &auth, &membership))?;
     let placement_slots = placement::register(&mut registry)?;
     let threshold_slot = ism_loop::register_threshold(&mut registry)?;
     let late_search = async_search::register(&mut registry)?;
@@ -315,12 +317,12 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
         address_bytes(&config.node_id),
     );
     config::apply::apply(config, &mut node_config);
-    // The secret the front and the server share: the front's preface carries the client's address
-    // and any verified certificate name.
+    // The secret front and server share: its preface vouches for the client's address and name.
     let edge_secret = edge::wants_secret(config)
         .then(edge::fresh_secret)
         .transpose()?;
     node_config.trusted_secret.clone_from(&edge_secret);
+    node_config.security_certs = Some(Arc::clone(&certs));
     support::apply_janitor_and_hibernation(&mut node_config, config);
     // The members the dead-log thread last saw: the reclaim drain and the sweeps run on one.
     let live_members = Arc::new(crate::writer::LiveLeases::default());
@@ -413,7 +415,7 @@ pub fn start(config: &NodeConfig) -> Result<Node, BootError> {
     let running = assembled
         .start(listener, config.rest_config(), &budget)
         .map_err(BootError::Assemble)?;
-    let edge = edge::start(config, &running, &budget, edge_secret.as_deref())?;
+    let edge = edge::start(config, &running, &budget, edge_secret.as_deref(), &certs)?;
     // Dead nodes naming log epochs come from each renewal's refresh; a thread of its own collects them.
     let mailbox = Arc::new(DeadMailbox::default());
     let posting = Arc::clone(&mailbox);

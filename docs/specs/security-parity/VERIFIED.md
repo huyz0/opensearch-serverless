@@ -61,7 +61,12 @@
 - AC-50: `revoking_a_token_ends_it_and_a_second_revoke_finds_nothing`
 - AC-51: `what_stock_sends_that_this_server_would_ignore_is_refused`
 - AC-52: `tokens_cost_no_request_to_present_and_no_more_than_one_marker_to_refresh`
-
+- AC-60: `a_check_finds_nothing_and_a_perform_is_stocks_refusal`, `a_type_other_than_roles_is_unsupported_for_both`
+- AC-61: `each_field_is_printed_as_java_prints_it`, `dates_and_addresses_are_javas_forms`, `the_loaded_files_list_the_client_ca_first_then_the_key_material`
+- AC-62: `every_live_node_is_asked_and_one_that_fails_is_counted_and_listed`, `a_selection_by_local_id_or_name_asks_only_those_nodes`, `past_the_overall_deadline_a_peer_is_not_asked_and_counts_as_failed`, `without_a_forwarder_only_this_node_is_listed`, `a_peer_answer_must_be_one_json_object`, `the_handler_answers_from_the_view_and_refuses_a_bad_request`, `each_type_survives_the_wire_and_an_unknown_byte_is_refused`, `an_answer_is_bounded_both_ways`
+- AC-63: `a_node_lists_its_http_certificates_as_stock_writes_them`, `every_node_lists_the_certificates_its_edge_loaded`
+- AC-64: `ssl_certs_lists_only_the_key_material_or_says_the_keystore_is_missing`, `every_node_lists_the_certificates_its_edge_loaded`
+- AC-65: `the_certificate_apis_stay_closed_until_the_setting_and_a_role_allow_them`, `the_admin_api_switch_is_read_and_off_unless_true`
 - AC-70: `a_dls_user_with_the_scroll_action_continues_its_scroll_under_its_scope`, `a_scroll_id_gives_another_user_that_users_scope_and_needs_the_action`
 - AC-71: `an_id_with_a_keep_alive_past_the_cap_is_not_one_this_node_wrote`
 - AC-72: `a_dls_user_cannot_run_a_global_aggregation_or_a_join_query`

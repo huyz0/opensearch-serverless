@@ -4,7 +4,7 @@ use super::*;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 
-// docs/specs/security-parity AC-45
+// docs/specs/security-parity AC-61
 #[test]
 fn each_field_is_printed_as_java_prints_it() {
     let pem = include_bytes!("../../../fixtures/x500-names/cert-info/c.pem");
@@ -31,7 +31,7 @@ fn each_field_is_printed_as_java_prints_it() {
     assert_eq!(describe(b"not a certificate", false), None);
 }
 
-// docs/specs/security-parity AC-45
+// docs/specs/security-parity AC-61
 #[test]
 fn dates_and_addresses_are_javas_forms() {
     assert_eq!(instant(0), "1970-01-01T00:00:00Z");
@@ -44,4 +44,25 @@ fn dates_and_addresses_are_javas_forms() {
     v6[15] = 1;
     assert_eq!(ip(&v6).as_deref(), Some("0:0:0:0:0:0:0:1"));
     assert_eq!(ip(&[1, 2, 3]), None);
+}
+
+// docs/specs/security-parity AC-61
+#[test]
+fn the_loaded_files_list_the_client_ca_first_then_the_key_material() {
+    let dir = std::env::temp_dir().join(format!("oss-cert-info-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let pem = include_str!("../../../fixtures/x500-names/cert-info/c.pem");
+    let cert = dir.join("cert.pem");
+    let ca = dir.join("ca.pem");
+    std::fs::write(&cert, pem).expect("cert");
+    std::fs::write(&ca, format!("{pem}{pem}")).expect("ca");
+    let listed = of_files(&cert, Some(&ca)).expect("loads");
+    let keys: Vec<bool> = listed.iter().map(|c| c.has_private_key).collect();
+    assert_eq!(keys, [false, false, true]);
+    assert_eq!(of_files(&cert, None).expect("loads").len(), 1);
+    std::fs::write(&cert, "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
+        .expect("bad");
+    assert!(of_files(&cert, None).is_err(), "a certificate that does not parse");
+    assert!(of_files(&dir.join("missing.pem"), None).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }

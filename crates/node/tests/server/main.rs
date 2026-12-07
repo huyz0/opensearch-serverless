@@ -91,6 +91,7 @@ mod boot_search_queue;
 mod boot_search_slots;
 mod boot_security_audit;
 mod boot_security_cert;
+mod boot_security_certs_api;
 mod boot_security_dls;
 mod boot_security_fls;
 mod boot_security_tenants;
