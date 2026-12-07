@@ -230,6 +230,52 @@ fn a_sweep_of_tenants_costs_the_same_requests_each() {
         warm.push((i, total(&server) - before));
     }
     eprintln!("warm read requests by tenant ordinal: {warm:?}");
+    // Latency of a warm request through the hook against its physical twin
+    // (same index addressed directly), spread over every tenant.
+    let timed = |tenant: bool, method: &str, suffix: &str, body: Option<&str>| {
+        let mut micros: Vec<u128> = Vec::new();
+        for round in 0..(600 / tenants.max(1)).max(2) {
+            for i in 0..tenants {
+                let name = format!("t{i}");
+                let physical = format!(
+                    ".kibana_{}_{}",
+                    oss_node::security_tenant::namespace::java_hash(&name),
+                    name
+                );
+                let path = if tenant {
+                    format!("/.kibana{suffix}")
+                } else {
+                    format!("/{physical}{suffix}")
+                };
+                let headers: &[&str] = if tenant { &[name.as_str()] } else { &[] };
+                let started = std::time::Instant::now();
+                let status = send(method, &path, headers, body);
+                micros.push(started.elapsed().as_micros());
+                assert!(status < 300, "{method} {path} {status} round {round}");
+            }
+        }
+        micros.sort_unstable();
+        let at = |q: f64| micros[((micros.len() as f64 * q) as usize).min(micros.len() - 1)];
+        (at(0.5), at(0.99))
+    };
+    for (label, method, suffix, body) in [
+        ("get", "GET", "/_doc/1", None),
+        ("put", "PUT", "/_doc/2", Some(r#"{"a":2}"#)),
+        (
+            "search",
+            "POST",
+            "/_search",
+            Some(r#"{"query":{"match_all":{}}}"#),
+        ),
+    ] {
+        // Twin first, then through the hook, then the twin again: the second
+        // twin run shows whether order (cold indexes) explains a difference.
+        let twin = timed(false, method, suffix, body);
+        let via = timed(true, method, suffix, body);
+        let twin2 = timed(false, method, suffix, body);
+        eprintln!("latency {label} second twin run {twin2:?}");
+        eprintln!("latency {label} (p50, p99 micros) through hook {via:?} twin {twin:?}");
+    }
     let first = firsts.first().map_or(0, |f| f.1);
     let last = firsts.last().map_or(0, |f| f.1);
     assert!(

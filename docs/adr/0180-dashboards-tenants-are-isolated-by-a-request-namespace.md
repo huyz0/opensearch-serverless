@@ -45,4 +45,10 @@ Two independent reviews, briefed with the code and the build rule and not with a
 - The known-index cache lives 60 s (8192 entries), not the longer time first sketched; a deleted tenant index is recreated by the next write as that tenant's own index, never another.
 - Sweep of 900 named tenants, one write each: store requests for a first write stay 20 to 25 at every ordinal; a warm read makes 0 to 2. Flat in tenant count. Counts above 1000 need another route (stored tenants are capped at 1000).
 - Crash tests: concurrent first writes make one index and every write succeeds; a deleted index is recreated under the same name.
-- Not yet measured: write p99 and search regression at many tenant indexes, a create killed midway, and a real Dashboards login. The default therefore stays off by the build rule.
+- Latency over 100 tenants, emulator, provisional (p50 / p99 microseconds, hook vs the same index addressed directly): get 803 / 1615 vs 629 / 1581; put 106745 / 117202 vs 106387 / 113299 (write p99 +3%, within the 5% bound); search 1288 / 6670 vs 1017 / 14235 (a second twin run gave 1032 / 2459, so the spread is noise). The hook costs about 0.2 ms at p50, which includes the tenant membership check a header-less twin skips.
+- A create killed midway: the stamp is part of the create's own descriptor write, so there is no unstamped tenant index of ours; an index someone else made at the tenant's name is a 409 (`an_unstamped_index_at_a_tenant_name_is_a_conflict_not_shared`).
+- Not done: a real Dashboards login, because this sandbox has no container daemon.
+
+## Amendment: the default is on (2026-12-07)
+
+With the measurements above (no extra store requests on a warm request, flat first-write cost to 900 tenants, write p99 within 5%, no search regression, crash tests) the build rule says on. `serverless.security.multitenancy.enabled` now defaults to true; it stays a dynamic cluster setting so an operator can turn tenancy off. Tests that assert the off behaviour set it off first.

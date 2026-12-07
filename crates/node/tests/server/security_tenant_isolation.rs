@@ -241,6 +241,25 @@ fn java_hash(text: &str) -> i32 {
 }
 
 #[test]
+fn an_unstamped_index_at_a_tenant_name_is_a_conflict_not_shared() {
+    // The stamp is written by the same descriptor write as the create, so a
+    // create killed midway leaves either no index or a stamped one. An index
+    // someone else made at the tenant's name has no stamp and is refused.
+    let dir = TempDir::new("tenant-unstamped");
+    let n = isolated(&dir);
+    let physical = format!(".kibana_{}_teama", java_hash("team-a"));
+    let made = admin(&n, "PUT", &format!("/{physical}"), Some("{}"));
+    assert_eq!(made.0, 200, "{made:?}");
+    for (method, path, body) in [
+        ("PUT", "/.kibana/_doc/1", Some(r#"{"a":1}"#)),
+        ("GET", "/.kibana/_doc/1", None),
+    ] {
+        let got = with(&n, USER, method, path, &["team-a"], body);
+        assert_eq!(got.0, 409, "{method} {got:?}");
+    }
+}
+
+#[test]
 fn msearch_headers_read_the_same_namespace() {
     let dir = TempDir::new("tenant-msearch");
     let n = isolated(&dir);

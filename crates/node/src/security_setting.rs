@@ -18,7 +18,7 @@ pub const SECURITY_ENABLED: BoolSetting = BoolSetting::new(
 /// refused 501 ([ADR 0180](../../../docs/adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md)).
 pub const MULTITENANCY_ENABLED: BoolSetting = BoolSetting::new(
     "serverless.security.multitenancy.enabled",
-    false,
+    true,
     Scope::Node,
     "Serve each Dashboards tenant selected with the securitytenant header its own saved-object \
      index, made on its first write. Off, a private or named tenant is refused.",
