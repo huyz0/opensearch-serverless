@@ -26,3 +26,6 @@ src/h3stream.rs	new		HTTP/3 front; Java serves HTTP/3 through its own Netty QUIC
 src/subject.rs	new		the name a verified client certificate carries
 src/subject/tests.rs	new		tests of the certificate name
 tests/client_cert.rs	new		tests of client certificates through the edge
+src/grpc/knn.rs	new		protobuf-to-REST k-NN adapter; the common REST parser owns stock validation
+src/grpc/knn_tests.rs	new		tests of the stock protobuf k-NN adapter
+src/grpc/preflight.rs	new		allocation-free wire admission for dynamic protobuf and JSON vector representations
