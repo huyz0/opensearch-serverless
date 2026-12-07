@@ -175,3 +175,36 @@ fn an_msearch_item_drops_forbidden_names_when_the_configuration_says_so() {
     assert_eq!(v["responses"][0]["status"], 200, "{after:?}");
     assert_eq!(v["responses"][0]["hits"]["total"]["value"], 2, "{after:?}");
 }
+
+#[test]
+fn a_dls_user_opens_a_point_in_time_and_searches_it_without_an_index() {
+    let dir = TempDir::new("ids-pit");
+    let role = r#"{"cluster_permissions":["indices:data/read/point_in_time/delete"],
+        "index_permissions":[{"index_patterns":["docs*"],"allowed_actions":["read","indices:data/read/point_in_time/create"],
+        "dls":"{\"term\":{\"owner\":\"${user.name}\"}}"}]}"#;
+    let n = node_with(&dir, role);
+    let open = send(&n, USER, "POST", "/docs/_pit?keep_alive=1m", None);
+    assert_eq!(open.0, 200, "{open:?}");
+    let v: serde_json::Value = serde_json::from_str(&open.1).expect("json");
+    let pit = v["pit_id"].as_str().expect("pit id").to_owned();
+    let body = format!(r#"{{"track_total_hits":true,"pit":{{"id":"{pit}","keep_alive":"1m"}}}}"#);
+    let search = send(&n, USER, "POST", "/_search", Some(&body));
+    assert_eq!(search.0, 200, "{search:?}");
+    // The view holds what was committed when it opened, which may be fewer
+    // documents than a search sees; none of them is another user's.
+    assert!(total(&search.1) >= 1, "{search:?}");
+    assert!(!search.1.contains(r#""owner":"v""#), "{search:?}");
+    // The id carries no scope: the administrator reads through it unfiltered.
+    let all = admin(&n, "POST", "/_search", Some(&body));
+    assert_eq!(all.0, 200, "{all:?}");
+    assert!(total(&all.1) >= total(&search.1), "{all:?}");
+    // A caller with no grant on the view's index is refused.
+    let other =
+        r#"{"index_permissions":[{"index_patterns":["nothing*"],"allowed_actions":["read"]}]}"#;
+    assert_eq!(
+        admin(&n, "PUT", "/_plugins/_security/api/roles/r", Some(other)).0,
+        200
+    );
+    let refused = send(&n, USER, "POST", "/_search", Some(&body));
+    assert_eq!(refused.0, 403, "{refused:?}");
+}

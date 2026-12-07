@@ -83,6 +83,8 @@ Not in slice 8, moved on: the `allowlist` gate and enforcing `do_not_fail_on_for
 
 - AC-76: with `do_not_fail_on_forbidden` stored true, an `_msearch` item naming several indices drops the ones the caller may not read and reads the rest; with it false the item is refused. `do_not_fail_on_forbidden_empty` answers an item with nothing left as empty. `_search` and `_count` over a list are not done yet: the list is resolved before the scope is taken. Test: `an_msearch_item_drops_forbidden_names_when_the_configuration_says_so` (crates/node/tests/server/security_ids_in_use.rs).
 
+- AC-77: a user whose role grants DLS read and the point-in-time create action on an index opens a point in time and searches it with `_search` and no index, under its own DLS query; a user with no grant on the view's index is refused; the administrator reads through the same id unfiltered. The caller's grant is checked against the view's index, read once without moving its deadline (a security-enabled no-index point-in-time search reads the view record one extra time when the request carries a keep-alive). Test: `a_dls_user_opens_a_point_in_time_and_searches_it_without_an_index` (crates/node/tests/server/security_ids_in_use.rs).
+
 Cost of these: no store request is added; `_msearch` pays one scope computation per item and holds one item's filter at a time.
 ### Slice 15 ([ADR 0180](../../adr/0180-dashboards-tenants-are-isolated-by-a-request-namespace.md))
 
